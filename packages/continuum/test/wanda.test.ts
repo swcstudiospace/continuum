@@ -17,6 +17,9 @@ describe("decide", () => {
 
 	it("prefers a tool's own rule over the wildcard", () => {
 		const policy = { rules: { "*": "deny", read: "allow", bash: "ask" } } as const;
+		// A rule read from a hand-edited file may hold any string; only `allow` and `ask` let a call through.
+		const mistyped = { rules: { bash: "denied" } } as unknown as Parameters<typeof decide>[0];
+		expect(decide(mistyped, "bash", "execute").decision).toBe("deny");
 		expect(decide(policy, "read", "read").decision).toBe("allow");
 		expect(decide(policy, "bash", "execute").decision).toBe("ask");
 		expect(decide(policy, "write", "write").decision).toBe("deny");

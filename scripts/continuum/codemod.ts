@@ -72,7 +72,15 @@ function isLoop(node: ts.Node): node is ts.IterationStatement {
 
 /** The local name a kernel export is imported under (aliased when the file declares it). */
 function local(edit: Edit, name: string): string {
-	return edit.declared.has(name) ? `${name}Kernel` : name;
+	if (!edit.declared.has(name)) return name;
+	// The first free alias, the same for every reference.
+	let alias = `${name}Kernel`;
+	let suffix = 1;
+	unfold(() => {
+		if (!edit.declared.has(alias)) return true;
+		alias = `${name}Kernel${++suffix}`;
+	});
+	return alias;
 }
 
 function use(edit: Edit, name: string): string {
@@ -244,6 +252,10 @@ function bodyDeclarations(body: ts.Statement): Set<string> {
 function mentions(node: ts.Node, names: ReadonlySet<string>): boolean {
 	if (ts.isIdentifier(node) && names.has(node.text)) return true;
 	return node.forEachChild(child => (mentions(child, names) ? true : undefined)) === true;
+}
+
+function deletes(node: ts.Node): boolean {
+	return ts.isDeleteExpression(node) || node.forEachChild(child => (deletes(child) ? true : undefined)) === true;
 }
 
 /** Whether `loop`'s header holds a loop of its own, which is copied as written rather than rewritten. */
@@ -447,7 +459,7 @@ function conclude(edit: Edit, ctx: Ctx, facts: Facts, call: string, completes: b
 	// A forever walk without `break` ends only by returning.
 	if (!completes) return `return ${carry(call)};`;
 	let name = `walked${edit.counter++ || ""}`;
-	if (edit.declared.has(name)) name = `${name}Result`;
+	if (edit.declared.has(name)) name = fresh(edit, `${name}Result`);
 	const test = facts.breaks ? `${name} !== undefined && ${name} !== ${use(edit, "BREAK")}` : name;
 	return `{\nconst ${name} = ${call};\nif (${test}) return ${carry(name)};\n}`;
 }
@@ -613,6 +625,8 @@ function emitLoop(edit: Edit, loop: ts.IterationStatement, ctx: Ctx): string {
 	if (declaresVar(loop)) return manual(edit, loop, ctx, "declares a function-scoped var");
 	if (loopInHeader(loop)) return manual(edit, loop, ctx, "has a loop inside its header");
 	if (facts.yields) return manual(edit, loop, ctx, "yields");
+	// `for…in` skips a key deleted before it is reached; a walk over the keys taken up front does not.
+	if (ts.isForInStatement(loop) && deletes(loop.statement)) return manual(edit, loop, ctx, "deletes during for…in");
 	if (facts.awaits && strandsProducers(edit, loop)) return manual(edit, loop, ctx, "marks itself idle; use drain()");
 	if (facts.labels) return manual(edit, loop, ctx, "uses labels");
 	const asynchronous = facts.awaits ? "await " : "";
@@ -888,6 +902,8 @@ function delegation(edit: Edit, loop: ts.ForOfStatement, ctx: Ctx): string | und
 	const only = body.length === 1 ? body[0] : undefined;
 	const initializer = loop.initializer;
 	if (!only || !ts.isExpressionStatement(only) || !ts.isVariableDeclarationList(initializer)) return undefined;
+	// `yield*` would neither dispose a `using` binding nor keep a `var` in the enclosing function.
+	if (initializer.flags & ts.NodeFlags.Using || !(initializer.flags & ts.NodeFlags.BlockScoped)) return undefined;
 	const expression = only.expression;
 	const name = initializer.declarations[0]?.name;
 	if (!ts.isYieldExpression(expression) || expression.asteriskToken || !expression.expression) return undefined;

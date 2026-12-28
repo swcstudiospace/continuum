@@ -506,7 +506,10 @@ export function forAwait<T, R>(
 	}
 }
 
-/** The keys `for…in` visits: enumerable string keys, own first, then inherited, in the same order. */
+/**
+ * The keys `for…in` visits: enumerable string keys, own first, then inherited, in the same order. A snapshot: a
+ * walk that deletes keys it has not reached must check them, since `for…in` would skip them.
+ */
 export function forInKeys(object: unknown): string[] {
 	if (object === null || object === undefined) return [];
 	const prototype: object | null = Object.getPrototypeOf(object);

@@ -501,6 +501,30 @@ describe("loop codemod", () => {
 		expect(log).toEqual([0, 1, 2]);
 	});
 
+	it("keeps `using` disposal and `for…in` deletions, and picks free names", async () => {
+		const disposing = "function* g(xs: Disposable[]) { for (using x of xs) yield x; }\n";
+		expect(transform("u.ts", disposing).manual).toHaveLength(1);
+		expect(transform("u.ts", disposing).output).toBe(disposing);
+		const deleting = "function f(o: Record<string, number>) { for (const k in o) delete o[k + 'x']; }\n";
+		expect(transform("d.ts", deleting).manual).toEqual(["d.ts:1 deletes during for…in"]);
+
+		const source = [
+			"export function find(rows: number[]): number {",
+			"\tconst first = 1;",
+			"\tconst firstKernel = 2;",
+			"\tfor (const row of rows) {",
+			"\t\tif (row > first + firstKernel) return row;",
+			"\t}",
+			"\treturn -1;",
+			"}",
+		].join("\n");
+		const rewritten = transform("names.ts", source);
+		expect(rewritten.manual).toEqual([]);
+		// The loaded module is the fixture above.
+		const program = (await load(rewritten.output)) as unknown as { find(rows: number[]): number };
+		expect(program.find([1, 3, 4, 5])).toBe(4);
+	});
+
 	it("leaves a drain loop whose idle reset follows an enclosing block", () => {
 		const nested = [
 			"async function pump(q: Q, on: boolean) {",

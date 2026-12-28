@@ -34,7 +34,10 @@ export function decide(policy: Policy, tool: string, effect: Effect): Verdict {
 	}
 	const key = rules && Object.hasOwn(rules, tool) ? tool : rules && Object.hasOwn(rules, "*") ? "*" : undefined;
 	const rule = key === undefined ? undefined : rules?.[key];
-	if (rule === "deny") return { decision: "deny", reason: `the rule for "${key}" denies "${tool}"` };
+	// Anything that is not `allow` or `ask`, a mistyped rule included, denies.
+	if (rule !== undefined && rule !== "allow" && rule !== "ask") {
+		return { decision: "deny", reason: `the rule for "${key}" denies "${tool}"` };
+	}
 	if (plan && effect !== "read") {
 		return { decision: "deny", reason: `plan mode only allows reading, and "${tool}" can ${effect}` };
 	}

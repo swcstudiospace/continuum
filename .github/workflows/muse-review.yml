@@ -128,8 +128,11 @@ jobs:
           persist-credentials: false
 
       - name: Host facts
-        # Only on pull_request: the checkout above is then the base revision.
-        if: github.event_name == 'pull_request' && hashFiles('scripts/ci_host_facts.sh') != ''
+        # Only on pull_request into the default branch: the checkout above is then a reviewed base revision,
+        # not a branch a pull request author pushed to hold this script.
+        if: >-
+          github.event_name == 'pull_request' && github.event.pull_request.base.ref == github.event.repository.default_branch
+          && hashFiles('scripts/ci_host_facts.sh') != ''
         run: scripts/ci_host_facts.sh
 
       - name: Resolve pull request
