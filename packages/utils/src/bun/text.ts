@@ -543,10 +543,30 @@ function walkNodeDirectorySync(
 		const child = open(dir);
 		if (child) stack!.push(child);
 	};
+	/** A directory entry still to be opened, so a consumer handles its path before it is read. */
+	let pending: string | undefined;
+	const enter = (relative: string) => {
+		if (options.followSymlinks) {
+			const fullPath = pathMod.join(root, relative);
+			let real = fullPath;
+			try {
+				real = fs.realpathSync ? fs.realpathSync(fullPath) : fullPath;
+			} catch {
+				return;
+			}
+			if (visited.has(real)) return;
+			visited.add(real);
+		}
+		descend(relative);
+	};
 	return generate<string>(() => {
 		if (!stack) {
 			stack = [];
 			descend(relativeDir);
+		}
+		if (pending !== undefined) {
+			enter(pending);
+			pending = undefined;
 		}
 		const frame = stack[stack.length - 1];
 		if (!frame) return end();
@@ -573,22 +593,11 @@ function walkNodeDirectorySync(
 				isFile = true;
 			}
 		}
-		const matched = (!options.onlyFiles || isFile) && matchGlob(pattern, relative, Boolean(options.dot));
-		const found = matched ? emit(options.absolute ? pathMod.resolve(root, relative) : relative) : undefined;
-		if (isDirectory) {
-			if (options.followSymlinks) {
-				let real = fullPath;
-				try {
-					real = fs.realpathSync ? fs.realpathSync(fullPath) : fullPath;
-				} catch {
-					return found;
-				}
-				if (visited.has(real)) return found;
-				visited.add(real);
-			}
-			descend(relative);
+		if (isDirectory) pending = relative;
+		if ((!options.onlyFiles || isFile) && matchGlob(pattern, relative, Boolean(options.dot))) {
+			return emit(options.absolute ? pathMod.resolve(root, relative) : relative);
 		}
-		return found;
+		return undefined;
 	});
 }
 
