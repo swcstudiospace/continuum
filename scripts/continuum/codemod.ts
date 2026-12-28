@@ -246,6 +246,18 @@ function mentions(node: ts.Node, names: ReadonlySet<string>): boolean {
 	return node.forEachChild(child => (mentions(child, names) ? true : undefined)) === true;
 }
 
+/** Whether `loop`'s header holds a loop of its own, which is copied as written rather than rewritten. */
+function loopInHeader(loop: ts.IterationStatement): boolean {
+	const contains = (node: ts.Node): boolean =>
+		isLoop(node) || node.forEachChild(child => (contains(child) ? true : undefined)) === true;
+	const header = ts.isForStatement(loop)
+		? [loop.initializer, loop.condition, loop.incrementor]
+		: ts.isWhileStatement(loop) || ts.isDoStatement(loop)
+			? [loop.expression]
+			: [];
+	return header.some(node => node !== undefined && contains(node));
+}
+
 /** Whether an assignment to `target`, plain or destructuring, rebinds `name`. */
 function rebinds(target: ts.Node, name: string): boolean {
 	if (ts.isIdentifier(target)) return target.text === name;
@@ -406,7 +418,9 @@ function splice(edit: Edit, node: ts.Node, ctx: Ctx): string {
 function statementsOf(edit: Edit, body: ts.Statement, ctx: Ctx): string {
 	const emitted = emit(edit, body, ctx);
 	if (!ts.isBlock(body)) return ts.isEmptyStatement(body) ? "" : emitted;
-	return emitted.slice(emitted.indexOf("{") + 1, emitted.lastIndexOf("}"));
+	// The brace's own offset: a comment before it may hold a `{` of its own.
+	const open = body.getStart(edit.source) - body.pos;
+	return emitted.slice(open + 1, emitted.lastIndexOf("}"));
 }
 
 interface Callback {
@@ -597,6 +611,7 @@ function emitLoop(edit: Edit, loop: ts.IterationStatement, ctx: Ctx): string {
 		if (delegated) return delegated;
 	}
 	if (declaresVar(loop)) return manual(edit, loop, ctx, "declares a function-scoped var");
+	if (loopInHeader(loop)) return manual(edit, loop, ctx, "has a loop inside its header");
 	if (facts.yields) return manual(edit, loop, ctx, "yields");
 	if (facts.awaits && strandsProducers(edit, loop)) return manual(edit, loop, ctx, "marks itself idle; use drain()");
 	if (facts.labels) return manual(edit, loop, ctx, "uses labels");
@@ -673,6 +688,12 @@ function emitFor(edit: Edit, loop: ts.ForStatement, ctx: Ctx, facts: Facts, anno
 	const suffix = facts.awaits ? "Async" : "";
 	const asynchronous = facts.awaits ? "await " : "";
 	const counter = condition ? counterOf(edit, loop) : undefined;
+	// `continue` runs the header from inside the body's scope, where a redeclared name would hide it.
+	const declaredInBody = bodyDeclarations(statement);
+	const hidden = [condition, incrementor].some(node => node && mentions(node, declaredInBody));
+	if (facts.continues && (hidden || (counter && declaredInBody.has(counter.name)))) {
+		return manual(edit, loop, ctx, "redeclares a name its header uses and continues");
+	}
 	if (counter) {
 		const test = textOf(edit, condition!);
 		if (facts.awaits || holdsTurn(statement)) {

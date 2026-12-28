@@ -475,6 +475,32 @@ describe("loop codemod", () => {
 		expect(log).toEqual(["1", "2", "3"]);
 	});
 
+	it("reports a loop inside another loop's header, and a header name a continuing body hides", () => {
+		const header = "function f(xs: number[]) { for (let i = 0; i < count(() => { for (;;) {} }); i++) log(i); }\n";
+		const hidden =
+			"function g(n: number) { for (let i = 0; i < n; i++) { { const i = 9; if (i) continue; } const i = 1; } }\n";
+		expect(transform("h.ts", header).manual).toEqual(["h.ts:1 has a loop inside its header"]);
+		expect(transform("s.ts", hidden).manual).toEqual(["s.ts:1 redeclares a name its header uses and continues"]);
+	});
+
+	it("finds a loop body's brace past a comment that holds one", async () => {
+		const source = [
+			"export function count(log: number[]): void {",
+			"\tlet n = 0;",
+			"\tfor (; n < 3; ) /* { */ {",
+			"\t\tlog.push(n++);",
+			"\t}",
+			"}",
+		].join("\n");
+		const rewritten = transform("brace.ts", source);
+		expect(rewritten.manual).toEqual([]);
+		// The loaded module is the fixture above.
+		const program = (await load(rewritten.output)) as unknown as { count(log: number[]): void };
+		const log: number[] = [];
+		program.count(log);
+		expect(log).toEqual([0, 1, 2]);
+	});
+
 	it("leaves a drain loop whose idle reset follows an enclosing block", () => {
 		const nested = [
 			"async function pump(q: Q, on: boolean) {",
