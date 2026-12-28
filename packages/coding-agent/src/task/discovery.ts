@@ -34,6 +34,7 @@ import { loadBundledAgents } from "./agents";
 import { type AgentFileCache, createAgentFileCache } from "./discovery-cache";
 import type { AgentSource } from "./task-details";
 import type { AgentDefinition } from "./types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const enum PluginAgentSources {
 	None = 0,
@@ -107,13 +108,13 @@ async function loadAgentsFromDir(
 		),
 	]);
 	const agents: AgentDefinition[] = [];
-	for (const parsed of loaded) {
-		if (!parsed) continue;
+	each(loaded, parsed => {
+		if (!parsed) return;
 		// Claude Code's `skills` preloads the skills it names (OMP's `autoloadSkills`) and limits none.
 		const fields = claudeDialect && parsed.skills !== undefined ? { ...parsed, skills: undefined } : parsed;
 		if (pluginRoot === undefined) {
 			agents.push(fields.source === source ? fields : { ...fields, source });
-			continue;
+			return;
 		}
 		// The cache is independent of plugin context; don't mutate the parsed entry.
 		const agent = { ...fields, source, systemPrompt: substitutePluginRoot(fields.systemPrompt, pluginRoot) };
@@ -124,7 +125,7 @@ async function loadAgentsFromDir(
 			if (agent.spawns === undefined && agent.tools?.includes("task")) agent.spawns = "*";
 		}
 		agents.push(agent);
-	}
+	});
 	return { dir, agents };
 }
 
@@ -190,13 +191,13 @@ export async function discoverAgents(
 	const directories = [...native, ...packages, ...marketplace];
 	const seen = new Set<string>();
 	const loadedAgents: AgentDefinition[] = [];
-	for (const { agents } of directories) {
-		for (const agent of agents) {
-			if (seen.has(agent.name)) continue;
+	each(directories, ({ agents }) => {
+		each(agents, agent => {
+			if (seen.has(agent.name)) return;
 			seen.add(agent.name);
 			loadedAgents.push(agent);
-		}
-	}
+		});
+	});
 
 	const bundledAgents = loadBundledAgents().filter(agent => {
 		if (seen.has(agent.name)) return false;

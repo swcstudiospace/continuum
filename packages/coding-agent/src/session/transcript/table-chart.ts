@@ -13,6 +13,7 @@ import { lexMarkdown, linkDefinitions, type Token, type Tokens } from "@oh-my-pi
 import { buildChart, type ChartPlan, planChart, shouldJudge, worthCharting } from "../../auto-graph/chart-plan";
 import { renderChartSvg } from "../../auto-graph/chart-svg";
 import { analyzeTable, type TableAnalysis } from "../../auto-graph/table-data";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * `smart`: a model refines the local guess where meaning decides (kind,
@@ -107,10 +108,21 @@ export function splitTableCharts(markdown: string, streaming: boolean): ChartSeg
 	// The last table followed by another block is final: everything up to it never changes again.
 	let end = -1;
 	let blockAfter = false;
-	for (let i = tail.length - 1; i >= 0 && end < 0; i--) {
-		const token = tail[i]!;
-		if (isTable(token) && blockAfter) end = i;
-		else if (token.type !== "space") blockAfter = true;
+	{
+		let cursor = tail.length - 1;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i >= 0 && end < 0)) return BREAK;
+			const token = tail[i]!;
+			if (isTable(token) && blockAfter) end = i;
+			else if (token.type !== "space") blockAfter = true;
+
+			if (budget === 0) {
+				cursor = i - 1;
+				return;
+			}
+			return spin(i - 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	let head = kept ? { segments: kept.segments, prose: kept.prose } : { segments: [] as ChartSegment[], prose: "" };
 	if (end >= 0) {
@@ -125,7 +137,19 @@ export function splitTableCharts(markdown: string, streaming: boolean): ChartSeg
 	}
 	// No table after `end` has a following block yet; leave that tail as markdown.
 	let prose = head.prose;
-	for (let i = end + 1; i < tail.length; i++) prose += tail[i]!.raw;
+	{
+		let cursor2 = end + 1;
+		const spin2 = (i: number, budget2: number): Break | undefined => {
+			if (!(i < tail.length)) return BREAK;
+			prose += tail[i]!.raw;
+			if (budget2 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
+	}
 	const segments = head.segments.slice();
 	if (prose.trim() || segments.length === 0) segments.push({ kind: "markdown", text: prose });
 	return segments;
@@ -148,14 +172,14 @@ function walk(
 	prose: string,
 ): { segments: readonly ChartSegment[]; prose: string } {
 	let out: ChartSegment[] | undefined;
-	for (const token of tokens) {
+	each(tokens, token => {
 		prose += token.raw;
-		if (!isTable(token)) continue;
+		if (!isTable(token)) return;
 		const entry = chartEntry(token);
-		if (!entry.guess || entry.chart === null) continue;
+		if (!entry.guess || entry.chart === null) return;
 		(out ??= segments.slice()).push({ kind: "markdown", text: prose }, { kind: "chart", table: token });
 		prose = "";
-	}
+	});
 	return { segments: out ?? segments, prose };
 }
 

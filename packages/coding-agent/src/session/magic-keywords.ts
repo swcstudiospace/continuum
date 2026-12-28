@@ -1,5 +1,6 @@
 import { MAGIC_KEYWORDS } from "../modes/magic-keywords";
 import { keywordInProse, maskNonProse } from "../modes/view-model/prompt/markdown-prose";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Characters that bind a magic keyword into an identifier or path segment. */
 const LEFT_BOUNDARY = String.raw`(?<![\p{L}\p{N}_./\\-])(?<!::)`;
@@ -59,16 +60,17 @@ export function magicKeywordRanges(
 ): { readonly from: number; readonly to: number; readonly word: string }[] {
 	const ranges: { from: number; to: number; word: string }[] = [];
 	let masked: string | undefined;
-	for (const word of words) {
-		if (!text.includes(word)) continue;
+	each(words, word => {
+		if (!text.includes(word)) return;
 		masked ??= maskNonProse(text);
 		let pattern = globalMatchers.get(word);
 		if (!pattern) {
 			pattern = magicKeywordRegex(word, "g");
 			globalMatchers.set(word, pattern);
 		}
-		for (const match of masked.matchAll(pattern))
+		each(masked.matchAll(pattern), match => {
 			ranges.push({ from: match.index, to: match.index + match[0].length, word });
-	}
+		});
+	});
 	return ranges.sort((a, b) => a.from - b.from);
 }

@@ -6,6 +6,7 @@ import { authPolicyFor, loginIdForScope, providerDisplayName } from "@oh-my-pi/p
 import { formatDuration } from "@oh-my-pi/pi-utils";
 import type { UsageAccountIdentity } from "../slash-commands/helpers/usage-accounts";
 import { noticeAccountLabel } from "./reset-expiry";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const DAY_MS = 24 * 3_600_000;
 /** The TUI warns once in each of a login's last this many days. */
@@ -47,20 +48,20 @@ export function claimLoginExpiryNotices(
 	claim: (key: string, expiresAtMs: number) => boolean,
 ): string[] {
 	const notices: string[] = [];
-	for (const account of accounts) {
+	each(accounts, account => {
 		const deadline = loginDeadline(account);
-		if (!deadline) continue;
+		if (!deadline) return;
 		const remainingMs = deadline.endsAtMs - nowMs;
 		const daysLeft = Math.ceil(remainingMs / DAY_MS);
-		if (daysLeft < 1 || daysLeft > NOTICE_DAYS) continue;
+		if (daysLeft < 1 || daysLeft > NOTICE_DAYS) return;
 		const identity = `${account.accountId ?? account.email ?? ""}|${account.orgId ?? ""}`;
 		const key = `login-expiry|${account.provider}|${identity}|${daysLeft}`;
 		// A last token refresh can push the deadline back by hours; the claim must outlive that.
-		if (!claim(key, deadline.endsAtMs + DAY_MS)) continue;
+		if (!claim(key, deadline.endsAtMs + DAY_MS)) return;
 		const label = noticeAccountLabel(account);
 		const login = `${providerDisplayName(account.provider)} login${label ? ` for ${label}` : ""}`;
 		const command = `/login ${loginIdForScope(account.provider, account.scope)}`;
 		notices.push(`${login} expires in ${formatDuration(remainingMs)}. Run ${command} to renew it.`);
-	}
+	});
 	return notices;
 }

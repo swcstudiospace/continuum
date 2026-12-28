@@ -103,6 +103,15 @@ export {
 import { formatExitCodeNotice } from "../tools/details/bash";
 import { formatOutputNotice } from "../tools/output-meta-format";
 import { titleTextFromSkillPrompt } from "./transcript/skill-title-input";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Logs error turns so their actual cause is available outside the session
@@ -139,8 +148,8 @@ const TITLE_DRIFT_TURN_CHARS = 1000;
  */
 export function sanitizeAssistantForReparentedHistory(message: AssistantMessage): AssistantMessage {
 	const content: AssistantMessage["content"] = [];
-	for (const block of message.content) {
-		if (block.type === "redactedThinking" || block.type === "anthropicServerTool") continue;
+	each(message.content, block => {
+		if (block.type === "redactedThinking" || block.type === "anthropicServerTool") return;
 		if (block.type === "thinking") {
 			// Signatures are replay-bound and go; summary and narration state are provenance and stay.
 			content.push({
@@ -149,10 +158,10 @@ export function sanitizeAssistantForReparentedHistory(message: AssistantMessage)
 				...(block.summary !== undefined && { summary: block.summary }),
 				...(block.narration && { narration: true }),
 			});
-			continue;
+			return;
 		}
 		content.push(block);
-	}
+	});
 	return { ...message, content, providerPayload: undefined };
 }
 
@@ -165,16 +174,41 @@ export function dedupeEphemeralReply(text: string, maxBytes = EPHEMERAL_REPLY_MA
 	const lines = text.split("\n");
 	const out: string[] = [];
 	let i = 0;
-	while (i < lines.length) {
-		let j = i + 1;
-		while (j < lines.length && lines[j] === lines[i]) j++;
-		const runLen = j - i;
-		if (runLen > 3) {
-			out.push(lines[i], `[…${runLen}×]`);
-		} else {
-			for (let k = 0; k < runLen; k++) out.push(lines[i]);
-		}
-		i = j;
+	{
+		const spin3 = (budget: number): Break | undefined => {
+			if (!(i < lines.length)) return BREAK;
+			let j = i + 1;
+			{
+				const spin = (budget2: number): Break | undefined => {
+					if (!(j < lines.length && lines[j] === lines[i])) return BREAK;
+					j++;
+					return budget2 === 0 ? undefined : spin(budget2 - 1);
+				};
+				unfold(() => spin(64));
+			}
+			const runLen = j - i;
+			if (runLen > 3) {
+				out.push(lines[i], `[…${runLen}×]`);
+			} else {
+				{
+					let cursor = 0;
+					const spin2 = (k: number, budget3: number): Break | undefined => {
+						if (!(k < runLen)) return BREAK;
+						out.push(lines[i]);
+						if (budget3 === 0) {
+							cursor = k + 1;
+							return;
+						}
+						return spin2(k + 1, budget3 - 1);
+					};
+					unfold(() => spin2(cursor, 64));
+				}
+			}
+			i = j;
+
+			return budget === 0 ? undefined : spin3(budget - 1);
+		};
+		unfold(() => spin3(64));
 	}
 	const result = out.join("\n");
 	if (Buffer.byteLength(result, "utf8") <= maxBytes) return result;
@@ -183,7 +217,14 @@ export function dedupeEphemeralReply(text: string, maxBytes = EPHEMERAL_REPLY_MA
 	// Cut on a UTF-8 character boundary: back off continuation bytes (10xxxxxx)
 	// so a multi-byte character straddling the budget is dropped whole.
 	let cut = Math.max(0, maxBytes - Buffer.byteLength(suffix, "utf8"));
-	while (cut > 0 && (bytes[cut] & 0xc0) === 0x80) cut--;
+	{
+		const spin4 = (budget4: number): Break | undefined => {
+			if (!(cut > 0 && (bytes[cut] & 0xc0) === 0x80)) return BREAK;
+			cut--;
+			return budget4 === 0 ? undefined : spin4(budget4 - 1);
+		};
+		unfold(() => spin4(64));
+	}
 	return bytes.toString("utf8", 0, cut) + suffix;
 }
 
@@ -197,19 +238,40 @@ export function dedupeEphemeralReply(text: string, maxBytes = EPHEMERAL_REPLY_MA
 export function buildReplanTitleContext(messages: AgentMessage[]): string {
 	const recent: TitleConversationTurn[] = [];
 	let i = messages.length - 1;
-	for (; i >= 0 && recent.length < REPLAN_TITLE_CONTEXT_TURN_LIMIT; i--) {
-		const message = messages[i];
-		if (!message) continue;
-		const turn = titleConversationTurnFromMessage(message);
-		if (turn) recent.push(turn);
+	{
+		const spin5 = (budget5: number): Break | undefined => {
+			if (!(i >= 0 && recent.length < REPLAN_TITLE_CONTEXT_TURN_LIMIT)) return BREAK;
+			const message = messages[i];
+			if (!message) {
+				i--;
+				return budget5 === 0 ? undefined : spin5(budget5 - 1);
+			}
+			const turn = titleConversationTurnFromMessage(message);
+			if (turn) recent.push(turn);
+
+			i--;
+			return budget5 === 0 ? undefined : spin5(budget5 - 1);
+		};
+		unfold(() => spin5(64));
 	}
 	recent.reverse();
 	// Earlier user turns outside the window, oldest first.
 	const earlierUsers: TitleConversationTurn[] = [];
-	for (let j = 0; j <= i; j++) {
-		const message = messages[j];
-		const turn = message && titleConversationTurnFromMessage(message);
-		if (turn?.role === "user") earlierUsers.push(turn);
+	{
+		let cursor2 = 0;
+		const spin6 = (j: number, budget6: number): Break | undefined => {
+			if (!(j <= i)) return BREAK;
+			const message = messages[j];
+			const turn = message && titleConversationTurnFromMessage(message);
+			if (turn?.role === "user") earlierUsers.push(turn);
+
+			if (budget6 === 0) {
+				cursor2 = j + 1;
+				return;
+			}
+			return spin6(j + 1, budget6 - 1);
+		};
+		unfold(() => spin6(cursor2, 64));
 	}
 	const anchors: TitleConversationTurn[] = [];
 	const opening = earlierUsers[0];
@@ -254,23 +316,49 @@ export function buildTitleDriftTurns(messages: readonly AgentMessage[]): TitleDr
 	const turns: TitleDriftTurn[] = [];
 	let chars = 0;
 	let i = messages.length - 1;
-	for (; i >= 0; i--) {
-		const turn = titleDriftTurn(messages[i]);
-		if (!turn) continue;
-		if (turns.length > 0 && chars + turn.text.length > TITLE_DRIFT_CONTEXT_CHARS) break;
-		turns.push(turn);
-		chars += turn.text.length;
+	{
+		const spin7 = (budget7: number): Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			const turn = titleDriftTurn(messages[i]);
+			if (!turn) {
+				i--;
+				return budget7 === 0 ? undefined : spin7(budget7 - 1);
+			}
+			if (turns.length > 0 && chars + turn.text.length > TITLE_DRIFT_CONTEXT_CHARS) return BREAK;
+			turns.push(turn);
+			chars += turn.text.length;
+
+			i--;
+			return budget7 === 0 ? undefined : spin7(budget7 - 1);
+		};
+		unfold(() => spin7(64));
 	}
 	turns.reverse();
 	if (turns.some(turn => turn.role === "user")) return turns;
-	for (; i >= 0; i--) {
-		const anchor = titleDriftTurn(messages[i]);
-		if (anchor?.role !== "user") continue;
-		let start = 0;
-		while (start < turns.length - 1 && chars + anchor.text.length > TITLE_DRIFT_CONTEXT_CHARS) {
-			chars -= turns[start++]!.text.length;
+	{
+		const spin9 = (budget8: number): Returned<TitleDriftTurn[]> | Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			const anchor = titleDriftTurn(messages[i]);
+			if (anchor?.role !== "user") {
+				i--;
+				return budget8 === 0 ? undefined : spin9(budget8 - 1);
+			}
+			let start = 0;
+			{
+				const spin8 = (budget9: number): Break | undefined => {
+					if (!(start < turns.length - 1 && chars + anchor.text.length > TITLE_DRIFT_CONTEXT_CHARS)) return BREAK;
+					chars -= turns[start++]!.text.length;
+
+					return budget9 === 0 ? undefined : spin8(budget9 - 1);
+				};
+				unfold(() => spin8(64));
+			}
+			return returning([anchor, ...turns.slice(start)]);
+		};
+		{
+			const walked = unfold(() => spin9(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
-		return [anchor, ...turns.slice(start)];
 	}
 	return turns;
 }
@@ -322,22 +410,22 @@ function textFromContent(content: unknown): string {
 	if (typeof content === "string") return content.trim();
 	if (!Array.isArray(content)) return "";
 	const parts: string[] = [];
-	for (const block of content) {
-		if (!isRecord(block) || block.type !== "text" || typeof block.text !== "string") continue;
+	each(content, block => {
+		if (!isRecord(block) || block.type !== "text" || typeof block.text !== "string") return;
 		const text = block.text.trim();
 		if (text) parts.push(text);
-	}
+	});
 	return parts.join("\n\n");
 }
 
 function thinkingFromContent(content: unknown): string {
 	if (!Array.isArray(content)) return "";
 	const parts: string[] = [];
-	for (const block of content) {
-		if (!isRecord(block) || block.type !== "thinking" || typeof block.thinking !== "string") continue;
+	each(content, block => {
+		if (!isRecord(block) || block.type !== "thinking" || typeof block.thinking !== "string") return;
 		const thinking = block.thinking.trim();
 		if (thinking) parts.push(thinking);
-	}
+	});
 	return parts.join("\n\n");
 }
 
@@ -526,21 +614,33 @@ export function demoteInterruptedThinking(
 ): DemotedInterruptedThinking | undefined {
 	const content = message.content;
 	let scanEnd = content.length;
-	while (scanEnd > 0) {
-		const block = content[scanEnd - 1]!;
-		if (block.type !== "text" || block.text.trim().length > 0) {
-			break;
-		}
-		scanEnd--;
+	{
+		const spin10 = (budget10: number): Break | undefined => {
+			if (!(scanEnd > 0)) return BREAK;
+			const block = content[scanEnd - 1]!;
+			if (block.type !== "text" || block.text.trim().length > 0) {
+				return BREAK;
+			}
+			scanEnd--;
+
+			return budget10 === 0 ? undefined : spin10(budget10 - 1);
+		};
+		unfold(() => spin10(64));
 	}
 
 	let runStart = scanEnd;
-	while (runStart > 0) {
-		const block = content[runStart - 1]!;
-		if (block.type !== "thinking" || block.thinking.trim().length === 0 || block.thinkingSignature) {
-			break;
-		}
-		runStart--;
+	{
+		const spin11 = (budget11: number): Break | undefined => {
+			if (!(runStart > 0)) return BREAK;
+			const block = content[runStart - 1]!;
+			if (block.type !== "thinking" || block.thinking.trim().length === 0 || block.thinkingSignature) {
+				return BREAK;
+			}
+			runStart--;
+
+			return budget11 === 0 ? undefined : spin11(budget11 - 1);
+		};
+		unfold(() => spin11(64));
 	}
 
 	const blockCount = scanEnd - runStart;
@@ -549,11 +649,22 @@ export function demoteInterruptedThinking(
 	}
 
 	const reasoningBlocks: string[] = [];
-	for (let index = runStart; index < scanEnd; index++) {
-		const block = content[index]!;
-		if (block.type === "thinking") {
-			reasoningBlocks.push(block.thinking.trim());
-		}
+	{
+		let cursor3 = runStart;
+		const spin12 = (index: number, budget12: number): Break | undefined => {
+			if (!(index < scanEnd)) return BREAK;
+			const block = content[index]!;
+			if (block.type === "thinking") {
+				reasoningBlocks.push(block.thinking.trim());
+			}
+
+			if (budget12 === 0) {
+				cursor3 = index + 1;
+				return;
+			}
+			return spin12(index + 1, budget12 - 1);
+		};
+		unfold(() => spin12(cursor3, 64));
 	}
 
 	return {
@@ -742,17 +853,17 @@ export function stripInternalDetailsFields<T>(details: T | undefined): T | undef
 	if (details == null || typeof details !== "object") return details;
 	const obj = details as Record<string, unknown>;
 	let hit = false;
-	for (const key of INTERNAL_DETAILS_FIELDS) {
+	firstKernel(INTERNAL_DETAILS_FIELDS, key => {
 		if (key in obj) {
 			hit = true;
-			break;
+			return BREAK;
 		}
-	}
+	});
 	if (!hit) return details;
 	const cleaned: Record<string, unknown> = { ...obj };
-	for (const key of INTERNAL_DETAILS_FIELDS) {
+	each(INTERNAL_DETAILS_FIELDS, key => {
 		delete cleaned[key];
-	}
+	});
 	return cleaned as T;
 }
 
@@ -785,27 +896,27 @@ function renderSteeringEnvelope(message: string): string {
 function getArrayContentText(content: UserContentBlock[]): string {
 	let firstText: string | undefined;
 	let textParts: string[] | undefined;
-	for (const part of content) {
-		if (part.type !== "text") continue;
+	each(content, part => {
+		if (part.type !== "text") return;
 		if (firstText === undefined) {
 			firstText = part.text;
-			continue;
+			return;
 		}
 		if (textParts === undefined) {
 			textParts = [firstText];
 		}
 		textParts.push(part.text);
-	}
+	});
 	return textParts === undefined ? (firstText ?? "") : textParts.join("\n");
 }
 
 function getArrayContentImages(content: UserContentBlock[]): ImageContent[] {
 	let images: ImageContent[] | undefined;
-	for (const part of content) {
-		if (part.type !== "image") continue;
+	each(content, part => {
+		if (part.type !== "image") return;
 		if (images === undefined) images = [];
 		images.push(part);
-	}
+	});
 	return images ?? [];
 }
 
@@ -837,9 +948,9 @@ function wrapSteeringUserMessage(message: SteeringUserMessage): UserMessage {
 	const text = getArrayContentText(message.content);
 	if (text.length === 0) return message.role === "user" ? message : userMessage;
 	const content: UserContentBlock[] = [{ type: "text", text: renderSteeringEnvelope(text) }];
-	for (const part of message.content) {
+	each(message.content, part => {
 		if (part.type !== "text") content.push(part);
-	}
+	});
 	return { ...userMessage, content };
 }
 
@@ -856,19 +967,33 @@ export function wrapSteeringForModel(messages: AgentMessage[]): AgentMessage[] {
 	// the assistant's reply buried it — rewriting already-cached prefix bytes and
 	// busting the provider prompt cache from that message onward on the next turn.
 	let wrappedMessages: AgentMessage[] | undefined;
-	for (let i = 0; i < messages.length; i++) {
-		const message = messages[i];
-		if (!isSteeringUserMessage(message)) continue;
-		let wrappedMessage = steeringWrapperCache.get(message);
-		if (wrappedMessage === undefined) {
-			wrappedMessage = wrapSteeringUserMessage(message);
-			steeringWrapperCache.set(message, wrappedMessage);
-		}
-		if (wrappedMessage === message) continue;
-		if (wrappedMessages === undefined) {
-			wrappedMessages = messages.slice();
-		}
-		wrappedMessages[i] = wrappedMessage;
+	{
+		let i = 0;
+		const spin13 = (budget13: number): Break | undefined => {
+			if (!(i < messages.length)) return BREAK;
+			const message = messages[i];
+			if (!isSteeringUserMessage(message)) {
+				i++;
+				return budget13 === 0 ? undefined : spin13(budget13 - 1);
+			}
+			let wrappedMessage = steeringWrapperCache.get(message);
+			if (wrappedMessage === undefined) {
+				wrappedMessage = wrapSteeringUserMessage(message);
+				steeringWrapperCache.set(message, wrappedMessage);
+			}
+			if (wrappedMessage === message) {
+				i++;
+				return budget13 === 0 ? undefined : spin13(budget13 - 1);
+			}
+			if (wrappedMessages === undefined) {
+				wrappedMessages = messages.slice();
+			}
+			wrappedMessages[i] = wrappedMessage;
+
+			i++;
+			return budget13 === 0 ? undefined : spin13(budget13 - 1);
+		};
+		unfold(() => spin13(64));
 	}
 	return wrappedMessages ?? messages;
 }
@@ -882,13 +1007,13 @@ interface StripContentResult {
 function stripImagesFromArrayContent(content: UserContentBlock[]): StripContentResult {
 	let removed = 0;
 	const kept: UserContentBlock[] = [];
-	for (const part of content) {
+	each(content, part => {
 		if (part.type === "image") {
 			removed++;
 		} else {
 			kept.push(part);
 		}
-	}
+	});
 	if (removed === 0) {
 		return { content, removed };
 	}
@@ -948,7 +1073,7 @@ function stripImagesFromMessageContent(message: AgentMessage): number {
 			if (details && Array.isArray(details.images)) {
 				const original = details.images as unknown[];
 				const kept: unknown[] = [];
-				for (const candidate of original) {
+				each(original, candidate => {
 					const looksLikeImageBlock =
 						!!candidate && typeof candidate === "object" && (candidate as { type?: unknown }).type === "image";
 					if (looksLikeImageBlock) {
@@ -956,7 +1081,7 @@ function stripImagesFromMessageContent(message: AgentMessage): number {
 					} else {
 						kept.push(candidate);
 					}
-				}
+				});
 				if (kept.length !== original.length) {
 					details.images = kept;
 				}
@@ -965,12 +1090,12 @@ function stripImagesFromMessageContent(message: AgentMessage): number {
 		}
 		case "fileMention": {
 			let removed = 0;
-			for (const file of message.files) {
+			each(message.files, file => {
 				if (file.image) {
 					file.image = undefined;
 					removed++;
 				}
-			}
+			});
 			return removed;
 		}
 		default:
@@ -994,27 +1119,41 @@ function stripImagesFromMessageContent(message: AgentMessage): number {
  */
 export function replaceLlmImagesWithText(messages: Message[], placeholder: string): Message[] {
 	let out: Message[] | undefined;
-	for (let i = 0; i < messages.length; i++) {
-		const msg = messages[i];
-		if (msg.role !== "user" && msg.role !== "developer" && msg.role !== "toolResult") continue;
-		const content = msg.content;
-		if (!Array.isArray(content) || !content.some(part => part.type === "image" || part.type === "video")) continue;
-		const replaced: UserContentBlock[] = [];
-		for (const part of content) {
-			if (part.type === "video") {
-				replaced.push({ ...part, preview: undefined });
-				continue;
+	{
+		let i = 0;
+		const spin14 = (budget14: number): Break | undefined => {
+			if (!(i < messages.length)) return BREAK;
+			const msg = messages[i];
+			if (msg.role !== "user" && msg.role !== "developer" && msg.role !== "toolResult") {
+				i++;
+				return budget14 === 0 ? undefined : spin14(budget14 - 1);
 			}
-			if (part.type !== "image") {
-				replaced.push(part);
-				continue;
+			const content = msg.content;
+			if (!Array.isArray(content) || !content.some(part => part.type === "image" || part.type === "video")) {
+				i++;
+				return budget14 === 0 ? undefined : spin14(budget14 - 1);
 			}
-			const prev = replaced[replaced.length - 1];
-			if (prev?.type === "text" && prev.text === placeholder) continue;
-			replaced.push({ type: "text", text: placeholder });
-		}
-		if (out === undefined) out = messages.slice();
-		out[i] = { ...msg, content: replaced } as Message;
+			const replaced: UserContentBlock[] = [];
+			each(content, part => {
+				if (part.type === "video") {
+					replaced.push({ ...part, preview: undefined });
+					return;
+				}
+				if (part.type !== "image") {
+					replaced.push(part);
+					return;
+				}
+				const prev = replaced[replaced.length - 1];
+				if (prev?.type === "text" && prev.text === placeholder) return;
+				replaced.push({ type: "text", text: placeholder });
+			});
+			if (out === undefined) out = messages.slice();
+			out[i] = { ...msg, content: replaced } as Message;
+
+			i++;
+			return budget14 === 0 ? undefined : spin14(budget14 - 1);
+		};
+		unfold(() => spin14(64));
 	}
 	return out ?? messages;
 }
@@ -1231,11 +1370,11 @@ registerMessageCacheInvalidator(message => {
 function liveDelegationConversation(details: unknown): LiveDelegationDetails["conversation"] {
 	if (!isRecord(details) || !Array.isArray(details.conversation)) return [];
 	const turns: LiveDelegationDetails["conversation"] = [];
-	for (const turn of details.conversation) {
-		if (!isRecord(turn) || typeof turn.text !== "string") continue;
-		if (turn.role !== "user" && turn.role !== "assistant") continue;
+	each(details.conversation, turn => {
+		if (!isRecord(turn) || typeof turn.text !== "string") return;
+		if (turn.role !== "user" && turn.role !== "assistant") return;
 		turns.push({ role: turn.role, text: turn.text });
-	}
+	});
 	return turns;
 }
 
@@ -1301,11 +1440,11 @@ function convertOneContent(m: AgentMessage, interruptedNext: boolean, obfuscator
 			}
 			if (mediaFiles.length > 0) {
 				const content: UserContentBlock[] = [{ type: "text" as const, text: mediaFiles.map(wrap).join("\n") }];
-				for (const file of mediaFiles) {
+				each(mediaFiles, file => {
 					if (file.video) content.push(file.video);
 					else if (file.image) content.push(file.image);
 					if (file.audio) content.push(file.audio);
-				}
+				});
 				out.push({
 					role: "user",
 					content,
@@ -1493,24 +1632,35 @@ function precedingVideoAttachments(
 	userIndex: number,
 ): Map<number, VideoAttachmentMeta> | undefined {
 	let byImageIndex: Map<number, VideoAttachmentMeta> | undefined;
-	for (let i = userIndex - 1; i >= 0; i--) {
-		const prev = messages[i];
-		if (!prev || prev.role !== "custom" || prev.display !== false) break;
-		if (prev.customType === "video-attachment" && isRecord(prev.details)) {
-			const idx = typeof prev.details.index === "number" ? prev.details.index : undefined;
-			const pathValue = typeof prev.details.path === "string" ? prev.details.path : undefined;
-			if (idx !== undefined && pathValue) {
-				const ref = typeof prev.details.ref === "number" ? prev.details.ref : undefined;
-				const videoId =
-					typeof prev.details.videoId === "string" && prev.details.videoId.length > 0
-						? prev.details.videoId
-						: `vid_${ref ?? idx}`;
-				const keptPath = typeof prev.details.keptPath === "string" ? prev.details.keptPath : undefined;
-				const mimeType = typeof prev.details.mimeType === "string" ? prev.details.mimeType : "video/mp4";
-				byImageIndex ??= new Map();
-				byImageIndex.set(idx, { index: idx, videoId, sourcePath: keptPath ?? pathValue, mimeType });
+	{
+		let cursor4 = userIndex - 1;
+		const spin15 = (i: number, budget15: number): Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			const prev = messages[i];
+			if (!prev || prev.role !== "custom" || prev.display !== false) return BREAK;
+			if (prev.customType === "video-attachment" && isRecord(prev.details)) {
+				const idx = typeof prev.details.index === "number" ? prev.details.index : undefined;
+				const pathValue = typeof prev.details.path === "string" ? prev.details.path : undefined;
+				if (idx !== undefined && pathValue) {
+					const ref = typeof prev.details.ref === "number" ? prev.details.ref : undefined;
+					const videoId =
+						typeof prev.details.videoId === "string" && prev.details.videoId.length > 0
+							? prev.details.videoId
+							: `vid_${ref ?? idx}`;
+					const keptPath = typeof prev.details.keptPath === "string" ? prev.details.keptPath : undefined;
+					const mimeType = typeof prev.details.mimeType === "string" ? prev.details.mimeType : "video/mp4";
+					byImageIndex ??= new Map();
+					byImageIndex.set(idx, { index: idx, videoId, sourcePath: keptPath ?? pathValue, mimeType });
+				}
 			}
-		}
+
+			if (budget15 === 0) {
+				cursor4 = i - 1;
+				return;
+			}
+			return spin15(i - 1, budget15 - 1);
+		};
+		unfold(() => spin15(cursor4, 64));
 	}
 	return byImageIndex;
 }
@@ -1624,18 +1774,25 @@ export function convertMessagesForContextView(messages: AgentMessage[], model?: 
 	const takesVideo = model !== undefined && takesVideoReferences(model);
 	const result: ContextViewMessage[] = [];
 	const voice: VoiceScope = { open: false };
-	for (let sourceIndex = 0; sourceIndex < modelMessages.length; sourceIndex++) {
-		for (const message of convertMessageAt(
-			modelMessages,
-			sourceIndex,
-			includeInterruptedThinking,
-			voice,
-			convertOne,
-			takesVideo,
-		)) {
-			const replay = toProviderReplayMessage(message);
-			if (replay) result.push({ message: replay, sourceIndex, convertedIndex: result.length });
-		}
+	{
+		let cursor5 = 0;
+		const spin16 = (sourceIndex: number, budget16: number): Break | undefined => {
+			if (!(sourceIndex < modelMessages.length)) return BREAK;
+			each(
+				convertMessageAt(modelMessages, sourceIndex, includeInterruptedThinking, voice, convertOne, takesVideo),
+				message => {
+					const replay = toProviderReplayMessage(message);
+					if (replay) result.push({ message: replay, sourceIndex, convertedIndex: result.length });
+				},
+			);
+
+			if (budget16 === 0) {
+				cursor5 = sourceIndex + 1;
+				return;
+			}
+			return spin16(sourceIndex + 1, budget16 - 1);
+		};
+		unfold(() => spin16(cursor5, 64));
 	}
 	return result;
 }
@@ -1662,10 +1819,10 @@ function convertOneCached(
 		return cached.fragment;
 	}
 	const fragment = convertOne(m, interruptedNext, obfuscator);
-	for (const message of fragment) {
+	each(fragment, message => {
 		copyPerCallContextMessage(message, m);
 		copySideRequestStart(message, m);
-	}
+	});
 	convertCache.set(m, { interruptedNext, projection: key, fragment });
 	return fragment;
 }
@@ -1747,13 +1904,26 @@ export function convertToLlm(messages: AgentMessage[], model?: Model, obfuscator
 	let prefixVoiceOpen = false;
 	const convert = (m: AgentMessage, interruptedNext: boolean) =>
 		convertOneCached(m, interruptedNext, obfuscator, projection);
-	for (let i = start; i < len; i++) {
-		if (i === len - 1) {
-			prefixOutputLen = out.length;
-			prefixVoiceOpen = voice.open;
-		}
-		const fragment = convertMessageAt(messages, i, includeInterruptedThinking, voice, convert, takesVideo);
-		for (const msg of fragment) out.push(msg);
+	{
+		let cursor6 = start;
+		const spin17 = (i: number, budget17: number): Break | undefined => {
+			if (!(i < len)) return BREAK;
+			if (i === len - 1) {
+				prefixOutputLen = out.length;
+				prefixVoiceOpen = voice.open;
+			}
+			const fragment = convertMessageAt(messages, i, includeInterruptedThinking, voice, convert, takesVideo);
+			each(fragment, msg => {
+				out.push(msg);
+			});
+
+			if (budget17 === 0) {
+				cursor6 = i + 1;
+				return;
+			}
+			return spin17(i + 1, budget17 - 1);
+		};
+		unfold(() => spin17(cursor6, 64));
 	}
 	if (len === 0) prefixOutputLen = 0;
 

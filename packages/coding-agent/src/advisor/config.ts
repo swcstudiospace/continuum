@@ -16,6 +16,7 @@ import {
 	type AdvisorSyncBacklog,
 	type WatchdogConfigDoc,
 } from "./advisor-config-types";
+import { type Break, BREAK, each, eachAsync, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export { ADVISOR_REVIEW_MODES, ADVISOR_SESSION_SCOPES, ADVISOR_SYNC_BACKLOG_MODES } from "./advisor-config-types";
 export type { AdvisorReviewMode, AdvisorSessionScope, AdvisorSyncBacklog } from "./advisor-config-types";
@@ -108,17 +109,17 @@ function parseWatchdogDoc(
 		warnings.push(`${path}: advisors must be a list — ignored`);
 	}
 	const entries: AdvisorYamlEntry[] = [];
-	for (const [index, rawEntry] of (Array.isArray(rawAdvisors) ? rawAdvisors : []).entries()) {
+	each((Array.isArray(rawAdvisors) ? rawAdvisors : []).entries(), ([index, rawEntry]) => {
 		const result = advisorEntrySchema(rawEntry);
 		if (result instanceof type.errors) {
 			const rawName =
 				rawEntry && typeof rawEntry === "object" ? (rawEntry as Record<string, unknown>).name : undefined;
 			const label = typeof rawName === "string" && rawName.trim() ? `"${rawName}"` : `#${index + 1}`;
 			warnings.push(`${path}: advisor ${label} dropped — ${result.summary}`);
-			continue;
+			return;
 		}
 		entries.push(result);
-	}
+	});
 	return { instructions, entries, sharedMaxNotesPerUpdate, warnings };
 }
 
@@ -202,17 +203,17 @@ export async function discoverAdvisorConfigs(cwd: string, agentDir?: string): Pr
 		logger.warn("Advisor config", { ...context, error: message });
 	};
 
-	for (const item of items) {
+	await eachAsync(items, async item => {
 		let parsed: unknown;
 		try {
 			parsed = YAML.parse(item.content);
 		} catch (err) {
 			warn(`${item.path}: failed to parse YAML (${String(err)}) — file skipped`, { path: item.path });
-			continue;
+			return;
 		}
 		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
 			warn(`${item.path}: expected a YAML mapping — file skipped`, { path: item.path });
-			continue;
+			return;
 		}
 		const {
 			instructions,
@@ -220,7 +221,9 @@ export async function discoverAdvisorConfigs(cwd: string, agentDir?: string): Pr
 			sharedMaxNotesPerUpdate: docSharedMaxNotes,
 			warnings: docWarnings,
 		} = parseWatchdogDoc(parsed as Record<string, unknown>, item.path);
-		for (const message of docWarnings) warn(message, { path: item.path });
+		each(docWarnings, message => {
+			warn(message, { path: item.path });
+		});
 
 		if (instructions?.trim()) {
 			const expanded = (await expandAtImports(instructions, item.path, imports)).trim();
@@ -229,7 +232,7 @@ export async function discoverAdvisorConfigs(cwd: string, agentDir?: string): Pr
 
 		if (docSharedMaxNotes !== undefined) sharedMaxNotesPerUpdate = docSharedMaxNotes;
 
-		for (const entry of entries) {
+		await eachAsync(entries, async entry => {
 			const slug = slugifyAdvisorName(entry.name);
 			const entryInstructions = entry.instructions?.trim()
 				? (await expandAtImports(entry.instructions, item.path, imports)).trim() || undefined
@@ -252,8 +255,8 @@ export async function discoverAdvisorConfigs(cwd: string, agentDir?: string): Pr
 				includeReasoning: entry.includeReasoning,
 				instructions: entryInstructions,
 			});
-		}
-	}
+		});
+	});
 
 	return {
 		advisors: [...advisors.values()],
@@ -325,7 +328,9 @@ export async function loadWatchdogConfigFile(filePath: string): Promise<Watchdog
 		parsed as Record<string, unknown>,
 		filePath,
 	);
-	for (const message of warnings) logger.warn("Advisor config", { path: filePath, error: message });
+	each(warnings, message => {
+		logger.warn("Advisor config", { path: filePath, error: message });
+	});
 	const advisors = entries.map(a => {
 		const advisor: AdvisorConfig = { name: a.name };
 		if (a.model?.trim()) advisor.model = a.model;
@@ -364,17 +369,39 @@ function appendYamlString(lines: string[], indent: string, key: string, value: s
 	}
 	const normalized = value.replaceAll("\r\n", "\n");
 	let trailingNewlines = 0;
-	for (let index = normalized.length - 1; index >= 0 && normalized[index] === "\n"; index--) {
-		trailingNewlines++;
+	{
+		let cursor = normalized.length - 1;
+		const spin = (index: number, budget: number): Break | undefined => {
+			if (!(index >= 0 && normalized[index] === "\n")) return BREAK;
+			trailingNewlines++;
+
+			if (budget === 0) {
+				cursor = index - 1;
+				return;
+			}
+			return spin(index - 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	const chomp = trailingNewlines === 0 ? "|2-" : trailingNewlines === 1 ? "|2" : "|2+";
 	const body = trailingNewlines === 0 ? normalized : normalized.slice(0, -trailingNewlines);
 	lines.push(`${indent}${key}: ${chomp}`);
-	for (const line of body.split("\n")) {
+	each(body.split("\n"), line => {
 		lines.push(`${indent}  ${line}`);
-	}
-	for (let index = 1; index < trailingNewlines; index++) {
-		lines.push(`${indent}  `);
+	});
+	{
+		let cursor2 = 1;
+		const spin2 = (index: number, budget2: number): Break | undefined => {
+			if (!(index < trailingNewlines)) return BREAK;
+			lines.push(`${indent}  `);
+
+			if (budget2 === 0) {
+				cursor2 = index + 1;
+				return;
+			}
+			return spin2(index + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
 	}
 }
 
@@ -390,7 +417,7 @@ export function serializeWatchdogConfig(doc: WatchdogConfigDoc): string {
 	}
 	if (doc.advisors.length > 0) {
 		lines.push("advisors:");
-		for (const advisor of doc.advisors) {
+		each(doc.advisors, advisor => {
 			lines.push(`  - name: ${YAML.stringify(advisor.name)}`);
 			if (advisor.model?.trim()) lines.push(`    model: ${YAML.stringify(advisor.model)}`);
 			if (advisor.tools !== undefined) {
@@ -398,9 +425,9 @@ export function serializeWatchdogConfig(doc: WatchdogConfigDoc): string {
 					lines.push("    tools: []");
 				} else {
 					lines.push("    tools:");
-					for (const tool of advisor.tools) {
+					each(advisor.tools, tool => {
 						lines.push(`      - ${YAML.stringify(tool)}`);
-					}
+					});
 				}
 			}
 			if (advisor.reviewMode !== undefined) lines.push(`    reviewMode: ${YAML.stringify(advisor.reviewMode)}`);
@@ -430,7 +457,7 @@ export function serializeWatchdogConfig(doc: WatchdogConfigDoc): string {
 			if (advisor.includeReasoning !== undefined) {
 				lines.push(`    includeReasoning: ${advisor.includeReasoning}`);
 			}
-		}
+		});
 	}
 	return lines.length === 0 ? "" : `${lines.join("\n")}\n`;
 }

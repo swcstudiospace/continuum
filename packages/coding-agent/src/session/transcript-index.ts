@@ -30,6 +30,16 @@ import { isTestOnRealAgentDir } from "@oh-my-pi/pi-utils/dirs";
 import { matchingExcerpt, type WordQuery } from "./search-query";
 import { listSessionFiles } from "./session-listing";
 import type { TimeWindow } from "./time-window";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const TRANSCRIPT_INDEX_DDL = `
 PRAGMA journal_mode=WAL;
@@ -193,7 +203,9 @@ function openTranscriptIndex(dbPath?: string): Database | undefined {
 
 /** Closes the cached connections; the next call reopens them. */
 export function closeTranscriptIndex(): void {
-	for (const open of handles.values()) open.db.close();
+	each(handles.values(), open => {
+		open.db.close();
+	});
 	handles.clear();
 	failedPaths.clear();
 }
@@ -228,28 +240,28 @@ export async function syncTranscriptIndex(options: TranscriptSyncOptions = {}): 
 	}
 	try {
 		const known = new Map<string, IndexedFile>();
-		for (const row of db.query<IndexedFile, []>("SELECT id, path, indexed FROM files").all()) {
+		each(db.query<IndexedFile, []>("SELECT id, path, indexed FROM files").all(), row => {
 			known.set(row.path, row);
-		}
+		});
 		const files = await listSessionFiles(options.sessionsRoot ?? getSessionsDir());
 		result.outcome = "synced";
 		const writer = new IndexWriter(db);
-		for (const { file, stat } of files) {
+		await eachAsync(files, async ({ file, stat }) => {
 			const indexed = known.get(file);
 			known.delete(file);
-			if (indexed?.indexed === stat.size) continue;
+			if (indexed?.indexed === stat.size) return;
 			let added: number;
 			try {
 				added = await writer.index(file, stat.size, indexed);
 			} catch (error) {
 				// Removed or unreadable since the listing; the next sync settles it.
 				logger.debug("Transcript index skipped a session file", { file, error: String(error) });
-				continue;
+				return;
 			}
-			if (added === 0) continue;
+			if (added === 0) return;
 			result.files++;
 			result.messages += added;
-		}
+		});
 		// An empty listing is an unreadable sessions root, not a deleted history.
 		if (files.length > 0) writer.drop([...known.values()]);
 		db.run(
@@ -294,39 +306,43 @@ RETURNING id`);
 		let offset = id === undefined ? 0 : (indexed?.indexed ?? 0);
 		let added = 0;
 		let span = SYNC_CHUNK_BYTES;
-		while (offset < size) {
-			const bytes = await Bun.file(file)
-				.slice(offset, Math.min(size, offset + span))
-				.bytes();
-			const end = bytes.lastIndexOf(NEWLINE) + 1;
-			if (end === 0) {
-				// An unterminated last line waits for its newline; a longer line widens the step.
-				if (offset + bytes.length >= size) break;
-				span *= 2;
-				continue;
-			}
-			span = SYNC_CHUNK_BYTES;
-			const chunk = readChunk(bytes.subarray(0, end));
-			const next = offset + end;
-			if (id === undefined) {
-				const header = chunk.header;
-				if (!header) return 0;
-				id = this.#db.transaction(() => {
-					const row = this.#upsertFile.get(file, header.id, header.cwd, next, chunk.records) as { id: number };
-					// A rewritten file replaces everything indexed from its old content.
-					this.#clearFile.run(row.id);
-					this.#insertRows(row.id, chunk.rows);
-					return row.id;
-				})();
-			} else {
-				const fileId = id;
-				this.#db.transaction(() => {
-					this.#insertRows(fileId, chunk.rows);
-					this.#advanceFile.run(next, chunk.records, fileId);
-				})();
-			}
-			added += chunk.rows.length;
-			offset = next;
+		{
+			const walked = await unfoldAsync(async (): Promise<Returned<number> | Break | undefined> => {
+				if (!(offset < size)) return BREAK;
+				const bytes = await Bun.file(file)
+					.slice(offset, Math.min(size, offset + span))
+					.bytes();
+				const end = bytes.lastIndexOf(NEWLINE) + 1;
+				if (end === 0) {
+					// An unterminated last line waits for its newline; a longer line widens the step.
+					if (offset + bytes.length >= size) return BREAK;
+					span *= 2;
+					return;
+				}
+				span = SYNC_CHUNK_BYTES;
+				const chunk = readChunk(bytes.subarray(0, end));
+				const next = offset + end;
+				if (id === undefined) {
+					const header = chunk.header;
+					if (!header) return returning(0);
+					id = this.#db.transaction(() => {
+						const row = this.#upsertFile.get(file, header.id, header.cwd, next, chunk.records) as { id: number };
+						// A rewritten file replaces everything indexed from its old content.
+						this.#clearFile.run(row.id);
+						this.#insertRows(row.id, chunk.rows);
+						return row.id;
+					})();
+				} else {
+					const fileId = id;
+					this.#db.transaction(() => {
+						this.#insertRows(fileId, chunk.rows);
+						this.#advanceFile.run(next, chunk.records, fileId);
+					})();
+				}
+				added += chunk.rows.length;
+				offset = next;
+			});
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 		return added;
 	}
@@ -335,15 +351,17 @@ RETURNING id`);
 	drop(files: readonly IndexedFile[]): void {
 		if (files.length === 0) return;
 		this.#db.transaction(() => {
-			for (const file of files) {
+			each(files, file => {
 				this.#clearFile.run(file.id);
 				this.#deleteFile.run(file.id);
-			}
+			});
 		})();
 	}
 
 	#insertRows(fileId: number, rows: readonly MessageRow[]): void {
-		for (const row of rows) this.#insertMessage.run(fileId, row.role, row.at, row.text);
+		each(rows, row => {
+			this.#insertMessage.run(fileId, row.role, row.at, row.text);
+		});
 	}
 }
 
@@ -354,19 +372,26 @@ RETURNING id`);
  */
 function readChunk(lines: Uint8Array): Chunk {
 	const chunk: Chunk = { rows: [], records: 0 };
-	for (let start = 0; start < lines.length;) {
-		const end = lines.indexOf(NEWLINE, start);
-		const line = lines.subarray(start, end);
-		start = end + 1;
-		const kind = LINE_TYPE.exec(decoder.decode(line.subarray(0, TYPE_PROBE_BYTES)))?.[1];
-		if (kind === "message") {
-			chunk.records++;
-			const row = messageRow(line);
-			if (row) chunk.rows.push(row);
-		} else if (kind === "session" && !chunk.header) {
-			const header = SessionHeader(parseLine(line));
-			if (!(header instanceof type.errors)) chunk.header = { id: header.id, cwd: header.cwd };
-		}
+	{
+		let start = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(start < lines.length)) return BREAK;
+			const end = lines.indexOf(NEWLINE, start);
+			const line = lines.subarray(start, end);
+			start = end + 1;
+			const kind = LINE_TYPE.exec(decoder.decode(line.subarray(0, TYPE_PROBE_BYTES)))?.[1];
+			if (kind === "message") {
+				chunk.records++;
+				const row = messageRow(line);
+				if (row) chunk.rows.push(row);
+			} else if (kind === "session" && !chunk.header) {
+				const header = SessionHeader(parseLine(line));
+				if (!(header instanceof type.errors)) chunk.header = { id: header.id, cwd: header.cwd };
+			}
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return chunk;
 }
@@ -450,10 +475,10 @@ export function fillIndexedSessionCwds(rows: readonly { path: string; id: string
 		const statement = db.query<{ path: string; session_id: string; cwd: string }, [string]>(
 			"SELECT path, session_id, cwd FROM files WHERE path IN (SELECT value FROM json_each(?1)) AND typeof(cwd) = 'text'",
 		);
-		for (const match of statement.iterate(paths)) {
+		each(statement.iterate(paths), match => {
 			const row = byPath.get(match.path);
 			if (row?.id === match.session_id) row.cwd = match.cwd;
-		}
+		});
 	} catch (error) {
 		logger.debug("Indexed session folder lookup failed", { error: String(error) });
 	}
@@ -475,9 +500,9 @@ export function indexedMessageCounts(files: readonly { path: string; size: numbe
 			)
 			.all(JSON.stringify(files.map(file => file.path)));
 		const sizes = new Map(files.map(file => [file.path, file.size]));
-		for (const row of rows) {
+		each(rows, row => {
 			if (sizes.get(row.path) === row.indexed) counts.set(row.path, row.messages);
-		}
+		});
 	} catch (error) {
 		logger.debug("Transcript index query failed", { error: String(error) });
 	}

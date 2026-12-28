@@ -6,6 +6,7 @@ import {
 	type HookMessage,
 	type PythonExecutionMessage,
 } from "./messages";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 type WrappedTranscriptBlock = Exclude<TranscriptBlock, { type: "toolCall" }>;
 
@@ -22,7 +23,9 @@ const presenterListeners = new Set<() => void>();
 
 /** An extension registered or disposed a presenter; the host installs the set again and refreshes. */
 export function notifyTranscriptPresentersChanged(): void {
-	for (const listener of presenterListeners) listener();
+	each(presenterListeners, listener => {
+		listener();
+	});
 }
 
 /** Call `listener` on {@link notifyTranscriptPresentersChanged}; returns the unsubscribe. */

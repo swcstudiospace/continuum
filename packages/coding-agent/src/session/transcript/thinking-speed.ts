@@ -12,6 +12,8 @@
  */
 
 /** Rolling window (ms) over which readings are averaged. */
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 export const THINKING_SPEED_WINDOW_MS = 3000;
 /** Ceiling (tok/s): one oversized delta (a buffered reflow tick) cannot poison the average. */
 export const THINKING_SPEED_MAX = 200;
@@ -22,7 +24,14 @@ export class ThinkingSpeedTracker {
 
 	#prune(now: number): void {
 		const threshold = now - THINKING_SPEED_WINDOW_MS;
-		while (this.#readings.length > 0 && this.#readings[0]!.time < threshold) this.#readings.shift();
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(this.#readings.length > 0 && this.#readings[0]!.time < threshold)) return BREAK;
+				this.#readings.shift();
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
+		}
 	}
 
 	/** Record one reading, clamped to {@link THINKING_SPEED_MAX}; non-finite or negative rates are ignored. */
@@ -37,7 +46,9 @@ export class ThinkingSpeedTracker {
 		this.#prune(now);
 		if (this.#readings.length === 0) return 0;
 		let sum = 0;
-		for (const reading of this.#readings) sum += reading.rate;
+		each(this.#readings, reading => {
+			sum += reading.rate;
+		});
 		return sum / this.#readings.length;
 	}
 

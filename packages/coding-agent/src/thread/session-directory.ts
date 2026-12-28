@@ -17,6 +17,8 @@ import { logger } from "@oh-my-pi/pi-utils";
 import type { AgentSession } from "../session/agent-session";
 import type { AgentSessionHandle } from "../session/agent-session-handle";
 import type { ThreadId } from "./identity";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
+import { flatMapLazy } from "@oh-my-pi/pi-continuum/generate";
 
 /** Wire identity of an agent session: its home thread and instance key. */
 export interface SessionToken {
@@ -44,13 +46,13 @@ const remoteFinalizer = new FinalizationRegistry<string>(key => {
 export function registerLocalSession(session: AgentSession): void {
 	localSessions.set(session.instanceKey, new WeakRef(session));
 	localFinalizer.register(session, session.instanceKey);
-	for (const listener of localListeners) {
+	each(localListeners, listener => {
 		try {
 			listener(session);
 		} catch (error) {
 			logger.error("Agent session registration observer failed", { key: session.instanceKey, error });
 		}
-	}
+	});
 }
 
 /** The live session homed on this thread under `key`. */
@@ -59,11 +61,11 @@ export function findLocalSession(key: string): AgentSession | undefined {
 }
 
 /** Live local runtimes, including nested sessions; never calls into a remote proxy. */
-export function* localAgentSessions(): IterableIterator<AgentSession> {
-	for (const reference of localSessions.values()) {
+export function localAgentSessions(): IterableIterator<AgentSession> {
+	return flatMapLazy(localSessions.values(), reference => {
 		const session = reference.deref();
-		if (session) yield session;
-	}
+		return session ? [session] : [];
+	});
 }
 
 /** Whether `value` is a session registered on this thread (identity, not shape). */

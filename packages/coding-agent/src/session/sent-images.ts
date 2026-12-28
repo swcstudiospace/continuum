@@ -2,6 +2,7 @@ import type { ImageContent, Model } from "@oh-my-pi/pi-ai";
 import { isRecord } from "@oh-my-pi/pi-utils";
 import { LRUCache } from "@oh-my-pi/pi-utils/lru";
 import type { SessionEntry } from "./session-entries";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Session custom entry naming the images a request left out, written just before the reply it got. */
 export const IMAGE_EVICTIONS_CUSTOM_TYPE = "image-evictions";
@@ -68,10 +69,12 @@ export class SentImages {
 	fork(): SentImages {
 		const fork = new SentImages({ epoch: this.options.epoch });
 		fork.#rewrites = this.#rewrites;
-		for (const [key, { epoch, forms, stamps }] of this.toolResults) {
+		each(this.toolResults, ([key, { epoch, forms, stamps }]) => {
 			fork.toolResults.set(key, { epoch, forms: new Map(forms), stamps: new Map(stamps) });
-		}
-		for (const [key, reference] of this.references.entries()) fork.references.set(key, reference);
+		});
+		each(this.references.entries(), ([key, reference]) => {
+			fork.references.set(key, reference);
+		});
 		fork.#inherited = this.#recorded();
 		return fork;
 	}
@@ -117,7 +120,9 @@ export class SentImages {
 	holdEvictions(): () => void {
 		const held = this.#recorded();
 		return () => {
-			for (const [model, evicted] of held) this.#record(model, evicted);
+			each(held, ([model, evicted]) => {
+				this.#record(model, evicted);
+			});
 		};
 	}
 
@@ -132,15 +137,17 @@ export class SentImages {
 	/** The evictions on the current branch since the prompt last started over, per model. */
 	#recorded(): Map<string, Set<string>> {
 		const evictions = new Map<string, Set<string>>();
-		for (const entry of this.options.branch?.getBranchView() ?? []) {
+		each(this.options.branch?.getBranchView() ?? [], entry => {
 			if (entry.type === "compaction" || entry.type === "reset_boundary") evictions.clear();
-			if (entry.type !== "custom" || entry.customType !== IMAGE_EVICTIONS_CUSTOM_TYPE) continue;
+			if (entry.type !== "custom" || entry.customType !== IMAGE_EVICTIONS_CUSTOM_TYPE) return;
 			if (!isRecord(entry.data) || typeof entry.data.model !== "string" || !Array.isArray(entry.data.evicted))
-				continue;
+				return;
 			let keys = evictions.get(entry.data.model);
 			if (!keys) evictions.set(entry.data.model, (keys = new Set()));
-			for (const key of entry.data.evicted) if (typeof key === "string") keys.add(key);
-		}
+			each(entry.data.evicted, key => {
+				if (typeof key === "string") keys.add(key);
+			});
+		});
 		return evictions;
 	}
 }

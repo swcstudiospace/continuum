@@ -19,6 +19,7 @@ import {
 } from "./model-mention-syntax";
 import type { SessionEntry } from "./session-entries";
 import type { SessionManager } from "./session-manager";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Journal entry identifying a model the user authorized for delegation. */
 export const MODEL_MENTION_ENTRY_TYPE = "model_mention";
@@ -33,8 +34,8 @@ export function readModelMentions(entries: readonly SessionEntry[]): ModelMentio
 	const mentions: ModelMention[] = [];
 	const agents = new Set<string>();
 	const selectors = new Set<string>();
-	for (const entry of entries) {
-		if (entry.type !== "custom" || entry.customType !== MODEL_MENTION_ENTRY_TYPE || !isRecord(entry.data)) continue;
+	each(entries, entry => {
+		if (entry.type !== "custom" || entry.customType !== MODEL_MENTION_ENTRY_TYPE || !isRecord(entry.data)) return;
 		const { agent, selector, name, thinkingLevel, speed } = entry.data;
 		// Modifiers must be canonical spellings that the selector ends with.
 		const effort = typeof thinkingLevel === "string" ? parseEffort(thinkingLevel) : undefined;
@@ -48,12 +49,12 @@ export function readModelMentions(entries: readonly SessionEntry[]): ModelMentio
 			tier !== speed ||
 			!selector.endsWith(withMentionModifiers("", { effort, speed: tier }))
 		)
-			continue;
-		if (agents.has(agent) || selectors.has(selector)) continue;
+			return;
+		if (agents.has(agent) || selectors.has(selector)) return;
 		agents.add(agent);
 		selectors.add(selector);
 		mentions.push({ agent, selector, name, thinkingLevel: effort, speed: tier });
-	}
+	});
 	return mentions;
 }
 
@@ -87,13 +88,13 @@ export class ModelMentionRegistry {
 		this.#mentions = readModelMentions(this.#host.sessionManager.getBranch());
 		this.#bySelector.clear();
 		this.#agents.clear();
-		for (const agent of this.#inheritedAgents) {
+		each(this.#inheritedAgents, agent => {
 			this.#agents.add(agent.name);
-		}
-		for (const mention of this.#mentions) {
+		});
+		each(this.#mentions, mention => {
 			this.#bySelector.set(mention.selector, mention);
 			this.#agents.add(mention.agent);
-		}
+		});
 	}
 
 	/** User-authorized model pseudonyms in first-mention order. */
@@ -147,7 +148,14 @@ export class ModelMentionRegistry {
 		const existing = this.#bySelector.get(match.selector);
 		if (existing) return existing;
 		let next = 1;
-		while (this.#agents.has(`m${next}`)) next++;
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!this.#agents.has(`m${next}`)) return BREAK;
+				next++;
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
+		}
 		const mention = { agent: `m${next}`, ...match };
 		this.#host.sessionManager.appendCustomEntry(MODEL_MENTION_ENTRY_TYPE, mention);
 		this.#mentions.push(mention);

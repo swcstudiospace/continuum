@@ -5,6 +5,7 @@ import {
 	type OpenAIWireApi,
 } from "@oh-my-pi/pi-ai/providers/openai-wire-prefix";
 import { logger } from "@oh-my-pi/pi-utils";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export type GuardedWireApi = OpenAIWireApi | "anthropic-messages";
 
@@ -62,10 +63,10 @@ function stripAnthropicBillingHeader(system: unknown): unknown {
 function extractWireCacheRoot(api: GuardedWireApi, body: Readonly<Record<string, unknown>>): Record<string, unknown> {
 	if (api !== "anthropic-messages") return extractOpenAIWireCacheRoot(body);
 	const root: Record<string, unknown> = {};
-	for (const [key, value] of Object.entries(body)) {
-		if (ANTHROPIC_NON_CACHE_ROOT_KEYS[key] || value === undefined) continue;
+	each(Object.entries(body), ([key, value]) => {
+		if (ANTHROPIC_NON_CACHE_ROOT_KEYS[key] || value === undefined) return;
 		root[key] = key === "system" ? stripAnthropicBillingHeader(value) : value;
-	}
+	});
 	return root;
 }
 
@@ -135,13 +136,13 @@ export class PrefixEpochGuard {
 		}
 
 		const changedKeys: string[] = [];
-		for (const key of new Set([...Object.keys(existing.root), ...Object.keys(root)])) {
-			if (!isAnthropic && OPENAI_EPOCH_TRANSIENT_ROOT_KEYS[key]) continue;
-			if (!isAnthropic && key === "reasoning" && !args.reasoningStable) continue;
-			if (key === "tools" && (subset || !existing.unforcedCommitted)) continue;
-			if (isAnthropic && key === "thinking" && (thinkingSuppressed || !existing.unforcedCommitted)) continue;
+		each(new Set([...Object.keys(existing.root), ...Object.keys(root)]), key => {
+			if (!isAnthropic && OPENAI_EPOCH_TRANSIENT_ROOT_KEYS[key]) return;
+			if (!isAnthropic && key === "reasoning" && !args.reasoningStable) return;
+			if (key === "tools" && (subset || !existing.unforcedCommitted)) return;
+			if (isAnthropic && key === "thinking" && (thinkingSuppressed || !existing.unforcedCommitted)) return;
 			if (!Bun.deepEquals(existing.root[key], root[key])) changedKeys.push(key);
-		}
+		});
 		if (changedKeys.length === 0) return;
 
 		changedKeys.sort();

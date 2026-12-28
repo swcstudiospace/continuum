@@ -71,6 +71,17 @@ import {
 	serializeReplicatedEntry,
 	serializeReplicatedEvent,
 } from "./replication-shrink";
+import { emit, end, generate } from "@oh-my-pi/pi-continuum/generate";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Events that change the footer state guests render. */
 const STATE_TRIGGER_EVENTS: Record<string, true> = {
@@ -145,14 +156,23 @@ function isWireSessionEntry(entry: StoredSessionEntry): entry is StoredSessionEn
 function wireAncestorId(id: string | null, getEntry: (id: string) => StoredSessionEntry | undefined): string | null {
 	let current = id;
 	let seen: Set<string> | undefined;
-	while (current !== null) {
-		const entry = getEntry(current);
-		if (!entry || isWireSessionEntry(entry)) return current;
-		if (entry.type === "reset_boundary") return null;
-		seen ??= new Set();
-		if (seen.has(current)) return null;
-		seen.add(current);
-		current = entry.parentId;
+	{
+		const spin = (budget: number): Returned<string | null> | Break | undefined => {
+			if (!(current !== null)) return BREAK;
+			const entry = getEntry(current);
+			if (!entry || isWireSessionEntry(entry)) return returning(current);
+			if (entry.type === "reset_boundary") return returning(null);
+			seen ??= new Set();
+			if (seen.has(current)) return returning(null);
+			seen.add(current);
+			current = entry.parentId;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return null;
 }
@@ -385,10 +405,16 @@ export class CollabHost {
 
 	#inputKind(): CollabHostSnapshot["inputKind"] {
 		let kind: CollabInputKind | null = null;
-		for (const { inputKind } of this.#pendingUi.values()) {
-			if (inputKind === "approval") return inputKind;
-			if (inputKind === "ask") kind = inputKind;
-			else kind ??= inputKind;
+		{
+			const walked1 = first(
+				this.#pendingUi.values(),
+				({ inputKind }): Returned<CollabHostSnapshot["inputKind"]> | undefined => {
+					if (inputKind === "approval") return returning(inputKind);
+					if (inputKind === "ask") kind = inputKind;
+					else kind ??= inputKind;
+				},
+			);
+			if (walked1) return walked1.value;
 		}
 		return kind;
 	}
@@ -418,9 +444,9 @@ export class CollabHost {
 
 	get participants(): CollabParticipant[] {
 		const list: CollabParticipant[] = [{ name: collabDisplayName(this.#ctx), role: "host" }];
-		for (const peer of this.#peers.values()) {
+		each(this.#peers.values(), peer => {
 			list.push({ name: peer.name, role: "guest", readOnly: peer.canWrite ? undefined : true });
-		}
+		});
 		return list;
 	}
 
@@ -477,7 +503,9 @@ export class CollabHost {
 		// who actually holds the dialog. With no writer connected yet, the ask waits for
 		// the first one to join; writers that all refused it can never answer.
 		const hadWritable = this.#hasWritablePeers();
-		for (const peerId of this.#sendWritablePeers(frame)) recipients.add(peerId);
+		each(this.#sendWritablePeers(frame), peerId => {
+			recipients.add(peerId);
+		});
 		this.#pendingUi.set(reqId, {
 			reqId,
 			frame,
@@ -492,8 +520,11 @@ export class CollabHost {
 	}
 
 	#hasWritablePeers(): boolean {
-		for (const peer of this.#peers.values()) {
-			if (peer.canWrite) return true;
+		{
+			const walked2 = first(this.#peers.values(), (peer): Returned<boolean> | undefined => {
+				if (peer.canWrite) return returning(true);
+			});
+			if (walked2) return walked2.value;
 		}
 		return false;
 	}
@@ -503,10 +534,10 @@ export class CollabHost {
 		const socket = this.#socket;
 		if (!socket || this.#sendSuppressed(frame)) return [];
 		const admitted: number[] = [];
-		for (const [peerId, peer] of this.#peers) {
-			if (!peer.canWrite || skip?.has(peerId)) continue;
+		each(this.#peers, ([peerId, peer]) => {
+			if (!peer.canWrite || skip?.has(peerId)) return;
 			if (socket.send(frame, peerId)) admitted.push(peerId);
-		}
+		});
 		return admitted;
 	}
 
@@ -521,10 +552,13 @@ export class CollabHost {
 		const frame: CollabFrame = { t: "ui-request-end", reqId };
 		const socket = this.#socket;
 		const admitted = new Set(this.#sendWritablePeers(frame));
-		for (const peerId of recipients) {
-			if (admitted.has(peerId) || !this.#peers.get(peerId)?.canWrite || !socket?.isAdmitting(peerId)) continue;
-			this.#broadcast(frame);
-			return;
+		{
+			const walked3 = first(recipients, peerId => {
+				if (admitted.has(peerId) || !this.#peers.get(peerId)?.canWrite || !socket?.isAdmitting(peerId)) return;
+				this.#broadcast(frame);
+				return returning(undefined);
+			});
+			if (walked3) return walked3.value;
 		}
 	}
 
@@ -537,10 +571,10 @@ export class CollabHost {
 	 */
 	#dropAskRecipient(peer: number): void {
 		const writersRemain = this.#hasWritablePeers();
-		for (const pending of this.#pendingUi.values()) {
-			if (!pending.recipients.delete(peer) || pending.recipients.size > 0) continue;
+		each(this.#pendingUi.values(), pending => {
+			if (!pending.recipients.delete(peer) || pending.recipients.size > 0) return;
 			if (writersRemain && !pending.responsePending) pending.settle({ kind: "unavailable" });
-		}
+		});
 	}
 
 	async start(relayUrl: string, webUrl = ""): Promise<void> {
@@ -613,7 +647,9 @@ export class CollabHost {
 			socket.close();
 			this.#socket = null;
 			// A question retained while connecting has no room to reach anymore.
-			for (const pending of this.#pendingUi.values()) pending.settle({ kind: "unavailable" });
+			each(this.#pendingUi.values(), pending => {
+				pending.settle({ kind: "unavailable" });
+			});
 			this.#pendingUi.clear();
 			throw err;
 		} finally {
@@ -645,7 +681,7 @@ export class CollabHost {
 		// wire a session bus — fall back to it so depth-1 frames keep flowing.
 		const observabilityBus = this.#ctx.subagentEventBus ?? this.#ctx.eventBus;
 		if (observabilityBus) {
-			for (const channel of COLLAB_BUS_CHANNELS) {
+			each(COLLAB_BUS_CHANNELS, channel => {
 				this.#busUnsubscribers.push(
 					observabilityBus.on(channel, data => {
 						if (!this.#broadcastAllowed()) return;
@@ -657,7 +693,7 @@ export class CollabHost {
 						else this.#send({ t: "bus", channel, data });
 					}),
 				);
-			}
+			});
 		}
 		this.#registryUnsubscribe = AgentRegistry.global().onChange(() => this.#scheduleAgentsBroadcast());
 		this.#ctx.sessionManager.onEntryAppended = entry => {
@@ -768,7 +804,9 @@ export class CollabHost {
 		this.#ctx.sessionManager.onEntryAppended = undefined;
 		this.#unsubscribe?.();
 		this.#unsubscribe = undefined;
-		for (const unsubscribe of this.#busUnsubscribers) unsubscribe();
+		each(this.#busUnsubscribers, unsubscribe => {
+			unsubscribe();
+		});
 		this.#busUnsubscribers = [];
 		this.#registryUnsubscribe?.();
 		this.#registryUnsubscribe = undefined;
@@ -783,7 +821,9 @@ export class CollabHost {
 		this.#agentsDebounce = null;
 		clearInterval(this.#streamingInterval ?? undefined);
 		this.#streamingInterval = null;
-		for (const pending of this.#pendingUi.values()) pending.settle({ kind: "unavailable" });
+		each(this.#pendingUi.values(), pending => {
+			pending.settle({ kind: "unavailable" });
+		});
 		this.#pendingUi.clear();
 		this.#peers.clear();
 		this.#socket?.close();
@@ -1053,8 +1093,12 @@ export class CollabHost {
 		const replayed = canWrite ? [...this.#pendingUi.values()].filter(pending => !pending.responsePending) : [];
 		const asks = replayed.map(pending => pending.frame);
 		let retainedBytes = Buffer.byteLength(welcome);
-		for (const bytes of snapshotEntries.bytes) retainedBytes += bytes;
-		for (const ask of asks) retainedBytes += Buffer.byteLength(ask);
+		each(snapshotEntries.bytes, bytes => {
+			retainedBytes += bytes;
+		});
+		each(asks, ask => {
+			retainedBytes += Buffer.byteLength(ask);
+		});
 		if (!socket.sendBatch(this.#welcomeBatch(welcome, snapshotEntries, asks), fromPeer, retainedBytes)) {
 			// The guest applies nothing before a welcome, so record nothing for it either.
 			if (registered) this.#peers.set(fromPeer, registered);
@@ -1067,7 +1111,9 @@ export class CollabHost {
 		// becomes the baseline.
 		if (firstPeer) this.#lastStateJson = JSON.stringify(state);
 		if (canWrite) {
-			for (const pending of replayed) pending.recipients.add(fromPeer);
+			each(replayed, pending => {
+				pending.recipients.add(fromPeer);
+			});
 		} else {
 			// A hello without the write token demotes the peer; it can no longer answer.
 			this.#dropAskRecipient(fromPeer);
@@ -1101,7 +1147,7 @@ export class CollabHost {
 		const bytes: number[] = [];
 		let total = 0;
 		let unserializable = false;
-		for (const entry of entries) {
+		each(entries, entry => {
 			let json: string | null = null;
 			let entryBytes = 0;
 			try {
@@ -1115,11 +1161,11 @@ export class CollabHost {
 			raw.push(json);
 			bytes.push(entryBytes);
 			total += entryBytes;
-		}
+		});
 		const stripImages = unserializable || total > WELCOME_IMAGE_STRIP_THRESHOLD;
 		let stripped = 0;
 		const json: string[] = [];
-		for (const [i, entry] of entries.entries()) {
+		each(entries.entries(), ([i, entry]) => {
 			let text = raw[i] ?? null;
 			let source = entry;
 			// `"image` covers every image carrier the stripper handles: `image`
@@ -1143,7 +1189,7 @@ export class CollabHost {
 				bytes[i] = Buffer.byteLength(text, "utf8");
 			}
 			json.push(text);
-		}
+		});
 		if (stripImages) logger.info("collab welcome exceeded size threshold; stripped images", { stripped });
 		return { json, bytes };
 	}
@@ -1166,25 +1212,30 @@ export class CollabHost {
 	 * still emits one `final` chunk so the guest never blocks on a missing
 	 * terminator. Each batch's strings are released once its frame is built.
 	 */
-	*#snapshotChunks(entries: string[], bytes: number[]): Generator<EncodedFrame> {
-		if (entries.length === 0) {
-			yield encodeSnapshotChunk([], true);
-			return;
-		}
+	#snapshotChunks(entries: string[], bytes: number[]): Generator<EncodedFrame> {
 		let i = 0;
-		while (i < entries.length) {
+		let done = false;
+		return generate(() => {
+			if (done) return end();
 			const start = i;
 			let batchBytes = 0;
-			while (i < entries.length) {
-				const entryBytes = bytes[i] ?? 0;
-				if (i > start && batchBytes + entryBytes > SNAPSHOT_CHUNK_BYTES) break;
-				batchBytes += entryBytes;
-				i++;
+			{
+				const spin2 = (budget2: number): Break | undefined => {
+					if (!(i < entries.length)) return BREAK;
+					const entryBytes = bytes[i] ?? 0;
+					if (i > start && batchBytes + entryBytes > SNAPSHOT_CHUNK_BYTES) return BREAK;
+					batchBytes += entryBytes;
+					i++;
+
+					return budget2 === 0 ? undefined : spin2(budget2 - 1);
+				};
+				unfold(() => spin2(64));
 			}
 			const batch = entries.slice(start, i);
 			entries.fill("", start, i);
-			yield encodeSnapshotChunk(batch, i >= entries.length);
-		}
+			done = i >= entries.length;
+			return emit(encodeSnapshotChunk(batch, done));
+		});
 	}
 
 	#handleUiResponse(reqId: number, value: CollabUiResponseValue, fromPeer: number): void {
@@ -1228,14 +1279,19 @@ export class CollabHost {
 		const { reqId } = pending;
 		const peer = this.#peers.get(fromPeer);
 		try {
-			do {
+			await unfoldAsync(async () => {
 				await Promise.race([this.#ctx.session.waitForSessionTransition(), pending.promise]);
-			} while (
-				this.#pendingUi.get(reqId) === pending &&
-				!this.ending &&
-				!this.#sessionStillCurrent() &&
-				this.#ctx.session.isSessionTransitioning
-			);
+
+				if (
+					!(
+						this.#pendingUi.get(reqId) === pending &&
+						!this.ending &&
+						!this.#sessionStillCurrent() &&
+						this.#ctx.session.isSessionTransitioning
+					)
+				)
+					return BREAK;
+			});
 			if (this.#pendingUi.get(reqId) !== pending || !this.#guestTrafficAllowed()) return;
 			if (peer?.canWrite && this.#peers.get(fromPeer) === peer) {
 				pending.settle({ kind: "answered", value });
@@ -1244,9 +1300,9 @@ export class CollabHost {
 			// Re-pose only to writers not already holding it, and record who took it.
 			const hadWritable = this.#hasWritablePeers();
 			const holders = new Set(pending.recipients);
-			for (const peerId of this.#sendWritablePeers(pending.frame, holders)) {
+			each(this.#sendWritablePeers(pending.frame, holders), peerId => {
 				pending.recipients.add(peerId);
-			}
+			});
 			if (hadWritable && pending.recipients.size === 0) pending.settle({ kind: "unavailable" });
 		} catch (error) {
 			logger.warn("Collab UI response could not await session transition", { error: String(error) });
@@ -1291,9 +1347,10 @@ export class CollabHost {
 	}
 
 	async #notifyPromptDropped(fromPeer: number): Promise<void> {
-		while (!this.ending && this.#ctx.session.isSessionTransitioning) {
+		await unfoldAsync(async () => {
+			if (!(!this.ending && this.#ctx.session.isSessionTransitioning)) return BREAK;
 			await this.#ctx.session.waitForSessionTransition();
-		}
+		});
 		if (this.ending) return;
 		if (!this.#sessionStillCurrent()) {
 			await this.stop(
@@ -1377,11 +1434,11 @@ export class CollabHost {
 		// its request for replay after a new hello verifies the writer again. Bare
 		// guest-only callers still settle rather than wait without a recipient.
 		// Explicit stop and session replacement continue to settle every request.
-		for (const pending of this.#pendingUi.values()) {
+		each(this.#pendingUi.values(), pending => {
 			// Old-room ids may be reissued; only a writer that says hello again holds it.
 			pending.recipients.clear();
 			if (!pending.retainOnReconnect) pending.settle({ kind: "unavailable" });
-		}
+		});
 		this.#updateStatusSegment();
 		this.#scheduleStateBroadcast();
 	}
@@ -1436,11 +1493,11 @@ export class CollabHost {
 		this.#resyncRetry = setTimeout(() => {
 			this.#resyncRetry = null;
 			if (this.#stopped) return;
-			for (const peer of this.#unnotified) {
+			each(this.#unnotified, peer => {
 				if (!this.#socket?.isServing(peer) || this.#peers.has(peer) || this.#sendResync(peer)) {
 					this.#unnotified.delete(peer);
 				}
-			}
+			});
 			this.#scheduleResyncRetry();
 		}, RESYNC_RETRY_MS);
 	}

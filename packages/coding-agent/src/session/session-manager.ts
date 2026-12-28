@@ -182,6 +182,19 @@ import {
 	recordSessionRecap,
 	recordSessionTitle,
 } from "./session-index";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first,
+	firstAsync,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
+import { emit, end, generate } from "@oh-my-pi/pi-continuum/generate";
 
 const JSONL_SUFFIX_LENGTH = ".jsonl".length;
 const DRAFT_ONLY_SESSION_MARKER = ".draft-only-session";
@@ -322,10 +335,10 @@ async function destinationOccupancy(
 	const present = await fs.promises.readdir(destination, { withFileTypes: true });
 	const occupants = new Map(present.map(entry => [entry.name, entry]));
 	const takenIds = new Set<string>();
-	for (const entry of present) {
+	each(present, entry => {
 		const id = artifactIdOf(entry.name, prefix);
 		if (id !== undefined) takenIds.add(id);
-	}
+	});
 	return { occupants, takenIds };
 }
 
@@ -346,7 +359,7 @@ async function mergeDirectoryInto(
 ): Promise<string[]> {
 	let { occupants, takenIds } = await destinationOccupancy(destination, prefix);
 	const strandedBefore = stranded.length;
-	for (const entry of await fs.promises.readdir(source, { withFileTypes: true })) {
+	await eachAsync(await fs.promises.readdir(source, { withFileTypes: true }), async entry => {
 		const from = path.join(source, entry.name);
 		const to = path.join(destination, entry.name);
 		const label = prefix + entry.name;
@@ -380,7 +393,7 @@ async function mergeDirectoryInto(
 			// ENOENT: the entry vanished under us (a writer's temp file); nothing to move.
 			if (!isEnoent(err)) stranded.push(`${label} (${isFsError(err) ? err.code : String(err)})`);
 		}
-	}
+	});
 	try {
 		await fs.promises.rmdir(source);
 	} catch (err) {
@@ -461,10 +474,24 @@ function resolveBreadcrumbToInteractiveRoot(sessionFile: string): string {
 	let current = path.resolve(sessionFile);
 	// Walk up while the containing dir is itself a session's artifacts dir
 	// (`<dir>.jsonl` exists). Capped to defend against pathological layouts.
-	for (let depth = 0; depth < 8; depth++) {
-		const parentSessionFile = `${path.dirname(current)}.jsonl`;
-		if (!fs.existsSync(parentSessionFile)) return current;
-		current = parentSessionFile;
+	{
+		let cursor2 = 0;
+		const spin = (depth: number, budget: number): Returned<string> | Break | undefined => {
+			if (!(depth < 8)) return BREAK;
+			const parentSessionFile = `${path.dirname(current)}.jsonl`;
+			if (!fs.existsSync(parentSessionFile)) return returning(current);
+			current = parentSessionFile;
+
+			if (budget === 0) {
+				cursor2 = depth + 1;
+				return;
+			}
+			return spin(depth + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor2, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return current;
 }
@@ -505,11 +532,11 @@ function entryUsage(entry: SessionEntry): Usage | undefined {
 /** Complete incomplete assistant messages in loaded history; returns how many were repaired. */
 function normalizeLoadedMessages(entries: SessionEntry[]): number {
 	let repaired = 0;
-	for (const entry of entries) {
+	each(entries, entry => {
 		if (entry.type === "message" && entry.message.role === "assistant" && normalizeAssistantMessage(entry.message)) {
 			repaired++;
 		}
-	}
+	});
 	return repaired;
 }
 
@@ -546,19 +573,19 @@ function resetUsageCost(usage: Usage | undefined): void {
 function resetTaskResultBilling(details: unknown): void {
 	if (!isTaskToolDetails(details)) return;
 	resetUsageCost(taskUsageFrom(details));
-	for (const result of details.results) {
-		if (result === null || typeof result !== "object") continue;
+	each(details.results, result => {
+		if (result === null || typeof result !== "object") return;
 		resetUsageCost(taskUsageFrom(result));
 		resetNestedTaskBilling(result.extractedToolData);
-	}
+	});
 	const progress = details.progress;
 	if (Array.isArray(progress)) {
-		for (const item of progress) {
-			if (item === null || typeof item !== "object") continue;
+		each(progress, item => {
+			if (item === null || typeof item !== "object") return;
 			if (typeof item.cost === "number") item.cost = 0;
 			resetTaskResultBilling(item.inflightTaskDetails);
 			resetNestedTaskBilling(item.extractedToolData);
-		}
+		});
 	}
 }
 
@@ -566,7 +593,9 @@ function resetTaskResultBilling(details: unknown): void {
 function resetNestedTaskBilling(extractedToolData: Record<string, unknown[]> | undefined): void {
 	const tasks = extractedToolData?.task;
 	if (!Array.isArray(tasks)) return;
-	for (const task of tasks) resetTaskResultBilling(task);
+	each(tasks, task => {
+		resetTaskResultBilling(task);
+	});
 }
 
 /**
@@ -583,10 +612,10 @@ function inheritedMarkerWithin(
 	const markerAt = position.get(marker);
 	if (markerAt === undefined) return undefined;
 	let inherited: string | undefined;
-	for (const entry of kept) {
+	each(kept, entry => {
 		const at = position.get(entry.id);
 		if (at !== undefined && at <= markerAt) inherited = entry.id;
-	}
+	});
 	return inherited;
 }
 
@@ -600,13 +629,13 @@ function inheritedPrefixEnd(marker: string | undefined, entries: readonly Sessio
 	if (marker !== undefined) return marker;
 	let previous: string | undefined;
 	let end: string | undefined;
-	for (const entry of entries) {
+	each(entries, entry => {
 		if (entry.type === "custom" && entry.customType === TAN_FORK_BOUNDARY_CUSTOM_TYPE) {
 			end = previous;
-			continue;
+			return;
 		}
 		previous = entry.id;
-	}
+	});
 	return end;
 }
 
@@ -660,14 +689,34 @@ export function lastModelChangeRole(
 	branch: readonly SessionEntry[],
 	options?: { skipEphemeral?: boolean },
 ): string | undefined {
-	for (let index = branch.length - 1; index >= 0; index--) {
-		const entry = branch[index];
-		if (entry.type !== "model_change") continue;
-		const role = entry.role ?? "default";
-		if (options?.skipEphemeral && (role === EPHEMERAL_MODEL_CHANGE_ROLE || role === PREWALK_MODEL_CHANGE_ROLE)) {
-			continue;
+	{
+		let cursor3 = branch.length - 1;
+		const spin2 = (index: number, budget2: number): Returned<string | undefined> | Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const entry = branch[index];
+			if (entry.type !== "model_change") {
+				if (budget2 === 0) {
+					cursor3 = index - 1;
+					return;
+				}
+				return spin2(index - 1, budget2 - 1);
+			}
+			const role = entry.role ?? "default";
+			if (options?.skipEphemeral && (role === EPHEMERAL_MODEL_CHANGE_ROLE || role === PREWALK_MODEL_CHANGE_ROLE)) {
+				{
+					if (budget2 === 0) {
+						cursor3 = index - 1;
+						return;
+					}
+					return spin2(index - 1, budget2 - 1);
+				}
+			}
+			return returning(role);
+		};
+		{
+			const walked1 = unfold(() => spin2(cursor3, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
-		return role;
 	}
 	return undefined;
 }
@@ -744,7 +793,9 @@ export class SessionEntryIndex {
 
 	rebuild(entries: readonly SessionEntry[]): void {
 		this.clear();
-		for (const entry of entries) this.insert(entry);
+		each(entries, entry => {
+			this.insert(entry);
+		});
 		// A captured late-usage leaf can dangle after its target was rolled back or rewritten away.
 		if (this.#leaf !== null && !this.#entriesById.has(this.#leaf)) this.setLeaf(lastSelfSelectedLeafId(entries));
 	}
@@ -849,9 +900,15 @@ export class SessionEntryIndex {
 	/** Mark `entry` and its ancestors as holding a user turn, stopping at the first already marked. */
 	#markUserTurn(entry: SessionEntry): void {
 		let cursor: SessionEntry | undefined = entry;
-		while (cursor && !this.#withUserTurn.has(cursor.id)) {
-			this.#withUserTurn.add(cursor.id);
-			cursor = cursor.parentId === null ? undefined : this.#entriesById.get(cursor.parentId);
+		{
+			const spin3 = (budget3: number): Break | undefined => {
+				if (!(cursor && !this.#withUserTurn.has(cursor.id))) return BREAK;
+				this.#withUserTurn.add(cursor.id);
+				cursor = cursor.parentId === null ? undefined : this.#entriesById.get(cursor.parentId);
+
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			};
+			unfold(() => spin3(64));
 		}
 	}
 
@@ -874,12 +931,19 @@ export class SessionEntryIndex {
 		const branch = this.branchView();
 		let memo = this.#compactionMemo;
 		if (memo?.branch !== branch) memo = this.#compactionMemo = { branch, scanned: 0, count: 0, latest: null };
-		for (; memo.scanned < branch.length; memo.scanned++) {
-			const entry = branch[memo.scanned]!;
-			if (entry.type === "compaction") {
-				memo.count++;
-				memo.latest = entry;
-			}
+		{
+			const spin4 = (budget4: number): Break | undefined => {
+				if (!(memo.scanned < branch.length)) return BREAK;
+				const entry = branch[memo.scanned]!;
+				if (entry.type === "compaction") {
+					memo.count++;
+					memo.latest = entry;
+				}
+
+				memo.scanned++;
+				return budget4 === 0 ? undefined : spin4(budget4 - 1);
+			};
+			unfold(() => spin4(64));
 		}
 		return memo;
 	}
@@ -906,19 +970,29 @@ export class SessionEntryIndex {
 		if (memo?.branch !== branch) {
 			memo = this.#assistantCacheMemo = { branch, scanned: 0, input: 0, cacheRead: 0, cacheWrite: 0 };
 		}
-		for (; memo.scanned < branch.length; memo.scanned++) {
-			const entry = branch[memo.scanned]!;
-			if (entry.type === "compaction" || entry.type === "reset_boundary") {
-				memo.input = 0;
-				memo.cacheRead = 0;
-				memo.cacheWrite = 0;
-				continue;
-			}
-			if (entry.type === "message" && entry.message.role === "assistant" && entry.message.usage) {
-				memo.input += entry.message.usage.input;
-				memo.cacheRead += entry.message.usage.cacheRead;
-				memo.cacheWrite += entry.message.usage.cacheWrite;
-			}
+		{
+			const spin5 = (budget5: number): Break | undefined => {
+				if (!(memo.scanned < branch.length)) return BREAK;
+				const entry = branch[memo.scanned]!;
+				if (entry.type === "compaction" || entry.type === "reset_boundary") {
+					memo.input = 0;
+					memo.cacheRead = 0;
+					memo.cacheWrite = 0;
+					{
+						memo.scanned++;
+						return budget5 === 0 ? undefined : spin5(budget5 - 1);
+					}
+				}
+				if (entry.type === "message" && entry.message.role === "assistant" && entry.message.usage) {
+					memo.input += entry.message.usage.input;
+					memo.cacheRead += entry.message.usage.cacheRead;
+					memo.cacheWrite += entry.message.usage.cacheWrite;
+				}
+
+				memo.scanned++;
+				return budget5 === 0 ? undefined : spin5(budget5 - 1);
+			};
+			unfold(() => spin5(64));
 		}
 		return { input: memo.input, cacheRead: memo.cacheRead, cacheWrite: memo.cacheWrite };
 	}
@@ -926,29 +1000,57 @@ export class SessionEntryIndex {
 	#computeTreePosition(): SessionTreePosition | undefined {
 		const path = this.branchView();
 		let branch: SessionTreePosition["branch"];
-		for (let index = path.length - 1; index >= 0 && branch === undefined; index--) {
-			const entry = path[index]!;
-			const siblings = this.#children.get(entry.parentId);
-			if (!siblings || siblings.length < 2) continue;
-			const branches = siblings.filter(sibling => sibling === entry || this.#withUserTurn.has(sibling.id));
-			if (branches.length < 2) continue;
-			branches.sort(entriesByTimestamp);
-			branch = { index: branches.indexOf(entry) + 1, count: branches.length };
+		{
+			let cursor4 = path.length - 1;
+			const spin6 = (index: number, budget6: number): Break | undefined => {
+				if (!(index >= 0 && branch === undefined)) return BREAK;
+				const entry = path[index]!;
+				const siblings = this.#children.get(entry.parentId);
+				if (!siblings || siblings.length < 2) {
+					if (budget6 === 0) {
+						cursor4 = index - 1;
+						return;
+					}
+					return spin6(index - 1, budget6 - 1);
+				}
+				const branches = siblings.filter(sibling => sibling === entry || this.#withUserTurn.has(sibling.id));
+				if (branches.length < 2) {
+					if (budget6 === 0) {
+						cursor4 = index - 1;
+						return;
+					}
+					return spin6(index - 1, budget6 - 1);
+				}
+				branches.sort(entriesByTimestamp);
+				branch = { index: branches.indexOf(entry) + 1, count: branches.length };
+
+				if (budget6 === 0) {
+					cursor4 = index - 1;
+					return;
+				}
+				return spin6(index - 1, budget6 - 1);
+			};
+			unfold(() => spin6(cursor4, 64));
 		}
 
 		let ahead = 0;
 		const seen = new Set<string>();
 		let cursor = this.#leaf;
-		while (true) {
-			const next = this.#children
-				.get(cursor)
-				?.filter(child => this.#withUserTurn.has(child.id))
-				.sort(entriesByTimestamp)
-				.at(-1);
-			if (!next || seen.has(next.id)) break;
-			seen.add(next.id);
-			if (isUserRequestEntry(next)) ahead++;
-			cursor = next.id;
+		{
+			const spin7 = (budget7: number): Break | undefined => {
+				const next = this.#children
+					.get(cursor)
+					?.filter(child => this.#withUserTurn.has(child.id))
+					.sort(entriesByTimestamp)
+					.at(-1);
+				if (!next || seen.has(next.id)) return BREAK;
+				seen.add(next.id);
+				if (isUserRequestEntry(next)) ahead++;
+				cursor = next.id;
+
+				return budget7 === 0 ? undefined : spin7(budget7 - 1);
+			};
+			unfold(() => spin7(64));
 		}
 
 		if (branch === undefined) return ahead === 0 ? undefined : { ahead };
@@ -1004,10 +1106,21 @@ export class SessionEntryIndex {
 		let memo = cache.model;
 		if (!memo || memo.revision !== revision) cache.model = memo = { revision, scanned: 0 };
 		let needsProjection = false;
-		for (let i = memo.scanned; i < branch.length; i++) {
-			const entry = branch[i];
-			memo.projected?.push(entry);
-			if (entry.type === "custom" && entry.customType === SHAKE_DELTA_TYPE) needsProjection = true;
+		{
+			let cursor5 = memo.scanned;
+			const spin8 = (i: number, budget8: number): Break | undefined => {
+				if (!(i < branch.length)) return BREAK;
+				const entry = branch[i];
+				memo.projected?.push(entry);
+				if (entry.type === "custom" && entry.customType === SHAKE_DELTA_TYPE) needsProjection = true;
+
+				if (budget8 === 0) {
+					cursor5 = i + 1;
+					return;
+				}
+				return spin8(i + 1, budget8 - 1);
+			};
+			unfold(() => spin8(cursor5, 64));
 		}
 		if (needsProjection) memo.projected = projectShakeBranch(memo.projected ?? branch);
 		memo.scanned = branch.length;
@@ -1023,10 +1136,16 @@ export class SessionEntryIndex {
 		const seen = new Set<string>();
 		let cursor = leaf ? this.#entriesById.get(leaf) : undefined;
 
-		while (cursor && !seen.has(cursor.id)) {
-			seen.add(cursor.id);
-			branch.push(cursor);
-			cursor = cursor.parentId ? this.#entriesById.get(cursor.parentId) : undefined;
+		{
+			const spin9 = (budget9: number): Break | undefined => {
+				if (!(cursor && !seen.has(cursor.id))) return BREAK;
+				seen.add(cursor.id);
+				branch.push(cursor);
+				cursor = cursor.parentId ? this.#entriesById.get(cursor.parentId) : undefined;
+
+				return budget9 === 0 ? undefined : spin9(budget9 - 1);
+			};
+			unfold(() => spin9(64));
 		}
 		branch.reverse();
 		return branch;
@@ -1036,28 +1155,34 @@ export class SessionEntryIndex {
 		const nodes = new Map<string, SessionTreeNode>();
 		const roots: SessionTreeNode[] = [];
 
-		for (const entry of entries) {
+		each(entries, entry => {
 			nodes.set(entry.id, { entry, children: [], label: this.#labels.get(entry.id) });
-		}
+		});
 
-		for (const entry of entries) {
+		each(entries, entry => {
 			const node = nodes.get(entry.id)!;
 			const parentId = entry.parentId;
 			if (parentId === null || parentId === entry.id) {
 				roots.push(node);
-				continue;
+				return;
 			}
 
 			const parent = nodes.get(parentId);
 			if (parent) parent.children.push(node);
 			else roots.push(node);
-		}
+		});
 
 		const stack = [...roots];
-		while (stack.length > 0) {
-			const node = stack.pop()!;
-			node.children.sort(orderedByTimestamp);
-			stack.push(...node.children);
+		{
+			const spin10 = (budget10: number): Break | undefined => {
+				if (!(stack.length > 0)) return BREAK;
+				const node = stack.pop()!;
+				node.children.sort(orderedByTimestamp);
+				stack.push(...node.children);
+
+				return budget10 === 0 ? undefined : spin10(budget10 - 1);
+			};
+			unfold(() => spin10(64));
 		}
 
 		return roots;
@@ -1196,18 +1321,42 @@ function verbatimEntryBytes(
 	const buffer = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
 	if (size <= 0 || buffer.length < size || buffer[size - 1] !== 0x0a) return undefined;
 	let start = 0;
-	for (let line = 0; line < prefixLines; line++) {
-		const newline = buffer.indexOf(0x0a, start);
-		if (newline === -1 || newline >= size) return undefined;
-		start = newline + 1;
+	{
+		let cursor6 = 0;
+		const spin11 = (
+			line: number,
+			budget11: number,
+		): Returned<{ data: Uint8Array; bytes: number } | undefined> | Break | undefined => {
+			if (!(line < prefixLines)) return BREAK;
+			const newline = buffer.indexOf(0x0a, start);
+			if (newline === -1 || newline >= size) return returning(undefined);
+			start = newline + 1;
+
+			if (budget11 === 0) {
+				cursor6 = line + 1;
+				return;
+			}
+			return spin11(line + 1, budget11 - 1);
+		};
+		{
+			const walked2 = unfold(() => spin11(cursor6, 64));
+			if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
+		}
 	}
 	let lines = 0;
 	let lastLineStart = start;
-	for (let newline = buffer.indexOf(0x0a, start); newline !== -1 && newline < size;) {
-		lines++;
-		const next = buffer.indexOf(0x0a, newline + 1);
-		if (next !== -1 && next < size) lastLineStart = newline + 1;
-		newline = next;
+	{
+		let newline = buffer.indexOf(0x0a, start);
+		const spin12 = (budget12: number): Break | undefined => {
+			if (!(newline !== -1 && newline < size)) return BREAK;
+			lines++;
+			const next = buffer.indexOf(0x0a, newline + 1);
+			if (next !== -1 && next < size) lastLineStart = newline + 1;
+			newline = next;
+
+			return budget12 === 0 ? undefined : spin12(budget12 - 1);
+		};
+		unfold(() => spin12(64));
 	}
 	if (lines !== entryCount) return undefined;
 	if (lastEntry) {
@@ -1235,10 +1384,13 @@ const bodyDecoder = new TextDecoder("utf-8", { ignoreBOM: true });
 /** Whether `text` is exactly the concatenation of `lines`, compared without building it. */
 function textMatchesLines(text: string, lines: readonly SessionLine[]): boolean {
 	let offset = 0;
-	for (const line of lines) {
-		const part = typeof line === "string" ? line : bodyDecoder.decode(line);
-		if (!text.startsWith(part, offset)) return false;
-		offset += part.length;
+	{
+		const walked3 = first(lines, (line): Returned<boolean> | undefined => {
+			const part = typeof line === "string" ? line : bodyDecoder.decode(line);
+			if (!text.startsWith(part, offset)) return returning(false);
+			offset += part.length;
+		});
+		if (walked3) return walked3.value;
 	}
 	return offset === text.length;
 }
@@ -1548,18 +1700,18 @@ export class SessionManager {
 	static projectMoveManagers(ids: ReadonlySet<string>): SessionManager[] {
 		const managers: SessionManager[] = [];
 		const owned = new Set<string>();
-		for (const reference of SessionManager.#local) {
+		each(SessionManager.#local, reference => {
 			const manager = reference.deref();
-			if (!manager || manager.#released) continue;
-			for (const claim of manager.#switchClaims.values()) {
+			if (!manager || manager.#released) return;
+			each(manager.#switchClaims.values(), claim => {
 				if (ids.has(claim.sessionId)) throw new Error(`Session ${claim.sessionId} is switching journals`);
-			}
-			if (!ids.has(manager.#sessionId)) continue;
+			});
+			if (!ids.has(manager.#sessionId)) return;
 			if (manager.#sessionClaim?.release && manager.#sessionClaim.sessionId === manager.#sessionId) {
 				owned.add(manager.#sessionId);
 			}
 			managers.push(manager);
-		}
+		});
 		const unmatched = [...ids].filter(id => !owned.has(id));
 		if (unmatched.length) throw new Error(`No cooperating journal owner for: ${unmatched.join(", ")}`);
 		return managers;
@@ -1660,7 +1812,9 @@ export class SessionManager {
 	}
 
 	#notifyPersistenceErrorObservers(error: Error): void {
-		for (const observer of this.#persistenceErrorCallbacks) this.#invokePersistenceObserver(observer, error);
+		each(this.#persistenceErrorCallbacks, observer => {
+			this.#invokePersistenceObserver(observer, error);
+		});
 	}
 
 	#noteDiskFailure(errorLike: unknown): Error {
@@ -1686,7 +1840,9 @@ export class SessionManager {
 	#notifyPersistenceNotice(notice: SessionPersistenceNotice): void {
 		logger.warn("Session moved to a new file", { ...notice });
 		this.#persistenceNotices.push(notice);
-		for (const observer of this.#persistenceNoticeCallbacks) this.#invokePersistenceObserver(observer, notice);
+		each(this.#persistenceNoticeCallbacks, observer => {
+			this.#invokePersistenceObserver(observer, notice);
+		});
 	}
 
 	/**
@@ -1763,9 +1919,20 @@ export class SessionManager {
 		const header = entries[0];
 		if (invalidHeader || header?.type !== "session" || header.id !== this.#sessionId) return undefined;
 		const foreign: SessionEntry[] = [];
-		for (let i = 1; i < entries.length; i++) {
-			const entry = entries[i] as SessionEntry;
-			if (!this.#index.has(entry.id)) foreign.push(entry);
+		{
+			let cursor7 = 1;
+			const spin13 = (i: number, budget13: number): Break | undefined => {
+				if (!(i < entries.length)) return BREAK;
+				const entry = entries[i] as SessionEntry;
+				if (!this.#index.has(entry.id)) foreign.push(entry);
+
+				if (budget13 === 0) {
+					cursor7 = i + 1;
+					return;
+				}
+				return spin13(i + 1, budget13 - 1);
+			};
+			unfold(() => spin13(cursor7, 64));
 		}
 		return foreign;
 	}
@@ -1779,13 +1946,13 @@ export class SessionManager {
 	#adoptForeignEntries(foreign: readonly SessionEntry[], diskSize: number): void {
 		const leaf = this.#index.leafId();
 		let adopted = 0;
-		for (const entry of foreign) {
+		each(foreign, entry => {
 			// A recovery that raced this one may already have kept it.
-			if (this.#index.has(entry.id)) continue;
+			if (this.#index.has(entry.id)) return;
 			this.#entries.push(entry);
 			this.#index.insert(entry);
 			adopted++;
-		}
+		});
 		this.#index.setLeaf(leaf);
 		this.#expectedDiskSize = diskSize;
 		if (adopted > 0)
@@ -1988,11 +2155,11 @@ export class SessionManager {
 		const notifications = [...this.#pendingDurabilityNotifications, ...entries];
 		this.#pendingDurabilityNotifications = [];
 		const seen = new Set<string>();
-		for (const entry of notifications) {
-			if (seen.has(entry.id)) continue;
+		each(notifications, entry => {
+			if (seen.has(entry.id)) return;
 			seen.add(entry.id);
 			this.#notifyEntryAppended(entry);
-		}
+		});
 	}
 
 	async #authoritativelyRewriteCurrentStateLocked(operationError: Error): Promise<void> {
@@ -2041,7 +2208,7 @@ export class SessionManager {
 				]);
 			}
 
-			do {
+			await unfoldAsync(async () => {
 				this.#atomicRewriteDirty = false;
 				const sessionFile = this.#sessionFile;
 				if (!sessionFile) {
@@ -2059,7 +2226,9 @@ export class SessionManager {
 						new Error("Authoritative session repair was superseded before verification."),
 					]);
 				}
-			} while (this.#atomicRewriteDirty);
+
+				if (!this.#atomicRewriteDirty) return BREAK;
+			});
 
 			this.#fileIsCurrent = true;
 			this.#rewriteRequired = false;
@@ -2218,19 +2387,26 @@ export class SessionManager {
 			next = verbatim.entryCount;
 		}
 
-		while (next < entries.length) {
+		yield* generate<void>(() => {
+			if (next >= entries.length) return end();
 			const deadline = sliced ? performance.now() + WORK_SLICE_MS : Infinity;
 			withLoopPhase("session.rewrite", () =>
 				readColdTransiently(() => {
-					do {
-						const line = this.#lineFor(entries[next++]);
-						bytes += Buffer.byteLength(line, "utf8");
-						lines.push(line);
-					} while (next < entries.length && (!sliced || performance.now() < deadline));
+					{
+						const spin14 = (budget14: number): Break | undefined => {
+							const line = this.#lineFor(entries[next++]);
+							bytes += Buffer.byteLength(line, "utf8");
+							lines.push(line);
+
+							if (!(next < entries.length && (!sliced || performance.now() < deadline))) return BREAK;
+							return budget14 === 0 ? undefined : spin14(budget14 - 1);
+						};
+						unfold(() => spin14(64));
+					}
 				}),
 			);
-			if (next < entries.length) yield;
-		}
+			if (next < entries.length) return emit(undefined);
+		});
 
 		const stamp: SessionBodyStamp = {
 			entries,
@@ -2287,18 +2463,25 @@ export class SessionManager {
 			this.#diskEpoch++;
 			this.#diskTail = Promise.resolve();
 			this.#closeWriterEventually();
-			for (let recoveries = 0; ; recoveries++) {
-				try {
-					const options = { expectedSize: this.#expectedDiskSize };
-					if (this.#storage.writeLinesSync) this.#storage.writeLinesSync(targetPath, body.lines, options);
-					else this.#storage.writeTextSync(targetPath, joinSessionLines(body.lines), options);
-					break;
-				} catch (err) {
-					const retryPath = this.#recoverFromWriteConflictSync(err, recoveries);
-					if (!retryPath) throw err;
-					targetPath = retryPath;
-					body = this.#serializeBody();
-				}
+			{
+				let recoveries = 0;
+				const spin15 = (budget15: number): Break | undefined => {
+					try {
+						const options = { expectedSize: this.#expectedDiskSize };
+						if (this.#storage.writeLinesSync) this.#storage.writeLinesSync(targetPath!, body.lines, options);
+						else this.#storage.writeTextSync(targetPath!, joinSessionLines(body.lines), options);
+						return BREAK;
+					} catch (err) {
+						const retryPath = this.#recoverFromWriteConflictSync(err, recoveries);
+						if (!retryPath) throw err;
+						targetPath = retryPath;
+						body = this.#serializeBody();
+					}
+
+					recoveries++;
+					return budget15 === 0 ? undefined : spin15(budget15 - 1);
+				};
+				unfold(() => spin15(64));
 			}
 			this.#clearDiskError();
 			if (this.#storage.defersSyncPublish) {
@@ -2410,7 +2593,8 @@ export class SessionManager {
 		const sliced = this.#storage instanceof FileSessionStorage;
 		let recoveries = 0;
 		try {
-			do {
+			// One publish per pass, until a pass leaves nothing dirty.
+			return await unfoldAsync(async (): Promise<boolean | undefined> => {
 				if (this.#diskEpoch !== epoch) return false;
 				this.#atomicRewriteDirty = false;
 				let body: SessionFileBody | undefined;
@@ -2420,12 +2604,16 @@ export class SessionManager {
 					if (this.#atomicRewriteFenceEpoch === epoch) this.#atomicRewriteFenceEpoch = null;
 					const work = this.#serializeBodyWork({ sliced });
 					let step = work.next();
-					while (!step.done) {
-						await setImmediate();
-						if (this.#diskEpoch !== epoch) return false;
-						step = work.next();
+					{
+						const walked4 = await unfoldAsync(async (): Promise<Returned<boolean> | Break | undefined> => {
+							if (step.done) return BREAK;
+							await setImmediate();
+							if (this.#diskEpoch !== epoch) return returning(false);
+							step = work.next();
+						});
+						if (walked4 !== undefined && walked4 !== BREAK) return walked4.value;
 					}
-					body = step.value;
+					body = step.value as SessionFileBody;
 				}
 
 				this.#atomicRewriteFenceEpoch = epoch;
@@ -2438,7 +2626,7 @@ export class SessionManager {
 				// slices, or a tail entry arrived after the final slice.
 				if (body && (body.stamp.entryCount !== this.#entries.length || !this.#matchesBodyPrefix(body.stamp))) {
 					this.#atomicRewriteDirty = true;
-					continue;
+					return;
 				}
 				// An entry that waited until here is in this body; one that waits from
 				// here on is not, and replaces the one read here.
@@ -2457,7 +2645,7 @@ export class SessionManager {
 						recoveries++;
 						// Publish the whole transcript against what the recovery found on the next pass.
 						this.#atomicRewriteDirty = true;
-						continue;
+						return;
 					}
 					try {
 						if (textMatchesLines(await this.#storage.readText(sessionFile), body.lines)) {
@@ -2485,8 +2673,8 @@ export class SessionManager {
 					this.#atomicRewriteDirty = false;
 					this.#unsavedWaitingEntry = undefined;
 				}
-			} while (this.#atomicRewriteDirty);
-			return true;
+				return this.#atomicRewriteDirty ? undefined : true;
+			});
 		} finally {
 			// Only relinquish the fence if we still own it. A superseding
 			// synchronous rewrite (`flushSync` → `#rewriteSynchronously`) may
@@ -2648,7 +2836,9 @@ export class SessionManager {
 		try {
 			const writer = this.#appendWriter();
 			let text = "";
-			for (const entry of entries) text += this.#lineFor(entry);
+			each(entries, entry => {
+				text += this.#lineFor(entry);
+			});
 			if (writer.appendSync && !this.#storage.defersSyncPublish) {
 				writer.appendSync(text);
 				this.#recordDurableAppend(text);
@@ -2908,20 +3098,26 @@ export class SessionManager {
 	#rollbackAtomicEntryBatch(batch: AtomicEntryBatch): void {
 		const retainedAncestor = (id: string | null): string | null => {
 			const seen = new Set<string>();
-			while (id && batch.entryIds.has(id) && !seen.has(id)) {
-				seen.add(id);
-				id = this.#index.get(id)?.parentId ?? null;
+			{
+				const spin16 = (budget16: number): Break | undefined => {
+					if (!(id && batch.entryIds.has(id) && !seen.has(id))) return BREAK;
+					seen.add(id);
+					id = this.#index.get(id)?.parentId ?? null;
+
+					return budget16 === 0 ? undefined : spin16(budget16 - 1);
+				};
+				unfold(() => spin16(64));
 			}
 			return id;
 		};
 		const retained = this.#entries.filter(entry => !batch.entryIds.has(entry.id));
-		for (const entry of retained) {
+		each(retained, entry => {
 			entry.parentId = retainedAncestor(entry.parentId);
 			// An off-branch entry captured a staged leaf; keep it pointing at a surviving entry.
 			if (typeof entry.activeLeafId === "string") {
 				entry.activeLeafId = retainedAncestor(entry.activeLeafId);
 			}
-		}
+		});
 		const restoredLeaf = retainedAncestor(batch.externalLeafChanged ? batch.externalLeafId : batch.preBatchLeafId);
 		this.#entries = retained;
 		this.#index.rebuild(retained);
@@ -2990,23 +3186,23 @@ export class SessionManager {
 	}
 
 	#notifyLocationListeners(): void {
-		for (const callback of Array.from(this.#locationChangedCallbacks)) {
+		each(Array.from(this.#locationChangedCallbacks), callback => {
 			try {
 				callback();
 			} catch (err) {
 				logger.warn("SessionManager: location change hook failed", { error: String(err) });
 			}
-		}
+		});
 	}
 
 	#notifySessionNameListeners(): void {
-		for (const callback of Array.from(this.#sessionNameChangedCallbacks)) {
+		each(Array.from(this.#sessionNameChangedCallbacks), callback => {
 			try {
 				callback();
 			} catch (err) {
 				logger.warn("SessionManager: session name change hook failed", { error: String(err) });
 			}
-		}
+		});
 	}
 
 	static #cleanTitle(raw: string): string {
@@ -3125,13 +3321,13 @@ export class SessionManager {
 			}
 		}
 		if (!claim && !this.#released) {
-			for (const active of this.#switchClaims.values()) {
+			first(this.#switchClaims.values(), active => {
 				if (active.sessionId === this.#sessionId && active.release) {
 					active.refs++;
 					claim = active;
-					break;
+					return BREAK;
 				}
-			}
+			});
 		}
 		if (!claim) return undefined;
 		const handle: SessionClaimHandle = { sessionId: claim.sessionId };
@@ -3209,11 +3405,11 @@ export class SessionManager {
 	 * handles, so no holder is left and no later commit attaches one again.
 	 */
 	#giveUpSessionClaims(sessionId: string, claim: OwnedSessionClaim | undefined): void {
-		for (const [handle, held] of this.#switchClaims) {
-			if (held.sessionId !== sessionId) continue;
+		each(this.#switchClaims, ([handle, held]) => {
+			if (held.sessionId !== sessionId) return;
 			this.#switchClaims.delete(handle);
 			SessionManager.#giveUpClaim(held);
-		}
+		});
 		SessionManager.#giveUpClaim(claim);
 	}
 
@@ -3435,12 +3631,14 @@ export class SessionManager {
 		let id = this.#sessionId;
 		let header: SessionHeader | undefined = this.#header;
 		const seen = new Set<string>([id]);
-		for (;;) {
-			const up = header && this.#branchesPast(header, leafId, target);
-			if (!up || seen.has(up)) break;
-			id = up;
-			seen.add(id);
-			header = await this.#readSessionHeader(id);
+		{
+			await unfoldAsync(async () => {
+				const up = header && this.#branchesPast(header, leafId, target);
+				if (!up || seen.has(up)) return BREAK;
+				id = up;
+				seen.add(id);
+				header = await this.#readSessionHeader(id);
+			});
 		}
 		return { forkedAt: leafId, branchOf: id };
 	}
@@ -3473,14 +3671,20 @@ export class SessionManager {
 		const files = this.#storage.listFilesSync(this.#sessionDir, "*.jsonl");
 		const named = files.filter(file => parseSessionFileName(file)?.id === id);
 		const others = files.filter(file => !parseSessionFileName(file));
-		for (const file of [...named, ...others]) {
-			try {
-				const [prefix] = await this.#storage.readTextSlices(file, SESSION_HEADER_PEEK_BYTES, 0);
-				const header = sessionHeaderFromPrefix(Buffer.from(prefix))?.header;
-				if (header?.id === id) return header;
-			} catch {
-				// An unreadable file is not the one.
-			}
+		{
+			const walked5 = await firstAsync(
+				[...named, ...others],
+				async (file): Promise<Returned<SessionHeader | undefined> | undefined> => {
+					try {
+						const [prefix] = await this.#storage.readTextSlices(file, SESSION_HEADER_PEEK_BYTES, 0);
+						const header = sessionHeaderFromPrefix(Buffer.from(prefix))?.header;
+						if (header?.id === id) return returning(header);
+					} catch {
+						// An unreadable file is not the one.
+					}
+				},
+			);
+			if (walked5) return walked5.value;
 		}
 		return undefined;
 	}
@@ -4092,7 +4296,9 @@ export class SessionManager {
 		// included; a later write reclaims the session.
 		SessionManager.#giveUpClaim(this.#sessionClaim);
 		this.#sessionClaim = undefined;
-		for (const claim of this.#switchClaims.values()) SessionManager.#giveUpClaim(claim);
+		each(this.#switchClaims.values(), claim => {
+			SessionManager.#giveUpClaim(claim);
+		});
 		this.#switchClaims.clear();
 		// A prior `flushSync` can self-conflict with this manager's own
 		// unconfirmed deferred publish; drain despite the latch so that
@@ -4629,7 +4835,9 @@ export class SessionManager {
 	 * subscriber sees each notice once however late it subscribed.
 	 */
 	onPersistenceNotice(cb: (notice: SessionPersistenceNotice) => void): () => void {
-		for (const notice of this.#persistenceNotices) this.#invokePersistenceObserver(cb, notice);
+		each(this.#persistenceNotices, notice => {
+			this.#invokePersistenceObserver(cb, notice);
+		});
 		this.#persistenceNoticeCallbacks.add(cb);
 		return () => {
 			this.#persistenceNoticeCallbacks.delete(cb);
@@ -4917,9 +5125,9 @@ export class SessionManager {
 		const preset: SessionModelPreset = entry.preset === null ? {} : { preset: entry.preset };
 		if (isRecord(entry.roles)) {
 			const roles: Record<string, string | null> = {};
-			for (const [role, value] of Object.entries(entry.roles)) {
+			each(Object.entries(entry.roles), ([role, value]) => {
 				if (value === null || (typeof value === "string" && value.trim() !== "")) roles[role] = value;
-			}
+			});
 			preset.roles = roles;
 		}
 		if (cfgDefaultThinkingLevel.accepts(entry.defaultThinkingLevel)) {
@@ -5061,30 +5269,45 @@ export class SessionManager {
 			contextStart = keptAt === -1 ? 0 : Math.min(keptAt, compactionAt);
 		}
 		const context = new Set<string>();
-		for (let index = contextStart; index < branch.length; index++) context.add(branch[index].id);
-		for (const entry of this.#entries) {
-			if (entry.type !== "message" || context.has(entry.id)) continue;
-			this.#cold ??= ColdStore.open(path.dirname(sessionFile)) ?? null;
-			if (!this.#cold) return;
-			const message = entry.message;
-			let stowed = false;
-			switch (message.role) {
-				case "assistant":
-					stowed = this.#cold.stow(message, "content");
-					stowed = this.#cold.stow(message, "providerPayload") || stowed;
-					break;
-				case "toolResult":
-					stowed = this.#cold.stow(message, "content");
-					// Task results stay: the usage index reads their details on every rebuild.
-					if (message.toolName !== "task") stowed = this.#cold.stow(message, "details") || stowed;
-					break;
-				case "user":
-					stowed = this.#cold.stow(message, "content");
-					break;
-			}
-			// The journal keeps the message alive as a cache key, and its cached model conversion still
-			// references the payload just moved to disk.
-			if (stowed) invalidateMessageCache(message);
+		{
+			let cursor8 = contextStart;
+			const spin17 = (index: number, budget17: number): Break | undefined => {
+				if (!(index < branch.length)) return BREAK;
+				context.add(branch[index].id);
+				if (budget17 === 0) {
+					cursor8 = index + 1;
+					return;
+				}
+				return spin17(index + 1, budget17 - 1);
+			};
+			unfold(() => spin17(cursor8, 64));
+		}
+		{
+			const walked6 = first(this.#entries, entry => {
+				if (entry.type !== "message" || context.has(entry.id)) return;
+				this.#cold ??= ColdStore.open(path.dirname(sessionFile)) ?? null;
+				if (!this.#cold) return returning(undefined);
+				const message = entry.message;
+				let stowed = false;
+				switch (message.role) {
+					case "assistant":
+						stowed = this.#cold.stow(message, "content");
+						stowed = this.#cold.stow(message, "providerPayload") || stowed;
+						break;
+					case "toolResult":
+						stowed = this.#cold.stow(message, "content");
+						// Task results stay: the usage index reads their details on every rebuild.
+						if (message.toolName !== "task") stowed = this.#cold.stow(message, "details") || stowed;
+						break;
+					case "user":
+						stowed = this.#cold.stow(message, "content");
+						break;
+				}
+				// The journal keeps the message alive as a cache key, and its cached model conversion still
+				// references the payload just moved to disk.
+				if (stowed) invalidateMessageCache(message);
+			});
+			if (walked6) return walked6.value;
 		}
 	}
 
@@ -5151,10 +5374,12 @@ export class SessionManager {
 	/** All unique TTSR rule names injected on the current branch (root → leaf). */
 	getInjectedTtsrRules(): string[] {
 		const names = new Set<string>();
-		for (const entry of this.getBranch()) {
-			if (entry.type !== "ttsr_injection") continue;
-			for (const name of entry.injectedRules) names.add(name);
-		}
+		each(this.getBranch(), entry => {
+			if (entry.type !== "ttsr_injection") return;
+			each(entry.injectedRules, name => {
+				names.add(name);
+			});
+		});
 		return [...names];
 	}
 
@@ -5182,14 +5407,14 @@ export class SessionManager {
 	 */
 	getCredentialPins(): Map<string, { hash: string; lastUsedAt: number }> {
 		const pins = new Map<string, { hash: string; lastUsedAt: number }>();
-		for (const entry of this.getBranch()) {
+		each(this.getBranch(), entry => {
 			if (entry.type === "credential_pin") {
 				pins.set(entry.provider, { hash: entry.hash, lastUsedAt: new Date(entry.timestamp).getTime() });
 			} else if (entry.type === "message" && entry.message.role === "assistant") {
 				const pin = pins.get(entry.message.provider);
 				if (pin) pin.lastUsedAt = Math.max(pin.lastUsedAt, entry.message.timestamp);
 			}
-		}
+		});
 		return pins;
 	}
 
@@ -5223,12 +5448,31 @@ export class SessionManager {
 	 */
 	getSessionLocalModelChange(): ModelChangeEntry | undefined {
 		const branch = this.getBranch();
-		for (let index = branch.length - 1; index >= 0; index--) {
-			const entry = branch[index];
-			if (entry.type !== "model_change") continue;
-			return entry.role === TEMPORARY_MODEL_CHANGE_ROLE || entry.role === PREWALK_MODEL_CHANGE_ROLE
-				? entry
-				: undefined;
+		{
+			let cursor9 = branch.length - 1;
+			const spin18 = (
+				index: number,
+				budget18: number,
+			): Returned<ModelChangeEntry | undefined> | Break | undefined => {
+				if (!(index >= 0)) return BREAK;
+				const entry = branch[index];
+				if (entry.type !== "model_change") {
+					if (budget18 === 0) {
+						cursor9 = index - 1;
+						return;
+					}
+					return spin18(index - 1, budget18 - 1);
+				}
+				return returning(
+					entry.role === TEMPORARY_MODEL_CHANGE_ROLE || entry.role === PREWALK_MODEL_CHANGE_ROLE
+						? entry
+						: undefined,
+				);
+			};
+			{
+				const walked7 = unfold(() => spin18(cursor9, 64));
+				if (walked7 !== undefined && walked7 !== BREAK) return walked7.value;
+			}
 		}
 		return undefined;
 	}
@@ -5340,14 +5584,14 @@ export class SessionManager {
 	/** Strip stale OpenAI Responses replay metadata from loaded assistant entries. */
 	sanitizeLoadedOpenAIResponsesReplayMetadata(): boolean {
 		let changed = false;
-		for (const entry of this.#entries) {
-			if (entry.type !== "message" || entry.message.role !== "assistant") continue;
+		each(this.#entries, entry => {
+			if (entry.type !== "message" || entry.message.role !== "assistant") return;
 			const sanitized = sanitizeRehydratedOpenAIResponsesAssistantMessage(entry.message);
-			if (sanitized === entry.message) continue;
+			if (sanitized === entry.message) return;
 
 			entry.message = sanitized;
 			changed = true;
-		}
+		});
 		if (changed) this.#bodyRevision++;
 		return changed;
 	}
@@ -5461,11 +5705,11 @@ export class SessionManager {
 		);
 		let leafId = entry.parentId;
 		if (canReparentChildren) {
-			for (const child of children) {
+			each(children, child => {
 				child.parentId = leafId;
 				if (child.type === "sampling_change") child.activeLeafId = leafId;
 				else leafId = child.id;
-			}
+			});
 			this.#entries = this.#entries.filter(candidate => candidate.id !== entryId);
 			this.#index.rebuild(this.#entries);
 			if (entry.type === "message" && entry.message.role === "assistant") {
@@ -5546,15 +5790,15 @@ export class SessionManager {
 		// Every kept entry lies on the forked path, so a late-usage or off-branch leaf
 		// marker no longer applies.
 		const entriesToKeep: SessionEntry[] = [];
-		for (const entry of branchPath) {
-			if (entry.type === "label") continue;
+		each(branchPath, entry => {
+			if (entry.type === "label") return;
 			entriesToKeep.push(entry.activeLeafId === undefined ? entry : { ...entry, activeLeafId: undefined });
-		}
+		});
 		const keptIds = new Set(entriesToKeep.map(entry => entry.id));
 		const labelsToCarry: Array<{ targetId: string; label: string }> = [];
-		for (const [targetId, label] of this.#index.labelsInEffect()) {
+		each(this.#index.labelsInEffect(), ([targetId, label]) => {
 			if (keptIds.has(targetId)) labelsToCarry.push({ targetId, label });
-		}
+		});
 
 		const timestamp = nowIso();
 		const newSessionId = mintSessionId();
@@ -5591,7 +5835,7 @@ export class SessionManager {
 
 		const labels: LabelEntry[] = [];
 		let parentId = entriesToKeep[entriesToKeep.length - 1]?.id ?? null;
-		for (const carried of labelsToCarry) {
+		each(labelsToCarry, carried => {
 			const labelEntry: LabelEntry = {
 				type: "label",
 				id: generateId(new Set([...keptIds, ...labels.map(entry => entry.id)])),
@@ -5603,7 +5847,7 @@ export class SessionManager {
 			};
 			labels.push(labelEntry);
 			parentId = labelEntry.id;
-		}
+		});
 
 		this.#header = header;
 		this.#entries = [...entriesToKeep, ...labels];
@@ -5835,12 +6079,12 @@ export class SessionManager {
 	 * on them — since only billing attribution is inherited, not context size.
 	 */
 	static #resetInheritedUsageCost(history: SessionEntry[]): void {
-		for (const entry of history) {
+		each(history, entry => {
 			resetUsageCost(entryUsage(entry));
 			if (entry.type === "message" && entry.message.role === "toolResult" && entry.message.toolName === "task") {
 				resetTaskResultBilling(entry.message.details);
 			}
-		}
+		});
 	}
 
 	/**
@@ -5864,7 +6108,7 @@ export class SessionManager {
 		if (results.length === 0) return;
 		const usedIds = new Set(history.map(entry => entry.id));
 		let parentId = leaf.id;
-		for (const result of results) {
+		each(results, result => {
 			const id = generateId(usedIds);
 			usedIds.add(id);
 			const entry: SessionMessageEntry = {
@@ -5877,7 +6121,7 @@ export class SessionManager {
 			};
 			history.push(entry);
 			parentId = id;
-		}
+		});
 	}
 
 	/**
@@ -6174,11 +6418,11 @@ export class SessionManager {
 		// session nobody else writes. `null` means the directory holds none.
 		if (resumed === undefined && chosenSession !== null) {
 			const skipped = chosenSession ? path.resolve(chosenSession) : undefined;
-			for (const session of await listSessions(dir, storage)) {
-				if (isEmptySession(session) || path.resolve(session.path) === skipped) continue;
+			await firstAsync(await listSessions(dir, storage), async session => {
+				if (isEmptySession(session) || path.resolve(session.path) === skipped) return;
 				resumed = await resumableCopy(session.path);
-				if (resumed !== undefined) break;
-			}
+				if (resumed !== undefined) return BREAK;
+			});
 		}
 
 		const manager = new SessionManager(cwd, dir, true, storage);
@@ -6268,8 +6512,8 @@ export function hasConversationalHistory(entries: readonly FileEntry[]): boolean
  */
 export function extractSessionInit(entries: readonly FileEntry[]): PersistedSessionInit | null {
 	let init: PersistedSessionInit | null = null;
-	for (const entry of entries) {
-		if (entry.type !== "session_init") continue;
+	each(entries, entry => {
+		if (entry.type !== "session_init") return;
 		init = {
 			systemPrompt: typeof entry.systemPrompt === "string" ? [entry.systemPrompt] : entry.systemPrompt,
 			task: entry.task,
@@ -6302,7 +6546,7 @@ export function extractSessionInit(entries: readonly FileEntry[]): PersistedSess
 			...(entry.parentToolCallId !== undefined ? { parentToolCallId: entry.parentToolCallId } : undefined),
 			...(entry.context !== undefined ? { context: entry.context } : undefined),
 		};
-	}
+	});
 	return init;
 }
 

@@ -6,6 +6,8 @@
  * 1202 adjectives × 355 animals = 426,710 combinations.
  */
 
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 const ADJECTIVES = [
 	"able",
 	"above",
@@ -1536,36 +1538,61 @@ const usedNames = new Set<string>();
  */
 export function generateTaskName(): string {
 	// Try random combinations first (50 attempts)
-	for (let attempt = 0; attempt < 50; attempt++) {
-		const adj = ADJECTIVES[Math.floor(Math.random() * ADJECTIVES.length)];
-		const noun = NOUNS[Math.floor(Math.random() * NOUNS.length)];
-		const name = `${capitalize(adj)}${capitalize(noun)}`;
-		if (!usedNames.has(name)) {
-			usedNames.add(name);
-			return name;
+	{
+		let cursor = 0;
+		const spin = (attempt: number, budget: number): Returned<string> | Break | undefined => {
+			if (!(attempt < 50)) return BREAK;
+			const adj = ADJECTIVES[Math.floor(Math.random() * ADJECTIVES.length)];
+			const noun = NOUNS[Math.floor(Math.random() * NOUNS.length)];
+			const name = `${capitalize(adj)}${capitalize(noun)}`;
+			if (!usedNames.has(name)) {
+				usedNames.add(name);
+				return returning(name);
+			}
+
+			if (budget === 0) {
+				cursor = attempt + 1;
+				return;
+			}
+			return spin(attempt + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 	}
 
 	// Exhaustive search if random fails
-	for (const adj of ADJECTIVES) {
-		for (const noun of NOUNS) {
-			const name = `${capitalize(adj)}${capitalize(noun)}`;
-			if (!usedNames.has(name)) {
-				usedNames.add(name);
-				return name;
+	{
+		const walked2 = first(ADJECTIVES, (adj): Returned<string> | undefined => {
+			{
+				const walked1 = first(NOUNS, (noun): Returned<string> | undefined => {
+					const name = `${capitalize(adj)}${capitalize(noun)}`;
+					if (!usedNames.has(name)) {
+						usedNames.add(name);
+						return returning(name);
+					}
+				});
+				if (walked1) return walked1;
 			}
-		}
+		});
+		if (walked2) return walked2.value;
 	}
 
 	// All 426k combinations used, add numeric suffix
 	let counter = 0;
-	while (true) {
-		const name = `Task${counter}`;
-		if (!usedNames.has(name)) {
-			usedNames.add(name);
-			return name;
-		}
-		counter++;
+	{
+		const spin2 = (budget2: number): Returned<string> | undefined => {
+			const name = `Task${counter}`;
+			if (!usedNames.has(name)) {
+				usedNames.add(name);
+				return returning(name);
+			}
+			counter++;
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		return unfold(() => spin2(64)).value;
 	}
 }
 

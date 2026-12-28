@@ -2,6 +2,7 @@ import { editInspect } from "@oh-my-pi/pi-natives";
 import { isRecord, stringProperty } from "@oh-my-pi/pi-utils";
 import { resolveToCwd } from "../tools/path-utils";
 import type { ClientBridgePermissionOption } from "./client-bridge";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Tools that require user permission before execution when an ACP client is connected. */
 export const PERMISSION_REQUIRED_TOOLS: Record<string, true> = {
@@ -29,18 +30,24 @@ function getEditDestructiveIntent(args: unknown): { kind: "delete" | "move"; pat
 
 	const argsJson = JSON.stringify(args);
 	const modes = Array.isArray(args.edits) ? ["patch"] : ["hashline", "apply_patch"];
-	for (const mode of modes) {
-		try {
-			const fileOps = editInspect(mode, argsJson).fileOps;
-			const op =
-				fileOps.find(candidate => candidate.kind === "delete") ??
-				fileOps.find(candidate => candidate.kind === "move");
-			if (!op || (op.kind !== "delete" && op.kind !== "move")) continue;
-			const paths = op.kind === "move" && op.to ? [op.path, op.to] : [op.path];
-			return { kind: op.kind, paths };
-		} catch {
-			// The payload does not use this edit mode's syntax.
-		}
+	{
+		const walked = first(
+			modes,
+			(mode): Returned<{ kind: "delete" | "move"; paths: string[] } | undefined> | undefined => {
+				try {
+					const fileOps = editInspect(mode, argsJson).fileOps;
+					const op =
+						fileOps.find(candidate => candidate.kind === "delete") ??
+						fileOps.find(candidate => candidate.kind === "move");
+					if (!op || (op.kind !== "delete" && op.kind !== "move")) return;
+					const paths = op.kind === "move" && op.to ? [op.path, op.to] : [op.path];
+					return returning({ kind: op.kind, paths });
+				} catch {
+					// The payload does not use this edit mode's syntax.
+				}
+			},
+		);
+		if (walked) return walked.value;
 	}
 
 	return undefined;
@@ -124,15 +131,17 @@ export function extractPermissionLocations(
 		out.push({ path: resolved });
 	};
 	if (explicitPaths) {
-		for (const filePath of explicitPaths) pushPath(filePath);
+		each(explicitPaths, filePath => {
+			pushPath(filePath);
+		});
 		return out;
 	}
 	pushPath(args.path);
 	pushPath(args.file);
 	if (Array.isArray(args.paths)) {
-		for (const filePath of args.paths) {
+		each(args.paths, filePath => {
 			if (typeof filePath === "string") pushPath(filePath);
-		}
+		});
 	}
 	pushPath(args.oldPath);
 	pushPath(args.newPath);

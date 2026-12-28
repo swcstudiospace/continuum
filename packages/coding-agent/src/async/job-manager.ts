@@ -13,6 +13,17 @@ import { TailCursorStore } from "./wait-output";
 import type { HandedOffJob } from "../session/agent-session-types";
 import { yieldQueueStaleMessage } from "../session/yield-queue";
 import type { JobWidgetInputs, JobWidgetRegistry } from "../job-widgets/types";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
+import { flatMapLazy } from "@oh-my-pi/pi-continuum/generate";
 
 const DELIVERY_RETRY_BASE_MS = 500;
 const DELIVERY_RETRY_MAX_MS = 30_000;
@@ -143,10 +154,13 @@ export function agentProgress(
 	const progress = details?.progress;
 	if (!Array.isArray(progress)) return undefined;
 	let first: Record<string, unknown> | undefined;
-	for (const record of progress) {
-		if (!isRecord(record)) continue;
-		if (record.id === agentId) return record;
-		first ??= record;
+	{
+		const walked = firstKernel(progress, (record): Returned<Record<string, unknown> | undefined> | undefined => {
+			if (!isRecord(record)) return;
+			if (record.id === agentId) return returning(record);
+			first ??= record;
+		});
+		if (walked) return walked.value;
 	}
 	return first;
 }
@@ -603,11 +617,11 @@ const MAX_LISTED_JOB_HOLDERS = 8;
 function formatJobHolders(jobs: Iterable<AsyncJob>): string {
 	const holders = new Map<string, number>();
 	let ownerless = 0;
-	for (const job of jobs) {
-		if (job.status !== "running" || job.queued) continue;
+	each(jobs, job => {
+		if (job.status !== "running" || job.queued) return;
 		if (job.ownerId === undefined) ownerless++;
 		else holders.set(job.ownerId, (holders.get(job.ownerId) ?? 0) + 1);
-	}
+	});
 	const sorted = [...holders].sort(([a, m], [b, n]) => n - m || a.localeCompare(b));
 	const parts = sorted.slice(0, MAX_LISTED_JOB_HOLDERS).map(([holder, count]) => `${JSON.stringify(holder)} ${count}`);
 	if (sorted.length > parts.length) parts.push(`${sorted.length - parts.length} more`);
@@ -699,7 +713,7 @@ export class AsyncJobManager implements AsyncJobManagerApi {
 	}
 
 	#notifyDeliverySettled(): void {
-		for (const listener of this.#deliverySettleListeners) {
+		each(this.#deliverySettleListeners, listener => {
 			try {
 				listener();
 			} catch (error) {
@@ -707,7 +721,7 @@ export class AsyncJobManager implements AsyncJobManagerApi {
 					error: error instanceof Error ? error.message : String(error),
 				});
 			}
-		}
+		});
 	}
 
 	onJobsChanged(listener: () => void, ids?: readonly string[]): () => void {
@@ -723,7 +737,7 @@ export class AsyncJobManager implements AsyncJobManagerApi {
 	}
 
 	#notifyJobsChanged(jobId: string): void {
-		for (const listener of this.#changeListeners) {
+		each(this.#changeListeners, listener => {
 			try {
 				listener(jobId);
 			} catch (error) {
@@ -732,15 +746,15 @@ export class AsyncJobManager implements AsyncJobManagerApi {
 					error: error instanceof Error ? error.message : String(error),
 				});
 			}
-		}
+		});
 	}
 
 	#filterJobs(jobs: Iterable<AsyncJob>, filter?: AsyncJobFilter): AsyncJob[] {
 		if (!filter) return Array.from(jobs);
 		const out: AsyncJob[] = [];
-		for (const job of jobs) {
+		each(jobs, job => {
 			if (job.ownerId === filter.ownerId) out.push(job);
-		}
+		});
 		return out;
 	}
 
@@ -787,15 +801,15 @@ export class AsyncJobManager implements AsyncJobManagerApi {
 	get availableSlots(): number {
 		if (this.#disposed) return 0;
 		let available = this.#maxRunningJobs;
-		for (const job of this.#jobs.values()) {
+		each(this.#jobs.values(), job => {
 			if (job.status === "running" && !job.queued) available--;
-		}
+		});
 		return Math.max(0, available);
 	}
 
 	freezeProjectJobs(ownerId?: string): void {
-		for (const job of this.#jobs.values()) {
-			if (ownerId !== undefined && job.ownerId !== ownerId) continue;
+		each(this.#jobs.values(), job => {
+			if (ownerId !== undefined && job.ownerId !== ownerId) return;
 			if (
 				job.status === "running" ||
 				(job.status === "cancelled" && job.endTime === undefined) ||
@@ -803,11 +817,11 @@ export class AsyncJobManager implements AsyncJobManagerApi {
 			) {
 				throw new Error(`Cannot freeze project with active job ${job.id}`);
 			}
-		}
-		for (const job of this.#artifactCleanups) {
+		});
+		each(this.#artifactCleanups, job => {
 			if (ownerId === undefined || job.ownerId === ownerId)
 				throw new Error(`Job ${job.id} still owns retained artifacts`);
-		}
+		});
 		this.#projectHolds.set(ownerId, (this.#projectHolds.get(ownerId) ?? 0) + 1);
 	}
 
@@ -942,7 +956,7 @@ export class AsyncJobManager implements AsyncJobManagerApi {
 			}
 			if (this.#releasedForegroundJobs.has(id)) this.#discardForegroundJob(id);
 			else this.#scheduleEviction(id);
-			for (const listener of this.#settleListeners) {
+			each(this.#settleListeners, listener => {
 				try {
 					listener();
 				} catch (error) {
@@ -951,7 +965,7 @@ export class AsyncJobManager implements AsyncJobManagerApi {
 						error: error instanceof Error ? error.message : String(error),
 					});
 				}
-			}
+			});
 			this.#notifyJobsChanged(id);
 		})();
 
@@ -1132,11 +1146,11 @@ export class AsyncJobManager implements AsyncJobManagerApi {
 
 	watchJobs(jobIds: string[]): number {
 		const uniqueJobIds = distinctJobIds(jobIds);
-		for (const jobId of uniqueJobIds) {
+		each(uniqueJobIds, jobId => {
 			this.#watchedJobs.set(jobId, (this.#watchedJobs.get(jobId) ?? 0) + 1);
 			const job = this.#jobs.get(jobId);
 			if (job?.quietEligible) job.quietEligible = false;
-		}
+		});
 		this.#notifyDeliveryQueueChanged();
 		return uniqueJobIds.length;
 	}
@@ -1148,12 +1162,12 @@ export class AsyncJobManager implements AsyncJobManagerApi {
 	unwatchJobs(jobIds: string[]): number {
 		const uniqueJobIds = distinctJobIds(jobIds);
 		let removed = 0;
-		for (const jobId of uniqueJobIds) {
+		each(uniqueJobIds, jobId => {
 			const watchers = this.#watchedJobs.get(jobId);
-			if (!watchers) continue;
+			if (!watchers) return;
 			if (watchers > 1) {
 				this.#watchedJobs.set(jobId, watchers - 1);
-				continue;
+				return;
 			}
 			this.#watchedJobs.delete(jobId);
 			removed += 1;
@@ -1164,17 +1178,19 @@ export class AsyncJobManager implements AsyncJobManagerApi {
 				job.endTime === undefined ||
 				(job.status === "cancelled" && job.origin !== "shellChild")
 			)
-				continue;
-			if (this.isDeliverySuppressed(jobId) || this.#consumedJobResults.has(jobId)) continue;
+				return;
+			if (this.isDeliverySuppressed(jobId) || this.#consumedJobResults.has(jobId)) return;
 			const queued =
 				this.#deliveries.some(delivery => delivery.jobId === jobId) ||
 				this.#inFlightDeliveries.some(delivery => delivery.jobId === jobId);
 			if (!queued) {
 				this.#enqueueDelivery(jobId, job.errorText ?? job.resultText ?? "");
 			}
-		}
+		});
 		// Wave rows stayed for this watch (see #waveRowOwed); arm the eviction of those nothing else takes now.
-		for (const jobId of uniqueJobIds) this.#armWaveEviction(jobId);
+		each(uniqueJobIds, jobId => {
+			this.#armWaveEviction(jobId);
+		});
 		return removed;
 	}
 
@@ -1182,9 +1198,9 @@ export class AsyncJobManager implements AsyncJobManagerApi {
 		const uniqueJobIds = distinctJobIds(jobIds);
 		if (uniqueJobIds.length === 0) return 0;
 
-		for (const jobId of uniqueJobIds) {
+		each(uniqueJobIds, jobId => {
 			this.#suppressedDeliveries.add(jobId);
-		}
+		});
 
 		const before = this.#deliveries.length;
 		this.#deliveries.splice(
@@ -1210,14 +1226,14 @@ export class AsyncJobManager implements AsyncJobManagerApi {
 		// per-job consume below runs, and the delivery line could no longer tell a
 		// push this snapshot superseded from one that was never queued (#16135
 		// review).
-		for (const jobId of uniqueJobIds) {
+		each(uniqueJobIds, jobId => {
 			if (this.isDeliveryPending(jobId)) this.#supersededDeliveries.add(jobId);
-		}
+		});
 		this.acknowledgeDeliveries(uniqueJobIds);
 		let consumed = 0;
-		for (const jobId of uniqueJobIds) {
+		each(uniqueJobIds, jobId => {
 			if (this.#consumeJobResult(jobId)) consumed += 1;
-		}
+		});
 		return consumed;
 	}
 
@@ -1247,14 +1263,16 @@ export class AsyncJobManager implements AsyncJobManagerApi {
 		const moved: HandedOffJob[] = [];
 		// Select AND move on the registry thread. A nested launch either enters this
 		// batch or registers afterwards under the transferred launcher's new owner.
-		for (const job of this.#jobs.values()) {
-			if (job.ownerId !== fromOwnerId || job.type !== "bash" || job.foreground || job.status !== "running") continue;
+		each(this.#jobs.values(), job => {
+			if (job.ownerId !== fromOwnerId || job.type !== "bash" || job.foreground || job.status !== "running") return;
 			job.ownerId = ownerId;
 			job.quietEligible = false;
 			this.#watchedJobs.delete(job.id);
 			moved.push({ id: job.id, label: job.label, deadlineAt: job.deadlineAt, observeOnly: job.holdsRun === false });
-		}
-		for (const job of moved) this.#notifyJobsChanged(job.id);
+		});
+		each(moved, job => {
+			this.#notifyJobsChanged(job.id);
+		});
 		return moved;
 	}
 
@@ -1270,11 +1288,11 @@ export class AsyncJobManager implements AsyncJobManagerApi {
 	}
 
 	#closeJobs(filter: AsyncJobFilter | undefined, interactive: boolean, reason?: unknown): void {
-		for (const job of this.#jobs.values()) {
-			if (job.origin !== "shellChild" || (filter && job.ownerId !== filter.ownerId)) continue;
+		each(this.#jobs.values(), job => {
+			if (job.origin !== "shellChild" || (filter && job.ownerId !== filter.ownerId)) return;
 			if (interactive) this.#suppressedDeliveries.add(job.id);
 			else this.retireShellJob(job.id, job.generation);
-		}
+		});
 		this.#cancelJobs(filter, reason);
 	}
 
@@ -1284,13 +1302,13 @@ export class AsyncJobManager implements AsyncJobManagerApi {
 	}
 
 	#cancelJobs(filter?: AsyncJobFilter, reason?: unknown): void {
-		for (const job of this.#filterJobs(this.#jobs.values(), filter)) {
-			if (job.status !== "running") continue;
+		each(this.#filterJobs(this.#jobs.values(), filter), job => {
+			if (job.status !== "running") return;
 			job.status = "cancelled";
 			job.abortController.abort(reason);
 			this.#notifyJobsChanged(job.id);
 			if (job.deliveryGroup && !this.#waveOpen(job)) this.#releaseWave(job);
-		}
+		});
 	}
 
 	/**
@@ -1305,11 +1323,11 @@ export class AsyncJobManager implements AsyncJobManagerApi {
 	 */
 	evictCompletedJobs(filter?: AsyncJobFilter): number {
 		let evicted = 0;
-		for (const job of this.#filterJobs(this.#jobs.values(), filter)) {
-			if (job.status !== "completed" && job.status !== "failed") continue;
+		each(this.#filterJobs(this.#jobs.values(), filter), job => {
+			if (job.status !== "completed" && job.status !== "failed") return;
 			this.acknowledgeDeliveries([job.id]);
 			if (this.#evictJob(job.id, "cleared")) evicted += 1;
-		}
+		});
 		return evicted;
 	}
 
@@ -1368,20 +1386,29 @@ export class AsyncJobManager implements AsyncJobManagerApi {
 		const deadline =
 			options?.timeoutMs === undefined ? Number.POSITIVE_INFINITY : Date.now() + Math.max(0, options.timeoutMs);
 		const awaited = new Set<number>();
-		for (;;) {
-			const pending = this.#filterJobs(this.#jobs.values(), { ownerId }).filter(
+		const unawaited = () =>
+			this.#filterJobs(this.#jobs.values(), { ownerId }).filter(
 				job =>
 					!awaited.has(job.generation) &&
 					(!options?.excludeSuppressed || (holdsOwnerRun(job) && !this.isDeliverySuppressed(job.id))),
 			);
-			if (pending.length === 0) return true;
-			for (const job of pending) awaited.add(job.generation);
-			const settled = await this.#waitForDeliveryPromise(
-				Promise.all(pending.map(job => job.promise)).then(() => {}),
-				deadline,
-			);
-			if (!settled) return false;
-		}
+		let pending = unawaited();
+		// An owner with nothing to reap settles in the caller's turn: teardown races count on it.
+		if (pending.length === 0) return true;
+		return (
+			await unfoldAsync(async (): Promise<Returned<boolean> | undefined> => {
+				each(pending, job => {
+					awaited.add(job.generation);
+				});
+				const settled = await this.#waitForDeliveryPromise(
+					Promise.all(pending.map(job => job.promise)).then(() => {}),
+					deadline,
+				);
+				if (!settled) return returning(false);
+				pending = unawaited();
+				if (pending.length === 0) return returning(true);
+			})
+		).value;
 	}
 
 	/**
@@ -1431,39 +1458,43 @@ export class AsyncJobManager implements AsyncJobManagerApi {
 		const hasDeadline = timeoutMs !== undefined;
 		const deadline = hasDeadline ? Date.now() + Math.max(timeoutMs, 0) : Number.POSITIVE_INFINITY;
 
-		while (this.hasPendingDeliveries(filter)) {
-			if (filter) {
-				const delivered = await this.#deliverNextFiltered(filter, deadline);
-				if (delivered) continue;
-				return false;
-			}
-			const inFlightDeliveries = this.#filterInFlightDeliveries();
-			if (inFlightDeliveries.length > 0 && this.#filterDeliveries().length === 0) {
-				const delivered = await this.#waitForDeliveryPromise(inFlightDeliveries[0]?.promise, deadline);
-				if (delivered) continue;
-				return false;
-			}
+		{
+			const walked1 = await unfoldAsync(async (): Promise<Returned<boolean> | Break | undefined> => {
+				if (!this.hasPendingDeliveries(filter)) return BREAK;
+				if (filter) {
+					const delivered = await this.#deliverNextFiltered(filter, deadline);
+					if (delivered) return;
+					return returning(false);
+				}
+				const inFlightDeliveries = this.#filterInFlightDeliveries();
+				if (inFlightDeliveries.length > 0 && this.#filterDeliveries().length === 0) {
+					const delivered = await this.#waitForDeliveryPromise(inFlightDeliveries[0]?.promise, deadline);
+					if (delivered) return;
+					return returning(false);
+				}
 
-			this.#ensureDeliveryLoop();
-			const loop = this.#deliveryLoop;
-			if (!loop) {
-				continue;
-			}
+				this.#ensureDeliveryLoop();
+				const loop = this.#deliveryLoop;
+				if (!loop) {
+					return;
+				}
 
-			if (!hasDeadline) {
-				await loop;
-				continue;
-			}
+				if (!hasDeadline) {
+					await loop;
+					return;
+				}
 
-			const remainingMs = deadline - Date.now();
-			if (remainingMs <= 0) {
-				return false;
-			}
+				const remainingMs = deadline - Date.now();
+				if (remainingMs <= 0) {
+					return returning(false);
+				}
 
-			await Promise.race([loop, Bun.sleep(remainingMs)]);
-			if (Date.now() >= deadline && this.hasPendingDeliveries(filter)) {
-				return false;
-			}
+				await Promise.race([loop, Bun.sleep(remainingMs)]);
+				if (Date.now() >= deadline && this.hasPendingDeliveries(filter)) {
+					return returning(false);
+				}
+			});
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
 
 		return true;
@@ -1483,8 +1514,12 @@ export class AsyncJobManager implements AsyncJobManagerApi {
 		// `agent://<id>` — sleeping the retention window here would only leak
 		// temp dirs for up to `retainedArtifactsCleanupGraceMs` (or past
 		// process exit, since dispose does not await these cleanups).
-		for (const job of this.#jobs.values()) this.#runRetainedArtifactsCleanup(job, { bypassGrace: true });
-		for (const id of this.#jobs.keys()) this.#evictJob(id);
+		each(this.#jobs.values(), job => {
+			this.#runRetainedArtifactsCleanup(job, { bypassGrace: true });
+		});
+		each(this.#jobs.keys(), id => {
+			this.#evictJob(id);
+		});
 		this.#deliveries.length = 0;
 		this.#notifyDeliveryQueueChanged();
 		this.#inFlightDeliveries.length = 0;
@@ -1578,9 +1613,15 @@ export class AsyncJobManager implements AsyncJobManagerApi {
 			if (!this.#jobs.has(preferredId)) return preferredId;
 			let suffix = 2;
 			let candidate = `${preferredId}-${suffix}`;
-			while (this.#jobs.has(candidate)) {
-				suffix += 1;
-				candidate = `${preferredId}-${suffix}`;
+			{
+				const spin = (budget: number): Break | undefined => {
+					if (!this.#jobs.has(candidate)) return BREAK;
+					suffix += 1;
+					candidate = `${preferredId}-${suffix}`;
+
+					return budget === 0 ? undefined : spin(budget - 1);
+				};
+				unfold(() => spin(64));
 			}
 			return candidate;
 		}
@@ -1593,9 +1634,15 @@ export class AsyncJobManager implements AsyncJobManagerApi {
 
 		let suffix = oneWord ? 1 : 2;
 		let candidate = `${base}-${suffix}`;
-		while (this.#jobs.has(candidate) || this.#usedAutoIds.has(candidate)) {
-			suffix += 1;
-			candidate = `${base}-${suffix}`;
+		{
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(this.#jobs.has(candidate) || this.#usedAutoIds.has(candidate))) return BREAK;
+				suffix += 1;
+				candidate = `${base}-${suffix}`;
+
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
 		}
 		return candidate;
 	}
@@ -1682,16 +1729,20 @@ export class AsyncJobManager implements AsyncJobManagerApi {
 	 * sink), or stops retrying (job already evicted from `#jobs`).
 	 */
 	async #waitForJobDeliverySettled(jobId: string): Promise<void> {
-		for (;;) {
-			const inFlight = this.#inFlightDeliveries.find(delivery => delivery.jobId === jobId);
-			if (inFlight) {
-				await inFlight.promise?.catch(() => {});
-				continue;
-			}
-			const queued = this.#deliveries.find(delivery => delivery.jobId === jobId);
-			if (!queued) return;
-			this.#ensureDeliveryLoop();
-			await this.#waitForDeliveryQueueChange(Math.max(50, queued.nextAttemptAt - Date.now()));
+		{
+			return (
+				await unfoldAsync(async () => {
+					const inFlight = this.#inFlightDeliveries.find(delivery => delivery.jobId === jobId);
+					if (inFlight) {
+						await inFlight.promise?.catch(() => {});
+						return;
+					}
+					const queued = this.#deliveries.find(delivery => delivery.jobId === jobId);
+					if (!queued) return returning(undefined);
+					this.#ensureDeliveryLoop();
+					await this.#waitForDeliveryQueueChange(Math.max(50, queued.nextAttemptAt - Date.now()));
+				})
+			).value;
 		}
 	}
 
@@ -1791,11 +1842,13 @@ export class AsyncJobManager implements AsyncJobManagerApi {
 	}
 
 	#clearEvictionTimers(): void {
-		for (const timer of this.#evictionTimers.values()) {
+		each(this.#evictionTimers.values(), timer => {
 			clearTimeout(timer);
-		}
+		});
 		this.#evictionTimers.clear();
-		for (const timer of this.#waveTimers.values()) clearTimeout(timer);
+		each(this.#waveTimers.values(), timer => {
+			clearTimeout(timer);
+		});
 		this.#waveTimers.clear();
 	}
 
@@ -1825,37 +1878,39 @@ export class AsyncJobManager implements AsyncJobManagerApi {
 	}
 
 	async #deliverNextFiltered(filter: AsyncJobFilter, deadline: number): Promise<boolean> {
-		while (true) {
-			let selected: AsyncJobDelivery | undefined;
-			for (const delivery of this.#deliveries) {
-				if (delivery.ownerId !== filter.ownerId) continue;
-				if (this.isDeliverySuppressed(delivery.jobId)) continue;
-				if (!selected || delivery.nextAttemptAt < selected.nextAttemptAt) {
-					selected = delivery;
+		return (
+			await unfoldAsync(async (): Promise<Returned<boolean> | undefined> => {
+				let selected: AsyncJobDelivery | undefined;
+				each(this.#deliveries, delivery => {
+					if (delivery.ownerId !== filter.ownerId) return;
+					if (this.isDeliverySuppressed(delivery.jobId)) return;
+					if (!selected || delivery.nextAttemptAt < selected.nextAttemptAt) {
+						selected = delivery;
+					}
+				});
+
+				if (!selected) {
+					const inFlight = this.#filterInFlightDeliveries(filter);
+					if (inFlight.length === 0) return returning(true);
+					return returning(await this.#waitForDeliveryPromise(inFlight[0]?.promise, deadline));
 				}
-			}
 
-			if (!selected) {
-				const inFlight = this.#filterInFlightDeliveries(filter);
-				if (inFlight.length === 0) return true;
-				return this.#waitForDeliveryPromise(inFlight[0]?.promise, deadline);
-			}
+				const now = Date.now();
+				if (selected.nextAttemptAt > now) {
+					if (selected.nextAttemptAt > deadline) return returning(false);
+					await this.#waitForDeliveryQueueChange(selected.nextAttemptAt - now);
+					return;
+				}
 
-			const now = Date.now();
-			if (selected.nextAttemptAt > now) {
-				if (selected.nextAttemptAt > deadline) return false;
-				await this.#waitForDeliveryQueueChange(selected.nextAttemptAt - now);
-				continue;
-			}
+				const index = this.#deliveries.indexOf(selected);
+				if (index === -1) return;
+				this.#deliveries.splice(index, 1);
+				this.#notifyDeliveryQueueChanged();
+				if (this.isDeliverySuppressed(selected.jobId)) return;
 
-			const index = this.#deliveries.indexOf(selected);
-			if (index === -1) continue;
-			this.#deliveries.splice(index, 1);
-			this.#notifyDeliveryQueueChanged();
-			if (this.isDeliverySuppressed(selected.jobId)) continue;
-
-			return this.#waitForDeliveryPromise(this.#deliverDelivery(selected), deadline);
-		}
+				return returning(await this.#waitForDeliveryPromise(this.#deliverDelivery(selected), deadline));
+			})
+		).value;
 	}
 
 	isDeliverySuppressed(jobId: string): boolean {
@@ -1891,9 +1946,12 @@ export class AsyncJobManager implements AsyncJobManagerApi {
 	/** Whether a job of `job`'s wave and owner is still running, holding the wave's completion pushes. */
 	#waveOpen(job: AsyncJob): boolean {
 		if (job.deliveryGroup === undefined) return false;
-		for (const member of this.#jobs.values()) {
-			if (member.status !== "running" || member.ownerId !== job.ownerId) continue;
-			if (member.deliveryGroup === job.deliveryGroup) return true;
+		{
+			const walked2 = firstKernel(this.#jobs.values(), (member): Returned<boolean> | undefined => {
+				if (member.status !== "running" || member.ownerId !== job.ownerId) return;
+				if (member.deliveryGroup === job.deliveryGroup) return returning(true);
+			});
+			if (walked2) return walked2.value;
 		}
 		return false;
 	}
@@ -1909,12 +1967,12 @@ export class AsyncJobManager implements AsyncJobManagerApi {
 			this.#releaseWave(settled);
 			return;
 		}
-		for (const member of this.#waveMembers(settled)) {
+		each(this.#waveMembers(settled), member => {
 			if (member.waveHeldUntil !== undefined && member !== settled) {
 				member.waveHeldUntil = until;
 				this.#notifyJobsChanged(member.id);
 			}
-		}
+		});
 		const key = `${settled.ownerId ?? ""}\0${settled.deliveryGroup}`;
 		clearTimeout(this.#waveTimers.get(key));
 		const timer = setTimeout(() => {
@@ -1925,10 +1983,10 @@ export class AsyncJobManager implements AsyncJobManagerApi {
 	}
 
 	/** Jobs sharing `job`'s owner and wave key, in registration order. */
-	*#waveMembers(job: AsyncJob): Generator<AsyncJob> {
-		for (const member of this.#jobs.values()) {
-			if (member.deliveryGroup === job.deliveryGroup && member.ownerId === job.ownerId) yield member;
-		}
+	#waveMembers(job: AsyncJob): Iterable<AsyncJob> {
+		return flatMapLazy(this.#jobs.values(), member =>
+			member.deliveryGroup === job.deliveryGroup && member.ownerId === job.ownerId ? [member] : [],
+		);
 	}
 
 	/**
@@ -1939,8 +1997,8 @@ export class AsyncJobManager implements AsyncJobManagerApi {
 		const key = `${settled.ownerId ?? ""}\0${settled.deliveryGroup}`;
 		clearTimeout(this.#waveTimers.get(key));
 		this.#waveTimers.delete(key);
-		for (const member of this.#waveMembers(settled)) {
-			if (member.waveHeldUntil === undefined) continue;
+		each(this.#waveMembers(settled), member => {
+			if (member.waveHeldUntil === undefined) return;
 			member.waveHeldUntil = undefined;
 			this.#notifyJobsChanged(member.id);
 			const consumed = this.#consumedJobResults.has(member.id);
@@ -1952,7 +2010,7 @@ export class AsyncJobManager implements AsyncJobManagerApi {
 				);
 			}
 			// A job whose settle path is still running arms its own eviction.
-			if ((settledRunning && member === settled) || member.endTime === undefined) continue;
+			if ((settledRunning && member === settled) || member.endTime === undefined) return;
 			// An unspilled shell-child tail keeps full retention once consumed.
 			const memberJob = this.#jobs.get(member.id);
 			this.#scheduleEviction(
@@ -1961,7 +2019,7 @@ export class AsyncJobManager implements AsyncJobManagerApi {
 					? this.#consumedResultEvictionMs
 					: undefined,
 			);
-		}
+		});
 	}
 
 	#enqueueDelivery(jobId: string, text: string): void {
@@ -2020,28 +2078,29 @@ export class AsyncJobManager implements AsyncJobManagerApi {
 	}
 
 	async #runDeliveryLoop(): Promise<void> {
-		while (this.#deliveries.length > 0) {
+		await unfoldAsync(async () => {
+			if (!(this.#deliveries.length > 0)) return BREAK;
 			const delivery = this.#deliveries[0];
 			if (this.isDeliverySuppressed(delivery.jobId)) {
 				this.#deliveries.shift();
-				continue;
+				return;
 			}
 			const waitMs = delivery.nextAttemptAt - Date.now();
 			if (waitMs > 0) {
 				await this.#waitForDeliveryQueueChange(waitMs);
-				continue;
+				return;
 			}
 			if (this.#deliveries[0] !== delivery) {
-				continue;
+				return;
 			}
 			if (this.isDeliverySuppressed(delivery.jobId)) {
 				this.#deliveries.shift();
-				continue;
+				return;
 			}
 
 			this.#deliveries.shift();
 			void this.#deliverDelivery(delivery);
-		}
+		});
 	}
 
 	/**

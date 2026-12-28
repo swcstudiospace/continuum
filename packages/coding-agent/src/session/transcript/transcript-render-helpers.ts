@@ -7,6 +7,7 @@ import { previewLine, TRUNCATE_LENGTHS } from "../../utils/render-utils";
 import { replaceTabs } from "../../utils/text-width";
 import { resolveAbortLabel, shouldRenderAbortReason } from "./messages";
 import { canonicalizeMessage } from "./thinking-display";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 type AssistantAgentMessage = Extract<AgentMessage, { role: "assistant" }>;
 
@@ -82,20 +83,37 @@ export function splitAssistantMessageToolTimeline(message: AssistantAgentMessage
 		pendingAfterTool = [];
 	};
 
-	for (let index = 0; index < message.content.length; index++) {
-		const content = message.content[index]!;
-		if (content.type === "toolCall") {
-			flushPendingAfterTool();
-			sawToolCall = true;
-			lastToolCallId = content.id;
-			contentOffsets.set(content.id, index + 1);
-			continue;
-		}
-		if (sawToolCall) {
-			pendingAfterTool.push(content);
-		} else {
-			beforeTools.push(content);
-		}
+	{
+		let cursor = 0;
+		const spin = (index: number, budget: number): Break | undefined => {
+			if (!(index < message.content.length)) return BREAK;
+			const content = message.content[index]!;
+			if (content.type === "toolCall") {
+				flushPendingAfterTool();
+				sawToolCall = true;
+				lastToolCallId = content.id;
+				contentOffsets.set(content.id, index + 1);
+				{
+					if (budget === 0) {
+						cursor = index + 1;
+						return;
+					}
+					return spin(index + 1, budget - 1);
+				}
+			}
+			if (sawToolCall) {
+				pendingAfterTool.push(content);
+			} else {
+				beforeTools.push(content);
+			}
+
+			if (budget === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	flushPendingAfterTool();
 

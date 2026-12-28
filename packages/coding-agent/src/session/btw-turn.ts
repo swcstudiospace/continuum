@@ -9,6 +9,7 @@ import btwSteerPrompt from "../prompts/steering/btw-steer.md" with { type: "text
 import type { AgentSession } from "./agent-session";
 import type { EphemeralTurnResult } from "./agent-session-types";
 import { type BtwHistoryRecord, type BtwHistoryTurn, getBtwTurns } from "./btw-history";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface BtwTurnStart {
 	/** The record with the new turn appended, status `running`. */
@@ -113,9 +114,9 @@ export function btwHistoryMessages(
 	flags: BtwPromptFlags,
 ): Message[] {
 	const messages: Message[] = [];
-	for (const turn of turns) {
+	each(turns, turn => {
 		messages.push(btwPromptMessage(turn.question, turn.images, flags, turn.createdAt));
-		if (!turn.answer) continue;
+		if (!turn.answer) return;
 		// Saved BTW history contains visible text, not provider-native reasoning
 		// or replay signatures. These are context messages, not new billed turns.
 		messages.push({
@@ -135,7 +136,7 @@ export function btwHistoryMessages(
 			stopReason: "stop",
 			timestamp: turn.updatedAt,
 		});
-	}
+	});
 	return messages;
 }
 

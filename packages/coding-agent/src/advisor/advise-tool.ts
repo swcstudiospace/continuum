@@ -12,6 +12,7 @@ import type {
 import { escapeXmlAttribute, escapeXmlText, logger } from "@oh-my-pi/pi-utils";
 import adviseDescription from "../prompts/advisor/advise-tool.md" with { type: "text" };
 import { AdvisorEmissionGuard, type AdvisorSuppressionReason, normalizeAdvisorNote } from "./emission-guard";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const adviseSchema = type({
 	note: type("string").describe(
@@ -343,10 +344,10 @@ export class AdviseTool implements AgentTool<typeof adviseSchema, AdviseDetails>
 		if (this.#deferredNotes.length === 0) return;
 		const pending = this.#deferredNotes;
 		this.#deferredNotes = [];
-		for (const { note, severity, turn } of pending) {
+		each(pending, ({ note, severity, turn }) => {
 			this.#guard.markRouted(note);
 			this.onAdvice(note, severity, turn ?? this.#coveredTurn);
-		}
+		});
 	}
 
 	/** Truthful suppression acknowledgment keyed by the guard's reason: a

@@ -30,6 +30,7 @@ import type { AgentActivitySnapshot, CancelOutcome, CoordinationDetails, JobSnap
 
 import { isWaitingPollDetails } from "../tools/details/wait";
 import { shellStep } from "../tools/shell-commands";
+import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Resolve a list of job ids to job records visible to the calling agent.
@@ -38,12 +39,12 @@ import { shellStep } from "../tools/shell-commands";
  */
 export function visibleJobs(manager: AsyncJobManagerApi, ids: string[], ownerId: string | undefined): AsyncJob[] {
 	const out: AsyncJob[] = [];
-	for (const id of ids) {
+	each(ids, id => {
 		const job = manager.getJob(id);
-		if (!job) continue;
-		if (job.ownerId !== ownerId) continue;
+		if (!job) return;
+		if (job.ownerId !== ownerId) return;
 		out.push(job);
-	}
+	});
 	return out;
 }
 
@@ -131,19 +132,19 @@ export function runningAgentsOutsideJobs(session: ToolSession): AgentActivitySna
 	const covered = new Set<string>();
 	const manager = session.asyncJobManager;
 	if (manager) {
-		for (const job of manager.getRunningJobs({ ownerId: selfId })) {
+		each(manager.getRunningJobs({ ownerId: selfId }), job => {
 			covered.add(job.id);
 			if (job.agentId) covered.add(job.agentId);
-		}
+		});
 	}
 	const now = Date.now();
 	// Accepted runs that never terminalized: reported as actionable state
 	// instead of a generic stale-registration hint (#11079).
 	const staleAccepted = new Set(registry.staleAcceptedRuns().map(ref => ref.id));
 	const out: AgentActivitySnapshot[] = [];
-	for (const ref of registry.list()) {
-		if (ref.kind !== "sub" || ref.status !== "running") continue;
-		if (ref.id === selfId || covered.has(ref.id)) continue;
+	each(registry.list(), ref => {
+		if (ref.kind !== "sub" || ref.status !== "running") return;
+		if (ref.id === selfId || covered.has(ref.id)) return;
 		const acceptedAt = staleAccepted.has(ref.id) ? ref.lifecycle?.acceptedAt : undefined;
 		out.push({
 			id: ref.id,
@@ -153,7 +154,7 @@ export function runningAgentsOutsideJobs(session: ToolSession): AgentActivitySna
 			live: registry.isRunning(ref),
 			...(acceptedAt !== undefined ? { acceptedAt } : {}),
 		});
-	}
+	});
 	return out;
 }
 
@@ -175,11 +176,11 @@ export function agentStaleNote(agent: AgentActivitySnapshot): string {
 /** Model-facing lines for the running-agents section shared by `jobs` and empty-wait results. */
 function describeAgents(agents: AgentActivitySnapshot[]): string[] {
 	const lines = [`## Running Agents (${agents.length}) — not job-backed\n`];
-	for (const agent of agents) {
+	each(agents, agent => {
 		const parent = agent.parentId ? ` (spawned by \`${agent.parentId}\`)` : "";
 		const activity = agent.activity ? ` — ${agent.activity}` : "";
 		lines.push(`- \`${agent.id}\`${parent} — up ${formatDuration(agent.ageMs)}${activity}${agentStaleNote(agent)}`);
-	}
+	});
 	lines.push(
 		"",
 		"These agents have no job entry; message them via `write agent://<id>`, transcripts at `history://<id>`.",
@@ -497,11 +498,11 @@ export function buildJobResult(
 	// The process tree, not the output capture that follows it, decides whether a killed job is still running.
 	const savingOutput = new Set<string>();
 	if (op === "cancel") {
-		for (const job of jobResults) {
-			if (job.status !== "running" || !manager.getJob(job.id)?.process?.exited?.()) continue;
+		each(jobResults, job => {
+			if (job.status !== "running" || !manager.getJob(job.id)?.process?.exited?.()) return;
 			job.status = "cancelled";
 			savingOutput.add(job.id);
-		}
+		});
 	}
 	const alreadyConsumed = new Set(jobResults.filter(job => manager.isJobResultConsumed(job.id)).map(job => job.id));
 	const watchedByWait = new Set(
@@ -582,7 +583,7 @@ export function buildJobResult(
 		lines.push("");
 	};
 
-	for (const o of cancelOutcomes) {
+	each(cancelOutcomes, o => {
 		if (survivors.has(o.id)) {
 			const kill =
 				o.status === "cancelled"
@@ -590,29 +591,29 @@ export function buildJobResult(
 					: `An earlier kill of background job ${o.id} is still in progress`;
 			lines.push(`${kill}; its end will be delivered.`, "");
 		} else if (o.status !== "cancelled") lines.push(o.message, "");
-	}
+	});
 
 	if (killed.length > 0) {
 		lines.push(`## Cancelled (${killed.length})\n`);
-		for (const o of killed) {
+		each(killed, o => {
 			lines.push(`- ${o.message}`);
 			const job = killedIds.has(o.id) ? jobResults.find(j => j.id === o.id) : undefined;
 			if (job) describeSettled(job);
 			else lines.push("");
-		}
+		});
 	}
 
 	if (completed.length > 0) {
 		lines.push(`## Completed (${completed.length})\n`);
-		for (const j of completed) {
+		each(completed, j => {
 			lines.push(`### ${j.id} [${j.type}] — ${j.status}`);
 			describeSettled(j);
-		}
+		});
 	}
 
 	if (running.length > 0) {
 		lines.push(`## Still Running (${running.length})\n`);
-		for (const j of running) {
+		each(running, j => {
 			const intent = j.intent ? `${j.intent} — ` : "";
 			// A terminal result beats an elapsed snapshot; don't show uncommitted tails beside it.
 			const tail = !completed.length ? options.elapsedTails?.get(j.id) : undefined;
@@ -623,9 +624,9 @@ export function buildJobResult(
 				let modified = tail?.lastOutputAt ?? job?.process?.outputModified?.();
 				// Outside an elapsed wait use cached watermarks, never index a redirected file to paint a row.
 				if (!tail && job?.process?.streams) {
-					for (const stream of job.process.streams.list()) {
+					each(job.process.streams.list(), stream => {
 						if (stream.total > 0 && stream.modified > 0) modified = Math.max(modified ?? 0, stream.modified);
-					}
+					});
 				}
 				const now = Date.now();
 				suffix = ` — up ${formatDuration(j.durationMs)}; ${deadline === undefined ? "no deadline" : `deadline in ${formatDuration(Math.max(0, deadline - now))}`}`;
@@ -639,7 +640,7 @@ export function buildJobResult(
 			if (tail?.block) lines.push(tail.block);
 			if (tail?.quietText) lines.push(tail.quietText);
 			if (tail?.alsoNew) lines.push(tail.alsoNew);
-		}
+		});
 	}
 
 	if (agents.length > 0) {
@@ -709,14 +710,14 @@ export async function executeCancel(
 	try {
 		const cancelOutcomes: CancelOutcome[] = [];
 		const killedJobs = new Set<string>();
-		for (const id of ids) {
+		await eachAsync(ids, async id => {
 			const existing = manager.getJob(id);
 			if (!existing || existing.ownerId !== ownerId) {
 				// No job by this id (or it belongs to another agent): a budget-aborted
 				// keep-alive subagent lives on as a jobless registration long after its
 				// job row is reaped, so let cancel reach the agent registration too.
 				cancelOutcomes.push(await cancelAgentRegistration(session, ownerId, id, AGENT_KILL_LABEL));
-				continue;
+				return;
 			}
 			if (existing.status !== "running") {
 				// The job row settled but may still be inside the retention window.
@@ -733,7 +734,7 @@ export async function executeCancel(
 								message: `Background job ${id} is already ${existing.status}.`,
 							},
 				);
-				continue;
+				return;
 			}
 			// Cancelling a task job alone only aborts its current turn: the agent stays
 			// live and idle, and the next message queued for it starts it again. Kill
@@ -757,7 +758,7 @@ export async function executeCancel(
 						}
 					: { id, status: "already_completed", message: `Background job ${id} is already completed.` },
 			);
-		}
+		});
 		const stopping = visibleJobs(manager, ids, ownerId).filter(stillRunning);
 		if (stopping.length > 0) {
 			await raceJobSettlement(Promise.all(stopping.map(job => job.promise)), KILL_SETTLE_MS, options.signal);
@@ -821,9 +822,9 @@ export async function stopAgentRun(
 ): Promise<CancelOutcome> {
 	const outcome = await cancelAgentRegistration(scope, scope.agentRegistry?.get(id)?.parentId, id, reason);
 	let cancelledJob = false;
-	for (const job of manager?.getRunningJobs() ?? []) {
+	each(manager?.getRunningJobs() ?? [], job => {
 		if (agentRunOf(job) === id && manager?.cancel(job.id, { ownerId: job.ownerId })) cancelledJob = true;
-	}
+	});
 	if (outcome.status === "cancelled" || !cancelledJob) return outcome;
 	return { id, status: "cancelled", message: `Cancelled the job running agent ${id}.` };
 }

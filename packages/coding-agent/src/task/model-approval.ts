@@ -32,6 +32,7 @@ import {
 import { isKindRole } from "../config/model-roles";
 import type { Settings } from "../config/settings";
 import { cfgTaskDisabledAgents, cfgTaskPerCallModelAllow } from "./settings";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A per-call model request could not be dispatched or restored. */
 export class PerCallModelError extends Error {
@@ -87,22 +88,28 @@ export function parentModelGrantPattern(model: Model<Api>): string | undefined {
 	const selector = formatModelStringWithRouting(model);
 	const compat = model.compat;
 	if (!compat || typeof compat !== "object") return selector;
-	for (const key of ["openRouterRouting", "vercelGatewayRouting"] as const) {
-		const routing: unknown = (compat as Readonly<Record<string, unknown>>)[key];
-		if (routing === undefined) continue;
-		if (
-			!routing ||
-			typeof routing !== "object" ||
-			Object.keys(routing).length !== 1 ||
-			!("only" in routing) ||
-			!Array.isArray(routing.only) ||
-			routing.only.length !== 1 ||
-			typeof routing.only[0] !== "string" ||
-			!routing.only[0] ||
-			selector !== `${formatModelString(model)}@${routing.only[0]}`
-		) {
-			return undefined;
-		}
+	{
+		const walked = first(
+			["openRouterRouting", "vercelGatewayRouting"] as const,
+			(key): Returned<string | undefined> | undefined => {
+				const routing: unknown = (compat as Readonly<Record<string, unknown>>)[key];
+				if (routing === undefined) return;
+				if (
+					!routing ||
+					typeof routing !== "object" ||
+					Object.keys(routing).length !== 1 ||
+					!("only" in routing) ||
+					!Array.isArray(routing.only) ||
+					routing.only.length !== 1 ||
+					typeof routing.only[0] !== "string" ||
+					!routing.only[0] ||
+					selector !== `${formatModelString(model)}@${routing.only[0]}`
+				) {
+					return returning(undefined);
+				}
+			},
+		);
+		if (walked) return walked.value;
 	}
 	return selector;
 }
@@ -125,11 +132,11 @@ export interface PerCallModelAdvertisement {
  */
 function modelGrantPatterns(source: string | string[] | undefined, settings: Settings): string[] {
 	const patterns = new Set<string>();
-	for (const pattern of normalizeModelPatternList(source)) {
+	each(normalizeModelPatternList(source), pattern => {
 		const bare = pattern.toLowerCase();
-		if (bare === "default" || bare === "inherit" || resolveExplicitModelRole(pattern, settings)) continue;
+		if (bare === "default" || bare === "inherit" || resolveExplicitModelRole(pattern, settings)) return;
 		patterns.add(pattern);
-	}
+	});
 	return [...patterns];
 }
 

@@ -24,6 +24,7 @@ import type {
 	CompactionMethodDef,
 	ParsedCompactArgs,
 } from "./types";
+import { type Returned, each, first as firstKernel, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Canonical definitions for every supported compaction method. */
 export const COMPACTION_METHOD_DEFS: readonly CompactionMethodDef[] = [
@@ -153,9 +154,9 @@ export function requiresWarmPrefix(method: CompactionMethod): boolean {
 export function resolveCompactionMethodOrder(value: unknown): CompactionMethod[] {
 	if (!Array.isArray(value)) return [];
 	const methods: CompactionMethod[] = [];
-	for (const method of value) {
+	each(value, method => {
 		if (isCompactionMethod(method) && !methods.includes(method)) methods.push(method);
-	}
+	});
 	return methods;
 }
 
@@ -261,18 +262,26 @@ export function resolveSpeculationMethod(
 	settings: CompactionSettings,
 	{ failed, spotlightAvailable }: { failed?: ReadonlySet<CompactionMethod>; spotlightAvailable?: boolean } = {},
 ): "remote" | "handoff" | "soft" | undefined {
-	for (const candidate of resolveCompactionMethodOrder(settings.methodOrder)) {
-		if (failed?.has(candidate)) continue;
-		const available = isCompactionMethodUsable(candidate, "threshold", model ?? undefined, settings, false, {
-			spotlightAvailable,
-		});
-		if (!available) continue;
-		if (candidate === "handoff" && model != null && !canCacheMidTurnSideTurn(model)) {
-			// A turn-end threshold pass may still run this handoff warm; otherwise its passes run the next method.
-			if (canCacheTurnEndHandoff(model)) return undefined;
-			continue;
-		}
-		return candidate === "remote" || candidate === "handoff" || candidate === "soft" ? candidate : undefined;
+	{
+		const walked = firstKernel(
+			resolveCompactionMethodOrder(settings.methodOrder),
+			(candidate): Returned<"remote" | "handoff" | "soft" | undefined> | undefined => {
+				if (failed?.has(candidate)) return;
+				const available = isCompactionMethodUsable(candidate, "threshold", model ?? undefined, settings, false, {
+					spotlightAvailable,
+				});
+				if (!available) return;
+				if (candidate === "handoff" && model != null && !canCacheMidTurnSideTurn(model)) {
+					// A turn-end threshold pass may still run this handoff warm; otherwise its passes run the next method.
+					if (canCacheTurnEndHandoff(model)) return returning(undefined);
+					return;
+				}
+				return returning(
+					candidate === "remote" || candidate === "handoff" || candidate === "soft" ? candidate : undefined,
+				);
+			},
+		);
+		if (walked) return walked.value;
 	}
 	return undefined;
 }

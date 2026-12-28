@@ -58,6 +58,7 @@ import {
 } from "./worktree";
 
 import { cfgTaskIsolationCommits } from "./settings";
+import { type Returned, each, eachAsync, iterateAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 type IsoBackendKind = natives.IsoBackendKind;
 
@@ -158,7 +159,9 @@ export async function prepareIsolationContext(cwd: string): Promise<IsolationCon
 /** Fingerprint of a captured delta, used to skip re-committing an unchanged workspace on release. */
 function deltaFingerprint(rootPatch: string, nestedPatches: readonly NestedRepoPatch[]): bigint | number {
 	let key = rootPatch;
-	for (const { relativePath, patch } of nestedPatches) key += `\0${relativePath}\0${patch}`;
+	each(nestedPatches, ({ relativePath, patch }) => {
+		key += `\0${relativePath}\0${patch}`;
+	});
 	return Bun.hash(key);
 }
 
@@ -243,7 +246,7 @@ export async function persistNestedPatches(
 ): Promise<string[]> {
 	const saved: string[] = [];
 	try {
-		for (const [index, nestedPatch] of nestedPatches.entries()) {
+		await eachAsync(nestedPatches.entries(), async ([index, nestedPatch]) => {
 			const destination = path.join(
 				artifactsDir,
 				`${agentId}.nested-${index}-${nestedPatch.relativePath.replace(/[^a-zA-Z0-9._-]/g, "_") || "root"}.patch`,
@@ -253,7 +256,7 @@ export async function persistNestedPatches(
 			// a never-created path a no-op.
 			saved.push(destination);
 			await Bun.write(destination, nestedPatch.patch);
-		}
+		});
 	} catch (error) {
 		await Promise.all(saved.map(file => fs.rm(file, { force: true }).catch(() => undefined)));
 		throw error;
@@ -397,13 +400,21 @@ export async function vacateIsolationSlot(baseDir: string): Promise<string | und
 	const retainedBase = `${baseDir}.retained-${Date.now().toString(36)}-${Math.floor(Math.random() * 2 ** 32).toString(16)}`;
 	// A valid move can still fail transiently (Windows AV/indexer locks);
 	// retry briefly before conceding the deterministic slot.
-	for (let attempt = 0; attempt < 3; attempt++) {
-		try {
-			await fs.rename(baseDir, retainedBase);
-			return retainedBase;
-		} catch {
-			if (attempt < 2) await Bun.sleep(25);
-		}
+	{
+		const walked = await iterateAsync(
+			0 as number,
+			attempt => attempt < 3,
+			attempt => attempt + 1,
+			async (attempt: number): Promise<Returned<string | undefined> | undefined> => {
+				try {
+					await fs.rename(baseDir, retainedBase);
+					return returning(retainedBase);
+				} catch {
+					if (attempt < 2) await Bun.sleep(25);
+				}
+			},
+		);
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -788,9 +799,11 @@ export interface IsolationMergeOptions {
 /** Repo-relative paths a git patch touches (both sides of each `diff --git` header). */
 function patchPaths(patch: string): string[] {
 	const paths = new Set<string>();
-	for (const section of splitPatchSections(patch)) {
-		for (const file of patchSectionPaths(section)) paths.add(file);
-	}
+	each(splitPatchSections(patch), section => {
+		each(patchSectionPaths(section), file => {
+			paths.add(file);
+		});
+	});
 	return [...paths];
 }
 
@@ -908,9 +921,9 @@ export async function mergeIsolatedChanges(opts: IsolationMergeOptions): Promise
 					: [];
 				({ changesApplied, hadAnyChanges } = await applyRootPatch(repo, repoRoot, normalized));
 				if (changesApplied && hadAnyChanges) {
-					for (const { absolute, before } of touched) {
+					await eachAsync(touched, async ({ absolute, before }) => {
 						const after = await readSnapshot(absolute);
-						if (!before || !after || before.text === after.text) continue;
+						if (!before || !after || before.text === after.text) return;
 						opts.recordFileChange?.({
 							path: absolute,
 							tool: "task",
@@ -918,7 +931,7 @@ export async function mergeIsolatedChanges(opts: IsolationMergeOptions): Promise
 							after: after.text,
 							agent: { agent: result.id, parent: opts.parentAgentId },
 						});
-					}
+					});
 				}
 			}
 		}

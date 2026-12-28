@@ -13,6 +13,7 @@
  */
 import type { AssistantMessageEvent } from "@oh-my-pi/pi-ai";
 import { BatchArgsScanner } from "../task/speculative-launch";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Eval helpers that spawn subagents, as they appear in streamed cell code. */
 const EVAL_SPAWN_CALL = /\b(?:agent|workpool)\s*\(/;
@@ -57,7 +58,9 @@ export class SubagentSpawnSignal {
 		}
 		if (event.type === "toolcall_delta") this.#feed(call, event.delta);
 		let expected = 0;
-		for (const state of this.#calls.values()) expected += state.spawns;
+		each(this.#calls.values(), state => {
+			expected += state.spawns;
+		});
 		if (expected <= this.#reported) return undefined;
 		this.#reported = expected;
 		return expected;

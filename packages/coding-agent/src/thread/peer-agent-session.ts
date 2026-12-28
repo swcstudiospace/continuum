@@ -47,6 +47,7 @@ import type {
 	SessionMirrorState,
 	SessionRunState,
 } from "./session-mirror";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 let bridge: SessionBridgeClient | undefined;
 
@@ -268,7 +269,7 @@ export class PeerAgentSession implements AgentSessionHandle {
 
 	#dispatch(event: AgentSessionEvent): void {
 		// oxlint-disable-next-line unicorn/no-useless-spread -- snapshot: the loop body may add or remove listeners
-		for (const listener of [...this.#listeners]) {
+		each([...this.#listeners], listener => {
 			try {
 				listener(event);
 			} catch (error) {
@@ -277,12 +278,12 @@ export class PeerAgentSession implements AgentSessionHandle {
 					error: error instanceof Error ? error.message : String(error),
 				});
 			}
-		}
+		});
 	}
 
 	#dispatchRunState(state: SessionRunState): void {
 		// oxlint-disable-next-line unicorn/no-useless-spread -- snapshot: the loop body may add or remove listeners
-		for (const listener of [...this.#runStateListeners]) {
+		each([...this.#runStateListeners], listener => {
 			try {
 				listener(state);
 			} catch (error) {
@@ -291,6 +292,6 @@ export class PeerAgentSession implements AgentSessionHandle {
 					error: error instanceof Error ? error.message : String(error),
 				});
 			}
-		}
+		});
 	}
 }

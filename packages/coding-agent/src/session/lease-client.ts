@@ -9,6 +9,7 @@ import { daemonDir, daemonEndpoint } from "../daemon/paths";
 import { DAEMON_DIR_ENV, DAEMON_TCP_ENV, type DaemonClient } from "../daemon/protocol";
 import type * as LiveProjectMove from "./live-project-move";
 import { SESSION_LEASES_KIND, type MoveControl, type SessionOwnerInfo } from "./move-control";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export type LeaseRequest =
 	| { method: "claim"; params: { profile: string; key: string; session?: SessionOwnerInfo } }
@@ -78,11 +79,11 @@ class LeaseBridge {
 	async #apply(id: string, control: MoveControl): Promise<void> {
 		try {
 			if (control.phase === "freeze") {
-				for (const id of control.ids) {
+				each(control.ids, id => {
 					if (heldKeys.get(`session:${id}`)?.rawHolders) {
 						throw new Error(`Session ${id} has an uncooperative session holder`);
 					}
-				}
+				});
 			}
 			// The runtime depends on storage. Load it in the claiming realm only on an inbound move.
 			const { applyMoveControl }: typeof LiveProjectMove = require("./live-project-move");
@@ -110,11 +111,11 @@ class LeaseBridge {
 		if (bridges.get(this.endpoint) === this) bridges.delete(this.endpoint);
 		this.#replies.close();
 		this.#worker.postMessage({ type: "close" } satisfies LeaseWorkerInput);
-		for (const lease of heldKeys.values()) {
-			if (lease.client !== this) continue;
+		each(heldKeys.values(), lease => {
+			if (lease.client !== this) return;
 			lease.client = undefined;
 			watchOffline(lease, this.endpoint);
-		}
+		});
 		// Do not invent a thaw on transport loss: the coordinator might already
 		// have published paths this realm has not received.
 	}
@@ -201,24 +202,35 @@ class LeaseBridge {
 	 * long enough to freeze the UI. Each reply is applied when it arrives, or by {@link settle}.
 	 */
 	enroll(): void {
-		for (const [lease, endpoint] of offline) {
-			if (endpoint !== this.endpoint || this.#posted.includes(lease)) continue;
+		each(offline, ([lease, endpoint]) => {
+			if (endpoint !== this.endpoint || this.#posted.includes(lease)) return;
 			const { profile, key, session } = lease;
 			this.#post({ method: "claim", params: { profile, key, session } }, lease);
-		}
+		});
 	}
 
 	/** Wait for the reply to every posted request. */
 	settle(): void {
-		while (this.#posted.length && !this.lost) {
-			if (!this.#awaitReply()) return this.#stallPosted();
-			this.#applyPosted();
+		{
+			const walked = unfold(() => {
+				if (!(this.#posted.length && !this.lost)) return BREAK;
+				if (!this.#awaitReply()) return returning(this.#stallPosted());
+				this.#applyPosted();
+			});
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 	}
 
 	/** Apply the replies to posted requests that already arrived. */
 	#drain(): void {
-		while (this.#posted.length && !this.lost && Atomics.load(this.#state, 0) !== this.#taken) this.#applyPosted();
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(this.#posted.length && !this.lost && Atomics.load(this.#state, 0) !== this.#taken)) return BREAK;
+				this.#applyPosted();
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
+		}
 	}
 
 	#applyPosted(): void {
@@ -262,11 +274,16 @@ class LeaseBridge {
  */
 function waitPast(state: Int32Array, seen: number, timeoutMs: number): boolean {
 	const deadline = performance.now() + timeoutMs;
-	for (;;) {
-		if (Atomics.load(state, 0) !== seen) return true;
-		const left = deadline - performance.now();
-		if (left <= 0) return false;
-		Atomics.wait(state, 0, seen, left);
+	{
+		const spin2 = (budget2: number): Returned<boolean> | undefined => {
+			if (Atomics.load(state, 0) !== seen) return returning(true);
+			const left = deadline - performance.now();
+			if (left <= 0) return returning(false);
+			Atomics.wait(state, 0, seen, left);
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		return unfold(() => spin2(64)).value;
 	}
 }
 
@@ -361,11 +378,11 @@ function watchOffline(lease: HeldLease, endpoint: string): void {
 			try {
 				bridge(target)?.enroll();
 			} catch (error) {
-				for (const [pending, address] of offline) {
-					if (address !== target.endpoint) continue;
+				each(offline, ([pending, address]) => {
+					if (address !== target.endpoint) return;
 					failEnrollment(pending, error);
 					offline.delete(pending);
-				}
+				});
 				stopEmptyRetry();
 			}
 		}, 500).unref();
@@ -484,10 +501,10 @@ export function probeSessionLeases(ids: readonly string[], profile = getSessions
 			failed = true;
 		}
 	}
-	for (const [index, id] of ids.entries()) {
+	each(ids.entries(), ([index, id]) => {
 		if (heldKeys.has(`session:${id}`) || remote?.[index]) report.held.push(id);
 		else if (failed) report.unknown.push(id);
-	}
+	});
 	return report;
 }
 

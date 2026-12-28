@@ -39,6 +39,20 @@ import {
 import { listSessionTitles, lookupSessionTitle, recordSessionTitle, recordSessionTitles } from "./session-index";
 import { overlapsWindow, type TimeWindow } from "./time-window";
 import { fillIndexedSessionCwds } from "./transcript-index";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first as firstKernel,
+	firstAsync,
+	forAwait,
+	iterateAsync,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Coarse lifecycle status of a session, derived from its last persisted message.
@@ -275,11 +289,18 @@ export async function readSessionPaths(
 			// The leaf a resume continues from, by the same rule as the session manager's load.
 			const entries = new Map(ordered.map(entry => [entry.id, entry]));
 			const steps: ConversationStep[] = [];
-			for (let id = resolveSessionLeafId(ordered); id !== null && steps.length <= entries.size;) {
-				const entry = entries.get(id);
-				if (!entry) break;
-				steps.push(conversationStep(entry));
-				id = entry.parentId;
+			{
+				let id = resolveSessionLeafId(ordered);
+				const spin = (budget: number): Break | undefined => {
+					if (!(id !== null && steps.length <= entries.size)) return BREAK;
+					const entry = entries.get(id);
+					if (!entry) return BREAK;
+					steps.push(conversationStep(entry));
+					id = entry.parentId;
+
+					return budget === 0 ? undefined : spin(budget - 1);
+				};
+				unfold(() => spin(64));
 			}
 			return { key: path, steps: steps.reverse() };
 		}),
@@ -307,48 +328,100 @@ function deriveSessionTail(suffix: string): SessionTail {
 		return text ? text.slice(0, LAST_EXCHANGE_CHARS) : undefined;
 	};
 	const lines = suffix.split("\n");
-	for (let i = lines.length - 1; i >= 0; i--) {
-		const line = lines[i];
-		// Every persisted entry is `JSON.stringify(obj)` → starts with `{`. This
-		// cheaply rejects blank lines and the leading partial fragment without
-		// attempting to parse a multi-KB tail of a truncated line.
-		if (line.charCodeAt(0) !== 123) continue;
-		// Past the newest reply only the last prompt (and a text reply, when the newest had none) is wanted:
-		// skip tool results and the like unparsed.
-		if (
-			modelFound &&
-			!line.includes('"role":"user"') &&
-			(tail.lastReply !== undefined || !line.includes('"role":"assistant"'))
-		)
-			continue;
-		let entry: { type?: string; message?: TailMessage };
-		try {
-			entry = JSON.parse(line);
-		} catch {
-			continue;
-		}
-		const message = entry.type === "message" ? entry.message : undefined;
-		if (!message) continue;
-		if (!statusFound) {
-			tail.status = statusFromTailMessage(message);
-			statusFound = true;
-		}
-		if (message.role === "user") {
-			tail.lastPrompt ??= excerpt(message.content);
-			if (tail.lastPrompt && modelFound) break;
-			continue;
-		}
-		if (message.role !== "assistant") continue;
-		// Only a reply to the last prompt: a pending prompt has none.
-		if (!tail.lastPrompt) tail.lastReply ??= excerpt(message.content);
-		if (modelFound) continue;
-		modelFound = true;
-		const { provider, model } = message;
-		if (typeof provider === "string" && provider && typeof model === "string" && model) {
-			const label = singleLine(stripControl(`${provider}/${model}`)).trim();
-			if (label) tail.model = label;
-		}
-		if (tail.lastPrompt) break;
+	{
+		let cursor = lines.length - 1;
+		const spin2 = (i: number, budget2: number): Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			const line = lines[i];
+			// Every persisted entry is `JSON.stringify(obj)` → starts with `{`. This
+			// cheaply rejects blank lines and the leading partial fragment without
+			// attempting to parse a multi-KB tail of a truncated line.
+			if (line.charCodeAt(0) !== 123) {
+				if (budget2 === 0) {
+					cursor = i - 1;
+					return;
+				}
+				return spin2(i - 1, budget2 - 1);
+			}
+			// Past the newest reply only the last prompt (and a text reply, when the newest had none) is wanted:
+			// skip tool results and the like unparsed.
+			if (
+				modelFound &&
+				!line.includes('"role":"user"') &&
+				(tail.lastReply !== undefined || !line.includes('"role":"assistant"'))
+			) {
+				if (budget2 === 0) {
+					cursor = i - 1;
+					return;
+				}
+				return spin2(i - 1, budget2 - 1);
+			}
+			let entry: { type?: string; message?: TailMessage };
+			try {
+				entry = JSON.parse(line);
+			} catch {
+				{
+					if (budget2 === 0) {
+						cursor = i - 1;
+						return;
+					}
+					return spin2(i - 1, budget2 - 1);
+				}
+			}
+			const message = entry.type === "message" ? entry.message : undefined;
+			if (!message) {
+				if (budget2 === 0) {
+					cursor = i - 1;
+					return;
+				}
+				return spin2(i - 1, budget2 - 1);
+			}
+			if (!statusFound) {
+				tail.status = statusFromTailMessage(message);
+				statusFound = true;
+			}
+			if (message.role === "user") {
+				tail.lastPrompt ??= excerpt(message.content);
+				if (tail.lastPrompt && modelFound) return BREAK;
+				{
+					if (budget2 === 0) {
+						cursor = i - 1;
+						return;
+					}
+					return spin2(i - 1, budget2 - 1);
+				}
+			}
+			if (message.role !== "assistant") {
+				if (budget2 === 0) {
+					cursor = i - 1;
+					return;
+				}
+				return spin2(i - 1, budget2 - 1);
+			}
+			// Only a reply to the last prompt: a pending prompt has none.
+			if (!tail.lastPrompt) tail.lastReply ??= excerpt(message.content);
+			if (modelFound) {
+				if (budget2 === 0) {
+					cursor = i - 1;
+					return;
+				}
+				return spin2(i - 1, budget2 - 1);
+			}
+			modelFound = true;
+			const { provider, model } = message;
+			if (typeof provider === "string" && provider && typeof model === "string" && model) {
+				const label = singleLine(stripControl(`${provider}/${model}`)).trim();
+				if (label) tail.model = label;
+			}
+			if (tail.lastPrompt) return BREAK;
+
+			if (budget2 === 0) {
+				cursor = i - 1;
+				return;
+			}
+			return spin2(i - 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor, 64));
 	}
 	return tail;
 }
@@ -416,27 +489,59 @@ function extractStringProperty(source: string, name: string, startIndex = 0): st
 	if (colonIndex === -1) return undefined;
 
 	let valueIndex = colonIndex + 1;
-	while (valueIndex < source.length) {
-		const char = source.charCodeAt(valueIndex);
-		if (char !== 32 && char !== 9 && char !== 10 && char !== 13) break;
-		valueIndex++;
+	{
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(valueIndex < source.length)) return BREAK;
+			const char = source.charCodeAt(valueIndex);
+			if (char !== 32 && char !== 9 && char !== 10 && char !== 13) return BREAK;
+			valueIndex++;
+
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 	if (source.charCodeAt(valueIndex) !== 34) return undefined;
 
 	const valueStart = valueIndex + 1;
 	let escaped = false;
-	for (let i = valueStart; i < source.length; i++) {
-		const char = source.charCodeAt(i);
-		if (escaped) {
-			escaped = false;
-			continue;
-		}
-		if (char === 92) {
-			escaped = true;
-			continue;
-		}
-		if (char === 34) {
-			return decodeJsonStringFragment(source.slice(valueStart, i));
+	{
+		let cursor2 = valueStart;
+		const spin4 = (i: number, budget4: number): Returned<string | undefined> | Break | undefined => {
+			if (!(i < source.length)) return BREAK;
+			const char = source.charCodeAt(i);
+			if (escaped) {
+				escaped = false;
+				{
+					if (budget4 === 0) {
+						cursor2 = i + 1;
+						return;
+					}
+					return spin4(i + 1, budget4 - 1);
+				}
+			}
+			if (char === 92) {
+				escaped = true;
+				{
+					if (budget4 === 0) {
+						cursor2 = i + 1;
+						return;
+					}
+					return spin4(i + 1, budget4 - 1);
+				}
+			}
+			if (char === 34) {
+				return returning(decodeJsonStringFragment(source.slice(valueStart, i)));
+			}
+
+			if (budget4 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin4(i + 1, budget4 - 1);
+		};
+		{
+			const walked = unfold(() => spin4(cursor2, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 	}
 
@@ -448,14 +553,20 @@ function countRoleMarkers(content: string, role: "assistant" | "user" | "message
 	const want = role === "message" ? "message" : role;
 	let count = 0;
 	let index = 0;
-	while (index < content.length) {
-		const keyIndex = content.indexOf(key, index);
-		if (keyIndex === -1) break;
-		const colonIndex = content.indexOf(":", keyIndex + key.length);
-		if (colonIndex === -1) break;
-		const value = extractStringProperty(content, role === "message" ? "type" : "role", keyIndex);
-		if (value === want) count++;
-		index = colonIndex + 1;
+	{
+		const spin5 = (budget5: number): Break | undefined => {
+			if (!(index < content.length)) return BREAK;
+			const keyIndex = content.indexOf(key, index);
+			if (keyIndex === -1) return BREAK;
+			const colonIndex = content.indexOf(":", keyIndex + key.length);
+			if (colonIndex === -1) return BREAK;
+			const value = extractStringProperty(content, role === "message" ? "type" : "role", keyIndex);
+			if (value === want) count++;
+			index = colonIndex + 1;
+
+			return budget5 === 0 ? undefined : spin5(budget5 - 1);
+		};
+		unfold(() => spin5(64));
 	}
 	return count;
 }
@@ -515,14 +626,23 @@ function extractFirstDisplayMessageFromPrefix(content: string): string | undefin
 	let fallback: string | undefined;
 	let index = content.indexOf('"role"');
 
-	while (index !== -1) {
-		const role = extractStringProperty(content, "role", index);
-		const text = extractStringProperty(content, "content", index) ?? extractStringProperty(content, "text", index);
-		if (text) {
-			if (role === "user") return text;
-			if (!fallback && (role === "developer" || role === "assistant")) fallback = text;
+	{
+		const spin6 = (budget6: number): Returned<string | undefined> | Break | undefined => {
+			if (!(index !== -1)) return BREAK;
+			const role = extractStringProperty(content, "role", index);
+			const text = extractStringProperty(content, "content", index) ?? extractStringProperty(content, "text", index);
+			if (text) {
+				if (role === "user") return returning(text);
+				if (!fallback && (role === "developer" || role === "assistant")) fallback = text;
+			}
+			index = content.indexOf('"role"', index + 6);
+
+			return budget6 === 0 ? undefined : spin6(budget6 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin6(64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
-		index = content.indexOf('"role"', index + 6);
 	}
 
 	return fallback;
@@ -599,15 +719,21 @@ function parseSessionListHeader(
 
 	let slotTitle: string | null | undefined;
 	let firstNonEmpty = true;
-	for (const rawLine of content.split(/\r?\n/)) {
-		const line = rawLine.trim();
-		if (!line) continue;
-		if (firstNonEmpty && extractStringProperty(line, "type") === "title") {
-			slotTitle = normalizeTitleOverride(extractStringProperty(line, "title"));
-			firstNonEmpty = false;
-			continue;
-		}
-		return parseSessionListHeaderLine(line, slotTitle);
+	{
+		const walked2 = firstKernel(
+			content.split(/\r?\n/),
+			(rawLine): Returned<SessionListHeader | undefined> | undefined => {
+				const line = rawLine.trim();
+				if (!line) return;
+				if (firstNonEmpty && extractStringProperty(line, "type") === "title") {
+					slotTitle = normalizeTitleOverride(extractStringProperty(line, "title"));
+					firstNonEmpty = false;
+					return;
+				}
+				return returning(parseSessionListHeaderLine(line, slotTitle));
+			},
+		);
+		if (walked2) return walked2.value;
 	}
 	return undefined;
 }
@@ -679,41 +805,52 @@ async function scanSessionFile(
 		const allMessages: string[] = [];
 		let shortSummary: string | undefined;
 
-		for (let i = 1; i < entries.length; i++) {
-			const entry = entries[i] as {
-				type?: string;
-				message?: Message;
-				shortSummary?: string;
-				customType?: string;
-				attribution?: string;
-				details?: unknown;
-			};
+		{
+			let cursor3 = 1;
+			const spin7 = (i: number, budget7: number): Break | undefined => {
+				if (!(i < entries.length)) return BREAK;
+				const entry = entries[i] as {
+					type?: string;
+					message?: Message;
+					shortSummary?: string;
+					customType?: string;
+					attribution?: string;
+					details?: unknown;
+				};
 
-			if (entry.type === "compaction" && typeof entry.shortSummary === "string") {
-				shortSummary = entry.shortSummary;
-			}
-			const invocation = firstMessage ? undefined : skillInvocation(entry);
-			if (invocation) {
-				firstMessage = invocation;
-				allMessages.push(invocation);
-			}
+				if (entry.type === "compaction" && typeof entry.shortSummary === "string") {
+					shortSummary = entry.shortSummary;
+				}
+				const invocation = firstMessage ? undefined : skillInvocation(entry);
+				if (invocation) {
+					firstMessage = invocation;
+					allMessages.push(invocation);
+				}
 
-			if (entry.type === "message" && entry.message) {
-				parsedMessageCount++;
-				if (entry.message.role === "assistant") assistantTurns++;
+				if (entry.type === "message" && entry.message) {
+					parsedMessageCount++;
+					if (entry.message.role === "assistant") assistantTurns++;
 
-				if (entry.message.role === "user" || entry.message.role === "assistant") {
-					const messageText = recordText(entry.message.content);
+					if (entry.message.role === "user" || entry.message.role === "assistant") {
+						const messageText = recordText(entry.message.content);
 
-					if (messageText) {
-						allMessages.push(messageText);
+						if (messageText) {
+							allMessages.push(messageText);
 
-						if (!firstMessage && entry.message.role === "user") {
-							firstMessage = messageText;
+							if (!firstMessage && entry.message.role === "user") {
+								firstMessage = messageText;
+							}
 						}
 					}
 				}
-			}
+
+				if (budget7 === 0) {
+					cursor3 = i + 1;
+					return;
+				}
+				return spin7(i + 1, budget7 - 1);
+			};
+			unfold(() => spin7(cursor3, 64));
 		}
 
 		assistantTurns = Math.max(assistantTurns, countAssistantMarkers(content), countAssistantMarkers(suffix));
@@ -757,10 +894,18 @@ async function scanSessionFile(
 				// The tail already holds the entire transcript, including the first
 				// prompt. A second open/line scan cannot uncover any more records.
 				if ((needPrompt && suffix.includes('"user"')) || (needTurn && suffix.includes('"assistant"'))) {
-					for (let start = 0; start < suffix.length;) {
-						const newline = suffix.indexOf("\n", start);
-						if (recover(newline < 0 ? suffix.slice(start) : suffix.slice(start, newline)) || newline < 0) break;
-						start = newline + 1;
+					{
+						let start = 0;
+						const spin8 = (budget8: number): Break | undefined => {
+							if (!(start < suffix.length)) return BREAK;
+							const newline = suffix.indexOf("\n", start);
+							if (recover(newline < 0 ? suffix.slice(start) : suffix.slice(start, newline)) || newline < 0)
+								return BREAK;
+							start = newline + 1;
+
+							return budget8 === 0 ? undefined : spin8(budget8 - 1);
+						};
+						unfold(() => spin8(64));
 					}
 				}
 			} else if (storage.scanLines) {
@@ -815,7 +960,14 @@ async function mapSessionFiles<F, T>(
 	const results: T[] = [];
 	await Promise.all(
 		Array.from({ length: workerCount }, async (_, worker) => {
-			for (let i = start + worker; i < end; i += workerCount) results[i - start] = await visit(files[i]);
+			{
+				let i = start + worker;
+				await unfoldAsync(async () => {
+					if (!(i < end)) return BREAK;
+					results[i - start] = await visit(files[i]);
+					i += workerCount;
+				});
+			}
 		}),
 	);
 	return results;
@@ -858,15 +1010,15 @@ export async function recoverOrphanedBackups(sessionDir: string, storage: Sessio
 	if (backups.length === 0) return;
 	// For each primary path, pick the newest backup (highest mtime) as the recovery source.
 	const candidates = new Map<string, { backup: string; mtimeMs: number }>();
-	for (const backup of backups) {
+	each(backups, backup => {
 		const name = path.basename(backup);
 		// Expect "<primary>.<snowflake>.bak" where <primary> ends in ".jsonl".
-		if (!name.endsWith(".bak")) continue;
+		if (!name.endsWith(".bak")) return;
 		const trimmed = name.slice(0, -".bak".length);
 		const dotIdx = trimmed.lastIndexOf(".");
-		if (dotIdx <= 0) continue;
+		if (dotIdx <= 0) return;
 		const primaryName = trimmed.slice(0, dotIdx);
-		if (!primaryName.endsWith(".jsonl")) continue;
+		if (!primaryName.endsWith(".jsonl")) return;
 		// The primary is the backup's sibling: strip the suffix from the listed path instead of
 		// re-joining `sessionDir`, so the key keeps the storage's own spelling of the directory.
 		const primaryPath = backup.slice(0, backup.length - (name.length - primaryName.length));
@@ -874,15 +1026,15 @@ export async function recoverOrphanedBackups(sessionDir: string, storage: Sessio
 		try {
 			mtimeMs = storage.statSync(backup).mtimeMs;
 		} catch {
-			continue;
+			return;
 		}
 		const existing = candidates.get(primaryPath);
 		if (!existing || mtimeMs > existing.mtimeMs) {
 			candidates.set(primaryPath, { backup, mtimeMs });
 		}
-	}
-	for (const [primaryPath, { backup }] of candidates) {
-		if (storage.existsSync(primaryPath)) continue;
+	});
+	await eachAsync(candidates, async ([primaryPath, { backup }]) => {
+		if (storage.existsSync(primaryPath)) return;
 		try {
 			await storage.rename(backup, primaryPath);
 			logger.warn("Recovered orphaned session backup", {
@@ -896,7 +1048,7 @@ export async function recoverOrphanedBackups(sessionDir: string, storage: Sessio
 				error: toError(err).message,
 			});
 		}
-	}
+	});
 }
 
 /**
@@ -1065,7 +1217,9 @@ export async function listAllSessionsForPicker(
 		files = await scanBucketFiles(sessionsRoot ?? getSessionsDir(), "*.jsonl");
 		if (sessionsRoot !== undefined) {
 			const loose = new Bun.Glob("*.jsonl").scan({ cwd: sessionsRoot, absolute: true, followSymlinks: true });
-			for await (const file of loose) files.push(file);
+			await forAwait(loose, async file => {
+				files.push(file);
+			});
 		}
 	} catch {
 		return settledListing([]);
@@ -1105,11 +1259,11 @@ async function pickerListing(
 	const cache = getSessionScanCache(storage);
 	const visible: SessionInfo[] = [];
 	const missing: StatedSessionFile[] = [];
-	for (const entry of await statNewestFirst(files, storage, dedupeAliases)) {
+	each(await statNewestFirst(files, storage, dedupeAliases), entry => {
 		const cached = validScanEntry(cache, `s\0${entry.file}`, entry.stat);
 		if (!cached) missing.push(entry);
 		else if (cached.info && visibleInPicker(cached.info, pinnedIds)) visible.push({ ...cached.info });
-	}
+	});
 
 	const finish = (): SessionInfo[] => {
 		visible.sort(compareNewestFirst);
@@ -1123,9 +1277,9 @@ async function pickerListing(
 			start,
 			end,
 		);
-		for (const row of rows) {
+		each(rows, row => {
 			if (row && visibleInPicker(row, pinnedIds)) visible.push(row);
-		}
+		});
 	};
 	let indexed = indexedSessions(missing, titles);
 	if (dedupeAliases) {
@@ -1136,15 +1290,18 @@ async function pickerListing(
 		indexed = indexed.filter(row => row.cwd);
 	}
 	let start = 0;
-	while (!visible.length && !indexed.length && start < missing.length) {
+	await unfoldAsync(async () => {
+		if (!(!visible.length && !indexed.length && start < missing.length)) return BREAK;
 		// The standalone picker treats empty initial rows as an empty scope.
 		// Read enough recent files to populate the viewport, not the whole directory.
 		const end = Math.min(start + SESSION_LIST_MAX_WORKERS, missing.length);
 		await scan(start, end);
 		start = end;
-	}
+	});
 	if (start === missing.length) return settledListing(finish());
-	for (const row of visible) indexed.push(row);
+	each(visible, row => {
+		indexed.push(row);
+	});
 	return { sessions: indexed.sort(compareNewestFirst), complete: scan(start, missing.length).then(finish) };
 }
 
@@ -1159,11 +1316,11 @@ function indexedSessions(files: readonly StatedSessionFile[], titles: ReadonlyMa
 	const sessions: SessionInfo[] = [];
 	if (!titles.size) return sessions;
 	const seen = new Set<string>();
-	for (const { file, stat } of files) {
+	each(files, ({ file, stat }) => {
 		const id = sessionIdFromSessionPath(file);
-		if (!id || seen.has(id)) continue;
+		if (!id || seen.has(id)) return;
 		const title = sanitizeSessionName(titles.get(id));
-		if (!title) continue;
+		if (!title) return;
 		seen.add(id);
 		sessions.push({
 			path: file,
@@ -1177,7 +1334,7 @@ function indexedSessions(files: readonly StatedSessionFile[], titles: ReadonlyMa
 			firstMessage: "",
 			allMessagesText: "",
 		});
-	}
+	});
 	return sessions;
 }
 
@@ -1187,12 +1344,12 @@ function indexedSessions(files: readonly StatedSessionFile[], titles: ReadonlyMa
  */
 function indexScannedTitles(sessions: readonly SessionInfo[], indexed: ReadonlyMap<string, string>): void {
 	const changed = new Map<string, string>();
-	for (const session of sessions) {
+	each(sessions, session => {
 		// Indexed titles become picker rows without a header read.
-		if (isForeignSession(session)) continue;
+		if (isForeignSession(session)) return;
 		const title = sanitizeSessionName(session.title);
 		if (title && indexed.get(session.id) !== title) changed.set(session.id, title);
-	}
+	});
 	recordSessionTitles(changed);
 }
 
@@ -1284,41 +1441,81 @@ interface SessionActivity {
  * header's creation time, and to `-Infinity` for an unreadable file.
  */
 async function lastActivity(session: SessionInfo, storage: SessionStorage): Promise<SessionActivity> {
-	for (let window = ACTIVITY_TAIL_BYTES; ; window *= 4) {
-		let suffix: string;
-		try {
-			[, suffix] = await storage.readTextSlices(session.path, 0, window);
-		} catch {
-			return { time: Number.NEGATIVE_INFINITY, id: undefined };
-		}
-		const lines = suffix.split("\n");
-		let reachedHeader = false;
-		for (let i = lines.length - 1; i >= 0 && !reachedHeader; i--) {
-			const line = lines[i];
-			// Same cheap rejection as deriveSessionTail: blank lines and the leading partial fragment.
-			if (line.charCodeAt(0) !== 123) continue;
-			let entry: {
-				type?: unknown;
-				timestamp?: unknown;
-				id?: unknown;
-				customType?: unknown;
-				message?: { role?: unknown; customType?: unknown };
-			};
-			try {
-				entry = JSON.parse(line);
-			} catch {
-				continue;
-			}
-			// The header carries the session id, not an entry id; the creation time below covers it.
-			reachedHeader = entry.type === "session";
-			if (!movesConversation(entry)) continue;
-			const time = typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : Number.NaN;
-			if (Number.isFinite(time)) return { time, id: typeof entry.id === "string" ? entry.id : undefined };
-		}
-		if (reachedHeader || window >= session.size) {
-			const created = session.created.getTime();
-			return { time: Number.isFinite(created) ? created : Number.NEGATIVE_INFINITY, id: undefined };
-		}
+	{
+		let window = ACTIVITY_TAIL_BYTES;
+		return (
+			await unfoldAsync(async (): Promise<Returned<SessionActivity> | undefined> => {
+				let suffix: string;
+				try {
+					[, suffix] = await storage.readTextSlices(session.path, 0, window);
+				} catch {
+					return returning({ time: Number.NEGATIVE_INFINITY, id: undefined });
+				}
+				const lines = suffix.split("\n");
+				let reachedHeader = false;
+				{
+					let cursor4 = lines.length - 1;
+					const spin9 = (i: number, budget9: number): Returned<SessionActivity> | Break | undefined => {
+						if (!(i >= 0 && !reachedHeader)) return BREAK;
+						const line = lines[i];
+						// Same cheap rejection as deriveSessionTail: blank lines and the leading partial fragment.
+						if (line.charCodeAt(0) !== 123) {
+							if (budget9 === 0) {
+								cursor4 = i - 1;
+								return;
+							}
+							return spin9(i - 1, budget9 - 1);
+						}
+						let entry: {
+							type?: unknown;
+							timestamp?: unknown;
+							id?: unknown;
+							customType?: unknown;
+							message?: { role?: unknown; customType?: unknown };
+						};
+						try {
+							entry = JSON.parse(line);
+						} catch {
+							{
+								if (budget9 === 0) {
+									cursor4 = i - 1;
+									return;
+								}
+								return spin9(i - 1, budget9 - 1);
+							}
+						}
+						// The header carries the session id, not an entry id; the creation time below covers it.
+						reachedHeader = entry.type === "session";
+						if (!movesConversation(entry)) {
+							if (budget9 === 0) {
+								cursor4 = i - 1;
+								return;
+							}
+							return spin9(i - 1, budget9 - 1);
+						}
+						const time = typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : Number.NaN;
+						if (Number.isFinite(time))
+							return returning({ time, id: typeof entry.id === "string" ? entry.id : undefined });
+
+						if (budget9 === 0) {
+							cursor4 = i - 1;
+							return;
+						}
+						return spin9(i - 1, budget9 - 1);
+					};
+					{
+						const walked3 = unfold(() => spin9(cursor4, 64));
+						if (walked3 !== undefined && walked3 !== BREAK) return walked3;
+					}
+				}
+				if (reachedHeader || window >= session.size) {
+					const created = session.created.getTime();
+					return returning({ time: Number.isFinite(created) ? created : Number.NEGATIVE_INFINITY, id: undefined });
+				}
+
+				window *= 4;
+			})
+		).value;
 	}
 }
 
@@ -1426,27 +1623,32 @@ export async function findSessionContinuation(
 	// copy that continues that session counts; otherwise the file is the first copy.
 	const copies = replaced || !start ? [...children] : [start];
 	const seen = new Set([target, ...copies.map(copy => copy.path)]);
-	for (let i = 0; i < copies.length; i++) {
-		const next = continuations.get(copies[i].id);
-		if (!next) continue;
-		const { id: newestTurn } = await activityOf(copies[i]);
-		for (const copy of next) {
-			if (seen.has(copy.path)) continue;
-			seen.add(copy.path);
-			if (newestTurn !== undefined && !(await holdsEntry(copy.path, newestTurn, storage))) continue;
-			copies.push(copy);
-		}
-	}
+	await iterateAsync(
+		0 as number,
+		i => i < copies.length,
+		i => i + 1,
+		async (i: number) => {
+			const next = continuations.get(copies[i].id);
+			if (!next) return;
+			const { id: newestTurn } = await activityOf(copies[i]);
+			await eachAsync(next, async copy => {
+				if (seen.has(copy.path)) return;
+				seen.add(copy.path);
+				if (newestTurn !== undefined && !(await holdsEntry(copy.path, newestTurn, storage))) return;
+				copies.push(copy);
+			});
+		},
+	);
 	let newest = replaced ? undefined : start;
 	let newestTime = newest ? (await activityOf(newest)).time : Number.NEGATIVE_INFINITY;
-	for (const copy of copies) {
+	await eachAsync(copies, async copy => {
 		const { time } = await activityOf(copy);
 		// Each copy after the first holds its parent's newest turn, so a copy whose last
 		// turn landed in the same millisecond still went on from it and wins the tie.
-		if (time < newestTime) continue;
+		if (time < newestTime) return;
 		newest = copy;
 		newestTime = time;
-	}
+	});
 	if (!newest || newest.path === target) return undefined;
 	// The replaced file counts as the copy the others went on from, so the notice counts the same way.
 	const count = replaced ? copies.length + 1 : copies.length;
@@ -1514,14 +1716,28 @@ async function findUnlistedSessionContinuation(
 	if (!/^[\w-]+$/.test(prefix)) return undefined;
 	const localDir = sessionDir ?? (await computeDefaultSessionDirAsync(cwd, storage));
 	const globalToo = !sessionDir || options.allowGlobalFallback === true;
-	for (const scope of globalToo ? ["local", "global"] : ["local"]) {
-		const files =
-			scope === "local" ? storage.listFilesSync(localDir, `*_${prefix}*.jsonl`) : await findSessionFiles(prefix);
-		for (const file of files) {
-			if (!parseSessionFileName(file)?.id.startsWith(prefix)) continue;
-			const continuation = await findSessionContinuation(file, storage, { matchedByFileName: true });
-			if (continuation) return continuation;
-		}
+	{
+		const walked5 = await firstAsync(
+			globalToo ? ["local", "global"] : ["local"],
+			async (scope): Promise<Returned<SessionContinuation | undefined> | undefined> => {
+				const files =
+					scope === "local"
+						? storage.listFilesSync(localDir, `*_${prefix}*.jsonl`)
+						: await findSessionFiles(prefix);
+				{
+					const walked4 = await firstAsync(
+						files,
+						async (file): Promise<Returned<SessionContinuation | undefined> | undefined> => {
+							if (!parseSessionFileName(file)?.id.startsWith(prefix)) return;
+							const continuation = await findSessionContinuation(file, storage, { matchedByFileName: true });
+							if (continuation) return returning(continuation);
+						},
+					);
+					if (walked4) return walked4;
+				}
+			},
+		);
+		if (walked5) return walked5.value;
 	}
 	return undefined;
 }
@@ -1551,12 +1767,13 @@ export async function findRecentSessionContinuation(
 	// Walk the links up to the first copy.
 	let root = picked;
 	const ancestors = new Set([root.path]);
-	while (root.continuationOf) {
+	await unfoldAsync(async () => {
+		if (!root.continuationOf) return BREAK;
 		const parent = await findSessionInDirectory(path.dirname(target), root.continuationOf, storage);
-		if (!parent || ancestors.has(parent.path)) break;
+		if (!parent || ancestors.has(parent.path)) return BREAK;
 		ancestors.add(parent.path);
 		root = parent;
-	}
+	});
 	const continuations = await continuationsAfter(root.path, root.created.getTime(), storage);
 	if (root === picked && !continuations.has(root.id)) return undefined;
 	const activityOf = activityReader(storage);
@@ -1564,41 +1781,52 @@ export async function findRecentSessionContinuation(
 	const seen = new Set([root.path]);
 	const parentOf = new Map<string, SessionInfo>();
 	const remaining: SessionInfo[] = [];
-	for (let i = 0; i < copies.length; i++) {
-		const copy = copies[i];
-		const children = (continuations.get(copy.id) ?? []).filter(child => !seen.has(child.path));
-		for (const child of children) {
-			seen.add(child.path);
-			parentOf.set(child.path, copy);
-			copies.push(child);
-		}
-		const { id: newestTurn } = await activityOf(copy);
-		let superseded = false;
-		for (const child of children) {
-			if (newestTurn === undefined || (await holdsEntry(child.path, newestTurn, storage))) {
-				superseded = true;
-				break;
-			}
-		}
-		if (!superseded) remaining.push(copy);
-	}
+	await iterateAsync(
+		0 as number,
+		i => i < copies.length,
+		i => i + 1,
+		async (i: number) => {
+			const copy = copies[i];
+			const children = (continuations.get(copy.id) ?? []).filter(child => !seen.has(child.path));
+			each(children, child => {
+				seen.add(child.path);
+				parentOf.set(child.path, copy);
+				copies.push(child);
+			});
+			const { id: newestTurn } = await activityOf(copy);
+			let superseded = false;
+			await firstAsync(children, async child => {
+				if (newestTurn === undefined || (await holdsEntry(child.path, newestTurn, storage))) {
+					superseded = true;
+					return BREAK;
+				}
+			});
+			if (!superseded) remaining.push(copy);
+		},
+	);
 	let newest = remaining.find(copy => copy.path === picked.path);
 	let newestTime = newest ? (await activityOf(newest)).time : Number.NEGATIVE_INFINITY;
-	for (const copy of remaining) {
+	await eachAsync(remaining, async copy => {
 		const { time } = await activityOf(copy);
-		if (time <= newestTime) continue;
+		if (time <= newestTime) return;
 		newest = copy;
 		newestTime = time;
-	}
+	});
 	if (!newest || newest.path === picked.path) return undefined;
 	// How the copy taken relates to the pick: a file the pick went on in (the
 	// walk up from it reaches the pick), an older copy the pick continues, or a
 	// copy on another branch of the family.
 	let wentOnIn = 0;
 	let step: SessionInfo | undefined = newest;
-	while (step && step.path !== picked.path) {
-		wentOnIn++;
-		step = parentOf.get(step.path);
+	{
+		const spin10 = (budget10: number): Break | undefined => {
+			if (!(step && step.path !== picked.path)) return BREAK;
+			wentOnIn++;
+			step = parentOf.get(step.path);
+
+			return budget10 === 0 ? undefined : spin10(budget10 - 1);
+		};
+		unfold(() => spin10(64));
 	}
 	const relation = step ? undefined : ancestors.has(newest.path) ? "earlier" : "other";
 	logger.info("Continuing the copy of a session with the newest turn", {
@@ -1645,12 +1873,12 @@ async function continuationsAfter(
 	});
 	const continuations = new Map<string, SessionInfo[]>();
 	const linked = await filterContinuationFiles(later, storage);
-	for (const session of await collectSessionsFromFiles(linked, storage, false)) {
-		if (!session.continuationOf) continue;
+	each(await collectSessionsFromFiles(linked, storage, false), session => {
+		if (!session.continuationOf) return;
 		const siblings = continuations.get(session.continuationOf);
 		if (siblings) siblings.push(session);
 		else continuations.set(session.continuationOf, [session]);
-	}
+	});
 	return continuations;
 }
 
@@ -1669,11 +1897,17 @@ async function filterContinuationFiles(files: string[], storage: SessionStorage)
 		} catch {
 			return false;
 		}
-		for (const key of [`h\0${file}`, `s\0${file}`, `c\0${file}`]) {
-			const cached = cache.get(key);
-			if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
-				return cached.info?.continuationOf !== undefined;
-			}
+		{
+			const walked6 = firstKernel(
+				[`h\0${file}`, `s\0${file}`, `c\0${file}`],
+				(key): Returned<boolean> | undefined => {
+					const cached = cache.get(key);
+					if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+						return returning(cached.info?.continuationOf !== undefined);
+					}
+				},
+			);
+			if (walked6) return walked6.value;
 		}
 		let content: string;
 		try {
@@ -1857,11 +2091,11 @@ async function statNewestFirst(
 ): Promise<StatedSessionFile[]> {
 	if (storage && !(storage instanceof FileSessionStorage)) {
 		const stated: StatedSessionFile[] = [];
-		for (const file of dedupeAliases ? await dedupeRealPaths(files) : files) {
+		each(dedupeAliases ? await dedupeRealPaths(files) : files, file => {
 			try {
 				stated.push({ file, stat: storage.statSync(file) });
 			} catch {}
-		}
+		});
 		return stated.sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs);
 	}
 	const stated = await mapSessionFiles(files, file =>
@@ -1877,16 +2111,18 @@ async function statNewestFirst(
 		// alone cannot dedupe: distinct hardlinks keep their own realpaths.
 		const firstByInode = new Map<number, string>();
 		const candidates = new Set<string>();
-		for (const { file, stat } of found) {
+		each(found, ({ file, stat }) => {
 			const first = firstByInode.get(stat.ino);
 			if (first === undefined) firstByInode.set(stat.ino, file);
 			else {
 				candidates.add(first);
 				candidates.add(file);
 			}
-		}
+		});
 		if (candidates.size) {
-			for (const retained of await dedupeRealPaths([...candidates])) candidates.delete(retained);
+			each(await dedupeRealPaths([...candidates]), retained => {
+				candidates.delete(retained);
+			});
 			found = found.filter(({ file }) => !candidates.has(file));
 		}
 	}
@@ -1927,15 +2163,15 @@ export async function listRecentSessions(query: RecentSessionsQuery): Promise<Se
 	const storage = new FileSessionStorage();
 	const files = query.files ? await statNewestFirst(query.files) : await listStatedSessionFiles(query);
 	const sessions: SessionInfo[] = [];
-	for (const { file, stat } of files) {
+	await firstAsync(files, async ({ file, stat }) => {
 		// Newest mtime first: every later file went quiet before the window opened.
 		const since = query.window?.since;
-		if (sessions.length >= query.limit || (since !== undefined && stat.mtimeMs < since)) break;
+		if (sessions.length >= query.limit || (since !== undefined && stat.mtimeMs < since)) return BREAK;
 		// Another client's sessions are usually a few among many: rule them out on the prefix alone.
-		if (query.origin !== undefined && (await readSessionOrigin(file, storage)) !== query.origin) continue;
+		if (query.origin !== undefined && (await readSessionOrigin(file, storage)) !== query.origin) return;
 		const info = await scanSessionFile(file, storage, true, stat);
 		if (info && !isEmptySession(info) && sessionInWindow(info, query.window)) sessions.push(info);
-	}
+	});
 	return sessions;
 }
 
@@ -2006,28 +2242,28 @@ export async function listRecentProjects(
 	// Insertion order follows the newest-first file order, so directories come
 	// out ordered by their newest session file.
 	const byDir = new Map<string, StatedSessionFile[]>();
-	for (const entry of await newestSessionFiles(sessionsRoot, "*/*.jsonl", storage)) {
+	firstKernel(await newestSessionFiles(sessionsRoot, "*/*.jsonl", storage), entry => {
 		// Newest mtime first: every later file went quiet before the window opened.
-		if (window?.since !== undefined && entry.stat.mtimeMs < window.since) break;
+		if (window?.since !== undefined && entry.stat.mtimeMs < window.since) return BREAK;
 		const dir = path.dirname(entry.file);
 		const files = byDir.get(dir);
 		if (files) files.push(entry);
 		else byDir.set(dir, [entry]);
-	}
+	});
 	const projects: ProjectSummary[] = [];
 	const listed = new Set<string>();
-	for (const files of byDir.values()) {
-		if (projects.length >= limit) break;
-		for (const { file, stat } of files) {
+	await firstAsync(byDir.values(), async files => {
+		if (projects.length >= limit) return BREAK;
+		await firstAsync(files, async ({ file, stat }) => {
 			const info = await scanSessionFile(file, storage, true, stat);
-			if (!info || isEmptySession(info) || !sessionInWindow(info, window)) continue;
+			if (!info || isEmptySession(info) || !sessionInWindow(info, window)) return;
 			if (info.cwd && !listed.has(info.cwd)) {
 				listed.add(info.cwd);
 				projects.push({ cwd: info.cwd, sessionCount: files.length, latest: info });
 			}
-			break;
-		}
-	}
+			return BREAK;
+		});
+	});
 	// A directory's newest file may be an empty stub; order by the activity actually listed.
 	return projects.sort((a, b) => b.latest.modified.getTime() - a.latest.modified.getTime());
 }
@@ -2107,20 +2343,20 @@ export async function getRecentSessions(
 	// touch the process-wide history.db.
 	const useIndex = storage instanceof FileSessionStorage;
 	const recent: RecentSessionInfo[] = [];
-	for (const { file, stat } of await newestSessionFiles(sessionDir, "*.jsonl", storage)) {
-		if (recent.length >= limit) break;
+	await firstAsync(await newestSessionFiles(sessionDir, "*.jsonl", storage), async ({ file, stat }) => {
+		if (recent.length >= limit) return BREAK;
 		const id = useIndex ? sessionIdFromSessionPath(file) : undefined;
 		const indexed = id ? lookupSessionTitle(id) : undefined;
 		if (indexed) {
 			recent.push({ path: file, name: indexed, timeAgo: formatTimeAgo(stat.mtime) });
-			continue;
+			return;
 		}
 		const info = await scanSessionFile(file, storage, true, stat);
-		if (!info || isForeignSession(info) || isEmptySession(info)) continue;
+		if (!info || isForeignSession(info) || isEmptySession(info)) return;
 		const title = sanitizeSessionName(info.title);
 		if (useIndex && title && info.id) recordSessionTitle(info.id, title);
 		recent.push({ path: file, name: sessionDisplayName(info), timeAgo: formatTimeAgo(info.modified) });
-	}
+	});
 	return recent;
 }
 

@@ -20,6 +20,7 @@ import { BUILTIN_TOOL_NAMES, isMCPToolName } from "../tools/builtin-names";
 import { lexShellCommand } from "../tools/shell-tokenize";
 import type { SessionEntry, SessionHeader } from "./session-entries";
 import { collectSubSessions, type SubSession } from "./sub-sessions";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 type JsonObject = Record<string, unknown>;
 
@@ -1429,11 +1430,11 @@ export class SessionAnonymizer {
 			this.#toolCallIds.add(object.id);
 		}
 		const out: JsonObject = {};
-		for (const [key, value] of Object.entries(object)) {
+		each(Object.entries(object), ([key, value]) => {
 			const rule = Object.hasOwn(FIELD_RULES, key) ? FIELD_RULES[key] : undefined;
 			if (rule === undefined) out[this.placeholder(key)] = this.#opaque(value);
 			else out[key] = this.#field(rule, value, object, key, fromTool);
-		}
+		});
 		return out;
 	}
 
@@ -1442,14 +1443,14 @@ export class SessionAnonymizer {
 		const allowed = typeof block.type === "string" ? CONTENT_BLOCK_KEYS[block.type] : undefined;
 		if (!allowed) return this.#opaque(block);
 		const out: JsonObject = {};
-		for (const [key, value] of Object.entries(block)) {
+		each(Object.entries(block), ([key, value]) => {
 			const rule = allowed.has(key) && Object.hasOwn(FIELD_RULES, key) ? FIELD_RULES[key] : undefined;
 			if (rule === undefined) out[this.placeholder(key)] = this.#opaque(value);
 			// The block type is already allowlisted; replay consumers use it to distinguish text from images.
 			else if (key === "type") out[key] = value;
 			// A tool call is the model's own request (its id must stay joinable with the result).
 			else out[key] = this.#field(rule, value, block, key, fromTool && block.type !== "toolCall");
-		}
+		});
 		if (block.type === "toolCall" && typeof block.id === "string") this.#toolCallIds.add(block.id);
 		return out;
 	}
@@ -1461,7 +1462,7 @@ export class SessionAnonymizer {
 	 */
 	#executionLog(data: JsonObject): JsonObject {
 		const out: JsonObject = {};
-		for (const [key, value] of Object.entries(data)) {
+		each(Object.entries(data), ([key, value]) => {
 			switch (key) {
 				case "toolCallId":
 					// A known call id gets the same treatment as in its message; anything else is tokenized.
@@ -1488,20 +1489,20 @@ export class SessionAnonymizer {
 				default:
 					out[this.placeholder(key)] = this.#opaque(value);
 			}
-		}
+		});
 		return out;
 	}
 
 	/** A `runtime` build stamp: release version and commit hash are not user content; the rest is. */
 	#runtimeStamp(stamp: JsonObject): JsonObject {
 		const out: JsonObject = {};
-		for (const [key, value] of Object.entries(stamp)) {
+		each(Object.entries(stamp), ([key, value]) => {
 			if (typeof value !== "string") out[this.placeholder(key)] = this.#opaque(value);
 			else if (key === "version") out[key] = /^\d+\.\d+\.\d+[\w.+-]*$/.test(value) ? value : this.placeholder(value);
 			else if (key === "commit") out[key] = /^[0-9a-f]{7,64}$/.test(value) ? value : this.placeholder(value);
 			else if (key === "branch" || key === "diff" || key === "label") out[key] = this.placeholder(value);
 			else out[this.placeholder(key)] = this.#opaque(value);
-		}
+		});
 		return out;
 	}
 
@@ -1511,13 +1512,13 @@ export class SessionAnonymizer {
 	 */
 	#judgmentRecord(record: JsonObject): JsonObject {
 		const out: JsonObject = {};
-		for (const key in record) {
+		each(forInKeys(record), key => {
 			const value = record[key];
 			if (key === "state" && typeof value === "string") out[key] = this.placeholder(value);
 			else if (key === "cached" && typeof value === "number") out[key] = value;
 			else if (key === "answers" && isRecord(value)) {
 				const answers: JsonObject = {};
-				for (const id in value) {
+				each(forInKeys(value), id => {
 					const answer = value[id];
 					answers[this.placeholder(id)] =
 						typeof answer === "number"
@@ -1531,21 +1532,21 @@ export class SessionAnonymizer {
 												: this.#opaque(part),
 									)
 								: this.#opaque(answer);
-				}
+				});
 				out[key] = answers;
 			} else out[this.placeholder(key)] = this.#opaque(value);
-		}
+		});
 		return out;
 	}
 
 	/** A retry fallback's cause: the model it left is named like `model`, and its reason can echo a provider error. */
 	#fallbackCause(cause: JsonObject, fromTool: boolean): JsonObject {
 		const out: JsonObject = {};
-		for (const key in cause) {
+		each(forInKeys(cause), key => {
 			const rule = Object.hasOwn(FALLBACK_CAUSE_RULES, key) ? FALLBACK_CAUSE_RULES[key] : undefined;
 			if (rule === undefined) out[this.placeholder(key)] = this.#opaque(cause[key]);
 			else out[key] = this.#field(rule, cause[key], cause, key, fromTool);
-		}
+		});
 		return out;
 	}
 
@@ -1698,12 +1699,12 @@ export class SessionAnonymizer {
 		if (Array.isArray(value)) return value.map(item => this.#argValue(item, key, schema));
 		if (isRecord(value)) {
 			const out: JsonObject = {};
-			for (const [childKey, child] of Object.entries(value)) {
+			each(Object.entries(value), ([childKey, child]) => {
 				if (OPAQUE_ARG_KEYS[childKey] === true) out[childKey] = this.#opaque(child);
 				else if (schema.keys.has(childKey) || COMMON_ARG_KEYS.has(childKey)) {
 					out[childKey] = this.#argValue(child, childKey, schema);
 				} else out[this.placeholder(childKey)] = this.#opaque(child);
-			}
+			});
 			return out;
 		}
 		if (typeof value !== "string") return this.#opaque(value);
@@ -1728,7 +1729,7 @@ export class SessionAnonymizer {
 		let previousWord = "";
 		let descriptorNext = false;
 		let optionsEnded = false;
-		for (const token of lexShellCommand(value)) {
+		each(lexShellCommand(value), token => {
 			if (token.kind === "separator") {
 				out += token.raw;
 				// The shared lexer splits `2>&1` at `&`; the word after a trailing `>`/`<` is a descriptor.
@@ -1740,14 +1741,14 @@ export class SessionAnonymizer {
 					program = undefined;
 					optionsEnded = false;
 				}
-				continue;
+				return;
 			}
 			const word = token.raw;
 			previousWord = word;
 			if (descriptorNext && /^\d+$/.test(word)) {
 				descriptorNext = false;
 				out += word;
-				continue;
+				return;
 			}
 			descriptorNext = false;
 			// The lexer keeps redirections inside words (`>out.txt`, `2>`, `<<EOF`); their operand is a path.
@@ -1756,40 +1757,40 @@ export class SessionAnonymizer {
 				const target = word.slice(redirect[0].length);
 				out += redirect[0] + (target === "" ? "" : this.#shellValue(target, true));
 				redirectTarget = target === "";
-				continue;
+				return;
 			}
 			if (redirectTarget) {
 				redirectTarget = false;
 				out += this.#shellValue(word, true);
-				continue;
+				return;
 			}
 			if (commandStart) {
 				const assign = ENV_ASSIGN.exec(word);
 				if (assign) {
 					out += `${this.#envName(assign[1])}=${this.#shellValue(assign[2], false)}`;
-					continue;
+					return;
 				}
 				commandStart = COMMAND_PREFIXES.has(word);
 				program = SHELL_COMMANDS.has(word) ? word : undefined;
 				out += program ?? this.#shellValue(word, false);
 				argIndex = 0;
 				optionsEnded = false;
-				continue;
+				return;
 			}
 			// After `--` every word is an operand (`head -- -123456789` reads a file named `-123456789`).
 			if (optionsEnded) {
 				out += this.#shellValue(word, false);
-				continue;
+				return;
 			}
 			if (word === "--") {
 				optionsEnded = true;
 				out += word;
-				continue;
+				return;
 			}
 			out += this.#shellArg(word, program, argIndex);
 			// Positional index only: `git --no-pager log` still sees `log` as the subcommand.
 			if (!word.startsWith("-")) argIndex++;
-		}
+		});
 		return out;
 	}
 
@@ -1890,10 +1891,10 @@ export async function anonymizeSessionTranscripts(session: AnonymizeSessionInput
 		subagentError = error instanceof Error ? error.message : String(error);
 		logger.warn("Failed to collect subagent transcripts for anonymization", { error: subagentError });
 	}
-	for (const [key, sub] of Object.entries(subSessions)) {
+	each(Object.entries(subSessions), ([key, sub]) => {
 		const member = memberFor(key);
 		files.push([member, toJsonl(sub.header, sub.entries)]);
 		if (sub.malformedRecords > 0) malformed.push([member, sub.malformedRecords]);
-	}
+	});
 	return { files, subagentCount: files.length - 1, subagentError, malformed, unreadable };
 }

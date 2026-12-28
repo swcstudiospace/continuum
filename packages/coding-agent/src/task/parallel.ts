@@ -2,6 +2,8 @@
  * Parallel execution with concurrency control.
  */
 /** Result of parallel execution */
+import { type Break, BREAK, returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+
 export interface ParallelResult<R> {
 	/** Results array - undefined entries indicate tasks that were skipped due to abort */
 	results: (R | undefined)[];
@@ -44,25 +46,27 @@ export async function mapWithConcurrencyLimit<T, R>(
 	let failed = false;
 
 	const worker = async (): Promise<void> => {
-		while (true) {
-			// On abort, stop picking up new work - but don't throw
-			if (workerSignal.aborted) return;
-			const index = nextIndex++;
-			if (index >= items.length) return;
-			try {
-				results[index] = await fn(items[index], index, workerSignal);
-			} catch (error) {
-				// The first non-cancellation failure stops new work immediately.
-				// Every worker then returns normally so the pool can be drained
-				// before the original error escapes to its caller.
-				if (!workerSignal.aborted) {
-					failed = true;
-					firstError = error;
-					abortController.abort();
+		return (
+			await unfoldAsync(async () => {
+				// On abort, stop picking up new work - but don't throw
+				if (workerSignal.aborted) return returning(undefined);
+				const index = nextIndex++;
+				if (index >= items.length) return returning(undefined);
+				try {
+					results[index] = await fn(items[index], index, workerSignal);
+				} catch (error) {
+					// The first non-cancellation failure stops new work immediately.
+					// Every worker then returns normally so the pool can be drained
+					// before the original error escapes to its caller.
+					if (!workerSignal.aborted) {
+						failed = true;
+						firstError = error;
+						abortController.abort();
+					}
+					return returning(undefined);
 				}
-				return;
-			}
-		}
+			})
+		).value;
 	};
 
 	// Create worker pool
@@ -110,14 +114,18 @@ export async function mapWithConcurrencyLimitAllSettled<T, R>(
 	let nextIndex = 0;
 
 	const worker = async (): Promise<void> => {
-		while (!workerSignal.aborted) {
-			const index = nextIndex++;
-			if (index >= items.length) return;
-			try {
-				results[index] = { status: "fulfilled", value: await fn(items[index], index, workerSignal) };
-			} catch (reason) {
-				results[index] = { status: "rejected", reason };
-			}
+		{
+			const walked = await unfoldAsync(async () => {
+				if (workerSignal.aborted) return BREAK;
+				const index = nextIndex++;
+				if (index >= items.length) return returning(undefined);
+				try {
+					results[index] = { status: "fulfilled", value: await fn(items[index], index, workerSignal) };
+				} catch (reason) {
+					results[index] = { status: "rejected", reason };
+				}
+			});
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 	};
 
@@ -204,11 +212,17 @@ export class Semaphore {
 	resize(max: number): void {
 		const normalizedMax = normalizeConcurrencyLimit(max);
 		this.#max = normalizedMax > 0 ? normalizedMax : Number.POSITIVE_INFINITY;
-		while (this.#current < this.#max) {
-			const next = this.#queue.shift();
-			if (!next) break;
-			this.#current++;
-			next();
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(this.#current < this.#max)) return BREAK;
+				const next = this.#queue.shift();
+				if (!next) return BREAK;
+				this.#current++;
+				next();
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 	}
 }

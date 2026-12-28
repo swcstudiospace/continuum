@@ -10,6 +10,15 @@
  */
 
 /** A parsed word-search query. */
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	first as firstKernel,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
+
 export interface WordQuery {
 	/** FTS5 MATCH expression: every term as a prefix phrase (`git-commit` → `"git commit"*`). */
 	match: string;
@@ -58,11 +67,38 @@ function ftsFold(text: string): string {
 function hasPhrasePrefix(tokens: string[], phrase: string[]): boolean {
 	const last = phrase.length - 1;
 	if (last < 0) return false;
-	for (let start = 0; start + last < tokens.length; start++) {
-		if (!tokens[start + last].startsWith(phrase[last])) continue;
-		let index = 0;
-		while (index < last && tokens[start + index] === phrase[index]) index++;
-		if (index === last) return true;
+	{
+		let cursor = 0;
+		const spin2 = (start: number, budget: number): Returned<boolean> | Break | undefined => {
+			if (!(start + last < tokens.length)) return BREAK;
+			if (!tokens[start + last].startsWith(phrase[last])) {
+				if (budget === 0) {
+					cursor = start + 1;
+					return;
+				}
+				return spin2(start + 1, budget - 1);
+			}
+			let index = 0;
+			{
+				const spin = (budget2: number): Break | undefined => {
+					if (!(index < last && tokens[start + index] === phrase[index])) return BREAK;
+					index++;
+					return budget2 === 0 ? undefined : spin(budget2 - 1);
+				};
+				unfold(() => spin(64));
+			}
+			if (index === last) return returning(true);
+
+			if (budget === 0) {
+				cursor = start + 1;
+				return;
+			}
+			return spin2(start + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin2(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return false;
 }
@@ -107,21 +143,27 @@ export function wordQuery(query: string): WordQuery | undefined {
 			const longest = Math.max(...folded.map(phrase => phrase.length));
 			// The newest `longest` tokens: a hit is a phrase ending at the newest one.
 			const recent: PlacedToken[] = [];
-			for (const run of text.matchAll(TOKEN)) {
-				recent.push({ token: foldToken(run[0]), start: run.index, end: run.index + run[0].length });
-				if (recent.length > longest) recent.shift();
-				for (const phrase of folded) {
-					const first = recent.length - phrase.length;
-					if (
-						first < 0 ||
-						!hasPhrasePrefix(
-							recent.slice(first).map(placed => placed.token),
-							phrase,
-						)
-					)
-						continue;
-					return { start: recent[first].start, end: recent[recent.length - 1].end };
-				}
+			{
+				const walked2 = firstKernel(text.matchAll(TOKEN), run => {
+					recent.push({ token: foldToken(run[0]), start: run.index, end: run.index + run[0].length });
+					if (recent.length > longest) recent.shift();
+					{
+						const walked1 = firstKernel(folded, phrase => {
+							const first = recent.length - phrase.length;
+							if (
+								first < 0 ||
+								!hasPhrasePrefix(
+									recent.slice(first).map(placed => placed.token),
+									phrase,
+								)
+							)
+								return;
+							return returning({ start: recent[first].start, end: recent[recent.length - 1].end });
+						});
+						if (walked1) return walked1;
+					}
+				});
+				if (walked2) return walked2.value;
 			}
 			return undefined;
 		},

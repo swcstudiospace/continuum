@@ -4,6 +4,7 @@ import { type AsyncJobManagerApi, formatAsyncJobLabel } from "../async/job-manag
 import { EVAL_STATE_CONTEXT_TYPE, isEvalStateContext } from "../eval/state";
 import type { SessionEntry } from "./session-entries";
 import type { SessionManager } from "./session-manager";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export const TOOL_EXECUTION_START_CUSTOM_TYPE = "tool_execution_start";
 export const SESSION_EXIT_CUSTOM_TYPE = "session_exit";
@@ -132,27 +133,64 @@ export function lastBatchStarted(entries: readonly SessionEntry[]): boolean {
 	const batch = lastToolBatch(entries);
 	if (!batch) return false;
 	const callIds = new Set(batch.callIds);
-	for (let index = batch.index + 1; index < entries.length; index++) {
-		const marker = readToolExecutionStart(entries[index]!);
-		if (marker && callIds.has(marker.toolCallId)) return true;
+	{
+		let cursor = batch.index + 1;
+		const spin = (index: number, budget: number): Returned<boolean> | Break | undefined => {
+			if (!(index < entries.length)) return BREAK;
+			const marker = readToolExecutionStart(entries[index]!);
+			if (marker && callIds.has(marker.toolCallId)) return returning(true);
+
+			if (budget === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return false;
 }
 
 /** The branch's last tool batch since its last user prompt: its assistant entry's index and call ids. */
 function lastToolBatch(entries: readonly SessionEntry[]): { index: number; callIds: string[] } | undefined {
-	for (let index = entries.length - 1; index >= 0; index--) {
-		const entry = entries[index]!;
-		if (entry.type === "reset_boundary") break;
-		if (entry.type !== "message") continue;
-		const message = entry.message;
-		if (message.role === "user") return undefined;
-		if (message.role !== "assistant" || !message.content.some(isToolCallContent)) continue;
-		const callIds: string[] = [];
-		for (const part of message.content) {
-			if (part.type === "toolCall") callIds.push(part.id);
+	{
+		let cursor2 = entries.length - 1;
+		const spin2 = (
+			index: number,
+			budget2: number,
+		): Returned<{ index: number; callIds: string[] } | undefined> | Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const entry = entries[index]!;
+			if (entry.type === "reset_boundary") return BREAK;
+			if (entry.type !== "message") {
+				if (budget2 === 0) {
+					cursor2 = index - 1;
+					return;
+				}
+				return spin2(index - 1, budget2 - 1);
+			}
+			const message = entry.message;
+			if (message.role === "user") return returning(undefined);
+			if (message.role !== "assistant" || !message.content.some(isToolCallContent)) {
+				if (budget2 === 0) {
+					cursor2 = index - 1;
+					return;
+				}
+				return spin2(index - 1, budget2 - 1);
+			}
+			const callIds: string[] = [];
+			each(message.content, part => {
+				if (part.type === "toolCall") callIds.push(part.id);
+			});
+			return returning({ index, callIds });
+		};
+		{
+			const walked1 = unfold(() => spin2(cursor2, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
-		return { index, callIds };
 	}
 	return undefined;
 }
@@ -193,21 +231,53 @@ interface UnfinishedTurn {
 function findTailIndex(entries: readonly SessionEntry[]): number {
 	let snapshotIndex = -1;
 	let customPrompt = false;
-	for (let index = entries.length - 1; index >= 0; index--) {
-		const entry = entries[index]!;
-		if (entry.type === "reset_boundary") return customPrompt ? snapshotIndex : -1;
-		if (entry.type === "custom_message") {
-			if (entry.customType !== EVAL_STATE_CONTEXT_TYPE && !entry.excludeFromContext) customPrompt = true;
-			continue;
+	{
+		let cursor3 = entries.length - 1;
+		const spin3 = (index: number, budget3: number): Returned<number> | Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const entry = entries[index]!;
+			if (entry.type === "reset_boundary") return returning(customPrompt ? snapshotIndex : -1);
+			if (entry.type === "custom_message") {
+				if (entry.customType !== EVAL_STATE_CONTEXT_TYPE && !entry.excludeFromContext) customPrompt = true;
+				{
+					if (budget3 === 0) {
+						cursor3 = index - 1;
+						return;
+					}
+					return spin3(index - 1, budget3 - 1);
+				}
+			}
+			if (entry.type !== "message") {
+				if (budget3 === 0) {
+					cursor3 = index - 1;
+					return;
+				}
+				return spin3(index - 1, budget3 - 1);
+			}
+			if (entry.message.role === "bashExecution" || entry.message.role === "pythonExecution") {
+				if (budget3 === 0) {
+					cursor3 = index - 1;
+					return;
+				}
+				return spin3(index - 1, budget3 - 1);
+			}
+			if (isEvalStateContext(entry.message)) {
+				if (snapshotIndex < 0) snapshotIndex = index;
+				{
+					if (budget3 === 0) {
+						cursor3 = index - 1;
+						return;
+					}
+					return spin3(index - 1, budget3 - 1);
+				}
+			}
+			const finished = entry.message.role === "assistant" && entry.message.stopReason === "stop";
+			return returning(snapshotIndex >= 0 && (customPrompt || !finished) ? snapshotIndex : index);
+		};
+		{
+			const walked2 = unfold(() => spin3(cursor3, 64));
+			if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
 		}
-		if (entry.type !== "message") continue;
-		if (entry.message.role === "bashExecution" || entry.message.role === "pythonExecution") continue;
-		if (isEvalStateContext(entry.message)) {
-			if (snapshotIndex < 0) snapshotIndex = index;
-			continue;
-		}
-		const finished = entry.message.role === "assistant" && entry.message.stopReason === "stop";
-		return snapshotIndex >= 0 && (customPrompt || !finished) ? snapshotIndex : index;
 	}
 	return snapshotIndex;
 }
@@ -225,13 +295,24 @@ function findUnfinishedTurn(
 ): UnfinishedTurn | undefined {
 	let exitIndex = -1;
 	let exit: SessionExitData | undefined;
-	for (let index = entries.length - 1; index >= 0; index--) {
-		if (entries[index]!.type === "reset_boundary") break;
-		const candidate = readSessionExit(entries[index]!);
-		if (!candidate) continue;
-		exitIndex = index;
-		exit = candidate;
-		break;
+	{
+		let cursor4 = entries.length - 1;
+		const spin4 = (index: number, budget4: number): Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			if (entries[index]!.type === "reset_boundary") return BREAK;
+			const candidate = readSessionExit(entries[index]!);
+			if (!candidate) {
+				if (budget4 === 0) {
+					cursor4 = index - 1;
+					return;
+				}
+				return spin4(index - 1, budget4 - 1);
+			}
+			exitIndex = index;
+			exit = candidate;
+			return BREAK;
+		};
+		unfold(() => spin4(cursor4, 64));
 	}
 
 	const tailIndex = findTailIndex(entries);
@@ -247,12 +328,23 @@ function findUnfinishedTurn(
 	if (tail.role === "assistant" && !tail.content.some(isToolCallContent)) return undefined;
 
 	let previousAssistant: AssistantMessage | undefined;
-	for (let index = tailIndex; index >= 0; index--) {
-		const entry = entries[index]!;
-		if (entry.type === "reset_boundary") break;
-		if (entry.type !== "message" || entry.message.role !== "assistant") continue;
-		previousAssistant = entry.message;
-		break;
+	{
+		let cursor5 = tailIndex;
+		const spin5 = (index: number, budget5: number): Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const entry = entries[index]!;
+			if (entry.type === "reset_boundary") return BREAK;
+			if (entry.type !== "message" || entry.message.role !== "assistant") {
+				if (budget5 === 0) {
+					cursor5 = index - 1;
+					return;
+				}
+				return spin5(index - 1, budget5 - 1);
+			}
+			previousAssistant = entry.message;
+			return BREAK;
+		};
+		unfold(() => spin5(cursor5, 64));
 	}
 	if (
 		tail.role === "toolResult" &&
@@ -292,12 +384,26 @@ function isFalseAbortAfterSnapshot(entries: readonly SessionEntry[], abortIndex:
 	if (abort.type !== "message" || abort.message.role !== "assistant" || abort.message.completedAt !== undefined) {
 		return false;
 	}
-	for (let index = abortIndex - 1; index >= 0; index--) {
-		const entry = entries[index]!;
-		if (entry.type === "reset_boundary") break;
-		if (entry.type !== "message" && entry.type !== "custom_message") continue;
-		if (!isEvalSnapshotEntry(entry)) return false;
-		return !hasRestorableTurn(entries.slice(0, index + 1));
+	{
+		let cursor6 = abortIndex - 1;
+		const spin6 = (index: number, budget6: number): Returned<boolean> | Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const entry = entries[index]!;
+			if (entry.type === "reset_boundary") return BREAK;
+			if (entry.type !== "message" && entry.type !== "custom_message") {
+				if (budget6 === 0) {
+					cursor6 = index - 1;
+					return;
+				}
+				return spin6(index - 1, budget6 - 1);
+			}
+			if (!isEvalSnapshotEntry(entry)) return returning(false);
+			return returning(!hasRestorableTurn(entries.slice(0, index + 1)));
+		};
+		{
+			const walked3 = unfold(() => spin6(cursor6, 64));
+			if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
+		}
 	}
 	return false;
 }
@@ -311,8 +417,22 @@ function isFalseAbortAfterSnapshot(entries: readonly SessionEntry[], abortIndex:
 export function hasRestorableTurn(entries: readonly SessionEntry[]): boolean {
 	const tailIndex = findTailIndex(entries);
 	if (tailIndex < 0) return false;
-	for (let index = entries.length - 1; index > tailIndex; index--) {
-		if (readSessionExit(entries[index]!)?.kind === "normal") return false;
+	{
+		let cursor7 = entries.length - 1;
+		const spin7 = (index: number, budget7: number): Returned<boolean> | Break | undefined => {
+			if (!(index > tailIndex)) return BREAK;
+			if (readSessionExit(entries[index]!)?.kind === "normal") return returning(false);
+
+			if (budget7 === 0) {
+				cursor7 = index - 1;
+				return;
+			}
+			return spin7(index - 1, budget7 - 1);
+		};
+		{
+			const walked4 = unfold(() => spin7(cursor7, 64));
+			if (walked4 !== undefined && walked4 !== BREAK) return walked4.value;
+		}
 	}
 	const tail = entries[tailIndex]!;
 	if (tail.type === "message" && isInterruptedTurnAbort(tail.message)) {
@@ -362,10 +482,24 @@ export function createInterruptedTurnAbortMessage(
  * branch's writer is gone, so resume recovery owns its interrupted tail.
  */
 export function sessionExitFollowsLastMessage(entries: readonly SessionEntry[]): boolean {
-	for (let index = entries.length - 1; index >= 0; index--) {
-		const entry = entries[index]!;
-		if (entry.type === "message" || entry.type === "reset_boundary") return false;
-		if (readSessionExit(entry)) return true;
+	{
+		let cursor8 = entries.length - 1;
+		const spin8 = (index: number, budget8: number): Returned<boolean> | Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const entry = entries[index]!;
+			if (entry.type === "message" || entry.type === "reset_boundary") return returning(false);
+			if (readSessionExit(entry)) return returning(true);
+
+			if (budget8 === 0) {
+				cursor8 = index - 1;
+				return;
+			}
+			return spin8(index - 1, budget8 - 1);
+		};
+		{
+			const walked5 = unfold(() => spin8(cursor8, 64));
+			if (walked5 !== undefined && walked5 !== BREAK) return walked5.value;
+		}
 	}
 	return false;
 }
@@ -377,30 +511,47 @@ export function createInterruptedToolResults(
 ): ToolResultMessage[] {
 	let tail: AgentMessage | undefined;
 	let assistant: AssistantMessage | undefined;
-	for (let index = entries.length - 1; index >= 0; index--) {
-		const entry = entries[index];
-		if (entry?.type === "reset_boundary") break;
-		if (entry?.type !== "message") continue;
-		tail ??= entry.message;
-		if (entry.message.role === "assistant") {
-			assistant = entry.message;
-			break;
-		}
+	{
+		let cursor9 = entries.length - 1;
+		const spin9 = (index: number, budget9: number): Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const entry = entries[index];
+			if (entry?.type === "reset_boundary") return BREAK;
+			if (entry?.type !== "message") {
+				if (budget9 === 0) {
+					cursor9 = index - 1;
+					return;
+				}
+				return spin9(index - 1, budget9 - 1);
+			}
+			tail ??= entry.message;
+			if (entry.message.role === "assistant") {
+				assistant = entry.message;
+				return BREAK;
+			}
+
+			if (budget9 === 0) {
+				cursor9 = index - 1;
+				return;
+			}
+			return spin9(index - 1, budget9 - 1);
+		};
+		unfold(() => spin9(cursor9, 64));
 	}
 	if (!assistant || (context !== "fork" && tail?.role !== "assistant" && tail?.role !== "toolResult")) return [];
 	const pendingById = new Map<string, PendingToolCallDiagnostic>();
-	for (const call of collectPendingToolCalls(entries)) {
+	each(collectPendingToolCalls(entries), call => {
 		if (call.toolCallId) pendingById.set(call.toolCallId, call);
-	}
+	});
 	const results: ToolResultMessage[] = [];
-	for (const call of assistant.content) {
-		if (call.type !== "toolCall" || !pendingById.has(call.id)) continue;
+	each(assistant.content, call => {
+		if (call.type !== "toolCall" || !pendingById.has(call.id)) return;
 		const diagnostic = pendingById.get(call.id);
-		if (context === "fork" && assistant.stopReason === "length" && diagnostic?.startedAt === undefined) {
+		if (context === "fork" && assistant!.stopReason === "length" && diagnostic?.startedAt === undefined) {
 			// A length stop retains its never-executed guard only without
 			// persisted evidence that the parent entered tool execution.
 			results.push(createSyntheticToolResultMessage(call, "length"));
-			continue;
+			return;
 		}
 		results.push({
 			role: "toolResult",
@@ -418,7 +569,7 @@ export function createInterruptedToolResults(
 			isError: true,
 			timestamp: Date.now(),
 		});
-	}
+	});
 	return results;
 }
 
@@ -458,12 +609,12 @@ export function summarizeToolArguments(args: unknown): ToolArgumentSummary | und
  */
 export function toolExecutionStartTimes(entries: readonly SessionEntry[]): Map<string, number> {
 	const starts = new Map<string, number>();
-	for (const entry of entries) {
+	each(entries, entry => {
 		const start = readToolExecutionStart(entry);
-		if (!start) continue;
+		if (!start) return;
 		const at = Date.parse(start.startedAt);
 		if (Number.isFinite(at)) starts.set(start.toolCallId, at);
-	}
+	});
 	return starts;
 }
 
@@ -491,22 +642,41 @@ function appendAssistantToolCalls(pending: Map<string, PendingToolCallRecord>, m
 	if (message.role !== "assistant") return;
 	const content = Array.isArray(message.content) ? message.content : [];
 	const toolCalls: PendingToolCallRecord[] = [];
-	for (let index = 0; index < content.length; index++) {
-		const part = content[index];
-		if (!isToolCallContent(part)) continue;
-		const toolName = part.name ?? "unknown";
-		const key = part.id ?? `assistant:${message.timestamp ?? "unknown"}:${index}:${toolName}`;
-		const record: PendingToolCallRecord = {
-			key,
-			toolName,
+	{
+		let cursor10 = 0;
+		const spin10 = (index: number, budget10: number): Break | undefined => {
+			if (!(index < content.length)) return BREAK;
+			const part = content[index];
+			if (!isToolCallContent(part)) {
+				if (budget10 === 0) {
+					cursor10 = index + 1;
+					return;
+				}
+				return spin10(index + 1, budget10 - 1);
+			}
+			const toolName = part.name ?? "unknown";
+			const key = part.id ?? `assistant:${message.timestamp ?? "unknown"}:${index}:${toolName}`;
+			const record: PendingToolCallRecord = {
+				key,
+				toolName,
+			};
+			if (typeof message.timestamp === "number") record.assistantTimestamp = message.timestamp;
+			if (part.id) record.toolCallId = part.id;
+			if ("arguments" in part) record.args = part.arguments;
+			toolCalls.push(record);
+
+			if (budget10 === 0) {
+				cursor10 = index + 1;
+				return;
+			}
+			return spin10(index + 1, budget10 - 1);
 		};
-		if (typeof message.timestamp === "number") record.assistantTimestamp = message.timestamp;
-		if (part.id) record.toolCallId = part.id;
-		if ("arguments" in part) record.args = part.arguments;
-		toolCalls.push(record);
+		unfold(() => spin10(cursor10, 64));
 	}
 	pending.clear();
-	for (const toolCall of toolCalls) pending.set(toolCall.key, toolCall);
+	each(toolCalls, toolCall => {
+		pending.set(toolCall.key, toolCall);
+	});
 }
 
 function applyToolExecutionStart(pending: Map<string, PendingToolCallRecord>, marker: ToolExecutionStartData): void {
@@ -546,25 +716,48 @@ export function collectPendingToolCalls(entries: readonly SessionEntry[]): Pendi
 	// (or after the last /clear boundary): reading an earlier message's content would load
 	// stowed history back from the cold store.
 	let start = entries.length - 1;
-	while (start >= 0) {
-		const entry = entries[start]!;
-		if (entry.type === "reset_boundary") {
-			start++;
-			break;
-		}
-		if (entry.type === "message" && entry.message.role === "assistant") {
-			break;
-		}
-		start--;
+	{
+		const spin11 = (budget11: number): Break | undefined => {
+			if (!(start >= 0)) return BREAK;
+			const entry = entries[start]!;
+			if (entry.type === "reset_boundary") {
+				start++;
+				return BREAK;
+			}
+			if (entry.type === "message" && entry.message.role === "assistant") {
+				return BREAK;
+			}
+			start--;
+
+			return budget11 === 0 ? undefined : spin11(budget11 - 1);
+		};
+		unfold(() => spin11(64));
 	}
-	for (let index = Math.max(start, 0); index < entries.length; index++) {
-		const entry = entries[index];
-		if (entry.type === "message") {
-			applyMessageEntry(pending, entry.message);
-			continue;
-		}
-		const marker = readToolExecutionStart(entry);
-		if (marker) applyToolExecutionStart(pending, marker);
+	{
+		let cursor11 = Math.max(start, 0);
+		const spin12 = (index: number, budget12: number): Break | undefined => {
+			if (!(index < entries.length)) return BREAK;
+			const entry = entries[index];
+			if (entry.type === "message") {
+				applyMessageEntry(pending, entry.message);
+				{
+					if (budget12 === 0) {
+						cursor11 = index + 1;
+						return;
+					}
+					return spin12(index + 1, budget12 - 1);
+				}
+			}
+			const marker = readToolExecutionStart(entry);
+			if (marker) applyToolExecutionStart(pending, marker);
+
+			if (budget12 === 0) {
+				cursor11 = index + 1;
+				return;
+			}
+			return spin12(index + 1, budget12 - 1);
+		};
+		unfold(() => spin12(cursor11, 64));
 	}
 	return [...pending.values()].map(({ key: _key, ...toolCall }) => toolCall);
 }
@@ -610,12 +803,16 @@ function forgetSettledJob(value: unknown, running: Map<string, string>, delivere
 function forgetSettledJobDetails(details: unknown, running: Map<string, string>, delivered = false): void {
 	if (!isObject(details)) return;
 	if (Array.isArray(details.jobs)) {
-		for (const job of details.jobs) forgetSettledJob(job, running, delivered);
+		each(details.jobs, job => {
+			forgetSettledJob(job, running, delivered);
+		});
 	}
 	if (delivered) forgetSettledJob(details, running, true);
 	if (!isObject(details.proc)) return;
 	if (Array.isArray(details.proc.jobs)) {
-		for (const job of details.proc.jobs) forgetSettledJob(job, running);
+		each(details.proc.jobs, job => {
+			forgetSettledJob(job, running);
+		});
 	}
 	forgetSettledJob(details.proc.job, running);
 }
@@ -637,64 +834,99 @@ export function restoreTerminatedBashJobs(
 	const commands = new Map<string, string>();
 	const running = new Map<string, string>();
 	const start = entries.findLastIndex(entry => entry.type === "reset_boundary") + 1;
-	for (let index = start; index < entries.length; index++) {
-		const entry = entries[index]!;
-		if (entry.type === "custom_message") {
-			if (entry.customType === "async-result") forgetSettledJobDetails(entry.details, running, true);
-			continue;
-		}
-		if (entry.type !== "message") continue;
-		const message = entry.message;
-		if (message.role === "assistant") {
-			const content = Array.isArray(message.content) ? message.content : [];
-			for (const call of content) {
-				if (call.type !== "toolCall" || call.name !== "bash" || !isObject(call.arguments)) continue;
-				if (typeof call.arguments.command === "string") {
-					const label = formatAsyncJobLabel(call.arguments.command);
-					if (label.length > 0) commands.set(call.id, label);
+	{
+		let cursor12 = start;
+		const spin13 = (index: number, budget13: number): Break | undefined => {
+			if (!(index < entries.length)) return BREAK;
+			const entry = entries[index]!;
+			if (entry.type === "custom_message") {
+				if (entry.customType === "async-result") forgetSettledJobDetails(entry.details, running, true);
+				{
+					if (budget13 === 0) {
+						cursor12 = index + 1;
+						return;
+					}
+					return spin13(index + 1, budget13 - 1);
 				}
 			}
-			continue;
-		}
-		if (message.role === "toolResult") {
-			const details = message.details;
-			if ((message.toolName === "bash" || message.toolName === "eval") && isObject(details)) {
-				if (Array.isArray(details.backgroundJobs)) {
-					for (const job of details.backgroundJobs) {
-						if (isObject(job) && typeof job.id === "string") {
-							running.set(job.id, typeof job.label === "string" && job.label ? job.label : job.id);
+			if (entry.type !== "message") {
+				if (budget13 === 0) {
+					cursor12 = index + 1;
+					return;
+				}
+				return spin13(index + 1, budget13 - 1);
+			}
+			const message = entry.message;
+			if (message.role === "assistant") {
+				const content = Array.isArray(message.content) ? message.content : [];
+				each(content, call => {
+					if (call.type !== "toolCall" || call.name !== "bash" || !isObject(call.arguments)) return;
+					if (typeof call.arguments.command === "string") {
+						const label = formatAsyncJobLabel(call.arguments.command);
+						if (label.length > 0) commands.set(call.id, label);
+					}
+				});
+				{
+					if (budget13 === 0) {
+						cursor12 = index + 1;
+						return;
+					}
+					return spin13(index + 1, budget13 - 1);
+				}
+			}
+			if (message.role === "toolResult") {
+				const details = message.details;
+				if ((message.toolName === "bash" || message.toolName === "eval") && isObject(details)) {
+					if (Array.isArray(details.backgroundJobs)) {
+						each(details.backgroundJobs, job => {
+							if (isObject(job) && typeof job.id === "string") {
+								running.set(job.id, typeof job.label === "string" && job.label ? job.label : job.id);
+							}
+						});
+					}
+					const async = details.async;
+					if (
+						message.toolName === "bash" &&
+						isObject(async) &&
+						async.type === "bash" &&
+						typeof async.jobId === "string"
+					) {
+						if (async.state === "running") {
+							running.set(async.jobId, commands.get(message.toolCallId) ?? async.jobId);
+						} else if (isSettledJobStatus(async.state)) {
+							running.delete(async.jobId);
 						}
 					}
 				}
-				const async = details.async;
-				if (
-					message.toolName === "bash" &&
-					isObject(async) &&
-					async.type === "bash" &&
-					typeof async.jobId === "string"
-				) {
-					if (async.state === "running") {
-						running.set(async.jobId, commands.get(message.toolCallId) ?? async.jobId);
-					} else if (isSettledJobStatus(async.state)) {
-						running.delete(async.jobId);
+				forgetSettledJobDetails(details, running);
+				{
+					if (budget13 === 0) {
+						cursor12 = index + 1;
+						return;
 					}
+					return spin13(index + 1, budget13 - 1);
 				}
 			}
-			forgetSettledJobDetails(details, running);
-			continue;
-		}
-		if (message.role === "custom" && message.customType === "async-result") {
-			forgetSettledJobDetails(message.details, running, true);
-		}
+			if (message.role === "custom" && message.customType === "async-result") {
+				forgetSettledJobDetails(message.details, running, true);
+			}
+
+			if (budget13 === 0) {
+				cursor12 = index + 1;
+				return;
+			}
+			return spin13(index + 1, budget13 - 1);
+		};
+		unfold(() => spin13(cursor12, 64));
 	}
 
-	for (const [id, label] of running) {
-		if (manager.getJob(id)) continue;
+	each(running, ([id, label]) => {
+		if (manager.getJob(id)) return;
 		manager.publishFailed(
 			"bash",
 			label,
 			`Previous OMP process exited before background job ${id} delivered its final result; its outcome is unknown. Its subprocess may still be running or may have partially completed — verify before rerunning.`,
 			{ id, ownerId },
 		);
-	}
+	});
 }

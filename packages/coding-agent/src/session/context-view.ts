@@ -20,6 +20,7 @@ import { stringifyJson } from "@oh-my-pi/pi-utils";
 import type { AgentSession } from "./agent-session";
 import { computeSessionContextBreakdown } from "./context-usage-runtime";
 import { type ContextViewMessage, convertMessagesForContextView } from "./messages";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const ENCRYPTED_THINKING = "[Encrypted thinking]";
 
@@ -136,14 +137,14 @@ function appendSystemPromptEntries(session: AgentSession, state: SnapshotBuildSt
 	const tokenizer = session.agent.tokenizer;
 	const effective = session.systemPrompt;
 	const { byBlock: claims, left } = claimPromptSources(effective, session.systemPromptSources);
-	for (const [index, block] of effective.entries()) {
+	each(effective.entries(), ([index, block]) => {
 		const blockClaims = claims.get(index) ?? [];
 		const remaining: string[] = [];
 		const display: string[] = [];
 		const sourceMarkers: ContextViewSourceMarker[] = [];
 		let displayLength = 0;
 		let cursor = 0;
-		for (const source of blockClaims) {
+		each(blockClaims, source => {
 			const before = block.slice(cursor, source.start);
 			const category = state.categoriesById.get(source.kind)!;
 			const marker = `[Shown in ${category.label}: ${source.label}]`;
@@ -161,7 +162,7 @@ function appendSystemPromptEntries(session: AgentSession, state: SnapshotBuildSt
 				text,
 				tokens: tokenizer.countTokens(text),
 			});
-		}
+		});
 		const tail = block.slice(cursor);
 		remaining.push(tail);
 		display.push(tail);
@@ -173,7 +174,7 @@ function appendSystemPromptEntries(session: AgentSession, state: SnapshotBuildSt
 			tokens: tokenizer.countTokens(remainingText),
 			sourceMarkers: sourceMarkers.length > 0 ? sourceMarkers : undefined,
 		});
-	}
+	});
 	const notice = changedPromptNotice(left);
 	return notice ? [notice] : [];
 }
@@ -182,7 +183,8 @@ function appendToolDefinitionEntries(session: AgentSession, state: SnapshotBuild
 	const toolSourcesByName = new Map(session.getAllToolInfos().map(info => [info.name, info.sourceInfo]));
 	const normalized = session.agent.contextTools();
 	const pruneDescriptions = session.agent.prunesToolDescriptions(session.model);
-	for (const [index, tool] of (normalized ?? session.agent.state.tools).entries()) {
+	const tools: readonly NonNullable<typeof normalized>[number][] = normalized ?? session.agent.state.tools;
+	each(tools, (tool, index) => {
 		const categoryId = session.hasBuiltInTool(tool.name) ? "built-in-tools" : "custom-tools";
 		// Count the compact wire text; show the same fragments with an indented schema.
 		const { fragments, display, schemaError } = toolSchemaFragments(tool, {
@@ -202,7 +204,7 @@ function appendToolDefinitionEntries(session: AgentSession, state: SnapshotBuild
 			path: source?.path,
 			tokens,
 		});
-	}
+	});
 }
 
 function messageOriginInfo(
@@ -301,7 +303,7 @@ function appendAssistantMessageEntries(
 		});
 	}
 	let thinkingIndex = 0;
-	for (const [blockIndex, block] of message.content.entries()) {
+	each(message.content.entries(), ([blockIndex, block]) => {
 		if (block.type === "anthropicServerTool") {
 			appendServerToolEntry(
 				state,
@@ -311,7 +313,7 @@ function appendAssistantMessageEntries(
 				info,
 				blockTokenEstimates[blockIndex]!,
 			);
-			continue;
+			return;
 		}
 		const categoryId =
 			block.type === "toolCall"
@@ -359,7 +361,7 @@ function appendAssistantMessageEntries(
 					}
 				: {}),
 		});
-	}
+	});
 }
 
 function appendMessageEntries(session: AgentSession, state: SnapshotBuildState): void {
@@ -369,7 +371,7 @@ function appendMessageEntries(session: AgentSession, state: SnapshotBuildState):
 	const latestSurvivingAssistantIndex = convertedMessages.findLastIndex(
 		({ message }) => message.role === "assistant" && isSurvivingAssistant(message, session.model ?? undefined),
 	);
-	for (const convertedMessage of convertedMessages) {
+	each(convertedMessages, convertedMessage => {
 		const { message, sourceIndex, convertedIndex } = convertedMessage;
 		if (message.role === "assistant") {
 			appendAssistantMessageEntries(
@@ -379,7 +381,7 @@ function appendMessageEntries(session: AgentSession, state: SnapshotBuildState):
 				convertedMessage,
 				convertedIndex === latestSurvivingAssistantIndex,
 			);
-			continue;
+			return;
 		}
 		const sourceMessage = sourceMessages[sourceIndex]!;
 		const executionToolName =
@@ -412,7 +414,7 @@ function appendMessageEntries(session: AgentSession, state: SnapshotBuildState):
 				tokens: tokenizer.countMessages([message]),
 			});
 		}
-	}
+	});
 }
 
 function finalizeToolOutputGroups(state: SnapshotBuildState): void {
@@ -420,7 +422,9 @@ function finalizeToolOutputGroups(state: SnapshotBuildState): void {
 	const chronological = (a: ContextViewEntry, b: ContextViewEntry): number => (a.timestamp ?? 0) - (b.timestamp ?? 0);
 	toolOutputCategory.entries.sort(chronological);
 	toolOutputCategory.children = [...state.toolOutputGroupsByName.values()].sort((a, b) => b.tokens - a.tokens);
-	for (const group of toolOutputCategory.children) group.entries.sort(chronological);
+	each(toolOutputCategory.children, group => {
+		group.entries.sort(chronological);
+	});
 }
 
 /** Sample once on open without session hooks, provider transforms, or file I/O. */

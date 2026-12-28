@@ -38,6 +38,18 @@ import {
 	type SessionTitleUpdate,
 	titleUpdateFromSlot,
 } from "./session-title-slot";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	firstAsync,
+	forInKeys,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const LF = new Uint8Array([0x0a]);
 
@@ -254,9 +266,23 @@ export async function visitEntriesFromFileStream(
 	};
 
 	const hasPayload = (bytes: Uint8Array, start: number, end: number): boolean => {
-		for (let index = start; index < end; index++) {
-			const byte = bytes[index];
-			if (byte !== 0x09 && byte !== 0x0a && byte !== 0x0d && byte !== 0x20) return true;
+		{
+			let cursor = start;
+			const spin = (index: number, budget: number): Returned<boolean> | Break | undefined => {
+				if (!(index < end)) return BREAK;
+				const byte = bytes[index];
+				if (byte !== 0x09 && byte !== 0x0a && byte !== 0x0d && byte !== 0x20) return returning(true);
+
+				if (budget === 0) {
+					cursor = index + 1;
+					return;
+				}
+				return spin(index + 1, budget - 1);
+			};
+			{
+				const walked = unfold(() => spin(cursor, 64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
+			}
 		}
 		return false;
 	};
@@ -277,10 +303,11 @@ export async function visitEntriesFromFileStream(
 		};
 		// Bound the native parse itself, not just the subsequent visitor calls.
 		let window = JSONL_PARSE_WINDOW;
-		while (buffer.length > 0 && !stopped) {
+		await unfoldAsync(async () => {
+			if (!(buffer.length > 0 && !stopped)) return BREAK;
 			if (recordsSeen >= maxRecords) {
 				stopped = true;
-				break;
+				return BREAK;
 			}
 			const end = jsonlWindowEnd(buffer, 0, window);
 			const partial = end < buffer.length;
@@ -289,14 +316,14 @@ export async function visitEntriesFromFileStream(
 			if (pause) await pause;
 			parseWorkSinceYield += input.length;
 			const { values, error, read, done } = Bun.JSONL.parseChunk(input);
-			for (const value of values) {
+			await firstAsync(values, async value => {
 				if (recordsSeen >= maxRecords) {
 					stopped = true;
-					break;
+					return BREAK;
 				}
 				if (options.shouldContinue && !options.shouldContinue()) {
 					stopped = true;
-					break;
+					return BREAK;
 				}
 				const entry = value as FileEntry;
 				if (!sawFirstEntry) {
@@ -306,13 +333,13 @@ export async function visitEntriesFromFileStream(
 				try {
 					if (visit(entry) === false) {
 						stopped = true;
-						break;
+						return BREAK;
 					}
 					recordsSeen++;
 					entriesSinceYield++;
 					if (recordsSeen >= maxRecords) {
 						stopped = true;
-						break;
+						return BREAK;
 					}
 				} catch (err) {
 					visitorThrew = true;
@@ -320,33 +347,33 @@ export async function visitEntriesFromFileStream(
 				}
 				const pause = yieldToMacrotask();
 				if (pause) await pause;
-			}
-			if (stopped) break;
+			});
+			if (stopped) return BREAK;
 			if (error) {
 				// Malformed record: skip past the next newline and continue.
 				const nextNewline = buffer.indexOf(0x0a, read);
-				if (nextNewline === -1) break; // rest of the bad line not yet received
+				if (nextNewline === -1) return BREAK; // rest of the bad line not yet received
 				if (hasPayload(buffer, read, nextNewline)) options.onMalformedRecord?.();
 				recordsSeen++;
 				advance(nextNewline + 1);
 				window = 1;
 				if (recordsSeen >= maxRecords) {
 					stopped = true;
-					break;
+					return BREAK;
 				}
-				continue;
+				return;
 			}
 			if (read === 0) {
 				if (done && partial) {
 					// An entire window of whitespace is consumed without producing a value.
 					advance(input.length);
 					window = JSONL_PARSE_WINDOW;
-					continue;
+					return;
 				}
 				if (partial) {
 					// The record runs past the window, not past the buffered input.
 					window = Math.max(window, input.length) * 2;
-					continue;
+					return;
 				}
 				// Incomplete value awaiting more bytes. Once the input has ended nothing more
 				// is coming, so it is a truncated record (parseJsonlLenient counts it too).
@@ -355,16 +382,16 @@ export async function visitEntriesFromFileStream(
 					recordsSeen++;
 					advance(buffer.length);
 				}
-				break;
+				return BREAK;
 			}
 			advance(read);
 			if (done) {
 				// The parser reached the end of its input; whatever trails the last value is whitespace.
 				advance(input.length - read);
-				if (!partial) break;
+				if (!partial) return BREAK;
 			}
 			if (partial) window = Math.min(JSONL_PARSE_WINDOW, Math.max(window, input.length) * 2);
-		}
+		});
 		sink.consume(consumed);
 	};
 
@@ -379,9 +406,10 @@ export async function visitEntriesFromFileStream(
 		let unread = Math.min(maxBytes, (await handle.stat()).size);
 		const readBuffer = Buffer.allocUnsafe(Math.min(STREAM_READ_BYTES, unread));
 		let readSize = STREAM_FIRST_READ_BYTES;
-		while (unread > 0 && !stopped) {
-			const { bytesRead } = await handle.read(readBuffer, 0, Math.min(readSize, unread), null);
-			if (bytesRead === 0) break;
+		await unfoldAsync(async () => {
+			if (!(unread > 0 && !stopped)) return BREAK;
+			const { bytesRead } = await handle!.read(readBuffer, 0, Math.min(readSize, unread), null);
+			if (bytesRead === 0) return BREAK;
 			readSize = Math.min(readSize * 2, STREAM_READ_BYTES);
 			const chunk = readBuffer.subarray(0, bytesRead);
 			unread -= bytesRead;
@@ -395,11 +423,11 @@ export async function visitEntriesFromFileStream(
 				// and buffered in full despite an exhausted budget.
 				if (recordsSeen >= maxRecords) {
 					stopped = true;
-					break;
+					return BREAK;
 				}
 				sink.append(chunk);
 				await yieldToMacrotask();
-				continue;
+				return;
 			}
 			sink.append(chunk);
 			// The optional fixed-width title slot is a physical first line that is
@@ -426,7 +454,7 @@ export async function visitEntriesFromFileStream(
 			// sink keeps that remainder for the next chunk.
 			await drain();
 			await yieldToMacrotask();
-		}
+		});
 		// A trailing record without a final newline: terminate it so the parser
 		// can complete it (readline yielded it; parseChunk needs the delimiter).
 		if (!stopped && !sink.isEmpty) {
@@ -511,15 +539,19 @@ async function loadWithKnownSize(
  */
 export async function hasFileAsPathComponent(filePath: string): Promise<boolean> {
 	let current = path.resolve(filePath);
-	for (;;) {
-		try {
-			return !(await fs.stat(current)).isDirectory();
-		} catch {
-			// Missing component: climb to the first existing ancestor.
-		}
-		const parent = path.dirname(current);
-		if (parent === current) return false;
-		current = parent;
+	{
+		return (
+			await unfoldAsync(async (): Promise<Returned<boolean> | undefined> => {
+				try {
+					return returning(!(await fs.stat(current)).isDirectory());
+				} catch {
+					// Missing component: climb to the first existing ancestor.
+				}
+				const parent = path.dirname(current);
+				if (parent === current) return returning(false);
+				current = parent;
+			})
+		).value;
 	}
 }
 
@@ -593,8 +625,11 @@ export async function visitEntriesFromFile(
 		return;
 	}
 
-	for (const entry of (await loadWithKnownSize(filePath, storage, size)).entries) {
-		if (visit(entry) === false) return;
+	{
+		const walked1 = first((await loadWithKnownSize(filePath, storage, size)).entries, entry => {
+			if (visit(entry) === false) return returning(undefined);
+		});
+		if (walked1) return walked1.value;
 	}
 }
 
@@ -633,9 +668,8 @@ function collectCursorRecordSites(message: Record<string, unknown>, sites: BlobR
 	const payload = message.providerPayload;
 	if (!isRecord(payload) || payload.type !== "cursorHistory" || !Array.isArray(payload.records)) return;
 	const records: unknown[] = payload.records;
-	for (let index = 0; index < records.length; index++) {
-		const ref = records[index];
-		if (typeof ref !== "string" || !isBlobRef(ref)) continue;
+	records.forEach((ref, index) => {
+		if (typeof ref !== "string" || !isBlobRef(ref)) return;
 		sites.push({
 			ref,
 			asDataUrl: true,
@@ -644,7 +678,7 @@ function collectCursorRecordSites(message: Record<string, unknown>, sites: BlobR
 				else records[index] = data;
 			},
 		});
-	}
+	});
 }
 
 /**
@@ -658,7 +692,9 @@ function collectBlobRefSites(value: unknown, sites: BlobRefSite[], key?: string)
 	}
 
 	if (Array.isArray(value)) {
-		for (const item of value) collectBlobRefSites(item, sites, key);
+		each(value, item => {
+			collectBlobRefSites(item, sites, key);
+		});
 		return;
 	}
 
@@ -677,7 +713,9 @@ function collectBlobRefSites(value: unknown, sites: BlobRefSite[], key?: string)
 
 	if (holder.role === "assistant") collectCursorRecordSites(holder, sites);
 
-	for (const childKey in holder) collectBlobRefSites(holder[childKey], sites, childKey);
+	each(forInKeys(holder), childKey => {
+		collectBlobRefSites(holder[childKey], sites, childKey);
+	});
 }
 
 /**
@@ -689,14 +727,20 @@ function collectBlobRefSites(value: unknown, sites: BlobRefSite[], key?: string)
 function containsBlobRef(value: unknown): boolean {
 	if (typeof value === "string") return isBlobRef(value);
 	if (Array.isArray(value)) {
-		for (const item of value) {
-			if (containsBlobRef(item)) return true;
+		{
+			const walked2 = first(value, (item): Returned<boolean> | undefined => {
+				if (containsBlobRef(item)) return returning(true);
+			});
+			if (walked2) return walked2.value;
 		}
 		return false;
 	}
 	if (typeof value !== "object" || value === null) return false;
-	for (const key in value) {
-		if (containsBlobRef((value as Record<string, unknown>)[key])) return true;
+	{
+		const walked3 = first(forInKeys(value), (key): Returned<boolean> | undefined => {
+			if (containsBlobRef((value as Record<string, unknown>)[key])) return returning(true);
+		});
+		if (walked3) return walked3.value;
 	}
 	return false;
 }
@@ -724,9 +768,9 @@ function repairTruncatedSnapcompactFrames(entry: FileEntry): void {
 
 function blobRefSites(values: readonly unknown[]): BlobRefSite[] {
 	const sites: BlobRefSite[] = [];
-	for (const value of values) {
+	each(values, value => {
 		if (containsBlobRef(value)) collectBlobRefSites(value, sites);
-	}
+	});
 	return sites;
 }
 
@@ -762,7 +806,9 @@ async function resolveBlobRefs(values: readonly unknown[], blobStore: BlobStore)
 /** The non-header entries, with legacy truncated snapcompact frames repaired before their blobs resolve. */
 function entriesForBlobResolution(entries: FileEntry[]): FileEntry[] {
 	const sessionEntries = entries.filter(entry => entry.type !== "session");
-	for (const entry of sessionEntries) repairTruncatedSnapcompactFrames(entry);
+	each(sessionEntries, entry => {
+		repairTruncatedSnapcompactFrames(entry);
+	});
 	return sessionEntries;
 }
 
@@ -774,7 +820,7 @@ export async function resolveBlobRefsInEntries(entries: FileEntry[], blobStore: 
 /** Synchronous {@link resolveBlobRefsInEntries}. */
 export function resolveBlobRefsInEntriesSync(entries: FileEntry[], blobStore: BlobStore): void {
 	const resolved = new Map<string, string>();
-	for (const site of blobRefSites(entriesForBlobResolution(entries))) {
+	each(blobRefSites(entriesForBlobResolution(entries)), site => {
 		const key = blobSiteKey(site);
 		let data = resolved.get(key);
 		if (data === undefined) {
@@ -784,7 +830,7 @@ export function resolveBlobRefsInEntriesSync(entries: FileEntry[], blobStore: Bl
 			resolved.set(key, data);
 		}
 		site.settle(data);
-	}
+	});
 }
 
 /**
@@ -837,6 +883,8 @@ async function loadSessionEntriesReadOnly(filePath: string, storage?: SessionSto
 	const entries = await loadEntriesFromFile(filePath, storage);
 	if (entries.length === 0) return [];
 	migrateToCurrentVersion(entries);
-	for (const entry of entries) repairTruncatedSnapcompactFrames(entry);
+	each(entries, entry => {
+		repairTruncatedSnapcompactFrames(entry);
+	});
 	return entries.filter((e): e is SessionEntry => e.type !== "session");
 }

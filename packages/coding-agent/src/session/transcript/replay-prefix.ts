@@ -1,4 +1,5 @@
 import type { SessionContext } from "../session-context";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The already-rendered part of a display projection, independent of its mutable arrays. */
 export class TranscriptReplayPrefix {
@@ -19,13 +20,28 @@ export class TranscriptReplayPrefix {
 	/** Whether the current projection starts with the same visible messages and cache markers. */
 	matches(context: SessionContext): boolean {
 		if (context.messages.length < this.length) return false;
-		for (let i = 0; i < this.length; i++) {
-			if ((this.#cacheMissExplainedAt?.[i] ?? false) !== (context.cacheMissExplainedAt?.[i] ?? false)) return false;
-			const before = this.#messages[i];
-			const after = context.messages[i];
-			// Custom messages, compaction summaries and assistants with stripped calls can be
-			// freshly projected each time. Their entire payload matters, not just their turn ID.
-			if (before !== after && !Bun.deepEquals(before, after, true)) return false;
+		{
+			let cursor = 0;
+			const spin = (i: number, budget: number): Returned<boolean> | Break | undefined => {
+				if (!(i < this.length)) return BREAK;
+				if ((this.#cacheMissExplainedAt?.[i] ?? false) !== (context.cacheMissExplainedAt?.[i] ?? false))
+					return returning(false);
+				const before = this.#messages[i];
+				const after = context.messages[i];
+				// Custom messages, compaction summaries and assistants with stripped calls can be
+				// freshly projected each time. Their entire payload matters, not just their turn ID.
+				if (before !== after && !Bun.deepEquals(before, after, true)) return returning(false);
+
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			};
+			{
+				const walked = unfold(() => spin(cursor, 64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
+			}
 		}
 		// nextCacheMissExplained describes the turn *after* this context, never a parked row.
 		return true;

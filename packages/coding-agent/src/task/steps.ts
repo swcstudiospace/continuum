@@ -20,6 +20,7 @@ import stepReportTemplate from "../prompts/system/subagent-step-report.md" with 
 import stepsBriefTemplate from "../prompts/system/subagent-steps-brief.md" with { type: "text" };
 import type { FileEntry } from "../session/session-entries";
 import type { SessionManager } from "../session/session-manager";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Most prompts one stepped spawn sends; more steps share prompts, earlier prompts taking the extra. */
 export const MAX_STEPS = 4;
@@ -54,9 +55,20 @@ function textSlot(index: number): string {
 /** Insert each step's text verbatim (interior whitespace intact, like the assignment) into its slot. */
 function fillTextSlots(rendered: string, steps: readonly string[], first: number): string {
 	let filled = rendered;
-	for (let index = first; index < first + steps.length; index++) {
-		const text = steps[index - first].trim().replace(/\r\n?/g, "\n");
-		filled = filled.replace(textSlot(index), () => text);
+	{
+		let cursor = first;
+		const spin = (index: number, budget: number): Break | undefined => {
+			if (!(index < first + steps.length)) return BREAK;
+			const text = steps[index - first].trim().replace(/\r\n?/g, "\n");
+			filled = filled.replace(textSlot(index), () => text);
+
+			if (budget === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return filled;
 }
@@ -69,7 +81,7 @@ export function renderStepPrompts(steps: readonly string[], structured: boolean)
 	const prompts: string[] = [];
 	let first = 0;
 	const sizes = promptSizes(steps.length);
-	for (const [index, size] of sizes.entries()) {
+	each(sizes.entries(), ([index, size]) => {
 		const chunk = steps.slice(first, first + size);
 		const rendered = prompt.render(stepTemplate, {
 			steps: chunk.map((_, offset) => ({
@@ -84,7 +96,7 @@ export function renderStepPrompts(steps: readonly string[], structured: boolean)
 		});
 		prompts.push(fillTextSlots(rendered, chunk, first));
 		first += size;
-	}
+	});
 	return prompts;
 }
 
@@ -121,11 +133,11 @@ export function recordStepsSent(sessionManager: SessionManager, sent: number, pr
 export function readStepProgress(entries: readonly FileEntry[]): StepProgress | undefined {
 	let prompts: string[] | undefined;
 	let sent = 0;
-	for (const entry of entries) {
-		if (entry.type !== "custom" || entry.customType !== TASK_STEPS_ENTRY || !isRecord(entry.data)) continue;
+	each(entries, entry => {
+		if (entry.type !== "custom" || entry.customType !== TASK_STEPS_ENTRY || !isRecord(entry.data)) return;
 		const data = entry.data;
 		if (Array.isArray(data.prompts) && data.prompts.every(text => typeof text === "string")) prompts = data.prompts;
 		if (typeof data.sent === "number") sent = data.sent;
-	}
+	});
 	return prompts && sent >= 1 ? { prompts, sent } : undefined;
 }

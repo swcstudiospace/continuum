@@ -70,6 +70,7 @@ import type { SessionManager } from "./session-manager";
 
 import { cfgDefaultThinkingLevel, cfgProvidersFireworksTier, cfgTiers } from "./settings";
 import { cfgDisabledProviders, cfgEnabledModels } from "../config/model-settings";
+import { each, eachAsync, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Role-model cycle in `roleOrder` for a session running `currentModel` whose
@@ -85,20 +86,20 @@ export function resolveRoleModelCycle(
 	if (availableModels.length === 0 || !currentModel) return undefined;
 	const matchPreferences = getModelMatchPreferences(settings);
 	const models: ResolvedRoleModel[] = [];
-	for (const role of roleOrder) {
+	each(roleOrder, role => {
 		const configuredRole = settings.getModelRole(role);
 		const resolved =
 			role === "default" && !configuredRole
 				? resolveImplicitDefaultRole(currentModel, availableModels, matchPreferences)
 				: resolveModelRoleValue(configuredRole, availableModels, { settings, matchPreferences });
-		if (!resolved.model) continue;
+		if (!resolved.model) return;
 		models.push({
 			role,
 			model: resolved.model,
 			thinkingLevel: resolved.thinkingLevel,
 			explicitThinkingLevel: resolved.explicitThinkingLevel,
 		});
-	}
+	});
 	if (models.length === 0) return undefined;
 
 	// Trust the recorded role only while its resolved model still IS the
@@ -400,22 +401,25 @@ export class ModelControls {
 		});
 		const lookup = { getAvailable: () => models };
 		let refused: unknown;
-		for (const pattern of change.patterns) {
-			const selection = resolveModelOverride([pattern], lookup, settings);
-			if (!selection.model) continue;
-			try {
-				assertDispatchModel?.(selection.model);
-			} catch (error) {
-				refused ??= error;
-				continue;
-			}
-			const level =
-				change.thinkingLevel ??
-				(selection.explicitThinkingLevel ? selection.thinkingLevel : change.defaultThinkingLevel);
-			if (!(await this.setModelTemporary(selection.model, level, undefined, "agent", isCurrent))) {
-				throw new Error("Agent model change was superseded.");
-			}
-			return;
+		{
+			const walked = await firstAsync(change.patterns, async pattern => {
+				const selection = resolveModelOverride([pattern], lookup, settings);
+				if (!selection.model) return;
+				try {
+					assertDispatchModel?.(selection.model);
+				} catch (error) {
+					refused ??= error;
+					return;
+				}
+				const level =
+					change.thinkingLevel ??
+					(selection.explicitThinkingLevel ? selection.thinkingLevel : change.defaultThinkingLevel);
+				if (!(await this.setModelTemporary(selection.model, level, undefined, "agent", isCurrent))) {
+					throw new Error("Agent model change was superseded.");
+				}
+				return returning(undefined);
+			});
+			if (walked) return walked.value;
 		}
 		if (refused) throw refused;
 		throw new Error(`Agent kind "${change.kind}" has no available model for this session.`);
@@ -492,7 +496,7 @@ export class ModelControls {
 		const apiKeysByProvider = new Map<string, string | undefined>();
 		const result: Array<{ model: Model; thinkingLevel?: ThinkingLevel }> = [];
 
-		for (const scoped of this.scopedModels) {
+		await eachAsync(this.scopedModels, async scoped => {
 			const provider = scoped.model.provider;
 			let apiKey: string | undefined;
 			if (apiKeysByProvider.has(provider)) {
@@ -505,7 +509,7 @@ export class ModelControls {
 			if (apiKey) {
 				result.push(scoped);
 			}
-		}
+		});
 
 		return result;
 	}

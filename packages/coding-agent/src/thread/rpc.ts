@@ -63,6 +63,16 @@ function getReceiveMessageOnPort(): typeof WorkerThreads.receiveMessageOnPort {
 	return workerThreadsCache.receiveMessageOnPort;
 }
 import { logger } from "@oh-my-pi/pi-utils";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** One RPC method: argument tuple and result. */
 export interface RpcMethod<A extends unknown[], R> {
@@ -146,14 +156,31 @@ export function notifyWire<P extends RpcApi, K extends keyof P & string>(
 function isWireData(value: unknown): boolean {
 	if (typeof value !== "object" || value === null) return typeof value !== "function" && typeof value !== "symbol";
 	if (Array.isArray(value)) {
-		for (let i = 0; i < value.length; i++) {
-			if (!isWireData(value[i])) return false;
+		{
+			let cursor = 0;
+			const spin = (i: number, budget: number): Returned<boolean> | Break | undefined => {
+				if (!(i < value.length)) return BREAK;
+				if (!isWireData(value[i])) return returning(false);
+
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			};
+			{
+				const walked = unfold(() => spin(cursor, 64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
+			}
 		}
 		return true;
 	}
 	if (!isPlainRecord(value)) return false;
-	for (const key in value) {
-		if (!isWireData(value[key])) return false;
+	{
+		const walked1 = first(forInKeys(value), (key): Returned<boolean> | undefined => {
+			if (!isWireData(value[key])) return returning(false);
+		});
+		if (walked1) return walked1.value;
 	}
 	return true;
 }
@@ -240,7 +267,7 @@ export function remoteClass<P extends RpcApi>() {
 			}
 
 			static {
-				for (const [name, entry] of entries) {
+				each(entries, ([name, entry]) => {
 					const [mode, method] = typeof entry === "string" ? [entry, `${prefix ?? ""}${name}`] : entry;
 					const forward =
 						mode === "get"
@@ -259,7 +286,7 @@ export function remoteClass<P extends RpcApi>() {
 							? { get: forward, configurable: true }
 							: { value: forward, writable: true, configurable: true },
 					);
-				}
+				});
 			}
 		}
 		// The members exist only at runtime: `ValidSpec` checks the spec against `P`, each subclass's
@@ -565,7 +592,9 @@ export class RpcLink<Local extends RpcApi, Remote extends RpcApi> {
 		const bind = <K extends keyof P & string>(method: K): ObjectHandler => ({
 			invoke: (target: T, args: P[K]["args"]) => serve[method](target, ...args),
 		});
-		for (const method in serve) methods.set(method, bind(method));
+		each(forInKeys(serve), method => {
+			methods.set(method, bind(method));
+		});
 		this.#exportedClasses.set(kind, { is, methods, lossy: options?.lossy === true });
 	}
 
@@ -604,13 +633,21 @@ export class RpcLink<Local extends RpcApi, Remote extends RpcApi> {
 		this.#closed = reason;
 		this.#detach();
 		const error = RpcClosedError.forLink(this.name, reason);
-		for (const pending of this.#pending.values()) pending.reject(error);
+		each(this.#pending.values(), pending => {
+			pending.reject(error);
+		});
 		this.#pending.clear();
-		for (const pending of this.#promiseImports.values()) pending.reject(error);
+		each(this.#promiseImports.values(), pending => {
+			pending.reject(error);
+		});
 		this.#promiseImports.clear();
-		for (const entry of this.#exports.values()) entry.detach?.();
+		each(this.#exports.values(), entry => {
+			entry.detach?.();
+		});
 		this.#exports.clear();
-		for (const entry of this.#imports.values()) entry.controller?.abort(error);
+		each(this.#imports.values(), entry => {
+			entry.controller?.abort(error);
+		});
 		this.#imports.clear();
 	}
 
@@ -651,24 +688,29 @@ export class RpcLink<Local extends RpcApi, Remote extends RpcApi> {
 		const encoded = this.#encodeArgs(args, lossy);
 		this.#endpoint.send({ t: "sync", id, m: method, a: encoded, raw: encoded === args });
 		const deadline = performance.now() + this.#syncTimeoutMs;
-		for (;;) {
-			// Load before draining: a reply posted after the drain bumps the counter and voids the wait.
-			const seen = Atomics.load(sync.counter, 0);
-			const received = getReceiveMessageOnPort()(sync.port);
-			if (received) {
-				const reply: SyncReply = received.message;
-				// A late reply to an earlier call that timed out; its caller already gave up.
-				if (reply.id !== id) continue;
-				if (!reply.ok) throw this.#decode(reply.e);
-				return reply.raw ? reply.v : this.#decode(reply.v);
-			}
-			const remaining = deadline - performance.now();
-			if (remaining <= 0) {
-				throw new RpcTimeoutError(
-					`Sync RPC ${method} on ${this.name} got no reply within ${this.#syncTimeoutMs}ms`,
-				);
-			}
-			Atomics.wait(sync.counter, 0, seen, remaining);
+		{
+			const spin2 = (budget2: number): Returned<unknown> | undefined => {
+				// Load before draining: a reply posted after the drain bumps the counter and voids the wait.
+				const seen = Atomics.load(sync.counter, 0);
+				const received = getReceiveMessageOnPort()(sync.port);
+				if (received) {
+					const reply: SyncReply = received.message;
+					// A late reply to an earlier call that timed out; its caller already gave up.
+					if (reply.id !== id) return budget2 === 0 ? undefined : spin2(budget2 - 1);
+					if (!reply.ok) throw this.#decode(reply.e);
+					return returning(reply.raw ? reply.v : this.#decode(reply.v));
+				}
+				const remaining = deadline - performance.now();
+				if (remaining <= 0) {
+					throw new RpcTimeoutError(
+						`Sync RPC ${method} on ${this.name} got no reply within ${this.#syncTimeoutMs}ms`,
+					);
+				}
+				Atomics.wait(sync.counter, 0, seen, remaining);
+
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			return unfold(() => spin2(64)).value;
 		}
 	}
 
@@ -729,7 +771,9 @@ export class RpcLink<Local extends RpcApi, Remote extends RpcApi> {
 				return;
 			}
 			case "release":
-				for (const [id, count] of frame.ids) this.#unref(id, count);
+				each(frame.ids, ([id, count]) => {
+					this.#unref(id, count);
+				});
 				return;
 		}
 	}
@@ -812,7 +856,9 @@ export class RpcLink<Local extends RpcApi, Remote extends RpcApi> {
 			// One copy table for the whole vector: an object passed in two positions arrives as one object.
 			const copies = new PlainCopies();
 			const encoded: unknown[] = [];
-			for (const arg of args) encoded.push(this.#encode(arg, copies));
+			each(args, arg => {
+				encoded.push(this.#encode(arg, copies));
+			});
 			return copies.revisited ? [{ [TAG]: "graph", v: encoded } satisfies GraphArgs] : encoded;
 		}
 		const encoded = this.#encode(args);
@@ -851,20 +897,26 @@ export class RpcLink<Local extends RpcApi, Remote extends RpcApi> {
 		if (value === null || typeof value !== "object") return value;
 		const back = readTag(value, this.#importKey);
 		if (back !== undefined) return { [TAG]: "back", id: back } satisfies Tagged;
-		for (const codec of this.#codecs) {
-			if (codec.is(value)) {
-				return { [TAG]: "codec", kind: codec.kind, data: this.#encode(codec.encode(value), copies) };
-			}
+		{
+			const walked2 = first(this.#codecs, (codec): Returned<unknown> | undefined => {
+				if (codec.is(value)) {
+					return returning({ [TAG]: "codec", kind: codec.kind, data: this.#encode(codec.encode(value), copies) });
+				}
+			});
+			if (walked2) return walked2.value;
 		}
-		for (const [kind, exported] of this.#exportedClasses) {
-			if (exported.is(value)) {
-				return {
-					[TAG]: "obj",
-					kind,
-					id: this.#export(value, exported.methods),
-					lossy: exported.lossy,
-				} satisfies Tagged;
-			}
+		{
+			const walked3 = first(this.#exportedClasses, ([kind, exported]): Returned<unknown> | undefined => {
+				if (exported.is(value)) {
+					return returning({
+						[TAG]: "obj",
+						kind,
+						id: this.#export(value, exported.methods),
+						lossy: exported.lossy,
+					} satisfies Tagged);
+				}
+			});
+			if (walked3) return walked3.value;
 		}
 		if (copies) {
 			const known = copies.copies.get(value);
@@ -875,7 +927,9 @@ export class RpcLink<Local extends RpcApi, Remote extends RpcApi> {
 			if (Array.isArray(value)) {
 				const copy: unknown[] = [];
 				copies.copies.set(value, copy);
-				for (const item of value) copy.push(this.#encode(item, copies));
+				each(value, item => {
+					copy.push(this.#encode(item, copies));
+				});
 				return copy;
 			}
 			if (isPlainRecord(value)) {
@@ -883,28 +937,41 @@ export class RpcLink<Local extends RpcApi, Remote extends RpcApi> {
 				// Revisits must reach the escape wrapper, never the bare marker-bearing copy.
 				const wire = Object.hasOwn(value, TAG) ? ({ [TAG]: "esc", v: copy } satisfies EscapeTag) : copy;
 				copies.copies.set(value, wire);
-				for (const key in value) putField(copy, key, this.#encode(value[key], copies));
+				each(forInKeys(value), key => {
+					putField(copy, key, this.#encode(value[key], copies));
+				});
 				return wire;
 			}
 		}
 		if (Array.isArray(value)) {
 			let copy: unknown[] | undefined;
-			for (let i = 0; i < value.length; i++) {
-				const item = value[i];
-				const encoded = this.#encode(item);
-				if (encoded !== item && !copy) copy = value.slice(0, i);
-				copy?.push(encoded);
+			{
+				let cursor2 = 0;
+				const spin3 = (i: number, budget3: number): Break | undefined => {
+					if (!(i < value.length)) return BREAK;
+					const item = value[i];
+					const encoded = this.#encode(item);
+					if (encoded !== item && !copy) copy = value.slice(0, i);
+					copy?.push(encoded);
+
+					if (budget3 === 0) {
+						cursor2 = i + 1;
+						return;
+					}
+					return spin3(i + 1, budget3 - 1);
+				};
+				unfold(() => spin3(cursor2, 64));
 			}
 			return copy ?? value;
 		}
 		if (isPlainRecord(value)) {
 			let copy: Record<string, unknown> | undefined;
-			for (const key in value) {
+			each(forInKeys(value), key => {
 				const item = value[key];
 				const encoded = this.#encode(item);
 				if (encoded !== item && !copy) copy = { ...value };
 				if (copy) copy[key] = encoded;
-			}
+			});
 			return escapeRecord(copy ?? value);
 		}
 		if (value instanceof Error) return this.#encodeError(value);
@@ -938,21 +1005,25 @@ export class RpcLink<Local extends RpcApi, Remote extends RpcApi> {
 			}
 			putField(copy, key, this.#encode(item, copies));
 		};
-		for (const key in value) {
+		each(forInKeys(value), key => {
 			if (Object.hasOwn(value, key)) copyField(key);
-		}
+		});
 		// Keys a nearer prototype already defines shadow a farther getter of the same name.
 		const seen = new Set<string>();
-		for (
+		{
 			let proto: object | null = Object.getPrototypeOf(value);
-			proto !== null && proto !== Object.prototype;
-			proto = Object.getPrototypeOf(proto)
-		) {
-			for (const key of Object.getOwnPropertyNames(proto)) {
-				if (seen.has(key) || Object.hasOwn(value, key)) continue;
-				seen.add(key);
-				if (typeof Object.getOwnPropertyDescriptor(proto, key)?.get === "function") copyField(key);
-			}
+			const spin4 = (budget4: number): Break | undefined => {
+				if (!(proto !== null && proto !== Object.prototype)) return BREAK;
+				each(Object.getOwnPropertyNames(proto), key => {
+					if (seen.has(key) || Object.hasOwn(value, key)) return;
+					seen.add(key);
+					if (typeof Object.getOwnPropertyDescriptor(proto, key)?.get === "function") copyField(key);
+				});
+
+				proto = Object.getPrototypeOf(proto);
+				return budget4 === 0 ? undefined : spin4(budget4 - 1);
+			};
+			unfold(() => spin4(64));
 		}
 		return wire;
 	}
@@ -960,7 +1031,16 @@ export class RpcLink<Local extends RpcApi, Remote extends RpcApi> {
 	/** Decode a {@link GraphArgs} vector in place, stopping at objects already decoded. */
 	#decodeGraph(args: unknown[]): unknown[] {
 		const visited = new Map<object, unknown>();
-		for (let i = 0; i < args.length; i++) args[i] = this.#decode(args[i], visited);
+		{
+			let i = 0;
+			const spin5 = (budget5: number): Break | undefined => {
+				if (!(i < args.length)) return BREAK;
+				args[i] = this.#decode(args[i], visited);
+				i++;
+				return budget5 === 0 ? undefined : spin5(budget5 - 1);
+			};
+			unfold(() => spin5(64));
+		}
 		return args;
 	}
 
@@ -976,7 +1056,16 @@ export class RpcLink<Local extends RpcApi, Remote extends RpcApi> {
 			visited.set(value, value);
 		}
 		if (Array.isArray(value)) {
-			for (let i = 0; i < value.length; i++) value[i] = this.#decode(value[i], visited);
+			{
+				let i = 0;
+				const spin6 = (budget6: number): Break | undefined => {
+					if (!(i < value.length)) return BREAK;
+					value[i] = this.#decode(value[i], visited);
+					i++;
+					return budget6 === 0 ? undefined : spin6(budget6 - 1);
+				};
+				unfold(() => spin6(64));
+			}
 			return value;
 		}
 		if (!isPlainRecord(value)) return value;
@@ -986,7 +1075,9 @@ export class RpcLink<Local extends RpcApi, Remote extends RpcApi> {
 
 	/** Decode each field of `record` in place, without reading `record` itself as a tag. */
 	#decodeFields(record: Record<string, unknown>, visited: Map<object, unknown> | undefined): Record<string, unknown> {
-		for (const key in record) record[key] = this.#decode(record[key], visited);
+		each(forInKeys(record), key => {
+			record[key] = this.#decode(record[key], visited);
+		});
 		return record;
 	}
 
@@ -1037,10 +1128,10 @@ export class RpcLink<Local extends RpcApi, Remote extends RpcApi> {
 		}
 		const tag: ErrorTag = { [TAG]: "err", name: error.name, message: error.message, stack: error.stack };
 		// Own data fields only: inherited WebIDL accessors (DOMException `code`/`name`) cannot be reassigned.
-		for (const key of Object.getOwnPropertyNames(error)) {
-			if (key === "name" || key === "message" || key === "stack" || key === "cause") continue;
+		each(Object.getOwnPropertyNames(error), key => {
+			if (key === "name" || key === "message" || key === "stack" || key === "cause") return;
 			const descriptor = Object.getOwnPropertyDescriptor(error, key);
-			if (!descriptor || !("value" in descriptor)) continue;
+			if (!descriptor || !("value" in descriptor)) return;
 			try {
 				const encoded = this.#encode(descriptor.value);
 				structuredClone(encoded);
@@ -1049,7 +1140,7 @@ export class RpcLink<Local extends RpcApi, Remote extends RpcApi> {
 			} catch {
 				// Unsendable field (live handle, socket): drop it, keep the error.
 			}
-		}
+		});
 		if (error.cause !== undefined) tag.cause = this.#encodeError(error.cause);
 		return tag;
 	}
@@ -1063,7 +1154,7 @@ export class RpcLink<Local extends RpcApi, Remote extends RpcApi> {
 		// Field buckets are protocol containers: an error field named `__rpc` must not read as a tag.
 		const hidden = tagged.hidden === undefined ? undefined : this.#decodeFields(tagged.hidden, undefined);
 		if (hidden !== undefined) {
-			for (const key in hidden) {
+			each(forInKeys(hidden), key => {
 				try {
 					Object.defineProperty(error, key, {
 						value: hidden[key],
@@ -1074,17 +1165,17 @@ export class RpcLink<Local extends RpcApi, Remote extends RpcApi> {
 				} catch {
 					// Non-configurable on the rebuilt class; the constructor already set it.
 				}
-			}
+			});
 		}
 		const props = tagged.props === undefined ? undefined : this.#decodeFields(tagged.props, undefined);
 		if (props !== undefined) {
-			for (const key in props) {
+			each(forInKeys(props), key => {
 				try {
 					Reflect.set(error, key, props[key]);
 				} catch {
 					// Read-only on the rebuilt class; the constructor already set it.
 				}
-			}
+			});
 		}
 		return error;
 	}

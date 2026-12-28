@@ -26,6 +26,7 @@ import { readSessionHeaderPrefix, type SessionHeaderPrefix } from "./session-hea
 import { parseTerminalBreadcrumb, sessionDirForCwd, sessionDirNamesForCwd } from "./session-paths";
 import { ProjectMoveBroker } from "./project-move-broker";
 import type { ProjectPathMove, SessionOwnerInfo } from "./move-control";
+import { type Returned, BREAK, each, eachAsync, first, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 type Rename = ProjectPathMove;
 
@@ -33,9 +34,12 @@ type MapPath = (value: string) => string;
 
 function mapPath(value: string, ...moves: readonly Rename[]): string {
 	if (!path.isAbsolute(value)) return value;
-	for (const { from, to } of moves) {
-		const relative = relativePathWithinNormalizedRoot(from, value);
-		if (relative !== null) return path.join(to, relative);
+	{
+		const walked = first(moves, ({ from, to }): Returned<string> | undefined => {
+			const relative = relativePathWithinNormalizedRoot(from, value);
+			if (relative !== null) return returning(path.join(to, relative));
+		});
+		if (walked) return walked.value;
 	}
 	return value;
 }
@@ -103,11 +107,11 @@ async function collectManaged(roots: readonly Rename[], sessions: string, rebase
 		if (result === undefined) gone.set(dir, (result = path.isAbsolute(dir) && !(await lstat(dir))));
 		return result;
 	};
-	for (const entry of await list(sessions)) {
+	await eachAsync(await list(sessions), async entry => {
 		const exact = names.has(entry.name);
 		const dir = path.join(sessions, entry.name);
 		if (entry.isSymbolicLink() && exact) throw new CliUsageError(`Session directory is a symlink: ${dir}`);
-		if (!entry.isDirectory()) continue;
+		if (!entry.isDirectory()) return;
 		const entries = await list(dir);
 		const top = entries.filter(file => !file.name.startsWith(".") && file.name.endsWith(".jsonl"));
 		const { results: found } = await mapWithConcurrencyLimit(top, 16, async item =>
@@ -115,11 +119,11 @@ async function collectManaged(roots: readonly Rename[], sessions: string, rebase
 		);
 		const destProjects = new Set<string>();
 		let matched = 0;
-		for (const journal of found) {
-			if (!journal) continue;
+		await eachAsync(found, async journal => {
+			if (!journal) return;
 			if (typeof journal.prefix.header.id === "string") onDisk.add(journal.prefix.header.id);
 			const cwd = journal.prefix.header.cwd;
-			if (typeof cwd !== "string") continue;
+			if (typeof cwd !== "string") return;
 			const newCwd = rebase(cwd);
 			const extra = journal.prefix.header.additionalDirectories;
 			if (newCwd === cwd) {
@@ -132,34 +136,34 @@ async function collectManaged(roots: readonly Rename[], sessions: string, rebase
 				// The project's own bucket keeps sessions recorded under a path that no longer exists
 				// (an earlier location of the project): no other project claims them, so they travel unchanged.
 				if (exact && (await vanished(cwd))) matched++;
-				continue;
+				return;
 			}
 			// Dashes in the bucket name do not distinguish siblings from descendants.
-			if (!sessionDirNamesForCwd(cwd).has(entry.name)) continue;
+			if (!sessionDirNamesForCwd(cwd).has(entry.name)) return;
 			matched++;
 			destProjects.add(newCwd);
 			journals.set(journal.file, journal);
-		}
+		});
 		if (!matched && (!exact || top.length)) {
 			if (exact && found.some(item => !item)) throw new CliUsageError(`Unreadable session in ${dir}`);
-			continue;
+			return;
 		}
 		if (matched !== top.length || destProjects.size > 1) {
 			throw new CliUsageError(`Session directory contains files from different projects: ${dir}`);
 		}
 		const target = sessionDirForCwd(destProjects.values().next().value ?? to, sessions);
 		if (target !== dir) buckets.push({ from: dir, to: target });
-		for (const item of entries) {
+		await eachAsync(entries, async item => {
 			if (item.isDirectory() && !item.name.startsWith("."))
 				await collectNested(path.join(dir, item.name), journals, changeFiles);
-		}
-	}
+		});
+	});
 	return { buckets, journals, changeFiles, onDisk };
 }
 
 async function collectNested(dir: string, journals: Map<string, Journal>, changeFiles: Set<string>): Promise<void> {
-	for (const item of await list(dir)) {
-		if (item.name.startsWith(".") || item.name === LOCAL_ROOT_DIR || item.name === CHANGE_BLOBS_DIR) continue;
+	await eachAsync(await list(dir), async item => {
+		if (item.name.startsWith(".") || item.name === LOCAL_ROOT_DIR || item.name === CHANGE_BLOBS_DIR) return;
 		const file = path.join(dir, item.name);
 		if (item.isDirectory()) await collectNested(file, journals, changeFiles);
 		else if (item.isFile() && item.name === CHANGE_JOURNAL_FILE) changeFiles.add(file);
@@ -167,7 +171,7 @@ async function collectNested(dir: string, journals: Map<string, Journal>, change
 			const journal = await journalAt(file);
 			if (journal) journals.set(file, journal);
 		}
-	}
+	});
 }
 
 interface TextEdit {
@@ -294,13 +298,13 @@ async function publishRename(move: Rename, undo: Undo[]): Promise<void> {
 
 /** Move every entry of the bucket `move.from` into the existing bucket `move.to`, then drop the emptied source. */
 async function publishMerge(move: Rename, undo: Undo[]): Promise<void> {
-	for (const name of await fs.promises.readdir(move.from)) {
+	await eachAsync(await fs.promises.readdir(move.from), async name => {
 		const from = path.join(move.from, name);
 		const to = path.join(move.to, name);
 		await requireAbsent(to);
 		await fs.promises.rename(from, to);
 		undo.push(() => fs.promises.rename(to, from));
-	}
+	});
 	await fs.promises.rmdir(move.from);
 	undo.push(() => fs.promises.mkdir(move.from));
 }
@@ -344,10 +348,14 @@ async function stageJournal(
 			try {
 				const bytes = Buffer.alloc(end - start, 0x20);
 				updated.copy(bytes);
-				for (let i = 0; i < bytes.length;) {
-					const { bytesWritten } = await handle.write(bytes, i, bytes.length - i, start + i);
-					if (bytesWritten === 0) throw new Error(`Incomplete session header write: ${file}`);
-					i += bytesWritten;
+				{
+					let i = 0;
+					await unfoldAsync(async () => {
+						if (!(i < bytes.length)) return BREAK;
+						const { bytesWritten } = await handle.write(bytes, i, bytes.length - i, start + i);
+						if (bytesWritten === 0) throw new Error(`Incomplete session header write: ${file}`);
+						i += bytesWritten;
+					});
 				}
 			} finally {
 				await handle.close();
@@ -391,49 +399,51 @@ function planIndexMoves(
 	const writes: IndexWrite[] = [];
 	const tableExists = (schema: string, table: string) =>
 		db.query(`SELECT 1 FROM ${schema}.sqlite_master WHERE type = 'table' AND name = ?`).get(table) !== null;
-	for (const table of ["history", "session_recaps"]) {
-		if (!tableExists("history", table)) continue;
+	each(["history", "session_recaps"], table => {
+		if (!tableExists("history", table)) return;
 		const sql = `UPDATE history.${table} SET cwd = ? WHERE cwd = ?`;
-		for (const { cwd } of db
-			.query<{ cwd: string }, []>(`SELECT DISTINCT cwd FROM history.${table} WHERE cwd IS NOT NULL`)
-			.all()) {
-			const mapped = rebase(cwd);
-			if (mapped !== cwd) writes.push({ sql, args: [mapped, cwd] });
-		}
-	}
+		each(
+			db.query<{ cwd: string }, []>(`SELECT DISTINCT cwd FROM history.${table} WHERE cwd IS NOT NULL`).all(),
+			({ cwd }) => {
+				const mapped = rebase(cwd);
+				if (mapped !== cwd) writes.push({ sql, args: [mapped, cwd] });
+			},
+		);
+	});
 	if (tableExists("history", "composer_prediction_offers")) {
 		const sql = "UPDATE history.composer_prediction_offers SET session_path = ? WHERE session_path = ?";
-		for (const { session_path } of db
-			.query<{ session_path: string }, []>("SELECT DISTINCT session_path FROM history.composer_prediction_offers")
-			.all()) {
-			const mapped = moveFile(session_path);
-			if (mapped !== session_path) writes.push({ sql, args: [mapped, session_path] });
-		}
+		each(
+			db
+				.query<{ session_path: string }, []>("SELECT DISTINCT session_path FROM history.composer_prediction_offers")
+				.all(),
+			({ session_path }) => {
+				const mapped = moveFile(session_path);
+				if (mapped !== session_path) writes.push({ sql, args: [mapped, session_path] });
+			},
+		);
 	}
 	if (tableExists("transcripts", "files")) {
 		const sql =
 			"UPDATE transcripts.files SET path = ?, cwd = ?, indexed = indexed + CASE WHEN indexed >= ? THEN ? ELSE 0 END WHERE id = ?";
-		for (const row of db.query<IndexFile, []>("SELECT id, path, cwd FROM transcripts.files").all()) {
+		each(db.query<IndexFile, []>("SELECT id, path, cwd FROM transcripts.files").all(), row => {
 			const file = moveFile(row.path);
 			const cwd = rebase(row.cwd);
 			const shift = shifts.get(row.path);
 			if (file !== row.path || cwd !== row.cwd || shift?.delta)
 				writes.push({ sql, args: [file, cwd, shift?.end ?? 0, shift?.delta ?? 0, row.id] });
-		}
+		});
 	}
 	if (tableExists("composer", "entries")) {
 		// Speculation only: a row the destination already has came from its own last launch and wins.
-		for (const { project } of db
-			.query<{ project: string }, []>("SELECT DISTINCT project FROM composer.entries")
-			.all()) {
+		each(db.query<{ project: string }, []>("SELECT DISTINCT project FROM composer.entries").all(), ({ project }) => {
 			const mapped = rebase(project);
-			if (mapped === project) continue;
+			if (mapped === project) return;
 			writes.push({
 				sql: "UPDATE OR IGNORE composer.entries SET project = ? WHERE project = ?",
 				args: [mapped, project],
 			});
 			writes.push({ sql: "DELETE FROM composer.entries WHERE project = ?", args: [project] });
-		}
+		});
 	}
 	return writes;
 }
@@ -450,23 +460,25 @@ async function planSessions(
 	const targets = new Set<string>();
 	const renames: Rename[] = [];
 	const merges: Rename[] = [];
-	for (const move of buckets) {
+	await eachAsync(buckets, async move => {
 		if (targets.has(move.to)) throw new CliUsageError(`Multiple session directories would land at ${move.to}`);
 		targets.add(move.to);
 		const existing = await lstat(move.to);
 		if (!existing) renames.push(move);
 		else if (virtual && existing.isDirectory()) {
-			for (const name of await fs.promises.readdir(move.from)) await requireAbsent(path.join(move.to, name));
+			await eachAsync(await fs.promises.readdir(move.from), async name => {
+				await requireAbsent(path.join(move.to, name));
+			});
 			merges.push(move);
 		} else throw new CliUsageError(`Destination already exists: ${move.to}`);
-	}
+	});
 	const moveFile: MapPath = value => {
 		const moved = mapPath(value, ...buckets);
 		return moved === value ? rebase(value) : moved;
 	};
 	const pointers = await collectPointers(journals, rebase, moveFile);
-	for (const owner of owners) {
-		if (journals.has(owner.file) || !affectsOwner(owner, onDisk, moveFile, rebase)) continue;
+	await eachAsync(owners, async owner => {
+		if (journals.has(owner.file) || !affectsOwner(owner, onDisk, moveFile, rebase)) return;
 		// SDK hosts can write an explicit journal outside the profile's managed buckets.
 		try {
 			const journal = await journalAt(owner.file);
@@ -476,9 +488,9 @@ async function planSessions(
 		} catch (error) {
 			if (!isEnoent(error)) throw error; // A registered draft need not have materialized a journal yet.
 		}
-	}
+	});
 	const ids = new Set<string>();
-	for (const [file, { prefix }] of journals) {
+	await eachAsync(journals, async ([file, { prefix }]) => {
 		const { id, cwd, parentSession, additionalDirectories } = prefix.header;
 		if (
 			moveFile(file) === file &&
@@ -490,12 +502,12 @@ async function planSessions(
 			!(typeof parentSession === "string" && moveFile(parentSession) !== parentSession)
 		) {
 			journals.delete(file);
-			continue;
+			return;
 		}
 		ids.add(id);
 		const changes = path.join(file.slice(0, -6), CHANGE_JOURNAL_FILE);
 		if ((await lstat(changes))?.isFile()) changeFiles.add(changes);
-	}
+	});
 	return { ids, buckets, journals, changeFiles, onDisk, renames, merges, moveFile, pointers };
 }
 
@@ -578,15 +590,13 @@ export async function moveProject(
 		["transcripts", getTranscriptIndexDbPath()],
 		["composer", getComposerCacheDbPath()],
 	];
-	for (const internal of [
-		sessions,
-		getTerminalSessionsDir(),
-		getCustomSessionFilesDir(),
-		...stores.map(([, file]) => file),
-	]) {
-		const canonical = physicalPath(internal);
-		if (rebase(canonical) !== canonical) throw new CliUsageError("Cannot move the active OMP profile directory");
-	}
+	each(
+		[sessions, getTerminalSessionsDir(), getCustomSessionFilesDir(), ...stores.map(([, file]) => file)],
+		internal => {
+			const canonical = physicalPath(internal);
+			if (rebase(canonical) !== canonical) throw new CliUsageError("Cannot move the active OMP profile directory");
+		},
+	);
 
 	await fs.promises.mkdir(sessions, { recursive: true });
 	const broker = await ProjectMoveBroker.begin(sessions);
@@ -609,28 +619,30 @@ export async function moveProject(
 		if (broker) {
 			const frozen = new Set<string>();
 			const owners = new Map(broker.owners.map(owner => [owner.id, owner]));
-			for (;;) {
-				for (const owner of owners.values()) {
-					if (affectsOwner(owner, plan.onDisk, plan.moveFile, rebase)) plan.ids.add(owner.id);
-				}
-				const next = [...plan.ids].filter(id => !frozen.has(id));
-				if (!next.length) break;
-				await broker.freeze(next);
-				let drained = false;
-				for (const id of next) {
-					frozen.add(id);
-					if (owners.has(id)) drained = true;
-				}
-				if (!drained) break;
-				plan = await planSessions(roots, sessions, rebase, virtual, active);
+			{
+				await unfoldAsync(async () => {
+					each(owners.values(), owner => {
+						if (affectsOwner(owner, plan.onDisk, plan.moveFile, rebase)) plan.ids.add(owner.id);
+					});
+					const next = [...plan.ids].filter(id => !frozen.has(id));
+					if (!next.length) return BREAK;
+					await broker.freeze(next);
+					let drained = false;
+					each(next, id => {
+						frozen.add(id);
+						if (owners.has(id)) drained = true;
+					});
+					if (!drained) return BREAK;
+					plan = await planSessions(roots, sessions, rebase, virtual, active);
+				});
 			}
-			for (const owner of owners.values()) {
-				if (!frozen.has(owner.id)) continue;
-				for (const dir of [owner.cwd, ...(owner.directories ?? [])]) {
-					if (!dir) continue;
+			each(owners.values(), owner => {
+				if (!frozen.has(owner.id)) return;
+				each([owner.cwd, ...(owner.directories ?? [])], dir => {
+					if (!dir) return;
 					const mapped = rebase(dir);
 					if (mapped !== dir) paths.set(dir, mapped);
-				}
+				});
 				if (owner.cwd && rebase(owner.cwd) !== owner.cwd) {
 					// A draft may have a promised journal path whose bucket does not exist yet.
 					const bucket = sessionDirForCwd(owner.cwd, sessions);
@@ -639,25 +651,27 @@ export async function moveProject(
 				}
 				const mapped = plan.moveFile(owner.file);
 				if (mapped !== owner.file) paths.set(owner.file, mapped);
-			}
+			});
 		}
 		const { buckets, journals, changeFiles, renames, merges, moveFile, pointers } = plan;
-		for (const { from, to } of [...buckets, ...roots]) paths.set(from, to);
+		each([...buckets, ...roots], ({ from, to }) => {
+			paths.set(from, to);
+		});
 
 		const shifts = new Map<string, IndexShift>();
 		const edits: StagedEdit[] = [];
-		for (const journal of journals.values()) {
+		await eachAsync(journals.values(), async journal => {
 			// Resume may have appended after discovery but cannot modify the journal after its lease is taken.
 			const current = await journalAt(journal.file);
 			if (!current || current.prefix.header.id !== journal.prefix.header.id) {
 				throw new CliUsageError(`Session changed during the move: ${journal.file}; retry`);
 			}
 			const staged = await stageJournal(current, rebase, moveFile, scratch);
-			if (!staged) continue;
+			if (!staged) return;
 			edits.push(staged.edit);
 			shifts.set(journal.file, staged.shift);
-		}
-		for (const pointer of pointers) {
+		});
+		await eachAsync(pointers, async pointer => {
 			edits.push(
 				await stage(
 					pointer.file,
@@ -667,9 +681,9 @@ export async function moveProject(
 					pointer.stat,
 				),
 			);
-		}
+		});
 
-		for (const file of changeFiles) {
+		await eachAsync(changeFiles, async file => {
 			const { text, stat } = await readPointer(file);
 			let changed = false;
 			const lines = text.split("\n").map(line => {
@@ -690,7 +704,7 @@ export async function moveProject(
 				edits.push(
 					await stage(file, file, scratch, (next, mode) => Bun.write(next, lines.join("\n"), { mode }), stat),
 				);
-		}
+		});
 
 		const transcriptDb = getTranscriptIndexDbPath();
 		if (await lstat(transcriptDb)) {
@@ -714,15 +728,17 @@ export async function moveProject(
 		}
 		using db = new Database(":memory:");
 		db.run(`PRAGMA busy_timeout = ${getDbBusyTimeoutMs()}`);
-		for (const [schema, file] of stores) {
+		await eachAsync(stores, async ([schema, file]) => {
 			db.run(`ATTACH DATABASE ? AS ${schema}`, [(await lstat(file)) ? file : ":memory:"]);
-		}
+		});
 		// Resolve every stored path before taking the write lock. Under it the plan re-reads the rows,
 		// since other processes may have written since, but rebase answers them from its memo.
 		planIndexMoves(db, rebase, moveFile, shifts);
 		await broker?.publishing();
 		db.run("BEGIN IMMEDIATE");
-		for (const { sql, args } of planIndexMoves(db, rebase, moveFile, shifts)) db.query(sql).run(...args);
+		each(planIndexMoves(db, rebase, moveFile, shifts), ({ sql, args }) => {
+			db.query(sql).run(...args);
+		});
 		const intent = await fs.promises.open(marker, "wx", 0o600);
 		markerWritten = true;
 		try {
@@ -738,17 +754,23 @@ export async function moveProject(
 		} finally {
 			await intent.close();
 		}
-		for (const edit of edits) await publishEdit(edit, undo);
+		await eachAsync(edits, async edit => {
+			await publishEdit(edit, undo);
+		});
 		if (tree !== from) {
 			// The copy predates the edits just published inside the source tree; carry them over.
-			for (const { target } of edits) {
+			await eachAsync(edits, async ({ target }) => {
 				const moved = rebase(target);
 				if (moved !== target)
 					await fs.promises.cp(target, path.join(tree, path.relative(to, moved)), { preserveTimestamps: true });
-			}
+			});
 		}
-		for (const move of renames) await publishRename(move, undo);
-		for (const move of merges) await publishMerge(move, undo);
+		await eachAsync(renames, async move => {
+			await publishRename(move, undo);
+		});
+		await eachAsync(merges, async move => {
+			await publishMerge(move, undo);
+		});
 		if (!virtual) await publishRename({ from: tree, to }, undo);
 		db.run("COMMIT");
 		committed = true;
@@ -778,13 +800,13 @@ export async function moveProject(
 	} catch (err) {
 		failure = err;
 		const errors: unknown[] = [];
-		for (const rollback of undo.reverse()) {
+		await eachAsync(undo.reverse(), async rollback => {
 			try {
 				await rollback();
 			} catch (error) {
 				errors.push(error);
 			}
-		}
+		});
 		if (errors.length) {
 			keepBackups = true;
 			safeToThaw = false;
@@ -801,12 +823,16 @@ export async function moveProject(
 	} finally {
 		try {
 			if (!keepBackups) {
-				for (const dir of scratch) await fs.promises.rm(movedPath(dir), { recursive: true, force: true });
+				await eachAsync(scratch, async dir => {
+					await fs.promises.rm(movedPath(dir), { recursive: true, force: true });
+				});
 				if (markerWritten) await fs.promises.rm(marker, { force: true });
 			}
 		} finally {
 			try {
-				for (const held of locks.reverse()) held.release();
+				each(locks.reverse(), held => {
+					held.release();
+				});
 			} finally {
 				await broker?.close({ thaw: safeToThaw, movedTo: committed ? to : undefined, failure });
 			}

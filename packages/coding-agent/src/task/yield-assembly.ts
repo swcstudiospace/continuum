@@ -3,6 +3,7 @@ import { dereferenceJsonSchema } from "@oh-my-pi/pi-ai/utils/schema";
 import type { YieldSectionShapes } from "./yield-sections";
 import { isRecord } from "@oh-my-pi/pi-utils";
 import { buildOutputValidator } from "../tools/output-schema-validator";
+import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** True when `value` is a JSON-schema node whose instances are arrays. */
 function isArrayTypedSchema(value: unknown): boolean {
@@ -10,9 +11,12 @@ function isArrayTypedSchema(value: unknown): boolean {
 	const record = value as Record<string, unknown>;
 	if (record.type === "array") return true;
 	if (Array.isArray(record.type) && record.type.includes("array")) return true;
-	for (const key of ["anyOf", "oneOf", "allOf"] as const) {
-		const variants = record[key];
-		if (Array.isArray(variants) && variants.some(isArrayTypedSchema)) return true;
+	{
+		const walked = first(["anyOf", "oneOf", "allOf"] as const, (key): Returned<boolean> | undefined => {
+			const variants = record[key];
+			if (Array.isArray(variants) && variants.some(isArrayTypedSchema)) return returning(true);
+		});
+		if (walked) return walked.value;
 	}
 	return false;
 }
@@ -25,19 +29,19 @@ function isArrayTypedSchema(value: unknown): boolean {
 function collectPropertyShapes(schema: Record<string, unknown>, shapes: Map<string, "array" | "scalar" | "mixed">) {
 	const properties = schema.properties;
 	if (isRecord(properties)) {
-		for (const key in properties) {
+		each(forInKeys(properties), key => {
 			const shape = isArrayTypedSchema(properties[key]) ? "array" : "scalar";
 			const existing = shapes.get(key);
 			shapes.set(key, existing === undefined || existing === shape ? shape : "mixed");
-		}
+		});
 	}
-	for (const key of ["allOf", "oneOf", "anyOf"] as const) {
+	each(["allOf", "oneOf", "anyOf"] as const, key => {
 		const branches = schema[key];
-		if (!Array.isArray(branches)) continue;
-		for (const branch of branches) {
+		if (!Array.isArray(branches)) return;
+		each(branches, branch => {
 			if (isRecord(branch)) collectPropertyShapes(branch, shapes);
-		}
-	}
+		});
+	});
 }
 
 /**
@@ -62,8 +66,8 @@ export function yieldSectionShapes(outputSchema: unknown): YieldSectionShapes {
 	const dereferenced = dereferenceJsonSchema(jsonSchema);
 	const collected = new Map<string, "array" | "scalar" | "mixed">();
 	collectPropertyShapes(isRecord(dereferenced) ? dereferenced : jsonSchema, collected);
-	for (const [key, shape] of collected) {
+	each(collected, ([key, shape]) => {
 		if (shape !== "mixed") shapes.set(key, shape);
-	}
+	});
 	return shapes;
 }

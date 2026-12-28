@@ -26,6 +26,7 @@ import {
 	cfgCompactionIdleTimeoutSeconds,
 } from "./context-settings";
 import { isSessionSettled, type SessionSettleState } from "./session-settle";
+import { BREAK, each, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Probes the owner of the session supplies. Both are re-read whenever work could start. */
 export interface IdleMaintenanceOptions {
@@ -124,7 +125,9 @@ export class IdleMaintenance {
 		if (this.#disposed) return;
 		this.#disposed = true;
 		this.invalidate();
-		for (const stop of this.#stops.splice(0)) stop();
+		each(this.#stops.splice(0), stop => {
+			stop();
+		});
 	}
 
 	#observe(event: AgentSessionEvent): void {
@@ -190,12 +193,17 @@ export class IdleMaintenance {
 
 	async #armWhenQuiet(isCurrent: () => boolean): Promise<void> {
 		const session = this.#session;
-		for (;;) {
-			await session.waitForRunEnd();
-			if (!isCurrent()) return;
-			if (!session.hasAdmittedSubmission) break;
-			await session.waitForAdmittedSubmissions();
-			if (!isCurrent()) return;
+		{
+			{
+				const walked = await unfoldAsync(async () => {
+					await session.waitForRunEnd();
+					if (!isCurrent()) return returning(undefined);
+					if (!session.hasAdmittedSubmission) return BREAK;
+					await session.waitForAdmittedSubmissions();
+					if (!isCurrent()) return returning(undefined);
+				});
+				if (walked !== undefined && walked !== BREAK) return walked.value;
+			}
 		}
 		if (this.#isBlocked() || !this.#isSettled()) return;
 		this.#armRecap();

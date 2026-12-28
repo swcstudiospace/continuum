@@ -20,6 +20,7 @@ import { RESERVED_AGENT_IDS } from "../session/artifacts-dir-entries";
 import { customSessionStorage, type SessionStorage } from "../session/session-storage";
 import { generateTaskName, sanitizeAgentId } from "./name-generator";
 import { cfgTaskCrossInstance } from "./settings";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Manages agent output ID allocation to ensure uniqueness.
@@ -74,7 +75,10 @@ export class AgentOutputManager {
 		// write into it or take it as its own folder, and a `/tan` clone that fails
 		// to start removes its folder. A prefixed id `<parent>.<name>` always holds a
 		// dot and is written in its parent's folder, so it cannot name such an entry.
-		if (!this.#parentPrefix) for (const id of RESERVED_AGENT_IDS) this.#taken.add(id.toLowerCase());
+		if (!this.#parentPrefix)
+			each(RESERVED_AGENT_IDS, id => {
+				this.#taken.add(id.toLowerCase());
+			});
 	}
 
 	/**
@@ -106,16 +110,19 @@ export class AgentOutputManager {
 			files = []; // The local artifact directory may not exist on this host yet.
 		}
 		const transcripts = this.#sessionStorage?.listFilesSync(dir, "*.jsonl");
-		if (transcripts) for (const transcript of transcripts) files.push(path.basename(transcript));
+		if (transcripts)
+			each(transcripts, transcript => {
+				files.push(path.basename(transcript));
+			});
 
 		const prefix = this.#parentPrefix ? `${this.#parentPrefix}.` : "";
-		for (const file of files) {
+		each(files, file => {
 			const extension = file.endsWith(".jsonl") ? ".jsonl" : file.endsWith(".md") ? ".md" : undefined;
-			if (!extension) continue;
+			if (!extension) return;
 			let rest = file.slice(0, -extension.length);
 			if (prefix) {
 				// The parent may be spelled in another letter case on disk (see `#taken`).
-				if (rest.slice(0, prefix.length).toLowerCase() !== prefix.toLowerCase()) continue;
+				if (rest.slice(0, prefix.length).toLowerCase() !== prefix.toLowerCase()) return;
 				rest = rest.slice(prefix.length);
 			}
 			// Requested ids never contain "."; a dot marks a nested child, so this
@@ -123,7 +130,7 @@ export class AgentOutputManager {
 			const dot = rest.indexOf(".");
 			const segment = dot === -1 ? rest : rest.slice(0, dot);
 			if (segment) this.#taken.add(segment.toLowerCase());
-		}
+		});
 	}
 
 	/**
@@ -133,12 +140,25 @@ export class AgentOutputManager {
 	#allocateUnique(id: string): string {
 		let candidate = id;
 		// Windows cannot create `CON.jsonl` or `CON/`; a prefixed id `<parent>.<name>` is never a device name.
-		for (
-			let n = 2;
-			this.#taken.has(candidate.toLowerCase()) || (!this.#parentPrefix && isWindowsReservedBasename(candidate));
-			n++
-		) {
-			candidate = `${id}-${n}`;
+		{
+			let cursor = 2;
+			const spin = (n: number, budget: number): Break | undefined => {
+				if (
+					!(
+						this.#taken.has(candidate.toLowerCase()) ||
+						(!this.#parentPrefix && isWindowsReservedBasename(candidate))
+					)
+				)
+					return BREAK;
+				candidate = `${id}-${n}`;
+
+				if (budget === 0) {
+					cursor = n + 1;
+					return;
+				}
+				return spin(n + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 		this.#taken.add(candidate.toLowerCase());
 		return this.#parentPrefix ? `${this.#parentPrefix}.${candidate}` : candidate;
@@ -148,16 +168,16 @@ export class AgentOutputManager {
 	async reserve(ids: Iterable<string>): Promise<void> {
 		await this.#ensureInitialized();
 		const prefix = this.#parentPrefix ? `${this.#parentPrefix}.` : "";
-		for (const id of ids) {
+		each(ids, id => {
 			let rest = id;
 			if (prefix) {
-				if (rest.slice(0, prefix.length).toLowerCase() !== prefix.toLowerCase()) continue;
+				if (rest.slice(0, prefix.length).toLowerCase() !== prefix.toLowerCase()) return;
 				rest = rest.slice(prefix.length);
 			}
 			const dot = rest.indexOf(".");
 			const segment = dot === -1 ? rest : rest.slice(0, dot);
 			if (segment) this.#taken.add(segment.toLowerCase());
-		}
+		});
 	}
 
 	/**

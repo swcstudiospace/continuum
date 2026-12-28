@@ -46,6 +46,16 @@ import type { BankScope } from "./bank";
 import type { HindsightClientApi, MentalModelListResponse, MentalModelSummary, MentalModelTrigger } from "./client";
 import type { HindsightScoping } from "./config";
 import seedsData from "./seeds.json" with { type: "json" };
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 interface RawSeed {
 	id: string;
@@ -89,8 +99,8 @@ export function resolveSeedsForScope(
 	maxTokens?: number,
 ): MentalModelSeed[] {
 	const out: MentalModelSeed[] = [];
-	for (const seed of BUILTIN_SEEDS) {
-		if (!seed.scopes.includes(scoping)) continue;
+	each(BUILTIN_SEEDS, seed => {
+		if (!seed.scopes.includes(scoping)) return;
 		const tags = collectSeedTags(seed, scope);
 		const id = resolveSeedId(seed, tags, scoping);
 		out.push({
@@ -102,7 +112,7 @@ export function resolveSeedsForScope(
 			trigger: seed.trigger,
 			legacyIds: id === seed.id ? undefined : [seed.id],
 		});
-	}
+	});
 	return out;
 }
 
@@ -157,8 +167,8 @@ export async function ensureMentalModels(
 		return;
 	}
 
-	for (const seed of seeds) {
-		if (seedAlreadyExists(seed, existing)) continue;
+	await eachAsync(seeds, async seed => {
+		if (seedAlreadyExists(seed, existing)) return;
 		try {
 			await client.createMentalModel(bankId, seed.name, seed.sourceQuery, {
 				id: seed.id,
@@ -172,14 +182,17 @@ export async function ensureMentalModels(
 		} catch (err) {
 			logger.debug("Hindsight: createMentalModel failed", { bankId, id: seed.id, error: String(err) });
 		}
-	}
+	});
 }
 
 /** Return whether a seed is already represented by current bank metadata. */
 export function seedAlreadyExists(seed: MentalModelSeed, models: readonly MentalModelSummary[]): boolean {
-	for (const model of models) {
-		if (model.id === seed.id) return true;
-		if (seed.legacyIds?.includes(model.id) && sameStringSet(model.tags ?? [], seed.tags)) return true;
+	{
+		const walked = first(models, (model): Returned<boolean> | undefined => {
+			if (model.id === seed.id) return returning(true);
+			if (seed.legacyIds?.includes(model.id) && sameStringSet(model.tags ?? [], seed.tags)) return returning(true);
+		});
+		if (walked) return walked.value;
 	}
 	return false;
 }
@@ -328,17 +341,28 @@ export function renderMentalModelsBlock(models: MentalModelSummary[], budgetChar
 	const bodyBudgets = Array.from({ length: models.length }, () => 0);
 	let remaining = Math.max(0, innerBudget - headerCost - separatorCost);
 	const order = bodies.map((_, i) => i).sort((a, b) => bodies[a].length - bodies[b].length);
-	for (let k = 0; k < order.length; k++) {
-		const i = order[k];
-		const share = Math.max(120, Math.floor(remaining / (order.length - k)));
-		bodyBudgets[i] = Math.min(bodies[i].length, share);
-		remaining = Math.max(0, remaining - bodyBudgets[i]);
+	{
+		let cursor = 0;
+		const spin = (k: number, budget: number): Break | undefined => {
+			if (!(k < order.length)) return BREAK;
+			const i = order[k];
+			const share = Math.max(120, Math.floor(remaining / (order.length - k)));
+			bodyBudgets[i] = Math.min(bodies[i].length, share);
+			remaining = Math.max(0, remaining - bodyBudgets[i]);
+
+			if (budget === 0) {
+				cursor = k + 1;
+				return;
+			}
+			return spin(k + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 
 	const sections: string[] = [];
 	let consumed = 0;
 	let truncated = false;
-	for (const model of models) {
+	first(models, model => {
 		const header = sectionHeader(model);
 		const body = bodies[sections.length];
 		const truncatedBody = truncateTo(body, bodyBudgets[sections.length]);
@@ -347,11 +371,11 @@ export function renderMentalModelsBlock(models: MentalModelSummary[], budgetChar
 		const sectionCost = section.length + (sections.length > 0 ? SECTION_SEPARATOR.length : 0);
 		if (consumed + sectionCost > innerBudget && sections.length > 0) {
 			truncated = true;
-			break;
+			return BREAK;
 		}
 		sections.push(section);
 		consumed += sectionCost;
-	}
+	});
 
 	const tail = truncated ? TRUNCATION_MARKER : "";
 	let assembled = `<mental_models>\n${sections.join(SECTION_SEPARATOR)}${tail}\n</mental_models>`;
@@ -409,24 +433,44 @@ export function diffMentalModelContent(previous: string | null, current: string,
 	let i = 0;
 	let j = 0;
 	let k = 0;
-	while (i < prev.length && j < curr.length && k < lcs.length) {
-		if (prev[i] === lcs[k] && curr[j] === lcs[k]) {
-			out.push(`  ${prev[i]}`);
-			i++;
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(i < prev.length && j < curr.length && k < lcs.length)) return BREAK;
+			if (prev[i] === lcs[k] && curr[j] === lcs[k]) {
+				out.push(`  ${prev[i]}`);
+				i++;
+				j++;
+				k++;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			}
+			if (prev[i] !== lcs[k]) {
+				out.push(`- ${prev[i]}`);
+				i++;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			}
+			out.push(`+ ${curr[j]}`);
 			j++;
-			k++;
-			continue;
-		}
-		if (prev[i] !== lcs[k]) {
-			out.push(`- ${prev[i]}`);
-			i++;
-			continue;
-		}
-		out.push(`+ ${curr[j]}`);
-		j++;
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
-	while (i < prev.length) out.push(`- ${prev[i++]}`);
-	while (j < curr.length) out.push(`+ ${curr[j++]}`);
+	{
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(i < prev.length)) return BREAK;
+			out.push(`- ${prev[i++]}`);
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
+	}
+	{
+		const spin4 = (budget4: number): Break | undefined => {
+			if (!(j < curr.length)) return BREAK;
+			out.push(`+ ${curr[j++]}`);
+			return budget4 === 0 ? undefined : spin4(budget4 - 1);
+		};
+		unfold(() => spin4(64));
+	}
 
 	if (prevTrimmed || currTrimmed) {
 		out.push(`… input capped at ${MAX_LCS_LINES} lines per side before diff`);
@@ -445,24 +489,46 @@ function longestCommonSubsequence(a: string[], b: string[]): string[] {
 	if (n === 0 || m === 0) return [];
 	// oxlint-disable-next-line unicorn/no-new-array -- length preallocation
 	const table: number[][] = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
-	for (let i = 0; i < n; i++) {
-		for (let j = 0; j < m; j++) {
-			table[i + 1][j + 1] = a[i] === b[j] ? table[i][j] + 1 : Math.max(table[i + 1][j], table[i][j + 1]);
-		}
+	{
+		let i = 0;
+		const spin6 = (budget5: number): Break | undefined => {
+			if (!(i < n)) return BREAK;
+			{
+				let j = 0;
+				const spin5 = (budget6: number): Break | undefined => {
+					if (!(j < m)) return BREAK;
+					table[i + 1][j + 1] = a[i] === b[j] ? table[i][j] + 1 : Math.max(table[i + 1][j], table[i][j + 1]);
+
+					j++;
+					return budget6 === 0 ? undefined : spin5(budget6 - 1);
+				};
+				unfold(() => spin5(64));
+			}
+
+			i++;
+			return budget5 === 0 ? undefined : spin6(budget5 - 1);
+		};
+		unfold(() => spin6(64));
 	}
 	const out: string[] = [];
 	let i = n;
 	let j = m;
-	while (i > 0 && j > 0) {
-		if (a[i - 1] === b[j - 1]) {
-			out.push(a[i - 1]);
-			i--;
-			j--;
-		} else if (table[i - 1][j] >= table[i][j - 1]) {
-			i--;
-		} else {
-			j--;
-		}
+	{
+		const spin7 = (budget7: number): Break | undefined => {
+			if (!(i > 0 && j > 0)) return BREAK;
+			if (a[i - 1] === b[j - 1]) {
+				out.push(a[i - 1]);
+				i--;
+				j--;
+			} else if (table[i - 1][j] >= table[i][j - 1]) {
+				i--;
+			} else {
+				j--;
+			}
+
+			return budget7 === 0 ? undefined : spin7(budget7 - 1);
+		};
+		unfold(() => spin7(64));
 	}
 	return out.reverse();
 }

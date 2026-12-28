@@ -18,6 +18,7 @@ import * as logger from "@oh-my-pi/pi-utils/logger";
 import type { Settings } from "../config/settings";
 import { worktreeFamily } from "../worktree/worktrees";
 import type { SessionStorage } from "./session-storage";
+import { type Break, type Returned, BREAK, each, returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const migratedSessionRoots = new Set<string>();
 const migratingSessionRoots = new Map<string, Promise<void>>();
@@ -29,32 +30,39 @@ type DirectoryScan<T = void> = Generator<string, T, string[]>;
 
 function runDirectoryScanSync<T>(scan: DirectoryScan<T>): T {
 	let step = scan.next();
-	while (!step.done) {
-		let entries: string[];
-		try {
-			entries = fs.readdirSync(step.value);
-		} catch (error) {
-			step = scan.throw(error);
-			continue;
-		}
-		step = scan.next(entries);
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (step.done) return BREAK;
+			let entries: string[];
+			try {
+				entries = fs.readdirSync(step.value);
+			} catch (error) {
+				step = scan.throw(error);
+				return budget === 0 ? undefined : spin(budget - 1);
+			}
+			step = scan.next(entries);
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
-	return step.value;
+	return step.value as T;
 }
 
 async function runDirectoryScan<T>(scan: DirectoryScan<T>): Promise<T> {
 	let step = scan.next();
-	while (!step.done) {
+	await unfoldAsync(async () => {
+		if (step.done) return BREAK;
 		let entries: string[];
 		try {
 			entries = await fs.promises.readdir(step.value);
 		} catch (error) {
 			step = scan.throw(error);
-			continue;
+			return;
 		}
 		step = scan.next(entries);
-	}
-	return step.value;
+	});
+	return step.value as T;
 }
 
 /**
@@ -73,17 +81,17 @@ function* migrateSessionDirPath(oldPath: string, newPath: string): DirectoryScan
 		}
 		// A synchronous caller may have completed this merge during the read.
 		if (!fs.existsSync(oldPath)) return;
-		for (const file of files) {
+		each(files, file => {
 			const src = path.join(oldPath, file);
 			const dst = path.join(newPath, file);
 			if (fs.existsSync(dst)) {
 				if (fs.existsSync(src)) {
 					logger.warn("Session directory migration collision; preserving legacy entry", { src, dst });
 				}
-				continue;
+				return;
 			}
 			fs.renameSync(src, dst);
-		}
+		});
 		fs.rmdirSync(oldPath);
 		return;
 	}
@@ -194,14 +202,22 @@ function* migrateHomeSessionDirs(sessionsRoot: string): DirectoryScan {
 		return;
 	}
 
-	for (const entry of entries) {
+	// Halving the range keeps the delegation depth logarithmic in the number of directories.
+	function* sweep(from: number, to: number): DirectoryScan {
+		if (to - from > 1) {
+			const middle = (from + to) >>> 1;
+			yield* sweep(from, middle);
+			yield* sweep(middle, to);
+			return;
+		}
+		const entry = entries[from]!;
 		let remainder: string;
 		if (entry === oldExact) {
 			remainder = "";
 		} else if (entry.startsWith(oldPrefix) && entry.endsWith("--")) {
 			remainder = entry.slice(oldPrefix.length, -2);
 		} else {
-			continue;
+			return;
 		}
 
 		// A synchronous factory can finish the sweep while an async read is pending.
@@ -220,6 +236,7 @@ function* migrateHomeSessionDirs(sessionsRoot: string): DirectoryScan {
 			});
 		}
 	}
+	if (entries.length > 0) yield* sweep(0, entries.length);
 	migratedSessionRoots.add(sessionsRoot);
 }
 
@@ -290,11 +307,11 @@ export async function worktreeSessionDirs(
 		if (!family) return [];
 		const { primary, prefix, locations } = family;
 		const dirs = new Set(managedWorktreeSessionDirs(primary, prefix, sessionsRoot));
-		for (const location of locations) {
+		each(locations, location => {
 			const dir = sessionDirForCwd(path.resolve(location.root, prefix), sessionsRoot);
 			if (options.stranded && location.offline) dirs.delete(dir);
 			else dirs.add(dir);
-		}
+		});
 		dirs.delete(path.resolve(sessionDir));
 		return [...dirs];
 	} catch (error) {
@@ -330,10 +347,10 @@ function managedWorktreeSessionDirs(primaryRoot: string, prefix: string, session
 		return [];
 	}
 	const dirs: string[] = [];
-	for (const entry of entries) {
-		if (entry.length <= head.length + tail.length || !entry.startsWith(head) || !entry.endsWith(tail)) continue;
+	each(entries, entry => {
+		if (entry.length <= head.length + tail.length || !entry.startsWith(head) || !entry.endsWith(tail)) return;
 		if (name.test(entry.slice(head.length, entry.length - tail.length))) dirs.push(path.join(sessionsRoot, entry));
-	}
+	});
 	return dirs;
 }
 
@@ -449,16 +466,16 @@ function parseBreadcrumbExtras(lines: string[]): {
 } {
 	let fresh = false;
 	let cwdIdentity: CwdIdentity | undefined;
-	for (const extra of lines.slice(2)) {
+	each(lines.slice(2), extra => {
 		if (extra === "fresh") {
 			fresh = true;
-			continue;
+			return;
 		}
 		if (extra.startsWith(CWDSTAT_PREFIX)) {
 			const [dev, ino] = extra.slice(CWDSTAT_PREFIX.length).split(" ");
 			if (dev && ino) cwdIdentity = { dev, ino };
 		}
-	}
+	});
 	return { fresh, cwdIdentity };
 }
 
@@ -533,12 +550,21 @@ function isFoundByManagedScan(file: string): boolean {
 			// Keep markers for missing custom paths. For a candidate under the physical
 			// root, check its nearest existing ancestor so a bucket link cannot escape.
 			if (relativePathWithinNormalizedRoot(realRoot, file) === null) return false;
-			do {
-				if (path.basename(existing).startsWith(".")) return false;
-				const parent = path.dirname(existing);
-				if (parent === existing) return false;
-				existing = parent;
-			} while (!fs.lstatSync(existing, { throwIfNoEntry: false }));
+			{
+				const spin2 = (budget2: number): Returned<boolean> | Break | undefined => {
+					if (path.basename(existing).startsWith(".")) return returning(false);
+					const parent = path.dirname(existing);
+					if (parent === existing) return returning(false);
+					existing = parent;
+
+					if (fs.lstatSync(existing, { throwIfNoEntry: false })) return BREAK;
+					return budget2 === 0 ? undefined : spin2(budget2 - 1);
+				};
+				{
+					const walked = unfold(() => spin2(64));
+					if (walked !== undefined && walked !== BREAK) return walked.value;
+				}
+			}
 		}
 		const relative = relativePathWithinNormalizedRoot(realRoot, fs.realpathSync(existing));
 		if (relative === null || relative.startsWith(".") || relative.includes(`${path.sep}.`)) return false;

@@ -4,6 +4,7 @@ import { prompt, sanitizeText } from "@oh-my-pi/pi-utils";
 import composerPredictionPrompt from "../prompts/system/composer-prediction-user.md" with { type: "text" };
 import { PLACEHOLDER_RE } from "../secrets/placeholder";
 import { shouldDisableReasoning, takesPerMessageEffort } from "../thinking/levels";
+import { type Break, type Returned, BREAK, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Reply the prediction prompt asks for when the model has no confident guess. */
 export const COMPOSER_PREDICTION_SKIP_REPLY = "NO_PREDICTION";
@@ -71,19 +72,22 @@ export function parseComposerPredictions(reply: string, max: number): string[] |
 		.filter(line => line.trim());
 	const choices: string[] = [];
 	const seen = new Set<string>();
-	for (const [i, line] of lines.entries()) {
-		if (choices.length === max) break;
-		// A skip in place of the most likely message declines the whole prediction.
-		if (choices.length === 0 && line.includes(COMPOSER_PREDICTION_SKIP_REPLY)) return undefined;
-		const text = parseComposerPrediction(line);
-		if (!text) continue;
-		// "Here are some options:" introducing the alternatives below it, despite the prompt.
-		if (i === 0 && i < lines.length - 1 && text.endsWith(":")) continue;
-		// Lines with no letters or digits (an emoji, "?") fold to nothing; compare those verbatim.
-		const key = text.toLowerCase().replace(NON_WORD, " ").trim() || text;
-		if (seen.has(key)) continue;
-		seen.add(key);
-		choices.push(text);
+	{
+		const walked = first(lines.entries(), ([i, line]): Returned<string[] | undefined> | Break | undefined => {
+			if (choices.length === max) return BREAK;
+			// A skip in place of the most likely message declines the whole prediction.
+			if (choices.length === 0 && line.includes(COMPOSER_PREDICTION_SKIP_REPLY)) return returning(undefined);
+			const text = parseComposerPrediction(line);
+			if (!text) return;
+			// "Here are some options:" introducing the alternatives below it, despite the prompt.
+			if (i === 0 && i < lines.length - 1 && text.endsWith(":")) return;
+			// Lines with no letters or digits (an emoji, "?") fold to nothing; compare those verbatim.
+			const key = text.toLowerCase().replace(NON_WORD, " ").trim() || text;
+			if (seen.has(key)) return;
+			seen.add(key);
+			choices.push(text);
+		});
+		if (walked !== undefined && walked !== BREAK) return walked.value;
 	}
 	return choices.length > 0 ? choices : undefined;
 }

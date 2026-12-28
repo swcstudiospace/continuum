@@ -10,22 +10,29 @@ import { normalizePathLikeInput } from "../tools/path-utils";
 import type { ToolSession } from "../tools/registry";
 import { splitTopLevelDelimitedPath } from "../utils/render-utils";
 import { readColdTransiently } from "./cold-store";
+import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 function mentionsMissingPath(span: SnapcompactArchiveSpan, paths: readonly string[], cwd: string): boolean {
 	const missing = new Set(paths.map(file => path.resolve(cwd, file)));
 	// Compare the recorded spelling without probing today's filesystem for historical paths.
 	function matches(value: unknown): boolean {
 		if (typeof value !== "string") return false;
-		for (const part of splitTopLevelDelimitedPath(value, "semicolon")) {
-			const file = splitPathAndSel(normalizePathLikeInput(part)).path;
-			if (file && missing.has(path.resolve(cwd, file))) return true;
+		{
+			const walked = first(splitTopLevelDelimitedPath(value, "semicolon"), (part): Returned<boolean> | undefined => {
+				const file = splitPathAndSel(normalizePathLikeInput(part)).path;
+				if (file && missing.has(path.resolve(cwd, file))) return returning(true);
+			});
+			if (walked) return walked.value;
 		}
 		return false;
 	}
-	for (const item of snapcompactArchiveItems(span)) {
-		if (!("call" in item)) continue;
-		const value = item.call.arguments.path;
-		if (Array.isArray(value) ? value.some(matches) : matches(value)) return true;
+	{
+		const walked1 = first(snapcompactArchiveItems(span), (item): Returned<boolean> | undefined => {
+			if (!("call" in item)) return;
+			const value = item.call.arguments.path;
+			if (Array.isArray(value) ? value.some(matches) : matches(value)) return returning(true);
+		});
+		if (walked1) return walked1.value;
 	}
 	return false;
 }

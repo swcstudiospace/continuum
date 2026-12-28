@@ -2,6 +2,7 @@ import type { ModelRegistry } from "../config/model-registry";
 import { type ModelMatchPreferences, type ResolveCliModelResult, resolveCliModel } from "../config/model-resolver";
 import { parseModelString } from "../config/model-selector";
 import type { Prewalk } from "./agent-session";
+import { BREAK, firstAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Resolve prewalk with the same ordering before and after extension registration. */
 export async function resolvePrewalkTarget(
@@ -25,37 +26,37 @@ export async function resolvePrewalkTarget(
 
 	// Each provider-qualified candidate gets its scoped discovery opportunity
 	// before advancing to the next candidate in the configured role chain.
-	for (const pattern of patterns) {
+	await firstAsync(patterns, async pattern => {
 		disabledProvider = undefined;
 		let candidate = resolveCandidate(pattern);
 		lastResolution = candidate;
 		if (candidate.model && disabledProviders.has(candidate.model.provider)) {
 			disabledProvider = candidate.model.provider;
-			continue;
+			return;
 		}
 		if (candidate.model && modelRegistry.hasConfiguredAuth(candidate.model)) {
 			authenticated = candidate;
-			break;
+			return BREAK;
 		}
 		if (candidate.model) {
 			firstUnauthenticated ??= candidate;
-			continue;
+			return;
 		}
 
 		const requestedProvider = parseModelString(pattern)?.provider.toLowerCase();
 		if (requestedProvider && disabledProviders.has(requestedProvider)) {
 			disabledProvider = requestedProvider;
-			continue;
+			return;
 		}
 		if (!requestedProvider) {
 			if (deferUnregistered) deferred = true;
-			continue;
+			return;
 		}
-		if (refreshedProviders?.has(requestedProvider)) continue;
+		if (refreshedProviders?.has(requestedProvider)) return;
 		const provider = modelRegistry.getDiscoveryProviderId(requestedProvider);
 		if (!provider) {
 			if (deferUnregistered) deferred = true;
-			continue;
+			return;
 		}
 
 		(refreshedProviders ??= new Set()).add(requestedProvider);
@@ -65,14 +66,14 @@ export async function resolvePrewalkTarget(
 		lastResolution = candidate;
 		if (candidate.model && disabledProviders.has(candidate.model.provider)) {
 			disabledProvider = candidate.model.provider;
-			continue;
+			return;
 		}
 		if (candidate.model && modelRegistry.hasConfiguredAuth(candidate.model)) {
 			authenticated = candidate;
-			break;
+			return BREAK;
 		}
 		if (candidate.model) firstUnauthenticated ??= candidate;
-	}
+	});
 
 	if (deferred) return { warnings: [], deferred: true };
 	const resolved = authenticated ?? firstUnauthenticated ?? lastResolution ?? resolveCandidate(patterns[0] ?? target);

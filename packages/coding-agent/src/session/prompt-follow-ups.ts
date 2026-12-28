@@ -2,6 +2,7 @@ import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
 import type { ImageContent, TextContent } from "@oh-my-pi/pi-ai";
 import type { RichTextPart } from "@oh-my-pi/pi-wire";
 import type { PromptFollowUp } from "./agent-session-types";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A queue item prepared before its owning turn is allowed to dispatch. */
 export interface PreparedFollowUp {
@@ -34,7 +35,9 @@ export class PromptFollowUps {
 	/** Authorize references and normalize attachments before the synchronous queue release. */
 	async prepare(prepare: (draft: PromptFollowUp) => Promise<PreparedFollowUp>): Promise<void> {
 		const prepared: PreparedFollowUp[] = [];
-		for (const draft of this.#drafts) prepared.push(await prepare(draft));
+		await eachAsync(this.#drafts, async draft => {
+			prepared.push(await prepare(draft));
+		});
 		this.#prepared = prepared;
 	}
 

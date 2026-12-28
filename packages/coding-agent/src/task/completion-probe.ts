@@ -31,6 +31,7 @@ import completionProbePrompt from "../prompts/system/subagent-completion-probe.m
 import type { AgentSession } from "../session/agent-session";
 import { completionRecord } from "../session/model-usage-journal";
 import { cfgTaskCompletionProbe } from "./settings";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Wait before each successive probe: early estimates come quickly, long runs back
@@ -111,11 +112,18 @@ function replyPercent(value: unknown): number | undefined {
  */
 function jsonObjectSpans(text: string): string[] {
 	const spans: string[] = [];
-	for (let start = text.indexOf("{"); start !== -1;) {
-		const end = jsonContainerEnd(text, start);
-		if (end === -1) break;
-		spans.push(text.slice(start, end));
-		start = text.indexOf("{", end);
+	{
+		let start = text.indexOf("{");
+		const spin = (budget: number): Break | undefined => {
+			if (!(start !== -1)) return BREAK;
+			const end = jsonContainerEnd(text, start);
+			if (end === -1) return BREAK;
+			spans.push(text.slice(start, end));
+			start = text.indexOf("{", end);
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return spans;
 }
@@ -132,24 +140,27 @@ function jsonObjectSpans(text: string): string[] {
 export function parseCompletionEstimate(reply: string): CompletionEstimate | undefined {
 	let stage: string | undefined;
 	let watch: string | undefined;
-	for (const span of jsonObjectSpans(reply)) {
-		let parsed: unknown;
-		try {
-			parsed = JSON.parse(span);
-		} catch {
-			continue;
-		}
-		if (!isRecord(parsed)) continue;
-		stage ??= replyLine(parsed.stage, MAX_STAGE_CHARS);
-		watch ??= replyLine(parsed.watch, MAX_WATCH_CHARS);
-		const percent = replyPercent(parsed.pct ?? parsed.percent);
-		if (percent !== undefined) {
-			return {
-				percent,
-				...(stage !== undefined ? { stage } : {}),
-				...(watch !== undefined ? { watch } : {}),
-			};
-		}
+	{
+		const walked = first(jsonObjectSpans(reply), (span): Returned<CompletionEstimate | undefined> | undefined => {
+			let parsed: unknown;
+			try {
+				parsed = JSON.parse(span);
+			} catch {
+				return;
+			}
+			if (!isRecord(parsed)) return;
+			stage ??= replyLine(parsed.stage, MAX_STAGE_CHARS);
+			watch ??= replyLine(parsed.watch, MAX_WATCH_CHARS);
+			const percent = replyPercent(parsed.pct ?? parsed.percent);
+			if (percent !== undefined) {
+				return returning({
+					percent,
+					...(stage !== undefined ? { stage } : {}),
+					...(watch !== undefined ? { watch } : {}),
+				});
+			}
+		});
+		if (walked) return walked.value;
 	}
 	const percent = parseCompletionPercent(reply);
 	if (percent === undefined) return undefined;
@@ -168,15 +179,15 @@ function inflightToolCalls(session: AgentSession): InflightToolCall[] {
 	const message = session.agent.state.streamMessage;
 	if (message?.role !== "assistant") return [];
 	const calls: InflightToolCall[] = [];
-	for (const block of message.content) {
-		if (block.type !== "toolCall") continue;
+	each(message.content, block => {
+		if (block.type !== "toolCall") return;
 		const path = block.arguments?.path;
 		calls.push({
 			name: block.name,
 			path: typeof path === "string" ? path : undefined,
 			chars: (getStreamingPartialJson(block) ?? JSON.stringify(block.arguments ?? {})).length,
 		});
-	}
+	});
 	return calls;
 }
 

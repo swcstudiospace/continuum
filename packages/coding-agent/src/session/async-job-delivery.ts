@@ -25,6 +25,7 @@ import {
 } from "./messages";
 import type { OutputMeta } from "../tools/output-meta-format";
 import { truncateMiddle } from "../tools/streaming-output";
+import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * `customType` of the injected async-result follow-up message. The task
@@ -291,27 +292,30 @@ export function deliveredReports(message: CustomMessage): string[] {
 	if (!Array.isArray(sources) || sources.length === 0) return [body];
 	const reports: string[] = [];
 	let start = 0;
-	for (const [i, source] of sources.entries()) {
-		const next = sources[i + 1];
-		let end = body.length;
-		if (i + 1 < sources.length) {
-			if (!isRecord(next)) return [body];
-			const id = result ? next.jobId : next.id;
-			if (typeof id !== "string") return [body];
-			const label = result ? "── Job" : next.type === "service" ? "Supervised process" : "Background job";
-			end = body.indexOf(`\n${label} ${id} `, start);
-			if (end < 0) return [body];
-		}
-		let report = body.slice(start, end).trimEnd();
-		if (result && isRecord(source)) {
-			const status = source.status;
-			if (status === "completed" || status === "failed" || status === "cancelled") {
-				const exit = typeof source.exitCode === "number" ? `, exit ${source.exitCode}` : "";
-				report = `[${status}${exit}] ${report}`;
+	{
+		const walked = first(sources.entries(), ([i, source]): Returned<string[]> | undefined => {
+			const next = sources[i + 1];
+			let end = body.length;
+			if (i + 1 < sources.length) {
+				if (!isRecord(next)) return returning([body]);
+				const id = result ? next.jobId : next.id;
+				if (typeof id !== "string") return returning([body]);
+				const label = result ? "── Job" : next.type === "service" ? "Supervised process" : "Background job";
+				end = body.indexOf(`\n${label} ${id} `, start);
+				if (end < 0) return returning([body]);
 			}
-		}
-		reports.push(report);
-		start = end + 1;
+			let report = body.slice(start, end).trimEnd();
+			if (result && isRecord(source)) {
+				const status = source.status;
+				if (status === "completed" || status === "failed" || status === "cancelled") {
+					const exit = typeof source.exitCode === "number" ? `, exit ${source.exitCode}` : "";
+					report = `[${status}${exit}] ${report}`;
+				}
+			}
+			reports.push(report);
+			start = end + 1;
+		});
+		if (walked) return walked.value;
 	}
 	return reports;
 }

@@ -12,6 +12,16 @@ import {
 } from "./blob-store";
 import type { FileEntry } from "./session-entries";
 import { SHAKE_DELTA_TYPE } from "./compaction/types";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 export const MAX_PERSIST_CHARS = 500_000;
 export const TRUNCATION_NOTICE = "\n\n[Session persistence truncated large content]";
@@ -266,14 +276,25 @@ function persistOpenAiRemoteCompaction(state: Record<string, unknown>, blobStore
 	let persistedHistory = history;
 	if (Array.isArray(history)) {
 		let changed: unknown[] | undefined;
-		for (let i = 0; i < history.length; i++) {
-			const item = history[i];
-			const next = isEncryptedOpenAiCompactionItem(item)
-				? item
-				: truncateForPersistence(item, blobStore, "replacementHistory");
-			if (next === item) continue;
-			changed ??= history.slice();
-			changed[i] = next;
+		{
+			let i = 0;
+			const spin = (budget: number): Break | undefined => {
+				if (!(i < history.length)) return BREAK;
+				const item = history[i];
+				const next = isEncryptedOpenAiCompactionItem(item)
+					? item
+					: truncateForPersistence(item, blobStore, "replacementHistory");
+				if (next === item) {
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+				changed ??= history.slice();
+				changed[i] = next;
+
+				i++;
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 		persistedHistory = changed ?? history;
 	}
@@ -401,11 +422,19 @@ function truncateForPersistence(obj: unknown, blobStore: BlobStore, key?: string
 		let changed = false;
 		// oxlint-disable-next-line unicorn/no-new-array -- length preallocation
 		const result: unknown[] = new Array(obj.length);
-		for (let i = 0; i < obj.length; i++) {
-			const item = obj[i];
-			const newItem = truncateForPersistence(item, blobStore, key);
-			if (newItem !== item) changed = true;
-			result[i] = newItem;
+		{
+			let i = 0;
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(i < obj.length)) return BREAK;
+				const item = obj[i];
+				const newItem = truncateForPersistence(item, blobStore, key);
+				if (newItem !== item) changed = true;
+				result[i] = newItem;
+
+				i++;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
 		}
 		return changed ? result : obj;
 	}
@@ -418,21 +447,21 @@ function truncateForPersistence(obj: unknown, blobStore: BlobStore, key?: string
 		if (!persistenceNodeNeedsRewrite(obj)) return obj;
 		let changed = false;
 		const entries: Array<readonly [string, unknown]> = [];
-		for (const childKey in obj) {
-			if (!Object.hasOwn(obj, childKey)) continue;
+		each(forInKeys(obj), childKey => {
+			if (!Object.hasOwn(obj, childKey)) return;
 			const value = (obj as Record<string, unknown>)[childKey];
 			// Strip transient/redundant properties that shouldn't be persisted.
 			// - jsonlEvents: raw subprocess streaming events (already saved to artifact files)
 			if (childKey === "jsonlEvents") {
 				changed = true;
-				continue;
+				return;
 			}
 			const newValue = isSnapcompactArchiveSlot(key, childKey, value)
 				? persistSnapcompactArchive(value, blobStore)
 				: truncateForPersistence(value, blobStore, childKey);
 			if (newValue !== value) changed = true;
 			entries.push([childKey, newValue]);
-		}
+		});
 		if (!changed) return obj;
 
 		const contentEntry = entries.find(([childKey]) => childKey === "content");
@@ -477,13 +506,16 @@ function persistenceNodeNeedsRewrite(obj: unknown, key?: string): boolean {
 		return false;
 	}
 	if (Array.isArray(obj)) {
-		for (const item of obj) {
-			if (
-				item !== null && typeof item === "object"
-					? persistenceNodeNeedsRewrite(item, key)
-					: persistenceNodeNeedsRewrite(item, key)
-			)
-				return true;
+		{
+			const walked = first(obj, (item): Returned<boolean> | undefined => {
+				if (
+					item !== null && typeof item === "object"
+						? persistenceNodeNeedsRewrite(item, key)
+						: persistenceNodeNeedsRewrite(item, key)
+				)
+					return returning(true);
+			});
+			if (walked) return walked.value;
 		}
 		return false;
 	}
@@ -505,14 +537,17 @@ function persistenceNodeNeedsRewrite(obj: unknown, key?: string): boolean {
 		}
 		if (shouldExternalizeImagePayload(obj, key)) return true;
 		if (isAtomicPersistenceNode(obj, key)) return false;
-		for (const childKey in obj) {
-			if (!Object.hasOwn(obj, childKey)) continue;
-			const value = (obj as Record<string, unknown>)[childKey];
-			if (isSnapcompactArchiveSlot(key, childKey, value)) {
-				if (snapcompactArchiveNeedsRewrite(value)) return true;
-				continue;
-			}
-			if (persistenceNodeNeedsRewrite(value, childKey)) return true;
+		{
+			const walked1 = first(forInKeys(obj), (childKey): Returned<boolean> | undefined => {
+				if (!Object.hasOwn(obj, childKey)) return;
+				const value = (obj as Record<string, unknown>)[childKey];
+				if (isSnapcompactArchiveSlot(key, childKey, value)) {
+					if (snapcompactArchiveNeedsRewrite(value)) return returning(true);
+					return;
+				}
+				if (persistenceNodeNeedsRewrite(value, childKey)) return returning(true);
+			});
+			if (walked1) return walked1.value;
 		}
 		return false;
 	}
@@ -645,12 +680,12 @@ function stripReplayedReasoningSignatures(entry: FileEntry): FileEntry {
 
 	const encrypted = new Set<string>();
 	const ids = new Set<string>();
-	for (const rawItem of payload.items) {
+	each(payload.items, rawItem => {
 		const reasoning = readReasoningItem(rawItem);
-		if (!reasoning) continue;
+		if (!reasoning) return;
 		if (reasoning.encrypted_content) encrypted.add(reasoning.encrypted_content);
 		if (reasoning.id) ids.add(reasoning.id);
-	}
+	});
 	if (encrypted.size === 0 && ids.size === 0) return entry;
 
 	let changed = false;
@@ -704,11 +739,22 @@ function stripWaitBashWidgets(entry: FileEntry): FileEntry {
 	if (!isRecord(details) || !Array.isArray(details.jobs)) return entry;
 	const jobs: readonly unknown[] = details.jobs;
 	let persistedJobs: unknown[] | undefined;
-	for (let i = 0; i < jobs.length; i++) {
-		const job = jobs[i];
-		if (!isRecord(job) || job.type !== "bash" || !Object.hasOwn(job, "widget")) continue;
-		const { widget: _widget, ...persistedJob } = job;
-		(persistedJobs ??= jobs.slice())[i] = persistedJob;
+	{
+		let i = 0;
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(i < jobs.length)) return BREAK;
+			const job = jobs[i];
+			if (!isRecord(job) || job.type !== "bash" || !Object.hasOwn(job, "widget")) {
+				i++;
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			}
+			const { widget: _widget, ...persistedJob } = job;
+			(persistedJobs ??= jobs.slice())[i] = persistedJob;
+
+			i++;
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 	if (!persistedJobs) return entry;
 	return { ...entry, message: { ...entry.message, details: { ...details, jobs: persistedJobs } } };

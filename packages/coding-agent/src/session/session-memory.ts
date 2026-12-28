@@ -12,6 +12,7 @@ import type { MnemopiSessionState } from "../mnemopi/state";
 import { releaseSharpshooterSession } from "../sharpshooter/backend";
 
 import { cfgMemoryBackend } from "../memory-backend/settings";
+import { each, forInKeys, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Id prefixes of the memory backends' own settings; their live edits reconfigure the active backend. */
 const MEMORY_BACKEND_SETTING_PREFIXES: readonly string[] = ["hindsight.", "mnemopi.", "sharpshooter."];
@@ -107,7 +108,9 @@ export class SessionMemory {
 		if (!previous || this.#host.isDisposed()) return;
 		const next = memorySettingsValue().get(this.#host.settings);
 		const changed: string[] = [];
-		for (const id in next) if (!Bun.deepEquals(next[id], previous[id])) changed.push(id);
+		each(forInKeys(next), id => {
+			if (!Bun.deepEquals(next[id], previous[id])) changed.push(id);
+		});
 		if (changed.length === 0) return;
 		this.#observedSettings = next;
 		const handling = this.#applySettingsChange(changed);
@@ -123,12 +126,16 @@ export class SessionMemory {
 	 */
 	async settle(): Promise<void> {
 		let drained: Promise<void> | undefined;
-		for (;;) {
-			this.#observeSettings();
-			const transition = this.#memoryBackendTransition;
-			if (transition === drained && this.#settingsChanges.size === 0) return;
-			drained = transition;
-			await Promise.all([transition, ...this.#settingsChanges]);
+		{
+			return (
+				await unfoldAsync(async () => {
+					this.#observeSettings();
+					const transition = this.#memoryBackendTransition;
+					if (transition === drained && this.#settingsChanges.size === 0) return returning(undefined);
+					drained = transition;
+					await Promise.all([transition, ...this.#settingsChanges]);
+				})
+			).value;
 		}
 	}
 

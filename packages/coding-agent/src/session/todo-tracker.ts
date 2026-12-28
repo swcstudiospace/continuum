@@ -20,6 +20,7 @@ import {
 	cfgTodoReminders,
 	cfgTodoRemindersMax,
 } from "../tools/settings";
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const MID_RUN_NUDGE_MUTATION_THRESHOLD = 12;
 /** `todo.midRunNudges: capped` — unanswered nudges allowed before going silent until the next reset. */
@@ -184,11 +185,31 @@ export class TodoTracker {
 		const detailOp = stringProperty(details, "op");
 		if (detailOp) return detailOp === "init";
 		if (!toolCallId) return false;
-		for (let index = this.#host.agent.state.messages.length - 1; index >= 0; index--) {
-			const message = this.#host.agent.state.messages[index];
-			if (!message) continue;
-			const op = toolCallOpFromMessage(message, toolCallId);
-			if (op) return op === "init";
+		{
+			let cursor = this.#host.agent.state.messages.length - 1;
+			const spin = (index: number, budget: number): Returned<boolean> | Break | undefined => {
+				if (!(index >= 0)) return BREAK;
+				const message = this.#host.agent.state.messages[index];
+				if (!message) {
+					if (budget === 0) {
+						cursor = index - 1;
+						return;
+					}
+					return spin(index - 1, budget - 1);
+				}
+				const op = toolCallOpFromMessage(message, toolCallId);
+				if (op) return returning(op === "init");
+
+				if (budget === 0) {
+					cursor = index - 1;
+					return;
+				}
+				return spin(index - 1, budget - 1);
+			};
+			{
+				const walked = unfold(() => spin(cursor, 64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
+			}
 		}
 		return false;
 	}
@@ -419,9 +440,12 @@ export class TodoTracker {
 
 function toolCallOpFromMessage(message: AgentMessage, toolCallId: string): string | undefined {
 	if (message.role !== "assistant" || !Array.isArray(message.content)) return undefined;
-	for (const block of message.content) {
-		if (!isRecord(block) || block.type !== "toolCall" || block.id !== toolCallId) continue;
-		return isRecord(block.arguments) ? stringProperty(block.arguments, "op") : undefined;
+	{
+		const walked1 = first(message.content, (block): Returned<string | undefined> | undefined => {
+			if (!isRecord(block) || block.type !== "toolCall" || block.id !== toolCallId) return;
+			return returning(isRecord(block.arguments) ? stringProperty(block.arguments, "op") : undefined);
+		});
+		if (walked1) return walked1.value;
 	}
 	return undefined;
 }
@@ -490,11 +514,22 @@ function askOf(span: string): ClosingAsk {
 function closingSentences(paragraph: string): string[] {
 	const sentences: string[] = [];
 	const lines = paragraph.split(/\r?\n/);
-	for (let index = lines.length - 1; index >= 0 && sentences.length < 2; index--) {
-		const line = lines[index].trim();
-		if (OPTION_LINE_RE.test(line)) break;
-		const lineSentences = line.split(SENTENCE_BREAK_RE).filter(Boolean);
-		sentences.unshift(...lineSentences.slice(sentences.length - 2));
+	{
+		let cursor2 = lines.length - 1;
+		const spin2 = (index: number, budget2: number): Break | undefined => {
+			if (!(index >= 0 && sentences.length < 2)) return BREAK;
+			const line = lines[index].trim();
+			if (OPTION_LINE_RE.test(line)) return BREAK;
+			const lineSentences = line.split(SENTENCE_BREAK_RE).filter(Boolean);
+			sentences.unshift(...lineSentences.slice(sentences.length - 2));
+
+			if (budget2 === 0) {
+				cursor2 = index - 1;
+				return;
+			}
+			return spin2(index - 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
 	}
 	return sentences;
 }
@@ -535,29 +570,55 @@ function isAwaitingUserAnswer(message: AssistantMessage): boolean {
 	// Stop at other prose so self-answered questions still allow unfinished work to resume.
 	let optionCount = 0;
 	let hasRecommendation = false;
-	for (let index = lines.length - 1; index >= 0; index--) {
-		const line = lines[index].trim();
-		if (!line) continue;
-		if (OPTION_LINE_RE.test(line)) {
-			optionCount++;
-			continue;
+	{
+		let cursor3 = lines.length - 1;
+		const spin3 = (index: number, budget3: number): Returned<boolean> | Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const line = lines[index].trim();
+			if (!line) {
+				if (budget3 === 0) {
+					cursor3 = index - 1;
+					return;
+				}
+				return spin3(index - 1, budget3 - 1);
+			}
+			if (OPTION_LINE_RE.test(line)) {
+				optionCount++;
+				{
+					if (budget3 === 0) {
+						cursor3 = index - 1;
+						return;
+					}
+					return spin3(index - 1, budget3 - 1);
+				}
+			}
+			const candidate = promptLine(line);
+			if (optionCount > 0) {
+				return returning(
+					optionCount >= 2 &&
+						isQuestionPromptLine(line) &&
+						(hasRecommendation ||
+							candidate.hadPromptLabel ||
+							USER_DIRECTED_PROMPT_RE.test(candidate.text) ||
+							CHOICE_CONFIRMATION_RE.test(candidate.text)),
+				);
+			}
+			if (RECOMMENDATION_RE.test(candidate.text)) {
+				hasRecommendation = true;
+				{
+					if (budget3 === 0) {
+						cursor3 = index - 1;
+						return;
+					}
+					return spin3(index - 1, budget3 - 1);
+				}
+			}
+			return returning(false);
+		};
+		{
+			const walked2 = unfold(() => spin3(cursor3, 64));
+			if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
 		}
-		const candidate = promptLine(line);
-		if (optionCount > 0) {
-			return (
-				optionCount >= 2 &&
-				isQuestionPromptLine(line) &&
-				(hasRecommendation ||
-					candidate.hadPromptLabel ||
-					USER_DIRECTED_PROMPT_RE.test(candidate.text) ||
-					CHOICE_CONFIRMATION_RE.test(candidate.text))
-			);
-		}
-		if (RECOMMENDATION_RE.test(candidate.text)) {
-			hasRecommendation = true;
-			continue;
-		}
-		return false;
 	}
 	return false;
 }

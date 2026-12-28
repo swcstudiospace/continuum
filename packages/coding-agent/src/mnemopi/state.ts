@@ -38,6 +38,16 @@ import { requireMnemopi, requireMnemopiCore } from "./module";
 import { filterRelevantMemories } from "./relevance";
 import { cfgMnemopiAutoRetain, cfgMnemopiInjectionTokenLimit, cfgMnemopiRecallRelevance } from "./settings";
 import type { MnemopiRetentionCursorRow, MnemopiStoredMemoryRow } from "./store-protocol";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	firstAsync,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** A rendered recall block and where each tracked memory's text starts in it. */
 interface RecallBlock {
@@ -146,20 +156,20 @@ type MnemopiRetentionMessage = { role: string; content: string };
 
 function countRetainedUserTurns(transcript: string): number {
 	let turns = 0;
-	for (const line of transcript.split(/\r?\n/)) {
+	each(transcript.split(/\r?\n/), line => {
 		if (line === "[role: user]") turns++;
-	}
+	});
 	return turns;
 }
 
 function deriveRetainedTurnCursor(rows: readonly MnemopiRetentionCursorRow[], sessionId: string): number {
 	let cursor = 0;
-	for (const row of rows) {
+	each(rows, row => {
 		if (Number.isInteger(row.retainedThroughUserTurn) && row.retainedThroughUserTurn !== null) {
 			cursor = Math.max(cursor, row.retainedThroughUserTurn);
-			continue;
+			return;
 		}
-		if (row.sourceId !== sessionId && !row.sourceId?.startsWith(`${sessionId}-`)) continue;
+		if (row.sourceId !== sessionId && !row.sourceId?.startsWith(`${sessionId}-`)) return;
 		// Legacy rows carry no explicit cursor. Summing incremental rows looks
 		// right, but pre-fix resumed sessions also wrote cumulative rows under the
 		// incremental `${sessionId}-<ts>` id shape, so a sum can overshoot the real
@@ -167,7 +177,7 @@ function deriveRetainedTurnCursor(rows: readonly MnemopiRetentionCursorRow[], se
 		// under-count, which at worst re-stores one suffix before an explicit
 		// cursor row takes over.
 		cursor = Math.max(cursor, countRetainedUserTurns(row.content));
-	}
+	});
 	return cursor;
 }
 
@@ -177,10 +187,30 @@ function sliceUnretainedMessages(
 ): MnemopiRetentionMessage[] {
 	if (lastRetainedTurn <= 0) return messages;
 	let userTurns = 0;
-	for (let index = 0; index < messages.length; index++) {
-		if (messages[index].role !== "user") continue;
-		userTurns++;
-		if (userTurns > lastRetainedTurn) return messages.slice(index);
+	{
+		let cursor2 = 0;
+		const spin = (index: number, budget2: number): Returned<MnemopiRetentionMessage[]> | Break | undefined => {
+			if (!(index < messages.length)) return BREAK;
+			if (messages[index].role !== "user") {
+				if (budget2 === 0) {
+					cursor2 = index + 1;
+					return;
+				}
+				return spin(index + 1, budget2 - 1);
+			}
+			userTurns++;
+			if (userTurns > lastRetainedTurn) return returning(messages.slice(index));
+
+			if (budget2 === 0) {
+				cursor2 = index + 1;
+				return;
+			}
+			return spin(index + 1, budget2 - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor2, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return [];
 }
@@ -403,35 +433,41 @@ export class MnemopiSessionState implements MnemopiSessionStateApi {
 		if (parent) return parent.getScopedMemory(id);
 		const scoped = this.#local();
 		const targets = dedupeScopedTargets([scoped.retain, ...scoped.recall, ...(scoped.global ? [scoped.global] : [])]);
-		for (const target of targets) {
-			const raw = await target.memory.get(id);
-			if (!raw) continue;
-			const store: MnemopiMemoryStore =
-				raw.memory_store === "episodic" || raw.memory_store === "fact" ? raw.memory_store : "working";
-			// A fact is retired with its source the way recall decides it: only a retired
-			// working-memory source hides the fact.
-			const factSource = store === "fact" ? await factSourceRow(target.memory, raw) : null;
-			const source = store !== "fact" ? raw : factSource?.memory_store === "working" ? factSource : null;
-			return {
-				bank: target.bank,
-				store,
-				invalidated:
-					source !== null &&
-					((typeof source.superseded_by === "string" && source.superseded_by.length > 0) ||
-						(typeof source.valid_until === "string" && Date.parse(source.valid_until) <= Date.now())),
-				row: {
-					id: typeof raw.id === "string" ? raw.id : id,
-					content: typeof raw.content === "string" ? raw.content : "",
-					source: typeof raw.source === "string" ? raw.source : null,
-					timestamp: typeof raw.timestamp === "string" ? raw.timestamp : null,
-					importance: typeof raw.importance === "number" ? raw.importance : null,
-					veracity: typeof raw.veracity === "string" ? raw.veracity : null,
-					created_at: typeof raw.created_at === "string" ? raw.created_at : null,
-					session_id: typeof raw.session_id === "string" ? raw.session_id : null,
-					memory_type: typeof raw.memory_type === "string" ? raw.memory_type : null,
-					metadata: raw.metadata ?? raw.metadata_json ?? null,
+		{
+			const walked1 = await firstAsync(
+				targets,
+				async (target): Promise<Returned<MnemopiScopedMemoryHit | null> | undefined> => {
+					const raw = await target.memory.get(id);
+					if (!raw) return;
+					const store: MnemopiMemoryStore =
+						raw.memory_store === "episodic" || raw.memory_store === "fact" ? raw.memory_store : "working";
+					// A fact is retired with its source the way recall decides it: only a retired
+					// working-memory source hides the fact.
+					const factSource = store === "fact" ? await factSourceRow(target.memory, raw) : null;
+					const source = store !== "fact" ? raw : factSource?.memory_store === "working" ? factSource : null;
+					return returning({
+						bank: target.bank,
+						store,
+						invalidated:
+							source !== null &&
+							((typeof source.superseded_by === "string" && source.superseded_by.length > 0) ||
+								(typeof source.valid_until === "string" && Date.parse(source.valid_until) <= Date.now())),
+						row: {
+							id: typeof raw.id === "string" ? raw.id : id,
+							content: typeof raw.content === "string" ? raw.content : "",
+							source: typeof raw.source === "string" ? raw.source : null,
+							timestamp: typeof raw.timestamp === "string" ? raw.timestamp : null,
+							importance: typeof raw.importance === "number" ? raw.importance : null,
+							veracity: typeof raw.veracity === "string" ? raw.veracity : null,
+							created_at: typeof raw.created_at === "string" ? raw.created_at : null,
+							session_id: typeof raw.session_id === "string" ? raw.session_id : null,
+							memory_type: typeof raw.memory_type === "string" ? raw.memory_type : null,
+							metadata: raw.metadata ?? raw.metadata_json ?? null,
+						},
+					});
 				},
-			};
+			);
+			if (walked1) return walked1.value;
 		}
 		return null;
 	}
@@ -446,42 +482,48 @@ export class MnemopiSessionState implements MnemopiSessionStateApi {
 		const scoped = this.#local();
 		const targets = dedupeScopedTargets([scoped.retain, ...scoped.recall, ...(scoped.global ? [scoped.global] : [])]);
 		let ineligible: MnemopiMemoryEditResult | undefined;
-		for (const target of targets) {
-			const row = await target.memory.get(id);
-			if (!row) continue;
-			const store: MnemopiMemoryStore =
-				row.memory_store === "episodic" || row.memory_store === "fact" ? row.memory_store : "working";
-			const resultContext: Pick<MnemopiMemoryEditResult, "bank" | "store"> = { bank: target.bank, store };
-			if (store === "fact") {
-				// Facts are read-only: no memory_edit op mutates the facts
-				// table, so report that precisely instead of `not_found`
-				// (the id DID resolve — issue #4725).
-				ineligible ??= { status: "not_editable", ...resultContext };
-				continue;
-			}
-			if ((op === "update" || op === "forget") && store !== "working") {
-				ineligible ??= { status: "not_found", ...resultContext };
-				continue;
-			}
-			if (op === "update") {
-				// `update` writes replacement content straight to the row, bypassing
-				// `rememberInScope`, so it needs the same redaction.
-				const content = options.content === undefined ? null : redactMemorySecrets(options.content);
-				if (await target.memory.update(id, content, options.importance ?? null)) {
-					return { status: "updated", ...resultContext };
-				}
-				ineligible ??= { status: "not_found", ...resultContext };
-				continue;
-			}
-			if (op === "forget") {
-				if (await target.memory.forget(id)) return { status: "deleted", ...resultContext };
-				ineligible ??= { status: "not_found", ...resultContext };
-				continue;
-			}
-			if (await target.memory.invalidate(id, options.replacementId ?? null)) {
-				return { status: "invalidated", ...resultContext };
-			}
-			ineligible ??= { status: "not_found", ...resultContext };
+		{
+			const walked2 = await firstAsync(
+				targets,
+				async (target): Promise<Returned<MnemopiMemoryEditResult> | undefined> => {
+					const row = await target.memory.get(id);
+					if (!row) return;
+					const store: MnemopiMemoryStore =
+						row.memory_store === "episodic" || row.memory_store === "fact" ? row.memory_store : "working";
+					const resultContext: Pick<MnemopiMemoryEditResult, "bank" | "store"> = { bank: target.bank, store };
+					if (store === "fact") {
+						// Facts are read-only: no memory_edit op mutates the facts
+						// table, so report that precisely instead of `not_found`
+						// (the id DID resolve — issue #4725).
+						ineligible ??= { status: "not_editable", ...resultContext };
+						return;
+					}
+					if ((op === "update" || op === "forget") && store !== "working") {
+						ineligible ??= { status: "not_found", ...resultContext };
+						return;
+					}
+					if (op === "update") {
+						// `update` writes replacement content straight to the row, bypassing
+						// `rememberInScope`, so it needs the same redaction.
+						const content = options.content === undefined ? null : redactMemorySecrets(options.content);
+						if (await target.memory.update(id, content, options.importance ?? null)) {
+							return returning({ status: "updated", ...resultContext });
+						}
+						ineligible ??= { status: "not_found", ...resultContext };
+						return;
+					}
+					if (op === "forget") {
+						if (await target.memory.forget(id)) return returning({ status: "deleted", ...resultContext });
+						ineligible ??= { status: "not_found", ...resultContext };
+						return;
+					}
+					if (await target.memory.invalidate(id, options.replacementId ?? null)) {
+						return returning({ status: "invalidated", ...resultContext });
+					}
+					ineligible ??= { status: "not_found", ...resultContext };
+				},
+			);
+			if (walked2) return walked2.value;
 		}
 		return ineligible ?? { status: "not_found" };
 	}
@@ -520,12 +562,12 @@ export class MnemopiSessionState implements MnemopiSessionStateApi {
 		const failures: Array<{ bank: string; error: Error }> = [];
 		let successfulTargets = 0;
 		const sharedFallbackQuery = deriveSharedRecallFallbackQuery(query, scoped.retain.bank, scoped.global?.bank);
-		for (const target of scoped.recall) {
+		await eachAsync(scoped.recall, async target => {
 			const queries =
 				target.bank === scoped.global?.bank && sharedFallbackQuery ? [query, sharedFallbackQuery] : [query];
 			let targetSucceeded = false;
 			try {
-				for (const recallQuery of queries) {
+				await eachAsync(queries, async recallQuery => {
 					const queryEmbedding = embedDeadline
 						? await embedQueryUntil(target.memory, recallQuery, embedDeadline)
 						: undefined;
@@ -536,11 +578,11 @@ export class MnemopiSessionState implements MnemopiSessionStateApi {
 					});
 					targetSucceeded = true;
 					withLoopPhase("mnemopi.recall", () => {
-						for (const result of results) {
+						each(results, result => {
 							mergeRecallResult(merged, byId, byContent, result);
-						}
+						});
 					});
-				}
+				});
 			} catch (error) {
 				const failure = toError(error);
 				failures.push({ bank: target.bank, error: failure });
@@ -550,7 +592,7 @@ export class MnemopiSessionState implements MnemopiSessionStateApi {
 				});
 			}
 			if (targetSucceeded) successfulTargets++;
-		}
+		});
 		return withLoopPhase("mnemopi.recall", () => {
 			if (successfulTargets === 0 && failures.length > 0) {
 				if (failures.length === 1) throw failures[0].error;
@@ -757,11 +799,11 @@ export class MnemopiSessionState implements MnemopiSessionStateApi {
 		const removed: string[] = [];
 		const updated: Array<{ before: string; after: string }> = [];
 		const current: RecalledMemory[] = [];
-		for (const [index, memory] of memories.entries()) {
+		each(memories.entries(), ([index, memory]) => {
 			const hit = hits[index];
 			if (!hit || hit.invalidated) {
 				removed.push(quoteMemoryText(memory.text));
-				continue;
+				return;
 			}
 			// Compare what a fresh recall would show: a fact recalls as its object.
 			const content = hit.store === "fact" ? factRecallContent(hit.row.metadata) : hit.row.content;
@@ -769,13 +811,13 @@ export class MnemopiSessionState implements MnemopiSessionStateApi {
 			// A cut memory changed only if the part the model saw did.
 			if (previews.some(text => (memory.cut ? text.startsWith(memory.text) : text === memory.text))) {
 				current.push(memory);
-				continue;
+				return;
 			}
 			const text = previews[0];
 			// The block already carried this memory past the relevance gate, so its update is reported as is.
 			current.push({ id: memory.id, text });
 			updated.push({ before: quoteMemoryText(memory.text), after: quoteMemoryText(text) });
-		}
+		});
 		if (removed.length === 0 && updated.length === 0) return undefined;
 		return { content: prompt.render(memoryRecallChangesPrompt, { removed, updated }), memories: current };
 	}
@@ -1035,13 +1077,13 @@ export class MnemopiSessionState implements MnemopiSessionStateApi {
 	async promoteEligibleWorkingMemory(): Promise<void> {
 		if (this.aliasOf) return;
 		const scoped = this.#local();
-		for (const memory of scoped.owned) {
+		await eachAsync(scoped.owned, async memory => {
 			try {
 				await memory.sleep();
 			} catch (error) {
 				this.#logLifecycleFailure("startup consolidation", [scoped.retain.bank], error);
 			}
-		}
+		});
 	}
 
 	/**
@@ -1084,11 +1126,11 @@ export class MnemopiSessionState implements MnemopiSessionStateApi {
 			await parent.consolidate({ ...options, retain: false });
 			return;
 		}
-		for (const memory of this.#local().owned) {
+		await eachAsync(this.#local().owned, async memory => {
 			await memory.flushExtractions();
-			if (options.sleep === false) continue;
+			if (options.sleep === false) return;
 			await memory.sleep({ allSessions: options.full });
-		}
+		});
 	}
 
 	/**
@@ -1123,11 +1165,11 @@ export class MnemopiSessionState implements MnemopiSessionStateApi {
 		// (per-project-tagged) still stalls teardown for Mnemopi's default 5s busy timeout
 		// (#7351 review).
 		const results = await Promise.allSettled(this.#local().owned.map(memory => memory.setBusyTimeout(timeoutMs)));
-		for (const result of results) {
+		each(results, result => {
 			if (result.status === "rejected") {
 				logger.warn("Mnemopi: bounding a bank's lock wait failed", { error: String(result.reason) });
 			}
-		}
+		});
 	}
 
 	async dispose(options: { consolidate?: boolean; timeoutMs?: number; retain?: boolean } = {}): Promise<void> {
@@ -1138,11 +1180,11 @@ export class MnemopiSessionState implements MnemopiSessionStateApi {
 		const scoped = this.#local();
 		const closeOwned = async (): Promise<void> => {
 			const results = await Promise.allSettled(scoped.owned.map(memory => memory.close()));
-			for (const result of results) {
+			each(results, result => {
 				if (result.status === "rejected") {
 					logger.warn("Mnemopi: closing a bank failed", { error: String(result.reason) });
 				}
-			}
+			});
 		};
 		if (options.consolidate === false) {
 			await closeOwned();
@@ -1252,11 +1294,11 @@ export function getMnemopiRecallScope(config: MnemopiBackendConfig): string {
 function dedupeScopedTargets(targets: readonly MnemopiScopedMemory[]): readonly MnemopiScopedMemory[] {
 	const seen = new Set<string>();
 	const unique: MnemopiScopedMemory[] = [];
-	for (const target of targets) {
-		if (seen.has(target.bank)) continue;
+	each(targets, target => {
+		if (seen.has(target.bank)) return;
 		seen.add(target.bank);
 		unique.push(target);
-	}
+	});
 	return unique;
 }
 
@@ -1293,9 +1335,9 @@ function deriveSharedRecallFallbackQuery(
 	const tokens = tokenizeBankName(projectBank);
 	if (tokens.length === 0) return undefined;
 	let broadened = stripLiteralBankPhrase(query, tokens);
-	for (const token of tokens) {
+	each(tokens, token => {
 		broadened = broadened.replace(new RegExp(`\\b${RegExp.escape(token)}\\b`, "gi"), " ");
-	}
+	});
 	broadened = cleanupBroadenedRecallQuery(broadened);
 	const normalizedBroadened = normalizeRecallQuery(broadened);
 	if (normalizedBroadened.length === 0) return undefined;
@@ -1453,11 +1495,11 @@ async function factSourceRow(
 
 function flattenAgentMessages(messages: AgentMessage[]): Array<{ role: "user" | "assistant"; content: string }> {
 	const out: Array<{ role: "user" | "assistant"; content: string }> = [];
-	for (const message of messages) {
-		if (!("role" in message) || (message.role !== "user" && message.role !== "assistant")) continue;
+	each(messages, message => {
+		if (!("role" in message) || (message.role !== "user" && message.role !== "assistant")) return;
 		const content = message.role === "user" ? userText(message.content) : assistantText(message.content);
 		if (content.trim()) out.push({ role: message.role, content });
-	}
+	});
 	return out;
 }
 
@@ -1465,19 +1507,19 @@ function userText(content: unknown): string {
 	if (typeof content === "string") return content;
 	if (!Array.isArray(content)) return "";
 	const parts: string[] = [];
-	for (const block of content) {
-		if (!block || typeof block !== "object") continue;
+	each(content, block => {
+		if (!block || typeof block !== "object") return;
 		const maybe = block as { type?: unknown; text?: unknown };
 		if (maybe.type === "text" && typeof maybe.text === "string") parts.push(maybe.text);
-	}
+	});
 	return parts.join("\n");
 }
 
 function assistantText(content: unknown): string {
 	if (!Array.isArray(content)) return "";
 	const parts: string[] = [];
-	for (const block of content) {
+	each(content, block => {
 		if (block.type === "text" && block.text) parts.push(block.text);
-	}
+	});
 	return parts.join("\n");
 }

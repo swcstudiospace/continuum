@@ -18,6 +18,7 @@
  * `AgentSession`.
  */
 import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Stable identity for messages that pass through {@link AgentSession}'s
@@ -128,21 +129,61 @@ export function planTurnPersistence(
 	persistedKeys: ReadonlySet<string>,
 ): TurnPersistencePlan {
 	const toPersist: number[] = [];
-	for (let index = 0; index < turnKeys.length; index++) {
-		const key = turnKeys[index];
-		// Slots without a persistence key (non-persistent roles like `custom` /
-		// `hookMessage`) take other branches in `SessionManager` — they are not
-		// our responsibility to append, and they cannot violate ordering because
-		// they have no identity on the branch.
-		if (key === undefined) continue;
-		if (persistedKeys.has(key)) continue;
-		for (let later = index + 1; later < turnKeys.length; later++) {
-			const laterKey = turnKeys[later];
-			if (laterKey !== undefined && persistedKeys.has(laterKey)) {
-				return { kind: "out-of-order", messageIndex: index };
+	{
+		let cursor = 0;
+		const spin2 = (index: number, budget: number): Returned<TurnPersistencePlan> | Break | undefined => {
+			if (!(index < turnKeys.length)) return BREAK;
+			const key = turnKeys[index];
+			// Slots without a persistence key (non-persistent roles like `custom` /
+			// `hookMessage`) take other branches in `SessionManager` — they are not
+			// our responsibility to append, and they cannot violate ordering because
+			// they have no identity on the branch.
+			if (key === undefined) {
+				if (budget === 0) {
+					cursor = index + 1;
+					return;
+				}
+				return spin2(index + 1, budget - 1);
 			}
+			if (persistedKeys.has(key)) {
+				if (budget === 0) {
+					cursor = index + 1;
+					return;
+				}
+				return spin2(index + 1, budget - 1);
+			}
+			{
+				let cursor2 = index + 1;
+				const spin = (later: number, budget2: number): Returned<TurnPersistencePlan> | Break | undefined => {
+					if (!(later < turnKeys.length)) return BREAK;
+					const laterKey = turnKeys[later];
+					if (laterKey !== undefined && persistedKeys.has(laterKey)) {
+						return returning({ kind: "out-of-order", messageIndex: index });
+					}
+
+					if (budget2 === 0) {
+						cursor2 = later + 1;
+						return;
+					}
+					return spin(later + 1, budget2 - 1);
+				};
+				{
+					const walked = unfold(() => spin(cursor2, 64));
+					if (walked !== undefined && walked !== BREAK) return walked;
+				}
+			}
+			toPersist.push(index);
+
+			if (budget === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin2(index + 1, budget - 1);
+		};
+		{
+			const walked1 = unfold(() => spin2(cursor, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
-		toPersist.push(index);
 	}
 	return { kind: "ok", toPersist };
 }

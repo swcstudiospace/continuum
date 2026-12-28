@@ -70,6 +70,7 @@ import {
 } from "./auth-remote";
 import { fromWireMirrorBatch, RemoteModelRegistryOwner, toWireMirrorBatch } from "./model-registry-mirror";
 import { trackWorkerSubscription, type WireCallback } from "./support";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Worker function that builds, composes, and keeps its mirror of a main registry. */
 type MirrorHost = WireCallback<[registry: ModelRegistry]>;
@@ -109,11 +110,14 @@ class PeerAuthState {
 	}
 
 	release(): void {
-		for (const held of this.leases.values())
+		each(this.leases.values(), held => {
 			held.storage.sessions.unrestrict(held.provider, held.sessionId, held.lease);
+		});
 		this.leases.clear();
 		// Each unsubscribe deletes its own (already visited) entry, which Set iteration tolerates.
-		for (const unsubscribe of this.subscriptions) unsubscribe();
+		each(this.subscriptions, unsubscribe => {
+			unsubscribe();
+		});
 		this.mirrorHost.reject(new Error("Worker exited before its model registry mirror host attached"));
 	}
 }
@@ -185,10 +189,16 @@ function providerAvailability(storage: AuthStorage, provider: string): ProviderA
 /** Answer `keys.availability`: see {@link AuthStorageProtocol}. */
 function authAvailability(storage: AuthStorage, providers: readonly string[]): AuthAvailabilityTable {
 	const domain = new Set<string>(getBundledProviders());
-	for (const provider in storage.credentials.all()) domain.add(provider);
-	for (const provider of providers) domain.add(provider);
+	each(forInKeys(storage.credentials.all()), provider => {
+		domain.add(provider);
+	});
+	each(providers, provider => {
+		domain.add(provider);
+	});
 	const table: AuthAvailabilityTable = {};
-	for (const provider of domain) table[provider] = providerAvailability(storage, provider);
+	each(domain, provider => {
+		table[provider] = providerAvailability(storage, provider);
+	});
 	return table;
 }
 /** Main-side implementation of {@link AuthStorageProtocol} for one worker. */

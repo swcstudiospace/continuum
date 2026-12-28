@@ -15,6 +15,7 @@ import { CHANGE_JOURNAL_FILE } from "./artifacts-dir-entries";
 import { resolveSessionLeafId, type SessionEntry, type SessionHeader } from "./session-entries";
 import { loadSessionFile, parseSessionContent, type SessionLoadResult } from "./session-loader";
 import { customSessionStorage, directChildKeyName, type SessionStorage } from "./session-storage";
+import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const utf8Decoder = new TextDecoder();
 
@@ -76,9 +77,9 @@ export async function collectSubSessions(
 	options: CollectSubSessionsOptions = {},
 ): Promise<Record<string, SubSession>> {
 	const result: Record<string, SubSession> = {};
-	for (const found of await listSubSessionFiles(sessionFile, options)) {
+	await eachAsync(await listSubSessionFiles(sessionFile, options), async found => {
 		const loaded = await loadCollectedSession(found.file, options.storage);
-		if (!loaded) continue;
+		if (!loaded) return;
 		const { entries: fileEntries, malformedRecords, invalidHeader } = loaded;
 		// Empty files load as [] and are skipped; a corrupt or missing header is reported so exports do
 		// not look complete while omitting the transcript.
@@ -97,7 +98,7 @@ export async function collectSubSessions(
 		} else if (invalidHeader) {
 			options.onUnreadable?.(found.key);
 		}
-	}
+	});
 	return result;
 }
 
@@ -160,16 +161,16 @@ function listStoredSubSessions(
 	storage: SessionStorage,
 ): void {
 	const resolvedDir = path.resolve(dir);
-	for (const file of storage.listFilesSync(dir, "*.jsonl").sort()) {
+	each(storage.listFilesSync(dir, "*.jsonl").sort(), file => {
 		const name = directChildKeyName(resolvedDir, file);
-		if (!name || !isSubSessionTranscriptName(name, scope)) continue;
+		if (!name || !isSubSessionTranscriptName(name, scope)) return;
 		const agentId = name.slice(0, -6);
 		const key = parentKey ? `${parentKey}/${agentId}` : agentId;
 		out.push({ key, agentId, parent: parentKey, file, aborted: storage.existsSync(getAgentTombstonePath(file)) });
 		if (agentId && agentId !== "." && agentId !== "..") {
 			listStoredSubSessions(file.slice(0, -6), key, out, scope, storage);
 		}
-	}
+	});
 }
 
 async function listSubSessionDir(
@@ -187,16 +188,16 @@ async function listSubSessionDir(
 	}
 	const fileNames = new Set<string>();
 	const childDirectories = new Set<string>();
-	for (const dirent of dirents) {
+	each(dirents, dirent => {
 		if (dirent.isFile()) fileNames.add(dirent.name);
 		else if (dirent.isDirectory()) childDirectories.add(dirent.name);
-	}
-	for (const name of [...fileNames].sort()) {
-		if (!isSubSessionTranscriptName(name, scope)) continue;
+	});
+	await eachAsync([...fileNames].sort(), async name => {
+		if (!isSubSessionTranscriptName(name, scope)) return;
 		const compressed = name.endsWith(".jsonl.gz");
 		const transcriptName = compressed ? name.slice(0, -3) : name;
 		// A live transcript wins over an archive of the same session during gc.
-		if (compressed && fileNames.has(transcriptName)) continue;
+		if (compressed && fileNames.has(transcriptName)) return;
 		const agentId = transcriptName.slice(0, -6);
 		const key = parentKey ? `${parentKey}/${agentId}` : agentId;
 		out.push({
@@ -213,5 +214,5 @@ async function listSubSessionDir(
 		if (childDirectories.has(agentId)) {
 			await listSubSessionDir(path.join(dir, agentId), key, out, scope);
 		}
-	}
+	});
 }

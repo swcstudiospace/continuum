@@ -6,6 +6,15 @@ import type { MemoryWriteScope } from "../memory-backend/global-scope";
 import { redactMemorySecrets } from "../memory-backend/redact";
 import { writeFileAtomically } from "../utils/atomic-file";
 import { type HindsightClientApi, HindsightError, type RetainResponse } from "./client";
+import {
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	firstAsync,
+	returning,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const QUARANTINE_DIR = "quarantine";
 /** Undelivered events older than this are quarantined, so a destination no session drains anymore cannot keep them forever. */
@@ -238,7 +247,7 @@ export class HindsightOutbox {
 								fresh.map(event => eventFile(event.id)),
 							)
 						: 0;
-				for (const event of fresh) {
+				await eachAsync(fresh, async event => {
 					const name = eventFile(event.id);
 					const file = path.join(this.#dir, name);
 					const body = JSON.stringify({ ...event, sequence: sequence++ });
@@ -246,7 +255,7 @@ export class HindsightOutbox {
 					// A replaced snapshot is not rolled back: the newer one superseded it.
 					if (!existing.has(name)) written.push(file);
 					bodies.push(body);
-				}
+				});
 				await syncDirectory(this.#dir);
 			} catch (error) {
 				await Promise.all(written.map(file => fs.rm(file, { force: true })));
@@ -298,12 +307,12 @@ export class HindsightOutbox {
 			if (isEnoent(error)) return result;
 			throw error;
 		}
-		for (const dir of destinations) {
+		await eachAsync(destinations, async dir => {
 			const own = dir === this.#dir;
 			const lease = own && deliveries.has(dir) ? null : tryAcquireFileLock(path.join(dir, "drain"));
 			if (!lease) {
 				if (own) result.busy = true;
-				continue;
+				return;
 			}
 			try {
 				if (own) await this.deliverExclusively(() => this.#deliver(result));
@@ -311,7 +320,7 @@ export class HindsightOutbox {
 			} finally {
 				lease.release();
 			}
-		}
+		});
 		try {
 			await this.#pruneQuarantine();
 		} catch (error) {
@@ -329,7 +338,14 @@ export class HindsightOutbox {
 	 * drain stays best-effort (see {@link #current}).
 	 */
 	async deliverExclusively<T>(deliver: () => Promise<T>): Promise<T> {
-		for (let prior = deliveries.get(this.#dir); prior; prior = deliveries.get(this.#dir)) await prior;
+		{
+			let prior = deliveries.get(this.#dir);
+			await unfoldAsync(async () => {
+				if (!prior) return BREAK;
+				await prior;
+				prior = deliveries.get(this.#dir);
+			});
+		}
 		const run = deliver();
 		const settled = run.then(
 			() => {},
@@ -405,34 +421,46 @@ export class HindsightOutbox {
 		const pending: Pending[] = [];
 		try {
 			const now = Date.now();
-			for (const name of await eventFiles(this.#dir)) {
+			await eachAsync(await eventFiles(this.#dir), async name => {
 				const file = path.join(this.#dir, name);
 				const entry = await readEvent(file, now);
 				if (entry) pending.push(entry);
 				else invalid.push(file);
-			}
+			});
 		} finally {
 			lease.release();
 		}
 		// Hindsight unions a request's item tags onto its document(s): one request per tag set, so
 		// untagged global memories never share a request with project-tagged ones.
 		const groups = new Map<string, Pending[]>();
-		for (const entry of pending.sort(byPublication)) {
+		each(pending.sort(byPublication), entry => {
 			const key = JSON.stringify(entry.event.tags.toSorted());
 			const group = groups.get(key);
 			if (group) group.push(entry);
 			else groups.set(key, [entry]);
-		}
+		});
 		result.quarantined += await this.#quarantine(invalid);
 		if (groups.size === 0) return;
 		await this.#options.ensureBank();
-		for (const group of groups.values()) {
-			for (let start = 0; start < group.length; start += BATCH_SIZE) {
-				if (!(await this.#deliverBatch(group.slice(start, start + BATCH_SIZE), result))) {
-					result.kept = (await eventFiles(this.#dir)).length;
-					return;
+		{
+			const walked1 = await firstAsync(groups.values(), async group => {
+				{
+					let start = 0;
+					{
+						const walked = await unfoldAsync(async () => {
+							if (!(start < group.length)) return BREAK;
+							if (!(await this.#deliverBatch(group.slice(start, start + BATCH_SIZE), result))) {
+								result.kept = (await eventFiles(this.#dir)).length;
+								return returning(undefined);
+							}
+
+							start += BATCH_SIZE;
+						});
+						if (walked !== undefined && walked !== BREAK) return walked;
+					}
 				}
-			}
+			});
+			if (walked1) return walked1.value;
 		}
 	}
 
@@ -473,8 +501,11 @@ export class HindsightOutbox {
 			return true;
 		}
 		// One refused item fails the whole request; resend singly so only refused items are quarantined.
-		for (const pending of batch) {
-			if (!(await this.#deliverBatch([pending], result))) return false;
+		{
+			const walked2 = await firstAsync(batch, async (pending): Promise<Returned<boolean> | undefined> => {
+				if (!(await this.#deliverBatch([pending], result))) return returning(false);
+			});
+			if (walked2) return walked2.value;
 		}
 		return true;
 	}
@@ -520,10 +551,10 @@ export class HindsightOutbox {
 	async #expire(dir: string, result: DrainResult): Promise<void> {
 		const cutoff = Date.now() - EVENT_TTL_MS;
 		const expired: string[] = [];
-		for (const name of await eventFiles(dir)) {
+		await eachAsync(await eventFiles(dir), async name => {
 			const file = path.join(dir, name);
 			if ((await fs.stat(file)).mtimeMs < cutoff) expired.push(file);
-		}
+		});
 		result.quarantined += await this.#quarantine(expired);
 	}
 
@@ -534,12 +565,12 @@ export class HindsightOutbox {
 		await fs.mkdir(dir, { recursive: true, mode: 0o700 });
 		return withFileLock(dir, async () => {
 			const now = new Date();
-			for (const file of files) {
+			await eachAsync(files, async file => {
 				const target = path.join(dir, path.basename(file));
 				await fs.rename(file, target);
 				// The review period starts now, not at enqueue.
 				await fs.utimes(target, now, now);
-			}
+			});
 			return files.length;
 		});
 	}
@@ -556,14 +587,14 @@ export class HindsightOutbox {
 				throw error;
 			}
 			const cutoff = Date.now() - QUARANTINE_TTL_MS;
-			for (const name of names) {
+			await eachAsync(names, async name => {
 				const file = path.join(dir, name);
 				try {
 					if ((await fs.stat(file)).mtimeMs < cutoff) await fs.rm(file, { force: true });
 				} catch (error) {
 					if (!isEnoent(error)) throw error;
 				}
-			}
+			});
 		});
 	}
 }
@@ -649,7 +680,9 @@ async function scanSequence(dir: string, names: string[]): Promise<number> {
 		}),
 	);
 	let next = 0;
-	for (const sequence of sequences) if (sequence >= next) next = sequence + 1;
+	each(sequences, sequence => {
+		if (sequence >= next) next = sequence + 1;
+	});
 	return next;
 }
 

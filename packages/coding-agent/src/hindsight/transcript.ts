@@ -13,6 +13,7 @@
 import type { AssistantMessage } from "@oh-my-pi/pi-ai";
 import { type SessionEntry, type SessionHeader, TAN_FORK_BOUNDARY_CUSTOM_TYPE } from "../session/session-entries";
 import { type HindsightMessage, hasSubstantiveContent } from "./content";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Finds the first retainable entry, skipping the transcript copied into this `/tan` fork. */
 export function retentionStart(entries: readonly SessionEntry[], header?: SessionHeader | null): number {
@@ -42,16 +43,45 @@ export function retentionStart(entries: readonly SessionEntry[], header?: Sessio
 export function extractMessages(entries: readonly SessionEntry[], start = 0): HindsightMessage[] {
 	const messages: HindsightMessage[] = [];
 
-	for (let i = start; i < entries.length; i++) {
-		const entry = entries[i]!;
-		if (entry.type !== "message") continue;
-		const msg = entry.message;
-		const role = msg.role;
-		if (role !== "user" && role !== "assistant") continue;
+	{
+		let cursor = start;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < entries.length)) return BREAK;
+			const entry = entries[i]!;
+			if (entry.type !== "message") {
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			}
+			const msg = entry.message;
+			const role = msg.role;
+			if (role !== "user" && role !== "assistant") {
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			}
 
-		const text = role === "user" ? extractUserText(msg) : extractAssistantText(msg as AssistantMessage);
-		if (!hasSubstantiveContent(text)) continue;
-		messages.push({ role, content: text, timestamp: entry.timestamp });
+			const text = role === "user" ? extractUserText(msg) : extractAssistantText(msg as AssistantMessage);
+			if (!hasSubstantiveContent(text)) {
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			}
+			messages.push({ role, content: text, timestamp: entry.timestamp });
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 
 	return messages;
@@ -64,10 +94,27 @@ export function extractMessages(entries: readonly SessionEntry[], start = 0): Hi
  */
 export function countUserTurns(entries: readonly SessionEntry[], start = 0): number {
 	let count = 0;
-	for (let i = start; i < entries.length; i++) {
-		const entry = entries[i]!;
-		if (entry.type !== "message" || entry.message.role !== "user") continue;
-		if (hasSubstantiveContent(extractUserText(entry.message))) count++;
+	{
+		let cursor2 = start;
+		const spin2 = (i: number, budget2: number): Break | undefined => {
+			if (!(i < entries.length)) return BREAK;
+			const entry = entries[i]!;
+			if (entry.type !== "message" || entry.message.role !== "user") {
+				if (budget2 === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin2(i + 1, budget2 - 1);
+			}
+			if (hasSubstantiveContent(extractUserText(entry.message))) count++;
+
+			if (budget2 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
 	}
 	return count;
 }
@@ -78,20 +125,20 @@ function extractUserText(msg: { content: unknown }): string {
 	if (!Array.isArray(content)) return "";
 
 	const parts: string[] = [];
-	for (const block of content) {
-		if (!block || typeof block !== "object") continue;
+	each(content, block => {
+		if (!block || typeof block !== "object") return;
 		const maybeText = block as { type?: unknown; text?: unknown };
 		if (maybeText.type === "text" && typeof maybeText.text === "string") {
 			parts.push(maybeText.text);
 		}
-	}
+	});
 	return parts.join("\n");
 }
 
 function extractAssistantText(msg: AssistantMessage): string {
 	const parts: string[] = [];
-	for (const block of msg.content) {
+	each(msg.content, block => {
 		if (block.type === "text" && block.text) parts.push(block.text);
-	}
+	});
 	return parts.join("\n");
 }

@@ -29,6 +29,17 @@ import {
 } from "./agent-registry";
 import { EXTENSION_AGENT_ENTRY, type PersistedScanOptions, sessionFileBelongsToRoot } from "./persisted-agents";
 import { getAgentTombstonePath } from "./agent-tombstone";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	firstAsync,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Maximum prefix entries inspected for task metadata. */
 const MAX_METADATA_LINES = 64;
@@ -94,9 +105,9 @@ async function visitPersistedRecords(
 			return visit(entry) === false || records >= maxRecords;
 		});
 	} else {
-		for (const entry of await loadEntriesFromFile(sessionFile, storage)) {
-			if (options.shouldContinue?.() === false || records++ >= maxRecords || visit(entry) === false) break;
-		}
+		first(await loadEntriesFromFile(sessionFile, storage), entry => {
+			if (options.shouldContinue?.() === false || records++ >= maxRecords || visit(entry) === false) return BREAK;
+		});
 	}
 }
 
@@ -129,10 +140,10 @@ function summarizePersistedTask(task: string): string | undefined {
 	const targetIndex = lines.findIndex(line => line.trim().toLowerCase() === "# target");
 	const targetLines: string[] = [];
 	if (targetIndex >= 0) {
-		for (const line of lines.slice(targetIndex + 1)) {
-			if (line.trimStart().startsWith("# ")) break;
+		first(lines.slice(targetIndex + 1), line => {
+			if (line.trimStart().startsWith("# ")) return BREAK;
 			targetLines.push(line);
-		}
+		});
 	}
 	const summary = (targetLines.length > 0 ? targetLines : lines).join(" ").replace(/\s+/g, " ").trim();
 	return summary ? summary.slice(0, 1_000) : undefined;
@@ -319,35 +330,46 @@ async function readPersistedAgentHistory(
 	let servedModel: string | undefined;
 	let latestModelChange: { model: string; resolvedModelIsFallback: boolean } | undefined;
 	const visited = new Set<string>();
-	for (let id = leafId; id && !visited.has(id); id = parents.get(id)) {
-		visited.add(id);
-		const modelChange = modelChangeById.get(id);
-		if (modelChange) {
-			latestModelChange ??= modelChange;
-			modelRole ??= modelRoleOf(modelChange.role);
-			// The transition that installed the serving model: it carries the
-			// fallback flag the raw message lacks. Every writer records the selector
-			// through `formatModelStringWithRouting`, which appends an `@upstream`
-			// gateway route the message's bare `provider/model` never has.
-			if (
-				servedModel !== undefined &&
-				resolvedModel === undefined &&
-				(modelChange.model === servedModel || modelChange.model.startsWith(`${servedModel}@`))
-			) {
-				resolvedModel = modelChange.model;
-				resolvedModelIsFallback = modelChange.resolvedModelIsFallback;
+	{
+		let id = leafId;
+		const spin = (budget: number): Break | undefined => {
+			if (!(id && !visited.has(id))) return BREAK;
+			visited.add(id);
+			const modelChange = modelChangeById.get(id);
+			if (modelChange) {
+				latestModelChange ??= modelChange;
+				modelRole ??= modelRoleOf(modelChange.role);
+				// The transition that installed the serving model: it carries the
+				// fallback flag the raw message lacks. Every writer records the selector
+				// through `formatModelStringWithRouting`, which appends an `@upstream`
+				// gateway route the message's bare `provider/model` never has.
+				if (
+					servedModel !== undefined &&
+					resolvedModel === undefined &&
+					(modelChange.model === servedModel || modelChange.model.startsWith(`${servedModel}@`))
+				) {
+					resolvedModel = modelChange.model;
+					resolvedModelIsFallback = modelChange.resolvedModelIsFallback;
+				}
 			}
-		}
-		const assistant = assistantById.get(id);
-		if (!assistant) continue;
-		if (servedModel === undefined && assistant.served && assistant.resolvedModel) {
-			servedModel = assistant.resolvedModel;
-		}
-		metrics.requests++;
-		metrics.tokens += assistant.tokens;
-		metrics.tools += assistant.tools;
-		metrics.cost += assistant.cost;
-		contextTokens ??= assistant.contextTokens;
+			const assistant = assistantById.get(id);
+			if (!assistant) {
+				id = parents.get(id);
+				return budget === 0 ? undefined : spin(budget - 1);
+			}
+			if (servedModel === undefined && assistant.served && assistant.resolvedModel) {
+				servedModel = assistant.resolvedModel;
+			}
+			metrics.requests++;
+			metrics.tokens += assistant.tokens;
+			metrics.tools += assistant.tools;
+			metrics.cost += assistant.cost;
+			contextTokens ??= assistant.contextTokens;
+
+			id = parents.get(id);
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	// No transition described the serving model (pre-`model_change` transcript, or
 	// the spawn record was pruned) — the message's own model still beats a
@@ -504,7 +526,9 @@ async function readStoredVibeChildIds(
 		await visitPersistedRecords(
 			sessionFile,
 			entry => {
-				for (const id of persistedVibeChildIds([entry])) ids.add(id);
+				each(persistedVibeChildIds([entry]), id => {
+					ids.add(id);
+				});
 			},
 			{ shouldContinue },
 			storage,
@@ -563,31 +587,39 @@ function collectVibeChildIds(bytes: Uint8Array, ids: Set<string>): number {
 	// `parseChunk` costs time in its whole input even when it stops at the first bad line, so after a
 	// malformed record each parse gets a newline-cut window, not the rest of the buffer.
 	let window = Number.POSITIVE_INFINITY;
-	while (consumed < bytes.length) {
-		let input = bytes.subarray(consumed);
-		if (window < input.length) {
-			const cut = input.indexOf(0x0a, window - 1);
-			if (cut !== -1) input = input.subarray(0, cut + 1);
-		}
-		const partial = consumed + input.length < bytes.length;
-		const { values, error, read, done } = Bun.JSONL.parseChunk(input);
-		for (const id of persistedVibeChildIds(values)) ids.add(id);
-		if (error) {
-			// A malformed record is skipped through the next newline.
-			const newline = input.indexOf(0x0a, read);
-			if (newline === -1) break;
-			consumed += newline + 1;
-			window = VIBE_INDEX_RECOVERY_WINDOW;
-			continue;
-		}
-		if (read === 0) {
-			// A record longer than the window: widen it. Otherwise the record is unfinished.
-			if (!partial) break;
-			window *= 2;
-			continue;
-		}
-		consumed += done ? input.length : read;
-		if (partial) window *= 2;
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(consumed < bytes.length)) return BREAK;
+			let input = bytes.subarray(consumed);
+			if (window < input.length) {
+				const cut = input.indexOf(0x0a, window - 1);
+				if (cut !== -1) input = input.subarray(0, cut + 1);
+			}
+			const partial = consumed + input.length < bytes.length;
+			const { values, error, read, done } = Bun.JSONL.parseChunk(input);
+			each(persistedVibeChildIds(values), id => {
+				ids.add(id);
+			});
+			if (error) {
+				// A malformed record is skipped through the next newline.
+				const newline = input.indexOf(0x0a, read);
+				if (newline === -1) return BREAK;
+				consumed += newline + 1;
+				window = VIBE_INDEX_RECOVERY_WINDOW;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			}
+			if (read === 0) {
+				// A record longer than the window: widen it. Otherwise the record is unfinished.
+				if (!partial) return BREAK;
+				window *= 2;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			}
+			consumed += done ? input.length : read;
+			if (partial) window *= 2;
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	return consumed;
 }
@@ -633,22 +665,26 @@ async function indexVibeChildIds(
 		// Bytes read past `offset` that are not a whole record yet.
 		const sink = new ConcatSink();
 		const chunk = Buffer.allocUnsafe(VIBE_INDEX_READ_BYTES);
-		while (position < size) {
-			if (!shouldContinue()) return { index: previous, ids: previous?.ids ?? new Set() };
-			const { bytesRead } = await handle.read(chunk, 0, Math.min(chunk.length, size - position), position);
-			if (bytesRead === 0) break;
-			position += bytesRead;
-			const bytes = chunk.subarray(0, bytesRead);
-			sink.append(bytes);
-			// Only newline-ended bytes are parsed, and only once a read ends a line: an unfinished record
-			// is not re-parsed on every read.
-			if (bytes.lastIndexOf(0x0a) === -1) continue;
-			const pending = sink.flush()!;
-			const consumed = collectVibeChildIds(pending.subarray(0, pending.lastIndexOf(0x0a) + 1), ids);
-			if (consumed === 0) continue;
-			boundary = boundaryAfter(boundary, pending.subarray(0, consumed));
-			offset += consumed;
-			sink.consume(consumed);
+		{
+			const walked = await unfoldAsync(async (): Promise<Returned<VibeChildScan> | Break | undefined> => {
+				if (!(position < size)) return BREAK;
+				if (!shouldContinue()) return returning({ index: previous, ids: previous?.ids ?? new Set() });
+				const { bytesRead } = await handle.read(chunk, 0, Math.min(chunk.length, size - position), position);
+				if (bytesRead === 0) return BREAK;
+				position += bytesRead;
+				const bytes = chunk.subarray(0, bytesRead);
+				sink.append(bytes);
+				// Only newline-ended bytes are parsed, and only once a read ends a line: an unfinished record
+				// is not re-parsed on every read.
+				if (bytes.lastIndexOf(0x0a) === -1) return;
+				const pending = sink.flush()!;
+				const consumed = collectVibeChildIds(pending.subarray(0, pending.lastIndexOf(0x0a) + 1), ids);
+				if (consumed === 0) return;
+				boundary = boundaryAfter(boundary, pending.subarray(0, consumed));
+				offset += consumed;
+				sink.consume(consumed);
+			});
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 		const index = { dev: stat.dev, ino: stat.ino, offset, boundary, ids };
 		const rest = sink.flush();
@@ -680,10 +716,10 @@ async function readPersistedVibeChildIds(
 			() => undefined,
 		),
 	);
-	for (const oldest of vibeChildIndexes.keys()) {
-		if (vibeChildIndexes.size <= MAX_VIBE_CHILD_INDEXES) break;
+	first(vibeChildIndexes.keys(), oldest => {
+		if (vibeChildIndexes.size <= MAX_VIBE_CHILD_INDEXES) return BREAK;
 		vibeChildIndexes.delete(oldest);
-	}
+	});
 	return (await next).ids;
 }
 
@@ -723,21 +759,26 @@ export async function scanPersistedSubagents(
 	if (!hydrateHistory || !shouldContinue()) return;
 	let nextTranscript = 0;
 	const workers = Array.from({ length: Math.min(4, transcripts.length) }, async () => {
-		for (;;) {
-			if (!shouldContinue()) return;
-			const index = nextTranscript++;
-			const transcript = transcripts[index];
-			if (!transcript) return;
-			const ref = registry.get(transcript.id);
-			if (!ref || ref.sessionFile !== transcript.sessionFile || agentTranscriptStorage(ref) !== storage) continue;
-			const stamp = await transcriptStamp(transcript.sessionFile, storage);
-			if (stamp !== undefined && historyStamps.get(ref) === stamp) continue;
-			const history = await readPersistedAgentHistory(transcript, shouldContinue, storage);
-			if (!shouldContinue()) return;
-			if (registry.get(transcript.id) !== ref) continue;
-			if (registry.setHistory(transcript.id, history, transcript.sessionFile) && stamp !== undefined) {
-				historyStamps.set(ref, stamp);
-			}
+		{
+			return (
+				await unfoldAsync(async () => {
+					if (!shouldContinue()) return returning(undefined);
+					const index = nextTranscript++;
+					const transcript = transcripts[index];
+					if (!transcript) return returning(undefined);
+					const ref = registry.get(transcript.id);
+					if (!ref || ref.sessionFile !== transcript.sessionFile || agentTranscriptStorage(ref) !== storage)
+						return;
+					const stamp = await transcriptStamp(transcript.sessionFile, storage);
+					if (stamp !== undefined && historyStamps.get(ref) === stamp) return;
+					const history = await readPersistedAgentHistory(transcript, shouldContinue, storage);
+					if (!shouldContinue()) return returning(undefined);
+					if (registry.get(transcript.id) !== ref) return;
+					if (registry.setHistory(transcript.id, history, transcript.sessionFile) && stamp !== undefined) {
+						historyStamps.set(ref, stamp);
+					}
+				})
+			).value;
 		}
 	});
 	await Promise.all(workers);
@@ -769,204 +810,211 @@ async function registerPersistedSubagentsFromDir(
 	}
 	if (!shouldContinue()) return;
 	const childDirectories = new Set<string>();
-	for (const entry of entries) {
+	each(entries, entry => {
 		if (typeof entry !== "string" && entry.isDirectory()) childDirectories.add(entry.name);
-	}
+	});
 	const resolvedDir = storage ? path.resolve(dir) : dir;
 	let entriesSinceYield = 0;
-	for (const entry of entries) {
-		if (!shouldContinue()) return;
-		if (++entriesSinceYield >= 16) {
-			entriesSinceYield = 0;
-			await Bun.sleep(0);
-		}
-		if (!shouldContinue()) return;
-		const name =
-			typeof entry === "string" ? directChildKeyName(resolvedDir, entry) : entry.isFile() ? entry.name : undefined;
-		if (!name || !isSubSessionTranscriptName(name, { includeAdvisors: true })) continue;
-		const sessionFile = typeof entry === "string" ? entry : path.join(dir, name);
-		// The advisor transcript is observability-only: register it as a non-peer
-		// `advisor` kind under its owning session so the Hub can show its read-only
-		// transcript, but it never joins agent-facing rosters and is not revivable.
-		if (isAdvisorTranscriptName(name)) {
-			const owner = parentId ?? MAIN_AGENT_ID;
-			// `__advisor.jsonl` → the default advisor (no slug); `__advisor.<slug>.jsonl`
-			// → a named advisor, keyed and labeled by its slug.
-			const slug = name === ADVISOR_TRANSCRIPT_FILENAME ? "" : name.slice("__advisor.".length, -".jsonl".length);
-			const advisorId = slug ? `${owner}/advisor:${slug}` : `${owner}/advisor`;
-			const displayName = slug ? `advisor:${slug}` : "advisor";
-			const existing = registry.get(advisorId);
-			// Never clobber a non-advisor ref that happens to share this id (a freak
-			// user task literally named `<owner>/advisor`): leave it, skip the advisor.
-			if (existing && existing.kind !== "advisor") continue;
-			if (!existing || existing.sessionFile !== sessionFile || agentTranscriptStorage(existing) !== storage) {
-				const [metadata, rootId] = await Promise.all([
-					readPersistedAgentMetadata(sessionFile, [], storage),
-					rootSessionId(),
-				]);
-				if (!shouldContinue()) return;
-				// The id is reused across `/new`; refresh it to the current session's file.
-				if (existing) registry.unregister(advisorId);
-				registry.register({
-					id: advisorId,
-					displayName,
-					kind: "advisor",
-					parentId: owner,
-					session: null,
-					sessionFile,
-					sessionStorage: storage,
-					activity: metadata.activity,
-					createdAt: metadata.createdAt,
-					lastActivity: metadata.lastActivity,
-					history: { ...metadata.history, readOnly: true, rootSessionId: rootId },
-					status: "parked",
-				});
-				owned?.set(advisorId, sessionFile);
-				transcripts.push({
-					id: advisorId,
-					sessionFile,
-					createdAt: metadata.createdAt,
-					lastActivity: metadata.lastActivity,
-				});
-			} else if (existing) {
-				owned?.set(advisorId, sessionFile);
-				transcripts.push({
-					id: advisorId,
-					sessionFile,
-					createdAt: existing.createdAt,
-					lastActivity: existing.lastActivity,
-				});
+	{
+		const walked1 = await firstAsync(entries, async entry => {
+			if (!shouldContinue()) return returning(undefined);
+			if (++entriesSinceYield >= 16) {
+				entriesSinceYield = 0;
+				await Bun.sleep(0);
 			}
-			continue;
-		}
-		const id = name.slice(0, -6);
-		const existing = registry.get(id);
-		const sameStorage = !!existing && agentTranscriptStorage(existing) === storage;
-		if ((!sameStorage || existing?.sessionFile !== sessionFile) && (await vibeOwned()).has(id)) continue;
-		let tombstoned = false;
-		try {
-			if (storage) tombstoned = await storage.exists(getAgentTombstonePath(sessionFile));
-			else {
-				await fs.promises.access(getAgentTombstonePath(sessionFile));
-				tombstoned = true;
+			if (!shouldContinue()) return returning(undefined);
+			const name =
+				typeof entry === "string"
+					? directChildKeyName(resolvedDir, entry)
+					: entry.isFile()
+						? entry.name
+						: undefined;
+			if (!name || !isSubSessionTranscriptName(name, { includeAdvisors: true })) return;
+			const sessionFile = typeof entry === "string" ? entry : path.join(dir, name);
+			// The advisor transcript is observability-only: register it as a non-peer
+			// `advisor` kind under its owning session so the Hub can show its read-only
+			// transcript, but it never joins agent-facing rosters and is not revivable.
+			if (isAdvisorTranscriptName(name)) {
+				const owner = parentId ?? MAIN_AGENT_ID;
+				// `__advisor.jsonl` → the default advisor (no slug); `__advisor.<slug>.jsonl`
+				// → a named advisor, keyed and labeled by its slug.
+				const slug = name === ADVISOR_TRANSCRIPT_FILENAME ? "" : name.slice("__advisor.".length, -".jsonl".length);
+				const advisorId = slug ? `${owner}/advisor:${slug}` : `${owner}/advisor`;
+				const displayName = slug ? `advisor:${slug}` : "advisor";
+				const existing = registry.get(advisorId);
+				// Never clobber a non-advisor ref that happens to share this id (a freak
+				// user task literally named `<owner>/advisor`): leave it, skip the advisor.
+				if (existing && existing.kind !== "advisor") return;
+				if (!existing || existing.sessionFile !== sessionFile || agentTranscriptStorage(existing) !== storage) {
+					const [metadata, rootId] = await Promise.all([
+						readPersistedAgentMetadata(sessionFile, [], storage),
+						rootSessionId(),
+					]);
+					if (!shouldContinue()) return returning(undefined);
+					// The id is reused across `/new`; refresh it to the current session's file.
+					if (existing) registry.unregister(advisorId);
+					registry.register({
+						id: advisorId,
+						displayName,
+						kind: "advisor",
+						parentId: owner,
+						session: null,
+						sessionFile,
+						sessionStorage: storage,
+						activity: metadata.activity,
+						createdAt: metadata.createdAt,
+						lastActivity: metadata.lastActivity,
+						history: { ...metadata.history, readOnly: true, rootSessionId: rootId },
+						status: "parked",
+					});
+					owned?.set(advisorId, sessionFile);
+					transcripts.push({
+						id: advisorId,
+						sessionFile,
+						createdAt: metadata.createdAt,
+						lastActivity: metadata.lastActivity,
+					});
+				} else if (existing) {
+					owned?.set(advisorId, sessionFile);
+					transcripts.push({
+						id: advisorId,
+						sessionFile,
+						createdAt: existing.createdAt,
+						lastActivity: existing.lastActivity,
+					});
+				}
+				return;
 			}
-		} catch (error) {
-			// A missing tombstone is the normal case. Any other fault (EACCES/
-			// EMFILE/EIO) is transient: surface it so the roster latch drops and
-			// the next call retries instead of silently skipping this transcript.
-			if (isFilesystemError(error)) throw error;
-		}
-		if (!shouldContinue()) return;
-		const replaceable =
-			existing !== undefined &&
-			existing.kind === "sub" &&
-			existing.status === "parked" &&
-			existing.session === null &&
-			typeof existing.sessionFile === "string" &&
-			(!sameStorage || !sessionFileBelongsToRoot(existing.sessionFile, rootSessionFile));
-		if (existing && !replaceable) {
-			// A fork or rewind can copy a running, idle or killed transcript without
-			// detaching its source ref (a killed one revived after the copy runs again
-			// from its source). The copy keeps the source transcript's header id; a
-			// separately created same-id agent does not. Report only proven copies,
-			// and never replace the live owner.
-			if (
-				sameStorage &&
+			const id = name.slice(0, -6);
+			const existing = registry.get(id);
+			const sameStorage = !!existing && agentTranscriptStorage(existing) === storage;
+			if ((!sameStorage || existing?.sessionFile !== sessionFile) && (await vibeOwned()).has(id)) return;
+			let tombstoned = false;
+			try {
+				if (storage) tombstoned = await storage.exists(getAgentTombstonePath(sessionFile));
+				else {
+					await fs.promises.access(getAgentTombstonePath(sessionFile));
+					tombstoned = true;
+				}
+			} catch (error) {
+				// A missing tombstone is the normal case. Any other fault (EACCES/
+				// EMFILE/EIO) is transient: surface it so the roster latch drops and
+				// the next call retries instead of silently skipping this transcript.
+				if (isFilesystemError(error)) throw error;
+			}
+			if (!shouldContinue()) return returning(undefined);
+			const replaceable =
+				existing !== undefined &&
 				existing.kind === "sub" &&
-				existing.sessionFile !== null &&
-				existing.sessionFile !== sessionFile &&
-				existing.status !== "parked"
-			) {
-				const [sourceHeaderId, copiedHeaderId] = await Promise.all([
-					readPersistedHeaderId(existing.sessionFile, storage),
-					readPersistedHeaderId(sessionFile, storage),
-				]);
-				if (!shouldContinue()) return;
-				if (sourceHeaderId !== undefined && sourceHeaderId === copiedHeaderId && registry.get(id) === existing) {
-					onCopiedRef?.(existing);
+				existing.status === "parked" &&
+				existing.session === null &&
+				typeof existing.sessionFile === "string" &&
+				(!sameStorage || !sessionFileBelongsToRoot(existing.sessionFile, rootSessionFile));
+			if (existing && !replaceable) {
+				// A fork or rewind can copy a running, idle or killed transcript without
+				// detaching its source ref (a killed one revived after the copy runs again
+				// from its source). The copy keeps the source transcript's header id; a
+				// separately created same-id agent does not. Report only proven copies,
+				// and never replace the live owner.
+				if (
+					sameStorage &&
+					existing.kind === "sub" &&
+					existing.sessionFile !== null &&
+					existing.sessionFile !== sessionFile &&
+					existing.status !== "parked"
+				) {
+					const [sourceHeaderId, copiedHeaderId] = await Promise.all([
+						readPersistedHeaderId(existing.sessionFile, storage),
+						readPersistedHeaderId(sessionFile, storage),
+					]);
+					if (!shouldContinue()) return returning(undefined);
+					if (sourceHeaderId !== undefined && sourceHeaderId === copiedHeaderId && registry.get(id) === existing) {
+						onCopiedRef?.(existing);
+					}
 				}
-			}
-			if (sameStorage && existing.sessionFile === sessionFile) {
-				// A fork that copied this tree moved the live ref onto its own id; its transcript still names this root.
-				const rootId = await rootSessionId();
-				if (!shouldContinue()) return;
-				if (rootId !== undefined && existing.history?.rootSessionId !== rootId) {
-					registry.setHistory(id, { rootSessionId: rootId }, sessionFile);
-				}
-				owned?.set(id, sessionFile);
-				transcripts.push({
-					id,
-					sessionFile,
-					createdAt: existing.createdAt,
-					lastActivity: existing.lastActivity,
-				});
-			}
-		} else {
-			const expected = existing ?? null;
-			const [metadata, rootId] = await Promise.all([
-				readPersistedAgentMetadata(
-					sessionFile,
-					storage ? [] : nestedPatchFilesFor(dir, name, entries as readonly fs.Dirent[]),
-					storage,
-				),
-				rootSessionId(),
-			]);
-			if (!shouldContinue()) return;
-			// Metadata reads yield. A spawn may claim the id while this scan is
-			// inspecting the file; never replace that live generation with a
-			// transcript-derived parked ref.
-			const current = registry.get(id);
-			const stillUnclaimed = expected === null && !current;
-			const stillReplaceable =
-				expected !== null && current === expected && current.status === "parked" && current.session === null;
-			// SessionManager.open writes title+session before createAgentSession
-			// claims the id. Parking that stub makes the spawn's expectedAgentRef:null
-			// CAS fail with "already owned by another session generation".
-			if ((stillUnclaimed || stillReplaceable) && !(metadata.incomplete && !tombstoned)) {
-				const input = {
-					id,
-					displayName: id,
-					kind: "sub" as const,
-					parentId: parentId ?? MAIN_AGENT_ID,
-					session: null,
-					sessionFile,
-					sessionStorage: storage,
-					activity: metadata.activity,
-					createdAt: metadata.createdAt,
-					lastActivity: metadata.lastActivity,
-					history: { ...metadata.history, rootSessionId: rootId },
-					status: tombstoned ? ("aborted" as const) : ("parked" as const),
-					...(metadata.ranElsewhere ? { runsElsewhere: true as const } : {}),
-				};
-				const vacated = stillUnclaimed || (expected !== null && registry.unregister(id, expected));
-				if (vacated && registry.registerIfAvailable(input, null)) {
-					const ref = registry.get(id);
+				if (sameStorage && existing.sessionFile === sessionFile) {
+					// A fork that copied this tree moved the live ref onto its own id; its transcript still names this root.
+					const rootId = await rootSessionId();
+					if (!shouldContinue()) return returning(undefined);
+					if (rootId !== undefined && existing.history?.rootSessionId !== rootId) {
+						registry.setHistory(id, { rootSessionId: rootId }, sessionFile);
+					}
 					owned?.set(id, sessionFile);
 					transcripts.push({
 						id,
 						sessionFile,
-						createdAt: ref?.createdAt,
-						lastActivity: ref?.lastActivity,
+						createdAt: existing.createdAt,
+						lastActivity: existing.lastActivity,
 					});
 				}
+			} else {
+				const expected = existing ?? null;
+				const [metadata, rootId] = await Promise.all([
+					readPersistedAgentMetadata(
+						sessionFile,
+						storage ? [] : nestedPatchFilesFor(dir, name, entries as readonly fs.Dirent[]),
+						storage,
+					),
+					rootSessionId(),
+				]);
+				if (!shouldContinue()) return returning(undefined);
+				// Metadata reads yield. A spawn may claim the id while this scan is
+				// inspecting the file; never replace that live generation with a
+				// transcript-derived parked ref.
+				const current = registry.get(id);
+				const stillUnclaimed = expected === null && !current;
+				const stillReplaceable =
+					expected !== null && current === expected && current.status === "parked" && current.session === null;
+				// SessionManager.open writes title+session before createAgentSession
+				// claims the id. Parking that stub makes the spawn's expectedAgentRef:null
+				// CAS fail with "already owned by another session generation".
+				if ((stillUnclaimed || stillReplaceable) && !(metadata.incomplete && !tombstoned)) {
+					const input = {
+						id,
+						displayName: id,
+						kind: "sub" as const,
+						parentId: parentId ?? MAIN_AGENT_ID,
+						session: null,
+						sessionFile,
+						sessionStorage: storage,
+						activity: metadata.activity,
+						createdAt: metadata.createdAt,
+						lastActivity: metadata.lastActivity,
+						history: { ...metadata.history, rootSessionId: rootId },
+						status: tombstoned ? ("aborted" as const) : ("parked" as const),
+						...(metadata.ranElsewhere ? { runsElsewhere: true as const } : {}),
+					};
+					const vacated = stillUnclaimed || (expected !== null && registry.unregister(id, expected));
+					if (vacated && registry.registerIfAvailable(input, null)) {
+						const ref = registry.get(id);
+						owned?.set(id, sessionFile);
+						transcripts.push({
+							id,
+							sessionFile,
+							createdAt: ref?.createdAt,
+							lastActivity: ref?.lastActivity,
+						});
+					}
+				}
 			}
-		}
-		// A transcript stem is not proof of a child directory: "." and ".."
-		// revisit ancestors, and symlinks can point back into the same tree.
-		if (storage ? id && id !== "." && id !== ".." : childDirectories.has(id)) {
-			await registerPersistedSubagentsFromDir(
-				registry,
-				sessionFile.slice(0, -6),
-				id,
-				vibeOwned,
-				rootSessionId,
-				transcripts,
-				shouldContinue,
-				rootSessionFile,
-				storage,
-				owned,
-				onCopiedRef,
-			);
-		}
+			// A transcript stem is not proof of a child directory: "." and ".."
+			// revisit ancestors, and symlinks can point back into the same tree.
+			if (storage ? id && id !== "." && id !== ".." : childDirectories.has(id)) {
+				await registerPersistedSubagentsFromDir(
+					registry,
+					sessionFile.slice(0, -6),
+					id,
+					vibeOwned,
+					rootSessionId,
+					transcripts,
+					shouldContinue,
+					rootSessionFile,
+					storage,
+					owned,
+					onCopiedRef,
+				);
+			}
+		});
+		if (walked1) return walked1.value;
 	}
 }

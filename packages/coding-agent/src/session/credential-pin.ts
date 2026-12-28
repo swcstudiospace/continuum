@@ -19,6 +19,7 @@
 
 import type { AuthStorage } from "./auth-storage";
 import type { SessionManager } from "./session-manager";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Account fields shared by `OAuthAccountIdentity` and `OAuthAccountSummary`. */
 interface CredentialPinIdentity {
@@ -84,15 +85,15 @@ export function recordCredentialPin(
  * through to usage ranking.
  */
 export function seedCredentialPins(authStorage: AuthStorage, sessionManager: SessionManager, sessionId: string): void {
-	for (const [provider, pin] of sessionManager.getCredentialPins()) {
+	each(sessionManager.getCredentialPins(), ([provider, pin]) => {
 		const accounts = authStorage.oauth.accounts(provider, sessionId);
-		if (accounts.length === 0) continue;
+		if (accounts.length === 0) return;
 		const match = accounts.find(account => credentialPinHash(provider, account) === pin.hash);
-		if (!match) continue;
+		if (!match) return;
 		const active = accounts.find(account => account.active);
-		if (active && (active !== match || (active.lastUsedAtMs ?? 0) >= pin.lastUsedAt)) continue;
+		if (active && (active !== match || (active.lastUsedAtMs ?? 0) >= pin.lastUsedAt)) return;
 		authStorage.sessions.pin(provider, sessionId, match.credentialId, {
 			restoredAtMs: pin.lastUsedAt,
 		});
-	}
+	});
 }

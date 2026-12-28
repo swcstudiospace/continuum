@@ -23,6 +23,16 @@ import type {
 	SessionMessageEntry,
 } from "./session-entries";
 import { SessionManager } from "./session-manager";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	forAwait,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 interface CodexThreadRow {
 	id: string;
@@ -94,19 +104,19 @@ function imageFromUrl(value: unknown, detail: unknown): ImageContent | undefined
 function responseContent(value: unknown): Array<TextContent | ImageContent> {
 	if (!Array.isArray(value)) return [];
 	const content: Array<TextContent | ImageContent> = [];
-	for (const item of value) {
-		if (!isRecord(item)) continue;
+	each(value, item => {
+		if (!isRecord(item)) return;
 		const type = stringField(item, "type");
 		const text = stringField(item, "text");
 		if ((type === "input_text" || type === "output_text" || type === "text") && text !== undefined) {
 			content.push({ type: "text", text });
-			continue;
+			return;
 		}
 		if (type === "input_image") {
 			const image = imageFromUrl(item.image_url, item.detail);
 			if (image) content.push(image);
 		}
-	}
+	});
 	return content;
 }
 
@@ -143,15 +153,15 @@ function toolOutputContent(value: unknown): Array<TextContent | ImageContent> {
 
 function reasoningContent(payload: Record<string, unknown>): ThinkingContent[] {
 	const parts: ThinkingContent[] = [];
-	for (const key of ["summary", "content"]) {
+	each(["summary", "content"], key => {
 		const value = payload[key];
-		if (!Array.isArray(value)) continue;
-		for (const item of value) {
-			if (!isRecord(item)) continue;
+		if (!Array.isArray(value)) return;
+		each(value, item => {
+			if (!isRecord(item)) return;
 			const text = stringField(item, "text");
 			if (text) parts.push({ type: "thinking", thinking: text });
-		}
-	}
+		});
+	});
 	return parts;
 }
 
@@ -174,13 +184,23 @@ function assistantMessage(
 }
 
 async function firstJsonRecord(filePath: string): Promise<Record<string, unknown> | undefined> {
-	for await (const { value } of readForeignJsonRecords(filePath)) return value;
+	{
+		const walked = await forAwait(
+			readForeignJsonRecords(filePath),
+			async ({ value }): Promise<Returned<Record<string, unknown> | undefined> | undefined> => {
+				return returning(value);
+			},
+		);
+		if (walked) return walked.value;
+	}
 	return undefined;
 }
 
 async function readJsonLines(filePath: string): Promise<Record<string, unknown>[]> {
 	const records: Record<string, unknown>[] = [];
-	for await (const { value } of readForeignJsonRecords(filePath)) records.push(value);
+	await forAwait(readForeignJsonRecords(filePath), async ({ value }) => {
+		records.push(value);
+	});
 	return records;
 }
 
@@ -206,15 +226,17 @@ async function rolloutFiles(directory: string): Promise<string[]> {
 		return [];
 	}
 	const names = new Set<string>();
-	for (const entry of entries) names.add(entry.name);
+	each(entries, entry => {
+		names.add(entry.name);
+	});
 	const files: string[] = [];
-	for (const entry of entries) {
+	await eachAsync(entries, async entry => {
 		const child = path.join(directory, entry.name);
 		if (entry.isDirectory()) files.push(...(await rolloutFiles(child)));
-		else if (!entry.isFile()) continue;
+		else if (!entry.isFile()) return;
 		else if (entry.name.endsWith(".jsonl")) files.push(child);
 		else if (entry.name.endsWith(".jsonl.zst") && !names.has(entry.name.slice(0, -".zst".length))) files.push(child);
-	}
+	});
 	return files;
 }
 
@@ -242,12 +264,12 @@ async function loadIndex(root: string): Promise<Map<string, CodexIndexRow>> {
 	} catch {
 		return index;
 	}
-	for (const record of records) {
+	each(records, record => {
 		const id = stringField(record, "id");
 		const threadName = stringField(record, "thread_name");
 		const updatedAt = stringField(record, "updated_at");
 		if (id && threadName && updatedAt) index.set(id, { id, thread_name: threadName, updated_at: updatedAt });
-	}
+	});
 	return index;
 }
 
@@ -341,11 +363,11 @@ function convertedResponseItem(
 function itemText(content: unknown): string | undefined {
 	if (!Array.isArray(content)) return undefined;
 	let text = "";
-	for (const part of content) {
+	each(content, part => {
 		if (isRecord(part) && (part.type === "text" || part.type === "Text") && typeof part.text === "string") {
 			text += part.text;
 		}
-	}
+	});
 	return text || undefined;
 }
 
@@ -377,15 +399,15 @@ function convertedItem(
 		}
 		case "Reasoning": {
 			const content: ThinkingContent[] = [];
-			for (const key of ["summary_text", "raw_content"]) {
+			each(["summary_text", "raw_content"], key => {
 				const parts = item[key];
-				if (!Array.isArray(parts)) continue;
-				for (const part of parts) {
+				if (!Array.isArray(parts)) return;
+				each(parts, part => {
 					if (typeof part === "string" && part && !canonical.assistants.has(part)) {
 						content.push({ type: "thinking", thinking: part });
 					}
-				}
-			}
+				});
+			});
 			return content.length > 0 ? { message: assistantMessage(content, timestamp, model, "stop") } : undefined;
 		}
 		default:
@@ -519,27 +541,27 @@ function callExtras(records: Record<string, unknown>[]): Map<string, unknown> {
 	const extras = new Map<string, unknown>();
 	// Calls still waiting for their output, oldest first; a logged item belongs to the newest.
 	const running: { id: string; name: string | undefined }[] = [];
-	for (const record of records) {
+	each(records, record => {
 		const payload = record.payload;
-		if (!isRecord(payload) || typeof payload.type !== "string") continue;
+		if (!isRecord(payload) || typeof payload.type !== "string") return;
 		if (record.type === "response_item") {
 			const callId = stringField(payload, "call_id");
-			if (!callId) continue;
+			if (!callId) return;
 			if (CALL_ITEMS[payload.type]) running.push({ id: callId, name: stringField(payload, "name") });
 			else if (CALL_OUTPUT_ITEMS[payload.type]) {
 				const at = running.findIndex(call => call.id === callId);
 				if (at >= 0) running.splice(at, 1);
 			}
-			continue;
+			return;
 		}
-		if (record.type !== "event_msg") continue;
+		if (record.type !== "event_msg") return;
 		if (payload.type === "patch_apply_end") {
 			const callId = stringField(payload, "call_id");
 			if (callId) extras.set(callId, payload.changes);
-			continue;
+			return;
 		}
 		const call = running.at(-1);
-		if (payload.type !== "item_completed" || !isRecord(payload.item) || !call) continue;
+		if (payload.type !== "item_completed" || !isRecord(payload.item) || !call) return;
 		if (call.name === "exec") {
 			const items = extras.get(call.id);
 			if (Array.isArray(items)) items.push(payload.item);
@@ -547,7 +569,7 @@ function callExtras(records: Record<string, unknown>[]): Map<string, unknown> {
 		} else if (call.name === "apply_patch" && payload.item.type === "FileChange") {
 			extras.set(call.id, payload.item.changes);
 		}
-	}
+	});
 	return extras;
 }
 
@@ -563,9 +585,9 @@ interface CanonicalHistory {
 /** What the user typed, as Codex records each prompt (`user_message` events, `UserMessage` turn items); empty in rollouts that record none. */
 function recordedPrompts(records: Record<string, unknown>[]): Set<string> {
 	const prompts = new Set<string>();
-	for (const record of records) {
+	each(records, record => {
 		const payload = record.payload;
-		if (record.type !== "event_msg" || !isRecord(payload)) continue;
+		if (record.type !== "event_msg" || !isRecord(payload)) return;
 		const text =
 			payload.type === "user_message"
 				? stringField(payload, "message")
@@ -573,7 +595,7 @@ function recordedPrompts(records: Record<string, unknown>[]): Set<string> {
 					? itemText(payload.item.content)
 					: undefined;
 		if (text) prompts.add(text);
-	}
+	});
 	return prompts;
 }
 
@@ -582,8 +604,8 @@ function canonicalHistory(records: Record<string, unknown>[]): CanonicalHistory 
 	const assistants = new Set<string>();
 	const toolCalls = new Set<string>();
 	const items = new Set<string>();
-	for (const record of records) {
-		if (record.type !== "response_item" || !isRecord(record.payload)) continue;
+	each(records, record => {
+		if (record.type !== "response_item" || !isRecord(record.payload)) return;
 		const id = stringField(record.payload, "id");
 		if (id) items.add(id);
 		const callId = stringField(record.payload, "call_id") ?? id;
@@ -591,27 +613,49 @@ function canonicalHistory(records: Record<string, unknown>[]): CanonicalHistory 
 			toolCalls.add(callId);
 		if (record.payload.type === "message") {
 			const text = textFromContent(record.payload.content);
-			if (!text) continue;
+			if (!text) return;
 			if (record.payload.role === "user") users.add(text);
 			else if (record.payload.role === "assistant") assistants.add(text);
 		} else if (record.payload.type === "reasoning") {
-			for (const part of reasoningContent(record.payload)) assistants.add(part.thinking);
+			each(reasoningContent(record.payload), part => {
+				assistants.add(part.thinking);
+			});
 		}
-	}
+	});
 	return { users, assistants, toolCalls, items };
 }
 
 function rollback(records: ConvertedRecord[], turns: number): void {
-	for (let remaining = turns; remaining > 0; remaining--) {
-		let userIndex = -1;
-		for (let index = records.length - 1; index >= 0; index--) {
-			if (records[index].message?.role === "user") {
-				userIndex = index;
-				break;
-			}
+	{
+		let remaining = turns;
+		{
+			const walked1 = unfold(() => {
+				if (!(remaining > 0)) return BREAK;
+				let userIndex = -1;
+				{
+					let cursor = records.length - 1;
+					const spin = (index: number, budget: number): Break | undefined => {
+						if (!(index >= 0)) return BREAK;
+						if (records[index].message?.role === "user") {
+							userIndex = index;
+							return BREAK;
+						}
+
+						if (budget === 0) {
+							cursor = index - 1;
+							return;
+						}
+						return spin(index - 1, budget - 1);
+					};
+					unfold(() => spin(cursor, 64));
+				}
+				if (userIndex < 0) return returning(undefined);
+				records.splice(userIndex);
+
+				remaining--;
+			});
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
-		if (userIndex < 0) return;
-		records.splice(userIndex);
 	}
 }
 
@@ -639,8 +683,8 @@ export class CodexSessionStore implements ForeignSessionStore {
 						)
 						.all();
 					const sessions: ForeignSessionInfo[] = [];
-					for (const row of rows) {
-						if (!row.id || !row.rollout_path || !row.cwd) continue;
+					each(rows, row => {
+						if (!row.id || !row.rollout_path || !row.cwd) return;
 						const rolloutPath = path.isAbsolute(row.rollout_path)
 							? row.rollout_path
 							: path.join(this.#root, row.rollout_path);
@@ -656,7 +700,7 @@ export class CodexSessionStore implements ForeignSessionStore {
 							modified,
 							firstMessage: row.first_user_message ?? undefined,
 						});
-					}
+					});
 					sessions.sort(
 						(left, right) =>
 							right.modified.getTime() - left.modified.getTime() || left.id.localeCompare(right.id),
@@ -674,12 +718,12 @@ export class CodexSessionStore implements ForeignSessionStore {
 		const roots = ["sessions", ".sessions", "archived_sessions"].map(name => path.join(this.#root, name));
 		const files = (await Promise.all(roots.map(rolloutFiles))).flat();
 		const sessions: ForeignSessionInfo[] = [];
-		for (const filePath of files) {
+		await eachAsync(files, async filePath => {
 			const first = await firstJsonRecord(filePath);
-			if (first?.type !== "session_meta" || !isRecord(first.payload)) continue;
+			if (first?.type !== "session_meta" || !isRecord(first.payload)) return;
 			const id = stringField(first.payload, "id") ?? rolloutId(filePath);
 			const cwd = stringField(first.payload, "cwd");
-			if (!cwd) continue;
+			if (!cwd) return;
 			const stat = await fs.promises.stat(filePath);
 			const indexed = index.get(id);
 			const sourceCreated = stringField(first.payload, "timestamp");
@@ -694,7 +738,7 @@ export class CodexSessionStore implements ForeignSessionStore {
 				created,
 				modified,
 			});
-		}
+		});
 		sessions.sort(
 			(left, right) => right.modified.getTime() - left.modified.getTime() || left.id.localeCompare(right.id),
 		);
@@ -724,10 +768,10 @@ export class CodexSessionStore implements ForeignSessionStore {
 		let fallbackTimestamp = info.created.getTime();
 		let title = info.title;
 
-		for (const record of records) {
+		each(records, record => {
 			const timestamp = timestampMillis(record.timestamp, fallbackTimestamp);
 			fallbackTimestamp = Math.max(fallbackTimestamp + 1, timestamp);
-			if (!isRecord(record.payload)) continue;
+			if (!isRecord(record.payload)) return;
 			let item: ConvertedRecord | undefined;
 			if (record.type === "turn_context") {
 				const nextModel = stringField(record.payload, "model");
@@ -762,18 +806,18 @@ export class CodexSessionStore implements ForeignSessionStore {
 					};
 				}
 			}
-			if (!item) continue;
+			if (!item) return;
 			if (item.rollbackTurns) rollback(converted, item.rollbackTurns);
 			else converted.push(item);
 			if (item.followingMessage) converted.push({ message: item.followingMessage });
 			if (item.title) title = item.title;
-		}
+		});
 
 		const tools = new ForeignToolTranslator(this.source);
 		const extras = callExtras(records);
 		let parentId: string | null = null;
 		let ordinal = 0;
-		for (const item of converted) {
+		each(converted, item => {
 			const id = `codex-${(++ordinal).toString(36)}`;
 			const timestamp = new Date(item.message?.timestamp ?? item.timestamp ?? fallbackTimestamp).toISOString();
 			let entry: SessionEntry | undefined;
@@ -835,10 +879,10 @@ export class CodexSessionStore implements ForeignSessionStore {
 				};
 				entry = compactionEntry;
 			}
-			if (!entry) continue;
+			if (!entry) return;
 			manager.ingestReplicatedEntry(entry);
 			parentId = id;
-		}
+		});
 		if (title) await manager.setSessionName(title, "auto", "codex-import");
 		return manager;
 	}

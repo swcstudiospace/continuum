@@ -30,6 +30,17 @@ import type {
 	ThinkingLevelChangeEntry,
 } from "./session-entries";
 import { SessionManager } from "./session-manager";
+import {
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first as firstKernel,
+	firstAsync,
+	forAwait,
+	forInKeys,
+	returning,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Antigravity CLI (`agy`) conversations, as agy 1.5.27 stores them under its app
@@ -177,9 +188,12 @@ function workspaceCwd(value: string): string | undefined {
 	try {
 		const uris: unknown = JSON.parse(value);
 		if (!Array.isArray(uris)) return undefined;
-		for (const uri of uris) {
-			const cwd = typeof uri === "string" ? fileUriPath(uri) : undefined;
-			if (cwd) return cwd;
+		{
+			const walked = firstKernel(uris, (uri): Returned<string | undefined> | undefined => {
+				const cwd = typeof uri === "string" ? fileUriPath(uri) : undefined;
+				if (cwd) return returning(cwd);
+			});
+			if (walked) return walked.value;
 		}
 	} catch {
 		// A malformed index row still names its conversation.
@@ -214,8 +228,8 @@ function readSummaryIndex(root: string, index: Map<string, AgyIndexEntry>): void
 				"SELECT conversation_id, title, preview, step_count, last_modified_time, workspace_uris, parent_conversation_id, raw_summary FROM conversation_summaries",
 			)
 			.all();
-		for (const row of rows) {
-			if (!row.conversation_id) continue;
+		each(rows, row => {
+			if (!row.conversation_id) return;
 			const summary = decodeSummary(row.raw_summary);
 			const created = summary?.createdTime
 				? Number(summary.createdTime.seconds) * 1000 + Math.floor(summary.createdTime.nanos / 1e6)
@@ -234,7 +248,7 @@ function readSummaryIndex(root: string, index: Map<string, AgyIndexEntry>): void
 					summary?.trajectoryMetadata?.sourceMetadata?.hideFromConversationList === true ||
 					summary?.trajectoryType === SIDE_QUESTION_TRAJECTORY,
 			});
-		}
+		});
 	} catch {
 		// An older or locked index leaves the prompt history and transcripts to list from.
 	} finally {
@@ -271,9 +285,9 @@ function trajectoryHidden(root: string, id: string): boolean {
 /** Fills what the summary index lacks from agy's prompt history; it only names conversations the user prompted. */
 async function readHistoryIndex(root: string, index: Map<string, AgyIndexEntry>): Promise<void> {
 	try {
-		for await (const { value } of readForeignJsonRecords(path.join(root, "history.jsonl"))) {
+		await forAwait(readForeignJsonRecords(path.join(root, "history.jsonl")), async ({ value }) => {
 			const id = stringField(value, "conversationId");
-			if (!id || value.type === "slash_command") continue;
+			if (!id || value.type === "slash_command") return;
 			const timestamp = timestampMs(value.timestamp, 0);
 			let entry = index.get(id);
 			if (!entry) {
@@ -283,7 +297,7 @@ async function readHistoryIndex(root: string, index: Map<string, AgyIndexEntry>)
 			entry.firstMessage ??= cleanPreview(stringField(value, "display"));
 			entry.cwd ??= stringField(value, "workspace");
 			if (timestamp > (entry.modified ?? 0)) entry.modified = timestamp;
-		}
+		});
 	} catch {
 		// No history yet.
 	}
@@ -321,14 +335,20 @@ function transcriptCandidates(root: string, id: string): string[] {
 
 /** The most complete transcript form agy left on disk. */
 async function findTranscript(root: string, id: string): Promise<Transcript | undefined> {
-	for (const candidate of transcriptCandidates(root, id)) {
-		try {
-			const stats = await fs.stat(candidate);
-			if (stats.isDirectory() && (await transcriptFiles(candidate)).length === 0) continue;
-			return { path: candidate, modified: stats.mtimeMs };
-		} catch {
-			// Try the next form agy may have left.
-		}
+	{
+		const walked1 = await firstAsync(
+			transcriptCandidates(root, id),
+			async (candidate): Promise<Returned<Transcript | undefined> | undefined> => {
+				try {
+					const stats = await fs.stat(candidate);
+					if (stats.isDirectory() && (await transcriptFiles(candidate)).length === 0) return;
+					return returning({ path: candidate, modified: stats.mtimeMs });
+				} catch {
+					// Try the next form agy may have left.
+				}
+			},
+		);
+		if (walked1) return walked1.value;
 	}
 	return undefined;
 }
@@ -342,18 +362,26 @@ async function transcriptFiles(transcript: string): Promise<string[]> {
 
 async function readSteps(transcript: string): Promise<Record<string, unknown>[]> {
 	const steps: Record<string, unknown>[] = [];
-	for (const file of await transcriptFiles(transcript)) {
-		for await (const { value } of readForeignJsonRecords(file)) steps.push(value);
-	}
+	await eachAsync(await transcriptFiles(transcript), async file => {
+		await forAwait(readForeignJsonRecords(file), async ({ value }) => {
+			steps.push(value);
+		});
+	});
 	return steps;
 }
 
 async function firstStepTime(transcript: string): Promise<number | undefined> {
 	const [first] = await transcriptFiles(transcript);
 	if (!first) return undefined;
-	for await (const { value } of readForeignJsonRecords(first)) {
-		const time = timestampMs(value.created_at, 0);
-		return time > 0 ? time : undefined;
+	{
+		const walked2 = await forAwait(
+			readForeignJsonRecords(first),
+			async ({ value }): Promise<Returned<number | undefined> | undefined> => {
+				const time = timestampMs(value.created_at, 0);
+				return returning(time > 0 ? time : undefined);
+			},
+		);
+		if (walked2) return walked2.value;
 	}
 	return undefined;
 }
@@ -362,7 +390,9 @@ async function firstStepTime(transcript: string): Promise<number | undefined> {
 function orderSteps(steps: Record<string, unknown>[]): Record<string, unknown>[] {
 	if (!steps.every(step => typeof step.step_index === "number")) return steps;
 	const byIndex = new Map<number, Record<string, unknown>>();
-	for (const step of steps) byIndex.set(step.step_index as number, step);
+	each(steps, step => {
+		byIndex.set(step.step_index as number, step);
+	});
 	return [...byIndex.values()].sort((left, right) => (left.step_index as number) - (right.step_index as number));
 }
 
@@ -385,11 +415,11 @@ function checkpointCoverage(root: string, id: string): Map<number, number> {
 				"SELECT idx, step_payload FROM steps WHERE step_type = ? AND coalesce(step_format, 0) = 0",
 			)
 			.all(CHECKPOINT_STEP_TYPE);
-		for (const row of rows) {
-			if (!row.step_payload) continue;
+		each(rows, row => {
+			if (!row.step_payload) return;
 			const end = StepSchema.decode(row.step_payload).checkpoint?.includedStepIndexEnd;
 			if (end !== undefined && end < row.idx) coverage.set(row.idx, end);
-		}
+		});
 	} catch {
 		// The trajectory is optional detail; without it a checkpoint summarizes everything before it.
 	} finally {
@@ -403,11 +433,11 @@ function toolArguments(value: unknown, compact: boolean): Record<string, unknown
 	if (!isRecord(value)) return {};
 	if (!compact) return value;
 	const args: Record<string, unknown> = {};
-	for (const key in value) {
+	each(forInKeys(value), key => {
 		const raw = value[key];
 		if (typeof raw !== "string") {
 			args[key] = raw;
-			continue;
+			return;
 		}
 		try {
 			args[key] = JSON.parse(raw);
@@ -415,7 +445,7 @@ function toolArguments(value: unknown, compact: boolean): Record<string, unknown
 			// Truncation cut the encoded value; keep what survived.
 			args[key] = raw;
 		}
-	}
+	});
 	return args;
 }
 
@@ -449,8 +479,8 @@ async function mediaParts(
 	const images: ImageContent[] = [];
 	const notes: TextContent[] = [];
 	if (!Array.isArray(value)) return { images, notes };
-	for (const item of value) {
-		if (!isRecord(item)) continue;
+	await eachAsync(value, async item => {
+		if (!isRecord(item)) return;
 		const mimeType = stringField(item, "mime_type") ?? "application/octet-stream";
 		const uri = stringField(item, "uri");
 		const file = uri ? fileUriPath(uri) : undefined;
@@ -458,7 +488,7 @@ async function mediaParts(
 		if (image === "missing" || !file) notes.push({ type: "text", text: `[attachment unavailable: ${mimeType}]` });
 		else if (image) images.push(image);
 		else notes.push({ type: "text", text: `[attachment: ${mimeType} ${file}]` });
-	}
+	});
 	return { images, notes };
 }
 
@@ -563,21 +593,21 @@ export class AgySessionStore implements ForeignSessionStore {
 		const indexed = new Set(index.keys());
 		await readHistoryIndex(this.#root, index);
 		const brain = await fs.readdir(path.join(this.#root, "brain"), { withFileTypes: true }).catch(() => []);
-		for (const entry of brain) {
+		each(brain, entry => {
 			if (entry.isDirectory() && !index.has(entry.name)) index.set(entry.name, {});
-		}
+		});
 		// agy's index has not synced these yet; their own trajectory says whether agy hides them.
-		for (const [id, entry] of index) {
+		each(index, ([id, entry]) => {
 			if (!indexed.has(id)) entry.hidden = trajectoryHidden(this.#root, id);
-		}
+		});
 		// A conversation with no recorded workspace opens where the import was started.
 		const fallbackCwd = process.cwd();
 
 		const sessions: ForeignSessionInfo[] = [];
-		for (const [id, entry] of index) {
-			if (entry.hidden) continue;
+		await eachAsync(index, async ([id, entry]) => {
+			if (entry.hidden) return;
 			const transcript = await findTranscript(this.#root, id);
-			if (!transcript) continue;
+			if (!transcript) return;
 			const created = entry.created ?? (await firstStepTime(transcript.path)) ?? transcript.modified;
 			sessions.push({
 				source: this.source,
@@ -591,7 +621,7 @@ export class AgySessionStore implements ForeignSessionStore {
 				firstMessage: entry.firstMessage,
 				forkedFrom: entry.forkedFrom,
 			});
-		}
+		});
 		return sessions.sort(
 			(left, right) => right.modified.getTime() - left.modified.getTime() || left.id.localeCompare(right.id),
 		);
@@ -605,17 +635,17 @@ export class AgySessionStore implements ForeignSessionStore {
 		let steps: Record<string, unknown>[] = [];
 		let source = info.path;
 		let failure: unknown;
-		for (const candidate of candidates) {
+		await firstAsync(candidates, async candidate => {
 			try {
 				steps = await readSteps(candidate);
 			} catch (error) {
 				if (!isEnoent(error)) failure ??= error;
-				continue;
+				return;
 			}
-			if (steps.length === 0) continue;
+			if (steps.length === 0) return;
 			source = candidate;
-			break;
-		}
+			return BREAK;
+		});
 		if (steps.length === 0) {
 			throw new Error(`Antigravity session ${info.id} at ${info.path} has no readable steps`, { cause: failure });
 		}
@@ -657,7 +687,7 @@ export class AgySessionStore implements ForeignSessionStore {
 			else converted.push(entry);
 		};
 
-		for (const step of steps) {
+		await eachAsync(steps, async step => {
 			const type = stringField(step, "type") ?? "UNSPECIFIED";
 			const source = stringField(step, "source");
 			const status = stringField(step, "status");
@@ -672,11 +702,11 @@ export class AgySessionStore implements ForeignSessionStore {
 			if (type === "USER_INPUT") {
 				closeBatch();
 				const parts = textParts(userRequestText(content), media);
-				if (parts.length === 0) continue;
+				if (parts.length === 0) return;
 				const message: UserMessage = { role: "user", content: parts, timestamp };
 				if (source === "USER_IMPLICIT") message.synthetic = true;
 				converted.push({ item: { kind: "message", message }, stepIndex, timestamp });
-				continue;
+				return;
 			}
 
 			if (type === "PLANNER_RESPONSE") {
@@ -699,9 +729,9 @@ export class AgySessionStore implements ForeignSessionStore {
 				if (content) blocks.push({ type: "text", text: content });
 				blocks.push(...assistantMediaNotes(media));
 				const rawCalls = Array.isArray(step.tool_calls) ? step.tool_calls : [];
-				for (const [ordinal, raw] of rawCalls.entries()) {
+				each(rawCalls.entries(), ([ordinal, raw]) => {
 					const name = isRecord(raw) ? stringField(raw, "name") : undefined;
-					if (!isRecord(raw) || !name) continue;
+					if (!isRecord(raw) || !name) return;
 					const call: ToolCall = {
 						type: "toolCall",
 						id: `agy-${key}-${ordinal}`,
@@ -711,7 +741,7 @@ export class AgySessionStore implements ForeignSessionStore {
 					blocks.push(call);
 					calls[ordinal] = call;
 					pending += 1;
-				}
+				});
 				plannerIndex = stepIndex;
 				resultOrdinal = 0;
 				let stopReason: AssistantMessage["stopReason"];
@@ -719,25 +749,25 @@ export class AgySessionStore implements ForeignSessionStore {
 				else if (status === "CANCELED" || status === "INTERRUPTED") stopReason = "aborted";
 				else stopReason = pending > 0 ? "toolUse" : "stop";
 				// An empty error or aborted turn still records that the turn ended there (`/retry` needs it).
-				if (blocks.length === 0 && stopReason !== "error" && stopReason !== "aborted") continue;
+				if (blocks.length === 0 && stopReason !== "error" && stopReason !== "aborted") return;
 				const message = assistantMessage(blocks, modelLabel, stopReason, timestamp, usage(step));
 				if (stopReason === "error") message.errorMessage = error ?? "Antigravity planner step failed";
 				converted.push({ item: { kind: "message", message }, stepIndex, timestamp });
-				continue;
+				return;
 			}
 
 			if (type === "ERROR_MESSAGE") {
 				const message = assistantMessage(assistantMediaNotes(media), modelLabel, "error", timestamp);
 				message.errorMessage = error ?? (content || "Antigravity reported an error");
 				pushContext({ item: { kind: "message", message }, stepIndex, timestamp });
-				continue;
+				return;
 			}
 
 			if (type === "CHECKPOINT") {
 				closeBatch();
 				const keptAfterStep = stepIndex === undefined ? undefined : coverage.get(stepIndex);
 				converted.push({ item: { kind: "compaction", summary: content, keptAfterStep }, stepIndex, timestamp });
-				continue;
+				return;
 			}
 
 			if (source === "MODEL") {
@@ -760,12 +790,12 @@ export class AgySessionStore implements ForeignSessionStore {
 					};
 					converted.push({ item: { kind: "message", message }, stepIndex, timestamp });
 					if (pending === 0) closeBatch();
-					continue;
+					return;
 				}
 			}
 
 			const parts = textParts(content || error || "", media);
-			if (parts.length === 0) continue;
+			if (parts.length === 0) return;
 			pushContext({
 				item: {
 					kind: "context",
@@ -776,14 +806,14 @@ export class AgySessionStore implements ForeignSessionStore {
 				stepIndex,
 				timestamp,
 			});
-		}
+		});
 		closeBatch();
 
 		const manager = SessionManager.inMemory(info.cwd);
 		const tools = new ForeignToolTranslator(this.source);
 		const ids = converted.map((_, ordinal) => `agy-${(ordinal + 1).toString(36)}`);
 		let parentId: string | null = null;
-		for (const [ordinal, { item, timestamp: time }] of converted.entries()) {
+		each(converted.entries(), ([ordinal, { item, timestamp: time }]) => {
 			const id = ids[ordinal]!;
 			const timestamp = new Date(time).toISOString();
 			let entries: SessionEntry[];
@@ -858,11 +888,11 @@ export class AgySessionStore implements ForeignSessionStore {
 					break;
 				}
 			}
-			for (const entry of entries) {
+			each(entries, entry => {
 				manager.ingestReplicatedEntry(entry);
 				parentId = entry.id;
-			}
-		}
+			});
+		});
 		if (info.title) await manager.setSessionName(info.title, "auto", "agy-import");
 		return manager;
 	}

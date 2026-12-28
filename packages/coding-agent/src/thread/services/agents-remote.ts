@@ -17,6 +17,7 @@ import type { IrcBusApi } from "../../irc/bus";
 import type { AgentSessionHandle } from "../../session/agent-session-handle";
 import { type RemoteObject, remoteClass } from "../rpc";
 import type { AgentLifecycleProtocol, AgentRegistryProtocol, IrcBusProtocol } from "./agents-protocol";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Local listeners fed by one lazily opened remote subscription. */
 class ForwardedListeners<A extends unknown[]> {
@@ -43,13 +44,13 @@ class ForwardedListeners<A extends unknown[]> {
 
 	#emit(args: A): void {
 		// oxlint-disable-next-line unicorn/no-useless-spread -- snapshot: the loop body may add or remove listeners
-		for (const listener of [...this.#listeners]) {
+		each([...this.#listeners], listener => {
 			try {
 				listener(...args);
 			} catch (error) {
 				logger.debug("Forwarded listener threw", { source: this.#label, error: String(error) });
 			}
-		}
+		});
 	}
 }
 

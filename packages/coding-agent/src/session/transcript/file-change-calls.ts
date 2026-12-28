@@ -8,6 +8,7 @@
  */
 import * as path from "node:path";
 import { isRecord } from "@oh-my-pi/pi-utils";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Tools whose results list the files they changed. */
 const REPORTERS: Readonly<Record<string, true>> = { bash: true, eval: true };
@@ -88,10 +89,19 @@ export function changedPaths(dispatch: FileChangeDispatch): string[] {
 function commonDirectory(files: readonly string[]): string | undefined {
 	if (files.length === 0) return undefined;
 	let dir = path.dirname(files[0]!);
-	while (!files.every(file => file.startsWith(dir.endsWith(path.sep) ? dir : `${dir}${path.sep}`))) {
-		const parent = path.dirname(dir);
-		if (parent === dir) return undefined;
-		dir = parent;
+	{
+		const spin = (budget: number): Returned<string | undefined> | Break | undefined => {
+			if (files.every(file => file.startsWith(dir.endsWith(path.sep) ? dir : `${dir}${path.sep}`))) return BREAK;
+			const parent = path.dirname(dir);
+			if (parent === dir) return returning(undefined);
+			dir = parent;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	const cwd = process.cwd();
 	if (dir === path.parse(dir).root || cwd === dir || cwd.startsWith(`${dir}${path.sep}`)) return undefined;

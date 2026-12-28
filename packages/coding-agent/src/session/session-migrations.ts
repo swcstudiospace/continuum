@@ -1,11 +1,26 @@
 import { Snowflake } from "@oh-my-pi/pi-utils";
 import { type CompactionEntry, CURRENT_SESSION_VERSION, type FileEntry, type SessionHeader } from "./session-entries";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Generate a unique short ID (8 hex chars, collision-checked) */
 export function generateId(byId: { has(id: string): boolean }): string {
-	for (let i = 0; i < 100; i++) {
-		const id = crypto.randomUUID().slice(-8);
-		if (!byId.has(id)) return id;
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Returned<string> | Break | undefined => {
+			if (!(i < 100)) return BREAK;
+			const id = crypto.randomUUID().slice(-8);
+			if (!byId.has(id)) return returning(id);
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return Snowflake.next(); // fallback to full snowflake id
 }
@@ -15,10 +30,10 @@ function migrateV1ToV2(entries: FileEntry[]): void {
 	const ids = new Set<string>();
 	let prevId: string | null = null;
 
-	for (const entry of entries) {
+	each(entries, entry => {
 		if (entry.type === "session") {
 			entry.version = 2;
-			continue;
+			return;
 		}
 
 		entry.id = generateId(ids);
@@ -37,15 +52,15 @@ function migrateV1ToV2(entries: FileEntry[]): void {
 				delete comp.firstKeptEntryIndex;
 			}
 		}
-	}
+	});
 }
 
 /** Migrate v2 → v3: rename hookMessage role to custom. Mutates in place. */
 function migrateV2ToV3(entries: FileEntry[]): void {
-	for (const entry of entries) {
+	each(entries, entry => {
 		if (entry.type === "session") {
 			entry.version = 3;
-			continue;
+			return;
 		}
 
 		if (entry.type === "message") {
@@ -54,7 +69,7 @@ function migrateV2ToV3(entries: FileEntry[]): void {
 				(entry.message as { role: string }).role = "custom";
 			}
 		}
-	}
+	});
 }
 
 /**

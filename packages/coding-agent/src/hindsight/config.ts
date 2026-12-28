@@ -37,6 +37,7 @@ import {
 	cfgHindsightRetainTimeoutMs,
 	cfgHindsightScoping,
 } from "./settings";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export type HindsightScoping = "global" | "per-project" | "per-project-tagged";
 
@@ -96,11 +97,11 @@ const DEFAULT_PREAMBLE =
  */
 export function loadHindsightConfig(settings: Settings): HindsightConfig {
 	const conversationTags: string[] = [];
-	for (const tag of cfgHindsightConversationTags.get(settings)) {
-		if (typeof tag !== "string") continue;
+	each(cfgHindsightConversationTags.get(settings), tag => {
+		if (typeof tag !== "string") return;
 		const trimmed = tag.trim();
 		if (trimmed) conversationTags.push(trimmed);
-	}
+	});
 	const config: HindsightConfig = {
 		hindsightApiUrl: cfgHindsightApiUrl.get(settings),
 		hindsightApiToken: cfgHindsightApiToken.get(settings) ?? null,

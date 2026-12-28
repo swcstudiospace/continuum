@@ -21,6 +21,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { Model } from "@oh-my-pi/pi-ai";
 import { getStatsDbPath, logger } from "@oh-my-pi/pi-utils";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface SnapcompactSavingsRecord {
 	/** Epoch milliseconds when the swap was applied. */
@@ -62,8 +63,8 @@ export function createSnapcompactSavingsRecorder(
 		if (!session) return;
 		const ts = Date.now();
 		const lines: string[] = [];
-		for (const { toolCallId, savedTokens } of savings) {
-			if (savedTokens <= 0 || seen.has(toolCallId)) continue;
+		each(savings, ({ toolCallId, savedTokens }) => {
+			if (savedTokens <= 0 || seen.has(toolCallId)) return;
 			seen.add(toolCallId);
 			lines.push(
 				JSON.stringify({
@@ -75,7 +76,7 @@ export function createSnapcompactSavingsRecorder(
 					savedTokens,
 				} satisfies SnapcompactSavingsRecord),
 			);
-		}
+		});
 		if (lines.length === 0) return;
 		try {
 			if (!dirEnsured) {

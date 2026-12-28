@@ -70,6 +70,7 @@ import type {
 import { matchesUsageAccount } from "@oh-my-pi/pi-ai/auth/usage-report";
 import type { ResetAutoRedeemMode, ResetWindow, ResetWindowModes } from "./settings";
 import { reportMatchesActiveAccount } from "../slash-commands/helpers/active-oauth-account";
+import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A chat window counts as exhausted at `usedFraction >= 0.999` (used_percent >= 99.9). */
 export const WINDOW_EXHAUSTED_MIN_FRACTION = 0.999;
@@ -241,13 +242,13 @@ function soonestAvailableCredit(
 	nowMs: number,
 ): { id: string | undefined; expiresAtMs: number } | undefined {
 	let soonest: { id: string | undefined; expiresAtMs: number } | undefined;
-	for (const credit of credits ?? []) {
-		if ((credit.status ?? "available") !== "available") continue;
-		if (!credit.expiresAt) continue;
+	each(credits ?? [], credit => {
+		if ((credit.status ?? "available") !== "available") return;
+		if (!credit.expiresAt) return;
 		const expiry = Date.parse(credit.expiresAt);
-		if (Number.isNaN(expiry) || expiry <= nowMs) continue;
+		if (Number.isNaN(expiry) || expiry <= nowMs) return;
 		if (soonest === undefined || expiry < soonest.expiresAtMs) soonest = { id: credit.id, expiresAtMs: expiry };
-	}
+	});
 	return soonest;
 }
 
@@ -313,13 +314,13 @@ function codexChatWindows(report: UsageReport): CodexChatWindowSnapshot[] {
  */
 function fullestChatWindow(windows: readonly CodexChatWindowSnapshot[]): CodexChatWindowSnapshot | undefined {
 	let fullest: CodexChatWindowSnapshot | undefined;
-	for (const window of windows) {
-		if (window.usedFraction === undefined || window.usedFraction < 0) continue;
+	each(windows, window => {
+		if (window.usedFraction === undefined || window.usedFraction < 0) return;
 		const top = fullest?.usedFraction ?? 0;
 		if (!fullest || window.usedFraction > top || (window.usedFraction === top && window.window === "weekly")) {
 			fullest = window;
 		}
-	}
+	});
 	return fullest;
 }
 
@@ -330,10 +331,10 @@ export function fullestCodexChatWindow(report: UsageReport): CodexChatWindowSnap
 
 function usedFractionForWindow(snapshot: AccountSnapshot, window: CodexChatWindow): number | undefined {
 	let fullest: number | undefined;
-	for (const entry of snapshot.windows) {
-		if (entry.window !== window || entry.usedFraction === undefined) continue;
+	each(snapshot.windows, entry => {
+		if (entry.window !== window || entry.usedFraction === undefined) return;
 		if (fullest === undefined || entry.usedFraction > fullest) fullest = entry.usedFraction;
-	}
+	});
 	return fullest;
 }
 
@@ -363,8 +364,8 @@ export function planCodexResetRedemptions(input: CodexResetPlanInput): CodexRese
 	}
 
 	const snapshots: AccountSnapshot[] = [];
-	for (const report of input.reports ?? []) {
-		if (report.provider !== "openai-codex") continue;
+	each(input.reports ?? [], report => {
+		if (report.provider !== "openai-codex") return;
 		const accountIdValue = report.metadata?.accountId;
 		const emailValue = report.metadata?.email;
 		const orgIdValue = report.metadata?.orgId;
@@ -376,24 +377,24 @@ export function planCodexResetRedemptions(input: CodexResetPlanInput): CodexRese
 			typeof credentialIdValue === "number" && Number.isInteger(credentialIdValue) ? credentialIdValue : undefined;
 		if (credentialId === undefined) {
 			skipped.push({ accountKey: "*", rule: "account", reason: "credits-unknown" });
-			continue;
+			return;
 		}
 		const accountKey = `openai-codex|${orgId?.trim().toLowerCase() ?? "-"}|${credentialId}`;
 		const isActive =
 			report.metadata?.resetCreditActive === true || reportMatchesActiveAccount(report, input.identity);
 		if (nowMs - report.fetchedAt > REPORT_FRESHNESS_MS) {
 			skipped.push({ accountKey, rule: "account", reason: "stale-report" });
-			continue;
+			return;
 		}
 		const available = report.resetCredits?.availableCount;
 		// Can't verify availability from the snapshot → don't spend (precision over recall).
 		if (available === undefined) {
 			skipped.push({ accountKey, rule: "account", reason: "credits-unknown" });
-			continue;
+			return;
 		}
 		if (available < 1) {
 			skipped.push({ accountKey, rule: "account", reason: "no-credits" });
-			continue;
+			return;
 		}
 		const windows = codexChatWindows(report);
 		const baseLabel = email ?? accountId ?? accountKey;
@@ -416,7 +417,7 @@ export function planCodexResetRedemptions(input: CodexResetPlanInput): CodexRese
 			creditExpiresAtMs: soonestCredit?.expiresAtMs,
 			creditId: soonestCredit?.id,
 		});
-	}
+	});
 
 	const cooledDown = (accountKey: string): boolean => {
 		const lastAt = input.lastAttemptAtByAccount.get(accountKey);
@@ -437,13 +438,13 @@ export function planCodexResetRedemptions(input: CodexResetPlanInput): CodexRese
 			approved: boolean;
 		}
 		const candidates: RestoreCandidate[] = [];
-		for (const snapshot of snapshots) {
+		each(snapshots, snapshot => {
 			const rule = "blocked-account" as const;
 			const skip = (reason: CodexResetSkipReason) => skipped.push({ accountKey: snapshot.accountKey, rule, reason });
 			// Restoring an account the session may not use cannot unblock it.
 			if (input.permitsCredential && !input.permitsCredential(snapshot.target.credentialId)) {
 				skip("outside-account-pool");
-				continue;
+				return;
 			}
 			// Live evidence: the 429 that triggered this pass names the active
 			// account directly, outranking a possibly pre-block report snapshot.
@@ -452,18 +453,18 @@ export function planCodexResetRedemptions(input: CodexResetPlanInput): CodexRese
 			// unless the live block evidence already does.
 			if (!snapshot.limitReached && liveUnblockAtMs === undefined) {
 				skip("not-limit-reached");
-				continue;
+				return;
 			}
 			// Identify the exact exhausted window(s) via usedFraction — never
 			// `status` (see the Decision-2 trap in the module docs). Either
 			// window qualifies: a banked reset also clears a 5h-only block
 			// (openai/codex#28525).
 			const exhausted: CodexChatWindowSnapshot[] = [];
-			for (const window of snapshot.windows) {
+			each(snapshot.windows, window => {
 				if (window.usedFraction !== undefined && window.usedFraction >= WINDOW_EXHAUSTED_MIN_FRACTION) {
 					exhausted.push(window);
 				}
-			}
+			});
 			let unblockAtMs: number;
 			let blockedWindows: ("5h" | "weekly")[];
 			if (exhausted.length > 0) {
@@ -472,20 +473,20 @@ export function planCodexResetRedemptions(input: CodexResetPlanInput): CodexRese
 				// of them means the unblock time is unknown; stay conservative.
 				let latest = Number.NEGATIVE_INFINITY;
 				let invalid: CodexResetSkipReason | undefined;
-				for (const entry of exhausted) {
+				first(exhausted, entry => {
 					if (entry.resetsAt === undefined) {
 						invalid = "no-reset-time";
-						break;
+						return BREAK;
 					}
 					if (entry.resetsAt - nowMs > entry.plausibleMs) {
 						invalid = "reset-implausible";
-						break;
+						return BREAK;
 					}
 					if (entry.resetsAt > latest) latest = entry.resetsAt;
-				}
+				});
 				if (invalid) {
 					skip(invalid);
-					continue;
+					return;
 				}
 				unblockAtMs = latest;
 				blockedWindows = exhausted.map(e => e.window);
@@ -507,46 +508,46 @@ export function planCodexResetRedemptions(input: CodexResetPlanInput): CodexRese
 				// the unblock horizon; a wait that fits a 5h window could be either window.
 				if (liveUnblockAtMs - nowMs > MAX_PLAUSIBLE_WEEKLY_REMAINING_MS) {
 					skip("reset-implausible");
-					continue;
+					return;
 				}
 				unblockAtMs = liveUnblockAtMs;
 				blockedWindows = liveUnblockAtMs - nowMs > MAX_PLAUSIBLE_PRIMARY_REMAINING_MS ? ["weekly"] : [];
 			} else {
 				skip("no-exhausted-window");
-				continue;
+				return;
 			}
 			// Any weekly block governs by the weekly key; no known window needs both keys.
 			const window = blockedWindows.includes("weekly") ? "weekly" : blockedWindows[0];
 			const mode = resetWindowMode(settings.modes, window);
 			if (mode === "no") {
 				skip("window-disabled");
-				continue;
+				return;
 			}
 			const remainingMs = unblockAtMs - nowMs;
 			// Anti-waste: too close to the natural unblock — let it roll over.
 			if (remainingMs < settings.minBlockedMinutes * 60_000) {
 				skip("reset-too-soon");
-				continue;
+				return;
 			}
 			if ((snapshot.availableCount ?? 0) - Math.max(0, Math.trunc(settings.keepCredits)) < 1) {
 				skip("reserve");
-				continue;
+				return;
 			}
 			if (input.attemptedKeys.has(blockedAttemptKey(snapshot.accountKey, unblockAtMs))) {
 				skip("already-attempted");
-				continue;
+				return;
 			}
 			const deferredUntil = input.deferredUntilByKey.get(blockedAttemptKey(snapshot.accountKey, unblockAtMs));
 			if (deferredUntil !== undefined && nowMs < deferredUntil) {
 				skip("deferred");
-				continue;
+				return;
 			}
 			if (cooledDown(snapshot.accountKey)) {
 				skip("cooldown");
-				continue;
+				return;
 			}
 			candidates.push({ snapshot, remainingMs, unblockAtMs, blockedWindows, window, approved: mode === "yes" });
-		}
+		});
 		candidates.sort((a, b) => {
 			if (a.approved !== b.approved) return a.approved ? -1 : 1;
 			// Then the active account: the sticky session credential stays usable.
@@ -587,8 +588,8 @@ export function planCodexResetRedemptions(input: CodexResetPlanInput): CodexRese
 	// --- expiring-credit: salvage every credit that would otherwise die.
 	const salvages: CodexResetAction[] = [];
 	if (!settings.expirySalvage) skipped.push({ accountKey: "*", rule: "expiring-credit", reason: "disabled" });
-	for (const snapshot of settings.expirySalvage ? snapshots : []) {
-		if (snapshot.accountKey === restore?.accountKey) continue; // restore already spends its soonest credit
+	each(settings.expirySalvage ? snapshots : [], snapshot => {
+		if (snapshot.accountKey === restore?.accountKey) return; // restore already spends its soonest credit
 		const rule = "expiring-credit" as const;
 		const skip = (reason: CodexResetSkipReason) => skipped.push({ accountKey: snapshot.accountKey, rule, reason });
 		const expiresAtMs = snapshot.creditExpiresAtMs;
@@ -599,7 +600,7 @@ export function planCodexResetRedemptions(input: CodexResetPlanInput): CodexRese
 			(!imminent && !(settings.salvageHorizonMs > 0 && expiresAtMs - nowMs <= settings.salvageHorizonMs))
 		) {
 			skip("no-expiring-credit");
-			continue;
+			return;
 		}
 		// Broader salvage needs meaningful usage in either chat window. In the
 		// last five minutes, live credit eligibility outranks zero/unknown usage:
@@ -608,25 +609,25 @@ export function planCodexResetRedemptions(input: CodexResetPlanInput): CodexRese
 		const salvageUsedFraction = fullestWindow?.usedFraction;
 		if (resetWindowMode(settings.modes, fullestWindow?.window) === "no") {
 			skip("window-disabled");
-			continue;
+			return;
 		}
 		if (!imminent && (salvageUsedFraction === undefined || salvageUsedFraction < SALVAGE_MIN_USED_FRACTION)) {
 			skip("window-mostly-free");
-			continue;
+			return;
 		}
 		const attemptKey = salvageAttemptKey(snapshot.accountKey, expiresAtMs);
 		if (input.attemptedKeys.has(attemptKey)) {
 			skip("already-attempted");
-			continue;
+			return;
 		}
 		const deferredUntil = input.deferredUntilByKey.get(attemptKey);
 		if (!imminent && deferredUntil !== undefined && nowMs < deferredUntil) {
 			skip("deferred");
-			continue;
+			return;
 		}
 		if (cooledDown(snapshot.accountKey)) {
 			skip("cooldown");
-			continue;
+			return;
 		}
 		salvages.push({
 			reason: "expiring-credit",
@@ -643,7 +644,7 @@ export function planCodexResetRedemptions(input: CodexResetPlanInput): CodexRese
 			creditId: snapshot.creditId,
 			active: snapshot.active,
 		});
-	}
+	});
 	salvages.sort((a, b) => (a.expiresInMs ?? 0) - (b.expiresInMs ?? 0));
 
 	const actions = restore ? [restore, ...salvages] : salvages;

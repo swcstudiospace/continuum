@@ -11,6 +11,7 @@
 import { USER_AGENT, truncate, tryParseJson } from "@oh-my-pi/pi-utils";
 import { isTimeoutError, withTimeoutSignal } from "../utils/fetch-timeout";
 import type { HindsightConfig } from "./config";
+import { BREAK, each, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const DEFAULT_USER_AGENT = USER_AGENT;
 /** Fallback deadlines (ms) applied when the caller supplies no override. */
@@ -523,16 +524,16 @@ export class HindsightApi implements HindsightClientApi {
 		const path = `/v1/default/banks/${encodeURIComponent(bankId)}/mental-models`;
 		const detail = options?.detail ?? "content";
 		const items: MentalModelSummary[] = [];
-		while (true) {
+		await unfoldAsync(async () => {
 			const page = await this.#request<MentalModelListResponse>("GET", path, "listMentalModels", {
 				query: { detail, limit: MENTAL_MODEL_PAGE_SIZE, offset: items.length },
 				signal: options?.signal,
 			});
 			const pageItems = page.items ?? [];
 			items.push(...pageItems);
-			if (pageItems.length < MENTAL_MODEL_PAGE_SIZE) break;
-			if (typeof page.total === "number" && items.length >= page.total) break;
-		}
+			if (pageItems.length < MENTAL_MODEL_PAGE_SIZE) return BREAK;
+			if (typeof page.total === "number" && items.length >= page.total) return BREAK;
+		});
 		return { items, total: items.length };
 	}
 
@@ -724,25 +725,25 @@ function pad3(value: number): string {
 
 function buildQueryString(query: Record<string, unknown>): string {
 	const params = new URLSearchParams();
-	for (const [key, value] of Object.entries(query)) {
-		if (value === undefined || value === null) continue;
+	each(Object.entries(query), ([key, value]) => {
+		if (value === undefined || value === null) return;
 		if (Array.isArray(value)) {
-			for (const item of value) {
-				if (item === undefined || item === null) continue;
+			each(value, item => {
+				if (item === undefined || item === null) return;
 				params.append(key, String(item));
-			}
+			});
 		} else {
 			params.set(key, String(value));
 		}
-	}
+	});
 	return params.toString();
 }
 
 function pruneUndefined(obj: Record<string, unknown>): Record<string, unknown> {
 	const out: Record<string, unknown> = {};
-	for (const [k, v] of Object.entries(obj)) {
+	each(Object.entries(obj), ([k, v]) => {
 		if (v !== undefined) out[k] = v;
-	}
+	});
 	return out;
 }
 

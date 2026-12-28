@@ -11,6 +11,7 @@ import { basename } from "node:path";
 import type { AssistantMessage, Usage } from "@oh-my-pi/pi-ai";
 import { rawHttpRequestDumpPath } from "@oh-my-pi/pi-ai/utils/http-inspector";
 import type { SessionEntry } from "./session-entries";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export const PROVIDER_REFUSAL_CUSTOM_TYPE = "provider_refusal";
 
@@ -72,13 +73,13 @@ export function providerRefusalData(message: AssistantMessage): ProviderRefusalD
  */
 export function demotedReasoningRefusals(entries: readonly SessionEntry[]): Set<string> {
 	const models = new Set<string>();
-	for (const entry of entries) {
-		if (entry.type !== "custom" || entry.customType !== PROVIDER_REFUSAL_CUSTOM_TYPE) continue;
+	each(entries, entry => {
+		if (entry.type !== "custom" || entry.customType !== PROVIDER_REFUSAL_CUSTOM_TYPE) return;
 		const data = entry.data as Partial<ProviderRefusalData> | undefined;
 		if (data?.category === "reasoning_extraction" && (data.demotedReasoningBlocks ?? 0) > 0) {
 			models.add(`${data.provider}/${data.model}`);
 		}
-	}
+	});
 	return models;
 }
 
@@ -134,7 +135,7 @@ export function formatRefusalReport(message: AssistantMessage): string {
 	const fields: string[] = [];
 	let sequence = 0;
 	let previous: number | undefined;
-	for (const row of timeline.events) {
+	each(timeline.events, row => {
 		fields.length = 0;
 		if (row.index !== undefined) {
 			fields.push(`block=${row.index}`);
@@ -182,7 +183,7 @@ export function formatRefusalReport(message: AssistantMessage): string {
 		const gap = previous === undefined ? "-" : (row.elapsedMs - previous).toFixed(3);
 		lines.push(`${++sequence}\t${row.elapsedMs.toFixed(3)}\t${gap}\t${row.event}\t${fields.join(" ") || "-"}`);
 		previous = row.elapsedMs;
-	}
+	});
 	return `${lines.join("\n")}\n`;
 }
 
@@ -206,13 +207,13 @@ function formatRefusalDuration(ms: number): string {
 /** `2 × thinking (30718 chars) · 1 × toolCall` — what streamed before the refusal stopped it. */
 function summarizeRefusedContent(content: AssistantMessage["content"]): string {
 	const counts = new Map<string, { blocks: number; chars: number }>();
-	for (const block of content) {
+	each(content, block => {
 		const seen = counts.get(block.type) ?? { blocks: 0, chars: 0 };
 		seen.blocks += 1;
 		if (block.type === "thinking") seen.chars += block.thinking.length;
 		else if (block.type === "text") seen.chars += block.text.length;
 		counts.set(block.type, seen);
-	}
+	});
 	if (counts.size === 0) return "nothing — the refusal arrived before any content";
 	return [...counts]
 		.map(([type, seen]) => `${seen.blocks} × ${type}${seen.chars > 0 ? ` (${seen.chars} chars)` : ""}`)

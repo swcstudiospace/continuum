@@ -5,6 +5,7 @@
  */
 import type { AssistantMessage, TextContent } from "@oh-my-pi/pi-ai";
 import { lexMarkdown, walkMarkdownTokens } from "@oh-my-pi/pi-tui/text/markdown/lexer";
+import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
 
 /** What resolving and caching links needs from the interactive host. */
 export interface LinkTargetHost {
@@ -36,16 +37,18 @@ function markdownLinkUrls(text: string): string[] {
 /** Distinct Markdown link destinations authored in `message`'s text blocks (each block lexed once per revision). */
 function assistantMessageLinkHrefs(message: AssistantMessage): string[] {
 	const hrefs = new Set<string>();
-	for (const content of message.content) {
-		if (content.type !== "text") continue;
+	each(message.content, content => {
+		if (content.type !== "text") return;
 		const block: TextWithHrefs = content;
 		let memo = block[kHrefs];
 		if (memo?.text !== block.text) {
 			memo = { text: block.text, hrefs: markdownLinkUrls(block.text) };
 			block[kHrefs] = memo;
 		}
-		for (const href of memo.hrefs) hrefs.add(href);
-	}
+		each(memo.hrefs, href => {
+			hrefs.add(href);
+		});
+	});
 	return [...hrefs];
 }
 
@@ -61,22 +64,28 @@ export async function refreshAssistantMessageLinkTargets(
 	const session = host.viewSession as SessionWithTargets;
 	const previous = session[kLinkTargets] ?? EMPTY_LINK_TARGETS;
 	const hrefs = new Set<string>();
-	for (const message of messages) {
-		for (const href of assistantMessageLinkHrefs(message)) hrefs.add(href);
-	}
+	each(messages, message => {
+		each(assistantMessageLinkHrefs(message), href => {
+			hrefs.add(href);
+		});
+	});
 	if (hrefs.size === 0) return previous;
 	const resolved = await host.resolveAssistantMessageLinkHrefs([...hrefs]);
 	let changed = false;
-	for (const href of hrefs) {
+	first(hrefs, href => {
 		if (previous.get(href) !== resolved.get(href)) {
 			changed = true;
-			break;
+			return BREAK;
 		}
-	}
+	});
 	if (!changed) return previous;
 	const next = new Map(previous);
-	for (const href of hrefs) next.delete(href);
-	for (const [href, target] of resolved) next.set(href, target);
+	each(hrefs, href => {
+		next.delete(href);
+	});
+	each(resolved, ([href, target]) => {
+		next.set(href, target);
+	});
 	session[kLinkTargets] = next;
 	return next;
 }
@@ -92,9 +101,9 @@ export function assistantMessageLinkTargets(
 	targets: ReadonlyMap<string, string>,
 ): ReadonlyMap<string, string> {
 	const selected = new Map<string, string>();
-	for (const href of assistantMessageLinkHrefs(message)) {
+	each(assistantMessageLinkHrefs(message), href => {
 		const target = targets.get(href);
 		if (target) selected.set(href, target);
-	}
+	});
 	return selected;
 }
