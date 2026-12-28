@@ -62,6 +62,7 @@ import { buildUsageReportText } from "./helpers/usage-report";
 import type { ParsedSlashCommand, SlashCommandRuntime, SlashCommandSpec, TuiSlashCommandRuntime } from "./types";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 import { StatsNotice } from "../ui/overlays/panels/stats-notice";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const SESSION_INPUT_HINT = "[info|delete|pin [account]|unpin]";
 const SESSION_USAGE = `Usage: /session ${SESSION_INPUT_HINT}`;
@@ -269,11 +270,11 @@ function renderJobsText(session: AgentSession, full: boolean): string {
 	}
 	const now = Date.now();
 	const rows: string[] = [];
-	for (const row of buildJobTree([...tree.running, ...tree.recent], tree.agents, tree.rootId)) {
+	each(buildJobTree([...tree.running, ...tree.recent], tree.agents, tree.rootId), row => {
 		const guide = jobTreeGuide(row, currentTheme().symbols);
 		if (row.kind === "agent") {
 			rows.push(`${guide}${row.agent.id}`);
-			continue;
+			return;
 		}
 		const { job } = row;
 		// A spawned subagent's task job takes the agent's id as its id and label: name it once.
@@ -284,13 +285,15 @@ function renderJobsText(session: AgentSession, full: boolean): string {
 		// What the job is for leads; full mode follows it with what the command does and the whole command.
 		const lines = full ? [job.intent, job.caption, job.command ?? job.label] : [jobDisplayLabel(job)];
 		const indent = jobTreeIndent(row, currentTheme().symbols);
-		for (const entry of lines) {
-			if (!entry) continue;
+		each(lines, entry => {
+			if (!entry) return;
 			const text = shortenEmbeddedPaths(sanitizeText(entry));
-			if (text === job.id) continue;
-			for (const line of text.split("\n")) rows.push(`${indent}${line}`);
-		}
-	}
+			if (text === job.id) return;
+			each(text.split("\n"), line => {
+				rows.push(`${indent}${line}`);
+			});
+		});
+	});
 	// The fence outgrows any run inside a command.
 	const body = rows.join("\n");
 	const fence = markdownFenceFor(body);
@@ -733,7 +736,9 @@ export const BUILTIN_SESSION_SLASH_COMMANDS: ReadonlyArray<SlashCommandSpec> = [
 				return;
 			}
 			const lines = all.map(name => `${active.includes(name) ? "*" : "-"} ${name}`);
-			for (const mounted of runtime.session.getToolCommandEntries()) lines.push(`~ ${mounted.name}`);
+			each(runtime.session.getToolCommandEntries(), mounted => {
+				lines.push(`~ ${mounted.name}`);
+			});
 			await runtime.output(lines.join("\n"));
 		},
 		handleTui: thenClear(ctx => ctx.handleToolsCommand()),

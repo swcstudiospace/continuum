@@ -16,6 +16,7 @@ import {
 	type MentionSourceResult,
 	rankedSourceResult,
 } from "../types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const MAX_SSH_ITEMS = 25;
 const CACHE_TTL_MS = 60_000;
@@ -123,7 +124,7 @@ export class SshMentionSource implements MentionSource {
 		}
 		const lower = q.query.trim().toLowerCase();
 		const scored: Array<{ item: MentionItem; score: number }> = [];
-		for (const host of hosts) {
+		each(hosts, host => {
 			const name = host.name.toLowerCase();
 			let tier: MatchTier | null;
 			let score = 0;
@@ -136,9 +137,9 @@ export class SshMentionSource implements MentionSource {
 				tier = MATCH_TIER.Medium;
 				score = 25;
 			} else tier = null;
-			if (tier === null) continue;
+			if (tier === null) return;
 			scored.push({ item: buildSshItem(host, tier), score });
-		}
+		});
 		scored.sort((a, b) => a.item.tier - b.item.tier || a.score - b.score);
 		return rankedSourceResult("ssh", scored, MAX_SSH_ITEMS, { loading, available: true });
 	}

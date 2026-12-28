@@ -25,6 +25,7 @@ import type {
 } from "./types";
 import { formatByteSize } from "../utils/video";
 import { type LocalProtocolOptions, resolveLocalRoot } from "./local-root";
+import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 export * from "./local-root";
 
@@ -140,14 +141,14 @@ async function listFilesRecursively(rootPath: string): Promise<string[]> {
 	const walk = async (relativeDir: string): Promise<void> => {
 		const entries = await fs.readdir(path.join(rootPath, relativeDir), { withFileTypes: true });
 		const subdirs: Promise<void>[] = [];
-		for (const entry of entries) {
+		each(entries, entry => {
 			const entryPath = path.join(relativeDir, entry.name);
 			if (entry.isDirectory()) {
 				subdirs.push(walk(entryPath));
 			} else if (entry.isFile()) {
 				files.push(entryPath.replaceAll(path.sep, "/"));
 			}
-		}
+		});
 		await Promise.all(subdirs);
 	};
 	await walk("");
@@ -286,21 +287,21 @@ export async function copyLocalArtifacts(sourceRoot: string, destinationRoot: st
 
 async function copyLocalArtifactEntries(sourceDir: string, destinationDir: string): Promise<void> {
 	const entries = await fs.readdir(sourceDir, { withFileTypes: true });
-	for (const entry of entries) {
+	await eachAsync(entries, async entry => {
 		const sourcePath = path.join(sourceDir, entry.name);
 		const destinationPath = path.join(destinationDir, entry.name);
 
 		if (entry.isDirectory()) {
 			await fs.mkdir(destinationPath, { recursive: true });
 			await copyLocalArtifactEntries(sourcePath, destinationPath);
-			continue;
+			return;
 		}
 
 		if (entry.isFile()) {
 			await fs.mkdir(path.dirname(destinationPath), { recursive: true });
 			await fs.copyFile(sourcePath, destinationPath);
 		}
-	}
+	});
 }
 
 /** Resolve a local:// URL to an on-disk path under the active session's local root. */

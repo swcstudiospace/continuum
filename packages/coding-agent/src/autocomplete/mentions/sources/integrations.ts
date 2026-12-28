@@ -20,6 +20,7 @@ import {
 	type MentionSourceResult,
 	rankedSourceResult,
 } from "../types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const MAX_INTEGRATION_ITEMS = 25;
 
@@ -104,13 +105,13 @@ export class IntegrationsMentionSource implements MentionSource {
 		const entries = [...PRELUDE_ENTRIES];
 		const unloaded: string[] = [];
 		if (!manager) return { entries, unloaded };
-		for (const server of manager.getConnectedServers()) {
+		each(manager.getConnectedServers(), server => {
 			const catalog = manager.getServerResources(server);
 			if (!catalog) {
 				unloaded.push(server);
-				continue;
+				return;
 			}
-			for (const resource of catalog.resources) {
+			each(catalog.resources, resource => {
 				const label = (resource.title ?? resource.name ?? resource.uri).trim() || resource.uri;
 				const description = (resource.description ?? "").replace(/\s+/g, " ").trim();
 				entries.push({
@@ -124,15 +125,17 @@ export class IntegrationsMentionSource implements MentionSource {
 					icon: "link",
 					symbol: MENTION_STYLES.integrations.symbol,
 				});
-			}
-		}
+			});
+		});
 		return { entries, unloaded };
 	}
 
 	warm(): void {
 		const manager = this.#manager();
 		if (!manager) return;
-		for (const server of this.#entries(manager).unloaded) void manager.ensureServerResources(server).catch(() => {});
+		each(this.#entries(manager).unloaded, server => {
+			void manager.ensureServerResources(server).catch(() => {});
+		});
 	}
 
 	querySync(q: MentionQuery): MentionSourceResult {
@@ -178,7 +181,7 @@ export class IntegrationsMentionSource implements MentionSource {
 		const lower = trimmed.toLowerCase();
 		const fuzzy = new FuzzyQuery(trimmed);
 		const scored: Array<{ item: MentionItem; score: number }> = [];
-		for (const entry of entries) {
+		each(entries, entry => {
 			const label = entry.label.toLowerCase();
 			const key = entry.key.toLowerCase();
 			let tier: MatchTier | null = null;
@@ -197,9 +200,9 @@ export class IntegrationsMentionSource implements MentionSource {
 					score = 60 + hit.score;
 				}
 			}
-			if (tier === null) continue;
+			if (tier === null) return;
 			scored.push({ item: buildIntegrationItem(entry, tier), score });
-		}
+		});
 		scored.sort((a, b) => a.item.tier - b.item.tier || a.score - b.score);
 		return rankedSourceResult("integrations", scored, MAX_INTEGRATION_ITEMS, { loading, available: true });
 	}

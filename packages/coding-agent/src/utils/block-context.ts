@@ -1,6 +1,7 @@
 import { enclosingBlockBoundaries, warmBlockParse } from "@oh-my-pi/pi-natives";
 import { logger } from "@oh-my-pi/pi-utils";
 import { ensureGrammar } from "./grammars";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const OPEN_TO_CLOSE: Record<string, string> = {
 	"(": ")",
@@ -77,33 +78,44 @@ type ScannerMode = "code" | "single" | "double" | "template" | "blockComment";
 function normalizeLineSpans(spans: readonly LineSpan[], totalLines: number): LineSpan[] {
 	if (totalLines <= 0) return [];
 	const normalized: LineSpan[] = [];
-	for (const span of spans) {
+	each(spans, span => {
 		const startLine = Math.max(1, Math.trunc(span.startLine));
 		const endLine = Math.min(totalLines, Math.trunc(span.endLine));
-		if (endLine < startLine) continue;
+		if (endLine < startLine) return;
 		normalized.push({ startLine, endLine });
-	}
+	});
 	if (normalized.length <= 1) return normalized;
 	normalized.sort((left, right) => left.startLine - right.startLine || left.endLine - right.endLine);
 	const merged: LineSpan[] = [];
-	for (const span of normalized) {
+	each(normalized, span => {
 		const previous = merged[merged.length - 1];
 		if (previous && span.startLine <= previous.endLine + 1) {
 			previous.endLine = Math.max(previous.endLine, span.endLine);
-			continue;
+			return;
 		}
 		merged.push({ ...span });
-	}
+	});
 	return merged;
 }
 
 function visibleLineNumbers(spans: readonly LineSpan[]): Set<number> {
 	const visible = new Set<number>();
-	for (const span of spans) {
-		for (let line = span.startLine; line <= span.endLine; line++) {
-			visible.add(line);
+	each(spans, span => {
+		{
+			let cursor = span.startLine;
+			const spin = (line: number, budget: number): Break | undefined => {
+				if (!(line <= span.endLine)) return BREAK;
+				visible.add(line);
+
+				if (budget === 0) {
+					cursor = line + 1;
+					return;
+				}
+				return spin(line + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
-	}
+	});
 	return visible;
 }
 
@@ -120,14 +132,14 @@ export function spansCoverEveryLine(spans: readonly LineSpan[], totalLines: numb
 function visibleSetToSpans(visible: ReadonlySet<number>): LineSpan[] {
 	const sorted = [...visible].sort((left, right) => left - right);
 	const spans: LineSpan[] = [];
-	for (const line of sorted) {
+	each(sorted, line => {
 		const previous = spans[spans.length - 1];
 		if (previous && line <= previous.endLine + 1) {
 			previous.endLine = line;
-			continue;
+			return;
 		}
 		spans.push({ startLine: line, endLine: line });
-	}
+	});
 	return spans;
 }
 
@@ -160,25 +172,53 @@ function nativeBlockContext(
 	}
 	if (boundaries === null) return null;
 	const context = new Map<number, string>();
-	for (const lineNumber of boundaries) {
-		if (visible.has(lineNumber)) continue;
+	each(boundaries, lineNumber => {
+		if (visible.has(lineNumber)) return;
 		context.set(lineNumber, fullLines[lineNumber - 1] ?? "");
-	}
+	});
 	return context;
 }
 
 function findMatchingStackIndex(stack: readonly StackEntry[], opener: string): number {
-	for (let index = stack.length - 1; index >= 0; index--) {
-		if (stack[index].opener === opener) return index;
+	{
+		let cursor2 = stack.length - 1;
+		const spin2 = (index: number, budget2: number): Returned<number> | Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			if (stack[index].opener === opener) return returning(index);
+
+			if (budget2 === 0) {
+				cursor2 = index - 1;
+				return;
+			}
+			return spin2(index - 1, budget2 - 1);
+		};
+		{
+			const walked = unfold(() => spin2(cursor2, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return -1;
 }
 
 function isHashCommentStart(line: string, index: number): boolean {
 	if (line[index] !== "#") return false;
-	for (let i = 0; i < index; i++) {
-		const ch = line[i];
-		if (ch !== " " && ch !== "\t") return false;
+	{
+		let cursor3 = 0;
+		const spin3 = (i: number, budget3: number): Returned<boolean> | Break | undefined => {
+			if (!(i < index)) return BREAK;
+			const ch = line[i];
+			if (ch !== " " && ch !== "\t") return returning(false);
+
+			if (budget3 === 0) {
+				cursor3 = i + 1;
+				return;
+			}
+			return spin3(i + 1, budget3 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin3(cursor3, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
 	}
 	return true;
 }
@@ -198,108 +238,134 @@ function lexicalBracketContext(fullLines: readonly string[], visible: ReadonlySe
 	// and comments. Without one, no boundary lines can exist and the trailing
 	// visible-line sweep is skipped.
 	let sawBracket = false;
-	for (let lineIndex = 0; lineIndex < fullLines.length; lineIndex++) {
-		const line = fullLines[lineIndex] ?? "";
-		// In code mode a line without brackets, quotes, or comment markers can
-		// neither add boundaries nor change scanner state: skip it char-by-char
-		// cost without a separate pre-scan pass. Other modes still scan every
-		// line so multi-line strings and block comments track their end.
-		if (mode === "code" && !LINE_SCAN_PATTERN.test(line)) continue;
-		const lineNumber = lineIndex + 1;
-		const lineVisible = visible.has(lineNumber);
-		let index = 0;
-		while (index < line.length) {
-			const ch = line[index];
-			const next = index + 1 < line.length ? line[index + 1] : "";
-
-			if (mode === "blockComment") {
-				if (ch === "*" && next === "/") {
-					mode = "code";
-					index += 2;
-					continue;
+	{
+		let cursor4 = 0;
+		const spin5 = (lineIndex: number, budget4: number): Break | undefined => {
+			if (!(lineIndex < fullLines.length)) return BREAK;
+			const line = fullLines[lineIndex] ?? "";
+			// In code mode a line without brackets, quotes, or comment markers can
+			// neither add boundaries nor change scanner state: skip it char-by-char
+			// cost without a separate pre-scan pass. Other modes still scan every
+			// line so multi-line strings and block comments track their end.
+			if (mode === "code" && !LINE_SCAN_PATTERN.test(line)) {
+				if (budget4 === 0) {
+					cursor4 = lineIndex + 1;
+					return;
 				}
-				index++;
-				continue;
+				return spin5(lineIndex + 1, budget4 - 1);
 			}
+			const lineNumber = lineIndex + 1;
+			const lineVisible = visible.has(lineNumber);
+			let index = 0;
+			{
+				const spin4 = (budget5: number): Break | undefined => {
+					if (!(index < line.length)) return BREAK;
+					const ch = line[index];
+					const next = index + 1 < line.length ? line[index + 1] : "";
 
-			if (mode === "single" || mode === "double" || mode === "template") {
-				if (escaped) {
-					escaped = false;
-					index++;
-					continue;
-				}
-				if (ch === "\\") {
-					escaped = true;
-					index++;
-					continue;
-				}
-				if (
-					(mode === "single" && ch === "'") ||
-					(mode === "double" && ch === '"') ||
-					(mode === "template" && ch === "`")
-				) {
-					mode = "code";
-				}
-				index++;
-				continue;
-			}
-
-			if (ch === "/" && next === "/") break;
-			if (ch === "/" && next === "*") {
-				mode = "blockComment";
-				index += 2;
-				continue;
-			}
-			if (isHashCommentStart(line, index)) break;
-			if (ch === "'") {
-				mode = "single";
-				escaped = false;
-				index++;
-				continue;
-			}
-			if (ch === '"') {
-				mode = "double";
-				escaped = false;
-				index++;
-				continue;
-			}
-			if (ch === "`") {
-				mode = "template";
-				escaped = false;
-				index++;
-				continue;
-			}
-
-			if (OPEN_TO_CLOSE[ch]) {
-				sawBracket = true;
-				stack.push({ opener: ch, lineNumber, text: line, visible: lineVisible });
-				index++;
-				continue;
-			}
-
-			const opener = CLOSE_TO_OPEN[ch];
-			if (opener) {
-				const matchIndex = findMatchingStackIndex(stack, opener);
-				if (matchIndex !== -1) {
-					const [matched] = stack.splice(matchIndex);
-					if (matched) {
-						if (lineVisible && !matched.visible) context.set(matched.lineNumber, matched.text);
-						if (matched.visible && !lineVisible) context.set(lineNumber, line);
+					if (mode === "blockComment") {
+						if (ch === "*" && next === "/") {
+							mode = "code";
+							index += 2;
+							return budget5 === 0 ? undefined : spin4(budget5 - 1);
+						}
+						index++;
+						return budget5 === 0 ? undefined : spin4(budget5 - 1);
 					}
-				}
+
+					if (mode === "single" || mode === "double" || mode === "template") {
+						if (escaped) {
+							escaped = false;
+							index++;
+							return budget5 === 0 ? undefined : spin4(budget5 - 1);
+						}
+						if (ch === "\\") {
+							escaped = true;
+							index++;
+							return budget5 === 0 ? undefined : spin4(budget5 - 1);
+						}
+						if (
+							(mode === "single" && ch === "'") ||
+							(mode === "double" && ch === '"') ||
+							(mode === "template" && ch === "`")
+						) {
+							mode = "code";
+						}
+						index++;
+						return budget5 === 0 ? undefined : spin4(budget5 - 1);
+					}
+
+					if (ch === "/" && next === "/") return BREAK;
+					if (ch === "/" && next === "*") {
+						mode = "blockComment";
+						index += 2;
+						return budget5 === 0 ? undefined : spin4(budget5 - 1);
+					}
+					if (isHashCommentStart(line, index)) return BREAK;
+					if (ch === "'") {
+						mode = "single";
+						escaped = false;
+						index++;
+						return budget5 === 0 ? undefined : spin4(budget5 - 1);
+					}
+					if (ch === '"') {
+						mode = "double";
+						escaped = false;
+						index++;
+						return budget5 === 0 ? undefined : spin4(budget5 - 1);
+					}
+					if (ch === "`") {
+						mode = "template";
+						escaped = false;
+						index++;
+						return budget5 === 0 ? undefined : spin4(budget5 - 1);
+					}
+
+					if (OPEN_TO_CLOSE[ch]) {
+						sawBracket = true;
+						stack.push({ opener: ch, lineNumber, text: line, visible: lineVisible });
+						index++;
+						return budget5 === 0 ? undefined : spin4(budget5 - 1);
+					}
+
+					const opener = CLOSE_TO_OPEN[ch];
+					if (opener) {
+						const matchIndex = findMatchingStackIndex(stack, opener);
+						if (matchIndex !== -1) {
+							const [matched] = stack.splice(matchIndex);
+							if (matched) {
+								if (lineVisible && !matched.visible) context.set(matched.lineNumber, matched.text);
+								if (matched.visible && !lineVisible) context.set(lineNumber, line);
+							}
+						}
+					}
+
+					index++;
+
+					return budget5 === 0 ? undefined : spin4(budget5 - 1);
+				};
+				unfold(() => spin4(64));
 			}
 
-			index++;
-		}
+			if (mode === "single" || mode === "double") {
+				mode = "code";
+				escaped = false;
+			}
 
-		if (mode === "single" || mode === "double") {
-			mode = "code";
-			escaped = false;
-		}
+			if (budget4 === 0) {
+				cursor4 = lineIndex + 1;
+				return;
+			}
+			return spin5(lineIndex + 1, budget4 - 1);
+		};
+		unfold(() => spin5(cursor4, 64));
 	}
 	// No openers outside strings/comments means no boundary lines exist;
 	// skip the visible-line sweep entirely.
-	if (sawBracket) for (const lineNumber of visible) context.delete(lineNumber);
+	if (sawBracket)
+		each(visible, lineNumber => {
+			context.delete(lineNumber);
+		});
 	return context;
 }
 
@@ -342,12 +408,14 @@ export function buildLineEntriesWithBlockContext(
 	const context =
 		options.blockContext === false ? new Map<number, string>() : findBlockContextLines(fullLines, visible, source);
 	const allLines = new Set<number>(visible);
-	for (const lineNumber of context.keys()) allLines.add(lineNumber);
+	each(context.keys(), lineNumber => {
+		allLines.add(lineNumber);
+	});
 
 	const sorted = [...allLines].sort((left, right) => left - right);
 	const entries: LineEntry[] = [];
 	let previousLine: number | undefined;
-	for (const lineNumber of sorted) {
+	each(sorted, lineNumber => {
 		if (previousLine !== undefined && lineNumber > previousLine + 1) {
 			entries.push({ kind: "ellipsis" });
 		}
@@ -360,7 +428,7 @@ export function buildLineEntriesWithBlockContext(
 			context: isContext,
 		});
 		previousLine = lineNumber;
-	}
+	});
 
 	return entries;
 }

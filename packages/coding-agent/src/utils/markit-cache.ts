@@ -3,6 +3,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { errorMessage, getDocumentConversionCacheDir, isEnoent, logger } from "@oh-my-pi/pi-utils";
 import packageJson from "../../package.json" with { type: "json" };
+import { BREAK, eachAsync, firstAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Cache schema/format revision. Bumping it changes the on-disk key prefix
@@ -92,7 +93,7 @@ export async function pruneMarkitConversionCache(cacheDir: string): Promise<void
 	// coarse disk-footprint safety valve, so the cheaper policy is intentional.
 	const entries: { path: string; size: number; mtimeMs: number }[] = [];
 	let totalBytes = 0;
-	for (const name of names) {
+	await eachAsync(names, async name => {
 		const entryPath = path.join(cacheDir, name);
 		let stat: Stats;
 		try {
@@ -101,9 +102,9 @@ export async function pruneMarkitConversionCache(cacheDir: string): Promise<void
 			if (!isEnoent(error)) {
 				logger.debug("document conversion cache prune failed", { error: errorMessage(error) });
 			}
-			continue;
+			return;
 		}
-		if (!stat.isFile()) continue;
+		if (!stat.isFile()) return;
 
 		// Sweep orphaned `.tmp` files left by a crash/SIGKILL between writeFile
 		// and rename; they never become `.json` entries, so the size cap would
@@ -112,19 +113,19 @@ export async function pruneMarkitConversionCache(cacheDir: string): Promise<void
 			if (now - stat.mtimeMs > TMP_ORPHAN_MAX_AGE_MS) {
 				await fs.rm(entryPath, { force: true }).catch(() => undefined);
 			}
-			continue;
+			return;
 		}
 
-		if (!name.endsWith(".json")) continue;
+		if (!name.endsWith(".json")) return;
 		entries.push({ path: entryPath, size: stat.size, mtimeMs: stat.mtimeMs });
 		totalBytes += stat.size;
-	}
+	});
 
 	if (totalBytes <= MAX_MARKIT_CONVERSION_CACHE_BYTES) return;
 
 	entries.sort((a, b) => a.mtimeMs - b.mtimeMs);
-	for (const entry of entries) {
-		if (totalBytes <= MAX_MARKIT_CONVERSION_CACHE_BYTES) break;
+	await firstAsync(entries, async entry => {
+		if (totalBytes <= MAX_MARKIT_CONVERSION_CACHE_BYTES) return BREAK;
 		try {
 			await fs.rm(entry.path, { force: true });
 			totalBytes -= entry.size;
@@ -133,7 +134,7 @@ export async function pruneMarkitConversionCache(cacheDir: string): Promise<void
 				logger.debug("document conversion cache prune failed", { error: errorMessage(error) });
 			}
 		}
-	}
+	});
 }
 
 export async function writeMarkitConversionCache(key: string, content: string): Promise<void> {

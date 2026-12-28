@@ -10,6 +10,7 @@ import { sanitizeText } from "@oh-my-pi/pi-utils";
 import type { ResetCreditAccountStatus, ResetCreditRedeemOutcome, ResetCreditTarget } from "../../session/auth-storage";
 import type { ResetUsageAccount } from "../../modes/view-model/overlays/reset-usage-selector";
 import { formatUsageResetWindow, summarizeUsageResetCredits } from "../../session/usage-display";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const CODEX_PROVIDER_ID = "openai-codex";
 const CLAUDE_PROVIDER_ID = "anthropic";
@@ -202,9 +203,9 @@ export function resolveResetUsageTarget(
 		const lines = [
 			`${who}: this account holds saved resets that clear different limits, so name the one to spend. Nothing was spent.`,
 		];
-		for (const credit of choice) {
+		each(choice, credit => {
 			lines.push(`  - ${formatResetCreditLine(account, credit)}`, `    ${creditCommand(command, account, credit)}`);
-		}
+		});
 		return { error: lines.join("\n") };
 	}
 	return { account };
@@ -228,9 +229,9 @@ export function formatResetUsageAccountLine(account: ResetUsageAccount): string 
 	const lines = [
 		`- ${oneLine(account.label)} [${oneLine(account.providerLabel)} · ${account.provider}/${account.target.credentialId}]: ${detail}${account.active ? " (active)" : ""}`,
 	];
-	for (const credit of account.error ? [] : (account.credits ?? [])) {
+	each(account.error ? [] : (account.credits ?? []), credit => {
 		lines.push(`    ${formatResetCreditLine(account, credit)}`);
-	}
+	});
 	return lines.join("\n");
 }
 

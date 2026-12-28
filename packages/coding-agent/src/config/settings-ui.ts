@@ -24,6 +24,7 @@ import { cfgLspLocalBinaries, cfgLspProjectConfig, cfgLspWorkspaceDiagnostics } 
 import { cfgToolsTextToolCalls } from "../session/context-settings";
 import { nativeRendering } from "@oh-my-pi/pi-tui";
 import { terminalCapabilities } from "@oh-my-pi/pi-tui/driver/session";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Condition over the global settings; hidden (false) until they are initialized. */
 function whenSettings(test: (settings: Settings) => boolean): () => boolean {
@@ -79,10 +80,10 @@ function envNote(setting: AnySetting): string {
  */
 export function createSettingsHost(): SettingsHost {
 	const entries: SettingsDisplayEntry[] = [];
-	for (const tab of SETTING_TABS) {
-		for (const setting of orderedSettings()) {
+	each(SETTING_TABS, tab => {
+		each(orderedSettings(), setting => {
 			const ui = setting.ui;
-			if (ui?.tab !== tab) continue;
+			if (ui?.tab !== tab) return;
 			const note = envNote(setting);
 			entries.push({
 				path: setting.id,
@@ -94,8 +95,8 @@ export function createSettingsHost(): SettingsHost {
 				condition: ui.condition ? CONDITIONS[ui.condition] : undefined,
 				optionCondition,
 			});
-		}
-	}
+		});
+	});
 	const resolve = (path: string): AnySetting => {
 		const setting = lookup(path);
 		if (!setting) throw new Error(`Unknown setting: ${path}`);

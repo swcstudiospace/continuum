@@ -6,6 +6,7 @@ import type { KeyEvent } from "@oh-my-pi/pi-tui";
 import type { Keybinding } from "./app-keybindings";
 import { canonicalKeyId, type KeyId } from "./key-id";
 import { getKeybindings, type KeybindingsManager } from "./keybindings";
+import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Keys approval and follow-up fall back to when unbound. */
 const UNBOUND_SUBMIT_KEYS: readonly KeyId[] = ["ctrl+enter", "ctrl+q"];
@@ -13,7 +14,12 @@ const UNBOUND_SUBMIT_KEYS: readonly KeyId[] = ["ctrl+enter", "ctrl+q"];
 /** Whether `event` presses one of `keys`. */
 export function matchesAnyKey(event: KeyEvent, keys: readonly KeyId[]): boolean {
 	if (event.kind === "release") return false;
-	for (const key of keys) if (canonicalKeyId(key) === event.id) return true;
+	{
+		const walked = first(keys, (key): Returned<boolean> | undefined => {
+			if (canonicalKeyId(key) === event.id) return returning(true);
+		});
+		if (walked) return walked.value;
+	}
 	return false;
 }
 
@@ -91,8 +97,18 @@ const SELECT_IDS = [
 export function selectKeyId(event: KeyEvent | string, keybindings: KeybindingsManager = getKeybindings()): string {
 	if (typeof event !== "string" && event.kind === "release") return "";
 	const pressed = typeof event === "string" ? event : event.id;
-	for (const [action, id] of SELECT_IDS) if (keybindings.matchesId(pressed, action)) return id;
-	for (const [, id] of SELECT_IDS) if (pressed === id) return "";
+	{
+		const walked1 = first(SELECT_IDS, ([action, id]): Returned<string> | undefined => {
+			if (keybindings.matchesId(pressed, action)) return returning(id);
+		});
+		if (walked1) return walked1.value;
+	}
+	{
+		const walked2 = first(SELECT_IDS, ([, id]): Returned<string> | undefined => {
+			if (pressed === id) return returning("");
+		});
+		if (walked2) return walked2.value;
+	}
 	return pressed;
 }
 

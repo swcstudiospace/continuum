@@ -24,6 +24,7 @@ import {
 	type MentionSource,
 	type MentionSourceResult,
 } from "../types";
+import { type Break, BREAK, each, first, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const DIR_CACHE_TTL_MS = 2_000;
 const DIR_CACHE_MAX = 100;
@@ -212,11 +213,11 @@ export class FilesMentionSource implements MentionSource {
 			const raw = await fs.promises.readdir(searchDir, { withFileTypes: true });
 			const entries: { name: string; isDirectory: boolean }[] = [];
 			const symlinks: fs.Dirent[] = [];
-			for (const entry of raw) {
-				if (entry.name === ".git" || isOsJunkName(entry.name)) continue;
+			each(raw, entry => {
+				if (entry.name === ".git" || isOsJunkName(entry.name)) return;
 				if (entry.isSymbolicLink()) symlinks.push(entry);
 				else entries.push({ name: entry.name, isDirectory: entry.isDirectory() });
-			}
+			});
 			if (symlinks.length > 0) {
 				const stats = await Promise.all(
 					symlinks.map(entry =>
@@ -226,9 +227,20 @@ export class FilesMentionSource implements MentionSource {
 						),
 					),
 				);
-				for (let i = 0; i < symlinks.length; i++) {
-					const isDir = stats[i];
-					if (typeof isDir === "boolean") entries.push({ name: symlinks[i]!.name, isDirectory: isDir });
+				{
+					let cursor = 0;
+					const spin = (i: number, budget: number): Break | undefined => {
+						if (!(i < symlinks.length)) return BREAK;
+						const isDir = stats[i];
+						if (typeof isDir === "boolean") entries.push({ name: symlinks[i]!.name, isDirectory: isDir });
+
+						if (budget === 0) {
+							cursor = i + 1;
+							return;
+						}
+						return spin(i + 1, budget - 1);
+					};
+					unfold(() => spin(cursor, 64));
 				}
 			}
 			entries.sort((a, b) => Number(b.isDirectory) - Number(a.isDirectory) || a.name.localeCompare(b.name));
@@ -282,8 +294,8 @@ export class FilesMentionSource implements MentionSource {
 	): MentionItem[] {
 		const lowerPrefix = searchPrefix.toLowerCase();
 		const items: MentionItem[] = [];
-		for (const entry of entries) {
-			if (lowerPrefix && !entry.name.toLowerCase().startsWith(lowerPrefix)) continue;
+		first(entries, entry => {
+			if (lowerPrefix && !entry.name.toLowerCase().startsWith(lowerPrefix)) return;
 			const displayPath = `${displayDir}${entry.name}`;
 			const tier = classifyFileTier(searchPrefix || q.query, displayPath, entry.name);
 			items.push(
@@ -296,8 +308,8 @@ export class FilesMentionSource implements MentionSource {
 					lineSuffix: q.fileLineSuffix,
 				}),
 			);
-			if (items.length >= MAX_DIR_ITEMS) break;
-		}
+			if (items.length >= MAX_DIR_ITEMS) return BREAK;
+		});
 		return items;
 	}
 
@@ -314,12 +326,12 @@ export class FilesMentionSource implements MentionSource {
 		if (!this.#isOutsideCwd(trimmed)) {
 			const lowerQuery = trimmed.toLowerCase();
 			const prioritized = [...dirty, ...recentList];
-			for (const relPath of prioritized) {
+			first(prioritized, relPath => {
 				const normalized = relPath.replaceAll("\\", "/");
-				if (seen.has(normalized)) continue;
+				if (seen.has(normalized)) return;
 				const baseName = path.posix.basename(normalized);
-				if (isOsJunkName(baseName)) continue;
-				if (lowerQuery && !subsequenceMatch(lowerQuery, normalized.toLowerCase())) continue;
+				if (isOsJunkName(baseName)) return;
+				if (lowerQuery && !subsequenceMatch(lowerQuery, normalized.toLowerCase())) return;
 				seen.add(normalized);
 				items.push(
 					buildFileItem(normalized, {
@@ -331,8 +343,8 @@ export class FilesMentionSource implements MentionSource {
 						lineSuffix: q.fileLineSuffix,
 					}),
 				);
-				if (items.length >= MAX_FILE_ITEMS) break;
-			}
+				if (items.length >= MAX_FILE_ITEMS) return BREAK;
+			});
 		}
 
 		// Consult cached directory entries synchronously if warm.
@@ -347,12 +359,12 @@ export class FilesMentionSource implements MentionSource {
 				dirty,
 				recentSet,
 			);
-			for (const item of dirItems) {
-				if (seen.has(item.pickerItem.id)) continue;
+			first(dirItems, item => {
+				if (seen.has(item.pickerItem.id)) return;
 				seen.add(item.pickerItem.id);
 				items.push(item);
-				if (items.length >= MAX_DIR_ITEMS) break;
-			}
+				if (items.length >= MAX_DIR_ITEMS) return BREAK;
+			});
 		} else if (trimmed === "") {
 			// Kick off root dir warm so the next frame has full entries.
 			void this.#readDirCached(base);
@@ -362,10 +374,10 @@ export class FilesMentionSource implements MentionSource {
 		// keeps deep workspace files visible immediately on frame 0 without flashing.
 		if (trimmed && !this.#isOutsideCwd(trimmed) && this.#recentFuzzyPool.size > 0 && items.length < MAX_FILE_ITEMS) {
 			const lowerQuery = trimmed.toLowerCase();
-			for (const entry of this.#recentFuzzyPool.values()) {
+			first(this.#recentFuzzyPool.values(), entry => {
 				const id = `file:${entry.isDirectory ? `${entry.displayPath}/` : entry.displayPath}`;
-				if (seen.has(id)) continue;
-				if (!subsequenceMatch(lowerQuery, entry.displayPath.toLowerCase())) continue;
+				if (seen.has(id)) return;
+				if (!subsequenceMatch(lowerQuery, entry.displayPath.toLowerCase())) return;
 				seen.add(id);
 				const baseName = path.posix.basename(entry.displayPath);
 				items.push(
@@ -378,8 +390,8 @@ export class FilesMentionSource implements MentionSource {
 						lineSuffix: q.fileLineSuffix,
 					}),
 				);
-				if (items.length >= MAX_FILE_ITEMS) break;
-			}
+				if (items.length >= MAX_FILE_ITEMS) return BREAK;
+			});
 		}
 
 		items.sort((a, b) => a.tier - b.tier);
@@ -425,12 +437,12 @@ export class FilesMentionSource implements MentionSource {
 			const syncBase = !trimmed ? this.querySync(q).items : [];
 			const seen = new Set<string>();
 			const merged: MentionItem[] = [];
-			for (const item of [...syncBase, ...dirItems]) {
-				if (seen.has(item.pickerItem.id)) continue;
+			first([...syncBase, ...dirItems], item => {
+				if (seen.has(item.pickerItem.id)) return;
 				seen.add(item.pickerItem.id);
 				merged.push(item);
-				if (merged.length >= MAX_DIR_ITEMS) break;
-			}
+				if (merged.length >= MAX_DIR_ITEMS) return BREAK;
+			});
 			const bestTier = bestMatchTier(merged);
 			return {
 				category: "files",
@@ -508,13 +520,13 @@ export class FilesMentionSource implements MentionSource {
 		const lowerFuzzy = fuzzyQuery.toLowerCase();
 		const items: MentionItem[] = [];
 		const seen = new Set<string>();
-		for (const entry of result.matches) {
+		first(result.matches, entry => {
 			const rawPath = entry.path.endsWith("/") ? entry.path.slice(0, -1) : entry.path;
 			const normalized = rawPath.replaceAll("\\", "/");
-			if (/(^|\/)\.git(\/|$)/.test(normalized)) continue;
-			if (lowerFuzzy && !subsequenceMatch(lowerFuzzy, normalized.toLowerCase())) continue;
+			if (/(^|\/)\.git(\/|$)/.test(normalized)) return;
+			if (lowerFuzzy && !subsequenceMatch(lowerFuzzy, normalized.toLowerCase())) return;
 			const displayPath = displayBase ? `${displayBase}${normalized}` : normalized;
-			if (seen.has(displayPath)) continue;
+			if (seen.has(displayPath)) return;
 			seen.add(displayPath);
 			this.#recentFuzzyPool.delete(displayPath);
 			this.#recentFuzzyPool.set(displayPath, { displayPath, isDirectory: entry.isDirectory });
@@ -533,8 +545,8 @@ export class FilesMentionSource implements MentionSource {
 					lineSuffix: q.fileLineSuffix,
 				}),
 			);
-			if (items.length >= MAX_FILE_ITEMS) break;
-		}
+			if (items.length >= MAX_FILE_ITEMS) return BREAK;
+		});
 
 		// Fallback to immediate directory listing if fuzzy returned nothing (e.g. dotfile or exact dir).
 		if (items.length === 0) {

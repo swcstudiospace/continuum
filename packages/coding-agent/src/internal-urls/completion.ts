@@ -7,6 +7,7 @@ import { type AutocompleteItem, subsequenceMatch, subsequenceScore } from "../au
 import { URL_TOKEN_RE } from "../autocomplete/tokens";
 import { InternalUrlRouter } from "./router";
 import type { ResolveContext } from "./types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Upper bound on candidates surfaced in the dropdown. */
 const MAX_URL_SUGGESTIONS = 25;
@@ -76,9 +77,9 @@ export async function getInternalUrlSuggestions(
 
 	const query = ctx.query.toLowerCase();
 	const scored: Array<{ item: AutocompleteItem; score: number }> = [];
-	for (const candidate of candidates) {
+	each(candidates, candidate => {
 		const target = decodeUrlCompletionValue(candidate.value).toLowerCase();
-		if (!subsequenceMatch(query, target)) continue;
+		if (!subsequenceMatch(query, target)) return;
 		scored.push({
 			item: {
 				value: `${ctx.scheme}://${candidate.value}`,
@@ -87,7 +88,7 @@ export async function getInternalUrlSuggestions(
 			},
 			score: subsequenceScore(query, target),
 		});
-	}
+	});
 	if (scored.length === 0) return null;
 
 	scored.sort((a, b) => b.score - a.score);

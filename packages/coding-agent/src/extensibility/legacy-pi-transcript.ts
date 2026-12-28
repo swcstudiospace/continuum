@@ -20,6 +20,8 @@
  */
 
 /** A message-like entry; replay helpers only read entries whose role is `"system"`. */
+import { type Returned, each, first as firstKernel, returning } from "@oh-my-pi/pi-continuum/unfold";
+
 interface TranscriptMessageLike {
 	role: string;
 	content?: unknown;
@@ -47,7 +49,7 @@ export function contentText(content: unknown, separator = "\n"): string {
 	if (typeof content === "string") return content;
 	if (!Array.isArray(content)) return "";
 	const parts: string[] = [];
-	for (const block of content) {
+	each(content, block => {
 		if (
 			typeof block === "object" &&
 			block !== null &&
@@ -58,16 +60,16 @@ export function contentText(content: unknown, separator = "\n"): string {
 		) {
 			parts.push(block.text);
 		}
-	}
+	});
 	return parts.join(separator);
 }
 
 /** Render a system message as a complete prompt: its content followed by its sections. */
 export function getSystemMessageText(message: TranscriptMessageLike): string {
 	const parts = [contentText(message.content)];
-	for (const text of Object.values(message.sections ?? {})) {
+	each(Object.values(message.sections ?? {}), text => {
 		if (text !== null) parts.push(text);
-	}
+	});
 	return parts.filter(part => part.length > 0).join("\n\n");
 }
 
@@ -126,11 +128,15 @@ export function withoutInitialSystemMessage<T extends TranscriptMessageLike>(mes
 /** Resolve the tools available after applying every transcript delta in order. */
 export function getCurrentTools(messages: readonly TranscriptMessageLike[]): TranscriptToolLike[] {
 	const tools = new Map<string, TranscriptToolLike>();
-	for (const message of messages) {
-		if (!isSystemMessage(message)) continue;
-		for (const tool of message.toolsRemoved ?? []) tools.delete(tool.name);
-		for (const tool of message.toolsAdded ?? []) tools.set(tool.name, tool);
-	}
+	each(messages, message => {
+		if (!isSystemMessage(message)) return;
+		each(message.toolsRemoved ?? [], tool => {
+			tools.delete(tool.name);
+		});
+		each(message.toolsAdded ?? [], tool => {
+			tools.set(tool.name, tool);
+		});
+	});
 	return [...tools.values()];
 }
 
@@ -143,16 +149,16 @@ export function getCurrentSystemMessage(messages: readonly TranscriptMessageLike
 	const content: string[] = [];
 	const sections = new Map<string, string | null>();
 	let timestamp: number | undefined;
-	for (const message of messages) {
-		if (!isSystemMessage(message)) continue;
+	each(messages, message => {
+		if (!isSystemMessage(message)) return;
 		timestamp ??= message.timestamp;
 		const text = contentText(message.content);
 		if (text.length > 0) content.push(text);
-		for (const [name, value] of Object.entries(message.sections ?? {})) {
+		each(Object.entries(message.sections ?? {}), ([name, value]) => {
 			if (value === null) sections.delete(name);
 			else sections.set(name, value);
-		}
-	}
+		});
+	});
 	const tools = getCurrentTools(messages);
 	if (timestamp === undefined && tools.length === 0) return undefined;
 	return {
@@ -238,10 +244,12 @@ export function getToolStateChanges(
 /** Every definition referenced by transcript tool state, in first-declaration order. */
 export function getDeclaredTools(messages: readonly TranscriptMessageLike[]): TranscriptToolLike[] {
 	const definitions = new Map<string, TranscriptToolLike>();
-	for (const message of messages) {
-		if (!isSystemMessage(message)) continue;
-		for (const tool of message.toolsAdded ?? []) definitions.set(tool.name, tool);
-	}
+	each(messages, message => {
+		if (!isSystemMessage(message)) return;
+		each(message.toolsAdded ?? [], tool => {
+			definitions.set(tool.name, tool);
+		});
+	});
 	return [...definitions.values()];
 }
 
@@ -256,13 +264,19 @@ export function getDeclaredTools(messages: readonly TranscriptMessageLike[]): Tr
  */
 export function hasToolRedefinitions(messages: readonly TranscriptMessageLike[]): boolean {
 	const declared = new Map<string, TranscriptToolLike>();
-	for (const message of messages) {
-		if (!isSystemMessage(message)) continue;
-		for (const tool of message.toolsAdded ?? []) {
-			const previous = declared.get(tool.name);
-			if (previous !== undefined && !declarationsEqual(previous, tool)) return true;
-			declared.set(tool.name, tool);
-		}
+	{
+		const walked1 = firstKernel(messages, (message): Returned<boolean> | undefined => {
+			if (!isSystemMessage(message)) return;
+			{
+				const walked = firstKernel(message.toolsAdded ?? [], (tool): Returned<boolean> | undefined => {
+					const previous = declared.get(tool.name);
+					if (previous !== undefined && !declarationsEqual(previous, tool)) return returning(true);
+					declared.set(tool.name, tool);
+				});
+				if (walked) return walked;
+			}
+		});
+		if (walked1) return walked1.value;
 	}
 	return false;
 }
@@ -270,13 +284,19 @@ export function hasToolRedefinitions(messages: readonly TranscriptMessageLike[])
 /** Whether tool history contains a removal or same-name redeclaration that an addition-only transport cannot replay. */
 export function hasNonAdditiveToolChanges(messages: readonly TranscriptMessageLike[]): boolean {
 	const declared = new Set<string>();
-	for (const message of messages) {
-		if (!isSystemMessage(message)) continue;
-		if ((message.toolsRemoved?.length ?? 0) > 0) return true;
-		for (const tool of message.toolsAdded ?? []) {
-			if (declared.has(tool.name)) return true;
-			declared.add(tool.name);
-		}
+	{
+		const walked3 = firstKernel(messages, (message): Returned<boolean> | undefined => {
+			if (!isSystemMessage(message)) return;
+			if ((message.toolsRemoved?.length ?? 0) > 0) return returning(true);
+			{
+				const walked2 = firstKernel(message.toolsAdded ?? [], (tool): Returned<boolean> | undefined => {
+					if (declared.has(tool.name)) return returning(true);
+					declared.add(tool.name);
+				});
+				if (walked2) return walked2;
+			}
+		});
+		if (walked3) return walked3.value;
 	}
 	return false;
 }

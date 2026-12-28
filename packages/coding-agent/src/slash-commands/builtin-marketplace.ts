@@ -8,6 +8,7 @@ import { commandConsumed, parseSubcommand, usage } from "./helpers/parse";
 import { clearThen, subcommands } from "./helpers/spec-handlers";
 import { parseMarketplaceInstallArgs, parsePluginScopeArgs } from "./marketplace-install-parser";
 import type { SlashCommandSpec } from "./types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 // Lazy loaders: keep marketplace/plugin/MCP-controller modules off interactive-mode startup
 // until the user actually invokes `/marketplace`, `/plugins`, or `/reload keep`.
@@ -125,14 +126,14 @@ async function runMarketplaceVerb(
 				return true;
 			}
 			const lines = ["Available plugins:"];
-			for (const plugin of plugins) {
+			each(plugins, plugin => {
 				const name = `${plugin.name}${plugin.version ? `@${plugin.version}` : ""}`;
 				if (io.tui) lines.push(`  ${name}${plugin.description ? ` - ${plugin.description}` : ""}`);
 				else {
 					lines.push(`  - ${name}`);
 					if (plugin.description) lines.push(`      ${plugin.description}`);
 				}
-			}
+			});
 			await output(lines.join("\n"));
 			return true;
 		}
@@ -326,20 +327,20 @@ export const BUILTIN_MARKETPLACE_SLASH_COMMANDS: ReadonlyArray<SlashCommandSpec>
 				const npmPlugins = await new PluginManager().list();
 				if (npmPlugins.length > 0) {
 					lines.push("npm plugins:");
-					for (const plugin of npmPlugins) {
+					each(npmPlugins, plugin => {
 						lines.push(`  ${plugin.name}@${plugin.version}${plugin.enabled === false ? " (disabled)" : ""}`);
-					}
+					});
 				}
 				const marketplacePlugins = await (await createMarketplaceManager(runtime)).listInstalledPlugins();
 				if (marketplacePlugins.length > 0) {
 					if (lines.length > 0) lines.push("");
 					lines.push("marketplace plugins:");
-					for (const plugin of marketplacePlugins) {
+					each(marketplacePlugins, plugin => {
 						const entry = plugin.entries[0];
 						const status = entry?.enabled === false ? " (disabled)" : "";
 						const shadowed = plugin.shadowedBy ? " [shadowed]" : "";
 						lines.push(`  ${plugin.id} v${entry?.version ?? "?"}${status} [${plugin.scope}]${shadowed}`);
-					}
+					});
 				}
 				if (lines.length === 0) await runtime.output("No plugins installed");
 				else if (runtime.report) runtime.report("Installed Plugins", lines.join("\n"));

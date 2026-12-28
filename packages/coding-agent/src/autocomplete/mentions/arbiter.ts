@@ -28,6 +28,7 @@ import {
 	type MentionSourceMeta,
 	type MentionSourceResult,
 } from "./types";
+import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
 
 const FILES_WITH_OTHERS_CAP = 6;
 const SECONDARY_CATEGORY_CAP = 2;
@@ -104,8 +105,12 @@ export function arbitrateMentions(
 ): ArbitratedMentions {
 	const byId = new Map<MentionCategoryId, MentionSourceResult>();
 	const metaById = new Map<MentionCategoryId, MentionSourceMeta>();
-	for (const meta of sources) metaById.set(meta.id, meta);
-	for (const res of results) byId.set(res.category, res);
+	each(sources, meta => {
+		metaById.set(meta.id, meta);
+	});
+	each(results, res => {
+		byId.set(res.category, res);
+	});
 
 	// A locked mention lists its category alone, and so does a bare `@`: what Files predicts for
 	// an empty query, without being locked to it (the first typed character searches everything).
@@ -164,14 +169,14 @@ export function arbitrateMentions(
 
 		// Match canonical namespace prefixes (e.g. `@ch` → `@chat:`).
 		const matchingShortcuts: MentionItem[] = [];
-		for (const scope of MENTION_SCOPES) {
+		each(MENTION_SCOPES, scope => {
 			const namespace = scope.namespace;
-			if (!namespace?.startsWith(lower)) continue;
+			if (!namespace?.startsWith(lower)) return;
 			const res = byId.get(scope.category);
 			if (res && (scope.category !== "secrets" || res.available)) {
 				matchingShortcuts.push(makeNamespaceShortcutItem(scope, namespace, res.total));
 			}
-		}
+		});
 
 		// Case 1: Model `:effort`/`:speed` suffix typed or Files has no strong match while one non-file category clearly wins.
 		const topOther = nonFileStrong[0];
@@ -204,8 +209,8 @@ export function arbitrateMentions(
 			}
 
 			// Surface genuinely strong non-file hits below Files (concise cap, never flooding).
-			for (const r of nonFileStrong) {
-				if (remaining <= 0) break;
+			first(nonFileStrong, r => {
+				if (remaining <= 0) return BREAK;
 				const cap = Math.min(filesHasAny ? SECONDARY_CATEGORY_CAP : 5, remaining);
 				selectedSections.push({
 					groupId: r.category,
@@ -214,7 +219,7 @@ export function arbitrateMentions(
 					count: shownCount(r.total),
 				});
 				remaining -= Math.min(cap, r.items.length);
-			}
+			});
 
 			// Surface matching `@category:` shortcuts cleanly when query prefixes a namespace.
 			if (matchingShortcuts.length > 0 && remaining > 0) {
@@ -232,14 +237,14 @@ export function arbitrateMentions(
 					.sort(
 						(a, b) => a.bestTier - b.bestTier || categoryOrderIndex(a.category) - categoryOrderIndex(b.category),
 					);
-				for (const r of fallback.slice(0, 2)) {
+				each(fallback.slice(0, 2), r => {
 					selectedSections.push({
 						groupId: r.category,
 						label: metaById.get(r.category)?.label ?? r.category,
 						items: r.items.slice(0, 4),
 						count: shownCount(r.total),
 					});
-				}
+				});
 			}
 		}
 	}
@@ -250,14 +255,14 @@ export function arbitrateMentions(
 	const seenIds = new Set<string>();
 	const showGroupHeaders = selectedSections.length > 1;
 
-	for (const section of selectedSections) {
+	each(selectedSections, section => {
 		const sectionItems: MentionItem[] = [];
-		for (const item of section.items) {
-			if (seenIds.has(item.pickerItem.id)) continue;
+		each(section.items, item => {
+			if (seenIds.has(item.pickerItem.id)) return;
 			seenIds.add(item.pickerItem.id);
 			sectionItems.push(item);
-		}
-		if (sectionItems.length === 0) continue;
+		});
+		if (sectionItems.length === 0) return;
 		if (showGroupHeaders) {
 			order.push({
 				group: section.groupId,
@@ -265,23 +270,23 @@ export function arbitrateMentions(
 				...(section.count !== undefined ? { count: section.count } : {}),
 			});
 		}
-		for (const item of sectionItems) {
+		each(sectionItems, item => {
 			items.push(item);
 			pickerItems.push(item.pickerItem);
 			order.push(item.pickerItem.id);
-		}
-	}
+		});
+	});
 
 	const loading = results.some(r => r.loading);
 
 	const scopes: MentionScopeView[] = [];
-	for (const def of MENTION_SCOPES) {
-		if (!metaById.has(def.category)) continue;
+	each(MENTION_SCOPES, def => {
+		if (!metaById.has(def.category)) return;
 		const result = byId.get(def.category);
-		if (def.category === "secrets" && result?.available === false) continue;
+		if (def.category === "secrets" && result?.available === false) return;
 		const count = shownCount(result?.total ?? 0);
 		scopes.push({ id: def.id, label: def.label, icon: def.icon, ...(count !== undefined ? { count } : {}) });
-	}
+	});
 	const scopeId = mentionScopeOf(query);
 	const scope = scopes.find(view => view.id === scopeId)?.id;
 	const { typed } = mentionTypedPart(query.trigger, query.prefix);

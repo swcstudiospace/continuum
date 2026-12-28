@@ -20,6 +20,7 @@ import {
 } from "./title-generator";
 import { type Accessor, signal } from "@oh-my-pi/pi-tui";
 import { writeTerminalSequence } from "@oh-my-pi/pi-tui/driver/session";
+import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
 
 /** What a blocked run waits on: an approval (`permission`) or an answer (`question`). */
 export type BlockedKind = "permission" | "question";
@@ -187,16 +188,16 @@ function report(): void {
 /** Write the job records that changed and clear the ones whose job ended. */
 function reportJobs(): void {
 	const next = new Map<string, string>();
-	for (const job of runtime.jobs) {
-		if (next.size === MAX_JOB_RECORDS) break;
+	first(runtime.jobs, job => {
+		if (next.size === MAX_JOB_RECORDS) return BREAK;
 		next.set(`${JOBS_ID}/${jobSegment(job.id)}`, formatJobReport(job));
-	}
-	for (const id of runtime.reportedJobs.keys()) {
+	});
+	each(runtime.reportedJobs.keys(), id => {
 		if (!next.has(id)) writeTerminalSequence(`${OSC_7501}state=clear:id=${id}${ST}`);
-	}
-	for (const [id, sequence] of next) {
+	});
+	each(next, ([id, sequence]) => {
 		if (runtime.reportedJobs.get(id) !== sequence) writeTerminalSequence(sequence);
-	}
+	});
 	runtime.reportedJobs = next;
 }
 

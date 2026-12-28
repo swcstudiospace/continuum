@@ -28,6 +28,7 @@ import type { SlashCommandSpec } from "./types";
 import { cfgBrowserEnabled, cfgBrowserHeadless } from "../tools/browser/settings";
 import { cfgShareRedactSecrets, cfgShareServerUrl, cfgShareStore } from "../commands/settings";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Scheme-less display form of a collab browser deep link, OSC 8 linked to it. */
 function collabBrowserLink(webLink: string, label?: string): string {
@@ -70,7 +71,7 @@ function showCollabLink(ctx: InteractiveModeContext, host: CollabHost, heading: 
 function formatCollabHosts(hosts: CollabHostSnapshot[]): string {
 	const theme = currentTheme();
 	const lines = [theme.fg("success", `${hosts.length} active local Collab host${hosts.length === 1 ? "" : "s"}`)];
-	for (const host of hosts) {
+	each(hosts, host => {
 		const name = host.sessionName ? sanitizeDisplayLine(host.sessionName) : "";
 		const sessionId = sanitizeDisplayLine(host.sessionId);
 		const session = truncateToWidth(name ? `${name} (${sessionId})` : sessionId, TRUNCATE_LENGTHS.LONG);
@@ -94,7 +95,7 @@ function formatCollabHosts(hosts: CollabHostSnapshot[]): string {
 			truncateToWidth(`   ${theme.fg("muted", detail)}`, TRUNCATE_LENGTHS.LINE),
 			`   ${theme.fg("dim", `${APP_NAME} collab link ${host.instanceId}${host.access === "view" ? " --view" : ""}`)}`,
 		);
-	}
+	});
 	return lines.join("\n");
 }
 

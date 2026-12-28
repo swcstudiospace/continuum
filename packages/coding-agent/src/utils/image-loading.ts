@@ -16,6 +16,7 @@ import { noteBlobSourceFile } from "../session/blob-store";
 import { resolveReadPath } from "../tools/path-utils";
 import { formatDimensionNote, type ImageResizeOptions, resizeImage } from "./image-resize";
 import { decodeStillImageJpeg, VideoError } from "./video";
+import { BREAK, eachAsync, iterateAsync, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Largest edge rasterized from SVG before it enters the image pipeline. */
 const SVG_IMAGE_MAX_EDGE_PX = 2048;
@@ -120,15 +121,21 @@ async function normalizeNativeResponsesItem(
 ): Promise<Record<string, unknown>> {
 	const normalizedItem = await normalizeNativeResponsesImagePart(item, autoResize);
 	if (normalizedItem !== item) return normalizedItem as Record<string, unknown>;
-	if (!Array.isArray(item.content)) return item;
+	const parts = item.content;
+	if (!Array.isArray(parts)) return item;
 
 	let content: unknown[] | undefined;
-	for (let index = 0; index < item.content.length; index++) {
-		const part = item.content[index];
-		const normalizedPart = await normalizeNativeResponsesImagePart(part, autoResize);
-		if (normalizedPart !== part) content ??= item.content.slice(0, index);
-		content?.push(normalizedPart);
-	}
+	await iterateAsync(
+		0 as number,
+		index => index < parts.length,
+		index => index + 1,
+		async (index: number) => {
+			const part = parts[index];
+			const normalizedPart = await normalizeNativeResponsesImagePart(part, autoResize);
+			if (normalizedPart !== part) content ??= parts.slice(0, index);
+			content?.push(normalizedPart);
+		},
+	);
 	return content ? { ...item, content } : item;
 }
 
@@ -138,12 +145,17 @@ async function normalizeNativeResponsesHistoryPayload(
 ): Promise<ProviderPayload | undefined> {
 	if (payload?.type !== "openaiResponsesHistory" || !Array.isArray(payload.items)) return payload;
 	let items: Array<Record<string, unknown>> | undefined;
-	for (let index = 0; index < payload.items.length; index++) {
-		const item = payload.items[index]!;
-		const normalizedItem = await normalizeNativeResponsesItem(item, autoResize);
-		if (normalizedItem !== item) items ??= payload.items.slice(0, index);
-		items?.push(normalizedItem);
-	}
+	await iterateAsync(
+		0 as number,
+		index => index < payload.items.length,
+		index => index + 1,
+		async (index: number) => {
+			const item = payload.items[index]!;
+			const normalizedItem = await normalizeNativeResponsesItem(item, autoResize);
+			if (normalizedItem !== item) items ??= payload.items.slice(0, index);
+			items?.push(normalizedItem);
+		},
+	);
 	return items ? { ...payload, items } : payload;
 }
 
@@ -282,7 +294,7 @@ export async function normalizeModelContextImages(
 		? { ...options.resize, excludeWebP: true }
 		: options.resize;
 	const normalized: ImageContent[] = [];
-	for (const image of images) {
+	await eachAsync(images, async image => {
 		try {
 			if (excludesWebP && isWebPImage(image)) {
 				const converted = await memoizedStbImageNormalization(
@@ -293,11 +305,11 @@ export async function normalizeModelContextImages(
 				// preserve one output slot per input. The provider-boundary pass replaces
 				// an undecodable WebP with an omission note before dispatch.
 				normalized.push(converted ?? image);
-				continue;
+				return;
 			}
 			if (!options.autoResize) {
 				normalized.push(image);
-				continue;
+				return;
 			}
 			const resized = await resizeImage(image, resize);
 			normalized.push({ ...image, data: resized.data, mimeType: resized.mimeType });
@@ -306,7 +318,7 @@ export async function normalizeModelContextImages(
 			// user's image block rather than dropping it from the turn.
 			normalized.push(image);
 		}
-	}
+	});
 	return normalized;
 }
 
@@ -323,40 +335,55 @@ export async function normalizeModelContextMessages(
 ): Promise<Message[]> {
 	if (!modelLacksWebpSupport(model)) return messages;
 	let output: Message[] | undefined;
-	for (let messageIndex = 0; messageIndex < messages.length; messageIndex++) {
-		const message = messages[messageIndex]!;
-		const hasNativePayload = message.role === "user" || message.role === "developer";
-		const normalizedProviderPayload = hasNativePayload
-			? await normalizeNativeResponsesHistoryPayload(message.providerPayload, autoResize)
-			: undefined;
-		const providerPayloadChanged = hasNativePayload && normalizedProviderPayload !== message.providerPayload;
-		let content: Array<(typeof message.content)[number]> | undefined;
-		if (typeof message.content !== "string") {
-			for (let partIndex = 0; partIndex < message.content.length; partIndex++) {
-				const part = message.content[partIndex]!;
-				if (part.type !== "image" || !isWebPImage(part)) {
-					content?.push(part);
-					continue;
+	{
+		let messageIndex = 0;
+		await unfoldAsync(async () => {
+			if (!(messageIndex < messages.length)) return BREAK;
+			const message = messages[messageIndex]!;
+			const hasNativePayload = message.role === "user" || message.role === "developer";
+			const normalizedProviderPayload = hasNativePayload
+				? await normalizeNativeResponsesHistoryPayload(message.providerPayload, autoResize)
+				: undefined;
+			const providerPayloadChanged = hasNativePayload && normalizedProviderPayload !== message.providerPayload;
+			let content: Array<(typeof message.content)[number]> | undefined;
+			const source = message.content;
+			if (typeof source !== "string") {
+				await iterateAsync(
+					0 as number,
+					partIndex => partIndex < source.length,
+					partIndex => partIndex + 1,
+					async (partIndex: number) => {
+						const part = source[partIndex]!;
+						if (part.type !== "image" || !isWebPImage(part)) {
+							content?.push(part);
+							return;
+						}
+						content! ??= source.slice(0, partIndex);
+						const normalized = await memoizedStbImageNormalization(part, webpConversionResize(autoResize));
+						content!.push(normalized ?? createUndecodableStbImageOmission());
+					},
+				);
+			}
+			if (!content && !providerPayloadChanged) {
+				messageIndex++;
+				return;
+			}
+			output ??= messages.slice();
+			const normalizedMessage = { ...message, ...(content ? { content } : {}) } as Message;
+			if (normalizedMessage.role === "user" || normalizedMessage.role === "developer") {
+				if (providerPayloadChanged) {
+					normalizedMessage.providerPayload = normalizedProviderPayload;
+				} else if (content) {
+					// Native Responses history takes precedence over message content. If an
+					// image changed but no matching native image was found, discard the opaque
+					// replay payload rather than risk resending stale bytes.
+					delete normalizedMessage.providerPayload;
 				}
-				content ??= message.content.slice(0, partIndex);
-				const normalized = await memoizedStbImageNormalization(part, webpConversionResize(autoResize));
-				content.push(normalized ?? createUndecodableStbImageOmission());
 			}
-		}
-		if (!content && !providerPayloadChanged) continue;
-		output ??= messages.slice();
-		const normalizedMessage = { ...message, ...(content ? { content } : {}) } as Message;
-		if (normalizedMessage.role === "user" || normalizedMessage.role === "developer") {
-			if (providerPayloadChanged) {
-				normalizedMessage.providerPayload = normalizedProviderPayload;
-			} else if (content) {
-				// Native Responses history takes precedence over message content. If an
-				// image changed but no matching native image was found, discard the opaque
-				// replay payload rather than risk resending stale bytes.
-				delete normalizedMessage.providerPayload;
-			}
-		}
-		output[messageIndex] = normalizedMessage;
+			output[messageIndex] = normalizedMessage;
+
+			messageIndex++;
+		});
 	}
 	return output ?? messages;
 }

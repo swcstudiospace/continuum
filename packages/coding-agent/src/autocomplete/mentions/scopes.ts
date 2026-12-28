@@ -6,6 +6,7 @@
 import { MENTION_NAMESPACES, type MentionNamespace, type MentionNamespaceRule } from "./parse";
 import { MENTION_STYLES, type MentionCategoryStyle } from "./style";
 import type { MentionCategoryId, MentionQuery, MentionScopeId } from "./types";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One scope: how the draft names it, what it searches and how it shows. */
 export interface MentionScopeDef {
@@ -44,7 +45,9 @@ export const MENTION_SCOPES: readonly MentionScopeDef[] = [
 ];
 
 const BY_ID = new Map<string, MentionScopeDef>();
-for (const def of MENTION_SCOPES) BY_ID.set(def.id, def);
+each(MENTION_SCOPES, def => {
+	BY_ID.set(def.id, def);
+});
 
 /** Glyph and color of the scope `id`, the color its category's; `undefined` for an unknown id. */
 export function mentionScopeStyle(id: string): MentionCategoryStyle | undefined {
@@ -56,8 +59,11 @@ export function mentionScopeStyle(id: string): MentionCategoryStyle | undefined 
 export function mentionScopeOf(query: MentionQuery): MentionScopeId | undefined {
 	const category = query.syntaxLock;
 	if (!category) return undefined;
-	for (const def of MENTION_SCOPES) {
-		if (def.category === category) return def.id;
+	{
+		const walked = first(MENTION_SCOPES, (def): Returned<MentionScopeId | undefined> | undefined => {
+			if (def.category === category) return returning(def.id);
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }

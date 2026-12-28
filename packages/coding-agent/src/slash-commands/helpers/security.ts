@@ -17,6 +17,7 @@ import type { ParsedSlashCommand, SlashCommandResult, SlashCommandRuntime } from
 import { commandConsumed, parseSubcommand, usage } from "./parse";
 
 import { cfgSecurityEnabled } from "../../tools/settings";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const DISPOSITIONS: ReadonlySet<SecurityDispositionStatus> = new Set([
 	"open",
@@ -59,46 +60,54 @@ function parsePlanOptions(rest: string): SecurityPreflightInput {
 	const includePaths: string[] = [];
 	const excludePaths: string[] = [];
 	const knowledgeBasePaths: string[] = [];
-	let kind: SecurityTargetRequest["kind"] = "repository";
+	let kind = "repository" as SecurityTargetRequest["kind"];
 	let baseRevision: string | undefined;
 	let headRevision: string | undefined;
 	let outputRoot: string | undefined;
 	let archiveExisting = false;
 	let credentialId: number | undefined;
-	for (let index = 0; index < tokens.length; index++) {
-		const token = tokens[index]!;
-		switch (token) {
-			case "--path":
-				includePaths.push(requireToken(tokens, ++index, token));
-				// `--path` scopes the target; it never overrides an explicit --diff/--working-tree selection.
-				if (kind === "repository") kind = "scoped_path";
-				break;
-			case "--exclude":
-				excludePaths.push(requireToken(tokens, ++index, token));
-				break;
-			case "--working-tree":
-				kind = "working_tree";
-				break;
-			case "--diff":
-				kind = "ref_diff";
-				baseRevision = requireToken(tokens, ++index, token);
-				headRevision = requireToken(tokens, ++index, token);
-				break;
-			case "--knowledge-base":
-				knowledgeBasePaths.push(requireToken(tokens, ++index, token));
-				break;
-			case "--output":
-				outputRoot = requireToken(tokens, ++index, token);
-				break;
-			case "--archive-existing":
-				archiveExisting = true;
-				break;
-			case "--credential":
-				credentialId = parsePositiveCredential(requireToken(tokens, ++index, token));
-				break;
-			default:
-				throw new Error(`Unknown security plan option: ${token}`);
-		}
+	{
+		let index = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(index < tokens.length)) return BREAK;
+			const token = tokens[index]!;
+			switch (token) {
+				case "--path":
+					includePaths.push(requireToken(tokens, ++index, token));
+					// `--path` scopes the target; it never overrides an explicit --diff/--working-tree selection.
+					if (kind === "repository") kind = "scoped_path";
+					break;
+				case "--exclude":
+					excludePaths.push(requireToken(tokens, ++index, token));
+					break;
+				case "--working-tree":
+					kind = "working_tree";
+					break;
+				case "--diff":
+					kind = "ref_diff";
+					baseRevision = requireToken(tokens, ++index, token);
+					headRevision = requireToken(tokens, ++index, token);
+					break;
+				case "--knowledge-base":
+					knowledgeBasePaths.push(requireToken(tokens, ++index, token));
+					break;
+				case "--output":
+					outputRoot = requireToken(tokens, ++index, token);
+					break;
+				case "--archive-existing":
+					archiveExisting = true;
+					break;
+				case "--credential":
+					credentialId = parsePositiveCredential(requireToken(tokens, ++index, token));
+					break;
+				default:
+					throw new Error(`Unknown security plan option: ${token}`);
+			}
+
+			index++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	const target: SecurityTargetRequest =
 		kind === "ref_diff"
@@ -154,17 +163,25 @@ async function exportResults(runtime: SlashCommandRuntime, rest: string): Promis
 	const scanId = tokens[0];
 	if (!scanId) throw new Error("export requires <scan-id> --output <path> [--format bundle|sarif|report]");
 	let outputPath: string | undefined;
-	let format: "bundle" | "sarif" | "report" = "bundle";
-	for (let index = 1; index < tokens.length; index++) {
-		const token = tokens[index]!;
-		if (token === "--output") outputPath = requireToken(tokens, ++index, token);
-		else if (token === "--format") {
-			const value = requireToken(tokens, ++index, token);
-			if (value !== "bundle" && value !== "sarif" && value !== "report") {
-				throw new Error(`Unknown export format: ${value}`);
-			}
-			format = value;
-		} else throw new Error(`Unknown export option: ${token}`);
+	let format = "bundle" as "bundle" | "sarif" | "report";
+	{
+		let index = 1;
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(index < tokens.length)) return BREAK;
+			const token = tokens[index]!;
+			if (token === "--output") outputPath = requireToken(tokens, ++index, token);
+			else if (token === "--format") {
+				const value = requireToken(tokens, ++index, token);
+				if (value !== "bundle" && value !== "sarif" && value !== "report") {
+					throw new Error(`Unknown export format: ${value}`);
+				}
+				format = value;
+			} else throw new Error(`Unknown export option: ${token}`);
+
+			index++;
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	if (!outputPath) throw new Error("export requires --output <path>");
 	const store = await SecurityStore.openForCwd(runtime.cwd);
@@ -198,40 +215,52 @@ function parseCloudOptions(rest: string, subcommand: string): CloudCliOptions {
 	const tokens = parseCommandArgs(rest);
 	const options: CloudCliOptions = {};
 	let positionalConsumed = false;
-	for (let index = 0; index < tokens.length; index++) {
-		const token = tokens[index]!;
-		switch (token) {
-			case "--credential":
-				options.credentialId = parsePositiveCredential(requireToken(tokens, ++index, token));
-				break;
-			case "--repo-id":
-				options.repositoryId = requireToken(tokens, ++index, token);
-				break;
-			case "--repo-url":
-				options.repositoryUrl = requireToken(tokens, ++index, token);
-				break;
-			case "--environment":
-				options.environmentId = requireToken(tokens, ++index, token);
-				break;
-			case "--lookback": {
-				const value = requireToken(tokens, ++index, token);
-				if (value === "all") {
-					options.lookbackDays = value;
+	{
+		let index = 0;
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(index < tokens.length)) return BREAK;
+			const token = tokens[index]!;
+			switch (token) {
+				case "--credential":
+					options.credentialId = parsePositiveCredential(requireToken(tokens, ++index, token));
+					break;
+				case "--repo-id":
+					options.repositoryId = requireToken(tokens, ++index, token);
+					break;
+				case "--repo-url":
+					options.repositoryUrl = requireToken(tokens, ++index, token);
+					break;
+				case "--environment":
+					options.environmentId = requireToken(tokens, ++index, token);
+					break;
+				case "--lookback": {
+					const value = requireToken(tokens, ++index, token);
+					if (value === "all") {
+						options.lookbackDays = value;
+						break;
+					}
+					const days = Number(value);
+					if (!Number.isSafeInteger(days) || days < 1) throw new Error(`Invalid lookback: ${value}`);
+					options.lookbackDays = days;
 					break;
 				}
-				const days = Number(value);
-				if (!Number.isSafeInteger(days) || days < 1) throw new Error(`Invalid lookback: ${value}`);
-				options.lookbackDays = days;
-				break;
+				default:
+					if (
+						!token.startsWith("--") &&
+						!positionalConsumed &&
+						(subcommand === "status" || subcommand === "pull")
+					) {
+						options.configurationId = token;
+						positionalConsumed = true;
+						break;
+					}
+					throw new Error(`Unknown security cloud option: ${token}`);
 			}
-			default:
-				if (!token.startsWith("--") && !positionalConsumed && (subcommand === "status" || subcommand === "pull")) {
-					options.configurationId = token;
-					positionalConsumed = true;
-					break;
-				}
-				throw new Error(`Unknown security cloud option: ${token}`);
-		}
+
+			index++;
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 	return options;
 }

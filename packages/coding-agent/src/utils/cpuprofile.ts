@@ -17,6 +17,7 @@
 
 import { isRecord } from "@oh-my-pi/pi-utils";
 import { formatPct, mergeInto, type ProfileNode, type RenderTreeContext, renderProfileNode } from "./profile-tree";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Matches paths the read tool should treat as V8 CPU profiles. */
 export function isCpuProfilePath(filePath: string): boolean {
@@ -64,9 +65,12 @@ export function parseCpuProfile(text: string): CpuProfile | null {
 	const { nodes, startTime, endTime, samples, timeDeltas } = data;
 	if (!Array.isArray(nodes) || nodes.length === 0) return null;
 	if (typeof startTime !== "number" || typeof endTime !== "number") return null;
-	for (const node of nodes) {
-		if (!isRecord(node) || typeof node.id !== "number") return null;
-		if (!isRecord(node.callFrame) || typeof node.callFrame.functionName !== "string") return null;
+	{
+		const walked = first(nodes, (node): Returned<CpuProfile | null> | undefined => {
+			if (!isRecord(node) || typeof node.id !== "number") return returning(null);
+			if (!isRecord(node.callFrame) || typeof node.callFrame.functionName !== "string") return returning(null);
+		});
+		if (walked) return walked.value;
 	}
 	return {
 		nodes: nodes as unknown as CpuProfileNode[],
@@ -121,22 +125,41 @@ function selfMicros(profile: CpuProfile): Map<number, number> {
 	const { samples, timeDeltas } = profile;
 	if (samples && timeDeltas && samples.length > 0) {
 		const n = Math.min(samples.length, timeDeltas.length);
-		for (let i = 0; i < n; i++) {
-			const delta = timeDeltas[i];
-			// V8 occasionally emits negative/zero deltas around timer adjustments.
-			if (typeof delta !== "number" || delta <= 0) continue;
-			const id = samples[i];
-			self.set(id, (self.get(id) ?? 0) + delta);
+		{
+			let cursor = 0;
+			const spin = (i: number, budget: number): Break | undefined => {
+				if (!(i < n)) return BREAK;
+				const delta = timeDeltas[i];
+				// V8 occasionally emits negative/zero deltas around timer adjustments.
+				if (typeof delta !== "number" || delta <= 0) {
+					if (budget === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin(i + 1, budget - 1);
+				}
+				const id = samples[i];
+				self.set(id, (self.get(id) ?? 0) + delta);
+
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 		return self;
 	}
 	let totalHits = 0;
-	for (const node of profile.nodes) totalHits += node.hitCount ?? 0;
+	each(profile.nodes, node => {
+		totalHits += node.hitCount ?? 0;
+	});
 	if (totalHits === 0) return self;
 	const interval = (profile.endTime - profile.startTime) / totalHits;
-	for (const node of profile.nodes) {
+	each(profile.nodes, node => {
 		if (node.hitCount) self.set(node.id, node.hitCount * interval);
-	}
+	});
 	return self;
 }
 
@@ -160,10 +183,12 @@ export function renderCpuProfile(text: string): string | null {
 
 	const byId = new Map<number, CpuProfileNode>();
 	const referenced = new Set<number>();
-	for (const node of profile.nodes) {
+	each(profile.nodes, node => {
 		byId.set(node.id, node);
-		for (const child of node.children ?? []) referenced.add(child);
-	}
+		each(node.children ?? [], child => {
+			referenced.add(child);
+		});
+	});
 	const self = selfMicros(profile);
 
 	// Guard against malformed child cycles; V8 output is a proper tree.
@@ -171,29 +196,31 @@ export function renderCpuProfile(text: string): string | null {
 	const build = (node: CpuProfileNode): ProfileNode => {
 		visited.add(node.id);
 		const children: ProfileNode[] = [];
-		for (const childId of node.children ?? []) {
+		each(node.children ?? [], childId => {
 			const rawChild = byId.get(childId);
-			if (!rawChild || visited.has(childId)) continue;
+			if (!rawChild || visited.has(childId)) return;
 			const child = build(rawChild);
 			const existing = children.find(c => c.key === child.key);
 			if (existing) mergeInto(existing, child);
 			else children.push(child);
-		}
+		});
 		const isIdle = node.callFrame.functionName === IDLE_FRAME;
 		let value = isIdle ? 0 : (self.get(node.id) ?? 0);
-		for (const child of children) value += child.value;
+		each(children, child => {
+			value += child.value;
+		});
 		const label = frameLabel(node.callFrame);
 		return { key: label, label, value, recursion: 0, children };
 	};
 
 	// Promote past the synthetic "(root)" frame so hot paths start at real code.
 	const roots: ProfileNode[] = [];
-	for (const node of profile.nodes) {
-		if (referenced.has(node.id) || visited.has(node.id)) continue;
+	each(profile.nodes, node => {
+		if (referenced.has(node.id) || visited.has(node.id)) return;
 		const built = build(node);
 		if (node.callFrame.functionName === ROOT_FRAME) roots.push(...built.children);
 		else roots.push(built);
-	}
+	});
 
 	const totalCpu = roots.reduce((sum, root) => sum + root.value, 0);
 	if (totalCpu <= 0) return null;
@@ -219,25 +246,27 @@ export function renderCpuProfile(text: string): string | null {
 	out.push("");
 	out.push("## Hot paths");
 	const kept = roots.filter(root => root.value >= ctx.minValue).sort((a, b) => b.value - a.value);
-	for (const root of kept) renderProfileNode(root, 0, ctx);
+	each(kept, root => {
+		renderProfileNode(root, 0, ctx);
+	});
 	if (kept.length === 0) out.push(`  (no call path above ${formatMs(ctx.minValue)} ms on-CPU)`);
 
 	const totals = new Map<string, number>();
-	for (const node of profile.nodes) {
+	each(profile.nodes, node => {
 		const micros = self.get(node.id) ?? 0;
-		if (micros <= 0) continue;
+		if (micros <= 0) return;
 		const name = node.callFrame.functionName;
-		if (name === IDLE_FRAME || name === ROOT_FRAME) continue;
+		if (name === IDLE_FRAME || name === ROOT_FRAME) return;
 		const label = frameLabel(node.callFrame);
 		totals.set(label, (totals.get(label) ?? 0) + micros);
-	}
+	});
 	const ranked = [...totals.entries()].sort((a, b) => b[1] - a[1]);
 	if (ranked.length > 0) {
 		out.push("");
 		out.push("## Top functions by self time (idle time excluded)");
-		for (const [label, micros] of ranked.slice(0, TOP_FUNCTIONS)) {
+		each(ranked.slice(0, TOP_FUNCTIONS), ([label, micros]) => {
 			out.push(`${formatMs(micros).padStart(ctx.valueWidth)} ${formatPct(micros, totalCpu).padStart(6)}  ${label}`);
-		}
+		});
 	}
 
 	out.push("");
@@ -255,30 +284,43 @@ export function cpuProfileToFolded(text: string): string | null {
 	if (!profile) return null;
 	const byId = new Map<number, CpuProfileNode>();
 	const parent = new Map<number, number>();
-	for (const node of profile.nodes) {
+	each(profile.nodes, node => {
 		byId.set(node.id, node);
-		for (const child of node.children ?? []) parent.set(child, node.id);
-	}
+		each(node.children ?? [], child => {
+			parent.set(child, node.id);
+		});
+	});
 	const stacks = new Map<string, number>();
-	for (const [id, micros] of selfMicros(profile)) {
+	each(selfMicros(profile), ([id, micros]) => {
 		const leaf = byId.get(id);
-		if (!leaf || micros <= 0 || leaf.callFrame.functionName === IDLE_FRAME) continue;
+		if (!leaf || micros <= 0 || leaf.callFrame.functionName === IDLE_FRAME) return;
 		const frames: string[] = [];
 		const seen = new Set<number>();
-		for (let cur: number | undefined = id; cur !== undefined && !seen.has(cur); cur = parent.get(cur)) {
-			seen.add(cur);
-			const node = byId.get(cur);
-			if (!node || node.callFrame.functionName === ROOT_FRAME) continue;
-			frames.push(frameLabel(node.callFrame).replaceAll(";", ","));
+		{
+			let cur: number | undefined = id;
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(cur !== undefined && !seen.has(cur))) return BREAK;
+				seen.add(cur);
+				const node = byId.get(cur);
+				if (!node || node.callFrame.functionName === ROOT_FRAME) {
+					cur = parent.get(cur);
+					return budget2 === 0 ? undefined : spin2(budget2 - 1);
+				}
+				frames.push(frameLabel(node.callFrame).replaceAll(";", ","));
+
+				cur = parent.get(cur);
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
 		}
-		if (frames.length === 0) continue;
+		if (frames.length === 0) return;
 		const stack = frames.reverse().join(";");
 		stacks.set(stack, (stacks.get(stack) ?? 0) + micros);
-	}
+	});
 	const lines: string[] = [];
-	for (const [stack, micros] of stacks) {
+	each(stacks, ([stack, micros]) => {
 		const rounded = Math.round(micros);
 		if (rounded > 0) lines.push(`${stack} ${rounded}`);
-	}
+	});
 	return lines.length > 0 ? `${lines.join("\n")}\n` : "";
 }

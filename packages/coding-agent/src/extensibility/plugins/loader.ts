@@ -22,6 +22,7 @@ import { findExtensionDirectoryIndex, resolveExtensionDirectory } from "../exten
 import { installLegacyPiSpecifierShim } from "./legacy-pi-compat";
 import { normalizePluginRuntimeConfig } from "./runtime-config";
 import type { InstalledPlugin, PluginManifest, PluginRuntimeConfig, ProjectPluginOverrides } from "./types";
+import { type Returned, each, eachAsync, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Installed plugin plus the root scope that supplied its runtime metadata. */
 export interface ScopedInstalledPlugin extends InstalledPlugin {
@@ -68,23 +69,29 @@ async function loadRuntimeConfig(home?: string): Promise<PluginRuntimeConfig> {
  * Load project-local plugin overrides (checks .omp and .pi directories).
  */
 async function loadProjectOverrides(cwd: string, skipInvalid = false): Promise<ProjectPluginOverrides> {
-	for (const overridesPath of getConfigDirPaths("plugin-overrides.json", { user: false, cwd })) {
-		try {
-			const overrides: ProjectPluginOverrides = await Bun.file(overridesPath).json();
-			// Read as collectPluginsAtRoot does, so a file of the wrong shape is ignored like a malformed one.
-			if (skipInvalid) overrides.disabled?.includes("");
-			return overrides;
-		} catch (err) {
-			if (isEnoent(err)) continue;
-			// Malformed or unreadable overrides would otherwise silently act
-			// as {} — project-disabled plugins re-enable and project settings
-			// vanish without a trace. Report it, then fall through like a
-			// missing file so plugin collection still degrades gracefully.
-			logger.warn("plugins: failed to load project plugin overrides, ignoring them", {
-				path: overridesPath,
-				error: String(err),
-			});
-		}
+	{
+		const walked = await firstAsync(
+			getConfigDirPaths("plugin-overrides.json", { user: false, cwd }),
+			async (overridesPath): Promise<Returned<ProjectPluginOverrides> | undefined> => {
+				try {
+					const overrides: ProjectPluginOverrides = await Bun.file(overridesPath).json();
+					// Read as collectPluginsAtRoot does, so a file of the wrong shape is ignored like a malformed one.
+					if (skipInvalid) overrides.disabled?.includes("");
+					return returning(overrides);
+				} catch (err) {
+					if (isEnoent(err)) return;
+					// Malformed or unreadable overrides would otherwise silently act
+					// as {} — project-disabled plugins re-enable and project settings
+					// vanish without a trace. Report it, then fall through like a
+					// missing file so plugin collection still degrades gracefully.
+					logger.warn("plugins: failed to load project plugin overrides, ignoring them", {
+						path: overridesPath,
+						error: String(err),
+					});
+				}
+			},
+		);
+		if (walked) return walked.value;
 	}
 	return {};
 }
@@ -158,9 +165,9 @@ async function collectPluginsAtRoot(
 	// (links + already-recorded installs). Set preserves first-seen order,
 	// putting deps before link-only entries for deterministic output.
 	const names = new Set<string>(depsKeys);
-	for (const name of Object.keys(runtimeConfig.plugins ?? {})) {
+	each(Object.keys(runtimeConfig.plugins ?? {}), name => {
 		names.add(name);
-	}
+	});
 
 	const isSymlink = async (target: string): Promise<boolean> => {
 		try {
@@ -175,7 +182,7 @@ async function collectPluginsAtRoot(
 		}
 	};
 	const plugins: ScopedInstalledPlugin[] = [];
-	for (const name of names) {
+	await eachAsync(names, async name => {
 		// When a package manifest exists, a lockfile-only entry is legitimate
 		// only for linked plugins (`omp plugin link`, marketplace runtime
 		// registration), which are symlinks into node_modules. Without a
@@ -185,7 +192,7 @@ async function collectPluginsAtRoot(
 				name,
 				root,
 			});
-			continue;
+			return;
 		}
 		const pluginPkgPath = path.join(nodeModulesPath, name, "package.json");
 		let pluginPkg: { version: string; omp?: PluginManifest; pi?: PluginManifest };
@@ -197,7 +204,7 @@ async function collectPluginsAtRoot(
 		} catch (err) {
 			// Lockfile entry without a corresponding node_modules tree means the
 			// link was deleted out from under us; skip silently.
-			if (isEnoent(err)) continue;
+			if (isEnoent(err)) return;
 			// One unreadable plugin does not invalidate its siblings, so skip
 			// just this one — loudly, because unlike a deleted link it is a
 			// plugin the user still expects to load.
@@ -208,26 +215,26 @@ async function collectPluginsAtRoot(
 					path: pluginPkgPath,
 					error: String(err),
 				});
-				continue;
+				return;
 			}
 			throw err;
 		}
 
 		if (!manifest) {
 			// Not an omp plugin, skip
-			continue;
+			return;
 		}
 
 		const runtimeState = runtimeConfig.plugins[name];
 
 		// Check if disabled globally
 		if (runtimeState && !runtimeState.enabled) {
-			continue;
+			return;
 		}
 
 		// Check if disabled in project
 		if (projectOverrides.disabled?.includes(name)) {
-			continue;
+			return;
 		}
 
 		// Resolve enabled features (project overrides take precedence)
@@ -241,7 +248,7 @@ async function collectPluginsAtRoot(
 			enabledFeatures,
 			enabled: true,
 		});
-	}
+	});
 
 	return plugins;
 }
@@ -309,8 +316,12 @@ async function loadEnabledPlugins(
 
 	// Project entries shadow user entries with the same package name.
 	const merged = new Map<string, ScopedInstalledPlugin>();
-	for (const plugin of userPlugins) merged.set(plugin.name, plugin);
-	for (const plugin of projectPlugins) merged.set(plugin.name, plugin);
+	each(userPlugins, plugin => {
+		merged.set(plugin.name, plugin);
+	});
+	each(projectPlugins, plugin => {
+		merged.set(plugin.name, plugin);
+	});
 	return Array.from(merged.values());
 }
 
@@ -375,11 +386,11 @@ function resolveManifestEntryFiles(joined: string, expandDirectory: boolean): st
  */
 function resolvePluginPaths(plugin: InstalledPlugin, key: "tools" | "hooks" | "commands" | "extensions"): string[] {
 	const resolved: string[] = [];
-	for (const entry of resolvePluginManifestEntries(plugin, key)) {
+	each(resolvePluginManifestEntries(plugin, key), entry => {
 		if (entry.resolvedPath) {
 			resolved.push(entry.resolvedPath);
 		}
-	}
+	});
 	return resolved;
 }
 
@@ -413,31 +424,31 @@ export function resolvePluginManifestEntries(
 	const base = manifest[key];
 	if (base) {
 		const entries = Array.isArray(base) ? base : [base];
-		for (const entry of entries) {
+		each(entries, entry => {
 			declared.push(...resolveEntry(entry));
-		}
+		});
 	}
 
 	if (manifest.features && plugin.enabledFeatures) {
 		const enabledSet = new Set(plugin.enabledFeatures);
-		for (const [featName, feat] of Object.entries(manifest.features)) {
-			if (!enabledSet.has(featName)) continue;
+		each(Object.entries(manifest.features), ([featName, feat]) => {
+			if (!enabledSet.has(featName)) return;
 			if (feat[key]) {
-				for (const entry of feat[key]) {
+				each(feat[key], entry => {
 					declared.push(...resolveEntry(entry));
-				}
+				});
 			}
-		}
+		});
 	} else if (manifest.features && plugin.enabledFeatures === null) {
 		// null means use defaults - enable features with default: true
-		for (const [_featName, feat] of Object.entries(manifest.features)) {
-			if (!feat.default) continue;
+		each(Object.entries(manifest.features), ([_featName, feat]) => {
+			if (!feat.default) return;
 			if (feat[key]) {
-				for (const entry of feat[key]) {
+				each(feat[key], entry => {
 					declared.push(...resolveEntry(entry));
-				}
+				});
 			}
-		}
+		});
 	}
 
 	return declared;
@@ -470,9 +481,9 @@ export async function getAllPluginToolPaths(cwd: string): Promise<string[]> {
 	const plugins = await getEnabledPlugins(cwd);
 	const paths: string[] = [];
 
-	for (const plugin of plugins) {
+	each(plugins, plugin => {
 		paths.push(...resolvePluginToolPaths(plugin));
-	}
+	});
 
 	return paths;
 }
@@ -484,9 +495,9 @@ export async function getAllPluginHookPaths(cwd: string): Promise<string[]> {
 	const plugins = await getEnabledPlugins(cwd);
 	const paths: string[] = [];
 
-	for (const plugin of plugins) {
+	each(plugins, plugin => {
 		paths.push(...resolvePluginHookPaths(plugin));
-	}
+	});
 
 	return paths;
 }
@@ -498,9 +509,9 @@ export async function getAllPluginCommandPaths(cwd: string): Promise<string[]> {
 	const plugins = await getEnabledPlugins(cwd);
 	const paths: string[] = [];
 
-	for (const plugin of plugins) {
+	each(plugins, plugin => {
 		paths.push(...resolvePluginCommandPaths(plugin));
-	}
+	});
 
 	return paths;
 }

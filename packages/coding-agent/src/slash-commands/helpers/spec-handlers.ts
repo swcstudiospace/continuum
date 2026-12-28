@@ -5,6 +5,7 @@ import type { AgentSession } from "../../session/agent-session";
 import type { ParsedSlashCommand, SlashCommandSpec, SubcommandDef, TuiSlashCommandRuntime } from "../types";
 import { clearSubmittedText } from "./draft";
 import { usage } from "./parse";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 type TuiHandler = NonNullable<SlashCommandSpec["handleTui"]>;
 type TuiAction = (ctx: InteractiveModeContext, command: ParsedSlashCommand, runtime: TuiSlashCommandRuntime) => unknown;
@@ -87,11 +88,11 @@ export function subcommands(
 	defs: Readonly<Record<string, string | readonly [string, string] | InlineChoice>>,
 ): SubcommandDef[] {
 	const result: SubcommandDef[] = [];
-	for (const name in defs) {
+	each(forInKeys(defs), name => {
 		const def = defs[name]!;
 		if (typeof def === "string") result.push({ name, description: def });
 		else if ("inline" in def) result.push({ name, ...def });
 		else result.push({ name, description: def[0], usage: def[1] });
-	}
+	});
 	return result;
 }

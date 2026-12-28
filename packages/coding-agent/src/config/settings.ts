@@ -71,6 +71,19 @@ import { cfgDefaultThinkingLevel } from "../session/settings";
 import { parseConfiguredThinkingLevel } from "../thinking/levels";
 import { cfgShellPath } from "../exec/settings";
 import { isLightTheme } from "../ui/theme/service";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first,
+	firstAsync,
+	forInKeys,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Types
@@ -221,11 +234,14 @@ export interface SettingsOptions {
  */
 function getByPath(obj: RawSettings, segments: readonly string[]): unknown {
 	let current: unknown = obj;
-	for (const segment of segments) {
-		if (current === null || current === undefined || typeof current !== "object") {
-			return undefined;
-		}
-		current = (current as Record<string, unknown>)[segment];
+	{
+		const walked = first(segments, (segment): Returned<unknown> | undefined => {
+			if (current === null || current === undefined || typeof current !== "object") {
+				return returning(undefined);
+			}
+			current = (current as Record<string, unknown>)[segment];
+		});
+		if (walked) return walked.value;
 	}
 	return current;
 }
@@ -236,12 +252,23 @@ function getByPath(obj: RawSettings, segments: readonly string[]): unknown {
  */
 function setByPath(obj: RawSettings, segments: readonly string[], value: unknown, { copyParents = false } = {}): void {
 	let current = obj;
-	for (let i = 0; i < segments.length - 1; i++) {
-		const segment = segments[i];
-		const previous = current[segment];
-		const child = isRecord(previous) ? (copyParents ? { ...previous } : previous) : {};
-		if (child !== previous) current[segment] = child;
-		current = child;
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < segments.length - 1)) return BREAK;
+			const segment = segments[i];
+			const previous = current[segment];
+			const child = isRecord(previous) ? (copyParents ? { ...previous } : previous) : {};
+			if (child !== previous) current[segment] = child;
+			current = child;
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	current[segments[segments.length - 1]] = value;
 }
@@ -265,18 +292,35 @@ function setOwn(obj: RawSettings, key: string, value: unknown): void {
  */
 function deleteByPath(obj: RawSettings, segments: readonly string[]): void {
 	const containers: RawSettings[] = [obj];
-	for (let i = 0; i < segments.length - 1; i++) {
-		const next = containers[i][segments[i]];
-		if (!isRecord(next)) return;
-		containers.push(next);
+	{
+		let i = 0;
+		{
+			const walked1 = unfold(() => {
+				if (!(i < segments.length - 1)) return BREAK;
+				const next = containers[i][segments[i]];
+				if (!isRecord(next)) return returning(undefined);
+				containers.push(next);
+
+				i++;
+			});
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
 	}
 	if (!Object.hasOwn(containers[containers.length - 1], segments[containers.length - 1])) return;
 	let replacement: RawSettings | undefined;
-	for (let i = containers.length - 1; i >= 0; i--) {
-		const container = i === 0 ? obj : { ...containers[i] };
-		if (replacement) container[segments[i]] = replacement;
-		else delete container[segments[i]];
-		replacement = Object.keys(container).length > 0 ? container : undefined;
+	{
+		let i = containers.length - 1;
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			const container = i === 0 ? obj : { ...containers[i] };
+			if (replacement) container[segments[i]] = replacement;
+			else delete container[segments[i]];
+			replacement = Object.keys(container).length > 0 ? container : undefined;
+
+			i--;
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 }
 
@@ -303,12 +347,15 @@ function pendingChangeApplies(
 	if (yamlGenerationsMatch(mutation.generation, generation)) return true;
 	const onDisk: RawSettings = { value: getByPath(current, segments) };
 	const captured: RawSettings = { value: mutation.baseValue };
-	for (const writtenPath of written) {
-		if (isPathPrefix(writtenPath, segments)) return true;
-		if (!isPathPrefix(segments, writtenPath)) continue;
-		const inner = ["value", ...writtenPath.slice(segments.length)];
-		deleteByPath(onDisk, inner);
-		deleteByPath(captured, inner);
+	{
+		const walked2 = first(written, (writtenPath): Returned<boolean> | undefined => {
+			if (isPathPrefix(writtenPath, segments)) return returning(true);
+			if (!isPathPrefix(segments, writtenPath)) return;
+			const inner = ["value", ...writtenPath.slice(segments.length)];
+			deleteByPath(onDisk, inner);
+			deleteByPath(captured, inner);
+		});
+		if (walked2) return walked2.value;
 	}
 	return Bun.deepEquals(onDisk.value, captured.value);
 }
@@ -318,13 +365,13 @@ function pendingChangeApplies(
  * for constructor overrides).
  */
 function assertKnownSettingPaths(layer: RawSettings, prefix = ""): void {
-	for (const key in layer) {
+	each(forInKeys(layer), key => {
 		const id = prefix ? `${prefix}.${key}` : key;
-		if (lookupSetting(id)) continue;
+		if (lookupSetting(id)) return;
 		const value = layer[key];
 		if (!isRecord(value)) throw new Error(`Unknown setting "${id}"`);
 		assertKnownSettingPaths(value, id);
-	}
+	});
 }
 
 /** `project` as it merges over the global layer: `null` (cleared) model roles fall back to global. */
@@ -333,11 +380,11 @@ function projectLayerForMerge(project: RawSettings): RawSettings {
 	if (!isRecord(projectRoles)) return project;
 
 	let filteredRoles: Record<string, unknown> | undefined;
-	for (const role in projectRoles) {
-		if (!Object.hasOwn(projectRoles, role) || modelRoleValueFromUnknown(projectRoles[role]) !== undefined) continue;
+	each(forInKeys(projectRoles), role => {
+		if (!Object.hasOwn(projectRoles, role) || modelRoleValueFromUnknown(projectRoles[role]) !== undefined) return;
 		filteredRoles ??= { ...projectRoles };
 		delete filteredRoles[role];
-	}
+	});
 	return filteredRoles ? { ...project, modelRoles: filteredRoles } : project;
 }
 
@@ -427,12 +474,22 @@ let groupOnlyPrefixes: Readonly<Record<string, true>> | undefined;
 function settingsGroupOnlyPrefixes(): Readonly<Record<string, true>> {
 	if (groupOnlyPrefixes) return groupOnlyPrefixes;
 	const prefixes: Record<string, true> = {};
-	for (const { id } of allSettings()) {
-		for (let dot = id.indexOf("."); dot !== -1; dot = id.indexOf(".", dot + 1)) {
-			prefixes[id.slice(0, dot)] = true;
+	each(allSettings(), ({ id }) => {
+		{
+			let dot = id.indexOf(".");
+			const spin3 = (budget3: number): Break | undefined => {
+				if (!(dot !== -1)) return BREAK;
+				prefixes[id.slice(0, dot)] = true;
+
+				dot = id.indexOf(".", dot + 1);
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			};
+			unfold(() => spin3(64));
 		}
-	}
-	for (const { id } of allSettings()) delete prefixes[id];
+	});
+	each(allSettings(), ({ id }) => {
+		delete prefixes[id];
+	});
 	groupOnlyPrefixes = prefixes;
 	return prefixes;
 }
@@ -446,22 +503,22 @@ function settingsGroupOnlyPrefixes(): Readonly<Record<string, true>> {
  */
 export function dropSettingsGroupShadows(data: RawSettings, sourcePath: string, basePrefix = ""): RawSettings {
 	const result: RawSettings = {};
-	for (const key of Object.keys(data)) {
+	each(Object.keys(data), key => {
 		const value = data[key];
 		const path = basePrefix === "" ? key : `${basePrefix}.${key}`;
 		if (!Object.hasOwn(settingsGroupOnlyPrefixes(), path)) {
 			result[key] = value;
-			continue;
+			return;
 		}
 		if (typeof value !== "object" || value === null || Array.isArray(value)) {
 			logger.warn("Settings: ignoring project setting that would shadow a settings group", {
 				setting: path,
 				source: sourcePath,
 			});
-			continue;
+			return;
 		}
 		result[key] = dropSettingsGroupShadows(value as RawSettings, sourcePath, path);
-	}
+	});
 	return result;
 }
 
@@ -509,19 +566,19 @@ function migrateRetiredSpeechSettings(raw: RawSettings): void {
 		["modelRoles", "speech", migrateRole],
 		["modelRoles", "dictation", migrateRole],
 	];
-	for (const role of ["speech", "dictation"]) {
+	each(["speech", "dictation"], role => {
 		const retry = raw.retry;
 		const chains = isRecord(retry) ? retry.fallbackChains : raw["retry.fallbackChains"];
 		if (isRecord(chains) && role in chains) chains[role] = migrateRole(chains[role]);
 		const dotted = `retry.fallbackChains.${role}`;
 		if (dotted in raw) raw[dotted] = migrateRole(raw[dotted]);
-	}
-	for (const [root, leaf, migrate] of leaves) {
+	});
+	each(leaves, ([root, leaf, migrate]) => {
 		const rootObj = raw[root];
 		if (isRecord(rootObj) && leaf in rootObj) rootObj[leaf] = migrate(rootObj[leaf]);
 		const dotted = `${root}.${leaf}`;
 		if (dotted in raw) raw[dotted] = migrate(raw[dotted]);
-	}
+	});
 }
 
 function migrateBooleanSecretsEnabled(raw: RawSettings): void {
@@ -636,16 +693,16 @@ interface SessionPresetValues {
 /** Copy the role selectors of `roles` into `target`, keeping `null` (role unset) and dropping malformed values. */
 function copyPresetModelRoles(roles: unknown, target: Record<string, string | null>): void {
 	if (!isRecord(roles)) return;
-	for (const role in roles) {
-		if (!Object.hasOwn(roles, role)) continue;
+	each(forInKeys(roles), role => {
+		if (!Object.hasOwn(roles, role)) return;
 		const value = roles[role];
 		if (value === null) {
 			target[role] = null;
-			continue;
+			return;
 		}
 		const modelId = modelRoleValueFromUnknown(value);
 		if (modelId !== undefined) target[role] = modelId;
-	}
+	});
 }
 
 /** Receives the setting whose effective value changed (see {@link Settings.onEffectiveChange}). */
@@ -654,13 +711,13 @@ type SettingChangeListener = (setting: AnySetting) => void;
 /** Calls each listener with `setting`; a throwing listener is logged and never blocks the rest. */
 function runChangeListeners(listeners: ReadonlySet<SettingChangeListener>, setting: AnySetting): void {
 	// Snapshot: a listener may unsubscribe itself or others mid-dispatch.
-	for (const listener of Array.from(listeners)) {
+	each(Array.from(listeners), listener => {
 		try {
 			listener(setting);
 		} catch (error) {
 			logger.warn("Settings: effective-change listener failed", { path: setting.id, error: String(error) });
 		}
-	}
+	});
 }
 
 /** Path prefixes a path-scoped array entry names under `path`, `paths`, `pathPrefix`, `pathPrefixes`. */
@@ -699,14 +756,14 @@ function resolvePathScopedObjects(
 	cwd: string,
 	resolved: unknown[],
 ): void {
-	for (const entry of entries) {
-		if (!isRecord(entry)) continue;
+	each(entries, entry => {
+		if (!isRecord(entry)) return;
 		const prefixes = pathScopePrefixes(entry);
 		if (prefixes.length === 0) {
 			resolved.push(entry);
-			continue;
+			return;
 		}
-		if (!prefixes.some(prefix => pathMatchesPrefix(cwd, prefix))) continue;
+		if (!prefixes.some(prefix => pathMatchesPrefix(cwd, prefix))) return;
 
 		const {
 			path: _path,
@@ -719,10 +776,10 @@ function resolvePathScopedObjects(
 			...inlineRule
 		} = entry;
 		if (Object.keys(inlineRule).length > 0) resolved.push(inlineRule);
-		for (const list of [values, items, nested]) {
+		each([values, items, nested], list => {
 			if (Array.isArray(list)) resolvePathScopedObjects(list, valuesKey, cwd, resolved);
-		}
-	}
+		});
+	});
 }
 
 /** Value `setting` has in the `merged` layers, path-scoped entries resolved for `cwd`; `null` counts as unset. */
@@ -743,22 +800,22 @@ function resolvePathScopedArray(setting: AnySetting, value: unknown, cwd: string
 		return resolved;
 	}
 
-	for (const entry of value) {
+	each(value, entry => {
 		if (typeof entry === "string") {
 			resolved.push(entry);
-			continue;
+			return;
 		}
-		if (!isRecord(entry)) continue;
+		if (!isRecord(entry)) return;
 
 		const prefixes = pathScopePrefixes(entry);
-		if (prefixes.length === 0 || !prefixes.some(prefix => pathMatchesPrefix(cwd, prefix))) continue;
+		if (prefixes.length === 0 || !prefixes.some(prefix => pathMatchesPrefix(cwd, prefix))) return;
 
 		resolved.push(
 			...stringArrayFromUnknown(entry.values),
 			...stringArrayFromUnknown(entry.items),
 			...stringArrayFromUnknown(entry[scope.valuesKey]),
 		);
-	}
+	});
 	return resolved;
 }
 
@@ -977,19 +1034,19 @@ export class Settings {
 	 */
 	#overrideLayer(overrides: Readonly<Record<string, unknown>>): RawSettings {
 		const raw: RawSettings = {};
-		for (const key in overrides) {
+		each(forInKeys(overrides), key => {
 			const value = overrides[key];
 			if (value !== undefined) setByPath(raw, key.split("."), value);
-		}
+		});
 		const layer = this.#migrateRawSettings(raw);
 		assertKnownSettingPaths(layer);
-		for (const setting of allSettings()) {
+		each(allSettings(), setting => {
 			const value = getByPath(layer, setting.segments);
-			if (value === undefined || value === null) continue;
+			if (value === undefined || value === null) return;
 			const normalized = setting.definition.normalize ? setting.definition.normalize(value) : value;
 			setting.assertWritable(normalized);
 			setByPath(layer, setting.segments, normalized);
-		}
+		});
 		return layer;
 	}
 
@@ -1346,12 +1403,18 @@ export class Settings {
 	listReplacedBy(setting: AnySetting): SettingProvenance | undefined {
 		const segments = setting.segments;
 		if (getByPath(this.#overrides, segments) !== undefined && !this.#softPins.has(setting)) return "runtime";
-		for (const [layer, values] of [
-			["overlay", this.#configOverlay],
-			["project", projectLayerForMerge(this.#project)],
-		] as const) {
-			const value = getByPath(values, segments);
-			if (value === null || (Array.isArray(value) && value.length === 0)) return layer;
+		{
+			const walked3 = first(
+				[
+					["overlay", this.#configOverlay],
+					["project", projectLayerForMerge(this.#project)],
+				] as const,
+				([layer, values]): Returned<SettingProvenance | undefined> | undefined => {
+					const value = getByPath(values, segments);
+					if (value === null || (Array.isArray(value) && value.length === 0)) return returning(layer);
+				},
+			);
+			if (walked3) return walked3.value;
 		}
 		return this.#parent?.listReplacedBy(setting);
 	}
@@ -1554,7 +1617,9 @@ export class Settings {
 		});
 		if (settled.length === 0) return settled;
 		layers.overrides = structuredClone(layers.overrides);
-		for (const setting of settled) deleteByPath(layers.overrides, setting.segments);
+		each(settled, setting => {
+			deleteByPath(layers.overrides, setting.segments);
+		});
 		return settled;
 	}
 
@@ -1582,9 +1647,20 @@ export class Settings {
 	 */
 	#fireChangesSince(previous: readonly unknown[]): void {
 		const settings = allSettings();
-		for (let i = 0; i < previous.length; i++) {
-			const setting = settings[i];
-			if (!settingValuesEqual(setting.get(this), previous[i])) this.#notifyChange(setting);
+		{
+			let cursor2 = 0;
+			const spin4 = (i: number, budget4: number): Break | undefined => {
+				if (!(i < previous.length)) return BREAK;
+				const setting = settings[i];
+				if (!settingValuesEqual(setting.get(this), previous[i])) this.#notifyChange(setting);
+
+				if (budget4 === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin4(i + 1, budget4 - 1);
+			};
+			unfold(() => spin4(cursor2, 64));
 		}
 	}
 
@@ -1618,9 +1694,13 @@ export class Settings {
 	 * unsubscribe. Consumers observe settings through handles instead.
 	 */
 	onEffectiveChange(sources: readonly AnySetting[], listener: SettingChangeListener): () => void {
-		for (const source of sources) (this.#changeListeners[source.slot] ??= new Set()).add(listener);
+		each(sources, source => {
+			(this.#changeListeners[source.slot] ??= new Set()).add(listener);
+		});
 		return () => {
-			for (const source of sources) this.#changeListeners[source.slot]?.delete(listener);
+			each(sources, source => {
+				this.#changeListeners[source.slot]?.delete(listener);
+			});
 		};
 	}
 
@@ -1675,7 +1755,9 @@ export class Settings {
 		this.#watchingFiles = false;
 		clearTimeout(this.#watchReloadTimer);
 		this.#watchReloadTimer = undefined;
-		for (const stop of this.#configPolls.values()) stop();
+		each(this.#configPolls.values(), stop => {
+			stop();
+		});
 		this.#configPolls.clear();
 	}
 
@@ -1697,20 +1779,20 @@ export class Settings {
 	#syncConfigPolls(): void {
 		if (!this.#watchingFiles) return;
 		const files = this.#configWatchPaths();
-		for (const [file, stop] of this.#configPolls) {
-			if (files.has(file)) continue;
+		each(this.#configPolls, ([file, stop]) => {
+			if (files.has(file)) return;
 			stop();
 			this.#configPolls.delete(file);
-		}
+		});
 		let armed = false;
-		for (const file of files) {
-			if (this.#configPolls.has(file)) continue;
+		each(files, file => {
+			if (this.#configPolls.has(file)) return;
 			this.#configPolls.set(
 				file,
 				pollFile(file, () => this.#scheduleWatchReload(), CONFIG_POLL_INTERVAL_MS),
 			);
 			armed = true;
-		}
+		});
 		// The sources were last read before a new poll took its first stat,
 		// which is its baseline: a write in between raises no change. Re-read
 		// once; the next sync adds nothing new, so it settles.
@@ -1817,7 +1899,9 @@ export class Settings {
 		// A soft-pinned default yields to a value the clone's own scope configures.
 		cloned.#softPins = new Set(this.#softPins);
 		const layers = { ...cloned.#ownLayers(), overrides: this.#buildOriginalOverrides() };
-		for (const setting of cloned.#settlePins(layers)) cloned.#softPins.delete(setting);
+		each(cloned.#settlePins(layers), setting => {
+			cloned.#softPins.delete(setting);
+		});
 		cloned.#overrides = layers.overrides;
 		cloned.#sessionModelPreset = this.#sessionModelPreset;
 		cloned.#rebuildMerged();
@@ -1858,11 +1942,16 @@ export class Settings {
 	 * write or scope change that landed after that refresh read the files.
 	 */
 	async #exclusive(kind: LayerRefreshKind, refresh: () => Promise<void>): Promise<void> {
-		for (;;) {
-			const active = this.#activeReload;
-			if (!active) break;
-			if (kind === "strict" && active.kind === "strict") return active.promise;
-			await active.promise.catch(() => {});
+		{
+			{
+				const walked4 = await unfoldAsync(async () => {
+					const active = this.#activeReload;
+					if (!active) return BREAK;
+					if (kind === "strict" && active.kind === "strict") return returning(active.promise);
+					await active.promise.catch(() => {});
+				});
+				if (walked4 !== undefined && walked4 !== BREAK) return walked4.value;
+			}
 		}
 		const entry = { kind, promise: refresh() };
 		this.#activeReload = entry;
@@ -1875,99 +1964,107 @@ export class Settings {
 
 	async #reloadPersistedLayers(mode: PersistedReloadMode): Promise<void> {
 		const keepLastGood = mode === "keep-last-good";
-		for (;;) {
-			try {
-				await this.flush();
-			} catch (error) {
-				// The failed writes stay pending for the next flush and are re-applied over the
-				// layers read below, so an unwritable config never blocks a reload or reverts them.
-				logger.warn("Settings: reloading over unsaved changes", { error: String(error) });
-			}
-			const mutationGeneration = this.#persistedMutationGeneration;
+		{
+			return (
+				await unfoldAsync(async () => {
+					try {
+						await this.flush();
+					} catch (error) {
+						// The failed writes stay pending for the next flush and are re-applied over the
+						// layers read below, so an unwritable config never blocks a reload or reverts them.
+						logger.warn("Settings: reloading over unsaved changes", { error: String(error) });
+					}
+					const mutationGeneration = this.#persistedMutationGeneration;
 
-			const [globalResult, projectResult, overlayResult] = await Promise.allSettled([
-				this.#readExistingMainYaml(false),
-				this.#readProjectSettings(false, { rejectNewWarnings: keepLastGood }),
-				this.#readConfigOverlays(false),
-			]);
-			if (mutationGeneration !== this.#persistedMutationGeneration) continue;
-			for (const result of [globalResult, projectResult, overlayResult]) {
-				if (result.status === "fulfilled") continue;
-				if (!keepLastGood) throw result.reason;
-				logger.warn("Settings: keeping last good config; on-disk change failed to load", {
-					error: String(result.reason),
-				});
-			}
-
-			// A rejected global or overlay edit must not change which providers feed the project layer.
-			let layers = this.#ownLayers();
-			const adopted: LayerRefresh[] = [];
-			const adopt = (refresh: LayerRefresh): boolean => {
-				if (keepLastGood) this.#keepReadableValues(refresh.settings, layers[refresh.layer], refresh.source);
-				const trial: OwnLayers = { ...layers, [refresh.layer]: refresh.settings };
-				if (keepLastGood && !this.#acceptsLayers(trial, refresh.source)) return false;
-				layers = trial;
-				adopted.push(refresh);
-				return true;
-			};
-			let activeConfigPath = this.#configPath;
-			if (globalResult.status === "fulfilled") {
-				const { configPath } = globalResult.value;
-				// A config this instance moved aside as malformed reads as missing until a save
-				// recreates it; keep the last good layer instead of rebuilding it from pending writes.
-				const quarantined = this.#configPath !== null && this.#quarantinedYamlTargets.has(this.#configPath);
-				const settings = globalResult.value.settings ?? (quarantined ? structuredClone(this.#global) : {});
-				this.#applyPendingGlobalWrites(settings);
-				const accepted = adopt({
-					layer: "global",
-					settings,
-					source: configPath ?? path.join(this.#agentDir, MAIN_CONFIG_FILENAMES[0]),
-					commit: () => {
-						this.#configPath = configPath;
-					},
-				});
-				if (accepted) activeConfigPath = configPath;
-			}
-			if (overlayResult.status === "fulfilled") {
-				const overlay = this.#mergeConfigOverlays(overlayResult.value, layers.global, activeConfigPath);
-				adopt({
-					layer: "configOverlay",
-					settings: overlay.settings,
-					source: this.#configFiles.join(", "),
-					commit: () => {
-						this.#overlayShellPathSource = overlay.shellPathSource;
-						this.#writableOverlaySources = overlay.writableSources;
-					},
-				});
-			}
-			if (projectResult.status === "fulfilled") {
-				const project = this.#resolveProjectRead(projectResult.value, layers);
-				this.#applyPendingProjectWrites(project.settings);
-				const source = project.sourcePaths.join(", ") || getProjectAgentDir(this.#cwd);
-				const trial: OwnLayers = { ...layers, project: project.settings };
-				if (!keepLastGood || this.#acceptsLayers(trial, source)) {
-					layers = trial;
-					adopted.push({
-						layer: "project",
-						settings: project.settings,
-						source,
-						commit: () => this.#commitProjectRead(project),
+					const [globalResult, projectResult, overlayResult] = await Promise.allSettled([
+						this.#readExistingMainYaml(false),
+						this.#readProjectSettings(false, { rejectNewWarnings: keepLastGood }),
+						this.#readConfigOverlays(false),
+					]);
+					if (mutationGeneration !== this.#persistedMutationGeneration) return;
+					each([globalResult, projectResult, overlayResult], result => {
+						if (result.status === "fulfilled") return;
+						if (!keepLastGood) throw result.reason;
+						logger.warn("Settings: keeping last good config; on-disk change failed to load", {
+							error: String(result.reason),
+						});
 					});
-				}
-			}
-			const settled = this.#settlePins(layers);
-			if (!keepLastGood) this.#validateAll(this.#mergeOverParent(this.#mergeOwnLayers(layers)), this.#cwd);
 
-			const previous = this.#snapshot();
-			for (const refresh of adopted) refresh.commit();
-			this.#global = layers.global;
-			this.#project = layers.project;
-			this.#configOverlay = layers.configOverlay;
-			this.#overrides = layers.overrides;
-			for (const setting of settled) this.#softPins.delete(setting);
-			this.#rebuildMerged();
-			this.#fireChangesSince(previous);
-			return;
+					// A rejected global or overlay edit must not change which providers feed the project layer.
+					let layers = this.#ownLayers();
+					const adopted: LayerRefresh[] = [];
+					const adopt = (refresh: LayerRefresh): boolean => {
+						if (keepLastGood) this.#keepReadableValues(refresh.settings, layers[refresh.layer], refresh.source);
+						const trial: OwnLayers = { ...layers, [refresh.layer]: refresh.settings };
+						if (keepLastGood && !this.#acceptsLayers(trial, refresh.source)) return false;
+						layers = trial;
+						adopted.push(refresh);
+						return true;
+					};
+					let activeConfigPath = this.#configPath;
+					if (globalResult.status === "fulfilled") {
+						const { configPath } = globalResult.value;
+						// A config this instance moved aside as malformed reads as missing until a save
+						// recreates it; keep the last good layer instead of rebuilding it from pending writes.
+						const quarantined = this.#configPath !== null && this.#quarantinedYamlTargets.has(this.#configPath);
+						const settings = globalResult.value.settings ?? (quarantined ? structuredClone(this.#global) : {});
+						this.#applyPendingGlobalWrites(settings);
+						const accepted = adopt({
+							layer: "global",
+							settings,
+							source: configPath ?? path.join(this.#agentDir, MAIN_CONFIG_FILENAMES[0]),
+							commit: () => {
+								this.#configPath = configPath;
+							},
+						});
+						if (accepted) activeConfigPath = configPath;
+					}
+					if (overlayResult.status === "fulfilled") {
+						const overlay = this.#mergeConfigOverlays(overlayResult.value, layers.global, activeConfigPath);
+						adopt({
+							layer: "configOverlay",
+							settings: overlay.settings,
+							source: this.#configFiles.join(", "),
+							commit: () => {
+								this.#overlayShellPathSource = overlay.shellPathSource;
+								this.#writableOverlaySources = overlay.writableSources;
+							},
+						});
+					}
+					if (projectResult.status === "fulfilled") {
+						const project = this.#resolveProjectRead(projectResult.value, layers);
+						this.#applyPendingProjectWrites(project.settings);
+						const source = project.sourcePaths.join(", ") || getProjectAgentDir(this.#cwd);
+						const trial: OwnLayers = { ...layers, project: project.settings };
+						if (!keepLastGood || this.#acceptsLayers(trial, source)) {
+							layers = trial;
+							adopted.push({
+								layer: "project",
+								settings: project.settings,
+								source,
+								commit: () => this.#commitProjectRead(project),
+							});
+						}
+					}
+					const settled = this.#settlePins(layers);
+					if (!keepLastGood) this.#validateAll(this.#mergeOverParent(this.#mergeOwnLayers(layers)), this.#cwd);
+
+					const previous = this.#snapshot();
+					each(adopted, refresh => {
+						refresh.commit();
+					});
+					this.#global = layers.global;
+					this.#project = layers.project;
+					this.#configOverlay = layers.configOverlay;
+					this.#overrides = layers.overrides;
+					each(settled, setting => {
+						this.#softPins.delete(setting);
+					});
+					this.#rebuildMerged();
+					this.#fireChangesSince(previous);
+					return returning(undefined);
+				})
+			).value;
 		}
 	}
 
@@ -1980,11 +2077,11 @@ export class Settings {
 	 * prompt cache. The file keeps the edit; instances loading it fresh read it as before.
 	 */
 	#keepReadableValues(fresh: RawSettings, live: RawSettings, source?: string): void {
-		for (const setting of allSettings()) {
+		each(allSettings(), setting => {
 			const next = getByPath(fresh, setting.segments);
-			if (next === undefined || next === null || setting.accepts(next)) continue;
+			if (next === undefined || next === null || setting.accepts(next)) return;
 			const kept = getByPath(live, setting.segments);
-			if (kept === undefined || kept === null || !setting.accepts(kept)) continue;
+			if (kept === undefined || kept === null || !setting.accepts(kept)) return;
 			setByPath(fresh, setting.segments, structuredClone(kept), { copyParents: true });
 			if (source !== undefined) {
 				logger.warn("Settings: keeping last good value; on-disk value is invalid", {
@@ -1994,7 +2091,7 @@ export class Settings {
 					kept,
 				});
 			}
-		}
+		});
 	}
 
 	/**
@@ -2035,8 +2132,14 @@ export class Settings {
 	async reloadForCwd(cwd: string): Promise<void> {
 		if (this.#mirror) return this.#forwardRefresh(this.#mirror, { op: "reloadForCwd", cwd });
 		const normalized = path.normalize(cwd);
-		for (let active = this.#activeReload; active; active = this.#activeReload) {
-			await active.promise.catch(() => {});
+		{
+			let active = this.#activeReload;
+			await unfoldAsync(async () => {
+				if (!active) return BREAK;
+				await active.promise.catch(() => {});
+
+				active = this.#activeReload;
+			});
 		}
 		// Holds the refresh slot while running inline (not through `#exclusive`): callers resume
 		// right after listeners are notified, as consumers sequencing a move (memory rebind) expect.
@@ -2062,7 +2165,9 @@ export class Settings {
 			const previous = this.#snapshot();
 			this.#cwd = normalized;
 			this.#overrides = candidate.overrides;
-			for (const setting of settledPins) this.#softPins.delete(setting);
+			each(settledPins, setting => {
+				this.#softPins.delete(setting);
+			});
 			this.#savedRuntimeModelRoleOverrides.clear();
 			if (project) {
 				this.#project = project.settings;
@@ -2204,13 +2309,13 @@ export class Settings {
 		if (!isRecord(value)) return {};
 
 		const roles: Record<string, string> = {};
-		for (const role in value) {
-			if (!Object.hasOwn(value, role)) continue;
+		each(forInKeys(value), role => {
+			if (!Object.hasOwn(value, role)) return;
 			const modelId = modelRoleValueFromUnknown(value[role]);
 			if (modelId !== undefined) {
 				roles[role] = modelId;
 			}
-		}
+		});
 		return roles;
 	}
 
@@ -2239,15 +2344,15 @@ export class Settings {
 		const value = getByPath(this.#overrides, ["modelRoles"]);
 		const roles: Record<string, string | null> = {};
 		if (!isRecord(value)) return roles;
-		for (const role in value) {
-			if (!Object.hasOwn(value, role)) continue;
+		each(forInKeys(value), role => {
+			if (!Object.hasOwn(value, role)) return;
 			if (value[role] === null) {
 				roles[role] = null;
-				continue;
+				return;
 			}
 			const modelId = modelRoleValueFromUnknown(value[role]);
 			if (modelId !== undefined) roles[role] = modelId;
-		}
+		});
 		return roles;
 	}
 
@@ -2293,13 +2398,13 @@ export class Settings {
 		const overrides = structuredClone(this.#overrides);
 		const runtimeRoles = getByPath(overrides, ["modelRoles"]);
 		if (!isRecord(runtimeRoles)) return overrides;
-		for (const [role, originalValue] of this.#savedRuntimeModelRoleOverrides) {
+		each(this.#savedRuntimeModelRoleOverrides, ([role, originalValue]) => {
 			if (originalValue === undefined) {
 				delete runtimeRoles[role];
 			} else {
 				runtimeRoles[role] = originalValue;
 			}
-		}
+		});
 		return overrides;
 	}
 
@@ -2490,15 +2595,27 @@ export class Settings {
 			{ layer: operator ? {} : projectLayerForMerge(layers.project), source: "project", tombstone: false },
 			{ layer: layers.global, source: "global", tombstone: false },
 		] as const;
-		for (const { layer, source, tombstone } of ordered) {
-			const presets = getByPath(layer, ["modelPresets"]);
-			if (!isRecord(presets) || !Object.hasOwn(presets, name)) continue;
-			const entry = presets[name];
-			if (entry === null || entry === undefined) {
-				if (tombstone) return undefined;
-				continue;
-			}
-			return { entry, source };
+		{
+			const walked5 = first(
+				ordered,
+				({
+					layer,
+					source,
+					tombstone,
+				}):
+					| Returned<{ entry: unknown; source: "runtime" | "overlay" | "project" | "global" } | undefined>
+					| undefined => {
+					const presets = getByPath(layer, ["modelPresets"]);
+					if (!isRecord(presets) || !Object.hasOwn(presets, name)) return;
+					const entry = presets[name];
+					if (entry === null || entry === undefined) {
+						if (tombstone) return returning(undefined);
+						return;
+					}
+					return returning({ entry, source });
+				},
+			);
+			if (walked5) return walked5.value;
 		}
 		const parent = this.#parent;
 		return parent ? parent.#ownedModelPresetIn(parent.#ownLayers(), name, operator) : undefined;
@@ -2512,13 +2629,13 @@ export class Settings {
 		if (!isRecord(roles)) return {};
 
 		const normalized: Record<string, string> = {};
-		for (const role in roles) {
-			if (!Object.hasOwn(roles, role)) continue;
+		each(forInKeys(roles), role => {
+			if (!Object.hasOwn(roles, role)) return;
 			const modelId = modelRoleValueFromUnknown(roles[role]);
 			if (modelId !== undefined) {
 				normalized[role] = modelId;
 			}
-		}
+		});
 		return normalized;
 	}
 
@@ -2528,12 +2645,12 @@ export class Settings {
 	overrideModelRoles(roles: ReadOnlyDict<string>): void {
 		if (this.#mirror) return this.#forward(this.#mirror, { op: "overrideModelRoles", roles: { ...roles } });
 		const next = this.#runtimeModelRoleOverridesForEdit();
-		for (const [role, modelId] of Object.entries(roles)) {
+		each(Object.entries(roles), ([role, modelId]) => {
 			if (modelId) {
 				next[role] = modelId;
 				this.#savedRuntimeModelRoleOverrides.delete(role);
 			}
-		}
+		});
 		this.#setRuntimeModelRoleOverrides(next);
 	}
 
@@ -2615,17 +2732,17 @@ export class Settings {
 		const edits: Record<string, string | null> = {};
 		const rest: Record<string, unknown> = { ...value };
 		let restChanged = false;
-		for (const role of new Set([...Object.keys(global), ...Object.keys(value)])) {
+		each(new Set([...Object.keys(global), ...Object.keys(value)]), role => {
 			const next = modelRoleValueFromUnknown(value[role]);
-			if (next === modelRoleValueFromUnknown(global[role])) continue;
+			if (next === modelRoleValueFromUnknown(global[role])) return;
 			if (!Object.hasOwn(value, role) || !Object.hasOwn(values.modelRoles, role)) {
 				restChanged = true;
-				continue;
+				return;
 			}
 			edits[role] = next ?? null;
 			if (Object.hasOwn(global, role)) rest[role] = global[role];
 			else delete rest[role];
-		}
+		});
 		if (Object.keys(edits).length === 0) return undefined;
 		return { edits, rest: restChanged ? rest : undefined };
 	}
@@ -2645,10 +2762,10 @@ export class Settings {
 				: this.#sessionPresetValues(this.#ownLayers(), { preset: current.preset }, false);
 		const next: SessionModelPreset = current.preset === undefined ? {} : { preset: current.preset };
 		const roles: Record<string, string | null> = { ...current.roles };
-		for (const [role, value] of Object.entries(edit.roles ?? {})) {
+		each(Object.entries(edit.roles ?? {}), ([role, value]) => {
 			if (saved && Object.hasOwn(saved.modelRoles, role) && saved.modelRoles[role] === value) delete roles[role];
 			else roles[role] = value;
-		}
+		});
 		if (Object.keys(roles).length > 0) next.roles = roles;
 		let level = current.defaultThinkingLevel;
 		if (edit.defaultThinkingLevel !== undefined) {
@@ -2659,13 +2776,13 @@ export class Settings {
 			return;
 		}
 		this.setSessionModelPreset(next.preset === undefined && !hasSessionModelPresetEdits(next) ? undefined : next);
-		for (const listener of Array.from(this.#sessionPresetEditListeners)) {
+		each(Array.from(this.#sessionPresetEditListeners), listener => {
 			try {
 				listener();
 			} catch (error) {
 				logger.warn("Settings: session preset edit listener failed", { error: String(error) });
 			}
-		}
+		});
 	}
 
 	/** Drop the runtime override (a launch flag such as `--smol`) of `role`, so the layers below decide it. */
@@ -2874,150 +2991,157 @@ export class Settings {
 		try {
 			if ((await fs.promises.lstat(filePath)).isSymbolicLink()) {
 				let current = filePath;
-				for (let hops = 0; ; hops++) {
-					// realpath() rejects a fully-linked cycle up front, so we only
-					// reach the manual walk on a chain that dangles today. It can
-					// still turn cyclic mid-walk if another process retargets an
-					// intermediate link, at which point readlink() would alternate
-					// forever. Cap the hops and surface an ELOOP so a cycle has
-					// bounded behavior instead of hanging flush().
-					if (hops >= MAX_SYMLINK_HOPS) {
-						const cyclic = new Error(
-							`ELOOP: symlink chain for ${filePath} exceeds ${MAX_SYMLINK_HOPS} hops (possible cycle)`,
-						) as Error & { code?: string };
-						cyclic.code = "ELOOP";
-						throw cyclic;
-					}
-					let target: string;
-					try {
-						target = await fs.promises.readlink(current);
-					} catch (error) {
-						if (!isEnoent(error)) throw error;
-						// An intermediate link vanished mid-walk: it was confirmed a
-						// symlink by the lstat below on the prior hop, then removed
-						// before this readlink. Land on the deepest hop we resolved
-						// rather than collapsing to the chain head, which would let the
-						// atomic rename replace the first user-managed symlink.
-						return current === filePath ? path.resolve(filePath) : current;
-					}
-					// Resolve the target one physical segment at a time so an
-					// intermediate directory symlink is followed by the filesystem
-					// BEFORE a later `..` pops its PHYSICAL parent. Both absolute and
-					// relative targets take the same walk: normalizing the whole
-					// string up front (path.resolve) collapses `alias/..` lexically
-					// to the anchor, but a POSIX kernel follows `alias` first and then
-					// pops its real parent, so the two disagree whenever an alias
-					// precedes a `..` — the lexical result can escape to an unrelated
-					// sibling and let the write clobber a foreign file. Windows does
-					// collapse them lexically; physicalTargetSegments() applies the
-					// host's rule. An absolute target seeds the accumulator at its
-					// filesystem anchor; a relative one seeds at the link's REAL
-					// parent dir.
-					let acc: string;
-					if (path.isAbsolute(target)) {
-						acc = path.parse(target).root;
-					} else {
-						const lexicalDir = path.dirname(current);
-						acc = lexicalDir;
-						try {
-							acc = await fs.promises.realpath(lexicalDir);
-						} catch (error) {
-							if (!isEnoent(error)) throw error;
-						}
-					}
-					// realpath() on the deepest existing prefix keeps `acc` canonical so
-					// each `..` pops the real parent. Once a NAMED component does not
-					// exist on disk the walk is FROZEN: the remainder is joined
-					// lexically, but nothing past the miss was physically traversable,
-					// so any construct that requires ENTERING the frozen component — a
-					// `..`, or a trailing `/` or `/.` that demands it be a directory —
-					// cannot be satisfied by the filesystem and must surface ENOTDIR
-					// rather than lexically landing a regular file at a mislocated path.
-					let frozen = false;
-					for (const segment of physicalTargetSegments(target)) {
-						if (segment === "" || segment === ".") {
-							if (frozen) {
-								// A trailing `/` (empty segment) or `/.` demands the
-								// preceding component be a traversable directory. Before the
-								// freeze that component was confirmed on disk, so the
-								// requirement holds and the segment is inert. After the
-								// freeze the component is a nonexistent/dangling name that
-								// can never be a directory (`config.yml -> missing/`):
-								// dropping the segment and writing a regular file there
-								// mislocates and falsely reports success while the logical
-								// config path stays unusable with ENOTDIR. Surface it.
-								throw symlinkWalkNotDir(
-									`symlink target requires an unresolved component to be a directory for ${filePath}`,
-								);
+				{
+					let hops = 0;
+					return (
+						await unfoldAsync(async (): Promise<Returned<string> | undefined> => {
+							// realpath() rejects a fully-linked cycle up front, so we only
+							// reach the manual walk on a chain that dangles today. It can
+							// still turn cyclic mid-walk if another process retargets an
+							// intermediate link, at which point readlink() would alternate
+							// forever. Cap the hops and surface an ELOOP so a cycle has
+							// bounded behavior instead of hanging flush().
+							if (hops >= MAX_SYMLINK_HOPS) {
+								const cyclic = new Error(
+									`ELOOP: symlink chain for ${filePath} exceeds ${MAX_SYMLINK_HOPS} hops (possible cycle)`,
+								) as Error & { code?: string };
+								cyclic.code = "ELOOP";
+								throw cyclic;
 							}
-							// The walk is not frozen, so `acc` was resolved by realpath()
-							// and exists on disk — but existence is not enough. A trailing
-							// `/` or `/.` demands `acc` be a directory, and a concurrent
-							// process can win a TOCTOU race: the initial realpath(filePath)
-							// saw the target missing, then the target was created as a
-							// REGULAR FILE before this segment walk reached it, so
-							// realpath(candidate) succeeded and left `frozen` false. The
-							// preceding component is now a regular file, not a directory,
-							// and dropping the segment would land the atomic rename on top
-							// of it while the logical config path is really ENOTDIR. Verify
-							// the requirement holds instead of assuming it.
-							await assertSymlinkWalkDirectory(acc, filePath);
-							continue;
-						}
-						if (segment === "..") {
-							if (frozen) {
-								// `..` after a component that could not be physically
-								// traversed — a missing name or a dangling symlink — whether
-								// the `..` follows it immediately (`link/..`) or after further
-								// lexical names (`missing/child/..`). The kernel cannot take
-								// the parent of a path it never entered: `missing/child/..`
-								// fails because `missing` was never a directory to descend,
-								// so the lexically appended `child` is not a real component to
-								// pop. Popping and continuing would leave `acc` on a
-								// mislocated path and land a regular file there while
-								// reporting success. Surface the ENOTDIR the filesystem
-								// raises instead.
-								throw symlinkWalkNotDir(
-									`cannot resolve '..' past an unresolved component in symlink target for ${filePath}`,
-								);
+							let target: string;
+							try {
+								target = await fs.promises.readlink(current);
+							} catch (error) {
+								if (!isEnoent(error)) throw error;
+								// An intermediate link vanished mid-walk: it was confirmed a
+								// symlink by the lstat below on the prior hop, then removed
+								// before this readlink. Land on the deepest hop we resolved
+								// rather than collapsing to the chain head, which would let the
+								// atomic rename replace the first user-managed symlink.
+								return returning(current === filePath ? path.resolve(filePath) : current);
 							}
-							// `acc` was resolved by realpath() and exists on disk, but a
-							// `..` demands it be a traversable directory to pop its parent.
-							// A concurrent process can win a TOCTOU race: the initial
-							// realpath(filePath) saw the component missing, then it was
-							// created as a REGULAR FILE before realpath(candidate) reached
-							// it, so that call succeeded and left `frozen` false. The
-							// kernel cannot take the parent of `regularfile/..` — it fails
-							// with ENOTDIR — so lexically popping and continuing would let
-							// the atomic rename land on a mislocated sibling
-							// (`config.yml -> racetarget/../victim.yml`) while the logical
-							// config path is really ENOTDIR. Verify before popping.
-							await assertSymlinkWalkDirectory(acc, filePath);
-							acc = path.dirname(acc);
-							continue;
-						}
-						if (frozen) {
-							acc = path.join(acc, segment);
-							continue;
-						}
-						const candidate = path.join(acc, segment);
-						try {
-							acc = await fs.promises.realpath(candidate);
-						} catch (error) {
-							if (!isEnoent(error)) throw error;
-							acc = candidate;
-							frozen = true;
-						}
-					}
-					const resolved = acc;
-					let nextIsSymlink = false;
-					try {
-						nextIsSymlink = (await fs.promises.lstat(resolved)).isSymbolicLink();
-					} catch (error) {
-						if (!isEnoent(error)) throw error;
-					}
-					if (!nextIsSymlink) return resolved;
-					current = resolved;
+							// Resolve the target one physical segment at a time so an
+							// intermediate directory symlink is followed by the filesystem
+							// BEFORE a later `..` pops its PHYSICAL parent. Both absolute and
+							// relative targets take the same walk: normalizing the whole
+							// string up front (path.resolve) collapses `alias/..` lexically
+							// to the anchor, but a POSIX kernel follows `alias` first and then
+							// pops its real parent, so the two disagree whenever an alias
+							// precedes a `..` — the lexical result can escape to an unrelated
+							// sibling and let the write clobber a foreign file. Windows does
+							// collapse them lexically; physicalTargetSegments() applies the
+							// host's rule. An absolute target seeds the accumulator at its
+							// filesystem anchor; a relative one seeds at the link's REAL
+							// parent dir.
+							let acc: string;
+							if (path.isAbsolute(target)) {
+								acc = path.parse(target).root;
+							} else {
+								const lexicalDir = path.dirname(current);
+								acc = lexicalDir;
+								try {
+									acc = await fs.promises.realpath(lexicalDir);
+								} catch (error) {
+									if (!isEnoent(error)) throw error;
+								}
+							}
+							// realpath() on the deepest existing prefix keeps `acc` canonical so
+							// each `..` pops the real parent. Once a NAMED component does not
+							// exist on disk the walk is FROZEN: the remainder is joined
+							// lexically, but nothing past the miss was physically traversable,
+							// so any construct that requires ENTERING the frozen component — a
+							// `..`, or a trailing `/` or `/.` that demands it be a directory —
+							// cannot be satisfied by the filesystem and must surface ENOTDIR
+							// rather than lexically landing a regular file at a mislocated path.
+							let frozen = false;
+							await eachAsync(physicalTargetSegments(target), async segment => {
+								if (segment === "" || segment === ".") {
+									if (frozen) {
+										// A trailing `/` (empty segment) or `/.` demands the
+										// preceding component be a traversable directory. Before the
+										// freeze that component was confirmed on disk, so the
+										// requirement holds and the segment is inert. After the
+										// freeze the component is a nonexistent/dangling name that
+										// can never be a directory (`config.yml -> missing/`):
+										// dropping the segment and writing a regular file there
+										// mislocates and falsely reports success while the logical
+										// config path stays unusable with ENOTDIR. Surface it.
+										throw symlinkWalkNotDir(
+											`symlink target requires an unresolved component to be a directory for ${filePath}`,
+										);
+									}
+									// The walk is not frozen, so `acc` was resolved by realpath()
+									// and exists on disk — but existence is not enough. A trailing
+									// `/` or `/.` demands `acc` be a directory, and a concurrent
+									// process can win a TOCTOU race: the initial realpath(filePath)
+									// saw the target missing, then the target was created as a
+									// REGULAR FILE before this segment walk reached it, so
+									// realpath(candidate) succeeded and left `frozen` false. The
+									// preceding component is now a regular file, not a directory,
+									// and dropping the segment would land the atomic rename on top
+									// of it while the logical config path is really ENOTDIR. Verify
+									// the requirement holds instead of assuming it.
+									await assertSymlinkWalkDirectory(acc, filePath);
+									return;
+								}
+								if (segment === "..") {
+									if (frozen) {
+										// `..` after a component that could not be physically
+										// traversed — a missing name or a dangling symlink — whether
+										// the `..` follows it immediately (`link/..`) or after further
+										// lexical names (`missing/child/..`). The kernel cannot take
+										// the parent of a path it never entered: `missing/child/..`
+										// fails because `missing` was never a directory to descend,
+										// so the lexically appended `child` is not a real component to
+										// pop. Popping and continuing would leave `acc` on a
+										// mislocated path and land a regular file there while
+										// reporting success. Surface the ENOTDIR the filesystem
+										// raises instead.
+										throw symlinkWalkNotDir(
+											`cannot resolve '..' past an unresolved component in symlink target for ${filePath}`,
+										);
+									}
+									// `acc` was resolved by realpath() and exists on disk, but a
+									// `..` demands it be a traversable directory to pop its parent.
+									// A concurrent process can win a TOCTOU race: the initial
+									// realpath(filePath) saw the component missing, then it was
+									// created as a REGULAR FILE before realpath(candidate) reached
+									// it, so that call succeeded and left `frozen` false. The
+									// kernel cannot take the parent of `regularfile/..` — it fails
+									// with ENOTDIR — so lexically popping and continuing would let
+									// the atomic rename land on a mislocated sibling
+									// (`config.yml -> racetarget/../victim.yml`) while the logical
+									// config path is really ENOTDIR. Verify before popping.
+									await assertSymlinkWalkDirectory(acc, filePath);
+									acc = path.dirname(acc);
+									return;
+								}
+								if (frozen) {
+									acc = path.join(acc, segment);
+									return;
+								}
+								const candidate = path.join(acc, segment);
+								try {
+									acc = await fs.promises.realpath(candidate);
+								} catch (error) {
+									if (!isEnoent(error)) throw error;
+									acc = candidate;
+									frozen = true;
+								}
+							});
+							const resolved = acc;
+							let nextIsSymlink = false;
+							try {
+								nextIsSymlink = (await fs.promises.lstat(resolved)).isSymbolicLink();
+							} catch (error) {
+								if (!isEnoent(error)) throw error;
+							}
+							if (!nextIsSymlink) return returning(resolved);
+							current = resolved;
+
+							hops++;
+						})
+					).value;
 				}
 			}
 		} catch (error) {
@@ -3106,12 +3230,18 @@ export class Settings {
 
 	async #readExistingMainYaml(quarantineInvalid: boolean): Promise<MainYamlReadResult> {
 		if (!this.#configPath) return { settings: null, configPath: null };
-		for (const filename of MAIN_CONFIG_FILENAMES) {
-			const configPath = path.join(this.#agentDir, filename);
-			const loaded = quarantineInvalid
-				? await this.#loadYamlIfPresentForStartup(configPath)
-				: this.#unwrapYamlLoadResult(configPath, await this.#loadYamlIfPresent(configPath, false));
-			if (loaded) return { settings: loaded, configPath };
+		{
+			const walked6 = await firstAsync(
+				MAIN_CONFIG_FILENAMES,
+				async (filename): Promise<Returned<MainYamlReadResult> | undefined> => {
+					const configPath = path.join(this.#agentDir, filename);
+					const loaded = quarantineInvalid
+						? await this.#loadYamlIfPresentForStartup(configPath)
+						: this.#unwrapYamlLoadResult(configPath, await this.#loadYamlIfPresent(configPath, false));
+					if (loaded) return returning({ settings: loaded, configPath });
+				},
+			);
+			if (walked6) return walked6.value;
 		}
 		return {
 			settings: null,
@@ -3156,7 +3286,9 @@ export class Settings {
 		const projectConfigPath = path.join(projectConfigDir, "config.yml");
 		invalidateCapabilityFsCache(projectConfigPath);
 		invalidateCapabilityFsCache(path.join(projectConfigDir, "settings.json"));
-		for (const sourcePath of this.#projectSourcePaths) invalidateCapabilityFsCache(sourcePath);
+		each(this.#projectSourcePaths, sourcePath => {
+			invalidateCapabilityFsCache(sourcePath);
+		});
 		let projectItems: SettingsCapabilityItem[] = [];
 		let rejectedWarnings: string[] | undefined;
 		let warningsSeen = this.#projectSettingsWarningsSeen;
@@ -3181,7 +3313,9 @@ export class Settings {
 			if (options.rejectNewWarnings && newWarnings.length > 0) {
 				rejectedWarnings = newWarnings;
 			} else {
-				for (const warning of newWarnings) logger.warn(`Settings: ${warning}`);
+				each(newWarnings, warning => {
+					logger.warn(`Settings: ${warning}`);
+				});
 				warningsSeen = new Set(projectWarnings);
 				projectItems = (result.items as SettingsCapabilityItem[]).filter(item => item.level === "project");
 			}
@@ -3229,12 +3363,12 @@ export class Settings {
 				// its other settings would undo that decision. Do not pin a global/overlay switch.
 				let changed = disabled.size !== remaining.size;
 				if (!changed) {
-					for (const id of disabled) {
+					first(disabled, id => {
 						if (!remaining.has(id)) {
 							changed = true;
-							break;
+							return BREAK;
 						}
-					}
+					});
 				}
 				if (changed) setByPath(filtered.settings, cfgDisabledProviders.segments, projectSwitch);
 			}
@@ -3262,13 +3396,13 @@ export class Settings {
 		let settings: RawSettings = {};
 		const sourcePaths: string[] = [];
 		let shellPathSource: string | undefined;
-		for (const item of items) {
+		each(items, item => {
 			settings = this.#deepMerge(settings, dropSettingsGroupShadows(item.data as RawSettings, item.path), {
 				arrays: "combine",
 			});
 			sourcePaths.push(item.path);
 			if (Object.hasOwn(item.data, "shellPath")) shellPathSource = item.path;
-		}
+		});
 		if (nativeModelRoles !== undefined) settings = this.#deepMerge(settings, { modelRoles: nativeModelRoles });
 		return { settings, sourcePaths, shellPathSource };
 	}
@@ -3299,10 +3433,10 @@ export class Settings {
 
 	async #readConfigOverlays(captureLegacyChangelogVersion = true): Promise<ConfigOverlaySource[]> {
 		const sources: ConfigOverlaySource[] = [];
-		for (const filePath of this.#configFiles) {
+		await eachAsync(this.#configFiles, async filePath => {
 			const settings = this.#migrateRawSettings(await readConfigOverlay(filePath), captureLegacyChangelogVersion);
 			sources.push({ path: filePath, settings });
-		}
+		});
 		return sources;
 	}
 
@@ -3316,13 +3450,13 @@ export class Settings {
 		let writableSources: readonly ConfigOverlaySource[] | undefined;
 		let shellPathSource: string | undefined;
 		let settings: RawSettings = {};
-		for (const source of sources) {
+		each(sources, source => {
 			const writable = source.path === writablePath;
 			if (writable) writableSources = sources;
 			const overlay = writable ? global : source.settings;
 			settings = this.#deepMerge(settings, overlay, { arrays: "combine" });
 			if (Object.hasOwn(overlay, "shellPath")) shellPathSource = source.path;
-		}
+		});
 		return { settings, shellPathSource, writableSources };
 	}
 
@@ -3611,11 +3745,11 @@ export class Settings {
 			}
 			const modelVariants = editObj.modelVariants as Record<string, unknown> | undefined;
 			if (modelVariants && typeof modelVariants === "object" && !Array.isArray(modelVariants)) {
-				for (const [pattern, variant] of Object.entries(modelVariants)) {
+				each(Object.entries(modelVariants), ([pattern, variant]) => {
 					if (variant === "atom" || variant === "vim") {
 						modelVariants[pattern] = "hashline";
 					}
-				}
+				});
 			}
 		}
 		if (raw["edit.mode"] === "atom" || raw["edit.mode"] === "vim") {
@@ -3768,12 +3902,12 @@ export class Settings {
 		// statusLine: rename "plan_mode" segment to "mode"
 		const statusLineObj = raw.statusLine as Record<string, unknown> | undefined;
 		if (statusLineObj) {
-			for (const key of ["leftSegments", "rightSegments"] as const) {
+			each(["leftSegments", "rightSegments"] as const, key => {
 				const segments = statusLineObj[key];
 				if (Array.isArray(segments)) {
 					statusLineObj[key] = segments.map(seg => (seg === "plan_mode" ? "mode" : seg));
 				}
-			}
+			});
 			const segmentOptions = statusLineObj.segmentOptions as Record<string, unknown> | undefined;
 			if (segmentOptions && "plan_mode" in segmentOptions && !("mode" in segmentOptions)) {
 				segmentOptions.mode = segmentOptions.plan_mode;
@@ -3835,20 +3969,20 @@ export class Settings {
 
 		// Legacy single saved-reset `autoRedeem` (boolean or tri-state) -> the 5h and
 		// weekly window keys not set yet. The Fable window is new and stays `unset`.
-		for (const group of ["codexResets", "claudeResets"] as const) {
+		each(["codexResets", "claudeResets"] as const, group => {
 			const nested = isRecord(raw[group]) ? raw[group] : undefined;
 			const dotted = `${group}.autoRedeem`;
 			const legacy = nested?.autoRedeem ?? raw[dotted];
 			if (nested) delete nested.autoRedeem;
 			delete raw[dotted];
-			if (legacy === undefined) continue;
+			if (legacy === undefined) return;
 			const mode = typeof legacy === "boolean" ? (legacy ? "yes" : "no") : legacy;
-			for (const key of ["autoRedeem5h", "autoRedeemWeekly"]) {
-				if (nested?.[key] !== undefined || raw[`${group}.${key}`] !== undefined) continue;
+			each(["autoRedeem5h", "autoRedeemWeekly"], key => {
+				if (nested?.[key] !== undefined || raw[`${group}.${key}`] !== undefined) return;
 				if (nested) nested[key] = mode;
 				else raw[`${group}.${key}`] = mode;
-			}
-		}
+			});
+		});
 
 		// Map legacy `memories.enabled` boolean to the explicit `memory.backend`
 		// enum if the latter hasn't been set yet. Idempotent: subsequent
@@ -3976,11 +4110,11 @@ export class Settings {
 					"contextBefore",
 					"contextAfter",
 				];
-				for (const key of searchKeys) {
+				each(searchKeys, key => {
 					if (key in searchObj && !(key in grepObj)) {
 						grepObj[key] = searchObj[key];
 					}
-				}
+				});
 			}
 			delete raw.search;
 		}
@@ -4111,14 +4245,14 @@ export class Settings {
 		{
 			const taskObj = isRecord(raw.task) ? raw.task : undefined;
 			if (taskObj) {
-				for (const key of ["agentPrewalk", "agentAdvisor", "agentPrewalkAuto"]) {
+				each(["agentPrewalk", "agentAdvisor", "agentPrewalkAuto"], key => {
 					const overrides = isRecord(taskObj[key]) ? taskObj[key] : undefined;
-					if (!overrides) continue;
-					for (const agentName in overrides) {
+					if (!overrides) return;
+					each(forInKeys(overrides), agentName => {
 						const value = overrides[agentName];
 						if (typeof value === "boolean") overrides[agentName] = value ? "on" : "off";
-					}
-				}
+					});
+				});
 			}
 		}
 
@@ -4208,9 +4342,15 @@ export class Settings {
 				provider: string,
 				pick: (model: Model<Api>) => string | undefined,
 			): string | undefined => {
-				for (const model of getBundledModels(provider as GeneratedProvider)) {
-					const id = pick(model);
-					if (id) return `${provider}/${id}`;
+				{
+					const walked7 = first(
+						getBundledModels(provider as GeneratedProvider),
+						(model): Returned<string | undefined> | undefined => {
+							const id = pick(model);
+							if (id) return returning(`${provider}/${id}`);
+						},
+					);
+					if (walked7) return walked7.value;
 				}
 				return undefined;
 			};
@@ -4254,8 +4394,11 @@ export class Settings {
 				if (excludedWebProviders.has("xai") && (selector.startsWith("xai/") || selector.startsWith("xai-oauth/"))) {
 					return true;
 				}
-				for (const provider of excludedWebProviders) {
-					if (selector === `web/${provider}`) return true;
+				{
+					const walked8 = first(excludedWebProviders, (provider): Returned<boolean> | undefined => {
+						if (selector === `web/${provider}`) return returning(true);
+					});
+					if (walked8) return walked8.value;
 				}
 				return false;
 			};
@@ -4366,22 +4509,25 @@ export class Settings {
 			prependLocalRole("tiny", legacy(providerSettings, "tinyModel", "providers.tinyModel"));
 			prependLocalRole("memory", legacy(providerSettings, "memoryModel", "providers.memoryModel"));
 
-			for (const key of [
-				"webSearch",
-				"webSearchOrder",
-				"webSearchExclude",
-				"webSearchGeminiModel",
-				"image",
-				"imageOrder",
-				"tts",
-				"judgmentProvider",
-				"autoThinkingModel",
-				"unexpectedStopModel",
-				"tinyModel",
-				"memoryModel",
-			]) {
-				removeLegacy(providerSettings, key, `providers.${key}`);
-			}
+			each(
+				[
+					"webSearch",
+					"webSearchOrder",
+					"webSearchExclude",
+					"webSearchGeminiModel",
+					"image",
+					"imageOrder",
+					"tts",
+					"judgmentProvider",
+					"autoThinkingModel",
+					"unexpectedStopModel",
+					"tinyModel",
+					"memoryModel",
+				],
+				key => {
+					removeLegacy(providerSettings, key, `providers.${key}`);
+				},
+			);
 			removeLegacy(ttsSettings, "localModel", "tts.localModel");
 			removeLegacy(sttSettings, "modelName", "stt.modelName");
 
@@ -4564,37 +4710,37 @@ export class Settings {
 
 				// Apply pending changes unless a newer file generation also
 				// changed that setting. Disjoint external edits still merge.
-				for (const [modKey, segments] of modifiedPaths) {
+				each(modifiedPaths, ([modKey, segments]) => {
 					const mutation = modifiedPathMutations.get(modKey);
 					if (!pendingChangeApplies(mutation, segments, current, loaded.generation, writtenPaths)) {
 						logger.warn("Settings: skipped stale change after external config edit", {
 							path: configPath,
 							setting: segments.join("."),
 						});
-						continue;
+						return;
 					}
 					const value = getByPath(this.#global, segments);
 					if (value === undefined) deleteByPath(current, segments);
 					else setByPath(current, segments, value);
 					writtenPaths.push(segments);
 					shouldWrite = true;
-				}
+				});
 
 				// Merge only the model roles captured by this save. Then retain
 				// any role changed while the async read/lock was pending before
 				// replacing #global, so the follow-up save still sees its value.
 				const latestGlobalRoles = this.#modelRolesFromLayer(this.#global);
 				const rolesToPreserve = new Set(this.#modifiedGlobalModelRoles);
-				for (const role in globalRolesAtStart) {
+				each(forInKeys(globalRolesAtStart), role => {
 					if (globalRolesAtStart[role] !== latestGlobalRoles[role]) {
 						rolesToPreserve.add(role);
 					}
-				}
-				for (const role in latestGlobalRoles) {
+				});
+				each(forInKeys(latestGlobalRoles), role => {
 					if (globalRolesAtStart[role] !== latestGlobalRoles[role]) {
 						rolesToPreserve.add(role);
 					}
-				}
+				});
 				const currentRoles = getByPath(current, ["modelRoles"]);
 				const currentRoleValues: Record<string, unknown> = isRecord(currentRoles) ? currentRoles : {};
 				const rolesToApply = modifiedModelRoles.filter(role => {
@@ -4613,20 +4759,20 @@ export class Settings {
 				});
 				if (rolesToApply.length > 0 || rolesToPreserve.size > 0) {
 					const mergedRoles: Record<string, unknown> = { ...currentRoleValues };
-					for (const role of rolesToApply) {
+					each(rolesToApply, role => {
 						if (Object.hasOwn(globalRolesAtStart, role)) {
 							mergedRoles[role] = globalRolesAtStart[role];
 						} else {
 							delete mergedRoles[role];
 						}
-					}
-					for (const role of rolesToPreserve) {
+					});
+					each(rolesToPreserve, role => {
 						if (Object.hasOwn(latestGlobalRoles, role)) {
 							mergedRoles[role] = latestGlobalRoles[role];
 						} else {
 							delete mergedRoles[role];
 						}
-					}
+					});
 					setByPath(current, ["modelRoles"], mergedRoles);
 					shouldWrite = true;
 				}
@@ -4647,11 +4793,11 @@ export class Settings {
 				// once the file holds its live value; otherwise, unless an external edit already conflicts with it,
 				// it is rebased onto the file just written, so the next save doesn't take this write for such an edit.
 				let writtenGeneration: YamlGeneration | undefined;
-				for (const [modKey, segments] of this.#modified) {
+				each(this.#modified, ([modKey, segments]) => {
 					const overlapping = writtenPaths.some(
 						other => isPathPrefix(other, segments) || isPathPrefix(segments, other),
 					);
-					if (!overlapping) continue;
+					if (!overlapping) return;
 					const written = getByPath(current, segments);
 					const mutation = this.#modifiedPathMutations.get(modKey);
 					if (settingValuesEqual(getByPath(this.#global, segments), written)) {
@@ -4664,17 +4810,17 @@ export class Settings {
 							baseValue: structuredClone(written),
 						});
 					}
-				}
+				});
 				this.#adoptSavedGlobal(current, configPath);
 				// These pending roles were included in this write. Remove each
 				// only if no newer local change arrived while the write was in flight.
 				const globalRolesAfterWrite = this.#modelRolesFromLayer(this.#global);
-				for (const role of rolesToPreserve) {
+				each(rolesToPreserve, role => {
 					if (latestGlobalRoles[role] === globalRolesAfterWrite[role]) {
 						this.#modifiedGlobalModelRoles.delete(role);
 						this.#modifiedGlobalModelRoleMutations.delete(role);
 					}
-				}
+				});
 			});
 		} catch (error) {
 			logger.warn("Settings: save failed", { error: String(error) });
@@ -4684,7 +4830,7 @@ export class Settings {
 				? this.#readYamlGeneration(configPath)
 				: undefined;
 			// Re-add failed paths for retry, retaining any newer mutation's generation.
-			for (const [p, segments] of modifiedPaths) {
+			each(modifiedPaths, ([p, segments]) => {
 				this.#modified.set(p, segments);
 				if (!this.#modifiedPathMutations.has(p)) {
 					const mutation = modifiedPathMutations.get(p) ?? {
@@ -4696,8 +4842,8 @@ export class Settings {
 						retryGeneration ? { ...mutation, generation: retryGeneration } : mutation,
 					);
 				}
-			}
-			for (const role of modifiedModelRoles) {
+			});
+			each(modifiedModelRoles, role => {
 				this.#modifiedGlobalModelRoles.add(role);
 				if (!this.#modifiedGlobalModelRoleMutations.has(role)) {
 					const mutation = modifiedModelRoleMutations.get(role) ?? {
@@ -4709,7 +4855,7 @@ export class Settings {
 						retryGeneration ? { ...mutation, generation: retryGeneration } : mutation,
 					);
 				}
-			}
+			});
 			throw error;
 		}
 	}
@@ -4742,25 +4888,25 @@ export class Settings {
 			const liveRoles = getByPath(this.#global, ["modelRoles"]);
 			const targetRoles = getByPath(target, ["modelRoles"]);
 			const roles: Record<string, unknown> = isRecord(targetRoles) ? targetRoles : {};
-			for (const role of this.#modifiedGlobalModelRoles) {
+			each(this.#modifiedGlobalModelRoles, role => {
 				if (isRecord(liveRoles) && Object.hasOwn(liveRoles, role)) roles[role] = liveRoles[role];
 				else delete roles[role];
-			}
+			});
 			setByPath(target, ["modelRoles"], roles);
 		}
-		for (const segments of this.#modified.values()) {
+		each(this.#modified.values(), segments => {
 			const value = getByPath(this.#global, segments);
 			if (value === undefined) deleteByPath(target, segments);
 			else setByPath(target, segments, value);
-		}
+		});
 	}
 
 	/** Re-applies every project model role still pending a save onto `target`, a project layer read from disk. */
 	#applyPendingProjectWrites(target: RawSettings): void {
 		const liveRoles = getByPath(this.#project, ["modelRoles"]);
-		for (const role of this.#modifiedProjectModelRoles) {
+		each(this.#modifiedProjectModelRoles, role => {
 			setByPath(target, ["modelRoles", role], isRecord(liveRoles) ? liveRoles[role] : undefined);
-		}
+		});
 	}
 
 	#queueProjectSave(): void {
@@ -4799,10 +4945,10 @@ export class Settings {
 					(this.#quarantinedYamlTargets.has(projectConfigPath) ? structuredClone(this.#projectFileSettings) : {});
 
 				const projectRoles = getByPath(this.#project, ["modelRoles"]);
-				for (const role of modifiedModelRoles) {
+				each(modifiedModelRoles, role => {
 					const value = isRecord(projectRoles) ? projectRoles[role] : undefined;
 					setByPath(projectSettings, ["modelRoles", role], value);
-				}
+				});
 
 				const source = loaded.generation.kind === "content" ? loaded.generation.source : "";
 				await this.#writeYamlAtomically(writePath, reconcileYamlConfig(writePath, source, projectSettings));
@@ -4811,9 +4957,9 @@ export class Settings {
 			});
 			invalidateCapabilityFsCache(projectConfigPath);
 		} catch (error) {
-			for (const role of modifiedModelRoles) {
+			each(modifiedModelRoles, role => {
 				this.#modifiedProjectModelRoles.add(role);
-			}
+			});
 			throw error;
 		}
 
@@ -4829,13 +4975,13 @@ export class Settings {
 		this.#remerge();
 		this.#layerGeneration++;
 		if (this.#layerListeners.size === 0) return;
-		for (const listener of Array.from(this.#layerListeners)) {
+		each(Array.from(this.#layerListeners), listener => {
 			try {
 				listener();
 			} catch (error) {
 				logger.warn("Settings: layer-change listener failed", { error: String(error) });
 			}
-		}
+		});
 	}
 
 	/** Rebuilds the merged view from the own layers over the parent's current view. */
@@ -4899,11 +5045,11 @@ export class Settings {
 	 * definition: `validate` throws, unknown `items` warn. Defaults to the live layers.
 	 */
 	#validateAll(merged: RawSettings = this.#mergedView(), cwd: string = this.#cwd): void {
-		for (const setting of allSettings()) {
+		each(allSettings(), setting => {
 			const raw = getByPath(merged, setting.segments);
 			if (raw !== undefined && raw !== null) setting.checkRaw(raw);
 			setting.checkConfigured(this, configuredValue(merged, setting, cwd));
-		}
+		});
 	}
 
 	/**
@@ -4922,11 +5068,11 @@ export class Settings {
 	): RawSettings {
 		const { arrays = "replace", prefix = "" } = options;
 		const result: RawSettings = {};
-		for (const key of Object.keys(overrides)) {
+		each(Object.keys(overrides), key => {
 			const override = overrides[key];
 			const baseVal = Object.hasOwn(base, key) ? base[key] : undefined;
 
-			if (override === undefined) continue;
+			if (override === undefined) return;
 			const settingPath = prefix ? `${prefix}.${key}` : key;
 
 			const isOverrideRecord = typeof override === "object" && override !== null && !Array.isArray(override);
@@ -4970,8 +5116,10 @@ export class Settings {
 			} else {
 				setOwn(result, key, override);
 			}
-		}
-		for (const key of Object.keys(base)) if (!Object.hasOwn(result, key)) setOwn(result, key, base[key]);
+		});
+		each(Object.keys(base), key => {
+			if (!Object.hasOwn(result, key)) setOwn(result, key, base[key]);
+		});
 		return result;
 	}
 }
@@ -5035,7 +5183,7 @@ export function findScopedSettings(cwd?: string, agentDir?: string): Settings | 
 	if (wantCwd === undefined && wantAgentDir === undefined) return globalInstance ?? undefined;
 
 	let found: Settings | undefined;
-	for (const ref of liveSettingsInstances) {
+	each(liveSettingsInstances, ref => {
 		const instance = ref.deref();
 		if (
 			instance &&
@@ -5044,7 +5192,7 @@ export function findScopedSettings(cwd?: string, agentDir?: string): Settings | 
 		) {
 			found = instance;
 		}
-	}
+	});
 	return found;
 }
 
@@ -5057,9 +5205,9 @@ export function resetSettingsForTest(): void {
 	// (non-singleton) instances: an armed timer or chained in-flight save on a
 	// dropped instance fires mid-way through the NEXT test and races its file
 	// locks/spies (cross-file pollution).
-	for (const ref of liveSettingsInstances) {
+	each(liveSettingsInstances, ref => {
 		ref.deref()?.cancelPendingSaves();
-	}
+	});
 	liveSettingsInstances.clear();
 	globalInstance = null;
 	globalInstancePromise = null;

@@ -14,6 +14,16 @@ import { isVideoPath } from "./video-preview";
 import { untilAborted } from "@oh-my-pi/pi-utils/abortable";
 import { TempDir } from "@oh-my-pi/pi-utils/temp";
 import { $which } from "@oh-my-pi/pi-utils/which";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	firstAsync,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const VIDEO_MIME_BY_EXT: Record<string, string> = {
 	".mp4": "video/mp4",
@@ -531,14 +541,20 @@ export async function decodeStillImageJpeg(
 	try {
 		const out = tmp.join("image.jpg");
 		let decodedBytes = 0;
-		for (const quality of STILL_IMAGE_JPEG_QUALITIES) {
-			await runFfmpeg(["-i", absolutePath, "-frames:v", "1", "-q:v", String(quality), out], signal);
-			const bytes = await Bun.file(out)
-				.bytes()
-				.catch(() => null);
-			if (!bytes || bytes.length === 0) throw new VideoError("ffmpeg wrote no image.");
-			if (bytes.length <= maxBytes) return bytes;
-			decodedBytes = bytes.length;
+		{
+			const walked = await firstAsync(
+				STILL_IMAGE_JPEG_QUALITIES,
+				async (quality): Promise<Returned<Uint8Array> | undefined> => {
+					await runFfmpeg(["-i", absolutePath, "-frames:v", "1", "-q:v", String(quality), out], signal);
+					const bytes = await Bun.file(out)
+						.bytes()
+						.catch(() => null);
+					if (!bytes || bytes.length === 0) throw new VideoError("ffmpeg wrote no image.");
+					if (bytes.length <= maxBytes) return returning(bytes);
+					decodedBytes = bytes.length;
+				},
+			);
+			if (walked) return walked.value;
 		}
 		throw new VideoError(
 			`It decodes to ${formatByteSize(decodedBytes)} of JPEG, over the ${formatByteSize(maxBytes)} image limit.`,
@@ -686,40 +702,61 @@ async function selectChangedFrames(
 	let lastIndex = -1;
 	const changed: ScoredFrame[] = [];
 	try {
-		for (;;) {
-			if (signal?.aborted) throw new VideoError("Video operation aborted.");
-			const { done, value } = await reader.read();
-			if (done) break;
-			pending =
-				pending.length === 0
-					? Buffer.from(value)
-					: Buffer.concat([pending, Buffer.from(value)], pending.length + value.length);
-			while (pending.length >= frameBytes) {
-				const frame = pending.subarray(0, frameBytes);
-				pending = pending.subarray(frameBytes);
-				if (previous) {
-					let changedPixels = 0;
-					for (let i = 0; i < frameBytes; i++) {
-						if (Math.abs(frame[i]! - previous[i]!) > CHANGE_PIXEL_DELTA) changedPixels++;
-					}
-					const score = changedPixels / frameBytes;
-					if (score >= threshold) {
-						changed.push({ index: frameIndex, score });
-						changed.sort((a, b) => b.score - a.score || a.index - b.index);
-						if (changed.length > Math.max(0, maxTiles - 2)) changed.pop();
-					}
+		{
+			await unfoldAsync(async () => {
+				if (signal?.aborted) throw new VideoError("Video operation aborted.");
+				const { done, value } = await reader.read();
+				if (done) return BREAK;
+				pending =
+					pending.length === 0
+						? Buffer.from(value)
+						: Buffer.concat([pending, Buffer.from(value)], pending.length + value.length);
+				{
+					const spin2 = (budget: number): Break | undefined => {
+						if (!(pending.length >= frameBytes)) return BREAK;
+						const frame = pending.subarray(0, frameBytes);
+						pending = pending.subarray(frameBytes);
+						if (previous) {
+							let changedPixels = 0;
+							{
+								let cursor = 0;
+								const spin = (i: number, budget2: number): Break | undefined => {
+									if (!(i < frameBytes)) return BREAK;
+									if (Math.abs(frame[i]! - previous![i]!) > CHANGE_PIXEL_DELTA) changedPixels++;
+
+									if (budget2 === 0) {
+										cursor = i + 1;
+										return;
+									}
+									return spin(i + 1, budget2 - 1);
+								};
+								unfold(() => spin(cursor, 64));
+							}
+							const score = changedPixels / frameBytes;
+							if (score >= threshold) {
+								changed.push({ index: frameIndex, score });
+								changed.sort((a, b) => b.score - a.score || a.index - b.index);
+								if (changed.length > Math.max(0, maxTiles - 2)) changed.pop();
+							}
+						}
+						previous = Buffer.from(frame);
+						lastIndex = frameIndex;
+						frameIndex++;
+
+						return budget === 0 ? undefined : spin2(budget - 1);
+					};
+					unfold(() => spin2(64));
 				}
-				previous = Buffer.from(frame);
-				lastIndex = frameIndex;
-				frameIndex++;
-			}
+			});
 		}
 	} finally {
 		reader.releaseLock();
 	}
 	if (lastIndex < 0) throw new VideoError("Could not decode frames for the recording contact sheet.");
 	const selected = new Set<number>([0, lastIndex]);
-	for (const frame of changed) selected.add(frame.index);
+	each(changed, frame => {
+		selected.add(frame.index);
+	});
 	return [...selected].sort((a, b) => a - b);
 }
 

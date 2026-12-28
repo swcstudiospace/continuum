@@ -17,6 +17,7 @@ import { flattenRichText, type RichText } from "@oh-my-pi/pi-wire";
 import { decodeClipboardImage, decodeRichTextClipboardHtml } from "../atoms/clipboard";
 import { richTextToPlainCopy } from "../atoms/format";
 import { isBlankImage } from "./image-resize";
+import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One piece of a paste into a destination that only handles text and media. */
 export type HtmlPastePart = string | ImageContent;
@@ -59,24 +60,24 @@ export function htmlToPaste(html: string): HtmlPasteParts | undefined {
 	if (clipboard) {
 		const parts: HtmlPastePart[] = [];
 		const append = (rich: RichText) => {
-			for (const part of flattenRichText(rich)) {
+			each(flattenRichText(rich), part => {
 				if (typeof part !== "string") {
 					if (part.type === "paste") {
 						append(part.content);
-						continue;
+						return;
 					}
 					if (part.type === "image" || part.type === "video") {
 						const image = clipboard.images[part.n - 1];
 						if (image) parts.push(image);
-						continue;
+						return;
 					}
 				}
 				const plain = typeof part === "string" ? part : richTextToPlainCopy(part);
-				if (!plain) continue;
+				if (!plain) return;
 				const last = parts[parts.length - 1];
 				if (typeof last === "string") parts[parts.length - 1] = last + plain;
 				else parts.push(plain);
-			}
+			});
 		};
 		append(clipboard.richText);
 		return Object.assign(parts, clipboard);
@@ -106,16 +107,16 @@ export async function withoutBlankImages(
 	const budget = { pixels: BLANK_CHECK_PIXELS };
 	const kept: HtmlPastePart[] = [];
 	let blank = 0;
-	for (const part of parts) {
+	await eachAsync(parts, async part => {
 		// One decode at a time: a page full of images never holds all their pixels at once.
 		if (typeof part !== "string" && (await isBlankImage(part, budget))) {
 			blank++;
-			continue;
+			return;
 		}
 		const last = kept[kept.length - 1];
 		if (typeof part === "string" && typeof last === "string") kept[kept.length - 1] = last + part;
 		else kept.push(part);
-	}
+	});
 	// A blank image dropped at either end leaves the line breaks that set it apart.
 	const head = kept[0];
 	if (typeof head === "string" && typeof parts[0] !== "string") kept[0] = head.replace(/^\n+/, "");
@@ -197,11 +198,11 @@ function convert(root: TurndownNode, images: ImageContent[]): string {
 /** The text of `node` as written, line elements on their own lines and `data:` images as slots. */
 function verbatim(node: TurndownNode, images: ImageContent[]): string {
 	let out = "";
-	for (const child of Array.from(node.childNodes)) {
+	each(Array.from(node.childNodes), child => {
 		if (child.nodeType === 3) {
 			out += child.textContent ?? "";
 		} else if (child.nodeType !== 1 || DROPPED.includes(child.nodeName.toLowerCase())) {
-			continue;
+			return;
 		} else if (child.nodeName === "BR") {
 			out += "\n";
 		} else if (child.nodeName === "IMG") {
@@ -216,7 +217,7 @@ function verbatim(node: TurndownNode, images: ImageContent[]): string {
 		} else {
 			out += verbatim(child, images);
 		}
-	}
+	});
 	return out;
 }
 

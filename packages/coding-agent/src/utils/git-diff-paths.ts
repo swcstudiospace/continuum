@@ -1,3 +1,5 @@
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 export interface GitDiffSectionPaths {
 	oldPath?: string;
 	newPath?: string;
@@ -23,15 +25,15 @@ const C_ESCAPED_CHARS = new Map(Object.entries(C_ESCAPES).map(([escaped, charact
 export function encodeGitDiffPath(path: string): string {
 	if (!/["\\\x00-\x1f\x7f]/.test(path)) return path;
 	let encoded = "";
-	for (const character of path) {
+	each(path, character => {
 		const escaped = C_ESCAPED_CHARS.get(character);
 		if (escaped !== undefined) {
 			encoded += `\\${escaped}`;
-			continue;
+			return;
 		}
 		const codePoint = character.codePointAt(0)!;
 		encoded += codePoint < 0x20 || codePoint === 0x7f ? `\\${codePoint.toString(8).padStart(3, "0")}` : character;
-	}
+	});
 	return `"${encoded}"`;
 }
 
@@ -39,27 +41,51 @@ export function encodeGitDiffPath(path: string): string {
 export function decodeGitDiffPath(token: string): string {
 	if (!(token.startsWith('"') && token.endsWith('"'))) return token;
 	const bytes: number[] = [];
-	for (let index = 1; index < token.length - 1; index++) {
-		const character = String.fromCodePoint(token.codePointAt(index)!);
-		if (character !== "\\") {
-			bytes.push(...UTF8_ENCODER.encode(character));
-			if (character.length === 2) index++;
-			continue;
-		}
-		const escaped = token[++index];
-		if (escaped === undefined) break;
-		const decoded = C_ESCAPES[escaped];
-		if (decoded !== undefined) {
-			bytes.push(...UTF8_ENCODER.encode(decoded));
-			continue;
-		}
-		if (/[0-7]/.test(escaped)) {
-			let octal = escaped;
-			while (octal.length < 3 && /[0-7]/.test(token[index + 1] ?? "")) octal += token[++index];
-			bytes.push(Number.parseInt(octal, 8));
-			continue;
-		}
-		bytes.push(...UTF8_ENCODER.encode(escaped));
+	{
+		let index = 1;
+		const spin2 = (budget: number): Break | undefined => {
+			if (!(index < token.length - 1)) return BREAK;
+			const character = String.fromCodePoint(token.codePointAt(index)!);
+			if (character !== "\\") {
+				bytes.push(...UTF8_ENCODER.encode(character));
+				if (character.length === 2) index++;
+				{
+					index++;
+					return budget === 0 ? undefined : spin2(budget - 1);
+				}
+			}
+			const escaped = token[++index];
+			if (escaped === undefined) return BREAK;
+			const decoded = C_ESCAPES[escaped];
+			if (decoded !== undefined) {
+				bytes.push(...UTF8_ENCODER.encode(decoded));
+				{
+					index++;
+					return budget === 0 ? undefined : spin2(budget - 1);
+				}
+			}
+			if (/[0-7]/.test(escaped)) {
+				let octal = escaped;
+				{
+					const spin = (budget2: number): Break | undefined => {
+						if (!(octal.length < 3 && /[0-7]/.test(token[index + 1] ?? ""))) return BREAK;
+						octal += token[++index];
+						return budget2 === 0 ? undefined : spin(budget2 - 1);
+					};
+					unfold(() => spin(64));
+				}
+				bytes.push(Number.parseInt(octal, 8));
+				{
+					index++;
+					return budget === 0 ? undefined : spin2(budget - 1);
+				}
+			}
+			bytes.push(...UTF8_ENCODER.encode(escaped));
+
+			index++;
+			return budget === 0 ? undefined : spin2(budget - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	return UTF8_DECODER.decode(Uint8Array.from(bytes));
 }
@@ -79,12 +105,21 @@ function readQuotedGitToken(input: string, offset: number): { token: string; nex
 	if (input[offset] !== '"') return undefined;
 	let index = offset + 1;
 	let escaped = false;
-	while (index < input.length) {
-		const character = input[index++];
-		if (character === '"' && !escaped) {
-			return { token: input.slice(offset, index), next: index };
+	{
+		const spin3 = (budget3: number): Returned<{ token: string; next: number } | undefined> | Break | undefined => {
+			if (!(index < input.length)) return BREAK;
+			const character = input[index++];
+			if (character === '"' && !escaped) {
+				return returning({ token: input.slice(offset, index), next: index });
+			}
+			escaped = character === "\\" && !escaped;
+
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		{
+			const walked = unfold(() => spin3(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
-		escaped = character === "\\" && !escaped;
 	}
 	return undefined;
 }
@@ -99,12 +134,18 @@ function splitUnquotedDiffPaths(rest: string): [string, string] | undefined {
 	const candidates: Array<[string, string]> = [];
 	if (rest.startsWith("a/")) {
 		let from = 0;
-		while (from < rest.length) {
-			const index = rest.indexOf(" b/", from);
-			if (index < 0) break;
-			const right = rest.slice(index + 1);
-			if (right.length > "b/".length) candidates.push([rest.slice(0, index), right]);
-			from = index + 1;
+		{
+			const spin4 = (budget4: number): Break | undefined => {
+				if (!(from < rest.length)) return BREAK;
+				const index = rest.indexOf(" b/", from);
+				if (index < 0) return BREAK;
+				const right = rest.slice(index + 1);
+				if (right.length > "b/".length) candidates.push([rest.slice(0, index), right]);
+				from = index + 1;
+
+				return budget4 === 0 ? undefined : spin4(budget4 - 1);
+			};
+			unfold(() => spin4(64));
 		}
 	}
 	const equal = candidates.find(([left, right]) => left.slice("a/".length) === right.slice("b/".length));
@@ -130,14 +171,23 @@ function splitDiffGitHeaderTokens(rest: string): [string, string] | undefined {
 	}
 	if (rest.endsWith('"')) {
 		let from = 0;
-		while (from < rest.length) {
-			const space = rest.indexOf(' "', from);
-			if (space < 0) break;
-			const right = readQuotedGitToken(rest, space + 1);
-			if (right && right.next === rest.length && space > 0) {
-				return [rest.slice(0, space), right.token];
+		{
+			const spin5 = (budget5: number): Returned<[string, string] | undefined> | Break | undefined => {
+				if (!(from < rest.length)) return BREAK;
+				const space = rest.indexOf(' "', from);
+				if (space < 0) return BREAK;
+				const right = readQuotedGitToken(rest, space + 1);
+				if (right && right.next === rest.length && space > 0) {
+					return returning([rest.slice(0, space), right.token]);
+				}
+				from = space + 1;
+
+				return budget5 === 0 ? undefined : spin5(budget5 - 1);
+			};
+			{
+				const walked1 = unfold(() => spin5(64));
+				if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 			}
-			from = space + 1;
 		}
 	}
 	return splitUnquotedDiffPaths(rest);
@@ -178,8 +228,11 @@ const NON_PATH_METADATA_PREFIX =
  * CR-suffixed path carries `\r` on both the `a/` and `b/` sides.
  */
 function hasCrlfDiffLineEndings(section: string): boolean {
-	for (const line of section.split("\n")) {
-		if (NON_PATH_METADATA_PREFIX.test(line)) return line.endsWith("\r");
+	{
+		const walked2 = first(section.split("\n"), (line): Returned<boolean> | undefined => {
+			if (NON_PATH_METADATA_PREFIX.test(line)) return returning(line.endsWith("\r"));
+		});
+		if (walked2) return walked2.value;
 	}
 	const headerEnd = section.indexOf("\n");
 	const header = headerEnd < 0 ? section : section.slice(0, headerEnd);
@@ -202,16 +255,28 @@ export function parseGitDiffSectionPaths(section: string, options?: { normalizeC
 	const header = trimLine(rawLines[0] ?? "");
 	if (!header.startsWith("diff --git ")) return {};
 	let { oldPath, newPath } = parseDiffGitHeader(header);
-	for (let index = 1; index < rawLines.length; index++) {
-		const line = trimLine(rawLines[index]!);
-		if (line.startsWith("@@") || line === "GIT binary patch" || line.startsWith("diff --git ")) break;
-		if (line.startsWith("new file mode ")) oldPath = undefined;
-		else if (line.startsWith("deleted file mode ")) newPath = undefined;
-		else if (line.startsWith("rename from "))
-			oldPath = decodeGitDiffPath(line.slice("rename from ".length)) || undefined;
-		else if (line.startsWith("rename to ")) newPath = decodeGitDiffPath(line.slice("rename to ".length)) || undefined;
-		else if (line.startsWith("--- ")) oldPath = parseMarkerPath(line.slice("--- ".length));
-		else if (line.startsWith("+++ ")) newPath = parseMarkerPath(line.slice("+++ ".length));
+	{
+		let cursor = 1;
+		const spin6 = (index: number, budget6: number): Break | undefined => {
+			if (!(index < rawLines.length)) return BREAK;
+			const line = trimLine(rawLines[index]!);
+			if (line.startsWith("@@") || line === "GIT binary patch" || line.startsWith("diff --git ")) return BREAK;
+			if (line.startsWith("new file mode ")) oldPath = undefined;
+			else if (line.startsWith("deleted file mode ")) newPath = undefined;
+			else if (line.startsWith("rename from "))
+				oldPath = decodeGitDiffPath(line.slice("rename from ".length)) || undefined;
+			else if (line.startsWith("rename to "))
+				newPath = decodeGitDiffPath(line.slice("rename to ".length)) || undefined;
+			else if (line.startsWith("--- ")) oldPath = parseMarkerPath(line.slice("--- ".length));
+			else if (line.startsWith("+++ ")) newPath = parseMarkerPath(line.slice("+++ ".length));
+
+			if (budget6 === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin6(index + 1, budget6 - 1);
+		};
+		unfold(() => spin6(cursor, 64));
 	}
 	return { oldPath, newPath };
 }

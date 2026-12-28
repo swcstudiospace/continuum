@@ -16,6 +16,7 @@ import { encodeLocalPath } from "../modes/local-file-editor";
 import { getConfiguredThinkingLevelMetadata } from "../thinking/levels";
 import { expandTilde } from "../tools/path-utils";
 import type { SubcommandDef, TuiSlashCommandRuntime } from "./types";
+import { each, eachAsync, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Options shared by the declarative subcommand completers. */
 interface SubcommandCompletionOptions {
@@ -93,7 +94,9 @@ export function buildDoseArgumentCompletions(
 			matches.push({ value: `${argumentPrefix.slice(0, start)}${name} `, label: name, description });
 		};
 		const presets = dosePresets(runtime.ctx.viewSession.model);
-		for (const name in presets) offer(name, presets[name]!);
+		each(forInKeys(presets), name => {
+			offer(name, presets[name]!);
+		});
 		if (start === 0) offer("off", "Stop dosing neurons");
 		return matches.length > 0 ? matches : null;
 	};
@@ -285,13 +288,13 @@ export function buildModelRoleCompletions(
 		const lower = (suffixIndex === -1 ? argumentPrefix : argumentPrefix.slice(0, suffixIndex)).toLowerCase();
 		const { settings } = runtime.ctx;
 		const matches: AutocompleteItem[] = [];
-		for (const role of new Set([...cfgCycleOrder.get(settings), ...getKnownRoleIds(settings)])) {
+		each(new Set([...cfgCycleOrder.get(settings), ...getKnownRoleIds(settings)]), role => {
 			const configured = settings.getModelRole(role);
-			if (!configured) continue;
+			if (!configured) return;
 			const alias = formatModelRoleAlias(role);
-			if (!alias.toLowerCase().includes(lower)) continue;
+			if (!alias.toLowerCase().includes(lower)) return;
 			matches.push({ value: `${alias}${suffix} `, label: alias, description: configured });
-		}
+		});
 		return matches.length > 0 ? matches : null;
 	};
 }
@@ -323,22 +326,22 @@ export function buildDirectoryArgumentCompletions(): (prefix: string) => Promise
 		try {
 			const entries = await fs.readdir(searchDir, { withFileTypes: true });
 			const suggestions: AutocompleteItem[] = [];
-			for (const entry of entries) {
-				if (!entry.name.toLowerCase().startsWith(searchPrefix) || entry.name === ".git") continue;
+			await eachAsync(entries, async entry => {
+				if (!entry.name.toLowerCase().startsWith(searchPrefix) || entry.name === ".git") return;
 
 				let isDirectory = entry.isDirectory();
 				if (!isDirectory && entry.isSymbolicLink()) {
 					try {
 						isDirectory = (await fs.stat(path.join(searchDir, entry.name))).isDirectory();
 					} catch {
-						continue;
+						return;
 					}
 				}
-				if (!isDirectory) continue;
+				if (!isDirectory) return;
 
 				const value = directoryCompletionValue(prefix, isAbsolute, path.join(searchDir, entry.name), cwd);
 				suggestions.push({ value, label: `${entry.name}/` });
-			}
+			});
 			suggestions.sort((a, b) => a.label.localeCompare(b.label));
 			return suggestions.length > 0 ? suggestions : null;
 		} catch {

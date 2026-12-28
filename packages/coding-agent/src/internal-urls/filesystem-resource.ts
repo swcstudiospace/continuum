@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { hasFsCode, isEnoent, isEnotdir } from "@oh-my-pi/pi-utils";
 import { isMarkdownPath } from "../utils/lang-from-path";
 import type { InternalResource } from "./types";
+import { type Returned, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Resource content type inferred from a file extension: markdown, JSON, or plain text. */
 export function contentTypeForPath(filePath: string): InternalResource["contentType"] {
@@ -163,25 +164,32 @@ async function findExistingAncestor(
 	url: string,
 	stopAt?: string,
 ): Promise<{ path: string; real: string } | undefined> {
-	for (let current = targetPath; ; current = path.dirname(current)) {
-		try {
-			return { path: current, real: await fs.realpath(current) };
-		} catch (error) {
-			if (hasFsCode(error, "ELOOP")) {
-				throw new UrlContainmentError(`${scheme}:// URL goes through a symlink loop: ${url}`);
-			}
-			if (isEnotdir(error)) throw new Error(`${scheme}:// URL goes through a file, not a directory: ${url}`);
-			if (!isEnoent(error)) throw error;
-		}
-		let isLink: boolean;
-		try {
-			isLink = (await fs.lstat(current)).isSymbolicLink();
-		} catch (error) {
-			if (!isEnoent(error)) throw error;
-			isLink = false;
-		}
-		if (isLink) throw new UrlContainmentError(`${scheme}:// URL goes through a dangling symlink: ${url}`);
-		if (current === stopAt || path.dirname(current) === current) return undefined;
+	{
+		let current = targetPath;
+		return (
+			await unfoldAsync(async (): Promise<Returned<{ path: string; real: string } | undefined> | undefined> => {
+				try {
+					return returning({ path: current, real: await fs.realpath(current) });
+				} catch (error) {
+					if (hasFsCode(error, "ELOOP")) {
+						throw new UrlContainmentError(`${scheme}:// URL goes through a symlink loop: ${url}`);
+					}
+					if (isEnotdir(error)) throw new Error(`${scheme}:// URL goes through a file, not a directory: ${url}`);
+					if (!isEnoent(error)) throw error;
+				}
+				let isLink: boolean;
+				try {
+					isLink = (await fs.lstat(current)).isSymbolicLink();
+				} catch (error) {
+					if (!isEnoent(error)) throw error;
+					isLink = false;
+				}
+				if (isLink) throw new UrlContainmentError(`${scheme}:// URL goes through a dangling symlink: ${url}`);
+				if (current === stopAt || path.dirname(current) === current) return returning(undefined);
+
+				current = path.dirname(current);
+			})
+		).value;
 	}
 }
 

@@ -43,6 +43,7 @@ import { cfgImagesDescribeForTextModels } from "../session/settings";
 import describeUserPrompt from "../prompts/tools/image-attachment-describe.md" with { type: "text" };
 import describeSystemPrompt from "../prompts/tools/image-attachment-describe-system.md" with { type: "text" };
 import offlineNoVisionTemplate from "../prompts/tools/image-attachment-offline.md" with { type: "text" };
+import { BREAK, each, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Telemetry tag for the oneshot vision-description calls. */
 const ONESHOT_KIND = "image_attachment_describe";
@@ -154,18 +155,18 @@ function resolveVisionModel(deps: DescribeAttachedImagesDeps): Model<Api> | unde
 	let cheapest: Model<Api> | undefined;
 	let cheapestPrice = Number.POSITIVE_INFINITY;
 	let firstImageModel: Model<Api> | undefined;
-	for (const model of available) {
-		if (!sendsImageInputOnWire(model)) continue;
+	each(available, model => {
+		if (!sendsImageInputOnWire(model)) return;
 		firstImageModel ??= model;
 		// Rows without a rate card rank last; a declared free row prices at 0.
-		if (getModelPricingStatus(model) === "unknown") continue;
+		if (getModelPricingStatus(model) === "unknown") return;
 		const cost = getEffectiveTokenCost(model.cost);
 		const price = cost.input + cost.output;
 		if (price < cheapestPrice) {
 			cheapest = model;
 			cheapestPrice = price;
 		}
-	}
+	});
 	return cheapest ?? firstImageModel;
 }
 
@@ -344,11 +345,11 @@ function describableContent(message: Message | AgentMessage): (TextContent | Ima
 
 function describableImages(messages: readonly (Message | AgentMessage)[]): ImageContent[] {
 	const images: ImageContent[] = [];
-	for (const message of messages) {
-		for (const block of describableContent(message) ?? []) {
+	each(messages, message => {
+		each(describableContent(message) ?? [], block => {
 			if (block.type === "image" && block.data) images.push(block);
-		}
-	}
+		});
+	});
 	return images;
 }
 
@@ -436,27 +437,29 @@ export class ImageDescriptions {
 		const waits: Promise<void>[] = [];
 		const due: { key: string; image: ImageContent; entry: DescriptionEntry }[] = [];
 		const now = Date.now();
-		for (const image of images) {
+		each(images, image => {
 			const key = `${localRoot}\0${imageFileName(image)}`;
 			let entry = this.#entries.get(key);
 			if (entry?.pending) {
 				waits.push(entry.pending);
-				continue;
+				return;
 			}
-			if (entry?.outcome === "described") continue;
-			if (entry?.outcome === "failed" && now < (entry.retryAt ?? 0)) continue;
-			if (due.some(item => item.key === key)) continue;
+			if (entry?.outcome === "described") return;
+			if (entry?.outcome === "failed" && now < (entry.retryAt ?? 0)) return;
+			if (due.some(item => item.key === key)) return;
 			if (!entry) {
 				entry = {};
 				this.#entries.set(key, entry);
 			}
 			due.push({ key, image, entry });
-		}
+		});
 		if (due.length > 0) {
 			// Claimed before any await, so a concurrent use waits on this run instead of starting its own.
 			// Not tied to `signal`: an aborted caller leaves the descriptions to finish for the next use.
 			const run = this.#describeDue(due, deps, timeoutMs);
-			for (const item of due) item.entry.pending = run;
+			each(due, item => {
+				item.entry.pending = run;
+			});
 			waits.push(run);
 		}
 		if (waits.length === 0) return;
@@ -497,19 +500,30 @@ export class ImageDescriptions {
 			// delay instead of queueing more requests against it.
 			let failing = false;
 			const worker = async (): Promise<void> => {
-				for (let item = work[--next]; item; item = work[--next]) {
-					if (failing) {
-						item.entry.outcome ??= "failed";
-						if (item.entry.outcome === "failed") item.entry.retryAt = Date.now() + FAILED_DESCRIPTION_RETRY_MS;
-						continue;
-					}
-					await this.#describe(item.key, item.entry, item.image, getDescriber, timeoutMs);
-					if (item.entry.outcome === "failed") failing = true;
+				{
+					let item = work[--next];
+					await unfoldAsync(async () => {
+						if (!item) return BREAK;
+						if (failing) {
+							item.entry.outcome ??= "failed";
+							if (item.entry.outcome === "failed") item.entry.retryAt = Date.now() + FAILED_DESCRIPTION_RETRY_MS;
+							{
+								item = work[--next];
+								return;
+							}
+						}
+						await this.#describe(item.key, item.entry, item.image, getDescriber, timeoutMs);
+						if (item.entry.outcome === "failed") failing = true;
+
+						item = work[--next];
+					});
 				}
 			};
 			await Promise.all(Array.from({ length: Math.min(IMAGE_DESCRIPTION_CONCURRENCY, work.length) }, worker));
 		} finally {
-			for (const item of due) item.entry.pending = undefined;
+			each(due, item => {
+				item.entry.pending = undefined;
+			});
 		}
 	}
 
@@ -544,17 +558,17 @@ export class ImageDescriptions {
 		const epoch = this.#getDeps().sentFormEpoch?.(model) ?? 0;
 		const prefix = sentFormPrefix(model);
 		const late: string[] = [];
-		for (const key of this.#sentForms.keys()) {
-			if (!key.startsWith(prefix)) continue;
+		each(this.#sentForms.keys(), key => {
+			if (!key.startsWith(prefix)) return;
 			const sent = this.#sentForms.peek(key);
-			if (sent?.epoch !== epoch || !sent.main) continue;
+			if (sent?.epoch !== epoch || !sent.main) return;
 			const entry = this.#entries.peek(key.slice(prefix.length));
 			const text = entry?.text;
 			// Only a real description is news; another failure note is not.
-			if (entry?.outcome !== "described" || text === undefined || text === sent.announced) continue;
+			if (entry?.outcome !== "described" || text === undefined || text === sent.announced) return;
 			sent.announced = text;
 			late.push(text);
-		}
+		});
 		return late;
 	}
 

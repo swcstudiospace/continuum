@@ -5,6 +5,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { $env, $which, errorMessage, isEnoent, logger, Snowflake } from "@oh-my-pi/pi-utils";
+import { BREAK, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Returns the user's preferred editor command, or a platform default.
@@ -141,10 +142,12 @@ export async function editInEditorLive(
 			return reading;
 		}
 		reading = (async () => {
-			do {
+			await unfoldAsync(async () => {
 				dirty = false;
 				await read();
-			} while (dirty);
+
+				if (!dirty) return BREAK;
+			});
 		})().finally(() => {
 			reading = undefined;
 		});

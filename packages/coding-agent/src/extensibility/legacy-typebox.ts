@@ -8,6 +8,7 @@ import {
 	type TUnsafe,
 } from "@oh-my-pi/omptype/typebox";
 import { upgradeJsonSchemaTo202012, validateJsonSchemaValue } from "@oh-my-pi/pi-ai/utils/schema";
+import { BREAK, each, first, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 export * from "@oh-my-pi/omptype/typebox";
 
@@ -67,13 +68,15 @@ function lowerEmbeddedSchemas(value: unknown): unknown {
 		if (IR_BRAND in value && isRuntimeSchema(canonical)) {
 			const base = canonical.toJsonSchema();
 			const internalKeys = new Set(Object.keys(canonical));
-			for (const key in source) {
+			each(forInKeys(source), key => {
 				if (!internalKeys.has(key)) base[key] = lowerEmbeddedSchemas(source[key]);
-			}
+			});
 			return base;
 		}
 		const result: Record<string, unknown> = {};
-		for (const key in source) result[key] = lowerEmbeddedSchemas(source[key]);
+		each(forInKeys(source), key => {
+			result[key] = lowerEmbeddedSchemas(source[key]);
+		});
 		return result;
 	}
 	return value;
@@ -101,10 +104,10 @@ function unsafe<T = unknown>(jsonSchema: Record<string, unknown> = {}): LegacyUn
 		const result = validateJsonSchemaValue(upgradedSchema, data);
 		if (result.success) return data as T;
 		let message = "";
-		for (const issue of result.issues) {
+		each(result.issues, issue => {
 			if (message) message += "; ";
 			message += issue.path.length > 0 ? `${issue.path.join(".")}: ${issue.message}` : issue.message;
-		}
+		});
 		const failure = { message: message || "Invalid value" } as ValidationFailure;
 		defineHidden(failure, VALIDATION_FAILURE, true);
 		return failure;
@@ -143,21 +146,21 @@ const object = ((properties: Record<string, unknown>, opts?: ObjectOpts) => {
 	}
 
 	let hasRawProperty = false;
-	for (const key in properties) {
+	first(forInKeys(properties), key => {
 		if (!isRuntimeSchema(properties[key])) {
 			hasRawProperty = true;
-			break;
+			return BREAK;
 		}
-	}
+	});
 	if (!hasRawProperty) {
 		return OmpType.Object(properties as Record<string, AnySchema>, normalizedOpts);
 	}
 
 	const normalizedProperties: Record<string, AnySchema> = {};
-	for (const key in properties) {
+	each(forInKeys(properties), key => {
 		const property = properties[key];
 		normalizedProperties[key] = isRuntimeSchema(property) ? property : unsafe(property as Record<string, unknown>);
-	}
+	});
 	if (additionalProperties !== undefined && typeof additionalProperties !== "boolean") {
 		// omptype index signatures validate every string key, including declared
 		// properties. JSON Schema `additionalProperties` validates only undeclared

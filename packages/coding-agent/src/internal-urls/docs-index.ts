@@ -20,6 +20,7 @@ import { promisify } from "node:util";
 import type * as Zlib from "node:zlib";
 import { isEnoent, logger } from "@oh-my-pi/pi-utils";
 import { Glob } from "bun";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const docsEmbed = process.env.PI_DOCS_EMBED ?? "";
 
@@ -62,7 +63,16 @@ export function decodeDocsIndex(embed: string): DocsIndex | null {
 				const inflated = await gunzipAsync(Buffer.from(embed.slice(newline + 1), "base64"));
 				const decoded = JSON.parse(inflated.toString("utf8")) as string[];
 				const map: Record<string, string> = {};
-				for (let i = 0; i < filenames.length; i++) map[filenames[i]] = decoded[i];
+				{
+					let i = 0;
+					const spin = (budget: number): Break | undefined => {
+						if (!(i < filenames.length)) return BREAK;
+						map[filenames[i]] = decoded[i];
+						i++;
+						return budget === 0 ? undefined : spin(budget - 1);
+					};
+					unfold(() => spin(64));
+				}
 				return map;
 			})();
 			return bodies.then(map => map[relativePath]);
@@ -82,11 +92,11 @@ function readDocsFromDisk(): DocsIndex | null {
 	const filenames: string[] = [];
 	const bodies: Record<string, string> = {};
 	try {
-		for (const relativePath of new Glob("**/*.md").scanSync(docsDir)) {
+		each(new Glob("**/*.md").scanSync(docsDir), relativePath => {
 			const normalized = relativePath.split(path.sep).join("/");
 			filenames.push(normalized);
 			bodies[normalized] = readFileSync(path.join(docsDir, relativePath), "utf8");
-		}
+		});
 	} catch (err) {
 		if (isEnoent(err)) return null;
 		throw err;

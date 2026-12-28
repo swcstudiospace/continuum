@@ -12,6 +12,7 @@ import {
 	publication,
 	requireCredential,
 } from "./uploader-runtime";
+import { type Break, type Returned, BREAK, each, forInKeys, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const IMGUR_UPLOAD_URL = "https://api.imgur.com/3/upload";
 const IMAGESHACK_UPLOAD_URL = "https://api.imageshack.com/v2/images";
@@ -224,10 +225,10 @@ function flickrUploadFields(config: DestinationRuntimeConfig): Record<string, st
 		["contentType", "content_type"],
 		["hidden", "hidden"],
 	] as const;
-	for (const [option, parameter] of mappings) {
+	each(mappings, ([option, parameter]) => {
 		const value = optionString(config, option);
 		if (value) fields[parameter] = value;
-	}
+	});
 	return fields;
 }
 
@@ -243,11 +244,25 @@ function largestFlickrSource(payload: Record<string, unknown>): string {
 	if (payload.stat !== "ok") throw new Error("flickr getSizes request failed");
 	const sizes = nestedRecord(payload, "sizes", "flickr").size;
 	if (!Array.isArray(sizes)) throw new Error("flickr getSizes response did not include sizes");
-	for (let index = sizes.length - 1; index >= 0; index--) {
-		const size = sizes[index];
-		if (size && typeof size === "object" && !Array.isArray(size)) {
-			const source = (size as Record<string, unknown>).source;
-			if (typeof source === "string" && source) return directUrl(source, "flickr");
+	{
+		let cursor = sizes.length - 1;
+		const spin = (index: number, budget: number): Returned<string> | Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const size = sizes[index];
+			if (size && typeof size === "object" && !Array.isArray(size)) {
+				const source = (size as Record<string, unknown>).source;
+				if (typeof source === "string" && source) return returning(directUrl(source, "flickr"));
+			}
+
+			if (budget === 0) {
+				cursor = index - 1;
+				return;
+			}
+			return spin(index - 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 	}
 	throw new Error("flickr getSizes response did not include a direct image URL");
@@ -282,9 +297,9 @@ function createFlickrUploader(config: DestinationRuntimeConfig): BlobUploader {
 			const getSizesOAuth = await oauthParameters("GET", FLICKR_REST_URL, getSizesFields, credentials);
 			const getSizesUrl = new URL(FLICKR_REST_URL);
 			const getSizesParameters: Record<string, string> = { ...getSizesFields, ...getSizesOAuth };
-			for (const key in getSizesParameters) {
+			each(forInKeys(getSizesParameters), key => {
 				getSizesUrl.searchParams.append(key, getSizesParameters[key]);
-			}
+			});
 			const sizesResponse = await fetchFor(config)(getSizesUrl, { method: "GET" });
 			const sizes = await jsonResponse(sizesResponse, "flickr");
 			return publication("flickr", request, largestFlickrSource(sizes), { remoteId: photoId });

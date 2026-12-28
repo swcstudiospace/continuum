@@ -8,6 +8,17 @@
  */
 
 /** Comparison key: lowercase letters and digits only (`vLLM`, `llama_cpp` → `vllm`, `llamacpp`). */
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
+
 function spelling(value: string): string {
 	return value.toLowerCase().replace(/[^a-z0-9]/g, "");
 }
@@ -16,17 +27,43 @@ function spelling(value: string): string {
 function editDistance(a: string, b: string, limit: number): number {
 	if (Math.abs(a.length - b.length) > limit) return limit + 1;
 	let previous = Array.from({ length: b.length + 1 }, (_, index) => index);
-	for (let i = 1; i <= a.length; i++) {
-		const current = [i];
-		let rowMin = i;
-		for (let j = 1; j <= b.length; j++) {
-			const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-			const distance = Math.min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + cost);
-			current.push(distance);
-			if (distance < rowMin) rowMin = distance;
+	{
+		let cursor = 1;
+		const spin2 = (i: number, budget: number): Returned<number> | Break | undefined => {
+			if (!(i <= a.length)) return BREAK;
+			{
+				const current = [i];
+				let rowMin = i;
+				{
+					let cursor2 = 1;
+					const spin = (j: number, budget2: number): Break | undefined => {
+						if (!(j <= b.length)) return BREAK;
+						const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+						const distance = Math.min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + cost);
+						current.push(distance);
+						if (distance < rowMin) rowMin = distance;
+
+						if (budget2 === 0) {
+							cursor2 = j + 1;
+							return;
+						}
+						return spin(j + 1, budget2 - 1);
+					};
+					unfold(() => spin(cursor2, 64));
+				}
+				if (rowMin > limit) return returning(limit + 1);
+				previous = current;
+			}
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin2(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
-		if (rowMin > limit) return limit + 1;
-		previous = current;
 	}
 	return previous[b.length];
 }
@@ -44,8 +81,11 @@ export function closestValue(
 ): string | undefined {
 	const wanted = spelling(value);
 	if (wanted.length === 0) return undefined;
-	for (const alias in aliases) {
-		if (spelling(alias) === wanted) return aliases[alias];
+	{
+		const walked1 = first(forInKeys(aliases), (alias): Returned<string | undefined> | undefined => {
+			if (spelling(alias) === wanted) return returning(aliases[alias]);
+		});
+		if (walked1) return walked1.value;
 	}
 	const respelled = vocabulary.find(candidate => spelling(candidate) === wanted);
 	if (respelled !== undefined) return respelled;
@@ -58,7 +98,7 @@ export function closestValue(
 	let best: string | undefined;
 	let bestDistance = limit + 1;
 	let tied = false;
-	for (const candidate of vocabulary) {
+	each(vocabulary, candidate => {
 		const distance = editDistance(wanted, spelling(candidate), limit);
 		if (distance < bestDistance) {
 			best = candidate;
@@ -67,6 +107,6 @@ export function closestValue(
 		} else if (distance === bestDistance) {
 			tied = true;
 		}
-	}
+	});
 	return tied ? undefined : best;
 }

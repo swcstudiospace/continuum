@@ -20,6 +20,7 @@ import type { CustomCommandSource, LoadedCustomCommand } from "../custom-command
 import { getSkillSlashCommandName, type Skill } from "../skills";
 import type { SlashCommandInfo, SlashCommandLocation } from "../slash-commands";
 import type { ExtensionRunner } from "./runner";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 interface CommandsCapableSession {
 	readonly extensionRunner?: ExtensionRunner;
@@ -37,16 +38,16 @@ export function getSessionSlashCommands(session: CommandsCapableSession): SlashC
 		const {
 			BUILTIN_SLASH_COMMAND_RESERVED_NAMES,
 		}: typeof BuiltinRegistry = require("../../slash-commands/builtin-registry");
-		for (const cmd of runner.getRegisteredCommands(BUILTIN_SLASH_COMMAND_RESERVED_NAMES)) {
+		each(runner.getRegisteredCommands(BUILTIN_SLASH_COMMAND_RESERVED_NAMES), cmd => {
 			out.push({
 				name: cmd.name,
 				description: cmd.description,
 				source: "extension",
 			});
-		}
+		});
 	}
 
-	for (const cmd of session.customCommands) {
+	each(session.customCommands, cmd => {
 		out.push({
 			name: cmd.command.name,
 			description: cmd.command.description,
@@ -54,17 +55,17 @@ export function getSessionSlashCommands(session: CommandsCapableSession): SlashC
 			location: customCommandLocation(cmd.source),
 			path: cmd.resolvedPath,
 		});
-	}
+	});
 
 	if (session.skillsSettings?.enableSkillCommands) {
-		for (const skill of session.skills) {
+		each(session.skills, skill => {
 			out.push({
 				name: getSkillSlashCommandName(skill),
 				description: skill.description || undefined,
 				source: "skill",
 				path: skill.filePath,
 			});
-		}
+		});
 	}
 
 	return out;

@@ -68,6 +68,17 @@ import type { Settings } from "./settings";
 
 import { cfgDisabledProviders, cfgEnabledModels, cfgModelProviderOrder } from "./model-settings";
 import { cfgRetryFallbackChains } from "../session/settings";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	firstAsync,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Pick the first auto-selectable provider-default model in availability order.
@@ -260,23 +271,29 @@ function getOpenRouterFallbackModelIds(modelId: string): string[] {
 	const queue = [modelId];
 	const seen = new Set<string>();
 
-	while (queue.length > 0) {
-		const candidate = queue.shift();
-		if (!candidate || seen.has(candidate)) {
-			continue;
-		}
-		seen.add(candidate);
-		orderedCandidates.push(candidate);
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(queue.length > 0)) return BREAK;
+			const candidate = queue.shift();
+			if (!candidate || seen.has(candidate)) {
+				return budget === 0 ? undefined : spin(budget - 1);
+			}
+			seen.add(candidate);
+			orderedCandidates.push(candidate);
 
-		const routedSuffix = getOpenRouterRouteSuffix(candidate);
-		if (routedSuffix) {
-			queue.push(routedSuffix.baseId);
-		}
+			const routedSuffix = getOpenRouterRouteSuffix(candidate);
+			if (routedSuffix) {
+				queue.push(routedSuffix.baseId);
+			}
 
-		const strippedDate = stripOpenRouterDateSuffix(candidate);
-		if (strippedDate) {
-			queue.push(strippedDate);
-		}
+			const strippedDate = stripOpenRouterDateSuffix(candidate);
+			if (strippedDate) {
+				queue.push(strippedDate);
+			}
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 
 	return orderedCandidates;
@@ -442,13 +459,24 @@ const RECENT_POOL_SLOTS = 4;
 function indexesForPool(rows: ModelPool): ModelPoolIndexes {
 	let index = poolIndexes.get(rows);
 	if (index) return index;
-	for (let slot = 0; slot < recentPoolIndexes.length; slot++) {
-		const recent = recentPoolIndexes[slot].deref();
-		if (recent && recent.rows.length === rows.length && rows.every((row, i) => row === recent.rows[i])) {
-			index = recent;
-			recentPoolIndexes.unshift(...recentPoolIndexes.splice(slot, 1));
-			break;
-		}
+	{
+		let cursor = 0;
+		const spin2 = (slot: number, budget2: number): Break | undefined => {
+			if (!(slot < recentPoolIndexes.length)) return BREAK;
+			const recent = recentPoolIndexes[slot].deref();
+			if (recent && recent.rows.length === rows.length && rows.every((row, i) => row === recent.rows[i])) {
+				index = recent;
+				recentPoolIndexes.unshift(...recentPoolIndexes.splice(slot, 1));
+				return BREAK;
+			}
+
+			if (budget2 === 0) {
+				cursor = slot + 1;
+				return;
+			}
+			return spin2(slot + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor, 64));
 	}
 	if (!index) {
 		// Remember the ordered references, not the caller's mutable array: a later
@@ -466,10 +494,10 @@ function lookupProviderId(pool: ModelPool, id: string, key: ProviderIdIndexes): 
 	let index = key.get(pool);
 	if (!index) {
 		index = new Map<string, Model<Api> | null>();
-		for (const model of pool) {
+		each(pool, model => {
 			const entry = providerIndexId(model.id, key);
-			index.set(entry, index.has(entry) ? null : model);
-		}
+			index!.set(entry, index!.has(entry) ? null : model);
+		});
 		key.set(pool, index);
 	}
 	return index.get(id);
@@ -494,12 +522,12 @@ function getProviderWireRouteIndex(providerModels: ModelPool): Map<string, Model
 	const cached = wireRouteIndexes.get(providerModels);
 	if (cached) return cached;
 	const index = new Map<string, Model<Api> | null>();
-	for (const m of providerModels) {
+	each(providerModels, m => {
 		const routing = m.thinking?.effortRouting;
-		if (routing === undefined) continue;
-		for (const effort in routing) {
+		if (routing === undefined) return;
+		each(forInKeys(routing), effort => {
 			const wireId = routing[effort as keyof typeof routing];
-			if (wireId === undefined) continue;
+			if (wireId === undefined) return;
 			const key = wireId.toLowerCase();
 			const existing = index.get(key);
 			if (existing === undefined) {
@@ -507,8 +535,8 @@ function getProviderWireRouteIndex(providerModels: ModelPool): Map<string, Model
 			} else if (existing !== null && existing !== m) {
 				index.set(key, null); // ambiguous sentinel; do not overwrite back
 			}
-		}
-	}
+		});
+	});
 	wireRouteIndexes.set(providerModels, index);
 	return index;
 }
@@ -520,16 +548,16 @@ function revisionSuffixMatch(pool: ModelPool, id: string): Model<Api> | undefine
 	if (cache?.revision !== revision) {
 		const scope = catalogAxisProviders("selectorRevisionSuffix");
 		const byId = new Map<string, Model<Api>>();
-		for (const model of pool) {
-			if (scope && !scope.has(model.providerType ?? model.provider)) continue;
+		each(pool, model => {
+			if (scope && !scope.has(model.providerType ?? model.provider)) return;
 			const suffix = resolveCatalogPolicy(model).selectorRevisionSuffix;
-			if (typeof suffix !== "string" || !suffix) continue;
+			if (typeof suffix !== "string" || !suffix) return;
 			const modelId = model.id.toLowerCase();
 			const lowerSuffix = suffix.toLowerCase();
-			if (!modelId.endsWith(lowerSuffix)) continue;
+			if (!modelId.endsWith(lowerSuffix)) return;
 			const base = modelId.slice(0, -lowerSuffix.length);
 			if (!byId.has(base)) byId.set(base, model); // first candidate wins, even on a case collision
-		}
+		});
 		cache = { revision, byId };
 		revisionSuffixIndexes.set(pool, cache);
 	}
@@ -542,12 +570,12 @@ export function groupModelCandidates(
 	field: "id" | "provider",
 ): Map<string, Model<Api>[]> {
 	const groups = new Map<string, Model<Api>[]>();
-	for (const model of models) {
+	each(models, model => {
 		const key = model[field].toLowerCase();
 		const bucket = groups.get(key);
 		if (bucket) bucket.push(model);
 		else groups.set(key, [model]);
-	}
+	});
 	return groups;
 }
 
@@ -627,14 +655,20 @@ export function resolveProviderModelReference(
 		return undefined;
 	}
 
-	for (const fallbackId of getOpenRouterFallbackModelIds(modelId).slice(1)) {
-		const fallback = lookupProviderId(providerModels, fallbackId.toLowerCase(), providerModelIndexes);
-		if (fallback === null) {
-			return undefined;
-		}
-		if (fallback !== undefined) {
-			return cloneModelWithRequestedId(fallback, modelId);
-		}
+	{
+		const walked = first(
+			getOpenRouterFallbackModelIds(modelId).slice(1),
+			(fallbackId): Returned<Model<Api> | undefined> | undefined => {
+				const fallback = lookupProviderId(providerModels, fallbackId.toLowerCase(), providerModelIndexes);
+				if (fallback === null) {
+					return returning(undefined);
+				}
+				if (fallback !== undefined) {
+					return returning(cloneModelWithRequestedId(fallback, modelId));
+				}
+			},
+		);
+		if (walked) return walked.value;
 	}
 
 	return undefined;
@@ -664,8 +698,19 @@ function getModelOrderIndex(availableModels: readonly Model<Api>[]): Map<string,
 	const indexes = indexesForPool(availableModels);
 	if (indexes.order) return indexes.order;
 	const index = new Map<string, number>();
-	for (let i = 0; i < availableModels.length; i += 1) {
-		index.set(formatModelString(availableModels[i]), i);
+	{
+		let cursor2 = 0;
+		const spin3 = (i: number, budget3: number): Break | undefined => {
+			if (!(i < availableModels.length)) return BREAK;
+			index.set(formatModelString(availableModels[i]), i);
+
+			if (budget3 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin3(i + 1, budget3 - 1);
+		};
+		unfold(() => spin3(cursor2, 64));
 	}
 	indexes.order = index;
 	return index;
@@ -687,15 +732,26 @@ function buildPreferenceContext(
 	const modelUsageRank = new Map<string, number>();
 	const providerUsageRank = new Map<string, number>();
 	const usageOrder = preferences?.usageOrder ?? [];
-	for (let i = 0; i < usageOrder.length; i += 1) {
-		const key = usageOrder[i];
-		if (!modelUsageRank.has(key)) {
-			modelUsageRank.set(key, i);
-		}
-		const parsed = parseModelString(key);
-		if (parsed && !providerUsageRank.has(parsed.provider)) {
-			providerUsageRank.set(parsed.provider, i);
-		}
+	{
+		let cursor3 = 0;
+		const spin4 = (i: number, budget4: number): Break | undefined => {
+			if (!(i < usageOrder.length)) return BREAK;
+			const key = usageOrder[i];
+			if (!modelUsageRank.has(key)) {
+				modelUsageRank.set(key, i);
+			}
+			const parsed = parseModelString(key);
+			if (parsed && !providerUsageRank.has(parsed.provider)) {
+				providerUsageRank.set(parsed.provider, i);
+			}
+
+			if (budget4 === 0) {
+				cursor3 = i + 1;
+				return;
+			}
+			return spin4(i + 1, budget4 - 1);
+		};
+		unfold(() => spin4(cursor3, 64));
 	}
 	const providerPriorityRank = buildModelProviderPriorityRank(preferences?.providerOrder);
 	const deprioritizedProviders = new Set(preferences?.deprioritizeProviders ?? []);
@@ -783,7 +839,7 @@ function isAlias(id: string): boolean {
 
 function includeSyntheticAllowedModels(available: Model<Api>[], allowedModels: Iterable<Model<Api>>): Model<Api>[] {
 	const allowedByKey = new Map<string, Model<Api>[]>();
-	for (const model of allowedModels) {
+	each(allowedModels, model => {
 		const key = formatModelString(model);
 		const routes = allowedByKey.get(key);
 		if (!routes) {
@@ -791,20 +847,22 @@ function includeSyntheticAllowedModels(available: Model<Api>[], allowedModels: I
 		} else if (!routes.some(route => routedModelsAreEqual(route, model))) {
 			routes.push(model);
 		}
-	}
+	});
 	if (allowedByKey.size === 0) return [];
 
 	const result: Model<Api>[] = [];
-	for (const model of available) {
+	each(available, model => {
 		const key = formatModelString(model);
 		const allowed = allowedByKey.get(key);
 		if (allowed) {
 			result.push(...allowed);
 			allowedByKey.delete(key);
 		}
-	}
+	});
 
-	for (const routes of allowedByKey.values()) result.push(...routes);
+	each(allowedByKey.values(), routes => {
+		result.push(...routes);
+	});
 	return result;
 }
 
@@ -992,22 +1050,22 @@ function matchPartialModel(
 		candidates = [];
 		let haveAlias = false;
 		let newestDateId: string | undefined;
-		for (const model of availableModels) {
+		each(availableModels, model => {
 			const keys = lowerModelKeys(model);
-			if (!keys.id.includes(lowerPattern) && !keys.name?.includes(lowerPattern)) continue;
+			if (!keys.id.includes(lowerPattern) && !keys.name?.includes(lowerPattern)) return;
 			if (isAlias(model.id)) {
 				if (!haveAlias) candidates.length = 0;
 				haveAlias = true;
 			} else {
-				if (haveAlias) continue;
+				if (haveAlias) return;
 				if (newestDateId === undefined || model.id.localeCompare(newestDateId) > 0) {
 					candidates.length = 0;
 					newestDateId = model.id;
 				}
-				if (model.id !== newestDateId) continue;
+				if (model.id !== newestDateId) return;
 			}
 			candidates.push(model);
-		}
+		});
 		if (cache.size >= 32) cache.clear();
 		cache.set(lowerPattern, candidates);
 	}
@@ -1192,11 +1250,11 @@ function routeRank(model: Model<Api>, upstream: string | undefined): number {
  */
 function preferredRoutes(models: Model<Api>[], upstream: string | undefined): Model<Api>[] {
 	const byIdentity = new Map<string, Model<Api>>();
-	for (const model of models) {
+	each(models, model => {
 		const key = formatModelString(model);
 		const existing = byIdentity.get(key);
 		if (!existing || routeRank(model, upstream) > routeRank(existing, upstream)) byIdentity.set(key, model);
-	}
+	});
 	return byIdentity.size === models.length ? models : markAllowList([...byIdentity.values()]);
 }
 
@@ -1309,12 +1367,15 @@ export function resolveExplicitModelRole(
 	value: string | string[] | undefined,
 	settings?: ModelRoleLookup,
 ): string | undefined {
-	for (const pattern of normalizeModelPatternList(value)) {
-		const prefixLength = modelRoleAliasPrefixLength(pattern);
-		if (prefixLength === undefined) continue;
-		const { base } = splitThinkingSuffix(pattern, prefixLength, MAX_THINKING_SUFFIX_OPTIONS);
-		const role = getModelRoleAlias(base, settings);
-		if (role) return role;
+	{
+		const walked1 = first(normalizeModelPatternList(value), (pattern): Returned<string | undefined> | undefined => {
+			const prefixLength = modelRoleAliasPrefixLength(pattern);
+			if (prefixLength === undefined) return;
+			const { base } = splitThinkingSuffix(pattern, prefixLength, MAX_THINKING_SUFFIX_OPTIONS);
+			const role = getModelRoleAlias(base, settings);
+			if (role) return returning(role);
+		});
+		if (walked1) return walked1.value;
 	}
 	return undefined;
 }
@@ -1386,7 +1447,7 @@ function resolveNestedRolePatterns(
 	visited: Set<string>,
 ): string[] {
 	const resolved: string[] = [];
-	for (const pattern of normalizeModelPatternList(value)) {
+	each(normalizeModelPatternList(value), pattern => {
 		const { base: aliasCandidate, level: thinkingLevel } = splitThinkingSuffix(
 			pattern,
 			modelRoleAliasPrefixLength(pattern) ?? LEGACY_MODEL_ROLE_ALIAS_PREFIX.length,
@@ -1395,7 +1456,7 @@ function resolveNestedRolePatterns(
 		const aliasRole = getModelRoleAlias(aliasCandidate, settings);
 		if (!aliasRole) {
 			resolved.push(pattern);
-			continue;
+			return;
 		}
 		if (visited.has(aliasRole)) {
 			resolved.push(
@@ -1403,12 +1464,12 @@ function resolveNestedRolePatterns(
 					? roleDefaults.map(defaultPattern => `${defaultPattern}:${thinkingLevel}`)
 					: roleDefaults),
 			);
-			continue;
+			return;
 		}
 
 		const recursed = resolveConfiguredRolePattern(pattern, settings, new Set(visited));
 		if (recursed) resolved.push(...recursed);
-	}
+	});
 	return resolved;
 }
 
@@ -1742,14 +1803,20 @@ export function resolveModelRoleValue(
 	// models) once and reuse it across every fallback pattern instead of
 	// rebuilding it per pattern inside parseModelPattern.
 	const preferenceContext = buildPreferenceContext(availableModels, matchPreferences);
-	for (const [patternIndex, effectivePattern] of effectivePatterns.entries()) {
-		const resolved = matchPatternWithContext(effectivePattern, availableModels, preferenceContext);
-		if (resolved.model) {
-			return toResolvedRoleValue(resolved.model, resolved, patternIndex);
-		}
-		if (!warning && resolved.warning) {
-			warning = resolved.warning;
-		}
+	{
+		const walked2 = first(
+			effectivePatterns.entries(),
+			([patternIndex, effectivePattern]): Returned<ResolvedModelRoleValue> | undefined => {
+				const resolved = matchPatternWithContext(effectivePattern, availableModels, preferenceContext);
+				if (resolved.model) {
+					return returning(toResolvedRoleValue(resolved.model, resolved, patternIndex));
+				}
+				if (!warning && resolved.warning) {
+					warning = resolved.warning;
+				}
+			},
+		);
+		if (walked2) return walked2.value;
 	}
 
 	return { model: undefined, thinkingLevel: undefined, explicitThinkingLevel: false, warning };
@@ -1777,24 +1844,33 @@ export function extractExplicitThinkingSelector(
 
 	const visited = new Set<string>();
 	let current = normalized;
-	while (!visited.has(current)) {
-		visited.add(current);
-		const rolePrefixLength = modelRoleAliasPrefixLength(current) ?? 0;
-		const strictSelector = splitThinkingSuffix(current, rolePrefixLength).level;
-		if (strictSelector) {
-			return strictSelector;
+	{
+		const spin5 = (budget5: number): Returned<ConfiguredThinkingLevel | undefined> | Break | undefined => {
+			if (visited.has(current)) return BREAK;
+			visited.add(current);
+			const rolePrefixLength = modelRoleAliasPrefixLength(current) ?? 0;
+			const strictSelector = splitThinkingSuffix(current, rolePrefixLength).level;
+			if (strictSelector) {
+				return returning(strictSelector);
+			}
+			const maxSelector = splitThinkingSuffix(current, rolePrefixLength, MAX_THINKING_SUFFIX_OPTIONS).level;
+			if (
+				maxSelector &&
+				(modelRoleAliasPrefixLength(current) !== undefined || !isLiteralModelSelector(current, options))
+			) {
+				return returning(maxSelector);
+			}
+			const expanded = expandRoleAlias(current, settings).trim();
+			if (!expanded || expanded === current) return BREAK;
+			if (expanded === DEFAULT_MODEL_ROLE) return returning(undefined);
+			current = expanded;
+
+			return budget5 === 0 ? undefined : spin5(budget5 - 1);
+		};
+		{
+			const walked3 = unfold(() => spin5(64));
+			if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
 		}
-		const maxSelector = splitThinkingSuffix(current, rolePrefixLength, MAX_THINKING_SUFFIX_OPTIONS).level;
-		if (
-			maxSelector &&
-			(modelRoleAliasPrefixLength(current) !== undefined || !isLiteralModelSelector(current, options))
-		) {
-			return maxSelector;
-		}
-		const expanded = expandRoleAlias(current, settings).trim();
-		if (!expanded || expanded === current) break;
-		if (expanded === DEFAULT_MODEL_ROLE) return undefined;
-		current = expanded;
 	}
 
 	return undefined;
@@ -1847,7 +1923,7 @@ export function resolveRoleChain(role: string, settings: Settings, pool: Model<A
 	// First explicitly configured provider-qualified selector that resolved to
 	// nothing; the next candidate carries it so callers can say what replaced it.
 	let unresolvedExplicit: string | undefined;
-	for (const { selector, explicit } of selectors) {
+	each(selectors, ({ selector, explicit }) => {
 		const resolved = resolveModelRoleValue(selector, pool, { settings });
 		// An explicit value that resolved nothing, or a list that matched on a later
 		// entry, skipped expanded patterns (role aliases included): record the first
@@ -1858,19 +1934,19 @@ export function resolveRoleChain(role: string, settings: Settings, pool: Model<A
 			const qualifiedMiss = skipped.find(pattern => pattern.includes("/"));
 			if (qualifiedMiss) unresolvedExplicit ??= qualifiedMiss;
 		}
-		if (!resolved.model) continue;
+		if (!resolved.model) return;
 		const key = formatModelStringWithRouting(resolved.model);
 		const existing = candidateByRoute.get(key);
 		if (existing) {
 			if (explicit) existing.explicit = true;
-			continue;
+			return;
 		}
 		const candidate: RoleChainCandidate = { model: resolved.model, explicit };
 		if (resolved.thinkingLevel !== undefined) candidate.thinkingLevel = resolved.thinkingLevel;
 		if (unresolvedExplicit !== undefined && candidates.length === 0) candidate.replaces = unresolvedExplicit;
 		candidateByRoute.set(key, candidate);
 		candidates.push(candidate);
-	}
+	});
 	return candidates;
 }
 
@@ -1908,35 +1984,65 @@ export function resolveModelOverride(
 				explicitThinkingLevel: true,
 			};
 		};
-		for (const pattern of modelPatterns) {
-			const selector = pattern.trim();
-			const direct = exact(selector);
-			if (direct) return direct;
-			// The pin is part of the selection: it rides the resolved model to dispatch.
-			const routing = splitUpstreamRouting(selector);
-			const routed = routing ? exact(routing.base) : undefined;
-			if (routing && routed && supportsUpstreamRouting(routed.model)) {
-				return { ...routed, model: applyUpstreamRouting(routed.model, routing.upstream) };
-			}
+		{
+			const walked4 = first(
+				modelPatterns,
+				(
+					pattern,
+				):
+					| Returned<{
+							model?: Model<Api>;
+							thinkingLevel?: ConfiguredThinkingLevel;
+							explicitThinkingLevel: boolean;
+							warning?: string;
+					  }>
+					| undefined => {
+					const selector = pattern.trim();
+					const direct = exact(selector);
+					if (direct) return returning(direct);
+					// The pin is part of the selection: it rides the resolved model to dispatch.
+					const routing = splitUpstreamRouting(selector);
+					const routed = routing ? exact(routing.base) : undefined;
+					if (routing && routed && supportsUpstreamRouting(routed.model)) {
+						return returning({ ...routed, model: applyUpstreamRouting(routed.model, routing.upstream) });
+					}
+				},
+			);
+			if (walked4) return walked4.value;
 		}
 		return { explicitThinkingLevel: false };
 	}
 	const matchPreferences = getModelMatchPreferences(settings);
 	let warning: string | undefined;
-	for (const pattern of modelPatterns) {
-		const {
-			model,
-			thinkingLevel,
-			explicitThinkingLevel,
-			warning: patternWarning,
-		} = resolveModelRoleValue(pattern, availableModels, {
-			settings,
-			matchPreferences,
-		});
-		if (model) {
-			return { model, thinkingLevel, explicitThinkingLevel, warning: patternWarning };
-		}
-		if (!warning && patternWarning) warning = patternWarning;
+	{
+		const walked5 = first(
+			modelPatterns,
+			(
+				pattern,
+			):
+				| Returned<{
+						model?: Model<Api>;
+						thinkingLevel?: ConfiguredThinkingLevel;
+						explicitThinkingLevel: boolean;
+						warning?: string;
+				  }>
+				| undefined => {
+				const {
+					model,
+					thinkingLevel,
+					explicitThinkingLevel,
+					warning: patternWarning,
+				} = resolveModelRoleValue(pattern, availableModels, {
+					settings,
+					matchPreferences,
+				});
+				if (model) {
+					return returning({ model, thinkingLevel, explicitThinkingLevel, warning: patternWarning });
+				}
+				if (!warning && patternWarning) warning = patternWarning;
+			},
+		);
+		if (walked5) return walked5.value;
 	}
 	return { explicitThinkingLevel: false, warning };
 }
@@ -2030,11 +2136,11 @@ export function sessionModelDiscoveryProviders(
 	disabledProviders: ReadonlySet<string>,
 ): Set<string> {
 	const providers = new Set<string>();
-	for (const selector of selectors) {
+	each(selectors, selector => {
 		const parsed = parseSessionModelSelector(modelRegistry, selector);
 		const provider = parsed && modelRegistry.getDiscoveryProviderId(parsed.provider);
 		if (provider && !disabledProviders.has(provider)) providers.add(provider);
-	}
+	});
 	return providers;
 }
 
@@ -2108,13 +2214,30 @@ export async function resolveModelOverrideWithAuthFallback(
 	}
 	// The ordered override list is the caller's own fallback chain: an
 	// authenticated later entry beats the parent's model.
-	for (const pattern of resolveConfiguredModelPatterns(modelPatterns, settings)) {
-		const candidate = resolveModelOverride([pattern], lookupRegistry, settings);
-		if (!candidate.model || modelsAreEqual(candidate.model, primary.model)) continue;
-		const candidateKey = await modelRegistry.getApiKey(candidate.model, sessionId);
-		if (candidateKey === kNoAuth || isAuthenticated(candidateKey)) {
-			return { ...candidate, authFallbackUsed: false };
-		}
+	{
+		const walked6 = await firstAsync(
+			resolveConfiguredModelPatterns(modelPatterns, settings),
+			async (
+				pattern,
+			): Promise<
+				| Returned<{
+						model?: Model<Api>;
+						thinkingLevel?: ConfiguredThinkingLevel;
+						explicitThinkingLevel: boolean;
+						authFallbackUsed: boolean;
+						warning?: string;
+				  }>
+				| undefined
+			> => {
+				const candidate = resolveModelOverride([pattern], lookupRegistry, settings);
+				if (!candidate.model || modelsAreEqual(candidate.model, primary.model)) return;
+				const candidateKey = await modelRegistry.getApiKey(candidate.model, sessionId);
+				if (candidateKey === kNoAuth || isAuthenticated(candidateKey)) {
+					return returning({ ...candidate, authFallbackUsed: false });
+				}
+			},
+		);
+		if (walked6) return walked6.value;
 	}
 
 	const fallback = resolveModelOverride([parentActiveModelPattern], lookupRegistry, settings);
@@ -2141,14 +2264,24 @@ export function resolveRoleSelection(
 	availableModels: Model<Api>[],
 ): { role: string; model: Model<Api>; thinkingLevel?: ConfiguredThinkingLevel } | undefined {
 	const matchPreferences = getModelMatchPreferences(settings);
-	for (const role of roles) {
-		const resolved = resolveModelRoleValue(settings.getModelRole(role), availableModels, {
-			settings,
-			matchPreferences,
-		});
-		if (resolved.model) {
-			return { role, model: resolved.model, thinkingLevel: resolved.thinkingLevel };
-		}
+	{
+		const walked7 = first(
+			roles,
+			(
+				role,
+			):
+				| Returned<{ role: string; model: Model<Api>; thinkingLevel?: ConfiguredThinkingLevel } | undefined>
+				| undefined => {
+				const resolved = resolveModelRoleValue(settings.getModelRole(role), availableModels, {
+					settings,
+					matchPreferences,
+				});
+				if (resolved.model) {
+					return returning({ role, model: resolved.model, thinkingLevel: resolved.thinkingLevel });
+				}
+			},
+		);
+		if (walked7) return walked7.value;
 	}
 	return undefined;
 }
@@ -2218,7 +2351,7 @@ export async function resolveModelScope(
 		logger.warn(`No models match pattern "${pattern}"`);
 	};
 
-	for (const pattern of patterns) {
+	each(patterns, pattern => {
 		// Check if pattern contains glob characters
 		if (pattern.includes("*") || pattern.includes("?") || pattern.includes("[")) {
 			// Extract optional thinking level suffix (e.g., "provider/*:high") only
@@ -2231,13 +2364,13 @@ export async function resolveModelScope(
 
 			if (matchingModels.length === 0) {
 				reportUnmatched(pattern, true);
-				continue;
+				return;
 			}
 
-			for (const model of matchingModels) {
+			each(matchingModels, model => {
 				addScopedModel(model, thinkingLevel, explicitThinkingLevel);
-			}
-			continue;
+			});
+			return;
 		}
 
 		// Role aliases (`@smol`, `pi/slow`) resolve to the role's single concrete
@@ -2249,14 +2382,14 @@ export async function resolveModelScope(
 			if (resolved.warning) logger.warn(resolved.warning);
 			if (!resolved.model) {
 				logger.warn(`No models match pattern "${pattern}"`);
-				continue;
+				return;
 			}
 			if (resolved.thinkingLevel === AUTO_THINKING) {
 				addScopedModel(resolved.model, undefined, false);
 			} else {
 				addScopedModel(resolved.model, resolved.thinkingLevel, resolved.explicitThinkingLevel);
 			}
-			continue;
+			return;
 		}
 
 		const { model, thinkingLevel, warning, explicitThinkingLevel } = matchPatternWithContext(
@@ -2271,7 +2404,7 @@ export async function resolveModelScope(
 
 		if (!model) {
 			reportUnmatched(pattern, false);
-			continue;
+			return;
 		}
 
 		// Scoped models (Ctrl+P cycling) carry concrete per-model overrides;
@@ -2281,7 +2414,7 @@ export async function resolveModelScope(
 		} else {
 			addScopedModel(model, thinkingLevel, explicitThinkingLevel);
 		}
-	}
+	});
 
 	return scopedModels;
 }
@@ -2350,26 +2483,26 @@ export function filterAvailableModelsByEnabledPatterns(
 		allowedModels.push(model);
 	};
 
-	for (const pattern of patterns) {
+	each(patterns, pattern => {
 		if (pattern.includes("*") || pattern.includes("?") || pattern.includes("[")) {
-			for (const model of resolveGlobScopePattern(pattern, available).models) {
+			each(resolveGlobScopePattern(pattern, available).models, model => {
 				addAllowed(model);
-			}
-			continue;
+			});
+			return;
 		}
 
 		// Mirror resolveModelScope: role aliases resolve to the role's model.
 		if ((roleLookup || settings) && modelRoleAliasPrefixLength(pattern) !== undefined) {
 			const { model } = resolveModelRoleValue(pattern, available, { settings, roleLookup });
 			if (model) addAllowed(model);
-			continue;
+			return;
 		}
 
 		const { model } = matchPatternWithContext(pattern, available, context);
 		if (model) {
 			addAllowed(model);
 		}
-	}
+	});
 
 	return markAllowList(includeSyntheticAllowedModels(available, allowedModels));
 }
@@ -2597,12 +2730,19 @@ export async function tryResolveStartupModelRole(
 	// The parser may recursively remove colons, including an invalid suffix
 	// ahead of a clean route. Check every spelling it could inspect for a
 	// globally registered bare variant alias before using the smaller pool.
-	for (const spelling of route ? [pattern, route.base] : [pattern]) {
-		for (let end = spelling.length; end > 0;) {
-			spellings.add(spelling.slice(0, end).trim());
-			end = spelling.lastIndexOf(":", end - 1);
+	each(route ? [pattern, route.base] : [pattern], spelling => {
+		{
+			let end = spelling.length;
+			const spin6 = (budget6: number): Break | undefined => {
+				if (!(end > 0)) return BREAK;
+				spellings.add(spelling.slice(0, end).trim());
+				end = spelling.lastIndexOf(":", end - 1);
+
+				return budget6 === 0 ? undefined : spin6(budget6 - 1);
+			};
+			unfold(() => spin6(64));
 		}
-	}
+	});
 	const shadowSelectors = new Set(Array.from(spellings, spelling => spelling.toLowerCase()));
 	let parsed = await registry.withStartupModelRoleCatalog(provider, shadowSelectors, models =>
 		parseModelPattern(pattern, models, preferences),
@@ -2620,24 +2760,34 @@ export async function tryResolveStartupModelRole(
 	if (parsed.warning) return rejectStartupRoleScope(`candidate-warning:${provider}`);
 	if (hydratedModels) {
 		shadowSelectors.clear();
-		for (const spelling of spellings) {
+		each(spellings, spelling => {
 			// A provider-qualified reference wins before all bare-ID phases,
 			// even over an aggregator carrying the base as a literal ID.
 			if (!findExactModelReferenceMatch(spelling, hydratedModels)) shadowSelectors.add(spelling.toLowerCase());
-		}
-		for (const id of shadowSelectors) {
-			// Only an intact, known provider prefix forbids cross-provider
-			// fuzzy matches (including matches against display names).
-			if (!id.startsWith(`${provider}/`)) return rejectStartupRoleScope("conservative:unqualified-spelling");
-			if (stripThinkingVariantSuffix(id)) return rejectStartupRoleScope("conservative:thinking-variant");
-			if (BEDROCK_INFERENCE_PROFILE_ARN.test(id)) return rejectStartupRoleScope("conservative:bedrock-profile");
+		});
+		{
+			const walked8 = first(shadowSelectors, (id): Returned<ResolvedModelRoleValue | undefined> | undefined => {
+				// Only an intact, known provider prefix forbids cross-provider
+				// fuzzy matches (including matches against display names).
+				if (!id.startsWith(`${provider}/`))
+					return returning(rejectStartupRoleScope("conservative:unqualified-spelling"));
+				if (stripThinkingVariantSuffix(id))
+					return returning(rejectStartupRoleScope("conservative:thinking-variant"));
+				if (BEDROCK_INFERENCE_PROFILE_ARN.test(id))
+					return returning(rejectStartupRoleScope("conservative:bedrock-profile"));
+			});
+			if (walked8) return walked8.value;
 		}
 		const blocker = registry.hydratedStartupRoleBlocker(provider, shadowSelectors);
 		if (blocker) return rejectStartupRoleScope(blocker);
 		// Projecting a competing provider may have registered aliases not present in its raw rows.
-		for (const id of shadowSelectors) {
-			const alias = resolveBareVariantSelector(id);
-			if (alias) return rejectStartupRoleScope(`collision:registered-alias:${alias.providers.join(",")}`);
+		{
+			const walked9 = first(shadowSelectors, (id): Returned<ResolvedModelRoleValue | undefined> | undefined => {
+				const alias = resolveBareVariantSelector(id);
+				if (alias)
+					return returning(rejectStartupRoleScope(`collision:registered-alias:${alias.providers.join(",")}`));
+			});
+			if (walked9) return walked9.value;
 		}
 	}
 	logger.time("resolveDefaultModelRole:scope:suffix-or-route");
@@ -2767,9 +2917,9 @@ function resolveCliModelInScope(
 	}
 
 	const providerMap = new Map<string, string>();
-	for (const model of allModels) {
+	each(allModels, model => {
 		providerMap.set(model.provider.toLowerCase(), model.provider);
-	}
+	});
 
 	let provider = cliProvider ? providerMap.get(cliProvider.toLowerCase()) : undefined;
 	if (cliProvider && !provider) {

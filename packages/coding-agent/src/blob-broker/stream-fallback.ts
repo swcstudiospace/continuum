@@ -12,6 +12,7 @@ import { logger } from "@oh-my-pi/pi-utils";
 import { clampProviderContextImageBytes } from "../session/provider-image-budget";
 import { contextHasImageUrls, contextHasProviderFiles } from "./context-images";
 import type { ImageUrlService } from "./service";
+import { BREAK, forAwait, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 type ImageSource = "provider-file" | "url" | "inline";
 
@@ -42,57 +43,61 @@ export function wrapStreamFnWithBlobUrlFallback(
 		const run = async (): Promise<void> => {
 			let attemptContext = context;
 			let failedSourceAwaitingProof: ImageSource | undefined;
-			for (;;) {
-				const source = imageSource(attemptContext);
-				const inner = await base(model, attemptContext, options);
-				let sawAttemptContent = false;
-				let retry = false;
-				let succeeded = false;
-				for await (const event of inner) {
-					if (event.type === "start") {
-						if (!sawStart) {
-							sawStart = true;
+			{
+				return (
+					await unfoldAsync(async () => {
+						const source = imageSource(attemptContext);
+						const inner = await base(model, attemptContext, options);
+						let sawAttemptContent = false;
+						let retry = false;
+						let succeeded = false;
+						await forAwait(inner, async event => {
+							if (event.type === "start") {
+								if (!sawStart) {
+									sawStart = true;
+									outer.push(event);
+								}
+								return;
+							}
+							// A request over the context window fails whatever carries its images, and inline data only
+							// makes it larger: that error goes to the caller's overflow recovery as it is.
+							if (
+								event.type === "error" &&
+								!sawAttemptContent &&
+								event.error.stopReason === "error" &&
+								!AIError.isContextOverflow(event.error, model.contextWindow ?? undefined)
+							) {
+								const fallback = clampProviderContextImageBytes(
+									await broker.fallbackContext(attemptContext, model),
+									model,
+									evictionStepPercent?.(),
+								);
+								const fallbackSource = imageSource(fallback);
+								if (source !== "inline" && fallbackSource !== source) {
+									logger.warn("blob-broker: provider rejected image source; retrying with fallback", {
+										provider: model.provider,
+										model: model.id,
+										source,
+										fallback: fallbackSource,
+										error: event.error.errorMessage?.slice(0, 200),
+									});
+									attemptContext = fallback;
+									failedSourceAwaitingProof = source;
+									retry = true;
+									return BREAK;
+								}
+							}
+							if (event.type === "done") succeeded = true;
+							else if (event.type !== "error") sawAttemptContent = true;
 							outer.push(event);
+						});
+						if (retry) return;
+						if (succeeded && failedSourceAwaitingProof === "url") {
+							broker.quarantine(model.provider, "request failed with image URLs but succeeded with inline data");
 						}
-						continue;
-					}
-					// A request over the context window fails whatever carries its images, and inline data only
-					// makes it larger: that error goes to the caller's overflow recovery as it is.
-					if (
-						event.type === "error" &&
-						!sawAttemptContent &&
-						event.error.stopReason === "error" &&
-						!AIError.isContextOverflow(event.error, model.contextWindow ?? undefined)
-					) {
-						const fallback = clampProviderContextImageBytes(
-							await broker.fallbackContext(attemptContext, model),
-							model,
-							evictionStepPercent?.(),
-						);
-						const fallbackSource = imageSource(fallback);
-						if (source !== "inline" && fallbackSource !== source) {
-							logger.warn("blob-broker: provider rejected image source; retrying with fallback", {
-								provider: model.provider,
-								model: model.id,
-								source,
-								fallback: fallbackSource,
-								error: event.error.errorMessage?.slice(0, 200),
-							});
-							attemptContext = fallback;
-							failedSourceAwaitingProof = source;
-							retry = true;
-							break;
-						}
-					}
-					if (event.type === "done") succeeded = true;
-					else if (event.type !== "error") sawAttemptContent = true;
-					outer.push(event);
-				}
-				if (retry) continue;
-				if (succeeded && failedSourceAwaitingProof === "url") {
-					broker.quarantine(model.provider, "request failed with image URLs but succeeded with inline data");
-				}
-				return;
+						return returning(undefined);
+					})
+				).value;
 			}
 		};
 

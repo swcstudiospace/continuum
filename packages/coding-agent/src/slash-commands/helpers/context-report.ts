@@ -1,6 +1,7 @@
 import { computeSessionContextBreakdownWithSavings } from "../../session/context-usage-runtime";
 import type { SlashCommandRuntime } from "../types";
 import { renderAsciiBar } from "../../modes/view-model/chrome/format";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Build the `/context` ACP-mode text. Tries the rich breakdown first
@@ -16,11 +17,11 @@ export async function buildContextReportText(runtime: SlashCommandRuntime): Prom
 		}
 		const usedPct = Math.round((breakdown.usedTokens / breakdown.contextWindow) * 100);
 		const lines = [`Context window: ${breakdown.contextWindow} tokens (${usedPct}% used)`];
-		for (const category of breakdown.categories) {
-			if (category.tokens === 0) continue;
+		each(breakdown.categories, category => {
+			if (category.tokens === 0) return;
 			const fraction = category.tokens / breakdown.contextWindow;
 			lines.push(`  ${category.label.padEnd(16)} ${renderAsciiBar(fraction)}  ${category.tokens} tokens`);
-		}
+		});
 		if (breakdown.autoCompactBufferTokens > 0) {
 			const fraction = breakdown.autoCompactBufferTokens / breakdown.contextWindow;
 			lines.push(

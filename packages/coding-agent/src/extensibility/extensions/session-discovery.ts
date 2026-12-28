@@ -8,6 +8,7 @@ import { cfgDisabledExtensions, cfgExtensions } from "../settings";
 import { discoverExtensionPaths, loadExtensions } from "./loader";
 import { partitionStartupExtensions, recordStartupVerdicts } from "./startup-deferral";
 import type { LoadExtensionsResult } from "./types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Session extension sources, independent of the session runtime. */
 export interface ExtensionDiscoveryOptions {
@@ -69,9 +70,9 @@ export async function loadSessionExtensions(
 			: { eager: paths, deferred: [] };
 	const result = await logger.time("loadExtensions", loadExtensions, eager, cwd, eventBus);
 	if (storage) await recordStartupVerdicts(storage, result.extensions);
-	for (const { path, error } of result.errors) {
+	each(result.errors, ({ path, error }) => {
 		logger.error("Failed to load extension", { path, error });
-	}
+	});
 	return { ...result, deferredPaths: deferred };
 }
 
@@ -102,6 +103,8 @@ export async function loadTrustedSessionExtensions(
 	const paths = options.additionalExtensionPaths ?? [];
 	// Recheck at use: a canonical file path becoming a directory must not
 	// cause Bun to import that directory's index implicitly.
-	for (const filePath of paths) requireTrustedModulePath(filePath, false);
+	each(paths, filePath => {
+		requireTrustedModulePath(filePath, false);
+	});
 	return loadExtensions(paths, cwd, eventBus);
 }

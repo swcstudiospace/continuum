@@ -50,6 +50,7 @@ import type {
 	MarketplaceRegistryEntry,
 } from "./types";
 import { buildPluginId, nameSegmentCollisionKey, parsePluginId } from "./types";
+import { each, eachAsync, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 const RUNTIME_PACKAGE_NAME_RE = /^(?:@[a-zA-Z0-9][a-zA-Z0-9._~-]*\/)?[a-zA-Z0-9][a-zA-Z0-9._~-]*$/;
 const MAX_RUNTIME_PACKAGE_NAME_LENGTH = 214;
@@ -251,10 +252,10 @@ export class MarketplaceManager {
 	async updateAllMarketplaces(): Promise<MarketplaceRegistryEntry[]> {
 		const marketplaces = await this.listMarketplaces();
 		const results: MarketplaceRegistryEntry[] = [];
-		for (const m of marketplaces) {
+		await eachAsync(marketplaces, async m => {
 			const updated = await this.updateMarketplace(m.name);
 			results.push(updated);
-		}
+		});
 		return results;
 	}
 
@@ -278,10 +279,10 @@ export class MarketplaceManager {
 		}
 
 		const all: MarketplacePluginEntry[] = [];
-		for (const entry of reg.marketplaces) {
+		await eachAsync(reg.marketplaces, async entry => {
 			const catalog = await this.#readCatalog(entry);
 			all.push(...catalog.plugins);
-		}
+		});
 		return all;
 	}
 
@@ -424,9 +425,9 @@ export class MarketplaceManager {
 			otherScopeEntries = otherRegistryPath
 				? (getInstalledPlugin(await readInstalledPluginsRegistry(otherRegistryPath), pluginId) ?? [])
 				: [];
-			for (const entry of otherScopeEntries) {
+			await eachAsync(otherScopeEntries, async entry => {
 				otherScopeOldNames.set(entry.installPath, await this.#resolvePluginPackageName(entry.installPath, name));
-			}
+			});
 
 			version = (await this.#resolveCatalogVersion(pluginEntry, sourcePath)) ?? "0.0.0";
 			packageName = await this.#resolvePluginPackageName(sourcePath, name);
@@ -490,12 +491,12 @@ export class MarketplaceManager {
 		// Carry the renamed-from key's runtime state (feature selection + settings)
 		// so a case-only rename preserves the user's configuration.
 		let carried: RemovedRuntimeState | undefined;
-		for (const previousPackageName of previousPackageNames) {
+		await eachAsync(previousPackageNames, async previousPackageName => {
 			if (previousPackageName !== packageName) {
 				const removed = await this.#removeRuntimePlugin(scope, previousPackageName);
 				carried ??= removed;
 			}
-		}
+		});
 		await this.#registerRuntimePlugin(
 			scope,
 			packageName,
@@ -508,10 +509,10 @@ export class MarketplaceManager {
 		// If this reinstall renamed the runtime key and the other scope references
 		// the same (now-replaced) cache, migrate that scope's link and lockfile key
 		// too, so it does not resolve the new cache content under the stale name.
-		for (const entry of otherScopeEntries) {
-			if (entry.installPath !== cachePath) continue;
+		await eachAsync(otherScopeEntries, async entry => {
+			if (entry.installPath !== cachePath) return;
 			const oldName = otherScopeOldNames.get(entry.installPath);
-			if (oldName === undefined || oldName === packageName) continue;
+			if (oldName === undefined || oldName === packageName) return;
 			const removed = await this.#removeRuntimePlugin(otherScope, oldName);
 			await this.#registerRuntimePlugin(
 				otherScope,
@@ -521,7 +522,7 @@ export class MarketplaceManager {
 				entry.enabled === false ? false : undefined,
 				removed,
 			);
-		}
+		});
 
 		this.#clearCache();
 
@@ -658,9 +659,9 @@ export class MarketplaceManager {
 
 		await this.#removeUnreferencedCachePaths(targetEntries.map(entry => entry.installPath));
 
-		for (const packageName of packageNames) {
+		await eachAsync(packageNames, async packageName => {
 			await this.#removeRuntimePlugin(targetScope, packageName);
-		}
+		});
 
 		this.#clearCache();
 
@@ -688,19 +689,19 @@ export class MarketplaceManager {
 
 		// Project entries first
 		if (projectReg) {
-			for (const [id, entries] of Object.entries(projectReg.plugins)) {
+			each(Object.entries(projectReg.plugins), ([id, entries]) => {
 				results.push({ id, scope: "project", entries });
-			}
+			});
 		}
 		// User entries (shadow-marked if overridden by project)
-		for (const [id, entries] of Object.entries(userReg.plugins)) {
+		each(Object.entries(userReg.plugins), ([id, entries]) => {
 			results.push({
 				id,
 				scope: "user",
 				entries,
 				...(activeProjectIds.has(id) ? { shadowedBy: "project" as const } : {}),
 			});
-		}
+		});
 		return results;
 	}
 
@@ -723,9 +724,9 @@ export class MarketplaceManager {
 
 		const fallbackName = parsePluginId(pluginId)?.name ?? pluginId;
 		const packageNames = await this.#resolveInstalledPackageNames(entries, fallbackName);
-		for (const packageName of packageNames) {
+		await eachAsync(packageNames, async packageName => {
 			await this.#setRuntimePluginEnabled(targetScope, packageName, enabled);
-		}
+		});
 
 		this.#clearCache();
 
@@ -740,7 +741,7 @@ export class MarketplaceManager {
 		await pruneAbandonedMarketplaceClones(this.#opts.marketplacesCacheDir);
 		const reg = await readMarketplacesRegistry(this.#opts.marketplacesRegistryPath);
 		const staleMs = 24 * 60 * 60 * 1000;
-		for (const entry of reg.marketplaces) {
+		await eachAsync(reg.marketplaces, async entry => {
 			if (Date.now() - Date.parse(entry.updatedAt) >= staleMs) {
 				try {
 					await this.updateMarketplace(entry.name);
@@ -748,7 +749,7 @@ export class MarketplaceManager {
 					// Network or parse failure — leave stale, try next time.
 				}
 			}
-		}
+		});
 	}
 
 	// Compare installed plugin versions against the version each catalog entry currently publishes
@@ -758,12 +759,12 @@ export class MarketplaceManager {
 	// tagged install with it. The named force-reinstall preview still shows that fallback.
 	async checkForUpdates(): Promise<Array<{ pluginId: string; scope: "user" | "project"; from: string; to: string }>> {
 		const updates: Array<{ pluginId: string; scope: "user" | "project"; from: string; to: string }> = [];
-		for (const row of await this.listCatalogVersions()) {
+		each(await this.listCatalogVersions(), row => {
 			const { to } = row;
 			if (to && row.declared && classifyVersionChange(row.from, to) === "upgrade") {
 				updates.push({ pluginId: row.pluginId, scope: row.scope, from: row.from, to });
 			}
-		}
+		});
 		return updates;
 	}
 
@@ -792,23 +793,23 @@ export class MarketplaceManager {
 			registryEntries.push([this.#opts.projectInstalledRegistryPath, "project"]);
 		}
 
-		for (const [regPath, scope] of registryEntries) {
+		await eachAsync(registryEntries, async ([regPath, scope]) => {
 			const instReg = await readInstalledPluginsRegistry(regPath);
-			for (const [pluginId, entries] of Object.entries(instReg.plugins)) {
+			await eachAsync(Object.entries(instReg.plugins), async ([pluginId, entries]) => {
 				const parsed = parsePluginId(pluginId);
-				if (!parsed) continue;
+				if (!parsed) return;
 				const installed = entries[0];
-				if (!installed) continue;
+				if (!installed) return;
 
 				const mktEntry = mktReg.marketplaces.find(m => m.name === parsed.marketplace);
-				if (!mktEntry) continue;
+				if (!mktEntry) return;
 
 				let catalogVersion: string | undefined;
 				let declared = false;
 				try {
 					const catalog = await this.#readCatalog(mktEntry);
 					const pluginEntry = catalog.plugins.find(p => p.name === parsed.name);
-					if (!pluginEntry) continue;
+					if (!pluginEntry) return;
 					// Relative sources resolve into the marketplace clone, whose manifests
 					// `updateMarketplace` refreshes; remote sources yield no local dir.
 					const pluginDir = await validatePluginSource(pluginEntry, {
@@ -819,12 +820,12 @@ export class MarketplaceManager {
 					declared = resolved !== undefined;
 					catalogVersion = resolved ?? (pluginDir ? "0.0.0" : undefined);
 				} catch {
-					continue;
+					return;
 				}
 
 				rows.push({ pluginId, scope, from: installed.version, to: catalogVersion, declared });
-			}
-		}
+			});
+		});
 
 		return rows;
 	}
@@ -840,9 +841,9 @@ export class MarketplaceManager {
 	async upgradePluginAcrossScopes(pluginId: string): Promise<InstalledPluginEntry[]> {
 		const { name, marketplace, scopes } = await this.#resolveUpgradeScopes(pluginId, undefined, { across: true });
 		const results: InstalledPluginEntry[] = [];
-		for (const target of scopes) {
+		await eachAsync(scopes, async target => {
 			results.push(await this.installPlugin(name, marketplace, { force: true, scope: target }));
-		}
+		});
 		return results;
 	}
 
@@ -864,12 +865,12 @@ export class MarketplaceManager {
 			to: string | undefined;
 			change?: VersionChange;
 		}> = [];
-		for (const target of scopes) {
+		await eachAsync(scopes, async target => {
 			await this.validateInstallPlugin(name, marketplace, { force: true, scope: target });
 			const row = versions.find(v => v.pluginId === pluginId && v.scope === target);
 			const change = row?.to ? classifyVersionChange(row.from, row.to) : undefined;
 			rows.push({ scope: target, from: row?.from, to: row?.to, change });
-		}
+		});
 		return rows;
 	}
 
@@ -925,14 +926,14 @@ export class MarketplaceManager {
 	> {
 		const updates = await this.checkForUpdates();
 		const results: Array<{ pluginId: string; scope: "user" | "project"; from: string; to: string }> = [];
-		for (const update of updates) {
+		await eachAsync(updates, async update => {
 			try {
 				const entry = await this.upgradePlugin(update.pluginId, update.scope);
 				results.push({ pluginId: update.pluginId, scope: update.scope, from: update.from, to: entry.version });
 			} catch {
 				// Skip this entry; partial upgrades are better than none.
 			}
-		}
+		});
 		return results;
 	}
 
@@ -943,16 +944,16 @@ export class MarketplaceManager {
 		Array<{ pluginId: string; scope: "user" | "project"; from: string; to: string }>
 	> {
 		const rows: Array<{ pluginId: string; scope: "user" | "project"; from: string; to: string }> = [];
-		for (const update of await this.checkForUpdates()) {
+		await eachAsync(await this.checkForUpdates(), async update => {
 			const parsed = parsePluginId(update.pluginId);
-			if (!parsed) continue;
+			if (!parsed) return;
 			try {
 				await this.validateInstallPlugin(parsed.name, parsed.marketplace, { force: true, scope: update.scope });
 			} catch {
-				continue;
+				return;
 			}
 			rows.push(update);
-		}
+		});
 		return rows;
 	}
 
@@ -1020,19 +1021,19 @@ export class MarketplaceManager {
 		registries: readonly InstalledPluginsRegistry[],
 	): void {
 		const key = cachePath.toLowerCase();
-		for (const registry of registries) {
-			for (const installedPluginId in registry.plugins) {
-				if (installedPluginId === pluginId) continue;
-				for (const entry of registry.plugins[installedPluginId]) {
+		each(registries, registry => {
+			each(forInKeys(registry.plugins), installedPluginId => {
+				if (installedPluginId === pluginId) return;
+				each(registry.plugins[installedPluginId], entry => {
 					if (entry.installPath.toLowerCase() === key) {
 						throw new Error(
 							`Plugin cache path for "${pluginId}" case-collides with installed plugin "${installedPluginId}" ` +
 								`on case-insensitive filesystems. Uninstall "${installedPluginId}" first.`,
 						);
 					}
-				}
-			}
-		}
+				});
+			});
+		});
 	}
 	async #assertRuntimePackageNameAvailable(
 		scope: "user" | "project",
@@ -1044,21 +1045,21 @@ export class MarketplaceManager {
 		const key = packageName.toLowerCase();
 
 		// Marketplace plugins recorded in this scope's installed registry (keyed by plugin id).
-		for (const installedPluginId in registry.plugins) {
-			if (installedPluginId === pluginId) continue;
+		await eachAsync(forInKeys(registry.plugins), async installedPluginId => {
+			if (installedPluginId === pluginId) return;
 			const fallbackName = parsePluginId(installedPluginId)?.name ?? installedPluginId;
 			const installedNames = await this.#resolveInstalledPackageNames(
 				registry.plugins[installedPluginId],
 				fallbackName,
 			);
-			for (const installedName of installedNames) {
+			each(installedNames, installedName => {
 				if (installedName.toLowerCase() === key) {
 					throw new Error(
 						`Runtime package name "${packageName}" conflicts with installed plugin "${installedPluginId}"`,
 					);
 				}
-			}
-		}
+			});
+		});
 
 		// Names this plugin id already owns in the target scope, so a forced reinstall
 		// — including a case-only rename of its own runtime key — is never a
@@ -1066,7 +1067,9 @@ export class MarketplaceManager {
 		// that scope has a separate runtime root and node_modules, so they never
 		// alias a package in this scope's tree.
 		const owned = new Set<string>();
-		for (const ownName of targetScopeOwnNames) owned.add(ownName.toLowerCase());
+		each(targetScopeOwnNames, ownName => {
+			owned.add(ownName.toLowerCase());
+		});
 
 		// Ordinary npm plugins (package.json dependencies) and linked plugins
 		// (runtime-config entries with no dependency or installed_plugins record)
@@ -1075,13 +1078,15 @@ export class MarketplaceManager {
 		// runtime config but were already rejected by the registry scan above.
 		const runtimeNames = await this.#readRuntimeDependencyNames(scope);
 		const config = await this.#loadRuntimeConfig(scope);
-		for (const configuredName in config.plugins) runtimeNames.add(configuredName);
-		for (const runtimeName of runtimeNames) {
+		each(forInKeys(config.plugins), configuredName => {
+			runtimeNames.add(configuredName);
+		});
+		each(runtimeNames, runtimeName => {
 			const runtimeKey = runtimeName.toLowerCase();
 			if (runtimeKey === key && !owned.has(runtimeKey)) {
 				throw new Error(`Runtime package name "${packageName}" conflicts with installed package "${runtimeName}"`);
 			}
-		}
+		});
 	}
 
 	async #readRuntimeDependencyNames(scope: "user" | "project"): Promise<Set<string>> {
@@ -1091,7 +1096,9 @@ export class MarketplaceManager {
 				path.join(this.#runtimeRoot(scope), "package.json"),
 			).json();
 			if (pkg.dependencies && typeof pkg.dependencies === "object") {
-				for (const dep in pkg.dependencies) names.add(dep);
+				each(forInKeys(pkg.dependencies), dep => {
+					names.add(dep);
+				});
 			}
 		} catch (err) {
 			if (!isEnoent(err)) throw err;
@@ -1104,9 +1111,9 @@ export class MarketplaceManager {
 		fallbackName: string,
 	): Promise<Set<string>> {
 		const packageNames = new Set<string>();
-		for (const entry of entries) {
+		await eachAsync(entries, async entry => {
 			packageNames.add(await this.#resolvePluginPackageName(entry.installPath, fallbackName));
-		}
+		});
 		return packageNames;
 	}
 
@@ -1200,10 +1207,10 @@ export class MarketplaceManager {
 		const registries = [await readInstalledPluginsRegistry(this.#opts.installedRegistryPath)];
 		const live: string[] = [];
 		let unreadable = false;
-		for (const registryPath of projectPaths) {
+		await eachAsync(projectPaths, async registryPath => {
 			try {
 				const reg = await readInstalledPluginsRegistry(registryPath);
-				if (Object.keys(reg.plugins).length === 0) continue;
+				if (Object.keys(reg.plugins).length === 0) return;
 				registries.push(reg);
 			} catch (err) {
 				logger.warn("Unreadable project plugin registry; keeping cached plugins", {
@@ -1213,18 +1220,18 @@ export class MarketplaceManager {
 				unreadable = true;
 			}
 			live.push(registryPath);
-		}
+		});
 		if (live.length !== indexed.length || live.some((p, i) => p !== indexed[i])) {
 			await writeProjectRegistriesIndex(indexPath, live);
 		}
 		if (unreadable) return;
 
 		const referenced = collectReferencedPaths(...registries);
-		for (const candidate of candidates) {
+		await eachAsync(candidates, async candidate => {
 			if (!referenced.has(candidate)) {
 				await fs.rm(candidate, { recursive: true, force: true });
 			}
-		}
+		});
 	}
 
 	/**

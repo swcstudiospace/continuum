@@ -6,6 +6,7 @@ import { expandWindowsLongPath, getWindowsShortPath } from "@oh-my-pi/pi-natives
 import { flattenLine, pluralize, sanitizeText } from "@oh-my-pi/pi-utils";
 import { stripInlineMarkdown } from "../plan-mode/plan-toc";
 import { replaceTabs, truncateToWidth } from "./text-width";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A thinking selector configured as a concrete level or automatic selection. */
 export type ConfiguredThinkingLevel = ThinkingLevel | "auto";
@@ -38,7 +39,19 @@ export function disambiguateDisplayLabels(rawLabels: string[], reservedLabels: r
 	return rawLabels.map(raw => {
 		const base = sanitizeCarriageReturns(raw);
 		let candidate = base;
-		for (let suffix = 2; taken.has(candidate); suffix++) candidate = `${base} (${suffix})`;
+		{
+			let cursor = 2;
+			const spin = (suffix: number, budget: number): Break | undefined => {
+				if (!taken.has(candidate)) return BREAK;
+				candidate = `${base} (${suffix})`;
+				if (budget === 0) {
+					cursor = suffix + 1;
+					return;
+				}
+				return spin(suffix + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
+		}
 		taken.add(candidate);
 		return candidate;
 	});
@@ -286,23 +299,38 @@ function shortenSegments(text: string, pattern: HomePattern): string {
 	const at = pattern.at;
 	let out: string | undefined;
 	let copied = 0;
-	for (let start = 0; start <= text.length;) {
-		let stop = text.indexOf(" ", start);
-		if (stop < 0) stop = text.length;
-		let i = start;
-		while (i < stop && SEGMENT_OPENERS.includes(text[i]!)) i++;
-		if (i < stop) {
-			at.lastIndex = i;
-			if (text.charCodeAt(i) === 0x7e || at.test(text)) {
-				const segment = text.slice(start, stop);
-				const rewritten = shortenSegment(segment, pattern);
-				if (rewritten !== segment) {
-					out = `${out ?? ""}${text.slice(copied, start)}${rewritten}`;
-					copied = stop;
+	{
+		let start = 0;
+		const spin3 = (budget2: number): Break | undefined => {
+			if (!(start <= text.length)) return BREAK;
+			{
+				let stop = text.indexOf(" ", start);
+				if (stop < 0) stop = text.length;
+				let i = start;
+				{
+					const spin2 = (budget3: number): Break | undefined => {
+						if (!(i < stop && SEGMENT_OPENERS.includes(text[i]!))) return BREAK;
+						i++;
+						return budget3 === 0 ? undefined : spin2(budget3 - 1);
+					};
+					unfold(() => spin2(64));
 				}
+				if (i < stop) {
+					at.lastIndex = i;
+					if (text.charCodeAt(i) === 0x7e || at.test(text)) {
+						const segment = text.slice(start, stop);
+						const rewritten = shortenSegment(segment, pattern);
+						if (rewritten !== segment) {
+							out = `${out ?? ""}${text.slice(copied, start)}${rewritten}`;
+							copied = stop;
+						}
+					}
+				}
+				start = stop + 1;
 			}
-		}
-		start = stop + 1;
+			return budget2 === 0 ? undefined : spin3(budget2 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 	return out === undefined ? text : out + text.slice(copied);
 }
@@ -443,11 +471,11 @@ export function dedupeParseErrors(errors: string[] | undefined): string[] {
 	if (!errors || errors.length === 0) return [];
 	const seen = new Set<string>();
 	const deduped: string[] = [];
-	for (const error of errors) {
-		if (seen.has(error)) continue;
+	each(errors, error => {
+		if (seen.has(error)) return;
 		seen.add(error);
 		deduped.push(error);
-	}
+	});
 	return deduped;
 }
 
@@ -525,21 +553,41 @@ export function nextPathSeparator(entry: string, mode: DelimitedPathSplitMode, s
 		return -1;
 	}
 	let braceDepth = 0;
-	for (let i = start; i < entry.length; i++) {
-		const ch = entry[i];
-		if (ch === "\\" && i + 1 < entry.length) {
+	{
+		let i = start;
+		const spin4 = (budget4: number): Returned<number> | Break | undefined => {
+			if (!(i < entry.length)) return BREAK;
+			const ch = entry[i];
+			if (ch === "\\" && i + 1 < entry.length) {
+				i++;
+				{
+					i++;
+					return budget4 === 0 ? undefined : spin4(budget4 - 1);
+				}
+			}
+			if (ch === "{") {
+				braceDepth++;
+				{
+					i++;
+					return budget4 === 0 ? undefined : spin4(budget4 - 1);
+				}
+			}
+			if (ch === "}") {
+				if (braceDepth > 0) braceDepth--;
+				{
+					i++;
+					return budget4 === 0 ? undefined : spin4(budget4 - 1);
+				}
+			}
+			if (braceDepth === 0 && isDelimitedPathSeparator(ch, mode)) return returning(i);
+
 			i++;
-			continue;
+			return budget4 === 0 ? undefined : spin4(budget4 - 1);
+		};
+		{
+			const walked = unfold(() => spin4(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
-		if (ch === "{") {
-			braceDepth++;
-			continue;
-		}
-		if (ch === "}") {
-			if (braceDepth > 0) braceDepth--;
-			continue;
-		}
-		if (braceDepth === 0 && isDelimitedPathSeparator(ch, mode)) return i;
 	}
 	return -1;
 }
@@ -566,16 +614,19 @@ const HEADING_LINE = /^\s{0,3}#{1,6}\s/;
  * lines and the fleet's receipts read through it.
  */
 export function plainLine(lines: readonly string[]): string {
-	for (const raw of lines) {
-		if (FENCE_LINE.test(raw) || RULE_LINE.test(raw)) continue;
-		const text = raw
-			.trim()
-			.replace(/^(>\s?)+/, "")
-			.replace(/^#{1,6}(\s+|$)/, "")
-			.replace(/^([-*+]|\d+[.)])(\s+|$)/, "")
-			.replace(/^\[[ xX]\](\s+|$)/, "");
-		const plain = stripInlineMarkdown(text, { keepIntrawordUnderscores: true });
-		if (plain) return plainLineTexts.get(plain);
+	{
+		const walked1 = first(lines, (raw): Returned<string> | undefined => {
+			if (FENCE_LINE.test(raw) || RULE_LINE.test(raw)) return;
+			const text = raw
+				.trim()
+				.replace(/^(>\s?)+/, "")
+				.replace(/^#{1,6}(\s+|$)/, "")
+				.replace(/^([-*+]|\d+[.)])(\s+|$)/, "")
+				.replace(/^\[[ xX]\](\s+|$)/, "");
+			const plain = stripInlineMarkdown(text, { keepIntrawordUnderscores: true });
+			if (plain) return returning(plainLineTexts.get(plain));
+		});
+		if (walked1) return walked1.value;
 	}
 	return "";
 }
@@ -589,9 +640,17 @@ export function reportLine(lines: readonly string[]): string {
 export function splitTopLevelDelimitedPath(entry: string, mode: DelimitedPathSplitMode): string[] {
 	const parts: string[] = [];
 	let start = 0;
-	for (let i = nextPathSeparator(entry, mode); i >= 0; i = nextPathSeparator(entry, mode, start)) {
-		parts.push(entry.slice(start, i));
-		start = i + 1;
+	{
+		let i = nextPathSeparator(entry, mode);
+		const spin5 = (budget5: number): Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			parts.push(entry.slice(start, i));
+			start = i + 1;
+
+			i = nextPathSeparator(entry, mode, start);
+			return budget5 === 0 ? undefined : spin5(budget5 - 1);
+		};
+		unfold(() => spin5(64));
 	}
 	parts.push(entry.slice(start));
 	return parts;

@@ -22,6 +22,7 @@ import {
 	VideoError,
 	waitForMediaProcess,
 } from "./video";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const MP3_MIME = "audio/mpeg";
 
@@ -178,35 +179,79 @@ function computeWaveformPeaksFromPcm16(samples: Int16Array, stride: number, bins
 	if (frames === 0 || bins <= 0) return undefined;
 	const raw = new Float64Array(bins);
 	let globalMax = 0;
-	for (let b = 0; b < bins; b++) {
-		const start = Math.floor((b * frames) / bins);
-		const end = Math.max(start + 1, Math.floor(((b + 1) * frames) / bins));
-		let sumSq = 0;
-		let peak = 0;
-		let count = 0;
-		for (let f = start; f < end && f < frames; f++) {
-			let mono = 0;
-			const base = f * stride;
-			for (let ch = 0; ch < stride; ch++) {
-				mono += samples[base + ch]! / 32768;
+	{
+		let b = 0;
+		const spin3 = (budget: number): Break | undefined => {
+			if (!(b < bins)) return BREAK;
+			const start = Math.floor((b * frames) / bins);
+			const end = Math.max(start + 1, Math.floor(((b + 1) * frames) / bins));
+			let sumSq = 0;
+			let peak = 0;
+			let count = 0;
+			{
+				let cursor = start;
+				const spin2 = (f: number, budget2: number): Break | undefined => {
+					if (!(f < end && f < frames)) return BREAK;
+					let mono = 0;
+					const base = f * stride;
+					{
+						let cursor2 = 0;
+						const spin = (ch: number, budget3: number): Break | undefined => {
+							if (!(ch < stride)) return BREAK;
+							mono += samples[base + ch]! / 32768;
+
+							if (budget3 === 0) {
+								cursor2 = ch + 1;
+								return;
+							}
+							return spin(ch + 1, budget3 - 1);
+						};
+						unfold(() => spin(cursor2, 64));
+					}
+					const abs = Math.abs(mono / stride);
+					sumSq += abs * abs;
+					if (abs > peak) peak = abs;
+					count++;
+
+					if (budget2 === 0) {
+						cursor = f + 1;
+						return;
+					}
+					return spin2(f + 1, budget2 - 1);
+				};
+				unfold(() => spin2(cursor, 64));
 			}
-			const abs = Math.abs(mono / stride);
-			sumSq += abs * abs;
-			if (abs > peak) peak = abs;
-			count++;
-		}
-		if (count === 0) continue;
-		const rms = Math.sqrt(sumSq / count);
-		const level = 0.65 * rms + 0.35 * peak;
-		raw[b] = level;
-		if (level > globalMax) globalMax = level;
+			if (count === 0) {
+				b++;
+				return budget === 0 ? undefined : spin3(budget - 1);
+			}
+			const rms = Math.sqrt(sumSq / count);
+			const level = 0.65 * rms + 0.35 * peak;
+			raw[b] = level;
+			if (level > globalMax) globalMax = level;
+
+			b++;
+			return budget === 0 ? undefined : spin3(budget - 1);
+		};
+		unfold(() => spin3(64));
 	}
 	if (globalMax <= 1e-6) return Array.from({ length: bins }, () => 0);
 	const out: number[] = [];
-	for (let b = 0; b < bins; b++) {
-		const norm = raw[b]! / globalMax;
-		const shaped = norm > 0 ? Math.min(1, Math.pow(norm, 0.72)) : 0;
-		out.push(Math.round(shaped * 100) / 100);
+	{
+		let cursor3 = 0;
+		const spin4 = (b: number, budget4: number): Break | undefined => {
+			if (!(b < bins)) return BREAK;
+			const norm = raw[b]! / globalMax;
+			const shaped = norm > 0 ? Math.min(1, Math.pow(norm, 0.72)) : 0;
+			out.push(Math.round(shaped * 100) / 100);
+
+			if (budget4 === 0) {
+				cursor3 = b + 1;
+				return;
+			}
+			return spin4(b + 1, budget4 - 1);
+		};
+		unfold(() => spin4(cursor3, 64));
 	}
 	return out;
 }
@@ -239,27 +284,33 @@ export function readWavLayout(bytes: Uint8Array): WavLayout | undefined {
 	}
 	let layout: WavLayout | undefined;
 	let offset = 12;
-	while (offset + 8 <= bytes.byteLength) {
-		const chunkId = view.getUint32(offset, false);
-		const chunkSize = view.getUint32(offset + 4, true);
-		const payloadStart = offset + 8;
-		if (chunkId === 0x666d7420 && chunkSize >= 16 && payloadStart + 16 <= bytes.byteLength) {
-			layout = {
-				audioFormat: view.getUint16(payloadStart, true),
-				channels: view.getUint16(payloadStart + 2, true),
-				byteRate: view.getUint32(payloadStart + 8, true),
-				bitsPerSample: view.getUint16(payloadStart + 14, true),
-				dataOffset: -1,
-				dataSize: 0,
-			};
-		} else if (chunkId === 0x64617461) {
-			if (layout) {
-				layout.dataOffset = payloadStart;
-				layout.dataSize = chunkSize;
+	{
+		const spin5 = (budget5: number): Break | undefined => {
+			if (!(offset + 8 <= bytes.byteLength)) return BREAK;
+			const chunkId = view.getUint32(offset, false);
+			const chunkSize = view.getUint32(offset + 4, true);
+			const payloadStart = offset + 8;
+			if (chunkId === 0x666d7420 && chunkSize >= 16 && payloadStart + 16 <= bytes.byteLength) {
+				layout = {
+					audioFormat: view.getUint16(payloadStart, true),
+					channels: view.getUint16(payloadStart + 2, true),
+					byteRate: view.getUint32(payloadStart + 8, true),
+					bitsPerSample: view.getUint16(payloadStart + 14, true),
+					dataOffset: -1,
+					dataSize: 0,
+				};
+			} else if (chunkId === 0x64617461) {
+				if (layout) {
+					layout.dataOffset = payloadStart;
+					layout.dataSize = chunkSize;
+				}
+				return BREAK;
 			}
-			break;
-		}
-		offset = payloadStart + chunkSize + (chunkSize & 1);
+			offset = payloadStart + chunkSize + (chunkSize & 1);
+
+			return budget5 === 0 ? undefined : spin5(budget5 - 1);
+		};
+		unfold(() => spin5(64));
 	}
 	return layout;
 }
@@ -297,8 +348,16 @@ function extractWavPcm16Waveform(bytes: Uint8Array, bins: number): number[] | un
 	const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 	const sampleCount = Math.floor(dataSize / 2);
 	const samples = new Int16Array(sampleCount);
-	for (let i = 0; i < sampleCount; i++) {
-		samples[i] = view.getInt16(layout.dataOffset + i * 2, true);
+	{
+		let i = 0;
+		const spin6 = (budget6: number): Break | undefined => {
+			if (!(i < sampleCount)) return BREAK;
+			samples[i] = view.getInt16(layout.dataOffset + i * 2, true);
+
+			i++;
+			return budget6 === 0 ? undefined : spin6(budget6 - 1);
+		};
+		unfold(() => spin6(64));
 	}
 	return computeWaveformPeaksFromPcm16(samples, layout.channels, bins);
 }
@@ -337,7 +396,16 @@ export async function extractAudioWaveform(
 			const sampleCount = Math.floor(pcmBuf.byteLength / 2);
 			const view = new DataView(pcmBuf);
 			const samples = new Int16Array(sampleCount);
-			for (let i = 0; i < sampleCount; i++) samples[i] = view.getInt16(i * 2, true);
+			{
+				let i = 0;
+				const spin7 = (budget7: number): Break | undefined => {
+					if (!(i < sampleCount)) return BREAK;
+					samples[i] = view.getInt16(i * 2, true);
+					i++;
+					return budget7 === 0 ? undefined : spin7(budget7 - 1);
+				};
+				unfold(() => spin7(64));
+			}
 			return computeWaveformPeaksFromPcm16(samples, 1, bins);
 		} finally {
 			signal?.removeEventListener("abort", onAbort);

@@ -7,6 +7,7 @@
  * caller has one path on every host.
  */
 import type { ExtensionUIContext, ExtensionUIDialogOptions, ExtensionUISelectOption } from "./types";
+import { type Returned, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One option of a {@link ExtensionUISearchSource}: what it shows, and the value picking it resolves. */
 export interface ExtensionUISearchItem<T> extends ExtensionUISelectOption {
@@ -91,43 +92,47 @@ export async function searchSelect<T>(
 	if (first.items.length === 0 && first.next === undefined) ui.notify(`No ${noun}`, "warning");
 	const unfiltered = { query: "", items: first.items, next: first.next };
 	let shown = unfiltered;
-	for (;;) {
-		const labels = shown.items.map(item => item.label);
-		if (shown.next !== undefined) labels.push(LOAD_MORE_LABEL);
-		labels.push(searchLabel);
-		const heading = shown.query ? `${title} matching "${shown.query}"` : title;
-		const selected = await ui.select(heading, labels, dialogOptions);
-		if (selected === undefined) return undefined;
-		if (selected === LOAD_MORE_LABEL && shown.next !== undefined) {
-			const page = await fetchPage(shown.query, shown.next);
-			if (page) shown = { query: shown.query, items: [...shown.items, ...page.items], next: page.next };
-			continue;
-		}
-		if (selected !== searchLabel) {
-			const item = shown.items.find(candidate => candidate.label === selected);
-			if (item) return item.value;
-			return undefined;
-		}
-		const input = await ui.input(source.placeholder ?? searchLabel, undefined, dialogOptions);
-		if (input === undefined) continue;
-		const query = input.trim();
-		if (query === "") {
-			shown = unfiltered;
-			continue;
-		}
-		const direct = source.direct?.(query) ?? [];
-		if (direct.length > 0) return direct[0]!.value;
-		if (query.length < minLength) {
-			ui.notify(`Type at least ${minLength} characters to search ${noun}`, "warning");
-			continue;
-		}
-		const page = await fetchPage(query, undefined);
-		if (!page) continue;
-		if (page.items.length === 0) {
-			ui.notify(`No ${noun} matching "${query}"`, "warning");
-			shown = unfiltered;
-			continue;
-		}
-		shown = { query, items: page.items, next: page.next };
+	{
+		return (
+			await unfoldAsync(async (): Promise<Returned<T | undefined> | undefined> => {
+				const labels = shown.items.map(item => item.label);
+				if (shown.next !== undefined) labels.push(LOAD_MORE_LABEL);
+				labels.push(searchLabel);
+				const heading = shown.query ? `${title} matching "${shown.query}"` : title;
+				const selected = await ui.select(heading, labels, dialogOptions);
+				if (selected === undefined) return returning(undefined);
+				if (selected === LOAD_MORE_LABEL && shown.next !== undefined) {
+					const page = await fetchPage(shown.query, shown.next);
+					if (page) shown = { query: shown.query, items: [...shown.items, ...page.items], next: page.next };
+					return;
+				}
+				if (selected !== searchLabel) {
+					const item = shown.items.find(candidate => candidate.label === selected);
+					if (item) return returning(item.value);
+					return returning(undefined);
+				}
+				const input = await ui.input(source.placeholder ?? searchLabel, undefined, dialogOptions);
+				if (input === undefined) return;
+				const query = input.trim();
+				if (query === "") {
+					shown = unfiltered;
+					return;
+				}
+				const direct = source.direct?.(query) ?? [];
+				if (direct.length > 0) return returning(direct[0]!.value);
+				if (query.length < minLength) {
+					ui.notify(`Type at least ${minLength} characters to search ${noun}`, "warning");
+					return;
+				}
+				const page = await fetchPage(query, undefined);
+				if (!page) return;
+				if (page.items.length === 0) {
+					ui.notify(`No ${noun} matching "${query}"`, "warning");
+					shown = unfiltered;
+					return;
+				}
+				shown = { query, items: page.items, next: page.next };
+			})
+		).value;
 	}
 }

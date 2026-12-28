@@ -22,6 +22,7 @@ import {
 	PROVIDER_ENDPOINT_TYPES,
 	resolveProviderApi,
 } from "./provider-endpoint-type";
+import { type Break, type Returned, BREAK, each, forInKeys, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export type ProviderValidationMode = "models-config" | "runtime-register";
 
@@ -73,10 +74,10 @@ function normalizeModelInputModalities(
 	if (!Array.isArray(input)) return;
 	const supported = input.filter(entry => typeof entry !== "string" || supportedModalities.has(entry)) as unknown[];
 	if (supported.length === input.length) return;
-	for (const entry of input) {
-		if (typeof entry !== "string" || supportedModalities.has(entry)) continue;
+	each(input, entry => {
+		if (typeof entry !== "string" || supportedModalities.has(entry)) return;
 		report(`${owner}: input modality "${entry}" is not supported yet (allowed: ${allowedLabel}) — ignoring`);
-	}
+	});
 	// An empty list would leave the model with no input modality at all: drop
 	// the key so the catalog's own default applies.
 	if (supported.length > 0) model.input = supported;
@@ -135,16 +136,16 @@ export function normalizeModelsConfig(value: unknown, report: (message: string) 
 	const modalities = supportedInputModalities();
 	const supportedModalities = new Set(modalities);
 	const allowedLabel = modalities.join(", ");
-	for (const providerName in providers) {
+	each(forInKeys(providers), providerName => {
 		const providerConfig = providers[providerName];
-		if (!isRecord(providerConfig)) continue;
+		if (!isRecord(providerConfig)) return;
 		const providerOwner = `provider "${providerName}"`;
 		coerceToVocabulary(providerConfig, "type", providerOwner, PROVIDER_ENDPOINT_TYPES, closestEndpointType, report);
 		normalizeCompat(providerConfig.compat, providerOwner, report);
 		const models = providerConfig.models;
 		if (Array.isArray(models)) {
-			for (const model of models) {
-				if (!isRecord(model)) continue;
+			each(models, model => {
+				if (!isRecord(model)) return;
 				const id = typeof model.id === "string" ? model.id : "<unnamed>";
 				normalizeModelInputModalities(
 					model,
@@ -154,13 +155,13 @@ export function normalizeModelsConfig(value: unknown, report: (message: string) 
 					report,
 				);
 				normalizeCompat(model.compat, `provider "${providerName}", model "${id}"`, report);
-			}
+			});
 		}
 		const overrides = providerConfig.modelOverrides;
 		if (isRecord(overrides)) {
-			for (const modelId in overrides) {
+			each(forInKeys(overrides), modelId => {
 				const override = overrides[modelId];
-				if (!isRecord(override)) continue;
+				if (!isRecord(override)) return;
 				normalizeModelInputModalities(
 					override,
 					`provider "${providerName}", model override "${modelId}"`,
@@ -169,9 +170,9 @@ export function normalizeModelsConfig(value: unknown, report: (message: string) 
 					report,
 				);
 				normalizeCompat(override.compat, `provider "${providerName}", model override "${modelId}"`, report);
-			}
+			});
 		}
-	}
+	});
 	return value;
 }
 
@@ -185,10 +186,12 @@ export function validateProviderConfiguration(
 	if (config.models.length === 0) validateProviderHasSettings(providerName, config, mode);
 	else validateDeclaredModelsRoute(providerName, config, mode);
 	validateDiscoveryApi(providerName, config, mode);
-	for (const modelDef of config.models) validateDeclaredModel(providerName, config, modelDef, mode);
-	for (const [modelId, override] of Object.entries(config.modelOverrides ?? {})) {
+	each(config.models, modelDef => {
+		validateDeclaredModel(providerName, config, modelDef, mode);
+	});
+	each(Object.entries(config.modelOverrides ?? {}), ([modelId, override]) => {
 		validateModelOverride(providerName, config, modelId, override);
-	}
+	});
 }
 
 /** The checks on a provider's own fields: they hold whatever its declared models say. */
@@ -313,10 +316,24 @@ export function matchesModelOverrideKey(key: string, id: string): boolean {
 	if (id.length < head.length + tail.length || !id.startsWith(head) || !id.endsWith(tail)) return false;
 	const end = id.length - tail.length;
 	let pos = head.length;
-	for (let i = 1; i < parts.length - 1; i++) {
-		const at = id.indexOf(parts[i], pos);
-		if (at < 0 || at + parts[i].length > end) return false;
-		pos = at + parts[i].length;
+	{
+		let cursor = 1;
+		const spin = (i: number, budget: number): Returned<boolean> | Break | undefined => {
+			if (!(i < parts.length - 1)) return BREAK;
+			const at = id.indexOf(parts[i], pos);
+			if (at < 0 || at + parts[i].length > end) return returning(false);
+			pos = at + parts[i].length;
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return true;
 }
@@ -334,9 +351,9 @@ function validateModelOverride(
 	if (override.kind === undefined) return;
 	let api = override.api;
 	if (api === undefined && !modelId.includes("*")) {
-		for (const [key, layer] of Object.entries(config.modelOverrides ?? {})) {
+		each(Object.entries(config.modelOverrides ?? {}), ([key, layer]) => {
 			if (layer.api !== undefined && key.includes("*") && matchesModelOverrideKey(key, modelId)) api = layer.api;
-		}
+		});
 	}
 	if (api === undefined) {
 		const declared = config.models.find(model => model.id === modelId);
@@ -388,7 +405,7 @@ function validationError(check: () => void): string | undefined {
 export function dropInvalidModelsConfigEntries(config: ModelsConfig): string[] {
 	const dropped: string[] = [];
 	const providers = config.providers ?? {};
-	for (const providerName of Object.keys(providers)) {
+	each(Object.keys(providers), providerName => {
 		const providerConfig = providers[providerName];
 		const fieldsError = validationError(() =>
 			validateProviderFields(providerName, providerValidationConfig(providerConfig), "models-config"),
@@ -396,7 +413,7 @@ export function dropInvalidModelsConfigEntries(config: ModelsConfig): string[] {
 		if (fieldsError) {
 			dropped.push(`${fieldsError} The provider entry was skipped.`);
 			delete providers[providerName];
-			continue;
+			return;
 		}
 		if (providerConfig.models && providerConfig.models.length > 0) {
 			const routeError = validationError(() =>
@@ -419,21 +436,21 @@ export function dropInvalidModelsConfigEntries(config: ModelsConfig): string[] {
 		const overrides = providerConfig.modelOverrides;
 		if (overrides) {
 			const validation = providerValidationConfig(providerConfig);
-			for (const modelId of Object.keys(overrides)) {
+			each(Object.keys(overrides), modelId => {
 				const overrideError = validationError(() =>
 					validateModelOverride(providerName, validation, modelId, overrides[modelId]),
 				);
-				if (!overrideError) continue;
+				if (!overrideError) return;
 				dropped.push(`${overrideError} The override was skipped.`);
 				delete overrides[modelId];
-			}
+			});
 		}
 		// An entry its dropped models leave with nothing to set is not configured at all.
 		const remaining = providerValidationConfig(providerConfig);
 		if (validationError(() => validateProviderFields(providerName, remaining, "models-config"))) {
 			delete providers[providerName];
 		}
-	}
+	});
 	return dropped;
 }
 
@@ -466,13 +483,13 @@ export function getUnknownCompatKeys(config: ModelsConfig): string[] {
 		if (!isRecord(value)) return;
 		const keys = schema.keyof();
 		const properties = schema.props;
-		for (const [key, entry] of Object.entries(value)) {
+		each(Object.entries(value), ([key, entry]) => {
 			const keyPath = `${path}.${key}`;
 			if (!keys.allows(key) && !(level !== "nested" && key !== "whenThinking" && getRuntimeCompatKeys().has(key))) {
 				unknownKeys.push(keyPath);
-				continue;
+				return;
 			}
-			if (!isRecord(entry)) continue;
+			if (!isRecord(entry)) return;
 			const property = properties.find(property => property.key === key);
 			// Open records (extraBody) have no declared properties to recurse into.
 			if (property && isObjectSchema(property.value)) {
@@ -483,18 +500,18 @@ export function getUnknownCompatKeys(config: ModelsConfig): string[] {
 					level === "compat" && key === "whenThinking" ? "whenThinking" : "nested",
 				);
 			}
-		}
+		});
 	};
-	for (const [name, provider] of Object.entries(config.providers ?? {})) {
+	each(Object.entries(config.providers ?? {}), ([name, provider]) => {
 		const path = `providers.${name}`;
 		visit(provider.compat, ApiCompatSchema, `${path}.compat`, "compat");
-		for (const [index, model] of (provider.models ?? []).entries()) {
+		each((provider.models ?? []).entries(), ([index, model]) => {
 			visit(model.compat, ApiCompatSchema, `${path}.models.${index}.compat`, "compat");
-		}
-		for (const [id, override] of Object.entries(provider.modelOverrides ?? {})) {
+		});
+		each(Object.entries(provider.modelOverrides ?? {}), ([id, override]) => {
 			visit(override.compat, ApiCompatSchema, `${path}.modelOverrides.${id}.compat`, "compat");
-		}
-	}
+		});
+	});
 	return unknownKeys;
 }
 

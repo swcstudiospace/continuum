@@ -1,4 +1,5 @@
 import type * as Zlib from "node:zlib";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 let zlib: typeof Zlib | undefined;
 
@@ -14,24 +15,44 @@ export function encodeRawPng(pixels: Uint8Array, width: number, height: number, 
 	const source = Buffer.from(pixels.buffer, pixels.byteOffset, pixels.byteLength);
 	let previous: Buffer | undefined;
 	let repeatedRows = 0;
-	for (let row = 0; row < height; row++) {
-		const offset = row * (stride + 1);
-		const line = source.subarray(row * stride, (row + 1) * stride);
-		if (level === 0 || !previous) {
-			scanlines[offset] = 0;
-			scanlines.set(line, offset + 1);
-		} else {
-			// PNG's Up filter turns flat UI regions into runs of zeroes and keeps photo
-			// gradients compact even with the fast compressor.
-			scanlines[offset] = 2;
-			if (line.equals(previous)) {
-				scanlines.fill(0, offset + 1, offset + 1 + stride);
-				repeatedRows++;
+	{
+		let cursor = 0;
+		const spin2 = (row: number, budget: number): Break | undefined => {
+			if (!(row < height)) return BREAK;
+			const offset = row * (stride + 1);
+			const line = source.subarray(row * stride, (row + 1) * stride);
+			if (level === 0 || !previous) {
+				scanlines[offset] = 0;
+				scanlines.set(line, offset + 1);
 			} else {
-				for (let x = 0; x < stride; x++) scanlines[offset + 1 + x] = line[x] - previous[x];
+				// PNG's Up filter turns flat UI regions into runs of zeroes and keeps photo
+				// gradients compact even with the fast compressor.
+				scanlines[offset] = 2;
+				if (line.equals(previous)) {
+					scanlines.fill(0, offset + 1, offset + 1 + stride);
+					repeatedRows++;
+				} else {
+					{
+						let x = 0;
+						const spin = (budget2: number): Break | undefined => {
+							if (!(x < stride)) return BREAK;
+							scanlines[offset + 1 + x] = line[x] - previous![x];
+							x++;
+							return budget2 === 0 ? undefined : spin(budget2 - 1);
+						};
+						unfold(() => spin(64));
+					}
+				}
 			}
-		}
-		previous = line;
+			previous = line;
+
+			if (budget === 0) {
+				cursor = row + 1;
+				return;
+			}
+			return spin2(row + 1, budget - 1);
+		};
+		unfold(() => spin2(cursor, 64));
 	}
 
 	// zlib's match finder is faster and smaller for mostly repeated UI rows; use

@@ -4,6 +4,7 @@ import { addSSHHost, readSSHConfigFile, removeSSHHost, type SSHHostConfig } from
 import { parseCommandArgs } from "../../utils/command-args";
 import type { ParsedSlashCommand, SlashCommandResult, SlashCommandRuntime } from "../types";
 import { type ConfigScope, commandConsumed, parseNamedScopeArgs, parseSubcommand, usage } from "./parse";
+import { type Break, type Returned, BREAK, each, forInKeys, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 interface ParsedSshAddArgs {
 	name?: string;
@@ -24,26 +25,41 @@ function parseSshAddArgs(rest: string): ParsedSshAddArgs | { error: string } {
 		parsed.name = tokens[0];
 		index = 1;
 	}
-	for (; index < tokens.length; index += 2) {
-		const arg = tokens[index]!;
-		const value = tokens[index + 1];
-		if (arg === "--scope") {
-			if (value !== "project" && value !== "user") return { error: "Invalid --scope value. Use project or user." };
-			parsed.scope = value;
-			continue;
-		}
-		const field = arg === "--host" ? "host" : arg === "--user" ? "username" : arg === "--key" ? "keyPath" : undefined;
-		if (field) {
-			if (!value) return { error: `Missing value for ${arg}.` };
-			options[field] = value;
-		} else if (arg === "--port") {
-			if (!value) return { error: "Missing value for --port." };
-			// `parseInt` accepts trailing garbage ("22oops" → 22): require digits only.
-			const port = /^\d+$/.test(value) ? Number.parseInt(value, 10) : 0;
-			if (port < 1 || port > 65535) return { error: INVALID_PORT };
-			options.port = port;
-		} else {
-			return { error: `Unknown option: ${arg}` };
+	{
+		const spin = (budget: number): Returned<ParsedSshAddArgs | { error: string }> | Break | undefined => {
+			if (!(index < tokens.length)) return BREAK;
+			const arg = tokens[index]!;
+			const value = tokens[index + 1];
+			if (arg === "--scope") {
+				if (value !== "project" && value !== "user")
+					return returning({ error: "Invalid --scope value. Use project or user." });
+				parsed.scope = value;
+				{
+					index += 2;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			const field =
+				arg === "--host" ? "host" : arg === "--user" ? "username" : arg === "--key" ? "keyPath" : undefined;
+			if (field) {
+				if (!value) return returning({ error: `Missing value for ${arg}.` });
+				options[field] = value;
+			} else if (arg === "--port") {
+				if (!value) return returning({ error: "Missing value for --port." });
+				// `parseInt` accepts trailing garbage ("22oops" → 22): require digits only.
+				const port = /^\d+$/.test(value) ? Number.parseInt(value, 10) : 0;
+				if (port < 1 || port > 65535) return returning({ error: INVALID_PORT });
+				options.port = port;
+			} else {
+				return returning({ error: `Unknown option: ${arg}` });
+			}
+
+			index += 2;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 	}
 	const { host, username, port, keyPath } = options;
@@ -79,13 +95,13 @@ async function handleListCommand(runtime: SlashCommandRuntime): Promise<SlashCom
 			["project", projectConfig.hosts],
 			["user", userConfig.hosts],
 		] as const;
-		for (const [scope, hosts] of scopes) {
-			for (const name in hosts) {
-				if (rows.has(name)) continue;
-				const config = hosts[name]!;
+		each(scopes, ([scope, hosts]) => {
+			each(forInKeys(hosts), name => {
+				if (rows.has(name)) return;
+				const config = hosts![name]!;
 				rows.set(name, `${name} | ${config.host} | ${config.username ?? "-"} | ${config.port ?? 22} [${scope}]`);
-			}
-		}
+			});
+		});
 		await runtime.output(rows.size === 0 ? "No SSH hosts configured." : [...rows.values()].join("\n"));
 	} catch (err) {
 		return usage(`Failed to list SSH hosts: ${errorMessage(err)}`, runtime);

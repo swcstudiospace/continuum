@@ -1,4 +1,5 @@
 import { logger } from "@oh-my-pi/pi-utils";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Methods are bound arrow fields: upstream Pi's `createEventBus()` returns
@@ -12,21 +13,21 @@ export class EventBus {
 	#notifyPresence(channel: string, present: boolean): void {
 		const watchers = this.#presenceWatchers.get(channel);
 		if (!watchers) return;
-		for (const watcher of watchers) {
+		each(watchers, watcher => {
 			try {
 				watcher(present);
 			} catch (err) {
 				logger.error("Event listener presence watcher error", { channel, error: String(err) });
 			}
-		}
+		});
 	}
 
 	emit = (channel: string, data: unknown): void => {
 		const handlers = this.#listeners.get(channel);
 		if (handlers) {
-			for (const handler of handlers) {
+			each(handlers, handler => {
 				handler(data);
-			}
+			});
 		}
 	};
 
@@ -78,7 +79,9 @@ export class EventBus {
 	clear = (): void => {
 		const channels = Array.from(this.#listeners.keys()).filter(channel => this.hasListeners(channel));
 		this.#listeners.clear();
-		for (const channel of channels) this.#notifyPresence(channel, false);
+		each(channels, channel => {
+			this.#notifyPresence(channel, false);
+		});
 	};
 }
 

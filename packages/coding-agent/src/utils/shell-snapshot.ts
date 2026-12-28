@@ -11,6 +11,7 @@ import * as path from "node:path";
 import { getSafeProjectCwd, logger, postmortem } from "@oh-my-pi/pi-utils";
 import { quotePosixArgument } from "./shell-quote";
 import fnEnvHelper from "./shell-snapshot-fn-env.sh" with { type: "text" };
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 interface SnapshotFailure {
 	/** rc file `mtime:size` when the attempt failed; a change re-arms creation. */
@@ -290,11 +291,11 @@ async function createSnapshot(
 	try {
 		const snapshotEnv = sanitizeSnapshotEnv(env);
 		const spawnEnv: Record<string, string> = {};
-		for (const [key, value] of Object.entries(snapshotEnv)) {
+		each(Object.entries(snapshotEnv), ([key, value]) => {
 			if (value !== undefined) {
 				spawnEnv[key] = value;
 			}
-		}
+		});
 		const child = Bun.spawn([shell, "-c", script], {
 			cwd: getSafeProjectCwd(),
 			env: spawnEnv,
@@ -334,8 +335,8 @@ async function createSnapshot(
 }
 
 postmortem.register("shell-snapshot", () => {
-	for (const snapshotPath of cachedSnapshots.values()) {
+	each(cachedSnapshots.values(), snapshotPath => {
 		fs.unlinkSync(snapshotPath);
-	}
+	});
 	cachedSnapshots.clear();
 });

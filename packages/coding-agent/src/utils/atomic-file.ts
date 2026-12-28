@@ -1,5 +1,6 @@
 import * as fs from "node:fs";
 import { hasFsCode, isEexist, isEnoent, logger, toError } from "@oh-my-pi/pi-utils";
+import { returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const RENAME_RETRY_BUDGET_MS = 2_000;
 const RENAME_RETRY_INITIAL_MS = 5;
@@ -12,24 +13,31 @@ const RENAME_RETRY_MAX_MS = 100;
  */
 export async function replaceFileAtomically(tempPath: string, targetPath: string): Promise<void> {
 	const deadline = Date.now() + RENAME_RETRY_BUDGET_MS;
-	for (let failures = 0; ; failures++) {
-		try {
-			await fs.promises.rename(tempPath, targetPath);
-			return;
-		} catch (error) {
-			// A rename over a file held open without share-delete reports EBUSY
-			// until the last holder closes, and moving the held destination aside
-			// cannot succeed either, so retry in place like other transient
-			// Windows denials.
-			if (process.platform !== "win32" || !hasFsCode(error, "EBUSY")) {
-				if (!hasFsCode(error, "EPERM") && !isEexist(error)) throw error;
-				await replaceAfterWindowsRenameFailure(tempPath, targetPath, error);
-				return;
-			}
-			const remaining = deadline - Date.now();
-			if (remaining <= 0) throw error;
-			await Bun.sleep(Math.min(remaining, RENAME_RETRY_MAX_MS, RENAME_RETRY_INITIAL_MS * 2 ** failures));
-		}
+	{
+		let failures = 0;
+		return (
+			await unfoldAsync(async () => {
+				try {
+					await fs.promises.rename(tempPath, targetPath);
+					return returning(undefined);
+				} catch (error) {
+					// A rename over a file held open without share-delete reports EBUSY
+					// until the last holder closes, and moving the held destination aside
+					// cannot succeed either, so retry in place like other transient
+					// Windows denials.
+					if (process.platform !== "win32" || !hasFsCode(error, "EBUSY")) {
+						if (!hasFsCode(error, "EPERM") && !isEexist(error)) throw error;
+						await replaceAfterWindowsRenameFailure(tempPath, targetPath, error);
+						return returning(undefined);
+					}
+					const remaining = deadline - Date.now();
+					if (remaining <= 0) throw error;
+					await Bun.sleep(Math.min(remaining, RENAME_RETRY_MAX_MS, RENAME_RETRY_INITIAL_MS * 2 ** failures));
+				}
+
+				failures++;
+			})
+		).value;
 	}
 }
 
@@ -147,27 +155,31 @@ export function writeFileAtomicallySync(filePath: string, content: string, mode:
 export async function moveFileAcrossDevices(source: string, destination: string): Promise<void> {
 	const staging = `${destination}.${process.pid}.${crypto.randomUUID()}.move`;
 	try {
-		for (;;) {
-			const before = fs.statSync(source, { bigint: true });
-			await fs.promises.copyFile(source, staging);
-			const after = fs.statSync(source, { bigint: true });
-			if (before.ino !== after.ino || before.size !== after.size || before.mtimeNs !== after.mtimeNs) continue;
-			// Flush the completed copy before making it discoverable. Neither the
-			// temporary copy nor an existing destination is ever a live write target.
-			const fd = fs.openSync(staging, "r+");
-			try {
-				fs.fsyncSync(fd);
-			} finally {
-				fs.closeSync(fd);
-			}
-			fs.linkSync(staging, destination);
-			try {
-				fs.unlinkSync(source);
-			} catch (error) {
-				fs.unlinkSync(destination);
-				throw error;
-			}
-			return;
+		{
+			return (
+				await unfoldAsync(async () => {
+					const before = fs.statSync(source, { bigint: true });
+					await fs.promises.copyFile(source, staging);
+					const after = fs.statSync(source, { bigint: true });
+					if (before.ino !== after.ino || before.size !== after.size || before.mtimeNs !== after.mtimeNs) return;
+					// Flush the completed copy before making it discoverable. Neither the
+					// temporary copy nor an existing destination is ever a live write target.
+					const fd = fs.openSync(staging, "r+");
+					try {
+						fs.fsyncSync(fd);
+					} finally {
+						fs.closeSync(fd);
+					}
+					fs.linkSync(staging, destination);
+					try {
+						fs.unlinkSync(source);
+					} catch (error) {
+						fs.unlinkSync(destination);
+						throw error;
+					}
+					return returning(undefined);
+				})
+			).value;
 		}
 	} finally {
 		await fs.promises.unlink(staging).catch(error => {

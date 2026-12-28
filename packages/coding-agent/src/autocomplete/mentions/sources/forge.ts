@@ -35,6 +35,7 @@ import {
 	rankedSourceResult,
 } from "../types";
 import { formatShortAge } from "./short-age";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const MAX_FORGE_ITEMS = 25;
 const SWR_TTL_MS = 120_000;
@@ -139,10 +140,10 @@ function buildSyntheticItem(kind: "pr" | "issue", number: string, tier: MatchTie
 
 function toIndexEntries(kind: "pr" | "issue", rows: readonly GhListRow[]): Omit<ForgeIndexEntry, "fetchedAt">[] {
 	const out: Omit<ForgeIndexEntry, "fetchedAt">[] = [];
-	for (const row of rows) {
-		if (typeof row.number !== "number" || !Number.isInteger(row.number) || row.number <= 0) continue;
+	each(rows, row => {
+		if (typeof row.number !== "number" || !Number.isInteger(row.number) || row.number <= 0) return;
 		const title = typeof row.title === "string" ? row.title.trim() : "";
-		if (!title) continue;
+		if (!title) return;
 		const rawState = row.isDraft ? "draft" : typeof row.state === "string" ? row.state.toLowerCase() : "open";
 		out.push({
 			kind,
@@ -152,7 +153,7 @@ function toIndexEntries(kind: "pr" | "issue", rows: readonly GhListRow[]): Omit<
 			author: formatAuthor(row.author),
 			updatedAt: typeof row.updatedAt === "string" ? row.updatedAt : "",
 		});
-	}
+	});
 	return out;
 }
 
@@ -280,7 +281,7 @@ export class GithubMentionPart implements MentionPart {
 		/** Numbers the index already names, whatever their kind (GitHub shares the number space). */
 		const knownNumbers = new Set<string>();
 
-		for (const entry of filtered) {
+		each(filtered, entry => {
 			const numStr = String(entry.number);
 			const titleLower = entry.title.toLowerCase();
 			const authorLower = entry.author.toLowerCase();
@@ -308,10 +309,10 @@ export class GithubMentionPart implements MentionPart {
 					score = 60 + hit.score;
 				}
 			}
-			if (tier === null) continue;
+			if (tier === null) return;
 			const openBonus = entry.state === "open" ? -4 : 0;
 			scored.push({ item: buildIndexedItem(entry, tier), score: score + openBonus });
-		}
+		});
 
 		// Instant synthetic `#<N>` suggestions, only while the prefetched index doesn't already
 		// name that number: GitHub shares the issue/PR number space, so a known `#12` says the kind.

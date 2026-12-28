@@ -1,6 +1,7 @@
 import { findEmojiNameStart, hasEmojiLeftBoundary } from "./tokens";
 import type { AutocompleteItem } from "./autocomplete";
 import buckets from "./data/emojis.json" with { type: "json" };
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 // Bucket layout: `{ "<first-char>": [["<name>", "<emoji>"], ...] }`, with each
 // bucket pre-sorted by name. Built offline by scripts/build-emojis.py
@@ -60,10 +61,16 @@ const MAX_SUGGESTIONS = 12;
 function lowerBound(arr: readonly Entry[], target: string): number {
 	let lo = 0;
 	let hi = arr.length;
-	while (lo < hi) {
-		const mid = (lo + hi) >>> 1;
-		if (arr[mid]![0] < target) lo = mid + 1;
-		else hi = mid;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(lo < hi)) return BREAK;
+			const mid = (lo + hi) >>> 1;
+			if (arr[mid]![0] < target) lo = mid + 1;
+			else hi = mid;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return lo;
 }
@@ -86,22 +93,33 @@ export function getEmojiSuggestions(textBeforeCursor: string): { items: Autocomp
 	// `:<query>` (case-insensitive). These come first so the user sees the
 	// emoticon they're literally typing at the top of the popup.
 	const wanted = `:${query}`;
-	for (const [pattern, char] of EMOTICONS) {
-		if (items.length >= MAX_SUGGESTIONS) break;
-		if (pattern.length < wanted.length) continue;
-		if (pattern.toLowerCase().slice(0, wanted.length) !== wanted) continue;
+	first(EMOTICONS, ([pattern, char]) => {
+		if (items.length >= MAX_SUGGESTIONS) return BREAK;
+		if (pattern.length < wanted.length) return;
+		if (pattern.toLowerCase().slice(0, wanted.length) !== wanted) return;
 		items.push({ value: char, label: `${char}  ${pattern}` });
-	}
+	});
 
 	const bucket = BUCKETS[query[0]!];
 	if (bucket) {
-		for (let i = lowerBound(bucket, query); i < bucket.length && items.length < MAX_SUGGESTIONS; i++) {
-			const [name, char] = bucket[i]!;
-			if (!name.startsWith(query)) break;
-			items.push({
-				value: char,
-				label: `${char}  :${name}:`,
-			});
+		{
+			let cursor2 = lowerBound(bucket, query);
+			const spin2 = (i: number, budget2: number): Break | undefined => {
+				if (!(i < bucket.length && items.length < MAX_SUGGESTIONS)) return BREAK;
+				const [name, char] = bucket[i]!;
+				if (!name.startsWith(query)) return BREAK;
+				items.push({
+					value: char,
+					label: `${char}  :${name}:`,
+				});
+
+				if (budget2 === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin2(i + 1, budget2 - 1);
+			};
+			unfold(() => spin2(cursor2, 64));
 		}
 	}
 
@@ -159,22 +177,39 @@ function tryEmoticonInlineReplace(textBeforeCursor: string): { replaceLen: numbe
 	if (!isEmoticonTerminator(terminator)) return null;
 	const term = textBeforeCursor[len - 1]!;
 	const tail = len - 1;
-	for (const [pattern, char] of EMOTICONS) {
-		const plen = pattern.length;
-		if (tail < plen) continue;
-		const start = tail - plen;
-		let match = true;
-		for (let j = 0; j < plen; j++) {
-			if (textBeforeCursor.charCodeAt(start + j) !== pattern.charCodeAt(j)) {
-				match = false;
-				break;
-			}
-		}
-		if (!match) continue;
-		// Same left-boundary rule as shortcodes: emoticons embedded in
-		// identifiers / URLs / code stay untouched.
-		if (start > 0 && !hasEmojiLeftBoundary(textBeforeCursor, start)) continue;
-		return { replaceLen: plen + 1, insert: char + term };
+	{
+		const walked = first(
+			EMOTICONS,
+			([pattern, char]): Returned<{ replaceLen: number; insert: string } | null> | undefined => {
+				const plen = pattern.length;
+				if (tail < plen) return;
+				const start = tail - plen;
+				let match = true;
+				{
+					let cursor3 = 0;
+					const spin3 = (j: number, budget3: number): Break | undefined => {
+						if (!(j < plen)) return BREAK;
+						if (textBeforeCursor.charCodeAt(start + j) !== pattern.charCodeAt(j)) {
+							match = false;
+							return BREAK;
+						}
+
+						if (budget3 === 0) {
+							cursor3 = j + 1;
+							return;
+						}
+						return spin3(j + 1, budget3 - 1);
+					};
+					unfold(() => spin3(cursor3, 64));
+				}
+				if (!match) return;
+				// Same left-boundary rule as shortcodes: emoticons embedded in
+				// identifiers / URLs / code stay untouched.
+				if (start > 0 && !hasEmojiLeftBoundary(textBeforeCursor, start)) return;
+				return returning({ replaceLen: plen + 1, insert: char + term });
+			},
+		);
+		if (walked) return walked.value;
 	}
 	return null;
 }
@@ -197,25 +232,31 @@ export function expandEmoticons(text: string): string {
 	let out = "";
 	let cursor = 0;
 	let i = 0;
-	while (i < text.length) {
-		if (hasEmojiLeftBoundary(text, i)) {
-			let matched = false;
-			for (const [pattern, char] of EMOTICONS) {
-				if (!text.startsWith(pattern, i)) continue;
-				const end = i + pattern.length;
-				if (end !== text.length) {
-					const next = text.charCodeAt(end);
-					if (!isEmoticonTerminator(next)) continue;
-				}
-				out += text.slice(cursor, i) + char;
-				cursor = end;
-				i = end;
-				matched = true;
-				break;
+	{
+		const spin4 = (budget4: number): Break | undefined => {
+			if (!(i < text.length)) return BREAK;
+			if (hasEmojiLeftBoundary(text, i)) {
+				let matched = false;
+				first(EMOTICONS, ([pattern, char]) => {
+					if (!text.startsWith(pattern, i)) return;
+					const end = i + pattern.length;
+					if (end !== text.length) {
+						const next = text.charCodeAt(end);
+						if (!isEmoticonTerminator(next)) return;
+					}
+					out += text.slice(cursor, i) + char;
+					cursor = end;
+					i = end;
+					matched = true;
+					return BREAK;
+				});
+				if (matched) return budget4 === 0 ? undefined : spin4(budget4 - 1);
 			}
-			if (matched) continue;
-		}
-		i++;
+			i++;
+
+			return budget4 === 0 ? undefined : spin4(budget4 - 1);
+		};
+		unfold(() => spin4(64));
 	}
 	if (cursor === 0) return text;
 	return out + text.slice(cursor);

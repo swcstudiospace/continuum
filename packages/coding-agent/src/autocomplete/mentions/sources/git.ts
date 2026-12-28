@@ -16,6 +16,7 @@ import {
 } from "../types";
 import { GithubMentionPart } from "./forge";
 import { GitRefsMentionPart } from "./vcs";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The halves' results in order, under one header: the best tier and the summed totals. */
 function mergeResults(results: readonly MentionSourceResult[]): MentionSourceResult {
@@ -23,12 +24,12 @@ function mergeResults(results: readonly MentionSourceResult[]): MentionSourceRes
 	let bestTier: MatchTier = MATCH_TIER.None;
 	let total = 0;
 	let loading = false;
-	for (const result of results) {
+	each(results, result => {
 		items.push(...result.items);
 		if (result.bestTier < bestTier) bestTier = result.bestTier;
 		total += result.total;
 		loading ||= result.loading === true;
-	}
+	});
 	return {
 		category: "vcs",
 		items,
@@ -51,7 +52,9 @@ export class GitMentionSource implements MentionSource {
 	}
 
 	warm(): void {
-		for (const part of this.#parts) part.warm?.();
+		each(this.#parts, part => {
+			part.warm?.();
+		});
 	}
 
 	querySync(q: MentionQuery): MentionSourceResult {

@@ -15,6 +15,7 @@ import {
 } from "./config-file";
 import { canonicalKeyId, type KeyId } from "./key-id";
 import type { KeybindingDefinition } from "./tui-keybindings";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A chord the user bound to more than one action. */
 export interface KeybindingConflict {
@@ -38,10 +39,10 @@ const YIELDING_DEFAULTS: Partial<Record<Keybinding, KeyId>> = {
 function normalizeKeys(keys: KeyId | readonly KeyId[] | undefined): KeyId[] {
 	if (keys === undefined) return [];
 	const result: KeyId[] = [];
-	for (const key of typeof keys === "string" ? [keys] : keys) {
+	each(typeof keys === "string" ? [keys] : keys, key => {
 		const lower = key.toLowerCase() as KeyId;
 		if (!result.includes(lower)) result.push(lower);
-	}
+	});
 	return result;
 }
 
@@ -129,19 +130,19 @@ export class KeybindingsManager {
 		this.#keys.clear();
 		this.#ids.clear();
 		const claims = new Map<KeyId, Keybinding[]>();
-		for (const id in this.#userBindings) {
-			if (!isKeybinding(id)) continue;
-			for (const key of normalizeKeys(this.#userBindings[id])) {
+		each(forInKeys(this.#userBindings), id => {
+			if (!isKeybinding(id)) return;
+			each(normalizeKeys(this.#userBindings[id]), key => {
 				const claimants = claims.get(key);
 				if (claimants) claimants.push(id);
 				else claims.set(key, [id]);
-			}
-		}
+			});
+		});
 		this.#conflicts = [];
-		for (const [key, keybindings] of claims) {
+		each(claims, ([key, keybindings]) => {
 			if (keybindings.length > 1) this.#conflicts.push({ key, keybindings });
-		}
-		for (const id in KEYBINDINGS) {
+		});
+		each(forInKeys(KEYBINDINGS), id => {
 			const action = id as Keybinding;
 			const userKeys = this.#userBindings[action];
 			const definition: KeybindingDefinition = KEYBINDINGS[action];
@@ -152,17 +153,17 @@ export class KeybindingsManager {
 			}
 			this.#keys.set(action, keys);
 			this.#ids.set(action, new Set(keys.map(canonicalKeyId)));
-		}
+		});
 		if (this === globalKeybindings) setWidgetKeymap(this.widgetKeymap());
 	}
 
 	/** The pi-tui widget keymap these bindings give (each widget action's `tui.*` keys as event ids). */
 	widgetKeymap(): WidgetKeymap {
 		const keymap: { [A in WidgetAction]?: string[] } = {};
-		for (const id in WIDGET_ACTIONS) {
+		each(forInKeys(WIDGET_ACTIONS), id => {
 			const action = id as WidgetAction;
 			keymap[action] = [...this.#ids.get(WIDGET_ACTIONS[action])!];
-		}
+		});
 		return keymap;
 	}
 
@@ -189,7 +190,9 @@ export class KeybindingsManager {
 	/** Every action's effective chords: one chord as a string, several (or none) as an array. */
 	resolvedBindings(): KeybindingsConfig {
 		const resolved: KeybindingsConfig = {};
-		for (const [action, keys] of this.#keys) resolved[action] = keys.length === 1 ? keys[0] : [...keys];
+		each(this.#keys, ([action, keys]) => {
+			resolved[action] = keys.length === 1 ? keys[0] : [...keys];
+		});
 		return resolved;
 	}
 }

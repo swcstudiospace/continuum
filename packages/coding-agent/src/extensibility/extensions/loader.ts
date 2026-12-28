@@ -63,6 +63,7 @@ import type {
 	ToolInfo,
 	TranscriptPresenter,
 } from "./types";
+import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 installLegacyPiSpecifierShim();
 
@@ -215,7 +216,9 @@ class ExtensionEventBus extends EventBus {
 		this.on = (channel, handler) => this.#subscribe(() => bus.on(channel, handler));
 		this.watchListeners = (channel, handler) => this.#subscribe(() => bus.watchListeners(channel, handler));
 		this.clear = () => {
-			for (const unsubscribe of this.#subscriptions) unsubscribe();
+			each(this.#subscriptions, unsubscribe => {
+				unsubscribe();
+			});
 			this.#subscriptions.clear();
 		};
 	}
@@ -291,12 +294,12 @@ class ConcreteExtensionAPI implements ExtensionAPI, IExtensionRuntime {
 		// prototype method must keep its receiver when detached. Walk the prototype
 		// rather than listing methods: a new method is bound without touching this.
 		const prototype = ConcreteExtensionAPI.prototype;
-		for (const name of Object.getOwnPropertyNames(prototype)) {
-			if (name === "constructor") continue;
+		each(Object.getOwnPropertyNames(prototype), name => {
+			if (name === "constructor") return;
 			const descriptor = Object.getOwnPropertyDescriptor(prototype, name);
-			if (typeof descriptor?.value !== "function") continue;
+			if (typeof descriptor?.value !== "function") return;
 			Object.defineProperty(this, name, { value: descriptor.value.bind(this), writable: true, configurable: true });
-		}
+		});
 	}
 
 	on<F extends HandlerFn>(event: string, handler: F): void {
@@ -312,7 +315,9 @@ class ConcreteExtensionAPI implements ExtensionAPI, IExtensionRuntime {
 			sourceInfo: extensionToolSourceInfo(tool, this.extension.resolvedPath),
 		};
 		this.extension.tools.set(tool.name, registered);
-		for (const listener of this.extension.toolRegistrationListeners ?? []) listener(tool.name);
+		each(this.extension.toolRegistrationListeners ?? [], listener => {
+			listener(tool.name);
+		});
 	}
 
 	registerFileWriteFallback(handler: FileWriteFallbackHandler): void {
@@ -441,7 +446,7 @@ class ConcreteExtensionAPI implements ExtensionAPI, IExtensionRuntime {
 		if (id === NATIVE_TODO_BACKEND) {
 			throw new Error(`Todo backend id "${id}" is reserved for omp's own todo list`);
 		}
-		for (const field of ["label", "description"] as const) {
+		each(["label", "description"] as const, field => {
 			const text = definition[field];
 			// Blank once sanitized: a label of escape codes alone would draw as an empty row.
 			if (text !== undefined && (typeof text !== "string" || sanitizeDisplayLine(text).length === 0)) {
@@ -449,7 +454,7 @@ class ConcreteExtensionAPI implements ExtensionAPI, IExtensionRuntime {
 					`Todo backend "${id}" ${field} must be text that is not blank once control sequences are removed`,
 				);
 			}
-		}
+		});
 		if (typeof definition.replace !== "function") {
 			throw new TypeError(`Todo backend "${id}" must have a replace function`);
 		}
@@ -690,7 +695,7 @@ export async function bindPreparedExtensions(
 	const binding = { runtime };
 	const bound: PreparedExtension[] = [];
 
-	for (let prepared of preparedExtensions) {
+	await eachAsync(preparedExtensions, async prepared => {
 		let result = await bindExtension(prepared.path, prepared, cwd, resolvedEventBus, binding);
 		if (result.error) {
 			errors.push({ path: prepared.path, error: result.error });
@@ -702,7 +707,7 @@ export async function bindPreparedExtensions(
 		}
 		bound.push(prepared);
 		if (result.extension) extensions.push(result.extension);
-	}
+	});
 	if (runtimeAfterBinding) binding.runtime = runtimeAfterBinding;
 
 	return {
@@ -729,21 +734,21 @@ const CONFIGURED_EXTENSION_DIRECTORY_OPTIONS = {
 
 async function discoverHooksInPackageRoot(root: string): Promise<string[]> {
 	const hooks: string[] = [];
-	for (const hookType of ["pre", "post"]) {
+	await eachAsync(["pre", "post"], async hookType => {
 		const hookDir = path.join(root, "hooks", hookType);
 		let entries: fs1.Dirent[];
 		try {
 			entries = await fs.readdir(hookDir, { withFileTypes: true });
 		} catch (err) {
-			if (isEnoent(err) || isEacces(err) || hasFsCode(err, "ENOTDIR") || hasFsCode(err, "EPERM")) continue;
+			if (isEnoent(err) || isEacces(err) || hasFsCode(err, "ENOTDIR") || hasFsCode(err, "EPERM")) return;
 			throw err;
 		}
-		for (const entry of entries) {
+		each(entries, entry => {
 			if ((entry.isFile() || entry.isSymbolicLink()) && isExtensionFile(entry.name)) {
 				hooks.push(path.join(hookDir, entry.name));
 			}
-		}
-	}
+		});
+	});
 	return hooks;
 }
 
@@ -781,23 +786,23 @@ export async function listPackageExtensionModules(
 ): Promise<PackageExtensionModule[]> {
 	const modules: PackageExtensionModule[] = [];
 	if (options.plugins) {
-		for (const plugin of await getEnabledPlugins(cwd, { skipInvalid: options.skipInvalid })) {
+		each(await getEnabledPlugins(cwd, { skipInvalid: options.skipInvalid }), plugin => {
 			let entries: string[];
 			try {
 				entries = resolvePluginExtensionPaths(plugin);
 			} catch (err) {
 				if (!options.skipInvalid) throw err;
 				logger.warn("Skipping plugin with an invalid manifest", { path: plugin.path, error: String(err) });
-				continue;
+				return;
 			}
-			for (const entry of entries) {
+			each(entries, entry => {
 				modules.push({ path: entry, level: plugin.scope, toggleable: true });
-			}
-		}
+			});
+		});
 	}
 
 	const level = options.configuredLevel ?? "user";
-	for (const configuredPath of configuredPaths) {
+	await eachAsync(configuredPaths, async configuredPath => {
 		const resolved = resolvePath(configuredPath, cwd);
 
 		let directoryFiles: string[] | null;
@@ -806,18 +811,18 @@ export async function listPackageExtensionModules(
 		} catch (err) {
 			if (!options.skipInvalid) throw err;
 			logger.warn("Skipping unreadable extension path", { path: resolved, error: String(err) });
-			continue;
+			return;
 		}
 
 		if (directoryFiles) {
-			for (const entry of directoryFiles) {
+			each(directoryFiles, entry => {
 				modules.push({ path: entry, level, toggleable: true });
-			}
-			continue;
+			});
+			return;
 		}
 
 		modules.push({ path: resolved, level, toggleable: false });
-	}
+	});
 	return modules;
 }
 
@@ -878,10 +883,10 @@ export async function discoverExtensionPaths(
 	};
 
 	const addPaths = async (paths: string[]): Promise<void> => {
-		for (const extPath of paths) {
-			if (isDisabledName(getExtensionNameFromPath(extPath))) continue;
+		await eachAsync(paths, async extPath => {
+			if (isDisabledName(getExtensionNameFromPath(extPath))) return;
 			await addPath(extPath);
-		}
+		});
 	};
 
 	const ambient = options.ambient !== false;
@@ -896,9 +901,9 @@ export async function discoverExtensionPaths(
 			...loadOptions,
 			providers: ["native"],
 		});
-		for (const ext of discovered.items) {
+		await eachAsync(discovered.items, async ext => {
 			await addPath(ext.path);
-		}
+		});
 	}
 
 	// 2. Discover JS/TS hook factories and bind them through the extension
@@ -908,14 +913,15 @@ export async function discoverExtensionPaths(
 	if (ambient) {
 		if (options.includeAmbientHooks !== false) {
 			const hooks = await loadCapability<Hook>(hookCapability.id, loadOptions);
-			for (const hookPath of hooks.items
-				.map(hook => hook.path)
-				.filter(hookPath => isExtensionFile(path.basename(hookPath)))) {
-				await addPath(hookPath);
-			}
+			await eachAsync(
+				hooks.items.map(hook => hook.path).filter(hookPath => isExtensionFile(path.basename(hookPath))),
+				async hookPath => {
+					await addPath(hookPath);
+				},
+			);
 		}
 	} else {
-		for (const configuredPath of configuredPaths) {
+		await eachAsync(configuredPaths, async configuredPath => {
 			const root = resolvePath(configuredPath, cwd);
 			let hooks: string[];
 			try {
@@ -923,21 +929,24 @@ export async function discoverExtensionPaths(
 			} catch (err) {
 				if (!options.skipInvalid) throw err;
 				logger.warn("Skipping unreadable extension hooks", { path: root, error: String(err) });
-				continue;
+				return;
 			}
 			await addPaths(hooks);
-		}
+		});
 	}
 
 	// 3–4. Installed-plugin entries (ambient only), then explicitly configured
 	// paths. Configured file paths bypass the disabled-name filter.
-	for (const module of await listPackageExtensionModules(configuredPaths, cwd, {
-		plugins: ambient,
-		skipInvalid: options.skipInvalid,
-	})) {
-		if (module.toggleable && isDisabledName(getExtensionNameFromPath(module.path))) continue;
-		await addPath(module.path);
-	}
+	await eachAsync(
+		await listPackageExtensionModules(configuredPaths, cwd, {
+			plugins: ambient,
+			skipInvalid: options.skipInvalid,
+		}),
+		async module => {
+			if (module.toggleable && isDisabledName(getExtensionNameFromPath(module.path))) return;
+			await addPath(module.path);
+		},
+	);
 
 	return allPaths;
 }

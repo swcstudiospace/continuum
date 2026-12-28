@@ -37,6 +37,7 @@ import type { BlobPublication, BlobUploadRequest, RemoteDeleteAction } from "./p
 import { BlobRegistry, type BlobRegistryEntry, EXT_BY_MIME, type LazyBlobFetcher } from "./store";
 import { type DestinationProcessContext, DestinationUnavailableError } from "./uploader-runtime";
 import { createConfiguredUploader, memoizeUploader } from "./uploaders";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Turns blob bytes into externally fetchable publications. */
 export interface BlobBackend {
@@ -413,7 +414,7 @@ export class LocalBlobBackend implements BlobBackend {
 		const errors: string[] = [];
 		let attempted = 0;
 		let deleted = 0;
-		for (const action of plan.remoteDeletes) {
+		await eachAsync(plan.remoteDeletes, async action => {
 			attempted++;
 			try {
 				const response = await this.#fetch(action.url, {
@@ -435,7 +436,7 @@ export class LocalBlobBackend implements BlobBackend {
 			} catch {
 				errors.push(`remote delete ${attempted} request failed`);
 			}
-		}
+		});
 		const applied = this.#store.purge(
 			{ ...request, apply: true },
 			publication => publication?.delete === undefined || succeeded.has(publication.delete),

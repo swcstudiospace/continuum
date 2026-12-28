@@ -15,6 +15,7 @@ import type { VideoMetadataWireOutput, VideoReadFrameOptions, VideoReadMediaWire
 import { TempDir } from "@oh-my-pi/pi-utils/temp";
 import { inlineDataUrlLength } from "./audio";
 import { parseFrameRate, requireMediaBinary, VideoError, waitForMediaProcess } from "./video";
+import { BREAK, each, iterateAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Maximum combined inline media data URLs per Responses request (512 MiB - 1). */
 export const MAX_VIDEO_INLINE_BYTES = 512 * 1024 * 1024 - 1;
@@ -197,10 +198,10 @@ const SHOWINFO_PTS_TIME_RE = /pts_time:(-?\d+(?:\.\d+)?)/g;
 
 function parseShowinfoTimestamps(stderr: string): number[] {
 	const timestamps: number[] = [];
-	for (const match of stderr.matchAll(SHOWINFO_PTS_TIME_RE)) {
+	each(stderr.matchAll(SHOWINFO_PTS_TIME_RE), match => {
 		const value = Number.parseFloat(match[1]!);
 		if (Number.isFinite(value)) timestamps.push(value);
-	}
+	});
 	return timestamps;
 }
 
@@ -327,27 +328,32 @@ async function extractVideoReadFrames(
 		let lastTimestamp = Number.NEGATIVE_INFINITY;
 		const step = 1 / options.fps;
 
-		for (let i = 0; i < files.length; i++) {
-			const candidateOffset = ptsOffsets.length === files.length ? ptsOffsets[i]! : i * step;
-			let timestamp = start + Math.max(0, candidateOffset);
-			if (timestamp >= end) break;
-			if (timestamp <= lastTimestamp) {
-				timestamp = lastTimestamp + 1e-6;
-				if (timestamp >= end) break;
-			}
-			const jpeg = Buffer.from(await Bun.file(path.join(tmp.path(), files[i]!)).arrayBuffer());
-			if (jpeg.byteLength === 0) continue;
-			if (jpeg.byteLength > MAX_VIDEO_JPEG_BYTES) {
-				throw new SafeVideoReadError("An image exceeds 50 MiB. Try smaller frames.");
-			}
-			const url = `data:image/jpeg;base64,${jpeg.toBase64()}`;
-			bytesUsed += url.length;
-			if (bytesUsed > remainingBytes) {
-				throw new SafeVideoReadError(TOO_LARGE_DIAGNOSTIC);
-			}
-			frames.push({ timestamp_seconds: Number(timestamp.toFixed(6)), image_url: url });
-			lastTimestamp = timestamp;
-		}
+		await iterateAsync(
+			0 as number,
+			i => i < files.length,
+			i => i + 1,
+			async (i: number) => {
+				const candidateOffset = ptsOffsets.length === files.length ? ptsOffsets[i]! : i * step;
+				let timestamp = start + Math.max(0, candidateOffset);
+				if (timestamp >= end) return BREAK;
+				if (timestamp <= lastTimestamp) {
+					timestamp = lastTimestamp + 1e-6;
+					if (timestamp >= end) return BREAK;
+				}
+				const jpeg = Buffer.from(await Bun.file(path.join(tmp.path(), files[i]!)).arrayBuffer());
+				if (jpeg.byteLength === 0) return;
+				if (jpeg.byteLength > MAX_VIDEO_JPEG_BYTES) {
+					throw new SafeVideoReadError("An image exceeds 50 MiB. Try smaller frames.");
+				}
+				const url = `data:image/jpeg;base64,${jpeg.toBase64()}`;
+				bytesUsed += url.length;
+				if (bytesUsed > remainingBytes) {
+					throw new SafeVideoReadError(TOO_LARGE_DIAGNOSTIC);
+				}
+				frames.push({ timestamp_seconds: Number(timestamp.toFixed(6)), image_url: url });
+				lastTimestamp = timestamp;
+			},
+		);
 		if (frames.length === 0) {
 			throw new SafeVideoReadError("No frame falls inside this interval. Try a wider interval.");
 		}

@@ -4,6 +4,7 @@ import { OmpErrors, type } from "@oh-my-pi/omptype";
 import type { ProviderFileReference } from "@oh-my-pi/pi-ai";
 import { errorMessage, isEnoent } from "@oh-my-pi/pi-utils";
 import type { RemoteDeleteAction } from "./publication";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Model providers whose official APIs support reusable uploaded-file references. */
 export type ProviderFileProvider = "openai" | "anthropic" | "google";
@@ -197,7 +198,7 @@ function sanitizeDeleteAction(action: RemoteDeleteAction, credential: string): R
 	if (containsCredential(url.origin + url.pathname + url.hash, credential)) {
 		throw new Error("Provider delete URL must not embed an account credential");
 	}
-	for (const name of Array.from(url.searchParams.keys())) {
+	each(Array.from(url.searchParams.keys()), name => {
 		const values = url.searchParams.getAll(name);
 		if (
 			SENSITIVE_QUERY_PARAMETERS[name.toLowerCase()] ||
@@ -205,15 +206,15 @@ function sanitizeDeleteAction(action: RemoteDeleteAction, credential: string): R
 		) {
 			url.searchParams.delete(name);
 		}
-	}
+	});
 	let headers: Record<string, string> | undefined;
 	if (action.headers) {
-		for (const name in action.headers) {
-			const value = action.headers[name];
-			if (SENSITIVE_DELETE_HEADERS[name.toLowerCase()] || containsCredential(value, credential)) continue;
+		each(forInKeys(action.headers), name => {
+			const value = action.headers![name];
+			if (SENSITIVE_DELETE_HEADERS[name.toLowerCase()] || containsCredential(value, credential)) return;
 			headers ??= {};
 			headers[name] = value;
-		}
+		});
 	}
 	const body = action.body !== undefined && !containsCredential(action.body, credential) ? action.body : undefined;
 	return {
@@ -315,11 +316,11 @@ export class ProviderFileCache {
 	/** Remove expired records and return their deletion metadata to the caller. */
 	purgeExpired(): readonly ProviderFileCacheEntry[] {
 		const removed: ProviderFileCacheEntry[] = [];
-		for (const [key, entry] of this.#entries) {
-			if (!this.#expired(entry.handle)) continue;
+		each(this.#entries, ([key, entry]) => {
+			if (!this.#expired(entry.handle)) return;
 			this.#entries.delete(key);
 			removed.push(entry);
-		}
+		});
 		if (removed.length > 0) this.#changed();
 		return removed;
 	}
@@ -340,10 +341,10 @@ export class ProviderFileCache {
 		this.purgeExpired();
 		const providers: Record<ProviderFileProvider, number> = { openai: 0, anthropic: 0, google: 0 };
 		let bytes = 0;
-		for (const entry of this.#entries.values()) {
+		each(this.#entries.values(), entry => {
 			providers[entry.provider]++;
 			bytes += entry.handle.bytes;
-		}
+		});
 		return {
 			indexPath: this.#indexPath,
 			entries: this.#entries.size,
@@ -401,13 +402,13 @@ export class ProviderFileCache {
 			return 0;
 		}
 		let discarded = 0;
-		for (const entry of checked.entries) {
+		each(checked.entries, entry => {
 			if (!isConsistentEntry(entry) || this.#expired(entry.handle)) {
 				discarded++;
-				continue;
+				return;
 			}
 			this.#entries.set(cacheKey(entry.provider, entry.credentialHash, entry.contentHash), entry);
-		}
+		});
 		return discarded;
 	}
 

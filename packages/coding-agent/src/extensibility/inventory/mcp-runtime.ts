@@ -4,6 +4,7 @@ import {
 	sanitizeDisplayLineField,
 	sanitizeDisplayText,
 } from "./display-text";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Live MCP runtime view-model for `/extensions`.
@@ -135,13 +136,13 @@ function catalogItem(name: string, title?: string, description?: string, paramet
 function toolsFromManager(manager: MCPRuntimeSource, serverName: string): MCPRuntimeCatalogItem[] {
 	const items: MCPRuntimeCatalogItem[] = [];
 	const seen: Record<string, true> = {};
-	for (const tool of manager.getTools()) {
-		if (tool.mcpServerName !== serverName) continue;
+	each(manager.getTools(), tool => {
+		if (tool.mcpServerName !== serverName) return;
 		const name = tool.mcpToolName ?? tool.label?.split("/").pop() ?? tool.label;
-		if (!name || seen[name]) continue;
+		if (!name || seen[name]) return;
 		seen[name] = true;
 		items.push(catalogItem(name, undefined, tool.description, tool.parameters));
-	}
+	});
 	return items;
 }
 
