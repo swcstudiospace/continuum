@@ -30,7 +30,7 @@ export class CosmoNode {
 		const from = this.#state.phase;
 		const result = step(this.#state, event, evidence);
 		if (!result.ok) throw new Error(`${this.id}: ${result.reason}`);
-		// Recorded first: a sink that throws leaves the node where the record says it is.
+		// Recorded first: if the sink throws, the node keeps its phase and the transition counts as not taken.
 		this.#sink({
 			id: `${this.#graph}/${this.id}/${event}/${this.#ordinal}`,
 			graph: this.#graph,

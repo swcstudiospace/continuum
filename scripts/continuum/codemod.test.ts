@@ -458,6 +458,23 @@ describe("loop codemod", () => {
 		expect(program.scan([1, 2, 3])).toEqual([2, 6]);
 	});
 
+	it("keeps a counter of unknown type as written, since it may be a bigint", async () => {
+		const source = [
+			"export function span(log: string[], start: bigint, end: bigint): void {",
+			"\tfor (let i = start; i < end; i++) log.push(String(i));",
+			"}",
+		].join("\n");
+		const rewritten = transform("span.ts", source);
+		expect(rewritten.manual).toEqual([]);
+		// The loaded module is the fixture above.
+		const program = (await load(rewritten.output)) as unknown as {
+			span(log: string[], start: bigint, end: bigint): void;
+		};
+		const log: string[] = [];
+		program.span(log, 1n, 4n);
+		expect(log).toEqual(["1", "2", "3"]);
+	});
+
 	it("leaves a drain loop whose idle reset follows an enclosing block", () => {
 		const nested = [
 			"async function pump(q: Q, on: boolean) {",

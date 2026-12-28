@@ -796,6 +796,27 @@ function mentionsBigInt(node: ts.Node): boolean {
 	return node.forEachChild(child => (mentionsBigInt(child) ? true : undefined)) === true;
 }
 
+/** Whether `node` can only be a number: a literal, a `.length`, a `Math` call, or arithmetic on one. */
+function isNumber(node: ts.Expression): boolean {
+	if (ts.isNumericLiteral(node)) return true;
+	if (ts.isParenthesizedExpression(node)) return isNumber(node.expression);
+	if (ts.isPrefixUnaryExpression(node)) {
+		return node.operator === ts.SyntaxKind.MinusToken && isNumber(node.operand);
+	}
+	if (ts.isPropertyAccessExpression(node)) return node.name.text === "length" || node.name.text === "size";
+	if (ts.isCallExpression(node)) {
+		const callee = node.expression;
+		if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.expression)) return false;
+		return callee.expression.text === "Math";
+	}
+	if (!ts.isBinaryExpression(node)) return false;
+	const operator = node.operatorToken.kind;
+	// `+` also joins strings, so both sides must be numbers; the others reject a mixed bigint.
+	if (operator === ts.SyntaxKind.PlusToken) return isNumber(node.left) && isNumber(node.right);
+	const arithmetic = [ts.SyntaxKind.MinusToken, ts.SyntaxKind.AsteriskToken, ts.SyntaxKind.SlashToken];
+	return arithmetic.includes(operator) && (isNumber(node.left) || isNumber(node.right));
+}
+
 /** `for (let i = a; …; i++)` with a numeric counter the body never assigns. */
 function counterOf(edit: Edit, loop: ts.ForStatement): Counter | undefined {
 	const { initializer, incrementor } = loop;
@@ -828,6 +849,8 @@ function counterOf(edit: Edit, loop: ts.ForStatement): Counter | undefined {
 		}
 	}
 	if (!next || assigns(loop.statement, name)) return undefined;
+	// An unannotated seed of unknown type may be a bigint, which `i + 1` cannot advance.
+	if (!declaration.type && !isNumber(declaration.initializer)) return undefined;
 	const type = declaration.type ? textOf(edit, declaration.type) : "number";
 	return {
 		name,

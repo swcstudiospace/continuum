@@ -105,6 +105,25 @@ export function last(values: number[]): number {
 		expect((await fs.stat(path.join(repo, FILE))).mode & 0o111).not.toBe(0);
 	}, 60_000);
 
+	it("keeps the executable bit of a file upstream renames", async () => {
+		const original = upstream("hello", "");
+		await commit(original);
+		await git("update-index", "--chmod=+x", FILE);
+		await git("commit", "-q", "--no-verify", "-m", "upstream executable");
+		const before = await git("rev-parse", "HEAD");
+		const renamed = "packages/x/src/b.ts";
+		await git("mv", FILE, renamed);
+		await git("commit", "-q", "--no-verify", "-m", "upstream rename");
+		const after = await git("rev-parse", "HEAD");
+		// The fork still holds its codemodded, executable file under the old name.
+		await Bun.write(path.join(repo, FILE), await fork(original, text => text));
+		await fs.chmod(path.join(repo, FILE), 0o755);
+		await fs.rm(path.join(repo, renamed));
+
+		expect(await merge(before, after)).toMatchObject({ code: 0 });
+		expect((await fs.stat(path.join(repo, renamed))).mode & 0o111).not.toBe(0);
+	}, 60_000);
+
 	it("reports a conflict, exits non-zero, and writes only without --dry-run", async () => {
 		const original = upstream("hello", "");
 		const before = await commit(original);

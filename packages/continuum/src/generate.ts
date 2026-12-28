@@ -119,8 +119,11 @@ export function flatMapLazy<T, R>(
 			return undefined;
 		},
 		() => {
-			inner?.return?.();
-			outer?.return?.();
+			try {
+				inner?.return?.();
+			} finally {
+				outer?.return?.();
+			}
 		},
 	);
 }

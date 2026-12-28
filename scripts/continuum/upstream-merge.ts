@@ -16,7 +16,15 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
-import { isSource, type Loop, pythonLoops, rustLoops, scriptLoops } from "./check-no-loops";
+import {
+	isSource,
+	isTestOnlyModule,
+	type Loop,
+	pythonLoops,
+	rustLoops,
+	scriptLoops,
+	testModulePaths,
+} from "./check-no-loops";
 import { EXCLUDED, transform } from "./codemod";
 
 const RUST_CODEMOD = path.join(import.meta.dir, "rust-codemod/Cargo.toml");
@@ -274,7 +282,14 @@ async function resolve(context: Context, change: Change, manual: string[]): Prom
 		return { action: "skip", conflict: `${name}: deleted upstream, modified here` };
 	}
 
-	const executable = oldMode === newMode ? undefined : newMode === "100755";
+	const moved = source !== to;
+	// A rename writes a new file, which takes the mode of the one it replaces unless upstream changed it.
+	const executable =
+		oldMode !== newMode
+			? newMode === "100755"
+			: moved && ours !== undefined
+				? ((await fs.stat(path.join(context.root, source))).mode & 0o111) !== 0
+				: undefined;
 	const take = (content: Buffer, action: string, conflict?: string): Outcome => {
 		// Codemod reports matter where upstream's text reaches the tree unscanned, that is, inside conflicts.
 		if (conflict !== undefined) each(theirs.manual, entry => manual.push(`${to}:${entry} (upstream version)`));
@@ -285,7 +300,6 @@ async function resolve(context: Context, change: Change, manual: string[]): Prom
 		if (status !== "R" && theirs.converted.equals(base!.converted)) return { action: "unchanged" };
 		return { action: "skip", conflict: `${name}: changed upstream, deleted here` };
 	}
-	const moved = source !== to;
 	// A mode-only upstream change still has to reach the file.
 	const kept = moved ? take(ours, "rename") : executable === undefined ? { action: "unchanged" } : take(ours, "mode");
 	if (ours.equals(theirs.converted)) return kept;
@@ -305,9 +319,26 @@ async function resolve(context: Context, change: Change, manual: string[]): Prom
 	);
 }
 
+/** The test-only module files of the tree as the merge would leave it, which the gate skips. */
+async function testModules(root: string, outcomes: readonly Outcome[]): Promise<string[]> {
+	const written = new Map(
+		outcomes.flatMap(({ write }) => (write ? [[write.file, write.content.toString("utf8")] as const] : [])),
+	);
+	const tracked = (await output(["git", "ls-files", "-z", "*.rs"], root)).toString("utf8").split("\0");
+	const files = [...new Set([...tracked, ...written.keys()])].filter(file => file.endsWith(".rs"));
+	const declared = await Promise.all(
+		files.map(async file => {
+			const text = written.get(file) ?? (await read(path.join(root, file)))?.toString("utf8") ?? "";
+			return testModulePaths(file, text);
+		}),
+	);
+	return declared.flat();
+}
+
 /** Loop statements the merged files would still hold, which the gate would reject. */
-async function remainingLoops(tmp: string, outcomes: readonly Outcome[]): Promise<Loop[]> {
+async function remainingLoops(root: string, tmp: string, outcomes: readonly Outcome[]): Promise<Loop[]> {
 	const loops: Loop[] = [];
+	const rust: Loop[] = [];
 	const python = new Map<string, string>();
 	await eachAsync(outcomes, async (outcome, index) => {
 		const written = outcome.write;
@@ -319,12 +350,16 @@ async function remainingLoops(tmp: string, outcomes: readonly Outcome[]): Promis
 			python.set(copy, written.file);
 			await Bun.write(copy, text);
 		} else if (written.file.endsWith(".rs")) {
-			loops.push(...rustLoops(written.file, text));
+			rust.push(...rustLoops(written.file, text));
 		} else {
 			loops.push(...scriptLoops(written.file, text));
 		}
 	});
 	each(await pythonLoops([...python.keys()]), loop => loops.push({ ...loop, file: python.get(loop.file)! }));
+	if (rust.length > 0) {
+		const modules = await testModules(root, outcomes);
+		loops.push(...rust.filter(loop => !isTestOnlyModule(loop.file, modules)));
+	}
 	return loops;
 }
 
@@ -377,7 +412,7 @@ async function merge(oldRev: string, newRev: string, dryRun: boolean, tmp: strin
 		const name = change.status === "R" ? `${change.from} -> ${change.to}` : change.to;
 		process.stdout.write(`${outcome.conflict === undefined ? outcome.action : "CONFLICT"}\t${name}\n`);
 	});
-	each(await remainingLoops(tmp, outcomes), loop => manual.push(`${loop.file}:${loop.line} ${loop.kind}`));
+	each(await remainingLoops(root, tmp, outcomes), loop => manual.push(`${loop.file}:${loop.line} ${loop.kind}`));
 	if (!dryRun) await eachAsync(outcomes, outcome => apply(root, outcome));
 	const conflicts = outcomes.flatMap(outcome => outcome.conflict ?? []);
 	each(conflicts, conflict => process.stdout.write(`CONFLICT ${conflict}\n`));

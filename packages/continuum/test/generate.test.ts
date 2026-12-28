@@ -69,6 +69,29 @@ describe("generate reentrancy", () => {
 });
 
 describe("flatMapLazy", () => {
+	it("closes the source even when closing the inner sequence throws", () => {
+		let closed = false;
+		function* source(): Generator<number> {
+			try {
+				yield 1;
+			} finally {
+				closed = true;
+			}
+		}
+		const inner: Iterable<number> = {
+			[Symbol.iterator]: () => ({
+				next: () => ({ done: false as const, value: 2 }),
+				return: () => {
+					throw new Error("inner");
+				},
+			}),
+		};
+		const sequence = flatMapLazy(source(), () => inner);
+		sequence.next();
+		expect(() => sequence.return(undefined)).toThrow("inner");
+		expect(closed).toBe(true);
+	});
+
 	it("expands lazily, filtering with empty results, and closes the source early", () => {
 		let pulled = 0;
 		let closed = false;

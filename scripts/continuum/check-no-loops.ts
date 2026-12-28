@@ -280,6 +280,11 @@ export function testModulePaths(file: string, text: string): string[] {
 	return paths;
 }
 
+/** Whether `file` belongs to one of the out-of-line test-only modules {@link testModulePaths} named. */
+export function isTestOnlyModule(file: string, modules: readonly string[]): boolean {
+	return modules.some(module => (module.endsWith("/") ? file.startsWith(module) : file === module));
+}
+
 /**
  * Loop statements in Rust outside test-only items: `for`, `while`, `loop`
  * (the `for` of an `impl … for` header or a `for<'a>` binder is not a loop).
@@ -357,10 +362,7 @@ export async function loopsInRepository(): Promise<Loop[]> {
 	const testModules = sources.flatMap(([file, text]) => (file.endsWith(".rs") ? testModulePaths(file, text) : []));
 	const syntax = sources.flatMap(([file, text]) => {
 		if (!file.endsWith(".rs")) return scriptLoops(file, text);
-		const testOnlyFile = testModules.some(module =>
-			module.endsWith("/") ? file.startsWith(module) : file === module,
-		);
-		return testOnlyFile ? [] : rustLoops(file, text);
+		return isTestOnlyModule(file, testModules) ? [] : rustLoops(file, text);
 	});
 	return [...syntax, ...python].sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line);
 }
