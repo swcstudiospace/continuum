@@ -8,6 +8,7 @@
  */
 import { logger } from "@oh-my-pi/pi-utils";
 import type { Env, MultiplexerId } from "./detect";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Runs `tmux <args>` and returns stdout, or null on failure/timeout. */
 export type TmuxRunner = (args: readonly string[], env: Env, timeoutMs: number) => string | null;
@@ -105,8 +106,16 @@ const SCREEN_CHUNK = 768;
 /** `sequence` in GNU screen's DCS passthrough, chunked under screen's string limit. */
 export function wrapScreenPassthrough(sequence: string): string {
 	let out = "";
-	for (let i = 0; i < sequence.length; i += SCREEN_CHUNK) {
-		out += `\x1bP${sequence.slice(i, i + SCREEN_CHUNK)}\x1b\\`;
+	{
+		let i = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(i < sequence.length)) return BREAK;
+			out += `\x1bP${sequence.slice(i, i + SCREEN_CHUNK)}\x1b\\`;
+
+			i += SCREEN_CHUNK;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return out;
 }

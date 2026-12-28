@@ -36,14 +36,17 @@ from harbor.models.trial.paths import EnvironmentPaths
 def bound_host_path(mounts: Sequence[dict], container_path: str) -> Path | None:
     """Host path behind `container_path` when it lies inside a bind mount."""
     path = PurePosixPath(container_path)
-    for mount in mounts:
+
+    def host_path(mount: dict) -> Path | None:
         target = mount.get("target")
         if mount.get("type") != "bind" or not target:
-            continue
+            return None
         root = PurePosixPath(target)
         if path == root or root in path.parents:
             return Path(mount["source"]).joinpath(*path.relative_to(root).parts)
-    return None
+        return None
+
+    return next((found for found in map(host_path, mounts) if found is not None), None)
 
 
 def is_self_transfer(

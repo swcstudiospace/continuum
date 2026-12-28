@@ -5,6 +5,8 @@
  */
 
 /** A color as a theme file writes it: `#rrggbb` (or any CSS color), a 256-color index, a `vars` name, or `""` for the terminal default. */
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+
 export type ColorValue = string | number;
 
 /** Foreground color tokens a theme file declares. */
@@ -170,9 +172,9 @@ function checkColorRecord(value: unknown, path: string, errors: string[]): void 
 		errors.push(`${path} must be an object`);
 		return;
 	}
-	for (const key in value) {
+	each(forInKeys(value), key => {
 		if (!isColor(value[key])) errors.push(`${path}.${key} must be a string or number`);
-	}
+	});
 }
 
 function checkSymbols(value: unknown, errors: string[]): void {
@@ -188,9 +190,9 @@ function checkSymbols(value: unknown, errors: string[]): void {
 	if (overrides !== undefined) {
 		if (!isObject(overrides)) errors.push("symbols.overrides must be an object");
 		else {
-			for (const key in overrides) {
+			each(forInKeys(overrides), key => {
 				if (typeof overrides[key] !== "string") errors.push(`symbols.overrides.${key} must be a string`);
-			}
+			});
 		}
 	}
 	if (spinnerFrames === undefined || isFrameList(spinnerFrames)) return;
@@ -223,12 +225,12 @@ export function validateThemeJson(name: string, value: unknown): ThemeJson {
 	const colors = value.colors;
 	if (!isObject(colors)) errors.push("colors must be an object");
 	else {
-		for (const key of [...FOREGROUND_KEYS, ...BACKGROUND_KEYS]) {
+		each([...FOREGROUND_KEYS, ...BACKGROUND_KEYS], key => {
 			const color = colors[key];
 			if (color === undefined) {
 				if (OPTIONAL_KEYS[key] !== true) missing.push(key);
 			} else if (!isColor(color)) errors.push(`colors.${key} must be a string or number`);
-		}
+		});
 	}
 	checkColorRecord(value.export, "export", errors);
 	const terminal = value.terminal;

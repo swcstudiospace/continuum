@@ -5,6 +5,16 @@
  */
 import { padTo, spaces, truncate, visibleWidth, wrap } from "../width";
 import type { Tokens } from "./lexer";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Longest unbroken word a column insists on fitting. */
 const MAX_WORD = 30;
@@ -36,7 +46,9 @@ export interface TableEnvironment {
 /** Widest word of `text` in cells, capped at the longest word a column insists on fitting. */
 export function longestWord(text: string): number {
 	let longest = 0;
-	for (const word of text.split(/\s+/)) if (word) longest = Math.max(longest, visibleWidth(word));
+	each(text.split(/\s+/), word => {
+		if (word) longest = Math.max(longest, visibleWidth(word));
+	});
 	return Math.min(longest, MAX_WORD);
 }
 
@@ -47,14 +59,26 @@ function lineWidths(text: string): number[] {
 function cellLines(text: string, width: number, clamp = true): string[] {
 	const cellWidth = Math.max(1, width);
 	const lines = wrap(text, cellWidth);
-	while (lines.length > 1 && lines.at(-1) === "") lines.pop();
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(lines.length > 1 && lines.at(-1) === "")) return BREAK;
+			lines.pop();
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
 	if (lines.length === 0) lines.push("");
 	return lines.map(line => `${clamp && visibleWidth(line) > cellWidth ? truncate(line, cellWidth) : line}${CELL_END}`);
 }
 
 /** Whether every box character draws one cell: then each grid row is exactly as wide as its columns say. */
 function narrowBox(box: TableEnvironment["box"]): boolean {
-	for (const key in box) if (visibleWidth(box[key as keyof typeof box]) !== 1) return false;
+	{
+		const walked = first(forInKeys(box), (key): Returned<boolean> | undefined => {
+			if (visibleWidth(box[key as keyof typeof box]) !== 1) return returning(false);
+		});
+		if (walked) return walked.value;
+	}
 	return true;
 }
 
@@ -91,12 +115,29 @@ export function fitColumns(natural: readonly number[], words: readonly number[],
 		if (spare > 0) {
 			const weight = words.reduce((total, w) => total + Math.max(0, w - 1), 0);
 			let given = 0;
-			for (let i = 0; i < count; i++) {
-				const grow = weight > 0 ? Math.floor((Math.max(0, words[i]! - 1) / weight) * spare) : 0;
-				min[i]! += grow;
-				given += grow;
+			{
+				let i = 0;
+				const spin2 = (budget2: number): Break | undefined => {
+					if (!(i < count)) return BREAK;
+					const grow = weight > 0 ? Math.floor((Math.max(0, words[i]! - 1) / weight) * spare) : 0;
+					min[i]! += grow;
+					given += grow;
+
+					i++;
+					return budget2 === 0 ? undefined : spin2(budget2 - 1);
+				};
+				unfold(() => spin2(64));
 			}
-			for (let i = 0; given < spare && i < count; i++, given++) min[i]!++;
+			{
+				let i = 0;
+				const spin3 = (budget3: number): Break | undefined => {
+					if (!(given < spare && i < count)) return BREAK;
+					min[i]!++;
+					(i++, given++);
+					return budget3 === 0 ? undefined : spin3(budget3 - 1);
+				};
+				unfold(() => spin3(64));
+			}
 		}
 		minTotal = min.reduce((a, b) => a + b, 0);
 	}
@@ -106,16 +147,30 @@ export function fitColumns(natural: readonly number[], words: readonly number[],
 		potential > 0 ? w + Math.floor((Math.max(0, natural[i]! - w) / potential) * extra) : w,
 	);
 	let remaining = available - widths.reduce((a, b) => a + b, 0);
-	while (remaining > 0) {
-		let grew = false;
-		for (let i = 0; i < count && remaining > 0; i++) {
-			if (widths[i]! < natural[i]!) {
-				widths[i]!++;
-				remaining--;
-				grew = true;
+	{
+		const spin5 = (budget4: number): Break | undefined => {
+			if (!(remaining > 0)) return BREAK;
+			let grew = false;
+			{
+				let i = 0;
+				const spin4 = (budget5: number): Break | undefined => {
+					if (!(i < count && remaining > 0)) return BREAK;
+					if (widths[i]! < natural[i]!) {
+						widths[i]!++;
+						remaining--;
+						grew = true;
+					}
+
+					i++;
+					return budget5 === 0 ? undefined : spin4(budget5 - 1);
+				};
+				unfold(() => spin4(64));
 			}
-		}
-		if (!grew) break;
+			if (!grew) return BREAK;
+
+			return budget4 === 0 ? undefined : spin5(budget4 - 1);
+		};
+		unfold(() => spin5(64));
 	}
 	return widths;
 }
@@ -138,13 +193,13 @@ export function renderTable(env: TableEnvironment, token: Tokens.Table, width: n
 	const words = headerTexts.map(text => Math.max(1, longestWord(text)));
 	const lastRow = bodyTexts.length - 1;
 	const growing = lastRow > 0 ? openCell : -1;
-	for (const [index, row] of bodyTexts.entries()) {
+	each(bodyTexts.entries(), ([index, row]) => {
 		row.forEach((text, i) => {
 			if (index === lastRow && i === growing) return;
 			natural[i] = Math.max(natural[i] ?? 0, ...lineWidths(text));
 			words[i] = Math.max(words[i] ?? 1, longestWord(text));
 		});
-	}
+	});
 	const naturalTotal = natural.reduce((a, b) => a + b, 0) + overhead;
 	const widths =
 		naturalTotal <= width ? natural.map((w, i) => Math.max(w, words[i]!)) : fitColumns(natural, words, available);
@@ -167,12 +222,23 @@ export function renderTable(env: TableEnvironment, token: Tokens.Table, width: n
 			height = Math.max(1, ...lines.filter((_, i) => i !== open).map(l => l.length));
 			if (lines[open]!.length > height) lines[open] = heldLines(lines[open]!, height, widths[open]!);
 		}
-		for (let line = 0; line < height; line++) {
-			const parts = widths.map((w, i) => {
-				const text = aligned(lines[i]![line] ?? "", w, cells[i]?.align ?? aligns[i] ?? null);
-				return style ? style(text) : text;
-			});
-			out.push(`${box.vertical} ${parts.join(` ${box.vertical} `)} ${box.vertical}`);
+		{
+			let cursor = 0;
+			const spin6 = (line: number, budget6: number): Break | undefined => {
+				if (!(line < height)) return BREAK;
+				const parts = widths.map((w, i) => {
+					const text = aligned(lines[i]![line] ?? "", w, cells[i]?.align ?? aligns[i] ?? null);
+					return style ? style(text) : text;
+				});
+				out.push(`${box.vertical} ${parts.join(` ${box.vertical} `)} ${box.vertical}`);
+
+				if (budget6 === 0) {
+					cursor = line + 1;
+					return;
+				}
+				return spin6(line + 1, budget6 - 1);
+			};
+			unfold(() => spin6(cursor, 64));
 		}
 	};
 	pushRow(headerTexts, env.tableHeader, token.header);
@@ -186,7 +252,9 @@ export function renderTable(env: TableEnvironment, token: Tokens.Table, width: n
 	// Cell lines are cut to their column and padded to it, so with a narrow box every row is
 	// `overhead` plus the column widths wide; only a grid wider than `width` needs measuring.
 	let gridWidth = overhead;
-	for (const w of widths) gridWidth += w;
+	each(widths, w => {
+		gridWidth += w;
+	});
 	if (gridWidth <= width && narrowBox(box)) return out;
 	return out.map(row => (visibleWidth(row) > width ? padTo(row, width) : row));
 }

@@ -2,6 +2,7 @@
  * The composer's text field: a plain-text contenteditable whose only rich nodes are shortcut chips. A chip shows
  * `/name` and stands for the shortcut's whole prompt, which is substituted when the message is sent.
  */
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 import {
 	type ClipboardEvent,
 	type KeyboardEvent,
@@ -56,7 +57,7 @@ function serialize(
 	expand: (id: string) => string | undefined,
 	out: { display: string; expanded: string; ids: string[] },
 ): void {
-	for (const node of root.childNodes) {
+	each(root.childNodes, node => {
 		const id = chipId(node);
 		if (id !== null) {
 			const shown = node.textContent ?? "";
@@ -72,7 +73,7 @@ function serialize(
 		} else {
 			serialize(node, expand, out);
 		}
-	}
+	});
 }
 
 /** What the editor needs from the composer. */

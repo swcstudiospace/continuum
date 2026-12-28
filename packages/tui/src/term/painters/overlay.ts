@@ -8,6 +8,7 @@ import type { TspOverlayProps } from "@oh-my-pi/pi-wire";
 import { padTo, truncate, visibleWidth } from "../../text/width";
 import { type Block, definePainter, EMPTY_BLOCK, type Hit } from "../paint";
 import { styledText } from "./layout";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 definePainter("overlay", (node, cx): Block => {
 	const width = cx.width;
@@ -29,16 +30,25 @@ definePainter("overlay", (node, cx): Block => {
 	const rows = [top];
 	const hits: Hit[] = [];
 	let cursor: Block["cursor"];
-	for (const child of node.children()) {
+	each(node.children(), child => {
 		const block = cx.paint(child, inner);
 		const at = rows.length;
 		if (block.cursor) cursor = { row: block.cursor.row + at, col: block.cursor.col + 2 };
-		for (const hit of block.hits ?? []) hits.push({ ...hit, row: hit.row + at, col: hit.col + 2 });
-		for (const line of block.rows) rows.push(`${border(box.vertical)} ${padTo(line, inner)} ${border(box.vertical)}`);
-	}
-	if (cx.height !== undefined)
-		while (rows.length < cx.height - 1)
+		each(block.hits ?? [], hit => {
+			hits.push({ ...hit, row: hit.row + at, col: hit.col + 2 });
+		});
+		each(block.rows, line => {
+			rows.push(`${border(box.vertical)} ${padTo(line, inner)} ${border(box.vertical)}`);
+		});
+	});
+	if (cx.height !== undefined) {
+		const spin = (budget: number): Break | undefined => {
+			if (!(rows.length < cx.height! - 1)) return BREAK;
 			rows.push(`${border(box.vertical)} ${padTo("", inner)} ${border(box.vertical)}`);
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
 	rows.push(border(box.bottomLeft + box.horizontal.repeat(width - 2) + box.bottomRight));
 	return cursor ? { rows, hits, cursor } : { rows, hits };
 });

@@ -212,11 +212,11 @@ export function renderReport(result: ScopeResult): string {
 		"| task | pass | verified | wall s | model s | tool s | turns | tool calls | checks before | checks during | final checks | check s | slow checks | post-edit reads | out of scope |",
 		"|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
 	];
-	for (const [task, s] of rows(result.runs)) {
+	rows(result.runs).forEach(([task, s]) => {
 		lines.push(
 			`| ${task} | ${s.passes}/${s.runs} | ${verifiedCell(s)} | ${fmt(s.wallS)} | ${fmt(s.modelS)} | ${fmt(s.toolS)} | ${fmt(s.turns, 0)} | ${fmt(s.calls, 0)} | ${fmt(s.before)} | ${fmt(s.during)} | ${fmt(s.final)} | ${fmt(s.checkS)} | ${fmt(s.slow)} | ${fmt(s.postEditReads)} | ${s.creep}/${s.runs} |`,
 		);
-	}
+	});
 	const early = result.runs.flatMap(run =>
 		earlyChecks(run).map(
 			check =>
@@ -264,7 +264,7 @@ export function renderComparison(a: ScopeResult, b: ScopeResult): string {
 		"| task | pass | verified | wall s | turns | checks before | checks during | final checks | check s | slow checks | post-edit reads | out of scope |",
 		"|---|---|---|---|---|---|---|---|---|---|---|---|",
 	];
-	for (const task of [...tasks, "**all**"]) {
+	[...tasks, "**all**"].forEach(task => {
 		const x = left.get(task);
 		const y = right.get(task);
 		const pair = (pick: (s: RunStats) => number | null, digits = 1) =>
@@ -272,6 +272,6 @@ export function renderComparison(a: ScopeResult, b: ScopeResult): string {
 		lines.push(
 			`| ${task} | ${x ? `${x.passes}/${x.runs}` : "—"} → ${y ? `${y.passes}/${y.runs}` : "—"} | ${verifiedCell(x)} → ${verifiedCell(y)} | ${pair(s => s.wallS)}${delta(x?.wallS ?? null, y?.wallS ?? null)} | ${pair(s => s.turns, 0)} | ${pair(s => s.before)} | ${pair(s => s.during)} | ${pair(s => s.final)} | ${pair(s => s.checkS)} | ${pair(s => s.slow)} | ${pair(s => s.postEditReads)} | ${x?.creep ?? "—"} → ${y?.creep ?? "—"} |`,
 		);
-	}
+	});
 	return `${lines.join("\n")}\n`;
 }

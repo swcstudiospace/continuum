@@ -6,6 +6,7 @@ import type { JamoWidth } from "../../text/width";
 import type { EmojiSupport } from "../../theme/contract";
 import type { TerminalIdentity } from "../io";
 import { classifyMultiplexer, type Env, insideMultiplexer, isSsh } from "../mux/detect";
+import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Static facts about one emulator. */
 export interface TerminalProfile {
@@ -211,9 +212,12 @@ export function detectTerminalId(env: Env, options: DetectTerminalIdOptions = {}
 	if (isWindowsTerminal(env)) return "windowsTerminal";
 	// iTerm2 forwards LC_TERMINAL over SSH; inside a multiplexer its OSC 1337 has no passthrough.
 	if (env.LC_TERMINAL?.toLowerCase() === "iterm2" && !insideMultiplexer(env)) return "iterm2";
-	for (const name of options.tmuxClientNames ?? []) {
-		const id = terminalIdFromProgram(name);
-		if (id) return id;
+	{
+		const walked = first(options.tmuxClientNames ?? [], (name): Returned<TerminalId> | undefined => {
+			const id = terminalIdFromProgram(name);
+			if (id) return returning(id);
+		});
+		if (walked) return walked.value;
 	}
 	const term = env.TERM?.toLowerCase() ?? "";
 	if (term.includes("ghostty")) return "ghostty";

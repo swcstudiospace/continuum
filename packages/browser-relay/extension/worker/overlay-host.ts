@@ -6,6 +6,7 @@ import type { OverlayAction, OverlayInput } from "../../../coding-agent/src/tool
 import type { OverlayCommand, OverlayEvent, PanelEvent, TabActivity } from "../messages";
 import { setBusy } from "./relay";
 import { SessionValue } from "./session-store";
+import { BREAK, each, first, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The overlay bundle, relative to the extension root. */
 const OVERLAY_SCRIPT = "overlay.js";
@@ -26,11 +27,12 @@ const dismissedGroups = new SessionValue<number[]>("omp.dismissedGroups", () => 
 /** A reload mid-turn would strand a working tab's tag; tell the relay while any tab is working. */
 function reportWorking(stored: Record<string, StoredActivity>): void {
 	let working = false;
-	for (const tabId in stored) {
-		if (stored[tabId]?.activity.state !== "working") continue;
+	first(forInKeys(stored), (tabId) => {
+		if (stored[tabId]?.activity.state !== "working") return;
 		working = true;
-		break;
-	}
+		return BREAK;
+	
+});
 	setBusy("activity", working);
 }
 
@@ -128,11 +130,12 @@ export async function setActivity(tabId: number, activity: TabActivity): Promise
 	if (activity.state === "idle") {
 		delete stored[tabId];
 		deliveries.push(overlayIfPresent(tabId, { omp: "overlay", op: "activity", activity, role: "main" }, true));
-		for (const peer of peers) {
-			if (stored[peer]?.role !== "secondary") continue;
+		each(peers, (peer) => {
+			if (stored[peer]?.role !== "secondary") return;
 			delete stored[peer];
 			deliveries.push(overlayIfPresent(peer, { omp: "overlay", op: "activity", activity, role: "secondary" }, true));
-		}
+		
+});
 		// The next conversation in this group shows its pill again.
 		const index = dismissed.indexOf(tab.groupId);
 		if (index >= 0) {
@@ -142,12 +145,13 @@ export async function setActivity(tabId: number, activity: TabActivity): Promise
 	} else {
 		stored[tabId] = { activity, role: "main" };
 		deliveries.push(overlay(tabId, { omp: "overlay", op: "activity", activity, role: "main" }));
-		for (const peer of peers) {
-			if (stored[peer]?.role === "main") continue;
+		each(peers, (peer) => {
+			if (stored[peer]?.role === "main") return;
 			stored[peer] = { activity, role: "secondary" };
-			if (dismissed.includes(tab.groupId)) continue;
+			if (dismissed.includes(tab.groupId)) return;
 			deliveries.push(overlay(peer, { omp: "overlay", op: "activity", activity, role: "secondary" }));
-		}
+		
+});
 	}
 	void activities.save();
 	reportWorking(stored);

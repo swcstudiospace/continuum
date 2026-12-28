@@ -1,6 +1,8 @@
 /** Small pure formatting helpers shared across collab-web components. */
 
 /** HTML-escape text destined for `dangerouslySetInnerHTML`. */
+import { each } from "@oh-my-pi/pi-continuum/unfold";
+
 export function escapeHtml(s: string): string {
 	return s
 		.replaceAll("&", "&amp;")
@@ -75,17 +77,17 @@ export function messageText(m: unknown): string {
 	if (m === null || m === undefined) return "";
 	if (Array.isArray(m)) {
 		const parts: string[] = [];
-		for (const block of m) {
+		each(m, block => {
 			if (typeof block === "string") {
 				parts.push(block);
-				continue;
+				return;
 			}
 			if (block && typeof block === "object") {
 				const rec = block as Record<string, unknown>;
 				if (typeof rec.text === "string") parts.push(rec.text);
 				else if (typeof rec.thinking === "string") parts.push(rec.thinking);
 			}
-		}
+		});
 		return parts.join("\n");
 	}
 	if (typeof m === "object") {

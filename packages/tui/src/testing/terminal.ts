@@ -23,6 +23,7 @@ import { TermBackend, type TermBackendOptions } from "../term/backend";
 import { stripEscapes } from "../text/ansi";
 import { CONSERVATIVE_EMOJI, type Theme } from "../theme/contract";
 import { PLAIN_THEME } from "../theme/plain";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Configuration of {@link createTestTerminal}. */
 export interface TestTerminalOptions {
@@ -152,17 +153,23 @@ class MemoryDriver implements TerminalDriver {
 		return () => this.#replay.delete(listener);
 	}
 	resetDisplay(): void {
-		for (const listener of this.#replay) listener();
+		each(this.#replay, listener => {
+			listener();
+		});
 	}
 	setTitle(): void {}
 
 	emit(event: InputEvent): void {
-		for (const listener of this.#input) listener(event);
+		each(this.#input, listener => {
+			listener(event);
+		});
 	}
 	resize(columns: number, rows: number): void {
 		this.columns = columns;
 		this.rows = rows;
-		for (const listener of this.#resize) listener(columns, rows);
+		each(this.#resize, listener => {
+			listener(columns, rows);
+		});
 	}
 }
 
@@ -214,7 +221,7 @@ export function createTestTerminal(template: () => SurfaceTemplate, options: Tes
 			});
 		},
 		type(text) {
-			for (const { segment } of segmentGraphemes(text)) {
+			each(segmentGraphemes(text), ({ segment }) => {
 				const id =
 					segment === " "
 						? "space"
@@ -222,7 +229,7 @@ export function createTestTerminal(template: () => SurfaceTemplate, options: Tes
 							? `shift+${segment.toLowerCase()}`
 							: segment;
 				input({ type: "key", key: { id, kind: "press", raw: segment, text: segment } });
-			}
+			});
 		},
 		paste: text => input({ type: "paste", paste: { text } }),
 		mouse: event => input({ type: "mouse", mouse: event }),

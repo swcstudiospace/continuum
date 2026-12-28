@@ -223,9 +223,9 @@ export function generateReport(result: BenchmarkResult): string {
 			lines.push("");
 			lines.push("| Operation | Count | % |");
 			lines.push("|-----------|-------|---|");
-			for (const [op, count] of rows) {
+			rows.forEach(([op, count]) => {
 				lines.push(`| \`${op}\` | ${count} | ${formatPercent(count / total)} |`);
-			}
+			});
 			lines.push(`| **Total** | **${total}** | 100% |`);
 			lines.push("");
 		}
@@ -240,11 +240,11 @@ export function generateReport(result: BenchmarkResult): string {
 		lines.push("");
 		lines.push("| Category | Count | % |");
 		lines.push("|----------|-------|---|");
-		for (const category of EDIT_FAILURE_CATEGORIES) {
+		EDIT_FAILURE_CATEGORIES.forEach(category => {
 			const count = summary.editFailureCategories[category] ?? 0;
-			if (count === 0) continue;
+			if (count === 0) return;
 			lines.push(`| ${category} | ${count} | ${formatPercent(count / totalCategorizedEditFailures)} |`);
-		}
+		});
 		lines.push(`| **Total** | **${totalCategorizedEditFailures}** | 100% |`);
 		lines.push("");
 	}
@@ -254,14 +254,14 @@ export function generateReport(result: BenchmarkResult): string {
 	lines.push("| Task | File | Success | Edit Hit | R/E/W | Tokens (In/Out) | Time | Indent |");
 	lines.push("|------|------|---------|----------|-------|-----------------|------|--------|");
 
-	for (const task of tasks) {
+	tasks.forEach(task => {
 		const { status, label } = formatBestStatus(task, runsPerTask);
 		const editHitRate = formatPercent(task.editSuccessRate);
 		const toolCalls = `${task.toolCalls.read.toFixed(0)}/${task.toolCalls.edit.toFixed(0)}/${task.toolCalls.write.toFixed(0)}`;
 		lines.push(
 			`| ${escapeMarkdown(task.name)} | ${escapeMarkdown(formatFiles(task.files))} | ${label} ${status} | ${editHitRate} | ${toolCalls} | ${formatNumber(task.tokens.input)}/${formatNumber(task.tokens.output)} | ${formatDuration(task.duration)} | ${formatScore(task.indentScore)} |`,
 		);
-	}
+	});
 	lines.push("");
 
 	appendCategorySummary(lines, tasks);
@@ -274,16 +274,16 @@ export function generateReport(result: BenchmarkResult): string {
 		lines.push("Failures where the edit tool returned an error or failed to apply the patch.");
 		lines.push("");
 
-		for (const task of tasks) {
+		tasks.forEach(task => {
 			const taskFailures = task.runs.filter(run => run.editFailures.length > 0);
-			if (taskFailures.length === 0) continue;
+			if (taskFailures.length === 0) return;
 			lines.push(`### ${task.name} (${formatFiles(task.files)})`);
 			lines.push("");
 
-			for (const run of taskFailures) {
+			taskFailures.forEach(run => {
 				lines.push(`#### Run ${run.runIndex + 1}`);
 				lines.push("");
-				for (const [index, failure] of run.editFailures.entries()) {
+				run.editFailures.forEach((failure, index) => {
 					const args = failure.args as { path?: unknown; operation?: unknown };
 					const path = typeof args?.path === "string" ? args.path : "—";
 					const operation = typeof args?.operation === "string" ? args.operation : "—";
@@ -306,9 +306,9 @@ export function generateReport(result: BenchmarkResult): string {
 					lines.push(body);
 					lines.push("```");
 					lines.push("");
-				}
-			}
-		}
+				});
+			});
+		});
 	}
 
 	const flakyTasks = tasks.filter(task => {
@@ -320,7 +320,7 @@ export function generateReport(result: BenchmarkResult): string {
 		lines.push("## Flaky Tasks (best passed; some runs failed)");
 		lines.push("");
 
-		for (const task of flakyTasks) {
+		flakyTasks.forEach(task => {
 			const nonGhost = task.runs.filter(run => !isCompletedGhost(run));
 			const passing = nonGhost.filter(run => run.success).length;
 			const denom = nonGhost.length || runsPerTask;
@@ -330,16 +330,16 @@ export function generateReport(result: BenchmarkResult): string {
 			lines.push("| Run | Status | Error | Tokens (in/out) | Time |");
 			lines.push("|-----|--------|-------|-----------------|------|");
 
-			for (const run of task.runs) {
+			task.runs.forEach(run => {
 				const marker = run.runIndex === task.bestRunIndex ? " ★" : "";
 				const status = run.success ? "✅" : "❌";
 				const error = run.error ? truncate(escapeMarkdown(run.error), 50) : "—";
 				lines.push(
 					`| ${run.runIndex + 1}${marker} | ${status} | ${error} | ${formatNumber(run.tokens.input)} / ${formatNumber(run.tokens.output)} | ${formatDuration(run.duration)} |`,
 				);
-			}
+			});
 			lines.push("");
-		}
+		});
 	}
 
 	const failedTasks = tasks.filter(task => !task.success);
@@ -347,7 +347,7 @@ export function generateReport(result: BenchmarkResult): string {
 		lines.push("## Failed Tasks (0% passing)");
 		lines.push("");
 
-		for (const task of failedTasks) {
+		failedTasks.forEach(task => {
 			lines.push(`### ${task.name} (${formatFiles(task.files)}) — 0/${runsPerTask}`);
 			lines.push("");
 
@@ -360,12 +360,12 @@ export function generateReport(result: BenchmarkResult): string {
 				lines.push("| Run | Status | Error | Tokens (in/out) | Time |");
 				lines.push("|-----|--------|-------|-----------------|------|");
 
-				for (const run of task.runs) {
+				task.runs.forEach(run => {
 					const error = run.error ? truncate(escapeMarkdown(run.error), 50) : "—";
 					lines.push(
 						`| ${run.runIndex + 1} | ❌ | ${error} | ${formatNumber(run.tokens.input)} / ${formatNumber(run.tokens.output)} | ${formatDuration(run.duration)} |`,
 					);
-				}
+				});
 			}
 			lines.push("");
 
@@ -393,7 +393,7 @@ export function generateReport(result: BenchmarkResult): string {
 				lines.push("```");
 				lines.push("");
 			}
-		}
+		});
 	}
 
 	return lines.join("\n");
@@ -442,7 +442,7 @@ function appendCategorySummary(lines: string[], tasks: TaskResult[]): void {
 	const categoryStats = new Map<string, RunTally>();
 	const difficultyByCategory = new Map<string, number[]>();
 
-	for (const task of tasks) {
+	tasks.forEach(task => {
 		const metadata = task.runs.find(run => run.mutationCategory || run.difficultyScore !== undefined);
 		const category = metadata?.mutationCategory ?? "unknown";
 		if (typeof metadata?.difficultyScore === "number") {
@@ -450,14 +450,14 @@ function appendCategorySummary(lines: string[], tasks: TaskResult[]): void {
 			scores.push(metadata.difficultyScore);
 			difficultyByCategory.set(category, scores);
 		}
-	}
+	});
 
-	for (const run of runs) {
+	runs.forEach(run => {
 		const category = run.mutationCategory ?? "unknown";
 		const entry = categoryStats.get(category) ?? emptyTally();
 		countRun(entry, run);
 		categoryStats.set(category, entry);
-	}
+	});
 
 	lines.push("## Category Summary");
 	lines.push("");
@@ -465,13 +465,13 @@ function appendCategorySummary(lines: string[], tasks: TaskResult[]): void {
 	lines.push("|----------|------|----------|-----------|---------|------------------------|");
 
 	const categories = [...categoryStats.keys()].sort();
-	for (const category of categories) {
+	categories.forEach(category => {
 		const entry = categoryStats.get(category)!;
 		const scores = difficultyByCategory.get(category) ?? [];
 		lines.push(
 			`| ${escapeMarkdown(category)} | ${tallyCells(entry)} | ${formatDifficultyStats(scores)} |`,
 		);
-	}
+	});
 	lines.push("");
 }
 
@@ -482,13 +482,13 @@ function appendMutationSummary(lines: string[], tasks: TaskResult[]): void {
 		RunTally & { category: string }
 	>();
 
-	for (const run of runs) {
+	runs.forEach(run => {
 		const mutation = run.mutationType ?? "unknown";
 		const category = run.mutationCategory ?? "unknown";
 		const entry = mutationStats.get(mutation) ?? { category, ...emptyTally() };
 		countRun(entry, run);
 		mutationStats.set(mutation, entry);
-	}
+	});
 
 	lines.push("## Mutation Summary");
 	lines.push("");
@@ -496,12 +496,12 @@ function appendMutationSummary(lines: string[], tasks: TaskResult[]): void {
 	lines.push("|----------|----------|------|----------|-----------|---------|");
 
 	const mutations = [...mutationStats.keys()].sort();
-	for (const mutation of mutations) {
+	mutations.forEach(mutation => {
 		const entry = mutationStats.get(mutation)!;
 		lines.push(
 			`| ${escapeMarkdown(mutation)} | ${escapeMarkdown(entry.category)} | ${tallyCells(entry)} |`,
 		);
-	}
+	});
 	lines.push("");
 }
 
@@ -516,30 +516,30 @@ function appendDifficultySummary(lines: string[], tasks: TaskResult[]): void {
 	const bucketStats = new Map<string, RunTally>();
 	const unknown = emptyTally();
 
-	for (const run of runs) {
+	runs.forEach(run => {
 		const score = run.difficultyScore;
 		if (typeof score !== "number") {
 			countRun(unknown, run);
-			continue;
+			return;
 		}
 		const bucket = buckets.find(entry => score >= entry.min && score <= entry.max);
 		const label = bucket?.label ?? "unknown";
 		const entry = bucketStats.get(label) ?? emptyTally();
 		countRun(entry, run);
 		bucketStats.set(label, entry);
-	}
+	});
 
 	lines.push("## Difficulty Summary");
 	lines.push("");
 	lines.push("| Difficulty Score | Runs | Verified | Edit Used | Success |");
 	lines.push("|------------------|------|----------|-----------|---------|");
 
-	for (const bucket of buckets) {
+	buckets.forEach(bucket => {
 		const entry = bucketStats.get(bucket.label) ?? emptyTally();
 		lines.push(
 			`| ${bucket.label} | ${tallyCells(entry)} |`,
 		);
-	}
+	});
 	if (unknown.runs > 0) {
 		lines.push(
 			`| unknown | ${tallyCells(unknown)} |`,

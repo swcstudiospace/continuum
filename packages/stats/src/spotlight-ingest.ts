@@ -26,6 +26,18 @@ import {
 } from "@oh-my-pi/pi-utils";
 import { patchInputDialect, patchInputPaths } from "@oh-my-pi/pi-utils/edit-input-paths";
 import { visitSloppyHistory } from "./sloppy-history";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first as firstKernel,
+	firstAsync,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Whether a custom entry marks its session as a Spotlight experiment session: pi's `spotlight:session` entry, which
@@ -269,7 +281,9 @@ export function artifactIds(text: string): number[] {
 	const spills = spillUrlIds(text);
 	if (!text.includes("artifact://")) return spills;
 	const ids = new Set<number>(spills);
-	for (const match of text.matchAll(LEGACY_ARTIFACT_RE)) ids.add(Number(match[1]));
+	each(text.matchAll(LEGACY_ARTIFACT_RE), match => {
+		ids.add(Number(match[1]));
+	});
 	return [...ids].sort((a, b) => a - b);
 }
 
@@ -323,17 +337,21 @@ export function argumentTokens(args: unknown): string[] {
 	const visit = (value: unknown, key: string, top: boolean): void => {
 		if (tokens.size >= ARGUMENT_TOKEN_LIMIT || value === null || value === undefined) return;
 		if (Array.isArray(value)) {
-			for (const item of value) visit(item, key, false);
+			each(value, item => {
+				visit(item, key, false);
+			});
 		} else if (isRecord(value)) {
-			for (const child in value) {
+			each(forInKeys(value), child => {
 				if (!(top && NOTE_ARGUMENTS.has(child))) visit(value[child], child, false);
-			}
+			});
 		} else if (typeof value === "string") {
 			if (PATH_ARGUMENT.test(key)) {
 				const whole = value.trim();
 				if (whole) add(key, whole);
 			} else {
-				for (const part of value.split(/\s+/)) if (part) add(key, part);
+				each(value.split(/\s+/), part => {
+					if (part) add(key, part);
+				});
 			}
 		} else if (typeof value === "number" || typeof value === "boolean") {
 			add(key, String(value));
@@ -360,11 +378,11 @@ function unquotePath(value: string): string {
 
 function filePaths(values: readonly unknown[]): string[] {
 	const paths = new Set<string>();
-	for (const value of values) {
-		if (typeof value !== "string") continue;
+	each(values, value => {
+		if (typeof value !== "string") return;
 		const file = unquotePath(value);
 		if (file && !URL_SCHEME.test(file)) paths.add(file);
-	}
+	});
 	return [...paths];
 }
 
@@ -381,15 +399,17 @@ export function editedPaths(toolName: string, args: unknown): string[] | null {
 		if (typeof args.input === "string") {
 			if (patchInputDialect(args.input) === "sloppy") {
 				const files = new Set<string>();
-				for (const file of patchInputPaths(args.input, "sloppy")) if (!URL_SCHEME.test(file)) files.add(file);
+				each(patchInputPaths(args.input, "sloppy"), file => {
+					if (!URL_SCHEME.test(file)) files.add(file);
+				});
 				return files.size > 0 ? [...files] : null;
 			}
 			let sloppy: boolean | undefined;
-			for (const match of args.input.matchAll(EDIT_HEADER)) {
+			each(args.input.matchAll(EDIT_HEADER), match => {
 				sloppy ??= match[1] === "Edit";
 				// Update File and Move to headers are literal text inside raw sloppy bodies.
 				if (!sloppy || match[1] === "Edit") headers.push(match[2] ?? match[3]);
-			}
+			});
 		}
 		paths = filePaths(headers.length > 0 ? headers : [args.path]);
 	} else if (toolName === "ast_edit") {
@@ -418,24 +438,35 @@ export function parseReadSelection(target: string): ReadSelection {
 	let rest = target.trim();
 	const ranges: [number, number][] = [];
 	let tail: number | null = null;
-	for (let match = SELECTOR_CHUNK.exec(rest); match && match.index > 0; match = SELECTOR_CHUNK.exec(rest)) {
-		const chunk = match[1];
-		rest = rest.slice(0, match.index);
-		if (/^(?:raw|conflicts|img)$/i.test(chunk)) continue;
-		for (const part of chunk.split(",")) {
-			const tailMatch = /^-(\d+)$/.exec(part);
-			if (tailMatch) {
-				tail = Number(tailMatch[1]);
-				continue;
+	{
+		let match = SELECTOR_CHUNK.exec(rest);
+		const spin = (budget: number): Break | undefined => {
+			if (!(match && match.index > 0)) return BREAK;
+			const chunk = match[1];
+			rest = rest.slice(0, match.index);
+			if (/^(?:raw|conflicts|img)$/i.test(chunk)) {
+				match = SELECTOR_CHUNK.exec(rest);
+				return budget === 0 ? undefined : spin(budget - 1);
 			}
-			const range = /^(\d+)(?:([-+])(\d*))?$/.exec(part);
-			if (!range) continue;
-			const start = Number(range[1]);
-			const bound = range[3] ? Number(range[3]) : null;
-			if (range[2] === "+" && bound !== null) ranges.push([start, start + Math.max(bound, 1) - 1]);
-			else if (range[2] === "-" && bound !== null) ranges.push([start, bound]);
-			else ranges.push([start, Number.POSITIVE_INFINITY]);
-		}
+			each(chunk.split(","), part => {
+				const tailMatch = /^-(\d+)$/.exec(part);
+				if (tailMatch) {
+					tail = Number(tailMatch[1]);
+					return;
+				}
+				const range = /^(\d+)(?:([-+])(\d*))?$/.exec(part);
+				if (!range) return;
+				const start = Number(range[1]);
+				const bound = range[3] ? Number(range[3]) : null;
+				if (range[2] === "+" && bound !== null) ranges.push([start, start + Math.max(bound, 1) - 1]);
+				else if (range[2] === "-" && bound !== null) ranges.push([start, bound]);
+				else ranges.push([start, Number.POSITIVE_INFINITY]);
+			});
+
+			match = SELECTOR_CHUNK.exec(rest);
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return { path: rest, ranges, tail };
 }
@@ -476,7 +507,7 @@ export function editFindBlocks(input: string): EditFindBlock[] {
 	let sloppy = false;
 	let find: EditFindBlock | undefined;
 	let hunk: EditFindBlock | undefined;
-	for (const line of input.split(/\r?\n/)) {
+	each(input.split(/\r?\n/), line => {
 		if (line.startsWith("*** ")) {
 			const header = EDIT_FILE_HEADER.exec(line);
 			if (header && (!sloppy || header[1] === "Edit")) {
@@ -484,14 +515,14 @@ export function editFindBlocks(input: string): EditFindBlock[] {
 				file = unquotePath(header[2]);
 				fileAll = header[3] !== undefined;
 				find = hunk = undefined;
-				continue;
+				return;
 			}
 			const marker = line.trimEnd();
 			if (marker === "*** Find" || marker === "*** Find all") {
 				find = { file, all: fileAll || marker === "*** Find all", lines: [] };
 				blocks.push(find);
 				hunk = undefined;
-				continue;
+				return;
 			}
 			if (marker === "*** Replace" || marker === "*** ReplaceN") {
 				if (find) {
@@ -501,16 +532,16 @@ export function editFindBlocks(input: string): EditFindBlock[] {
 					hunk = { file, all: marker === "*** ReplaceN", lines: [] };
 					blocks.push(hunk);
 				}
-				continue;
+				return;
 			}
 			if (OTHER_ACTION.test(marker) || (hunk && marker === "*** End Patch")) {
 				find = hunk = undefined;
-				continue;
+				return;
 			}
 		}
 		if (find) find.lines.push(line);
 		else if (hunk && (line.startsWith("-") || line.startsWith(" "))) hunk.lines.push(line.slice(1));
-	}
+	});
 	return blocks;
 }
 
@@ -520,12 +551,15 @@ const GAP = "…";
 function findLineMatches(line: string, find: string): boolean {
 	if (!find.includes(GAP)) return line.trimEnd() === find.trimEnd();
 	let at = 0;
-	for (const piece of find.split(GAP)) {
-		const literal = piece.trim();
-		if (!literal) continue;
-		const found = line.indexOf(literal, at);
-		if (found === -1) return false;
-		at = found + literal.length;
+	{
+		const walked = firstKernel(find.split(GAP), (piece): Returned<boolean> | undefined => {
+			const literal = piece.trim();
+			if (!literal) return;
+			const found = line.indexOf(literal, at);
+			if (found === -1) return returning(false);
+			at = found + literal.length;
+		});
+		if (walked) return walked.value;
 	}
 	return true;
 }
@@ -538,10 +572,31 @@ function findLineMatches(line: string, find: string): boolean {
 export function locateFind(original: readonly string[], find: readonly string[], all = false): [number, number][] {
 	let lo = 0;
 	let hi = find.length;
-	while (lo < hi && find[lo].trim() === "") lo++;
-	while (hi > lo && find[hi - 1].trim() === "") hi--;
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(lo < hi && find[lo].trim() === "")) return BREAK;
+			lo++;
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
+	}
+	{
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(hi > lo && find[hi - 1].trim() === "")) return BREAK;
+			hi--;
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
+	}
 	const block = find.slice(lo, hi);
-	while (block.length > 0 && block[0].trim() === GAP) block.shift();
+	{
+		const spin4 = (budget4: number): Break | undefined => {
+			if (!(block.length > 0 && block[0].trim() === GAP)) return BREAK;
+			block.shift();
+			return budget4 === 0 ? undefined : spin4(budget4 - 1);
+		};
+		unfold(() => spin4(64));
+	}
 	if (block.length === 0) return [];
 	// An all-match replacement of a bare identifier can match within lines, but never inside a larger word.
 	const word = all && block.length === 1 ? block[0].trim() : "";
@@ -549,35 +604,86 @@ export function locateFind(original: readonly string[], find: readonly string[],
 		const adjacent = "[\\p{Alphabetic}\\p{Number}_$]";
 		const token = new RegExp(`(?<!${adjacent})${word.replaceAll("$", "\\$")}(?!${adjacent})`, "u");
 		const spans: [number, number][] = [];
-		for (let i = 0; i < original.length; i++) if (token.test(original[i])) spans.push([i + 1, i + 1]);
+		{
+			let cursor = 0;
+			const spin5 = (i: number, budget5: number): Break | undefined => {
+				if (!(i < original.length)) return BREAK;
+				if (token.test(original[i])) spans.push([i + 1, i + 1]);
+				if (budget5 === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin5(i + 1, budget5 - 1);
+			};
+			unfold(() => spin5(cursor, 64));
+		}
 		return spans;
 	}
 	const spans: [number, number][] = [];
-	for (let first = 0; first < original.length; first++) {
-		if (!findLineMatches(original[first], block[0])) continue;
-		let at = first;
-		let gap = block[0].trimEnd().endsWith(GAP);
-		let matched = true;
-		for (let k = 1; k < block.length && matched; k++) {
-			const find = block[k];
-			if (find.trim() === GAP) {
-				gap = true;
-				continue;
+	{
+		let first = 0;
+		const spin8 = (budget6: number): Break | undefined => {
+			if (!(first < original.length)) return BREAK;
+			{
+				if (!findLineMatches(original[first], block[0])) {
+					first++;
+					return budget6 === 0 ? undefined : spin8(budget6 - 1);
+				}
+				let at = first;
+				let gap = block[0].trimEnd().endsWith(GAP);
+				let matched = true;
+				{
+					let cursor2 = 1;
+					const spin7 = (k: number, budget7: number): Break | undefined => {
+						if (!(k < block.length && matched)) return BREAK;
+						const find = block[k];
+						if (find.trim() === GAP) {
+							gap = true;
+							{
+								if (budget7 === 0) {
+									cursor2 = k + 1;
+									return;
+								}
+								return spin7(k + 1, budget7 - 1);
+							}
+						}
+						if (gap) {
+							let next = at + 1;
+							{
+								const spin6 = (budget8: number): Break | undefined => {
+									if (!(next < original.length && !findLineMatches(original[next], find))) return BREAK;
+									next++;
+									return budget8 === 0 ? undefined : spin6(budget8 - 1);
+								};
+								unfold(() => spin6(64));
+							}
+							matched = next < original.length;
+							at = next;
+						} else {
+							matched = at + 1 < original.length && findLineMatches(original[at + 1], find);
+							at++;
+						}
+						gap = find.trimEnd().endsWith(GAP);
+
+						if (budget7 === 0) {
+							cursor2 = k + 1;
+							return;
+						}
+						return spin7(k + 1, budget7 - 1);
+					};
+					unfold(() => spin7(cursor2, 64));
+				}
+				if (!matched) {
+					first++;
+					return budget6 === 0 ? undefined : spin8(budget6 - 1);
+				}
+				spans.push([first + 1, at + 1]);
+				first = at;
 			}
-			if (gap) {
-				let next = at + 1;
-				while (next < original.length && !findLineMatches(original[next], find)) next++;
-				matched = next < original.length;
-				at = next;
-			} else {
-				matched = at + 1 < original.length && findLineMatches(original[at + 1], find);
-				at++;
-			}
-			gap = find.trimEnd().endsWith(GAP);
-		}
-		if (!matched) continue;
-		spans.push([first + 1, at + 1]);
-		first = at;
+			first++;
+			return budget6 === 0 ? undefined : spin8(budget6 - 1);
+		};
+		unfold(() => spin8(64));
 	}
 	return spans;
 }
@@ -586,11 +692,11 @@ export function locateFind(original: readonly string[], find: readonly string[],
 export function mergeRanges(ranges: readonly (readonly [number, number])[]): [number, number][] {
 	const sorted = ranges.map(([a, b]): [number, number] => [a, b]).sort((x, y) => x[0] - y[0] || x[1] - y[1]);
 	const out: [number, number][] = [];
-	for (const [a, b] of sorted) {
+	each(sorted, ([a, b]) => {
 		const last = out.at(-1);
 		if (last && a <= last[1] + 1) last[1] = Math.max(last[1], b);
 		else out.push([a, b]);
-	}
+	});
 	return out;
 }
 
@@ -599,11 +705,11 @@ export function hiddenRanges(start: number, lines: number, kept: readonly [numbe
 	const sorted = [...kept].sort((x, y) => x[0] - y[0]);
 	const hidden: [number, number][] = [];
 	let next = 1;
-	for (const [a, b] of sorted) {
+	firstKernel(sorted, ([a, b]) => {
 		if (a > next) hidden.push([start + next - 1, start + Math.min(a - 1, lines) - 1]);
 		next = Math.max(next, b + 1);
-		if (next > lines) break;
-	}
+		if (next > lines) return BREAK;
+	});
 	if (next <= lines) hidden.push([start + next - 1, start + lines - 1]);
 	return hidden.filter(([a, b]) => b >= a);
 }
@@ -611,21 +717,21 @@ export function hiddenRanges(start: number, lines: number, kept: readonly [numbe
 function parseKept(value: unknown): [number, number][] {
 	if (!Array.isArray(value)) return [];
 	const out: [number, number][] = [];
-	for (const pair of value) {
+	each(value, pair => {
 		if (Array.isArray(pair) && typeof pair[0] === "number" && typeof pair[1] === "number")
 			out.push([pair[0], pair[1]]);
-	}
+	});
 	return out;
 }
 
 /** Ranges of 1-based original positions clipped to a window (`at + 1 … at + lines`), renumbered 1-based within it. */
 export function windowRanges(ranges: readonly [number, number][], at: number, lines: number): [number, number][] {
 	const out: [number, number][] = [];
-	for (const [a, b] of ranges) {
+	each(ranges, ([a, b]) => {
 		const from = Math.max(a - at, 1);
 		const to = Math.min(b - at, lines);
 		if (from <= to) out.push([from, to]);
-	}
+	});
 	return out;
 }
 
@@ -727,9 +833,9 @@ export function shapeFromEntry(
 export function parseFailureCauses(value: unknown): Record<string, number> | null {
 	if (!isRecord(value)) return null;
 	const causes: Record<string, number> = {};
-	for (const [cause, count] of Object.entries(value)) {
+	each(Object.entries(value), ([cause, count]) => {
 		if (typeof count === "number" && Number.isFinite(count) && count > 0) causes[cause] = count;
-	}
+	});
 	return Object.keys(causes).length > 0 ? causes : null;
 }
 
@@ -749,7 +855,10 @@ export function shapeFromDetails(
 	const gated = s.gated === true;
 	const artifacts = new Set(artifactIds(text));
 	// A held-out or gated result's original artifact was never shown to the model: it cannot fetch from it.
-	if (!holdout && !gated) for (const id of artifactIds(original?.url ?? "")) artifacts.add(id);
+	if (!holdout && !gated)
+		each(artifactIds(original?.url ?? ""), id => {
+			artifacts.add(id);
+		});
 	return {
 		sessionFile,
 		toolCallId,
@@ -781,11 +890,18 @@ export function shapeFromDetails(
 function artifactDirs(sessionFile: string): string[] {
 	const dirs = [sessionFile.replace(/\.jsonl$/, "")];
 	const sessionsDir = getSessionsDir();
-	for (let dir = path.dirname(sessionFile); ; dir = path.dirname(dir)) {
-		const rel = path.relative(sessionsDir, dir);
-		// The project folder (`<sessions>/<folder>`) holds transcripts, not artifacts.
-		if (rel.startsWith("..") || path.isAbsolute(rel) || rel.split(path.sep).length < 2) break;
-		dirs.push(dir);
+	{
+		let dir = path.dirname(sessionFile);
+		const spin9 = (budget9: number): Break | undefined => {
+			const rel = path.relative(sessionsDir, dir);
+			// The project folder (`<sessions>/<folder>`) holds transcripts, not artifacts.
+			if (rel.startsWith("..") || path.isAbsolute(rel) || rel.split(path.sep).length < 2) return BREAK;
+			dirs.push(dir);
+
+			dir = path.dirname(dir);
+			return budget9 === 0 ? undefined : spin9(budget9 - 1);
+		};
+		unfold(() => spin9(64));
 	}
 	return dirs;
 }
@@ -803,30 +919,42 @@ async function readArtifactLines(
 	if (spill !== undefined) {
 		// A bare URL only: an original names its whole spill, never a selector into it.
 		if (url !== spillUrl(spill)) return null;
-		for (const dir of artifactDirs(sessionFile)) {
-			try {
-				return (await Bun.file(path.join(dir, "local", spillFileName(spill))).text()).split("\n");
-			} catch (err) {
-				if (!isEnoent(err)) return null;
-			}
+		{
+			const walked1 = await firstAsync(
+				artifactDirs(sessionFile),
+				async (dir): Promise<Returned<string[] | null> | undefined> => {
+					try {
+						return returning((await Bun.file(path.join(dir, "local", spillFileName(spill))).text()).split("\n"));
+					} catch (err) {
+						if (!isEnoent(err)) return returning(null);
+					}
+				},
+			);
+			if (walked1) return walked1.value;
 		}
 		return null;
 	}
 	const id = LEGACY_ARTIFACT_URL_RE.exec(url)?.[1];
 	if (id === undefined) return null;
-	for (const dir of artifactDirs(sessionFile)) {
-		let listing = listings.get(dir);
-		if (!listing) {
-			listing = fs.readdir(dir).catch(() => []);
-			listings.set(dir, listing);
-		}
-		const name = (await listing).find(entry => entry.startsWith(`${id}.`));
-		if (!name) continue;
-		try {
-			return (await Bun.file(path.join(dir, name)).text()).split("\n");
-		} catch {
-			return null;
-		}
+	{
+		const walked2 = await firstAsync(
+			artifactDirs(sessionFile),
+			async (dir): Promise<Returned<string[] | null> | undefined> => {
+				let listing = listings.get(dir);
+				if (!listing) {
+					listing = fs.readdir(dir).catch(() => []);
+					listings.set(dir, listing);
+				}
+				const name = (await listing).find(entry => entry.startsWith(`${id}.`));
+				if (!name) return;
+				try {
+					return returning((await Bun.file(path.join(dir, name)).text()).split("\n"));
+				} catch {
+					return returning(null);
+				}
+			},
+		);
+		if (walked2) return walked2.value;
 	}
 	return null;
 }
@@ -843,9 +971,9 @@ function entryTime(messageTimestamp: unknown, isoTimestamp: unknown): number {
 function joinedText(content: unknown): string {
 	if (!Array.isArray(content)) return "";
 	let text = "";
-	for (const block of content) {
+	each(content, block => {
 		if (isRecord(block) && block.type === "text" && typeof block.text === "string") text += block.text;
-	}
+	});
 	return text;
 }
 
@@ -891,7 +1019,7 @@ export class SpotlightCollector {
 	async finish(): Promise<void> {
 		const texts = new Map<string, Promise<string[] | null>>();
 		const listings = new Map<string, Promise<string[]>>();
-		for (const { read, blocks } of this.#locates) {
+		await eachAsync(this.#locates, async ({ read, blocks }) => {
 			const url = read.url ?? "";
 			let text = texts.get(url);
 			if (!text) {
@@ -899,19 +1027,21 @@ export class SpotlightCollector {
 				texts.set(url, text);
 			}
 			const original = await text;
-			if (!original) continue;
+			if (!original) return;
 			const row = this.#need(read);
 			const at = read.at ?? 0;
 			// A list read's original joins several windows: a Find block lies in its own window's lines.
 			const lines = original.slice(at, at + read.lines);
-			for (const block of blocks) {
+			each(blocks, block => {
 				const spans = locateFind(lines, block.lines, block.all);
 				// Without `all` the edit needs exactly one match; more is a Find this text cannot place.
 				const located = block.all ? spans : spans.length === 1 ? spans : [];
-				for (const [a, b] of located) row.edit.push([a + at, Math.min(b, read.lines) + at]);
-			}
+				each(located, ([a, b]) => {
+					row.edit.push([a + at, Math.min(b, read.lines) + at]);
+				});
+			});
 			row.edit = mergeRanges(row.edit);
-		}
+		});
 		this.#locates.length = 0;
 	}
 
@@ -958,12 +1088,12 @@ export class SpotlightCollector {
 		const original = row.original;
 		if (row.tool !== "read" || !original) return;
 		if ((this.state.open ?? []).some(read => read.toolCallId === row.toolCallId)) return;
-		for (const window of original.windows) {
-			if (!window.path || window.lines <= 0 || window.hidden.length === 0) continue;
+		each(original.windows, window => {
+			if (!window.path || window.lines <= 0 || window.hidden.length === 0) return;
 			const file = resolveReadPath(window.path, this.state.cwd);
-			for (const read of this.state.open ?? []) {
+			each(this.state.open ?? [], read => {
 				if (read.file === file && read.toolCallId !== row.toolCallId) this.#close(read);
-			}
+			});
 			const read: SpotlightOpenRead = {
 				toolCallId: row.toolCallId,
 				file,
@@ -975,7 +1105,7 @@ export class SpotlightCollector {
 			};
 			this.state.open = [...(this.state.open ?? []), read];
 			if (this.#emits) this.#need(read);
-		}
+		});
 	}
 
 	/** What a later call needs of the open reads, and which ones it stops. */
@@ -985,45 +1115,45 @@ export class SpotlightCollector {
 		if (toolName === "read" && typeof args.path === "string") {
 			const selection = parseReadSelection(args.path);
 			const file = resolveReadPath(selection.path, this.state.cwd);
-			for (const read of open) {
-				if (read.file !== file) continue;
+			each(open, read => {
+				if (read.file !== file) return;
 				const ranges = selectedLines(selection);
 				if (ranges === null) {
 					this.#close(read);
-					continue;
+					return;
 				}
-				if (!this.#owns(read)) continue;
+				if (!this.#owns(read)) return;
 				// Positions in the whole original: the window's own, past the windows before it.
 				const at = read.at ?? 0;
 				const end = read.start + read.lines - 1;
 				const offset = at - read.start + 1;
 				const positions: [number, number][] = [];
-				for (const [a, b] of ranges) {
+				each(ranges, ([a, b]) => {
 					const from = Math.max(a, read.start);
 					const to = Math.min(b, end);
 					if (from <= to) positions.push([from + offset, to + offset]);
-				}
+				});
 				// The last N lines are known only when the original reaches the file's end: a whole-file read's does.
 				if (selection.tail !== null && read.start === 1)
 					positions.push([Math.max(1, read.lines - selection.tail + 1) + at, read.lines + at]);
 				const row = this.#need(read);
 				row.reread = mergeRanges([...row.reread, ...positions]);
-			}
+			});
 			return;
 		}
 		const edited = editedPaths(toolName, args);
 		if (!edited) return;
 		const exact = new Set<string>();
 		const globs: Bun.Glob[] = [];
-		for (const file of edited) {
+		each(edited, file => {
 			const resolved = resolveReadPath(file, this.state.cwd);
 			if (/[*?[{]/.test(file)) globs.push(new Bun.Glob(resolved));
 			else exact.add(resolved);
-		}
+		});
 		const blocks = toolName === "edit" && typeof args.input === "string" ? editFindBlocks(args.input) : [];
 		const fallback = typeof args.path === "string" ? args.path : null;
-		for (const read of open) {
-			if (!exact.has(read.file) && !globs.some(glob => glob.match(read.file))) continue;
+		each(open, read => {
+			if (!exact.has(read.file) && !globs.some(glob => glob.match(read.file))) return;
 			if (this.#owns(read)) {
 				const own = blocks.filter(block => {
 					const file = block.file ?? fallback;
@@ -1032,7 +1162,7 @@ export class SpotlightCollector {
 				if (own.length > 0) this.#locates.push({ read, blocks: own });
 			}
 			this.#close(read);
-		}
+		});
 	}
 
 	visit(entry: unknown, inherited = false): void {
@@ -1123,8 +1253,9 @@ export class SpotlightCollector {
 			return;
 		}
 		if (message.role !== "assistant" || !state.experiment || typeof entry.id !== "string") return;
+		const entryId = entry.id;
 		const timestamp = entryTime(message.timestamp, entry.timestamp);
-		if (this.#emits) this.rows.requests.push({ sessionFile: this.#sessionFile, entryId: entry.id, timestamp });
+		if (this.#emits) this.rows.requests.push({ sessionFile: this.#sessionFile, entryId, timestamp });
 		if (!Array.isArray(message.content)) return;
 		const blocks = message.content.filter(
 			(block): block is Record<string, unknown> =>
@@ -1133,15 +1264,15 @@ export class SpotlightCollector {
 				typeof block.id === "string" &&
 				typeof block.name === "string",
 		);
-		for (const block of blocks) {
+		each(blocks, block => {
 			const seq = state.seq++;
 			const toolName = String(block.name).trim();
 			this.#noteCall(toolName, block.arguments);
-			if (!this.#emits) continue;
+			if (!this.#emits) return;
 			this.rows.calls.push({
 				sessionFile: this.#sessionFile,
 				toolCallId: String(block.id),
-				entryId: entry.id,
+				entryId,
 				timestamp,
 				seq,
 				toolName,
@@ -1150,7 +1281,7 @@ export class SpotlightCollector {
 				edits: editedPaths(toolName, block.arguments),
 				argTokens: toolName === "read" || toolName === "bash" ? null : argumentTokens(block.arguments),
 			});
-		}
+		});
 	}
 
 	#addShape(row: SpotlightShapeRow): void {

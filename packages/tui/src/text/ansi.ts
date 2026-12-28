@@ -8,17 +8,29 @@
  */
 
 import { escapeLength } from "@oh-my-pi/pi-utils/ansi-escape";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Call `visit` with the start and length of each complete escape sequence in `text`, in order. */
 export function forEachEscape(text: string, visit: (at: number, length: number) => void): void {
-	for (let i = text.indexOf("\x1b"); i !== -1; i = text.indexOf("\x1b", i)) {
-		const length = escapeLength(text, i);
-		if (length === 0) {
-			i++;
-			continue;
-		}
-		visit(i, length);
-		i += length;
+	{
+		let i = text.indexOf("\x1b");
+		const spin = (budget: number): Break | undefined => {
+			if (!(i !== -1)) return BREAK;
+			const length = escapeLength(text, i);
+			if (length === 0) {
+				i++;
+				{
+					i = text.indexOf("\x1b", i);
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			visit(i, length);
+			i += length;
+
+			i = text.indexOf("\x1b", i);
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 }
 
@@ -87,49 +99,60 @@ export class SgrState {
 	/** Apply every SGR sequence in `text`. */
 	feed(text: string): this {
 		if (!text.includes("\x1b[")) return this;
-		for (const token of tokens(text)) {
-			if (!token.escape) continue;
+		each(tokens(text), token => {
+			if (!token.escape) return;
 			const params = sgrParams(token.text);
 			if (params !== undefined) this.apply(params);
-		}
+		});
 		return this;
 	}
 
 	/** Apply the parameters of one SGR sequence. */
 	apply(params: string): void {
 		const parts = params.split(";");
-		for (let i = 0; i < parts.length; i++) {
-			const raw = parts[i]!;
-			if (raw.includes(":")) {
-				const head = Number(raw.slice(0, raw.indexOf(":")));
-				if (head === 38) this.#fg = raw;
-				else if (head === 48) this.#bg = raw;
-				else if (head === 58) this.#underlineColor = raw;
-				else if (head === 4) this.#attributes.add(4);
-				continue;
-			}
-			const code = raw === "" ? 0 : Number(raw);
-			if (code === 0) this.reset();
-			else if (code === 38 || code === 48 || code === 58) {
-				const mode = parts[i + 1];
-				const extra = mode === "5" ? 2 : mode === "2" ? 4 : 0;
-				if (extra === 0 || i + extra >= parts.length) break;
-				const value = parts.slice(i, i + extra + 1).join(";");
-				if (code === 38) this.#fg = value;
-				else if (code === 48) this.#bg = value;
-				else this.#underlineColor = value;
-				i += extra;
-			} else if (code === 39) this.#fg = undefined;
-			else if (code === 49) this.#bg = undefined;
-			else if (code === 59) this.#underlineColor = undefined;
-			else if ((code >= 30 && code <= 37) || (code >= 90 && code <= 97)) this.#fg = raw;
-			else if ((code >= 40 && code <= 47) || (code >= 100 && code <= 107)) this.#bg = raw;
-			else if (ATTRIBUTE_CODES.has(code)) this.#attributes.add(code);
-			else if (code === 21) this.#attributes.delete(4);
-			else if (code === 22) {
-				this.#attributes.delete(1);
-				this.#attributes.delete(2);
-			} else if (ATTRIBUTE_ON[code] !== undefined) this.#attributes.delete(ATTRIBUTE_ON[code]);
+		{
+			let i = 0;
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(i < parts.length)) return BREAK;
+				const raw = parts[i]!;
+				if (raw.includes(":")) {
+					const head = Number(raw.slice(0, raw.indexOf(":")));
+					if (head === 38) this.#fg = raw;
+					else if (head === 48) this.#bg = raw;
+					else if (head === 58) this.#underlineColor = raw;
+					else if (head === 4) this.#attributes.add(4);
+					{
+						i++;
+						return budget2 === 0 ? undefined : spin2(budget2 - 1);
+					}
+				}
+				const code = raw === "" ? 0 : Number(raw);
+				if (code === 0) this.reset();
+				else if (code === 38 || code === 48 || code === 58) {
+					const mode = parts[i + 1];
+					const extra = mode === "5" ? 2 : mode === "2" ? 4 : 0;
+					if (extra === 0 || i + extra >= parts.length) return BREAK;
+					const value = parts.slice(i, i + extra + 1).join(";");
+					if (code === 38) this.#fg = value;
+					else if (code === 48) this.#bg = value;
+					else this.#underlineColor = value;
+					i += extra;
+				} else if (code === 39) this.#fg = undefined;
+				else if (code === 49) this.#bg = undefined;
+				else if (code === 59) this.#underlineColor = undefined;
+				else if ((code >= 30 && code <= 37) || (code >= 90 && code <= 97)) this.#fg = raw;
+				else if ((code >= 40 && code <= 47) || (code >= 100 && code <= 107)) this.#bg = raw;
+				else if (ATTRIBUTE_CODES.has(code)) this.#attributes.add(code);
+				else if (code === 21) this.#attributes.delete(4);
+				else if (code === 22) {
+					this.#attributes.delete(1);
+					this.#attributes.delete(2);
+				} else if (ATTRIBUTE_ON[code] !== undefined) this.#attributes.delete(ATTRIBUTE_ON[code]);
+
+				i++;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
 		}
 	}
 

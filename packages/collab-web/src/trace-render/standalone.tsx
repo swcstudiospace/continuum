@@ -8,6 +8,7 @@ import {
 } from "@oh-my-pi/omp-stats/client/traces";
 import traceStyles from "@oh-my-pi/omp-stats/client/traces/traces.css" with { type: "text" };
 import { createRoot, type Root } from "react-dom/client";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Embedded transcripts and trace consumed by the standalone export element. */
 export interface ExportTraceSessionData {
@@ -114,11 +115,11 @@ export class OmpSessionTraceElement extends HTMLElement {
 		const theme = document.documentElement.dataset.theme;
 		this.dataset.theme = theme === "light" || theme === "dark" ? theme : this.#scheme.matches ? "light" : "dark";
 		const inherited = getComputedStyle(this.parentElement ?? document.documentElement);
-		for (const token of themeTokens) {
+		each(themeTokens, token => {
 			const value = inherited.getPropertyValue(token).trim();
 			if (value) this.style.setProperty(token, value);
 			else this.style.removeProperty(token);
-		}
+		});
 	};
 
 	#loadEntry: TraceEntryLoader = async (file, entryId, signal) => {

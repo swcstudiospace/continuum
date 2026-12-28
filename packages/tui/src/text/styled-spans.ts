@@ -17,6 +17,7 @@ import { type BackgroundKey, type ForegroundKey, isForegroundKey } from "../them
 import type { ResolvedTheme } from "../theme/theme";
 import { sgrParams, stripEscapes, tokens } from "./ansi";
 import { replaceTabs } from "./width";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Foreground keys in theme-file order: basic keys (`accent`, `success`, …) precede derived ones, so they win ties. */
 const FOREGROUND_NAMES: readonly ForegroundKey[] = Object.keys(DARK.colors).filter(isForegroundKey);
@@ -91,14 +92,14 @@ function sgrColorKey(sgr: string): string | undefined {
 function reverseFor(theme: ResolvedTheme): ThemeReverse {
 	if (reverseCache?.theme === theme) return reverseCache.reverse;
 	const reverse: ThemeReverse = { fg: new Map(), bg: new Map() };
-	for (const name of FOREGROUND_NAMES) {
+	each(FOREGROUND_NAMES, name => {
 		const key = theme.has(name) ? sgrColorKey(theme.fgSgr(name)) : undefined;
 		if (key !== undefined && !reverse.fg.has(key)) reverse.fg.set(key, name);
-	}
-	for (const name of BACKGROUND_NAMES) {
+	});
+	each(BACKGROUND_NAMES, name => {
 		const key = theme.has(name) ? sgrColorKey(theme.bgSgr(name)) : undefined;
 		if (key !== undefined && !reverse.bg.has(key)) reverse.bg.set(key, name);
-	}
+	});
 	reverseCache = { theme, reverse };
 	return reverse;
 }
@@ -116,38 +117,49 @@ interface SgrState {
 
 function applySgr(state: SgrState, raw: string): void {
 	const params = parseParams(raw);
-	for (let i = 0; i < params.length; i++) {
-		const code = params[i]!;
-		if (code === 0) {
-			state.bold = false;
-			state.dim = false;
-			state.italic = false;
-			state.strike = false;
-			state.inverse = false;
-			state.fg = undefined;
-			state.bg = undefined;
-		} else if (code === 1) state.bold = true;
-		else if (code === 2) state.dim = true;
-		else if (code === 3) state.italic = true;
-		else if (code === 7) state.inverse = true;
-		else if (code === 9) state.strike = true;
-		else if (code === 22) {
-			state.bold = false;
-			state.dim = false;
-		} else if (code === 23) state.italic = false;
-		else if (code === 27) state.inverse = false;
-		else if (code === 29) state.strike = false;
-		else if ((code >= 30 && code <= 37) || (code >= 90 && code <= 97)) state.fg = `b;${code}`;
-		else if (code === 39) state.fg = undefined;
-		else if ((code >= 40 && code <= 47) || (code >= 100 && code <= 107)) state.bg = `b;${code - 10}`;
-		else if (code === 49) state.bg = undefined;
-		else if (code === 38 || code === 48) {
-			const color = colorKey(params, i);
-			if (!color) continue;
-			if (code === 38) state.fg = color.key;
-			else state.bg = color.key;
-			i += color.consumed;
-		}
+	{
+		let i = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(i < params.length)) return BREAK;
+			const code = params[i]!;
+			if (code === 0) {
+				state.bold = false;
+				state.dim = false;
+				state.italic = false;
+				state.strike = false;
+				state.inverse = false;
+				state.fg = undefined;
+				state.bg = undefined;
+			} else if (code === 1) state.bold = true;
+			else if (code === 2) state.dim = true;
+			else if (code === 3) state.italic = true;
+			else if (code === 7) state.inverse = true;
+			else if (code === 9) state.strike = true;
+			else if (code === 22) {
+				state.bold = false;
+				state.dim = false;
+			} else if (code === 23) state.italic = false;
+			else if (code === 27) state.inverse = false;
+			else if (code === 29) state.strike = false;
+			else if ((code >= 30 && code <= 37) || (code >= 90 && code <= 97)) state.fg = `b;${code}`;
+			else if (code === 39) state.fg = undefined;
+			else if ((code >= 40 && code <= 47) || (code >= 100 && code <= 107)) state.bg = `b;${code - 10}`;
+			else if (code === 49) state.bg = undefined;
+			else if (code === 38 || code === 48) {
+				const color = colorKey(params, i);
+				if (!color) {
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+				if (code === 38) state.fg = color.key;
+				else state.bg = color.key;
+				i += color.consumed;
+			}
+
+			i++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 }
 
@@ -206,19 +218,19 @@ export function styledSpans(styled: string): TspSpan[] {
 		bg: undefined,
 		href: undefined,
 	};
-	for (const token of tokens(styled)) {
+	each(tokens(styled), token => {
 		if (!token.escape) {
 			pushSpan(spans, token.text, styleTokens(state, reverse), state.href);
-			continue;
+			return;
 		}
 		const sgr = sgrParams(token.text);
 		if (sgr !== undefined) {
 			applySgr(state, sgr);
-			continue;
+			return;
 		}
 		const link = HYPERLINK.exec(token.text);
 		if (link) state.href = link[1] === "" ? undefined : link[1];
-	}
+	});
 	return spans;
 }
 

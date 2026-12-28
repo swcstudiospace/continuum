@@ -5,6 +5,7 @@
 import type { PickResult, Rect, Size } from "../messages";
 import { afterFrames, el } from "./dom";
 import type { Point } from "./motion";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A drag smaller than this in either axis is a click: capture the whole viewport. */
 const REGION_MIN_PX = 10;
@@ -43,7 +44,8 @@ function place(node: HTMLElement, x: number, y: number): void {
 /** The instruction pill: `parts` and the way out, separated by dots. */
 function hint(...parts: string[]): HTMLElement {
 	const node = el("div", "hint glass");
-	for (const part of parts) node.append(part, el("span", "sep", "·"));
+	each(parts, (part) => { node.append(part, el("span", "sep", "·"));
+});
 	node.append(el("kbd", "", "Esc"), " to cancel");
 	return node;
 }
@@ -121,11 +123,17 @@ export class Picker {
 	/** The page element under a viewport point, looking through the scrim and into open shadow roots. */
 	#elementAt(point: Point): Element | null {
 		let found = document.elementsFromPoint(point.x, point.y).find(element => element !== this.#host) ?? null;
-		while (found?.shadowRoot) {
+		{
+const spin = (budget: number): Break | undefined => {
+if (!found?.shadowRoot) return BREAK;
 			const inner = found.shadowRoot.elementFromPoint(point.x, point.y);
-			if (!inner || inner === found) break;
+			if (!inner || inner === found) return BREAK;
 			found = inner;
-		}
+		
+return budget === 0 ? undefined : spin(budget - 1);
+};
+unfold(() => spin(64));
+}
 		return found;
 	}
 

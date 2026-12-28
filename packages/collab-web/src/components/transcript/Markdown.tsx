@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { escapeHtml } from "../../lib/format";
 import { mathExtension } from "./math";
+import { type Break, type Returned, BREAK, first, forInKeys, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 function unescapeHtml(raw: string): string {
 	const parseCodePoint = (value: number): string => {
@@ -122,28 +123,39 @@ function stableTokenCount(src: string, tokens: readonly Token[]): { count: numbe
 	let pos = 0;
 	let count = 0;
 	let end = 0;
-	for (let i = 0; i < tokens.length; i++) {
-		const raw = tokens[i]!.raw;
-		const tokenEnd = pos + raw.length;
-		if (tokenEnd > mathLimit) break;
-		// The break must be followed by real block content: at end of text the
-		// next line is unknown; a leading space or newline, or a line of other
-		// whitespace, joins the blank run in front of the cut.
-		if (raw.endsWith("\n\n") && tokenEnd < src.length) {
-			const next = src.charCodeAt(tokenEnd);
-			WHITESPACE_LINE.lastIndex = tokenEnd;
-			const prev = i > 0 ? tokens[i - 1] : undefined;
-			if (
-				next !== 0x20 &&
-				next !== 0x0a &&
-				WHITESPACE_LINE.exec(src) === null &&
-				(prev?.type !== "list" || !listMayContinueAt(src, tokenEnd, prev.raw))
-			) {
-				count = i + 1;
-				end = tokenEnd;
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < tokens.length)) return BREAK;
+			const raw = tokens[i]!.raw;
+			const tokenEnd = pos + raw.length;
+			if (tokenEnd > mathLimit) return BREAK;
+			// The break must be followed by real block content: at end of text the
+			// next line is unknown; a leading space or newline, or a line of other
+			// whitespace, joins the blank run in front of the cut.
+			if (raw.endsWith("\n\n") && tokenEnd < src.length) {
+				const next = src.charCodeAt(tokenEnd);
+				WHITESPACE_LINE.lastIndex = tokenEnd;
+				const prev = i > 0 ? tokens[i - 1] : undefined;
+				if (
+					next !== 0x20 &&
+					next !== 0x0a &&
+					WHITESPACE_LINE.exec(src) === null &&
+					(prev?.type !== "list" || !listMayContinueAt(src, tokenEnd, prev.raw))
+				) {
+					count = i + 1;
+					end = tokenEnd;
+				}
 			}
-		}
-		pos = tokenEnd;
+			pos = tokenEnd;
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return { count, end };
 }
@@ -172,8 +184,17 @@ export function renderStreamingMarkdown(
 		// A reference definition resolves links anywhere, including the frozen
 		// prefix, which was lexed without it; with no prefix, `tokens` already
 		// lexed the whole text with its definitions.
-		for (const _label in tokens.links) {
-			return { html: base === NO_PREFIX ? md.parser(tokens) : renderMarkdown(text), prefix: NO_PREFIX };
+		{
+			const walked = first(
+				forInKeys(tokens.links),
+				(_label): Returned<{ html: string; prefix: FrozenMarkdownPrefix }> | undefined => {
+					return returning({
+						html: base === NO_PREFIX ? md.parser(tokens) : renderMarkdown(text),
+						prefix: NO_PREFIX,
+					});
+				},
+			);
+			if (walked) return walked.value;
 		}
 		const { count, end } = stableTokenCount(rest, tokens);
 		if (count === 0) return { html: base.html + md.parser(tokens), prefix: base };
@@ -225,7 +246,14 @@ export const StreamingMarkdown = memo(function StreamingMarkdown({ text }: { tex
 		prefixRef.current = prefix;
 		const applied = appliedRef.current;
 		if (applied !== null && (prefix === applied.prefix || prefix.html.startsWith(applied.prefix.html))) {
-			while (root.childNodes.length > applied.nodeCount) root.lastChild!.remove();
+			{
+				const spin2 = (budget2: number): Break | undefined => {
+					if (!(root.childNodes.length > applied.nodeCount)) return BREAK;
+					root.lastChild!.remove();
+					return budget2 === 0 ? undefined : spin2(budget2 - 1);
+				};
+				unfold(() => spin2(64));
+			}
 			if (prefix !== applied.prefix) {
 				root.insertAdjacentHTML("beforeend", prefix.html.slice(applied.prefix.html.length));
 				appliedRef.current = { prefix, nodeCount: root.childNodes.length };

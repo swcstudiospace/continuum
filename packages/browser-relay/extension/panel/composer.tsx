@@ -3,6 +3,7 @@
  * with Actions, queued pill, model chip and Send/Stop, plus the slash menu that opens above it.
  */
 import { AskOptions } from "@oh-my-pi/collab-web/src/components/shell/AskOptions";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 import { slashCommandName } from "@oh-my-pi/pi-utils/slash-command";
 import type { CollabUiRequest, ImageContent } from "@oh-my-pi/pi-wire";
 import {
@@ -304,7 +305,7 @@ export function Composer(props: ComposerProps): ReactNode {
 
 	const addFiles = useCallback(
 		(files: readonly File[]): void => {
-			for (const file of files) {
+			each(files, file => {
 				const id = ++nextId.current;
 				setAttachments(list => [...list, { id, status: "uploading" }]);
 				prepareImage(file).then(
@@ -312,7 +313,7 @@ export function Composer(props: ComposerProps): ReactNode {
 					error =>
 						patch(id, { status: "error", error: error instanceof NotAnImageError ? "Not an image" : "Failed" }),
 				);
-			}
+			});
 		},
 		[patch],
 	);
@@ -563,8 +564,8 @@ export function Composer(props: ComposerProps): ReactNode {
 				onSelect: run({ kind: "compact" }),
 			});
 		if (session?.kind !== "collab") {
-			for (const { name, label, icon: Icon } of SPEED_COMMANDS) {
-				if (!matches(name)) continue;
+			each(SPEED_COMMANDS, ({ name, label, icon: Icon }) => {
+				if (!matches(name)) return;
 				commands.push({
 					kind: "item",
 					id: `cmd-${name}`,
@@ -573,7 +574,7 @@ export function Composer(props: ComposerProps): ReactNode {
 					icon: <Icon size={16} />,
 					onSelect: run({ kind: "speed", text: `/${name}`, tabs: promptTabs }),
 				});
-			}
+			});
 		}
 		if (canSwitchModel && matches("model", "switch"))
 			commands.push({

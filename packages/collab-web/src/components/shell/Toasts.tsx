@@ -2,6 +2,7 @@ import { X } from "lucide-react";
 import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
 import type { Notice } from "../../lib/client";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const INFO_TTL_MS = 4000;
 const WARNING_TTL_MS = 8000;
@@ -13,8 +14,8 @@ export function Toasts({ notices }: { notices: readonly Notice[] }): ReactNode {
 
 	useEffect(() => {
 		const timers: number[] = [];
-		for (const n of notices) {
-			if (n.level === "error" || dismissed.has(n.id)) continue;
+		each(notices, n => {
+			if (n.level === "error" || dismissed.has(n.id)) return;
 			const ttl = n.level === "info" ? INFO_TTL_MS : WARNING_TTL_MS;
 			const remaining = n.at + ttl - Date.now();
 			timers.push(
@@ -30,9 +31,11 @@ export function Toasts({ notices }: { notices: readonly Notice[] }): ReactNode {
 					Math.max(0, remaining),
 				),
 			);
-		}
+		});
 		return () => {
-			for (const t of timers) window.clearTimeout(t);
+			each(timers, t => {
+				window.clearTimeout(t);
+			});
 		};
 	}, [notices, dismissed]);
 

@@ -61,6 +61,7 @@ import { shakeDeltaMarker } from "../../../../coding-agent/src/session/compactio
 import { errorMessage, isRecord } from "@oh-my-pi/pi-utils/type-guards";
 import type { RpcSessionInfo } from "../../messages";
 import type { PanelModel, PanelSession, PanelSnapshot, PanelThinking, PanelWorker, QueuedDraft } from "../session";
+import { each, drain } from "@oh-my-pi/pi-continuum/unfold";
 
 const MAX_NOTICES = 50;
 /** Coalescing window for high-rate events: about one display frame. */
@@ -401,7 +402,8 @@ export class RpcPanelSession implements PanelSession {
 			this.#frameTimer = null;
 		}
 		const error = new Error("the panel left this session");
-		for (const pending of this.#pending.values()) pending.reject(error);
+		each(this.#pending.values(), (pending) => { pending.reject(error);
+});
 		this.#pending.clear();
 		this.#listeners.clear();
 	}
@@ -460,14 +462,19 @@ export class RpcPanelSession implements PanelSession {
 			return;
 		}
 		this.#entriesBusy = true;
-		try {
-			do {
+		// One load always runs; another for each request that arrived during it, unless the session ended.
+		let first = true;
+		await drain(
+			() => first || (this.#entriesDirty && this.#phase !== "ended"),
+			async () => {
+				first = false;
 				this.#entriesDirty = false;
 				await this.#fetchEntries();
-			} while (this.#entriesDirty && this.#phase !== "ended");
-		} finally {
-			this.#entriesBusy = false;
-		}
+			},
+			() => {
+				this.#entriesBusy = false;
+			},
+		);
 	}
 
 	async #fetchEntries(): Promise<void> {
@@ -515,8 +522,12 @@ export class RpcPanelSession implements PanelSession {
 			return;
 		}
 		this.#stateBusy = true;
-		try {
-			do {
+		// One load always runs; another for each request that arrived during it, unless the session ended.
+		let first = true;
+		await drain(
+			() => first || (this.#stateDirty && this.#phase !== "ended"),
+			async () => {
+				first = false;
 				this.#stateDirty = false;
 				const response = await this.#call({ type: "get_state" });
 				if (response.command !== "get_state") throw new Error("unexpected response to get_state");
@@ -535,10 +546,11 @@ export class RpcPanelSession implements PanelSession {
 				}
 				this.#rebuildState();
 				this.#commit();
-			} while (this.#stateDirty && this.#phase !== "ended");
-		} finally {
-			this.#stateBusy = false;
-		}
+			},
+			() => {
+				this.#stateBusy = false;
+			},
+		);
 	}
 
 	#rebuildState(): void {
@@ -832,7 +844,8 @@ export class RpcPanelSession implements PanelSession {
 		this.#uiRequests = [];
 		this.#rebuildState();
 		const error = new Error(reason);
-		for (const pending of this.#pending.values()) pending.reject(error);
+		each(this.#pending.values(), (pending) => { pending.reject(error);
+});
 		this.#pending.clear();
 		this.#commit();
 	}
@@ -880,6 +893,7 @@ export class RpcPanelSession implements PanelSession {
 			this.#frameTimer = null;
 		}
 		this.#snapshot = this.#buildSnapshot();
-		for (const listener of this.#listeners) listener();
+		each(this.#listeners, (listener) => { listener();
+});
 	}
 }

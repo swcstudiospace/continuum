@@ -7,17 +7,18 @@ import type { ReactNode } from "react";
 import { Badge, Badges, InvalidArg, Kv, KvGrid, Note, PathText, ResultImages, ResultText, Row } from "../parts";
 import type { ToolRenderer, ToolRenderProps, ToolResultBlock, ToolResultLike } from "../types";
 import { detailsRecord, isRecord, normalizeWs, resultImagesOf, str, truncate } from "../util";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Result with `details.images` (`{data, mimeType}[]`) appended as image blocks. */
 function withDetailImages(result: ToolResultLike | undefined): ToolResultLike | undefined {
 	const details = detailsRecord(result);
 	if (!result || !details || !Array.isArray(details.images)) return result;
 	const extra: ToolResultBlock[] = [];
-	for (const img of details.images) {
+	each(details.images, img => {
 		if (isRecord(img) && typeof img.data === "string" && typeof img.mimeType === "string") {
 			extra.push({ type: "image", data: img.data, mimeType: img.mimeType });
 		}
-	}
+	});
 	if (extra.length === 0) return result;
 	return { content: [...result.content, ...extra], details: result.details, isError: result.isError };
 }
@@ -60,9 +61,9 @@ function Body({ args, result }: ToolRenderProps): ReactNode {
 	const revised = str(details?.revisedPrompt);
 	const paths: string[] = [];
 	if (details && Array.isArray(details.imagePaths)) {
-		for (const p of details.imagePaths) {
+		each(details.imagePaths, p => {
 			if (typeof p === "string") paths.push(p);
-		}
+		});
 	}
 	const merged = withDetailImages(result);
 	const hasImages = resultImagesOf(merged).length > 0;

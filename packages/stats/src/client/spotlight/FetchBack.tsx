@@ -11,6 +11,7 @@ import type {
 import { Card } from "../ui";
 import { GroupLegend, MoreTools } from "./chips";
 import { CUT_GROUP, CUT_GROUPS, foldTools, formatShare, GAP_BINS, toolIcon, toolsBySaving } from "./meta";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Vertical spread of a row's marks, so overlapping intervals stay readable. */
 const MARK_OFFSET: Record<SpotlightCutGroup, number> = {
@@ -40,7 +41,9 @@ export interface FetchBackProps {
 export function FetchBack({ stats, stale }: FetchBackProps) {
 	const [expanded, setExpanded] = useState(false);
 	const cells = new Map<string, SpotlightFetchBackCell>();
-	for (const cell of stats.fetchBack) cells.set(`${cell.tool}/${cell.group}`, cell);
+	each(stats.fetchBack, cell => {
+		cells.set(`${cell.tool}/${cell.group}`, cell);
+	});
 	const measured = new Set(stats.fetchBack.filter(cell => cell.results > 0).map(cell => cell.tool));
 	const { listed, rest } = foldTools(toolsBySaving(stats).filter(tool => measured.has(tool)));
 	// Only reads were gated, and only while pi's former edit gate ran: the legend names the group where it has results.
@@ -49,13 +52,13 @@ export function FetchBack({ stats, stale }: FetchBackProps) {
 	);
 
 	const rows: DotWhiskerRow[] = [];
-	for (const tool of expanded ? [...listed, ...rest] : listed) {
+	each(expanded ? [...listed, ...rest] : listed, tool => {
 		const Icon = toolIcon(tool);
 		const groups = CUT_GROUPS.flatMap(group => {
 			const cell = cells.get(`${tool}/${group}`);
 			return cell !== undefined && cell.results > 0 ? [cell] : [];
 		});
-		if (groups.length === 0) continue;
+		if (groups.length === 0) return;
 		const byGroup = new Map(groups.map(cell => [cell.group, cell]));
 		const applied = byGroup.get("applied");
 		const marks: DotWhiskerMark[] = groups.map(cell => ({
@@ -96,7 +99,7 @@ export function FetchBack({ stats, stale }: FetchBackProps) {
 				</>
 			),
 		});
-	}
+	});
 
 	return (
 		<Card
@@ -127,16 +130,16 @@ function GapPanel({ tool, counts }: { tool: SpotlightTool; counts: readonly Spot
 	const byBin = new Map(counts.map(c => [c.gap, c]));
 	let applied = 0;
 	let holdout = 0;
-	for (const c of counts) {
+	each(counts, c => {
 		applied += c.applied;
 		holdout += c.holdout;
-	}
+	});
 	const totals: Record<GapGroup, number> = { applied, holdout };
 	let top = 0;
-	for (const c of counts) {
+	each(counts, c => {
 		if (applied > 0) top = Math.max(top, c.applied / applied);
 		if (holdout > 0) top = Math.max(top, c.holdout / holdout);
-	}
+	});
 
 	return (
 		<section className="spot-gap" aria-label={`${tool} fetch-back gaps`}>

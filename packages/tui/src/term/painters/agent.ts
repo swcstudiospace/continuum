@@ -10,6 +10,7 @@ import { type Block, definePainter, EMPTY_BLOCK, type PaintContext } from "../pa
 import { formatDuration } from "./elapsed";
 import { styledText } from "./layout";
 import { spinnerFrame } from "./spinner";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const STATUS: Record<TspAgentProps["status"], { readonly symbol: string; readonly color: string }> = {
 	pending: { symbol: "status.pending", color: "muted" },
@@ -51,7 +52,9 @@ definePainter("agent", (node, cx): Block => {
 	const theme = cx.theme;
 	let head = `${glyph(props, cx)} ${theme.style("strong", props.name)}`;
 	if (props.agent) head += ` ${theme.fg("dim", `⟦${props.agent}⟧`)}`;
-	for (const badge of props.badges ?? []) head += ` ${theme.fg(badge.tone ?? "muted", `[${badge.text}]`)}`;
+	each(props.badges ?? [], badge => {
+		head += ` ${theme.fg(badge.tone ?? "muted", `[${badge.text}]`)}`;
+	});
 	if (props.task !== undefined) head += ` ${theme.fg("muted", styledText(theme, props.task))}`;
 	const meta = facts(props);
 	if (meta.length > 0) head += ` ${theme.fg("dim", meta.join(" · "))}`;
@@ -67,9 +70,11 @@ definePainter("agent", (node, cx): Block => {
 			),
 		);
 	if (!props.collapsed) {
-		for (const child of node.children()) {
-			for (const row of cx.paint(child, Math.max(1, cx.width - 2)).rows) rows.push(`  ${row}`);
-		}
+		each(node.children(), child => {
+			each(cx.paint(child, Math.max(1, cx.width - 2)).rows, row => {
+				rows.push(`  ${row}`);
+			});
+		});
 	}
 	return { rows };
 });

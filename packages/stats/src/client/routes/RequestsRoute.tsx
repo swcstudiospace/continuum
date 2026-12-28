@@ -31,6 +31,7 @@ import {
 	StatGrid,
 	TableSkeleton,
 } from "../ui";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface RequestsRouteProps {
 	active: boolean;
@@ -60,7 +61,9 @@ export function RequestsRoute({ active, range, onRequestClick }: RequestsRoutePr
 		// rows belong to a smaller limit that is being replaced.
 		const complete = !log.stale && (rows.length < limit || (cutoff !== null && inRange.length < rows.length));
 		const counts: Record<StatusFilter, number> = { all: inRange.length, ok: 0, aborted: 0, failed: 0 };
-		for (const row of inRange) counts[requestStatus(row)]++;
+		each(inRange, row => {
+			counts[requestStatus(row)]++;
+		});
 		return { loaded: rows.length, inRange, complete, counts, summary: summarizeRequests(inRange) };
 	}, [log.data, log.stale, limit, meta.spanMs]);
 

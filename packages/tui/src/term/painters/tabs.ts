@@ -12,6 +12,7 @@ import { truncate, visibleWidth } from "../../text/width";
 import { type Block, definePainter, EMPTY_BLOCK } from "../paint";
 import "../widgets/tabs";
 import { styledText } from "./layout";
+import { type Break, BREAK, each, first, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One tab of a strip. */
 export interface TabStripItem {
@@ -56,9 +57,20 @@ export function tabBar(
 	};
 	const chunksFor = (labels: readonly string[]): { text: string; tab?: number }[] => {
 		const chunks: { text: string; tab?: number }[] = [];
-		for (let i = 0; i < tabs.length; i++) {
-			chunks.push({ text: style(tabs[i]!, i, ` ${labels[i]} `), tab: i });
-			if (i < tabs.length - 1) chunks.push({ text: "  " });
+		{
+			let cursor = 0;
+			const spin = (i: number, budget: number): Break | undefined => {
+				if (!(i < tabs.length)) return BREAK;
+				chunks.push({ text: style(tabs[i]!, i, ` ${labels[i]} `), tab: i });
+				if (i < tabs.length - 1) chunks.push({ text: "  " });
+
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 		return chunks;
 	};
@@ -72,20 +84,20 @@ export function tabBar(
 			.map((_, index) => index)
 			.filter(index => index !== activeIndex && tabs[index]!.short !== undefined)
 			.sort((a, b) => Math.abs(b - activeIndex) - Math.abs(a - activeIndex));
-		for (const index of order) {
+		first(order, index => {
 			labels[index] = tabs[index]!.short!;
 			chunks = chunksFor(labels);
-			if (total(chunks) <= max) break;
-		}
+			if (total(chunks) <= max) return BREAK;
+		});
 	}
 
 	const rows: string[] = [];
 	const zones: TabZone[] = [];
 	let line = "";
 	let used = 0;
-	for (const chunk of chunks) {
+	each(chunks, chunk => {
 		const cells = visibleWidth(chunk.text);
-		if (cells <= 0) continue;
+		if (cells <= 0) return;
 		if (cells > max) {
 			if (line) {
 				rows.push(line);
@@ -94,7 +106,7 @@ export function tabBar(
 			}
 			if (chunk.tab !== undefined) zones.push({ id: tabs[chunk.tab]!.id, row: rows.length, start: 0, end: max });
 			rows.push(truncate(chunk.text, max));
-			continue;
+			return;
 		}
 		if (used > 0 && used + cells > max) {
 			rows.push(line);
@@ -105,7 +117,7 @@ export function tabBar(
 			zones.push({ id: tabs[chunk.tab]!.id, row: rows.length, start: used, end: used + cells });
 		line += chunk.text;
 		used += cells;
-	}
+	});
 	if (line) rows.push(line);
 	if (rows.length === 0) rows.push("");
 	return { rows, zones };

@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import { STREAM_RESET } from "./ansi";
 import type { OutputSink } from "./writer";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The stream surface a sink writes to (process.stdout satisfies it). */
 export interface TtyStream {
@@ -66,7 +67,19 @@ const OSC52 = /\x1b\]52;([^;\x07\x1b]*);([^\x07\x1b]*)(\x07|\x1b\\)/g;
 /** Whether the ESC at `at` is a real one, not the second of a pair a tmux passthrough doubles. */
 function realEsc(code: (i: number) => number, at: number): boolean {
 	let run = 0;
-	for (let i = at - 1; i >= 0 && code(i) === 0x1b; i--) run++;
+	{
+		let cursor = at - 1;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i >= 0 && code(i) === 0x1b)) return BREAK;
+			run++;
+			if (budget === 0) {
+				cursor = i - 1;
+				return;
+			}
+			return spin(i - 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
+	}
 	return run % 2 === 0;
 }
 
@@ -95,40 +108,60 @@ export function chunkForConPTY(data: string, max: number = CONPTY_CHUNK_BYTES): 
 	const code = (i: number): number => data.charCodeAt(i);
 	const chunks: string[] = [];
 	let pos = 0;
-	while (pos < data.length) {
-		// Furthest code point boundary `i` whose UTF-8 prefix from `pos` fits `max` (at least one code point).
-		let bytes = 0;
-		let i = pos;
-		while (i < data.length) {
-			const cu = data.charCodeAt(i);
-			let unitBytes = 3;
-			let units = 1;
-			if (cu < 0x80) unitBytes = 1;
-			else if (cu < 0x800) unitBytes = 2;
-			else if (cu >= 0xd800 && cu < 0xdc00) {
-				const next = data.charCodeAt(i + 1);
-				if (next >= 0xdc00 && next < 0xe000) {
-					unitBytes = 4;
-					units = 2;
+	{
+		const spin4 = (budget2: number): Break | undefined => {
+			if (!(pos < data.length)) return BREAK;
+			{
+				// Furthest code point boundary `i` whose UTF-8 prefix from `pos` fits `max` (at least one code point).
+				let bytes = 0;
+				let i = pos;
+				{
+					const spin2 = (budget3: number): Break | undefined => {
+						if (!(i < data.length)) return BREAK;
+						const cu = data.charCodeAt(i);
+						let unitBytes = 3;
+						let units = 1;
+						if (cu < 0x80) unitBytes = 1;
+						else if (cu < 0x800) unitBytes = 2;
+						else if (cu >= 0xd800 && cu < 0xdc00) {
+							const next = data.charCodeAt(i + 1);
+							if (next >= 0xdc00 && next < 0xe000) {
+								unitBytes = 4;
+								units = 2;
+							}
+						}
+						if (bytes + unitBytes > max && i > pos) return BREAK;
+						bytes += unitBytes;
+						i += units;
+
+						return budget3 === 0 ? undefined : spin2(budget3 - 1);
+					};
+					unfold(() => spin2(64));
 				}
+				if (i >= data.length) {
+					chunks.push(data.slice(pos));
+					return BREAK;
+				}
+				// Latest point a write may end at, searched back from the window's end: it sits near the end
+				// for row-structured output. A split surrogate pair never qualifies, so every index is safe to probe.
+				let cut = i;
+				{
+					const spin3 = (budget4: number): Break | undefined => {
+						if (!(cut > pos && !mayEndBefore(code, cut))) return BREAK;
+						cut--;
+						return budget4 === 0 ? undefined : spin3(budget4 - 1);
+					};
+					unfold(() => spin3(64));
+				}
+				let end = cut > pos ? cut : i;
+				// A hard cut between `\r` and `\n` moves before the `\r`.
+				if (end === i && data.charCodeAt(i) === 0x0a && data.charCodeAt(i - 1) === 0x0d && i - 1 > pos) end = i - 1;
+				chunks.push(data.slice(pos, end));
+				pos = end;
 			}
-			if (bytes + unitBytes > max && i > pos) break;
-			bytes += unitBytes;
-			i += units;
-		}
-		if (i >= data.length) {
-			chunks.push(data.slice(pos));
-			break;
-		}
-		// Latest point a write may end at, searched back from the window's end: it sits near the end
-		// for row-structured output. A split surrogate pair never qualifies, so every index is safe to probe.
-		let cut = i;
-		while (cut > pos && !mayEndBefore(code, cut)) cut--;
-		let end = cut > pos ? cut : i;
-		// A hard cut between `\r` and `\n` moves before the `\r`.
-		if (end === i && data.charCodeAt(i) === 0x0a && data.charCodeAt(i - 1) === 0x0d && i - 1 > pos) end = i - 1;
-		chunks.push(data.slice(pos, end));
-		pos = end;
+			return budget2 === 0 ? undefined : spin4(budget2 - 1);
+		};
+		unfold(() => spin4(64));
 	}
 	return chunks;
 }
@@ -141,8 +174,9 @@ const ASYNC_WRITE_CHUNK_BYTES = 64 * 1024;
  */
 function asyncWriteEnd(buf: Uint8Array, from: number, end: number): number {
 	const code = (i: number): number => buf[i] ?? -1;
-	for (let at = end; at > from; at--) if (mayEndBefore(code, at)) return at;
-	return end;
+	// A native walk: output without a boundary searches the whole 64 KiB chunk.
+	const found = buf.subarray(from, end).findLastIndex((_, i) => mayEndBefore(code, from + i + 1));
+	return found < 0 ? end : from + found + 1;
 }
 
 const EAGAIN_RETRY_MS = 4;
@@ -154,33 +188,41 @@ const SYNC_SLEEP_CELL = new Int32Array(new SharedArrayBuffer(4));
 function resolveWaiters(waiters: (() => void)[]): void {
 	if (waiters.length === 0) return;
 	const pending = waiters.splice(0, waiters.length);
-	for (const cb of pending) cb();
+	each(pending, cb => {
+		cb();
+	});
 }
 
 function writeSyncAll(fd: number, buf: Buffer): void {
 	let offset = 0;
 	let eagainSince = -1;
-	while (offset < buf.byteLength) {
-		try {
-			const written = fs.writeSync(fd, buf, offset, buf.byteLength - offset, null);
-			if (written <= 0) {
-				throw new Error("fs.writeSync wrote 0 bytes");
-			}
-			offset += written;
-			eagainSince = -1;
-		} catch (err) {
-			const code = (err as NodeJS.ErrnoException).code;
-			if (code === "EINTR") continue;
-			if (code === "EAGAIN" || code === "EWOULDBLOCK") {
-				const now = performance.now();
-				if (eagainSince < 0) eagainSince = now;
-				if (now - eagainSince < MAX_SYNC_EAGAIN_MS) {
-					Atomics.wait(SYNC_SLEEP_CELL, 0, 0, SYNC_EAGAIN_SLEEP_MS);
-					continue;
+	{
+		const spin6 = (budget6: number): Break | undefined => {
+			if (!(offset < buf.byteLength)) return BREAK;
+			try {
+				const written = fs.writeSync(fd, buf, offset, buf.byteLength - offset, null);
+				if (written <= 0) {
+					throw new Error("fs.writeSync wrote 0 bytes");
 				}
+				offset += written;
+				eagainSince = -1;
+			} catch (err) {
+				const code = (err as NodeJS.ErrnoException).code;
+				if (code === "EINTR") return budget6 === 0 ? undefined : spin6(budget6 - 1);
+				if (code === "EAGAIN" || code === "EWOULDBLOCK") {
+					const now = performance.now();
+					if (eagainSince < 0) eagainSince = now;
+					if (now - eagainSince < MAX_SYNC_EAGAIN_MS) {
+						Atomics.wait(SYNC_SLEEP_CELL, 0, 0, SYNC_EAGAIN_SLEEP_MS);
+						return budget6 === 0 ? undefined : spin6(budget6 - 1);
+					}
+				}
+				throw err;
 			}
-			throw err;
-		}
+
+			return budget6 === 0 ? undefined : spin6(budget6 - 1);
+		};
+		unfold(() => spin6(64));
 	}
 }
 
@@ -216,7 +258,9 @@ export function streamSink(stream: TtyStream = process.stdout, options: StreamSi
 		return {
 			write(data) {
 				if (data.length > CONPTY_CHUNK_BYTES / 4 && conpty?.()) {
-					for (const chunk of chunkForConPTY(data)) stream.write(chunk);
+					each(chunkForConPTY(data), chunk => {
+						stream.write(chunk);
+					});
 				} else {
 					stream.write(data);
 				}
@@ -250,9 +294,20 @@ export function streamSink(stream: TtyStream = process.stdout, options: StreamSi
 	/** Queued bytes not yet handed to the OS, in order. */
 	const unsent = (): Buffer[] => {
 		const parts: Buffer[] = [];
-		for (let i = 0; i < queue.length; i++) {
-			const from = i === 0 ? headOffset + inFlightBytes : 0;
-			if (from < queue[i]!.byteLength) parts.push(from === 0 ? queue[i]! : queue[i]!.subarray(from));
+		{
+			let cursor3 = 0;
+			const spin7 = (i: number, budget7: number): Break | undefined => {
+				if (!(i < queue.length)) return BREAK;
+				const from = i === 0 ? headOffset + inFlightBytes : 0;
+				if (from < queue[i]!.byteLength) parts.push(from === 0 ? queue[i]! : queue[i]!.subarray(from));
+
+				if (budget7 === 0) {
+					cursor3 = i + 1;
+					return;
+				}
+				return spin7(i + 1, budget7 - 1);
+			};
+			unfold(() => spin7(cursor3, 64));
 		}
 		return parts;
 	};
@@ -268,7 +323,9 @@ export function streamSink(stream: TtyStream = process.stdout, options: StreamSi
 			try {
 				const text = Buffer.concat(parts).toString("utf8");
 				if (text.length > CONPTY_CHUNK_BYTES / 4 && conpty?.()) {
-					for (const piece of chunkForConPTY(text)) ok = stream.write(piece);
+					each(chunkForConPTY(text), piece => {
+						ok = stream.write(piece);
+					});
 				} else {
 					ok = stream.write(text);
 				}
@@ -318,10 +375,21 @@ export function streamSink(stream: TtyStream = process.stdout, options: StreamSi
 			const parts: Buffer[] = [headOffset === 0 ? first : first.subarray(headOffset)];
 			let total = firstRemaining;
 			let removeCount = 1;
-			for (let i = 1; i < queue.length && total + queue[i]!.byteLength <= ASYNC_WRITE_CHUNK_BYTES; i++) {
-				parts.push(queue[i]!);
-				total += queue[i]!.byteLength;
-				removeCount++;
+			{
+				let cursor4 = 1;
+				const spin8 = (i: number, budget8: number): Break | undefined => {
+					if (!(i < queue.length && total + queue[i]!.byteLength <= ASYNC_WRITE_CHUNK_BYTES)) return BREAK;
+					parts.push(queue[i]!);
+					total += queue[i]!.byteLength;
+					removeCount++;
+
+					if (budget8 === 0) {
+						cursor4 = i + 1;
+						return;
+					}
+					return spin8(i + 1, budget8 - 1);
+				};
+				unfold(() => spin8(cursor4, 64));
 			}
 			const merged = Buffer.concat(parts, total);
 			queue.splice(0, removeCount, merged);
@@ -352,7 +420,9 @@ export function streamSink(stream: TtyStream = process.stdout, options: StreamSi
 					if (queuedBytes === 0) {
 						const flushes = flushWaiters.splice(0, flushWaiters.length);
 						resolveWaiters(drainWaiters);
-						for (const cb of flushes) cb();
+						each(flushes, cb => {
+							cb();
+						});
 					} else if (!syncMode && writeError === undefined) {
 						pump();
 					}
@@ -396,7 +466,9 @@ export function streamSink(stream: TtyStream = process.stdout, options: StreamSi
 				if (queuedBytes === 0) {
 					const flushes = flushWaiters.splice(0, flushWaiters.length);
 					resolveWaiters(drainWaiters);
-					for (const cb of flushes) cb();
+					each(flushes, cb => {
+						cb();
+					});
 				}
 			});
 		} catch (err) {
@@ -413,7 +485,9 @@ export function streamSink(stream: TtyStream = process.stdout, options: StreamSi
 	const finishPendingWrites = (sync: boolean, queued: QueuedBytes): SyncWritesResult => {
 		const parts = writeError === undefined ? unsent() : [];
 		let unsentBytes = 0;
-		for (const part of parts) unsentBytes += part.byteLength;
+		each(parts, part => {
+			unsentBytes += part.byteLength;
+		});
 		// An async drop keeps a small idle tail queued; its EAGAIN retry must stay armed to write it.
 		if (!sync && inFlightBytes === 0 && unsentBytes <= SMALL_SYNC_TAIL_BYTES) return "flushed";
 		if (retryTimer !== undefined) {
@@ -474,7 +548,9 @@ export function streamSink(stream: TtyStream = process.stdout, options: StreamSi
 			if (data.length === 0) return;
 			const chunks = data.length > CONPTY_CHUNK_BYTES / 4 && conpty?.() ? chunkForConPTY(data) : [data];
 			if (!useAsyncFd) {
-				for (const chunk of chunks) stream.write(chunk);
+				each(chunks, chunk => {
+					stream.write(chunk);
+				});
 				return;
 			}
 			const takePrefix = (): string => {
@@ -484,28 +560,28 @@ export function streamSink(stream: TtyStream = process.stdout, options: StreamSi
 			};
 			if (syncMode) {
 				try {
-					for (const chunk of chunks) {
-						if (chunk.length === 0) continue;
+					each(chunks, chunk => {
+						if (chunk.length === 0) return;
 						const prefix = takePrefix();
 						const payload = prefix ? `${prefix}${chunk}` : chunk;
 						if (inFlightBytes > 0 && syncReplayTail.length + payload.length <= SMALL_SYNC_TAIL_BYTES) {
 							syncReplayTail += prefix && syncReplayTail === STREAM_RESET ? chunk : payload;
 						}
 						writeSyncAll(fd, Buffer.from(payload, "utf8"));
-					}
+					});
 				} catch (err) {
 					writeError = err;
 					throw err;
 				}
 				return;
 			}
-			for (const chunk of chunks) {
-				if (chunk.length === 0) continue;
+			each(chunks, chunk => {
+				if (chunk.length === 0) return;
 				const prefix = takePrefix();
 				const buf = Buffer.from(prefix ? `${prefix}${chunk}` : chunk, "utf8");
 				queue.push(buf);
 				queuedBytes += buf.byteLength;
-			}
+			});
 			pump();
 		},
 		flush() {

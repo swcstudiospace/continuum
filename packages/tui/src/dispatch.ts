@@ -4,6 +4,7 @@
  */
 import type { KeyEvent, PasteEvent, UiEvent } from "./events";
 import type { UiNode } from "./node";
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * The nodes from a region root down to `target` (inclusive), searching
@@ -14,21 +15,42 @@ export function pathTo(roots: readonly UiNode[], target: UiNode): UiNode[] {
 	const visit = (node: UiNode): boolean => {
 		path.push(node);
 		if (node === target) return true;
-		for (const child of node.children()) if (visit(child)) return true;
+		{
+			const walked = first(node.children(), (child): Returned<boolean> | undefined => {
+				if (visit(child)) return returning(true);
+			});
+			if (walked) return walked.value;
+		}
 		path.pop();
 		return false;
 	};
-	for (const root of roots) if (visit(root)) return path;
+	{
+		const walked1 = first(roots, (root): Returned<UiNode[]> | undefined => {
+			if (visit(root)) return returning(path);
+		});
+		if (walked1) return walked1.value;
+	}
 	return [];
 }
 
 /** `node`'s keypath below the first node of `path` (`key` or child index per level, joined by `/`). */
 export function keypathOf(path: readonly UiNode[]): string {
 	const segments: string[] = [];
-	for (let i = 1; i < path.length; i++) {
-		const node = path[i]!;
-		const key = node.key();
-		segments.push(key ?? String(path[i - 1]!.children().indexOf(node)));
+	{
+		let cursor = 1;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < path.length)) return BREAK;
+			const node = path[i]!;
+			const key = node.key();
+			segments.push(key ?? String(path[i - 1]!.children().indexOf(node)));
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return segments.join("/");
 }
@@ -80,18 +102,63 @@ function deliver(node: UiNode, event: UiEvent): boolean {
  * ancestor with a handler for its type. Returns whether a node handled it.
  */
 export function bubbleEvent(path: readonly UiNode[], event: UiEvent): boolean {
-	for (let i = path.length - 1; i >= 0; i--) if (deliver(path[i]!, event)) return true;
+	{
+		let cursor2 = path.length - 1;
+		const spin2 = (i: number, budget2: number): Returned<boolean> | Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			if (deliver(path[i]!, event)) return returning(true);
+			if (budget2 === 0) {
+				cursor2 = i - 1;
+				return;
+			}
+			return spin2(i - 1, budget2 - 1);
+		};
+		{
+			const walked2 = unfold(() => spin2(cursor2, 64));
+			if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
+		}
+	}
 	return false;
 }
 
 /** Offer `key` to `onKey` handlers from the last node of `path` upward; true once one returns true. */
 export function bubbleKey(path: readonly UiNode[], key: KeyEvent): boolean {
-	for (let i = path.length - 1; i >= 0; i--) if (path[i]!.handlers.onKey?.(key) === true) return true;
+	{
+		let cursor3 = path.length - 1;
+		const spin3 = (i: number, budget3: number): Returned<boolean> | Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			if (path[i]!.handlers.onKey?.(key) === true) return returning(true);
+			if (budget3 === 0) {
+				cursor3 = i - 1;
+				return;
+			}
+			return spin3(i - 1, budget3 - 1);
+		};
+		{
+			const walked3 = unfold(() => spin3(cursor3, 64));
+			if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
+		}
+	}
 	return false;
 }
 
 /** Offer `paste` to `onPaste` handlers from the last node of `path` upward; true once one returns true. */
 export function bubblePaste(path: readonly UiNode[], paste: PasteEvent): boolean {
-	for (let i = path.length - 1; i >= 0; i--) if (path[i]!.handlers.onPaste?.(paste) === true) return true;
+	{
+		let cursor4 = path.length - 1;
+		const spin4 = (i: number, budget4: number): Returned<boolean> | Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			if (path[i]!.handlers.onPaste?.(paste) === true) return returning(true);
+			if (budget4 === 0) {
+				cursor4 = i - 1;
+				return;
+			}
+			return spin4(i - 1, budget4 - 1);
+		};
+		{
+			const walked4 = unfold(() => spin4(cursor4, 64));
+			if (walked4 !== undefined && walked4 !== BREAK) return walked4.value;
+		}
+	}
 	return false;
 }

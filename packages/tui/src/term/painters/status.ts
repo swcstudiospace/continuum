@@ -15,6 +15,7 @@ import type { TspExtent, TspSegProps } from "@oh-my-pi/pi-wire";
 import type { UiNode } from "../../node";
 import { spaces, visibleWidth } from "../../text/width";
 import { type Block, definePainter, EMPTY_BLOCK, type Hit, type PaintContext } from "../paint";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Which groups a bar shows. */
 export type StatusGroups = "both" | "left" | "right";
@@ -57,7 +58,9 @@ function extentCells(extent: TspExtent | undefined, width: number): number | und
 function groupWidth(slots: readonly FittedSeg[], sepWidth: number): number {
 	if (slots.length === 0) return 0;
 	let width = 2 + (slots.length - 1) * (sepWidth + 2);
-	for (const slot of slots) width += slot.width;
+	each(slots, slot => {
+		width += slot.width;
+	});
 	return width;
 }
 
@@ -115,12 +118,12 @@ export function fitStatus(cx: PaintContext, segs: readonly UiNode[], options: St
 	const extra = options.groupExtra ?? { left: 0, right: 0 };
 	const left: Slot[] = [];
 	const right: Slot[] = [];
-	for (const node of segs) {
+	each(segs, node => {
 		const props = node.props() as TspSegProps;
 		const side = props.side === "right" ? "right" : "left";
-		if (groups !== "both" && side !== groups) continue;
+		if (groups !== "both" && side !== groups) return;
 		const text = cx.paint(node, width).rows[0] ?? "";
-		if (!text) continue;
+		if (!text) return;
 		const list = side === "left" ? left : right;
 		list.push({
 			node,
@@ -131,7 +134,7 @@ export function fitStatus(cx: PaintContext, segs: readonly UiNode[], options: St
 			text,
 			width: visibleWidth(text),
 		});
-	}
+	});
 	const leftWidth = () => (left.length > 0 ? groupWidth(left, sepWidth) + extra.left : 0);
 	const rightWidth = () => (right.length > 0 ? groupWidth(right, sepWidth) + extra.right : 0);
 	const total = (): number => {
@@ -140,29 +143,37 @@ export function fitStatus(cx: PaintContext, segs: readonly UiNode[], options: St
 		return fit.leftWidth + fit.rightWidth + gap;
 	};
 
-	while (total() > width) {
-		let victim: Slot | undefined;
-		for (const slot of [...left, ...right]) if (!victim || yieldsBefore(slot, victim)) victim = slot;
-		if (!victim) break;
-		const side = victim.side === "left" ? left : right;
-		let elastic: Slot | undefined;
-		for (const slot of side) {
-			if (slot.min === undefined || slot.width <= slot.min) continue;
-			if (!elastic || yieldsBefore(slot, elastic)) elastic = slot;
-		}
-		if (elastic?.min !== undefined) {
-			const target = elastic.width - Math.min(elastic.width - elastic.min, total() - width);
-			const text = cx.paint(elastic.node, target).rows[0] ?? "";
-			const cut = visibleWidth(text);
-			// A look that cannot get narrower is treated as rigid from here on.
-			if (cut >= elastic.width) elastic.min = undefined;
-			else {
-				elastic.text = text;
-				elastic.width = cut;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(total() > width)) return BREAK;
+			let victim: Slot | undefined;
+			each([...left, ...right], slot => {
+				if (!victim || yieldsBefore(slot, victim)) victim = slot;
+			});
+			if (!victim) return BREAK;
+			const side = victim.side === "left" ? left : right;
+			let elastic: Slot | undefined;
+			each(side, slot => {
+				if (slot.min === undefined || slot.width <= slot.min) return;
+				if (!elastic || yieldsBefore(slot, elastic)) elastic = slot;
+			});
+			if (elastic?.min !== undefined) {
+				const target = elastic.width - Math.min(elastic.width - elastic.min, total() - width);
+				const text = cx.paint(elastic.node, target).rows[0] ?? "";
+				const cut = visibleWidth(text);
+				// A look that cannot get narrower is treated as rigid from here on.
+				if (cut >= elastic.width) elastic.min = undefined;
+				else {
+					elastic.text = text;
+					elastic.width = cut;
+				}
+				return budget === 0 ? undefined : spin(budget - 1);
 			}
-			continue;
-		}
-		side.splice(side.indexOf(victim), 1);
+			side.splice(side.indexOf(victim), 1);
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return { left, right, leftWidth: leftWidth(), rightWidth: rightWidth() };
 }
@@ -187,11 +198,11 @@ export function statusRow(cx: PaintContext, segs: readonly UiNode[], options: St
 		const sepWidth = visibleWidth(separator);
 		let col = at + 1;
 		const parts: string[] = [];
-		for (const slot of slots) {
+		each(slots, slot => {
 			if ("actions" in slot.node.props()) hits.push({ row: 0, col, width: slot.width, height: 1, node: slot.node });
 			parts.push(slot.text);
 			col += slot.width + sepWidth + 2;
-		}
+		});
 		return ` ${parts.join(` ${separator} `)} \x1b[0m`;
 	};
 	const leftGroup = group(left, 0, separators.left);

@@ -5,6 +5,7 @@
 import type { OverlayEvent, TabActivity } from "../messages";
 import { el, icon, ompMark, skipMotion, svg } from "./dom";
 import type { Point } from "./motion";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The viewport edge a tag hangs from. */
 type Edge = "top" | "bottom";
@@ -270,7 +271,8 @@ export class Presence {
 		});
 		setTimeout(() => {
 			if (swap !== this.#labelSwap) return;
-			for (const animation of text.getAnimations()) animation.cancel();
+			each(text.getAnimations(), (animation) => { animation.cancel();
+});
 			text.textContent = label ?? "";
 			const to = box.getBoundingClientRect().width;
 			const timing = { duration: LABEL_ENTER_MS, easing: "ease-in-out" };

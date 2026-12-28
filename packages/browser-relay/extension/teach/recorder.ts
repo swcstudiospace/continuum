@@ -1,5 +1,6 @@
 import { OVERLAY_HOST_TAG, type TeachCommand, type TeachEvent } from "../messages";
 import { nameFor, roleFor, selectorFor } from "./element";
+import { type Returned, first as firstKernel, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const ACTIONABLE = "button, a[href], input, label, select, textarea, summary, [role], [contenteditable]";
 const TYPING_IDLE_MS = 450;
@@ -20,12 +21,16 @@ function visibleText(element: Element): string {
 function targetFor(event: Event): Element | undefined {
 	let first: Element | undefined;
 	let actionable: Element | undefined;
-	for (const item of event.composedPath()) {
-		if (!(item instanceof Element)) continue;
-		if (item.localName === OVERLAY_HOST_TAG) return undefined;
+	{
+const walked = firstKernel(event.composedPath(), (item): Returned<Element | undefined> | undefined => {
+		if (!(item instanceof Element)) return;
+		if (item.localName === OVERLAY_HOST_TAG) return returning(undefined);
 		first ??= item;
 		if (!actionable && item.matches(ACTIONABLE)) actionable = item;
-	}
+	
+});
+if (walked) return walked.value;
+}
 	return actionable ?? first;
 }
 

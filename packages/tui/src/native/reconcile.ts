@@ -59,6 +59,16 @@ import { stringifyTspJson } from "./apc";
 import type { NativeEnvironment } from "./connection";
 import { normalizeIconProps } from "./icons";
 import { estimateRows } from "./measure";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 type Props = Readonly<Record<string, unknown>>;
 /** An anchor naming a node by keypath: an overlay's, or a picker's caret anchor with its `query` range. */
@@ -99,7 +109,9 @@ export function stringifyTspOp(op: TspOp): string {
 /** A described node has no prop to clear: `null` (the `set` spelling of "remove") is left out. */
 function describedProps(props: Props): Props | undefined {
 	let sent: Record<string, unknown> | undefined;
-	for (const name in props) if (props[name] !== null && props[name] !== undefined) (sent ??= {})[name] = props[name];
+	each(forInKeys(props), name => {
+		if (props[name] !== null && props[name] !== undefined) (sent ??= {})[name] = props[name];
+	});
 	return sent;
 }
 
@@ -190,7 +202,12 @@ function propsHash(props: Props): number | bigint {
  * Snapshot nested values (e.g. canvas rows) rather than retaining potentially large mutable data.
  */
 function settledProps(props: Props): SettledProps {
-	for (const name in props) if (props[name] !== null && typeof props[name] === "object") return propsHash(props);
+	{
+		const walked = firstKernel(forInKeys(props), (name): Returned<SettledProps> | undefined => {
+			if (props[name] !== null && typeof props[name] === "object") return returning(propsHash(props));
+		});
+		if (walked) return walked.value;
+	}
 	return props;
 }
 
@@ -200,13 +217,13 @@ function sameSentProps(a: SettledProps, b: SettledProps): boolean {
 		// A rebuild gives even identical props a new identity. Property order matters on the wire.
 		const keys = Object.keys(a);
 		let i = 0;
-		for (const name in b) {
+		firstKernel(forInKeys(b), name => {
 			if (keys[i] !== name || a[name] !== b[name]) {
 				i = -1;
-				break;
+				return BREAK;
 			}
 			i++;
-		}
+		});
 		if (i === keys.length) return true;
 	}
 	// Null removal, non-finite numbers and lone surrogates can still encode identically.
@@ -217,11 +234,25 @@ function sameSentProps(a: SettledProps, b: SettledProps): boolean {
 function sameDescription(sent: Rec["sent"], kids: readonly Rec[], rec: Rec): boolean {
 	if (sent === undefined || rec.sent === undefined || kids.length !== rec.kids.length) return false;
 	if (!sameSentProps(sent, rec.sent)) return false;
-	for (let i = 0; i < kids.length; i++) {
-		const a = kids[i]!;
-		const b = rec.kids[i]!;
-		if (a.id !== b.id && stringifyTspJson(a.id) !== stringifyTspJson(b.id)) return false;
-		if (a.kind !== b.kind || !sameDescription(a.sent, a.kids, b)) return false;
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Returned<boolean> | Break | undefined => {
+			if (!(i < kids.length)) return BREAK;
+			const a = kids[i]!;
+			const b = rec.kids[i]!;
+			if (a.id !== b.id && stringifyTspJson(a.id) !== stringifyTspJson(b.id)) return returning(false);
+			if (a.kind !== b.kind || !sameDescription(a.sent, a.kids, b)) return returning(false);
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		{
+			const walked1 = unfold(() => spin(cursor, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
 	}
 	return true;
 }
@@ -253,34 +284,89 @@ function longestIncreasing(values: readonly number[]): Set<number> {
 	// Children kept in order (an append, an edit in place): every kept one stays put.
 	let last = -1;
 	let sorted = true;
-	for (let i = 0; i < values.length && sorted; i++) {
-		const value = values[i]!;
-		if (value < 0) continue;
-		if (value < last) sorted = false;
-		last = value;
+	{
+		let cursor2 = 0;
+		const spin2 = (i: number, budget2: number): Break | undefined => {
+			if (!(i < values.length && sorted)) return BREAK;
+			const value = values[i]!;
+			if (value < 0) {
+				if (budget2 === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin2(i + 1, budget2 - 1);
+			}
+			if (value < last) sorted = false;
+			last = value;
+
+			if (budget2 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
 	}
 	if (sorted) {
 		const out = new Set<number>();
-		for (let i = 0; i < values.length; i++) if (values[i]! >= 0) out.add(i);
+		{
+			let cursor3 = 0;
+			const spin3 = (i: number, budget3: number): Break | undefined => {
+				if (!(i < values.length)) return BREAK;
+				if (values[i]! >= 0) out.add(i);
+				if (budget3 === 0) {
+					cursor3 = i + 1;
+					return;
+				}
+				return spin3(i + 1, budget3 - 1);
+			};
+			unfold(() => spin3(cursor3, 64));
+		}
 		return out;
 	}
 	const tails: number[] = [];
 	const prev: number[] = Array.from({ length: values.length }, () => -1);
-	for (let i = 0; i < values.length; i++) {
-		const value = values[i]!;
-		if (value < 0) continue;
-		let lo = 0;
-		let hi = tails.length;
-		while (lo < hi) {
-			const mid = (lo + hi) >> 1;
-			if (values[tails[mid]!]! < value) lo = mid + 1;
-			else hi = mid;
-		}
-		if (lo > 0) prev[i] = tails[lo - 1]!;
-		tails[lo] = i;
+	{
+		let i = 0;
+		const spin5 = (budget4: number): Break | undefined => {
+			if (!(i < values.length)) return BREAK;
+			const value = values[i]!;
+			if (value < 0) {
+				i++;
+				return budget4 === 0 ? undefined : spin5(budget4 - 1);
+			}
+			let lo = 0;
+			let hi = tails.length;
+			{
+				const spin4 = (budget5: number): Break | undefined => {
+					if (!(lo < hi)) return BREAK;
+					const mid = (lo + hi) >> 1;
+					if (values[tails[mid]!]! < value) lo = mid + 1;
+					else hi = mid;
+
+					return budget5 === 0 ? undefined : spin4(budget5 - 1);
+				};
+				unfold(() => spin4(64));
+			}
+			if (lo > 0) prev[i] = tails[lo - 1]!;
+			tails[lo] = i;
+
+			i++;
+			return budget4 === 0 ? undefined : spin5(budget4 - 1);
+		};
+		unfold(() => spin5(64));
 	}
 	const out = new Set<number>();
-	for (let i = tails.at(-1) ?? -1; i >= 0; i = prev[i]!) out.add(i);
+	{
+		let i = tails.at(-1) ?? -1;
+		const spin6 = (budget6: number): Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			out.add(i);
+			i = prev[i]!;
+			return budget6 === 0 ? undefined : spin6(budget6 - 1);
+		};
+		unfold(() => spin6(64));
+	}
 	return out;
 }
 
@@ -291,32 +377,49 @@ function collectPropNodeBlobs(value: unknown, out: Set<string>): void {
 		collectBlobs(node.p as Props, out);
 	}
 	if (Array.isArray(node.c)) {
-		for (const child of node.c) collectPropNodeBlobs(child, out);
+		each(node.c, child => {
+			collectPropNodeBlobs(child, out);
+		});
 	}
 }
 
 /** Collect blob ids referenced by `props` (an image's `blob`, hovercards, editor decorations, picker/mark items). */
 function collectBlobs(props: Props, out: Set<string>): void {
-	for (const name in props) {
+	each(forInKeys(props), name => {
 		const value = props[name];
 		if (name === "blob" && typeof value === "string") out.add(value);
 		else if (name === "hovercard") collectPropNodeBlobs(value, out);
 		else if (Array.isArray(value)) {
-			for (const item of value) {
+			each(value, item => {
 				const entry = item as { blob?: unknown; mark?: { blob?: unknown } | null; hovercard?: unknown } | null;
 				const blob = entry?.blob;
 				if (typeof blob === "string") out.add(blob);
 				const markBlob = entry?.mark?.blob;
 				if (typeof markBlob === "string") out.add(markBlob);
 				if (entry?.hovercard !== undefined) collectPropNodeBlobs(entry.hovercard, out);
-			}
+			});
 		}
-	}
+	});
 }
 
 function sameHoists(a: readonly Hoist[], b: readonly Hoist[]): boolean {
 	if (a.length !== b.length) return false;
-	for (let i = 0; i < a.length; i++) if (a[i]!.node !== b[i]!.node || a[i]!.owner !== b[i]!.owner) return false;
+	{
+		let cursor4 = 0;
+		const spin7 = (i: number, budget7: number): Returned<boolean> | Break | undefined => {
+			if (!(i < a.length)) return BREAK;
+			if (a[i]!.node !== b[i]!.node || a[i]!.owner !== b[i]!.owner) return returning(false);
+			if (budget7 === 0) {
+				cursor4 = i + 1;
+				return;
+			}
+			return spin7(i + 1, budget7 - 1);
+		};
+		{
+			const walked2 = unfold(() => spin7(cursor4, 64));
+			if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
+		}
+	}
 	return true;
 }
 
@@ -332,9 +435,12 @@ const SHEET_FILL_FRACTION = 0.5;
 function firstField(node: UiNode, depth: number): UiNode | undefined {
 	if (node.kind === "editor" || node.kind === "input") return node;
 	if (depth > 64) return undefined;
-	for (const child of node.children()) {
-		const found = firstField(child, depth + 1);
-		if (found) return found;
+	{
+		const walked3 = firstKernel(node.children(), (child): Returned<UiNode | undefined> | undefined => {
+			const found = firstField(child, depth + 1);
+			if (found) return returning(found);
+		});
+		if (walked3) return walked3.value;
 	}
 	return undefined;
 }
@@ -387,7 +493,12 @@ export class Reconciler {
 
 	/** Whether a frame would have something to send. */
 	get dirty(): boolean {
-		for (const region of [this.#main, this.#dock, this.#layer]) if (region.dirty || region.childDirty) return true;
+		{
+			const walked4 = firstKernel([this.#main, this.#dock, this.#layer], (region): Returned<boolean> | undefined => {
+				if (region.dirty || region.childDirty) return returning(true);
+			});
+			if (walked4) return walked4.value;
+		}
 		return this.#focusDirty || this.#missingRegions.length > 0 || this.#staleRegions.length > 0;
 	}
 
@@ -396,7 +507,19 @@ export class Reconciler {
 		const rec = this.#byNode.get(node);
 		if (!rec) return undefined;
 		// A record under a subtree leaving this frame is on its way out too.
-		for (let r: Rec | null = rec; r; r = r.parent) if (r.released || r.detached) return undefined;
+		{
+			let r: Rec | null = rec;
+			const spin8 = (budget8: number): Returned<string | undefined> | Break | undefined => {
+				if (!r) return BREAK;
+				if (r.released || r.detached) return returning(undefined);
+				r = r.parent;
+				return budget8 === 0 ? undefined : spin8(budget8 - 1);
+			};
+			{
+				const walked5 = unfold(() => spin8(64));
+				if (walked5 !== undefined && walked5 !== BREAK) return walked5.value;
+			}
+		}
 		return rec.id;
 	}
 
@@ -408,10 +531,14 @@ export class Reconciler {
 		this.#removed = [];
 		this.#settles.length = 0;
 		this.#blobs = new Set();
-		for (const id of this.#staleRegions) this.#ops.push(["del", id]);
+		each(this.#staleRegions, id => {
+			this.#ops.push(["del", id]);
+		});
 		this.#staleRegions = [];
 		// A document starts as its root alone; the regions are the program's to add.
-		for (const id of this.#missingRegions) this.#ops.push(["add", id, this.#root, null, { id, k: "col" }]);
+		each(this.#missingRegions, id => {
+			this.#ops.push(["add", id, this.#root, null, { id, k: "col" }]);
+		});
 		this.#missingRegions = [];
 		untrack(() => {
 			this.#visit(this.#main);
@@ -424,13 +551,13 @@ export class Reconciler {
 			this.#visit(this.#layer);
 			// A target can move or be replaced without dirtying the overlay.
 			// Resolve again after all siblings (including forward references) have been placed.
-			for (const [rec, ref] of this.#anchors) {
-				if (!rec.node || !rec.props || this.idOf(rec.node) !== rec.id) continue;
+			each(this.#anchors, ([rec, ref]) => {
+				if (!rec.node || !rec.props || this.idOf(rec.node) !== rec.id) return;
 				const props = this.#anchorProps(rec, rec.props, ref);
-				if (props === rec.props) continue;
+				if (props === rec.props) return;
 				rec.props = props;
 				this.#ops.push(["set", rec.id, { anchor: props.anchor ?? null }]);
-			}
+			});
 			this.#measureSheets();
 			// The focused node may have been described (or re-created) this frame: resolve it every time.
 			this.#focusDirty = false;
@@ -444,16 +571,20 @@ export class Reconciler {
 		});
 		const ops = this.#ops;
 		ops.push(...this.#late);
-		for (const rec of this.#removed) {
-			if (!rec.detached || rec.released) continue;
+		each(this.#removed, rec => {
+			if (!rec.detached || rec.released) return;
 			ops.push(["del", rec.id]);
 			this.#release(rec);
-		}
+		});
 		// Deleting even a nested child clears Tern's settle hint on the whole block, so settles go last;
 		// a block deleted this frame takes none, nor does a moved one that is live again.
-		for (const rec of this.#settles) if (rec.settled && !rec.released) ops.push(["settle", rec.id]);
+		each(this.#settles, rec => {
+			if (rec.settled && !rec.released) ops.push(["settle", rec.id]);
+		});
 		// Deleted ids are free again once their `del` is out.
-		for (const rec of this.#removed) if (rec.released) this.#ids.delete(rec.id);
+		each(this.#removed, rec => {
+			if (rec.released) this.#ids.delete(rec.id);
+		});
 		return { ops, blobs: this.#blobs };
 	}
 
@@ -462,7 +593,11 @@ export class Reconciler {
 	 * describes the whole surface again.
 	 */
 	reset(): void {
-		for (const region of [this.#main, this.#dock, this.#layer]) for (const rec of region.kids) this.#release(rec);
+		each([this.#main, this.#dock, this.#layer], region => {
+			each(region.kids, rec => {
+				this.#release(rec);
+			});
+		});
 		this.#disposeRegions?.();
 		this.#byNode.clear();
 		this.#byId.clear();
@@ -489,17 +624,17 @@ export class Reconciler {
 	 * `dock` and `layer` again and describes their content afresh, and resends the focus.
 	 */
 	dropLiveRegions(): void {
-		for (const region of [this.#dock, this.#layer]) {
-			for (const rec of region.kids) {
-				if (rec.parent !== region) continue;
+		each([this.#dock, this.#layer], region => {
+			each(region.kids, rec => {
+				if (rec.parent !== region) return;
 				this.#release(rec);
 				this.#ids.delete(rec.id);
-			}
+			});
 			region.kids = NO_RECORDS;
 			region.structural = NO_RECORDS;
 			region.hoists = NO_HOISTS;
 			region.dirty = true;
-		}
+		});
 		this.#layerHoists = NO_HOISTS;
 		this.#missingRegions = ["dock", "layer"];
 		this.#sentFocus = null;
@@ -509,30 +644,41 @@ export class Reconciler {
 	/** Forget settled `main` subtrees evicted by Tern; record lost ids and next siblings if ops are queued. */
 	forget(ids: readonly string[], gone?: Map<string, string | null>): void {
 		let lost = false;
-		for (const id of ids) {
+		each(ids, id => {
 			const rec = this.#byId.get(id);
-			if (!rec?.node || rec.parent !== this.#main || !rec.settled) continue;
+			if (!rec?.node || rec.parent !== this.#main || !rec.settled) return;
 			lost = true;
 			(this.#evicted ??= new WeakSet()).add(rec.node);
 			this.#release(rec, gone);
 			this.#ids.delete(id);
-		}
+		});
 		if (!lost) return;
 		if (gone) {
 			let next: string | null = null;
-			for (let i = this.#main.kids.length - 1; i >= 0; i--) {
-				const kid = this.#main.kids[i]!;
-				if (kid.released) gone.set(kid.id, next);
-				else next = kid.id;
+			{
+				let cursor5 = this.#main.kids.length - 1;
+				const spin9 = (i: number, budget9: number): Break | undefined => {
+					if (!(i >= 0)) return BREAK;
+					const kid = this.#main.kids[i]!;
+					if (kid.released) gone.set(kid.id, next);
+					else next = kid.id;
+
+					if (budget9 === 0) {
+						cursor5 = i - 1;
+						return;
+					}
+					return spin9(i - 1, budget9 - 1);
+				};
+				unfold(() => spin9(cursor5, 64));
 			}
 		}
 		// It is already absent: do not delete it or use it as a `before` sibling.
 		const retained: Rec[] = [];
-		for (const kid of this.#main.kids) {
-			if (kid.released) continue;
+		each(this.#main.kids, kid => {
+			if (kid.released) return;
 			kid.index = retained.length;
 			retained.push(kid);
-		}
+		});
 		this.#main.kids = retained;
 		this.#markDirty(this.#main);
 	}
@@ -546,7 +692,11 @@ export class Reconciler {
 
 	/** Release every watcher. */
 	dispose(): void {
-		for (const region of [this.#main, this.#dock, this.#layer]) for (const rec of region.kids) this.#release(rec);
+		each([this.#main, this.#dock, this.#layer], region => {
+			each(region.kids, rec => {
+				this.#release(rec);
+			});
+		});
 		this.#disposeRegions?.();
 		this.#disposeRegions = undefined;
 	}
@@ -564,7 +714,14 @@ export class Reconciler {
 	/** Describe again the settled `main` block holding `node`: the program changed it after it was final. */
 	redescribe(node: UiNode): void {
 		let rec = this.#byNode.get(node);
-		while (rec && rec.parent !== this.#main) rec = rec.parent ?? undefined;
+		{
+			const spin10 = (budget10: number): Break | undefined => {
+				if (!(rec && rec.parent !== this.#main)) return BREAK;
+				rec = rec.parent ?? undefined;
+				return budget10 === 0 ? undefined : spin10(budget10 - 1);
+			};
+			unfold(() => spin10(64));
+		}
 		if (!rec?.settled || rec.released) return;
 		// Tern gets it again even when it describes the same.
 		rec.sent = undefined;
@@ -582,7 +739,16 @@ export class Reconciler {
 		const rec = this.#byId.get(event.id);
 		if (!rec?.node || rec.released || rec.node.disposed) return null;
 		const path: UiNode[] = [];
-		for (let r: Rec | null = rec; r?.node; r = r.owner) path.push(r.node);
+		{
+			let r: Rec | null = rec;
+			const spin11 = (budget11: number): Break | undefined => {
+				if (!r?.node) return BREAK;
+				path.push(r.node);
+				r = r.owner;
+				return budget11 === 0 ? undefined : spin11(budget11 - 1);
+			};
+			unfold(() => spin11(64));
+		}
 		return path.reverse();
 	}
 
@@ -671,33 +837,41 @@ export class Reconciler {
 		const cols = this.#env.cols();
 		if (cols >= NARROW_SHEET_COLS) return;
 		const limit = Math.max(1, Math.ceil(this.#env.rows() * SHEET_FILL_FRACTION));
-		for (const rec of this.#layer.kids) {
+		each(this.#layer.kids, rec => {
 			const node = rec.node;
-			if (!node || rec.kind !== "overlay" || !rec.props || this.#filling.has(node)) continue;
+			if (!node || rec.kind !== "overlay" || !rec.props || this.#filling.has(node)) return;
 			const { anchor, size } = rec.props as TspOverlayProps;
-			if (size === "full" || (anchor !== undefined && anchor !== "center")) continue;
-			if (estimateRows(rec, cols, limit) < limit) continue;
+			if (size === "full" || (anchor !== undefined && anchor !== "center")) return;
+			if (estimateRows(rec, cols, limit) < limit) return;
 			this.#filling.add(node);
 			rec.rawProps = undefined;
 			this.#markDirty(rec);
-		}
+		});
 	}
 
 	#markDirty(rec: Rec): void {
 		rec.dirty = true;
 		// Each ancestor learns which child leads to the change, so a visit skips the clean ones.
 		let kid = rec;
-		for (let p = rec.parent; p; kid = p, p = p.parent) {
-			if (p.childDirty) {
-				const marked = p.marked;
-				if (marked && !marked.includes(kid)) {
-					if (marked.length < MAX_MARKED) marked.push(kid);
-					else p.marked = undefined;
+		{
+			let p = rec.parent;
+			const spin12 = (budget12: number): Break | undefined => {
+				if (!p) return BREAK;
+				if (p.childDirty) {
+					const marked = p.marked;
+					if (marked && !marked.includes(kid)) {
+						if (marked.length < MAX_MARKED) marked.push(kid);
+						else p.marked = undefined;
+					}
+					return BREAK;
 				}
-				break;
-			}
-			p.childDirty = true;
-			p.marked = [kid];
+				p.childDirty = true;
+				p.marked = [kid];
+
+				((kid = p), (p = p.parent));
+				return budget12 === 0 ? undefined : spin12(budget12 - 1);
+			};
+			unfold(() => spin12(64));
 		}
 		this.#onDirty();
 	}
@@ -714,12 +888,31 @@ export class Reconciler {
 	#placements(rec: Rec, nodes = this.#sourceOf(rec), start = 0): Placement[] {
 		const out: Placement[] = [];
 		if (rec === this.#layer) {
-			for (const hoist of this.#layerHoists) out.push({ ...hoist, hoisted: true });
+			each(this.#layerHoists, hoist => {
+				out.push({ ...hoist, hoisted: true });
+			});
 		}
-		for (let i = start; i < nodes.length; i++) {
-			const node = nodes[i]!;
-			if (this.#evicted?.has(node)) continue;
-			out.push({ node, owner: rec, seg: node.key() ?? String(i), hoisted: false });
+		{
+			let cursor6 = start;
+			const spin13 = (i: number, budget13: number): Break | undefined => {
+				if (!(i < nodes.length)) return BREAK;
+				const node = nodes[i]!;
+				if (this.#evicted?.has(node)) {
+					if (budget13 === 0) {
+						cursor6 = i + 1;
+						return;
+					}
+					return spin13(i + 1, budget13 - 1);
+				}
+				out.push({ node, owner: rec, seg: node.key() ?? String(i), hoisted: false });
+
+				if (budget13 === 0) {
+					cursor6 = i + 1;
+					return;
+				}
+				return spin13(i + 1, budget13 - 1);
+			};
+			unfold(() => spin13(cursor6, 64));
 		}
 		return out;
 	}
@@ -749,12 +942,24 @@ export class Reconciler {
 			if (marked) {
 				// Only the marked children, in document order (a long transcript has one changing block).
 				if (marked.length > 1) marked.sort((a, b) => a.index - b.index);
-				for (const kid of marked) {
+				each(marked, kid => {
 					const i = kid.index;
 					if (kids[i] === kid && this.#visitKid(kid, kids[i + 1])) restructured = true;
-				}
+				});
 			} else {
-				for (let i = 0; i < kids.length; i++) if (this.#visitKid(kids[i]!, kids[i + 1])) restructured = true;
+				{
+					let cursor7 = 0;
+					const spin14 = (i: number, budget14: number): Break | undefined => {
+						if (!(i < kids.length)) return BREAK;
+						if (this.#visitKid(kids[i]!, kids[i + 1])) restructured = true;
+						if (budget14 === 0) {
+							cursor7 = i + 1;
+							return;
+						}
+						return spin14(i + 1, budget14 - 1);
+					};
+					unfold(() => spin14(cursor7, 64));
+				}
 			}
 		}
 		if (rec.hoisting && restructured) this.#gatherHoists(rec);
@@ -774,10 +979,10 @@ export class Reconciler {
 	/** Recompute a visited record's hoisted descendants, keeping the old list when unchanged. */
 	#gatherHoists(rec: Rec): void {
 		let out: Hoist[] | undefined;
-		for (const item of rec.structural) {
+		each(rec.structural, item => {
 			if ("seg" in item) (out ??= []).push(item);
 			else if (item.hoists.length > 0) (out ??= []).push(...item.hoists);
-		}
+		});
 		const next = out ?? NO_HOISTS;
 		if (!sameHoists(next, rec.hoists)) rec.hoists = next;
 	}
@@ -793,19 +998,19 @@ export class Reconciler {
 			rec.props = next;
 			let changed: Record<string, unknown> | undefined;
 			const textual = TEXT_KINDS.has(rec.kind);
-			for (const name in next) {
-				if (textual && name === "text") continue;
+			each(forInKeys(next), name => {
+				if (textual && name === "text") return;
 				const before = prev[name];
 				const after = next[name];
 				// Most props are the same value the last frame sent (or a primitive): only a
 				// value that changed identity needs the deep comparison.
-				if (before === after) continue;
+				if (before === after) return;
 				if (!Bun.deepEquals(before, after)) (changed ??= {})[name] = after;
-			}
-			for (const name in prev) {
-				if (textual && name === "text") continue;
+			});
+			each(forInKeys(prev), name => {
+				if (textual && name === "text") return;
 				if (!(name in next)) (changed ??= {})[name] = null;
-			}
+			});
 			if (changed) {
 				this.#ops.push(["set", rec.id, changed]);
 				collectBlobs(changed, this.#blobs);
@@ -825,8 +1030,19 @@ export class Reconciler {
 		if (scroll && scroll.n !== rec.scrollN) {
 			const steps = Math.min(MAX_SCROLL_STEPS, scroll.n - rec.scrollN);
 			rec.scrollN = scroll.n;
-			if (steps > 0 && this.#env.hasFeature("scroll"))
-				for (let i = 0; i < steps; i++) this.#late.push(["scroll", rec.id, scroll.by]);
+			if (steps > 0 && this.#env.hasFeature("scroll")) {
+				let cursor8 = 0;
+				const spin15 = (i: number, budget15: number): Break | undefined => {
+					if (!(i < steps)) return BREAK;
+					this.#late.push(["scroll", rec.id, scroll.by]);
+					if (budget15 === 0) {
+						cursor8 = i + 1;
+						return;
+					}
+					return spin15(i + 1, budget15 - 1);
+				};
+				unfold(() => spin15(cursor8, 64));
+			}
 		}
 	}
 
@@ -844,18 +1060,34 @@ export class Reconciler {
 		if ((kind === "editor" || kind === "input" || kind === "md") && before.length > 0) {
 			const limit = Math.min(before.length, after.length);
 			let prefix = 0;
-			while (prefix < limit && before.charCodeAt(prefix) === after.charCodeAt(prefix)) prefix++;
+			{
+				const spin16 = (budget16: number): Break | undefined => {
+					if (!(prefix < limit && before.charCodeAt(prefix) === after.charCodeAt(prefix))) return BREAK;
+					prefix++;
+					return budget16 === 0 ? undefined : spin16(budget16 - 1);
+				};
+				unfold(() => spin16(64));
+			}
 			// Neighbouring emoji often share a half, so the common prefix or suffix can end inside a pair:
 			// the code point starting on its last unit then takes two.
 			if (before.codePointAt(prefix - 1)! > 0xffff) prefix--;
 			// A Markdown source rewritten from its start re-renders whole either way.
 			if (kind !== "md" || prefix > 0) {
 				let suffix = 0;
-				while (
-					suffix < limit - prefix &&
-					before.charCodeAt(before.length - 1 - suffix) === after.charCodeAt(after.length - 1 - suffix)
-				)
-					suffix++;
+				{
+					const spin17 = (budget17: number): Break | undefined => {
+						if (
+							!(
+								suffix < limit - prefix &&
+								before.charCodeAt(before.length - 1 - suffix) === after.charCodeAt(after.length - 1 - suffix)
+							)
+						)
+							return BREAK;
+						suffix++;
+						return budget17 === 0 ? undefined : spin17(budget17 - 1);
+					};
+					unfold(() => spin17(64));
+				}
 				if (before.codePointAt(before.length - suffix - 1)! > 0xffff) suffix--;
 				this.#ops.push([
 					"splice",
@@ -957,15 +1189,15 @@ export class Reconciler {
 		} else {
 			const path = named;
 			let target = rec.owner;
-			for (const segment of path.split("/")) {
-				if (!target) break;
+			firstKernel(path.split("/"), segment => {
+				if (!target) return BREAK;
 				const child: UiNode | undefined = this.#sourceOf(target).find((node, i) => {
 					const key = node.key();
 					return (key === undefined ? String(i) : escapeSegment(key)) === segment;
 				});
 				const found: Rec | undefined = child && this.#byNode.get(child);
 				target = found?.owner === target ? found : null;
-			}
+			});
 			// A layer may also name an already-qualified wire id in another region.
 			record = target ?? this.#byId.get(path);
 		}
@@ -1006,20 +1238,26 @@ export class Reconciler {
 		if (!renewing && rec !== this.#layer && rec.structural.length === rec.kids.length) {
 			const evicted = this.#evicted;
 			const kids = rec.kids;
-			while (start < nodes.length && from < kids.length) {
-				const node = nodes[start]!;
-				const kid = kids[from]!;
-				if (
-					kid.node === node &&
-					kid.parent === rec &&
-					!kid.detached &&
-					!kid.released &&
-					kid.placed !== this.#frame
-				) {
-					start++;
-					from++;
-				} else if (evicted?.has(node)) start++;
-				else break;
+			{
+				const spin18 = (budget18: number): Break | undefined => {
+					if (!(start < nodes.length && from < kids.length)) return BREAK;
+					const node = nodes[start]!;
+					const kid = kids[from]!;
+					if (
+						kid.node === node &&
+						kid.parent === rec &&
+						!kid.detached &&
+						!kid.released &&
+						kid.placed !== this.#frame
+					) {
+						start++;
+						from++;
+					} else if (evicted?.has(node)) start++;
+					else return BREAK;
+
+					return budget18 === 0 ? undefined : spin18(budget18 - 1);
+				};
+				unfold(() => spin18(64));
 			}
 		}
 		let placements = this.#placements(rec, nodes, start);
@@ -1032,63 +1270,80 @@ export class Reconciler {
 		const next: Rec[] = [];
 		const structural: (Rec | Hoist)[] = [];
 		const slots: (Rec | undefined)[] = [];
-		for (const placement of placements) {
+		each(placements, placement => {
 			if (rec.hoisting && !placement.hoisted && hoists(placement.node)) {
 				slots.push(undefined);
-				continue;
+				return;
 			}
 			let match = this.#byNode.get(placement.node);
 			if (match && (match.released || match.placed === this.#frame)) match = undefined;
 			slots.push(match);
-		}
+		});
 		// Old children that may be taken over by a node replacing them (their node retired, not placed
 		// again); none in a renewed `main`, whose nodes belong to another document.
 		let vacant: Map<string, Rec> | undefined;
 		let claimed: Set<Rec | undefined> | undefined;
-		for (const kid of renewing ? NO_RECORDS : old) {
-			if (!kid.node?.disposed || kid.parent !== rec) continue;
+		each(renewing ? NO_RECORDS : old, kid => {
+			if (!kid.node?.disposed || kid.parent !== rec) return;
 			claimed ??= new Set(slots);
 			if (!claimed.has(kid)) (vacant ??= new Map()).set(`${kid.kind}\0${kid.slot}`, kid);
-		}
-		for (let i = 0; i < placements.length; i++) {
-			const placement = placements[i]!;
-			if (rec.hoisting && !placement.hoisted && hoists(placement.node)) {
-				structural.push({ node: placement.node, owner: rec, seg: placement.seg });
-				continue;
-			}
-			let kid = slots[i];
-			const seg = slotSegment(placement);
-			// A child placed where it was keeps its slot: no keypath to build for it.
-			let slot = kid && kid.owner === placement.owner && kid.slotSeg === seg ? kid.slot : undefined;
-			if (!kid && vacant) {
-				slot = this.#childId(placement, false, seg);
-				const key = `${this.#kindOf(placement.node)}\0${slot}`;
-				const candidate = vacant.get(key);
-				if (candidate) {
-					vacant.delete(key);
-					kid = this.#rebind(candidate, placement.node);
-					rec.childDirty = true;
+		});
+		{
+			let cursor9 = 0;
+			const spin19 = (i: number, budget19: number): Break | undefined => {
+				if (!(i < placements.length)) return BREAK;
+				const placement = placements[i]!;
+				if (rec.hoisting && !placement.hoisted && hoists(placement.node)) {
+					structural.push({ node: placement.node, owner: rec, seg: placement.seg });
+					{
+						if (budget19 === 0) {
+							cursor9 = i + 1;
+							return;
+						}
+						return spin19(i + 1, budget19 - 1);
+					}
 				}
-			}
-			if (kid) {
-				kid.owner = placement.owner;
-				kid.detached = false;
-			} else {
-				kid = this.#create(placement, rec);
-				slot = kid.slot;
-			}
-			kid.placed = this.#frame;
-			kid.slot = slot ?? this.#childId(placement, false, seg);
-			kid.slotSeg = seg;
-			next.push(kid);
-			structural.push(kid);
+				let kid = slots[i];
+				const seg = slotSegment(placement);
+				// A child placed where it was keeps its slot: no keypath to build for it.
+				let slot = kid && kid.owner === placement.owner && kid.slotSeg === seg ? kid.slot : undefined;
+				if (!kid && vacant) {
+					slot = this.#childId(placement, false, seg);
+					const key = `${this.#kindOf(placement.node)}\0${slot}`;
+					const candidate = vacant.get(key);
+					if (candidate) {
+						vacant.delete(key);
+						kid = this.#rebind(candidate, placement.node);
+						rec.childDirty = true;
+					}
+				}
+				if (kid) {
+					kid.owner = placement.owner;
+					kid.detached = false;
+				} else {
+					kid = this.#create(placement, rec);
+					slot = kid.slot;
+				}
+				kid.placed = this.#frame;
+				kid.slot = slot ?? this.#childId(placement, false, seg);
+				kid.slotSeg = seg;
+				next.push(kid);
+				structural.push(kid);
+
+				if (budget19 === 0) {
+					cursor9 = i + 1;
+					return;
+				}
+				return spin19(i + 1, budget19 - 1);
+			};
+			unfold(() => spin19(cursor9, 64));
 		}
 		// Old children not placed again leave (their delete waits for the frame's end).
-		for (const kid of old) {
-			if (kid.parent !== rec || kid.placed === this.#frame || kid.detached) continue;
+		each(old, kid => {
+			if (kid.parent !== rec || kid.placed === this.#frame || kid.detached) return;
 			kid.detached = true;
 			this.#removed.push(kid);
-		}
+		});
 		// Keep the longest run of children already in order; place the rest right to left.
 		const order = next.map(kid => {
 			const index = kid.index - from;
@@ -1097,21 +1352,32 @@ export class Reconciler {
 		const stable = longestIncreasing(order);
 		// Right to left: each `before` sibling already sits where it ends up.
 		let before: string | null = null;
-		for (let i = next.length - 1; i >= 0; i--) {
-			const kid = next[i]!;
-			const fresh = kid.index < 0;
-			kid.index = from + i;
-			if (fresh) this.#ops.push(["add", kid.id, rec.id, before, this.#describe(kid)]);
-			// A settled ancestor dropped this child's props and watches. Moving it out must
-			// describe its current state and install watches appropriate to its new position.
-			else if (kid.parent !== rec && (!kid.stop || kid.settled)) this.#republish(kid, rec, before);
-			else if (!stable.has(i)) {
-				kid.parent = rec;
-				this.#ops.push(["move", kid.id, rec.id, before]);
-				// A move clears the terminal's settle hint, and an unsettled block stops eviction at its place.
-				if (kid.settled && this.#env.hasFeature("settle")) this.#settles.push(kid);
-			}
-			before = kid.id;
+		{
+			let cursor10 = next.length - 1;
+			const spin20 = (i: number, budget20: number): Break | undefined => {
+				if (!(i >= 0)) return BREAK;
+				const kid = next[i]!;
+				const fresh = kid.index < 0;
+				kid.index = from + i;
+				if (fresh) this.#ops.push(["add", kid.id, rec.id, before, this.#describe(kid)]);
+				// A settled ancestor dropped this child's props and watches. Moving it out must
+				// describe its current state and install watches appropriate to its new position.
+				else if (kid.parent !== rec && (!kid.stop || kid.settled)) this.#republish(kid, rec, before);
+				else if (!stable.has(i)) {
+					kid.parent = rec;
+					this.#ops.push(["move", kid.id, rec.id, before]);
+					// A move clears the terminal's settle hint, and an unsettled block stops eviction at its place.
+					if (kid.settled && this.#env.hasFeature("settle")) this.#settles.push(kid);
+				}
+				before = kid.id;
+
+				if (budget20 === 0) {
+					cursor10 = i - 1;
+					return;
+				}
+				return spin20(i - 1, budget20 - 1);
+			};
+			unfold(() => spin20(cursor10, 64));
 		}
 		if (from === 0) {
 			rec.kids = next.length > 0 ? next : NO_RECORDS;
@@ -1127,14 +1393,14 @@ export class Reconciler {
 		// The kept children were marked as they changed; of the placed ones, mark those that changed.
 		let marked = rec.childDirty ? rec.marked : [];
 		if (marked) {
-			for (const kid of next) {
-				if ((!kid.dirty && !kid.childDirty) || marked.includes(kid)) continue;
-				if (marked.length >= MAX_MARKED) {
+			firstKernel(next, kid => {
+				if ((!kid.dirty && !kid.childDirty) || marked!.includes(kid)) return;
+				if (marked!.length >= MAX_MARKED) {
 					marked = undefined;
-					break;
+					return BREAK;
 				}
-				marked.push(kid);
-			}
+				marked!.push(kid);
+			});
 		}
 		rec.marked = marked;
 		if (marked === undefined || marked.length > 0) rec.childDirty = true;
@@ -1142,11 +1408,11 @@ export class Reconciler {
 
 	/** Rebuild one record whose old props were discarded, preserving its wire identity. */
 	#republish(rec: Rec, parent: Rec, before: string | null): void {
-		for (const kid of rec.kids) {
-			if (kid.parent !== rec) continue;
+		each(rec.kids, kid => {
+			if (kid.parent !== rec) return;
 			this.#release(kid);
 			this.#ids.delete(kid.id);
-		}
+		});
 		// Tern holds the settled description only where it stays (a block of `main` described again in place).
 		const held = rec.parent === parent ? rec.sent : undefined;
 		const heldKids = rec.kids;
@@ -1177,9 +1443,16 @@ export class Reconciler {
 	#childId(placement: Placement, unique: boolean, seg = slotSegment(placement)): string {
 		const base = `${placement.owner.id}/${seg}`;
 		if (!unique || !this.#ids.has(base)) return base;
-		for (let n = 1; ; n++) {
-			const id = `${base}~${n}`;
-			if (!this.#ids.has(id)) return id;
+		{
+			let n = 1;
+			const spin21 = (budget21: number): Returned<string> | undefined => {
+				const id = `${base}~${n}`;
+				if (!this.#ids.has(id)) return returning(id);
+
+				n++;
+				return budget21 === 0 ? undefined : spin21(budget21 - 1);
+			};
+			return unfold(() => spin21(64)).value;
 		}
 	}
 
@@ -1299,19 +1572,19 @@ export class Reconciler {
 		const kids: Rec[] = [];
 		const structural: (Rec | Hoist)[] = [];
 		const children: TspNode[] = [];
-		for (const placement of placements) {
+		each(placements, placement => {
 			if (rec.hoisting && hoists(placement.node)) {
 				structural.push({ node: placement.node, owner: rec, seg: placement.seg });
-				continue;
+				return;
 			}
 			const previous = this.#byNode.get(placement.node);
-			if (previous?.placed === this.#frame && !previous.released) continue;
+			if (previous?.placed === this.#frame && !previous.released) return;
 			const kid = this.#create(placement, rec);
 			kid.index = kids.length;
 			kids.push(kid);
 			structural.push(kid);
 			children.push(this.#describe(kid, quiet));
-		}
+		});
 		rec.kids = kids.length > 0 ? kids : NO_RECORDS;
 		rec.structural = structural.length > 0 ? structural : NO_RECORDS;
 		if (rec.hoisting) this.#gatherHoists(rec);
@@ -1345,7 +1618,9 @@ export class Reconciler {
 			r.dirty = false;
 			r.childDirty = false;
 			r.marked = undefined;
-			for (const kid of r.kids) drop(kid);
+			each(r.kids, kid => {
+				drop(kid);
+			});
 		};
 		drop(rec);
 		const root = rec.node!;
@@ -1353,7 +1628,9 @@ export class Reconciler {
 		const read = (node: UiNode): void => {
 			if (node.kind === "md") md = true;
 			node.props();
-			for (const child of node.children()) read(child);
+			each(node.children(), child => {
+				read(child);
+			});
 		};
 		rec.stop = createRoot(dispose => {
 			let first = true;
@@ -1380,10 +1657,10 @@ export class Reconciler {
 		rec.canvas = null;
 		if (this.#byId.get(rec.id) === rec) this.#byId.delete(rec.id);
 		if (rec.node && this.#byNode.get(rec.node) === rec) this.#byNode.delete(rec.node);
-		for (const kid of rec.kids) {
-			if (kid.parent !== rec) continue;
+		each(rec.kids, kid => {
+			if (kid.parent !== rec) return;
 			this.#release(kid, gone);
 			this.#ids.delete(kid.id);
-		}
+		});
 	}
 }

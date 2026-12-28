@@ -10,6 +10,7 @@
  */
 import { tokens } from "../ansi";
 import { visibleWidth } from "../width";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** OSC 8 `id` of extension link markers. */
 export const EXTENSION_LINK_ID = "pi-extension-link";
@@ -52,25 +53,25 @@ export function takeExtensionLinks(row: string): { readonly row: string; readonl
 	let col = 0;
 	let open: { href: string; start: number } | undefined;
 	let afterLast = "";
-	for (const token of tokens(row)) {
+	each(tokens(row), token => {
 		if (token.escape && token.text.startsWith(OSC8)) {
 			if (token.text.startsWith(MARKER_OPEN)) {
 				const body = token.text.slice(MARKER_OPEN.length, token.text.endsWith("\x07") ? -1 : -2);
 				open = { href: body, start: col };
-				continue;
+				return;
 			}
 			if (open && /^\x1b\]8;[^;]*;(?:\x07|\x1b\\)$/.test(token.text)) {
 				if (col > open.start) links.push({ ...open, end: col, endsRow: false });
 				open = undefined;
 				afterLast = "";
-				continue;
+				return;
 			}
 		}
 		out += token.text;
 		// Escapes are zero-width except OSC 66 sized text.
 		col += visibleWidth(token.text);
 		if (!open && !token.escape) afterLast += token.text;
-	}
+	});
 	if (open && col > open.start) links.push({ ...open, end: col, endsRow: true });
 	else if (links.length > 0 && afterLast.trim() === "") links[links.length - 1]!.endsRow = true;
 	return { row: out, links };

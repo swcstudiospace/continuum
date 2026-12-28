@@ -42,6 +42,7 @@ import { CURSOR_HIDE } from "./driver/output/ansi";
 import { logger } from "@oh-my-pi/pi-utils";
 import { markExpectedCleanupError } from "@oh-my-pi/pi-utils/postmortem";
 import { type Accessor, type Reactive, signal } from "./reactive";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Configuration of {@link startHost}. */
 export interface HostOptions extends Pick<
@@ -428,7 +429,9 @@ export async function startHost(options: HostOptions): Promise<Host> {
 	const revision = signal(0);
 	const changed = (): void => {
 		revision.set(revision.peek() + 1);
-		for (const listener of changeListeners) listener();
+		each(changeListeners, listener => {
+			listener();
+		});
 	};
 
 	const nativeRenderer = (connection: TspConnection): Renderer => {
@@ -515,7 +518,9 @@ export async function startHost(options: HostOptions): Promise<Host> {
 		let mouse: MouseTracking = "off";
 		options.beforeTerminalRenderer?.();
 		const presenting = tapFrames(driver, frame => {
-			for (const listener of frameListeners) listener(frame);
+			each(frameListeners, listener => {
+				listener(frame);
+			});
 		});
 		const backend = new TermBackend({
 			surface: options.surface,
@@ -657,7 +662,9 @@ export async function startHost(options: HostOptions): Promise<Host> {
 	if (!connection && options.clear) driver.resetDisplay();
 	renderer = connection ? nativeRenderer(connection) : termRenderer();
 	offEarly();
-	for (const event of early) if (!options.intercept?.(event)) renderer.dispatch(event);
+	each(early, event => {
+		if (!options.intercept?.(event)) renderer.dispatch(event);
+	});
 	if (connection?.confirmation === "assumed") {
 		const unconfirmed = connection;
 		const fallBack = (reason: string): void => {

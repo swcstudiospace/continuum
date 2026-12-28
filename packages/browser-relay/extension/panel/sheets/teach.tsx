@@ -2,6 +2,7 @@
  * The Teach sheet: record clicks and typing on the tab (with optional spoken narration), prune bad steps, then
  * have the session turn them into a shortcut prompt.
  */
+import { iterate } from "@oh-my-pi/pi-continuum/unfold";
 import type { ImageContent } from "@oh-my-pi/pi-wire";
 import { Mic, MicOff, Pause, Play, Trash2 } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
@@ -232,23 +233,28 @@ export function TeachSheet(props: {
 		session.lang = navigator.language;
 		session.onresult = event => {
 			let interim = "";
-			for (let i = event.resultIndex; i < event.results.length; i++) {
-				const result = event.results[i];
-				const text = result[0]?.transcript.trim() ?? "";
-				if (!result.isFinal) {
-					interim += `${text} `;
-					continue;
-				}
-				if (text === "" || pausedRef.current) continue;
-				setSteps(list => {
-					const last = list[list.length - 1];
-					if (last === undefined) {
-						earlyNarration.current = `${earlyNarration.current} ${text}`.trim();
-						return list;
+			iterate(
+				event.resultIndex,
+				i => i < event.results.length,
+				i => i + 1,
+				i => {
+					const result = event.results[i];
+					const text = result[0]?.transcript.trim() ?? "";
+					if (!result.isFinal) {
+						interim += `${text} `;
+						return;
 					}
-					return [...list.slice(0, -1), { ...last, narration: `${last.narration ?? ""} ${text}`.trim() }];
-				});
-			}
+					if (text === "" || pausedRef.current) return;
+					setSteps(list => {
+						const last = list[list.length - 1];
+						if (last === undefined) {
+							earlyNarration.current = `${earlyNarration.current} ${text}`.trim();
+							return list;
+						}
+						return [...list.slice(0, -1), { ...last, narration: `${last.narration ?? ""} ${text}`.trim() }];
+					});
+				},
+			);
 			setHearing(interim.trim());
 		};
 		session.onerror = event => {

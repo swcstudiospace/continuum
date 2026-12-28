@@ -21,6 +21,16 @@ import { mathBlockInContext, mathSpanInContext, mathStartIndex } from "@oh-my-pi
 import { escapeLength } from "@oh-my-pi/pi-utils/ansi-escape";
 import { alertExtension, detailsExtension, directiveExtension, inlineTagExtension } from "./directives";
 import { locationExtension } from "./location";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** A math span or block. */
 export interface MathToken {
@@ -110,15 +120,13 @@ const ENV_BEGIN = /^(?:([^\n]*[=([{][ \t]*)\n)?[ \t]{0,3}\\begin\{([A-Za-z]+\*?)
  * with no blank line inside, optionally after one `lhs =` line.
  */
 function startsWithEnvBegin(src: string, offset: number): boolean {
-	let i = offset;
-	const limit = offset + 3;
-	while (i < limit) {
-		const c = src.charCodeAt(i);
-		if (c !== 0x20 && c !== 0x09) break;
-		i++;
-	}
-	return src.startsWith("\\begin{", i);
+	// Up to three spaces or tabs of indentation.
+	INDENT_UP_TO_3.lastIndex = offset;
+	INDENT_UP_TO_3.test(src);
+	return src.startsWith("\\begin{", INDENT_UP_TO_3.lastIndex);
 }
+
+const INDENT_UP_TO_3 = /[ \t]{0,3}/y;
 
 const mathEnvironmentExtension: TokenizerAndRendererExtension = {
 	name: "omp-math-env",
@@ -134,7 +142,14 @@ const mathEnvironmentExtension: TokenizerAndRendererExtension = {
 		const closeAt = src.indexOf(close, match[0].length);
 		if (closeAt === -1 || /\n[ \t]*\n/.test(src.slice(0, closeAt))) return undefined;
 		let end = closeAt + close.length;
-		while (src[end] === " " || src[end] === "\t") end++;
+		{
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(src[end] === " " || src[end] === "\t")) return BREAK;
+				end++;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
+		}
 		if (src[end] === "\n") end++;
 		const raw = src.slice(0, end);
 		return { type: "math", raw, text: raw.replace(/\n[ \t]*$/, ""), display: true };
@@ -159,8 +174,17 @@ const ansiEscapeExtension: TokenizerAndRendererExtension = {
 	name: "omp-ansi-escape",
 	level: "inline",
 	startFrom(src, from = 0) {
-		for (let at = src.indexOf("\x1b", from); at !== -1; at = src.indexOf("\x1b", at + 1)) {
-			if (escapeLength(src, at) > 0) return at;
+		{
+			let at = src.indexOf("\x1b", from);
+			{
+				const walked = unfold(() => {
+					if (!(at !== -1)) return BREAK;
+					if (escapeLength(src, at) > 0) return returning(at);
+
+					at = src.indexOf("\x1b", at + 1);
+				});
+				if (walked !== undefined && walked !== BREAK) return walked.value;
+			}
 		}
 		return undefined;
 	},
@@ -188,19 +212,39 @@ function strikeClose(source: string, open: number, end: number): number {
 	if (/\s|~/.test(source[open + 2] ?? " ")) return -1;
 	const candidates = /~~|\x1b/g;
 	candidates.lastIndex = open + 3;
-	for (let match = candidates.exec(source); match && match.index + 1 < end; match = candidates.exec(source)) {
-		const at = match.index;
-		const escape = escapeLength(source, at);
-		if (escape > 0) {
-			candidates.lastIndex = at + escape;
-			continue;
+	{
+		let match = candidates.exec(source);
+		const spin3 = (budget3: number): Returned<number> | Break | undefined => {
+			if (!(match && match.index + 1 < end)) return BREAK;
+			const at = match.index;
+			const escape = escapeLength(source, at);
+			if (escape > 0) {
+				candidates.lastIndex = at + escape;
+				{
+					match = candidates.exec(source);
+					return budget3 === 0 ? undefined : spin3(budget3 - 1);
+				}
+			}
+			if (match[0] !== "~~") {
+				match = candidates.exec(source);
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			}
+			// Overlapping pairs (`~~~`) are retried one character on, as indexOf did.
+			candidates.lastIndex = at + 1;
+			if (source[at - 1] === "\\" || /\s/.test(source[at - 1] ?? " ")) {
+				match = candidates.exec(source);
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			}
+			if (source[at + 2] === "~") {
+				match = candidates.exec(source);
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			}
+			return returning(at);
+		};
+		{
+			const walked1 = unfold(() => spin3(64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
-		if (match[0] !== "~~") continue;
-		// Overlapping pairs (`~~~`) are retried one character on, as indexOf did.
-		candidates.lastIndex = at + 1;
-		if (source[at - 1] === "\\" || /\s/.test(source[at - 1] ?? " ")) continue;
-		if (source[at + 2] === "~") continue;
-		return at;
 	}
 	return -1;
 }
@@ -274,41 +318,60 @@ export function lexWithPriorDefinitions(blocks: readonly Token[], from = 0): { t
 	const keys: string[] = [];
 	let links: TokensList["links"] = Object.create(null);
 	let key = "";
-	for (let index = 0; index < blocks.length; index++) {
-		const block = blocks[index]!;
-		// Without a `[` a block holds no reference and defines nothing: its tokens are the same under any definitions.
-		if (!block.raw.includes("[")) {
+	{
+		let cursor = 0;
+		const spin4 = (index: number, budget4: number): Break | undefined => {
+			if (!(index < blocks.length)) return BREAK;
+			const block = blocks[index]!;
+			// Without a `[` a block holds no reference and defines nothing: its tokens are the same under any definitions.
+			if (!block.raw.includes("[")) {
+				if (index >= from) {
+					tokens.push(block);
+					keys.push(key);
+				}
+				{
+					if (budget4 === 0) {
+						cursor = index + 1;
+						return;
+					}
+					return spin4(index + 1, budget4 - 1);
+				}
+			}
+			const cacheKey = `${key}\0${block.raw}`;
+			let entry = priorLexed.get(cacheKey);
+			if (!entry) {
+				const lexed = [] as unknown as TokensList;
+				lexed.links = Object.assign(Object.create(null), links);
+				const lexer = new Lexer(parser.defaults);
+				lexer.tokens = lexed;
+				lexer.blockTokens(block.raw, lexed);
+				each(lexer.inlineQueue, queued => {
+					lexer.inlineTokens(queued.src, queued.tokens);
+				});
+				let next = "";
+				first(forInKeys(lexed.links), _ => {
+					next = JSON.stringify(lexed.links);
+					return BREAK;
+				});
+				entry = { tokens: [...lexed], links: lexed.links, key: next };
+				priorLexed.set(cacheKey, entry);
+			}
 			if (index >= from) {
-				tokens.push(block);
-				keys.push(key);
+				each(entry.tokens, token => {
+					tokens.push(token);
+					keys.push(key);
+				});
 			}
-			continue;
-		}
-		const cacheKey = `${key}\0${block.raw}`;
-		let entry = priorLexed.get(cacheKey);
-		if (!entry) {
-			const lexed = [] as unknown as TokensList;
-			lexed.links = Object.assign(Object.create(null), links);
-			const lexer = new Lexer(parser.defaults);
-			lexer.tokens = lexed;
-			lexer.blockTokens(block.raw, lexed);
-			for (const queued of lexer.inlineQueue) lexer.inlineTokens(queued.src, queued.tokens);
-			let next = "";
-			for (const _ in lexed.links) {
-				next = JSON.stringify(lexed.links);
-				break;
+			links = entry.links;
+			key = entry.key;
+
+			if (budget4 === 0) {
+				cursor = index + 1;
+				return;
 			}
-			entry = { tokens: [...lexed], links: lexed.links, key: next };
-			priorLexed.set(cacheKey, entry);
-		}
-		if (index >= from) {
-			for (const token of entry.tokens) {
-				tokens.push(token);
-				keys.push(key);
-			}
-		}
-		links = entry.links;
-		key = entry.key;
+			return spin4(index + 1, budget4 - 1);
+		};
+		unfold(() => spin4(cursor, 64));
 	}
 	return { tokens, keys };
 }

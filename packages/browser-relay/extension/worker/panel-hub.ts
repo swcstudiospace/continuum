@@ -11,6 +11,7 @@ import {
 	type PanelToWorker,
 	type WorkerToPanel,
 } from "../messages";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Narrows a panel request to the one op a handler serves. */
 function isOp<Op extends PanelRequestOp>(request: PanelRequest, op: Op): request is Extract<PanelRequest, { op: Op }> {
@@ -39,7 +40,8 @@ export class PanelHub {
 
 	/** Broadcast to every connected panel. */
 	emit(event: PanelEvent): void {
-		for (const port of this.#ports.keys()) send(port, { kind: "event", event });
+		each(this.#ports.keys(), (port) => { send(port, { kind: "event", event });
+});
 	}
 
 	/** Send one event to one panel. */
@@ -54,7 +56,11 @@ export class PanelHub {
 
 	/** Whether a panel is open in `windowId`. */
 	hasPanel(windowId: number): boolean {
-		for (const panelWindow of this.#ports.values()) if (panelWindow === windowId) return true;
+		{
+const walked = first(this.#ports.values(), (panelWindow): Returned<boolean> | undefined => { if (panelWindow === windowId) return returning(true);
+});
+if (walked) return walked.value;
+}
 		return false;
 	}
 

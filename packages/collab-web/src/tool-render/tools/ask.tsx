@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { Badge, InvalidArg, Note, ResultText, Row } from "../parts";
 import type { ToolRenderer, ToolRenderProps } from "../types";
 import { detailsRecord, isRecord, normalizeWs, str, truncate } from "../util";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One named field's question and its answer text, as the TUI records them. */
 interface AskAnswer {
@@ -39,13 +40,13 @@ function htmlText(fragment: string): string {
  */
 function formOutline(html: string): { headings: string[]; fields: number } {
 	const names = new Set<string>();
-	for (const match of html.matchAll(/<(input|select|textarea)\b([^>]*)>?/gi)) {
+	each(html.matchAll(/<(input|select|textarea)\b([^>]*)>?/gi), match => {
 		const attrs = match[2] ?? "";
-		if (/\btype\s*=\s*["']?(hidden|submit|button|reset|image)\b/i.test(attrs)) continue;
+		if (/\btype\s*=\s*["']?(hidden|submit|button|reset|image)\b/i.test(attrs)) return;
 		const name = /\bname\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(attrs);
 		const value = name?.[1] ?? name?.[2] ?? name?.[3];
 		if (value) names.add(value);
-	}
+	});
 	const legends = [...html.matchAll(/<legend\b[^>]*>([\s\S]*?)(?:<\/legend>|$)/gi)]
 		.map(match => htmlText(match[1] ?? ""))
 		.filter(Boolean);
@@ -61,13 +62,13 @@ function formOutline(html: string): { headings: string[]; fields: number } {
 function answersOf(details: Record<string, unknown> | null): AskAnswer[] | null {
 	if (!details || !Array.isArray(details.answers)) return null;
 	const out: AskAnswer[] = [];
-	for (const entry of details.answers) {
-		if (!isRecord(entry)) continue;
+	each(details.answers, entry => {
+		if (!isRecord(entry)) return;
 		const name = str(entry.name);
 		const question = str(entry.question);
 		const answer = str(entry.answer);
 		if (question !== null && answer !== null) out.push({ name: name ?? "", question, answer });
-	}
+	});
 	return out;
 }
 
@@ -75,8 +76,8 @@ function answersOf(details: Record<string, unknown> | null): AskAnswer[] | null 
 function notesOf(details: Record<string, unknown> | null): AskOptionNote[] {
 	if (!details || !Array.isArray(details.notes)) return [];
 	const out: AskOptionNote[] = [];
-	for (const entry of details.notes) {
-		if (!isRecord(entry)) continue;
+	each(details.notes, entry => {
+		if (!isRecord(entry)) return;
 		const name = str(entry.name);
 		const question = str(entry.question);
 		const option = str(entry.option);
@@ -84,7 +85,7 @@ function notesOf(details: Record<string, unknown> | null): AskOptionNote[] {
 		if (name !== null && question !== null && option !== null && text !== null) {
 			out.push({ name, question, option, text });
 		}
-	}
+	});
 	return out;
 }
 

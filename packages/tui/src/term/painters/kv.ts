@@ -7,6 +7,7 @@ import type { TspKvProps } from "@oh-my-pi/pi-wire";
 import { visibleWidth, wrap } from "../../text/width";
 import { type Block, definePainter, EMPTY_BLOCK } from "../paint";
 import { styledText } from "./layout";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Keys never take more than this share of the row in a grid. */
 const MAX_KEY_SHARE = 0.4;
@@ -29,20 +30,48 @@ definePainter("kv", (node, cx): Block => {
 	);
 	const valueWidth = cx.width - keyWidth - 2;
 	const rows: string[] = [];
-	for (let i = 0; i < items.length; i++) {
-		const keyRows = wrap(keys[i]!, keyWidth);
-		const value = styledText(theme, items[i]!.v);
-		if (valueWidth < 1) {
-			rows.push(...keyRows, ...wrap(value, cx.width));
-			continue;
-		}
-		const valueRows = value === "" ? [] : wrap(value, valueWidth);
-		const count = Math.max(keyRows.length, valueRows.length, 1);
-		for (let r = 0; r < count; r++) {
-			const key = keyRows[r] ?? "";
-			const cell = valueRows[r];
-			rows.push(cell === undefined ? key : `${key}${" ".repeat(keyWidth - visibleWidth(key) + 2)}${cell}`);
-		}
+	{
+		let cursor = 0;
+		const spin2 = (i: number, budget: number): Break | undefined => {
+			if (!(i < items.length)) return BREAK;
+			const keyRows = wrap(keys[i]!, keyWidth);
+			const value = styledText(theme, items[i]!.v);
+			if (valueWidth < 1) {
+				rows.push(...keyRows, ...wrap(value, cx.width));
+				{
+					if (budget === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin2(i + 1, budget - 1);
+				}
+			}
+			const valueRows = value === "" ? [] : wrap(value, valueWidth);
+			const count = Math.max(keyRows.length, valueRows.length, 1);
+			{
+				let cursor2 = 0;
+				const spin = (r: number, budget2: number): Break | undefined => {
+					if (!(r < count)) return BREAK;
+					const key = keyRows[r] ?? "";
+					const cell = valueRows[r];
+					rows.push(cell === undefined ? key : `${key}${" ".repeat(keyWidth - visibleWidth(key) + 2)}${cell}`);
+
+					if (budget2 === 0) {
+						cursor2 = r + 1;
+						return;
+					}
+					return spin(r + 1, budget2 - 1);
+				};
+				unfold(() => spin(cursor2, 64));
+			}
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget - 1);
+		};
+		unfold(() => spin2(cursor, 64));
 	}
 	return { rows };
 });

@@ -12,6 +12,15 @@ import { segmentGraphemes } from "@oh-my-pi/pi-utils/graphemes";
 import type { LatexOptions } from "../latex";
 import type { ColorSpec, FontName, MathNode, StyleChange } from "./parse";
 import { fontGlyph, SUBSCRIPTS, SUPERSCRIPTS, VULGAR_FRACTIONS } from "./symbols";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each as eachKernel,
+	first,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 interface Color {
 	readonly sgr: string;
@@ -109,18 +118,32 @@ function resolveRgb(spec: ColorSpec): Rgb | undefined {
 	const parts = value.split("!");
 	let rgb = namedColor(parts[0]!);
 	if (rgb === undefined) return undefined;
-	for (let i = 1; i < parts.length; i += 2) {
-		const percent = Number(parts[i]);
-		if (!Number.isFinite(percent)) return undefined;
-		const other = parts[i + 1] === undefined ? XCOLOR.white! : namedColor(parts[i + 1]!);
-		if (other === undefined) return undefined;
-		const p = Math.min(100, Math.max(0, percent)) / 100;
-		const mixed: Rgb = [
-			rgb[0] * p + other[0] * (1 - p),
-			rgb[1] * p + other[1] * (1 - p),
-			rgb[2] * p + other[2] * (1 - p),
-		];
-		rgb = mixed;
+	{
+		let cursor = 1;
+		const spin = (i: number, budget: number): Returned<Rgb | undefined> | Break | undefined => {
+			if (!(i < parts.length)) return BREAK;
+			const percent = Number(parts[i]);
+			if (!Number.isFinite(percent)) return returning(undefined);
+			const other = parts[i + 1] === undefined ? XCOLOR.white! : namedColor(parts[i + 1]!);
+			if (other === undefined) return returning(undefined);
+			const p = Math.min(100, Math.max(0, percent)) / 100;
+			const mixed: Rgb = [
+				rgb![0] * p + other[0] * (1 - p),
+				rgb![1] * p + other[1] * (1 - p),
+				rgb![2] * p + other[2] * (1 - p),
+			];
+			rgb = mixed;
+
+			if (budget === 0) {
+				cursor = i + 2;
+				return;
+			}
+			return spin(i + 2, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return rgb;
 }
@@ -181,32 +204,50 @@ function transition(from: Frame, to: Frame): string {
 export function serialize(segments: readonly Segment[]): string {
 	let out = "";
 	let frame = PLAIN;
-	for (const segment of segments) {
-		if (segment.t === "") continue;
+	eachKernel(segments, segment => {
+		if (segment.t === "") return;
 		out += transition(frame, segment.f) + segment.t;
 		frame = segment.f;
-	}
+	});
 	return out + transition(frame, PLAIN);
 }
 
 /** The visible text of segments. */
 export function plainText(segments: readonly Segment[]): string {
 	let out = "";
-	for (const segment of segments) out += segment.t;
+	eachKernel(segments, segment => {
+		out += segment.t;
+	});
 	return out;
 }
 
 function graphemeCount(text: string): number {
 	let count = 0;
-	for (const _ of segmentGraphemes(text)) count++;
+	eachKernel(segmentGraphemes(text), _ => {
+		count++;
+	});
 	return count;
 }
 
 /** Segments without leading and trailing whitespace. */
 export function trimSegments(segments: readonly Segment[]): Segment[] {
 	const out = segments.filter(segment => segment.t !== "");
-	while (out.length > 0 && out[0]!.t.trimStart() === "") out.shift();
-	while (out.length > 0 && out[out.length - 1]!.t.trimEnd() === "") out.pop();
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(out.length > 0 && out[0]!.t.trimStart() === "")) return BREAK;
+			out.shift();
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
+	}
+	{
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(out.length > 0 && out[out.length - 1]!.t.trimEnd() === "")) return BREAK;
+			out.pop();
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
+	}
 	if (out.length === 0) return out;
 	out[0] = { t: out[0]!.t.trimStart(), f: out[0]!.f };
 	const last = out.length - 1;
@@ -220,13 +261,19 @@ export function trimSegments(segments: readonly Segment[]): Segment[] {
 export function scriptGlyphs(segments: readonly Segment[], frame: Frame, kind: "sub" | "sup"): string | undefined {
 	const table = kind === "sup" ? SUPERSCRIPTS : SUBSCRIPTS;
 	let out = "";
-	for (const segment of segments) {
-		if (segment.f !== frame && segment.t !== "") return undefined;
-		for (const char of segment.t) {
-			const glyph = table[char];
-			if (glyph === undefined) return undefined;
-			out += glyph;
-		}
+	{
+		const walked2 = first(segments, (segment): Returned<string | undefined> | undefined => {
+			if (segment.f !== frame && segment.t !== "") return returning(undefined);
+			{
+				const walked1 = first(segment.t, (char): Returned<string | undefined> | undefined => {
+					const glyph = table[char];
+					if (glyph === undefined) return returning(undefined);
+					out += glyph;
+				});
+				if (walked1) return walked1;
+			}
+		});
+		if (walked2) return walked2.value;
 	}
 	return out === "" ? undefined : out;
 }
@@ -256,16 +303,25 @@ export function applyAccent(segments: Segment[], mark: string, each: boolean): S
 	if (each) {
 		return segments.map(segment => {
 			let t = "";
-			for (const { segment: grapheme } of segmentGraphemes(segment.t))
+			eachKernel(segmentGraphemes(segment.t), ({ segment: grapheme }) => {
 				t += grapheme.trim() === "" ? grapheme : grapheme + mark;
+			});
 			return { t, f: segment.f };
 		});
 	}
 	const out = [...segments];
-	for (let i = out.length - 1; i >= 0; i--) {
-		if (out[i]!.t.trim() === "") continue;
-		out[i] = { t: `${out[i]!.t.trimEnd()}${mark}${out[i]!.t.slice(out[i]!.t.trimEnd().length)}`, f: out[i]!.f };
-		break;
+	{
+		let i = out.length - 1;
+		const spin4 = (budget4: number): Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			if (out[i]!.t.trim() === "") {
+				i--;
+				return budget4 === 0 ? undefined : spin4(budget4 - 1);
+			}
+			out[i] = { t: `${out[i]!.t.trimEnd()}${mark}${out[i]!.t.slice(out[i]!.t.trimEnd().length)}`, f: out[i]!.f };
+			return BREAK;
+		};
+		unfold(() => spin4(64));
 	}
 	return out;
 }
@@ -279,7 +335,9 @@ function inFont(text: string, frame: Frame): string {
 	const font = frame.font;
 	if (font === undefined) return text;
 	let out = "";
-	for (const char of text) out += fontGlyph(font, char);
+	eachKernel(text, char => {
+		out += fontGlyph(font, char);
+	});
 	return out;
 }
 
@@ -316,7 +374,9 @@ export function gridDelimiters(name: string): readonly [string, string] {
 /** Parsed LaTeX as segments in one line. */
 export function renderInline(nodes: readonly MathNode[], frame: Frame, options: LatexOptions): Segment[] {
 	const out: Segment[] = [];
-	for (const node of nodes) out.push(...renderNode(node, frame, options));
+	eachKernel(nodes, node => {
+		out.push(...renderNode(node, frame, options));
+	});
 	return out;
 }
 
@@ -357,11 +417,11 @@ function renderNode(node: MathNode, frame: Frame, options: LatexOptions): Segmen
 		case "scripts": {
 			const out = node.base === undefined ? [] : renderNode(node.base, frame, options);
 			const order: ("sub" | "sup")[] = node.first === "sub" ? ["sub", "sup"] : ["sup", "sub"];
-			for (const kind of order) {
+			eachKernel(order, kind => {
 				const content = node[kind];
 				if (content !== undefined)
 					out.push(...script(trimSegments(renderInline(content, frame, options)), frame, kind));
-			}
+			});
 			return out;
 		}
 		case "accent":

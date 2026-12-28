@@ -11,6 +11,7 @@ import { onForeignFramesHidden } from "../foreign-frames";
 import { attachmentEnded } from "./attachments";
 import { broadcastRelayEvent } from "./relay";
 import { snapshot } from "./tabs";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Pairs the downloads driven tabs' pages report with Chrome's download items. */
 const downloads = new DownloadPairing();
@@ -85,7 +86,8 @@ function syncFilenameListener(): void {
 export function setDownloadNaming(active: boolean): void {
 	naming = active;
 	if (!active) {
-		for (const id of [...heldNames.keys()]) nameDownload(id, undefined);
+		each([...heldNames.keys()], (id) => { nameDownload(id, undefined);
+});
 		decidedNames.clear();
 	}
 	syncFilenameListener();

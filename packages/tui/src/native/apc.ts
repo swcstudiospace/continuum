@@ -13,6 +13,16 @@
  * dropped, and a message missing a required field decodes to null.
  */
 import { TSP_APC_ID, TSP_VERSION, type TspEvent, type TspQuery, type TspReply, type TspVerb } from "@oh-my-pi/pi-wire";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const APC_START = "\x1b_";
 const ST = "\x1b\\";
@@ -40,7 +50,10 @@ function isKeyByte(byte: number): boolean {
 
 function header(verb: string, params: Readonly<Record<string, string>> | undefined): string {
 	let out = `${PREFIX}${verb};`;
-	if (params) for (const key in params) out += `${key}=${params[key]};`;
+	if (params)
+		each(forInKeys(params), key => {
+			out += `${key}=${params[key]};`;
+		});
 	return out;
 }
 
@@ -68,40 +81,85 @@ export function encodeTsp(
 	let first = true;
 	let checkedTo = 0;
 	let lastSemicolon: number | undefined;
-	while (start < size) {
-		let end = size;
-		if (size - start > step) {
-			end = start + step;
-			if (bytes) {
-				while (end > start && (bytes[end]! & 0xc0) === 0x80) end--;
-				if (end === start) {
-					// The first code point alone exceeds the limit.
-					end = start + step + 1;
-					while (end < size && (bytes[end]! & 0xc0) === 0x80) end++;
+	{
+		const spin6 = (budget: number): Break | undefined => {
+			if (!(start < size)) return BREAK;
+			{
+				let end = size;
+				if (size - start > step) {
+					end = start + step;
+					if (bytes) {
+						{
+							const spin = (budget2: number): Break | undefined => {
+								if (!(end > start && (bytes[end]! & 0xc0) === 0x80)) return BREAK;
+								end--;
+								return budget2 === 0 ? undefined : spin(budget2 - 1);
+							};
+							unfold(() => spin(64));
+						}
+						if (end === start) {
+							// The first code point alone exceeds the limit.
+							end = start + step + 1;
+							{
+								const spin2 = (budget3: number): Break | undefined => {
+									if (!(end < size && (bytes[end]! & 0xc0) === 0x80)) return BREAK;
+									end++;
+									return budget3 === 0 ? undefined : spin2(budget3 - 1);
+								};
+								unfold(() => spin2(64));
+							}
+						}
+					}
+					// Every suffix of one key run has the same `=value;` tail. Check it
+					// once, even when the run spans many chunks or forces a long retreat.
+					if (end >= checkedTo) {
+						let keyEnd = end;
+						{
+							const spin3 = (budget4: number): Break | undefined => {
+								if (!(keyEnd < size && isKeyByte(byteAt(keyEnd)))) return BREAK;
+								keyEnd++;
+								return budget4 === 0 ? undefined : spin3(budget4 - 1);
+							};
+							unfold(() => spin3(64));
+						}
+						const hasEquals = keyEnd > end && keyEnd < size && byteAt(keyEnd) === 0x3d;
+						if (
+							hasEquals &&
+							(lastSemicolon ??= bytes ? bytes.lastIndexOf(0x3b) : body.lastIndexOf(";")) > keyEnd
+						) {
+							{
+								const spin4 = (budget5: number): Break | undefined => {
+									if (!(end > start && isKeyByte(byteAt(end)))) return BREAK;
+									end--;
+									return budget5 === 0 ? undefined : spin4(budget5 - 1);
+								};
+								unfold(() => spin4(64));
+							}
+							if (bytes) {
+								const spin5 = (budget6: number): Break | undefined => {
+									if (!(end > start && (bytes[end]! & 0xc0) === 0x80)) return BREAK;
+									end--;
+									return budget6 === 0 ? undefined : spin5(budget6 - 1);
+								};
+								unfold(() => spin5(64));
+							}
+							if (end === start) end = keyEnd; // No cut fits: take the `=` boundary.
+						} else {
+							checkedTo = keyEnd;
+						}
+					}
 				}
+				const last = end >= size;
+				const chunkParams: Record<string, string> = first && params ? { ...params, c: id } : { c: id };
+				if (!last) chunkParams.m = "1";
+				const chunk = bytes ? decoder.decode(bytes.subarray(start, end)) : body.slice(start, end);
+				out += `${header(verb, chunkParams)}${chunk}${ST}`;
+				first = false;
+				start = end;
 			}
-			// Every suffix of one key run has the same `=value;` tail. Check it
-			// once, even when the run spans many chunks or forces a long retreat.
-			if (end >= checkedTo) {
-				let keyEnd = end;
-				while (keyEnd < size && isKeyByte(byteAt(keyEnd))) keyEnd++;
-				const hasEquals = keyEnd > end && keyEnd < size && byteAt(keyEnd) === 0x3d;
-				if (hasEquals && (lastSemicolon ??= bytes ? bytes.lastIndexOf(0x3b) : body.lastIndexOf(";")) > keyEnd) {
-					while (end > start && isKeyByte(byteAt(end))) end--;
-					if (bytes) while (end > start && (bytes[end]! & 0xc0) === 0x80) end--;
-					if (end === start) end = keyEnd; // No cut fits: take the `=` boundary.
-				} else {
-					checkedTo = keyEnd;
-				}
-			}
-		}
-		const last = end >= size;
-		const chunkParams: Record<string, string> = first && params ? { ...params, c: id } : { c: id };
-		if (!last) chunkParams.m = "1";
-		const chunk = bytes ? decoder.decode(bytes.subarray(start, end)) : body.slice(start, end);
-		out += `${header(verb, chunkParams)}${chunk}${ST}`;
-		first = false;
-		start = end;
+			return budget === 0 ? undefined : spin6(budget - 1);
+		};
+		unfold(() => spin6(64));
 	}
 	return out;
 }
@@ -130,13 +188,26 @@ export function stringifyTspJson(value: unknown): string {
 	SURROGATE_ESCAPE.lastIndex = slash;
 	let start = 0;
 	let out = "";
-	while (SURROGATE_ESCAPE.test(json)) {
-		const at = SURROGATE_ESCAPE.lastIndex - 6;
-		let first = at;
-		while (json.charCodeAt(first - 1) === 0x5c) first--;
-		if ((at - first) % 2 !== 0) continue;
-		out += `${json.slice(start, at)}\\ufffd`;
-		start = SURROGATE_ESCAPE.lastIndex;
+	{
+		const spin8 = (budget7: number): Break | undefined => {
+			if (!SURROGATE_ESCAPE.test(json)) return BREAK;
+			const at = SURROGATE_ESCAPE.lastIndex - 6;
+			let first = at;
+			{
+				const spin7 = (budget8: number): Break | undefined => {
+					if (!(json.charCodeAt(first - 1) === 0x5c)) return BREAK;
+					first--;
+					return budget8 === 0 ? undefined : spin7(budget8 - 1);
+				};
+				unfold(() => spin7(64));
+			}
+			if ((at - first) % 2 !== 0) return budget7 === 0 ? undefined : spin8(budget7 - 1);
+			out += `${json.slice(start, at)}\\ufffd`;
+			start = SURROGATE_ESCAPE.lastIndex;
+
+			return budget7 === 0 ? undefined : spin8(budget7 - 1);
+		};
+		unfold(() => spin8(64));
 	}
 	return start === 0 ? json : out + json.slice(start);
 }
@@ -150,11 +221,16 @@ export function splitTspPayload(payload: string): RawTspMessage | null {
 	const verb = payload.slice(0, semi);
 	let rest = payload.slice(semi + 1);
 	const params: Record<string, string> = {};
-	for (;;) {
-		const match = PARAM.exec(rest);
-		if (!match) break;
-		params[match[1]!] = match[2]!;
-		rest = rest.slice(match[0].length);
+	{
+		const spin9 = (budget9: number): Break | undefined => {
+			const match = PARAM.exec(rest);
+			if (!match) return BREAK;
+			params[match[1]!] = match[2]!;
+			rest = rest.slice(match[0].length);
+
+			return budget9 === 0 ? undefined : spin9(budget9 - 1);
+		};
+		unfold(() => spin9(64));
 	}
 	return { verb, params, body: rest };
 }
@@ -297,7 +373,12 @@ const EVENT_SHAPES = {
 } satisfies { [K in TspEvent["ev"]]: readonly EventShape<Extract<TspEvent, { ev: K }>>[] };
 
 function matches(value: Json, shape: Shape): boolean {
-	for (const field in shape) if (!shape[field]!(value[field])) return false;
+	{
+		const walked = firstKernel(forInKeys(shape), (field): Returned<boolean> | undefined => {
+			if (!shape[field]!(value[field])) return returning(false);
+		});
+		if (walked) return walked.value;
+	}
 	return true;
 }
 

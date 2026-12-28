@@ -10,6 +10,7 @@ import { EmptyState } from "../ui";
 import type { TraceMarker, TraceSpan, TraceTrack } from "../types";
 import { formatOffset } from "./time-scale";
 import { useTraceTheme } from "./trace-colors";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface TranscriptRow {
 	key: string;
@@ -37,16 +38,27 @@ const LIST_H = 340;
 /** Flatten all spans and markers across tracks into chronological rows. */
 export function buildTranscriptRows(tracks: TraceTrack[]): TranscriptRow[] {
 	const rows: TranscriptRow[] = [];
-	for (const track of tracks) {
+	each(tracks, track => {
 		const depth = track.id === "main" ? 0 : track.id.split("/").length;
-		for (const span of track.spans) {
+		each(track.spans, span => {
 			rows.push({ key: span.id, time: span.start, span, track, depth });
+		});
+		{
+			let cursor = 0;
+			const spin = (i: number, budget: number): Break | undefined => {
+				if (!(i < track.markers.length)) return BREAK;
+				const marker = track.markers[i];
+				rows.push({ key: `${track.id}:marker:${i}`, time: marker.time, marker, track, depth });
+
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
-		for (let i = 0; i < track.markers.length; i++) {
-			const marker = track.markers[i];
-			rows.push({ key: `${track.id}:marker:${i}`, time: marker.time, marker, track, depth });
-		}
-	}
+	});
 	rows.sort((a, b) => a.time - b.time);
 	return rows;
 }

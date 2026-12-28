@@ -4,6 +4,7 @@
  * with linear projections for arms still in flight.
  */
 import type { RunRow, RunStore, TraceRow } from "./store";
+import { type Break, type Returned, BREAK, each, forInKeys, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Linear extrapolation of a running arm to its full task count. */
 export interface ArmProjection {
@@ -175,11 +176,22 @@ export function calibratedFinalPassPct(options: {
 	const target = passes + meanP;
 	let lo = -6;
 	let hi = 6;
-	for (let i = 0; i < 50; i++) {
-		const mid = (lo + hi) / 2;
-		const expected = fitLogits.reduce((sum, l) => sum + sigma(l + mid), 0);
-		if (expected < target) lo = mid;
-		else hi = mid;
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < 50)) return BREAK;
+			const mid = (lo + hi) / 2;
+			const expected = fitLogits.reduce((sum, l) => sum + sigma(l + mid), 0);
+			if (expected < target) lo = mid;
+			else hi = mid;
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	const b = (lo + hi) / 2;
 
@@ -191,7 +203,7 @@ export function calibratedFinalPassPct(options: {
 
 export function buildExperiments(store: RunStore): ExperimentSummary[] {
 	const groups = new Map<string, RunRow[]>();
-	for (const run of store.listRuns()) {
+	each(store.listRuns(), run => {
 		const id = experimentOf(run.jobName);
 		let bucket = groups.get(id);
 		if (!bucket) {
@@ -199,9 +211,9 @@ export function buildExperiments(store: RunStore): ExperimentSummary[] {
 			groups.set(id, bucket);
 		}
 		bucket.push(run);
-	}
+	});
 	const out: ExperimentSummary[] = [];
-	for (const [id, runs] of groups) {
+	each(groups, ([id, runs]) => {
 		out.push({
 			id,
 			goal: store.getExperimentMeta(id)?.goal ?? "",
@@ -217,11 +229,11 @@ export function buildExperiments(store: RunStore): ExperimentSummary[] {
 			createdAt: Math.min(...runs.map(r => r.createdAt)),
 			updatedAt: Math.max(...runs.map(r => r.finishedAt ?? Date.now())),
 		});
-	}
+	});
 	// Registered-but-empty experiments (created via POST /api/experiments, no
 	// arms yet) are still browsable: zeroed rollups, goal from the meta row.
-	for (const meta of store.listExperimentMeta()) {
-		if (groups.has(meta.id)) continue;
+	each(store.listExperimentMeta(), meta => {
+		if (groups.has(meta.id)) return;
 		out.push({
 			id: meta.id,
 			goal: meta.goal,
@@ -237,7 +249,7 @@ export function buildExperiments(store: RunStore): ExperimentSummary[] {
 			createdAt: meta.updatedAt,
 			updatedAt: meta.updatedAt,
 		});
-	}
+	});
 	out.sort((a, b) => b.updatedAt - a.updatedAt);
 	return out;
 }
@@ -248,10 +260,15 @@ const RERUN_SUFFIX = /-(fix|backfill|refill|retry|rerun|bf)\d*$/i;
 /** Arm label with re-run suffixes stripped: `n4p2-fix2` and `n4p2-backfill` both merge into `n4p2`. */
 export function canonicalArmOf(jobName: string): string {
 	let arm = armOf(jobName);
-	for (;;) {
-		const next = arm.replace(RERUN_SUFFIX, "");
-		if (next === arm || next.length === 0) return arm;
-		arm = next;
+	{
+		const spin2 = (budget2: number): Returned<string> | undefined => {
+			const next = arm.replace(RERUN_SUFFIX, "");
+			if (next === arm || next.length === 0) return returning(arm);
+			arm = next;
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		return unfold(() => spin2(64)).value;
 	}
 }
 
@@ -265,15 +282,15 @@ export function canonicalArmOf(jobName: string): string {
 export function pickMergedTrials(traces: TraceRow[]): TraceRow[] {
 	const byTask = new Map<string, TraceRow>();
 	const decided = (t: TraceRow): boolean => t.status === "pass" || t.status === "fail";
-	for (const t of traces) {
+	each(traces, t => {
 		const cur = byTask.get(t.task);
 		if (!cur) {
 			byTask.set(t.task, t);
-			continue;
+			return;
 		}
 		const wins = decided(t) === decided(cur) ? t.updatedAt >= cur.updatedAt : decided(t);
 		if (wins) byTask.set(t.task, t);
-	}
+	});
 	return [...byTask.values()];
 }
 
@@ -287,16 +304,16 @@ export function experimentDetail(store: RunStore, id: string): ExperimentDetail 
 	// One row per CANONICAL arm: `-fix`/`-backfill` re-runs merge into their
 	// base arm — per-task best trial, summed spend.
 	const groups = new Map<string, RunRow[]>();
-	for (const run of runs) {
+	each(runs, run => {
 		const key = canonicalArmOf(run.jobName);
 		const bucket = groups.get(key);
 		if (bucket) bucket.push(run);
 		else groups.set(key, [run]);
-	}
+	});
 	const arms: ArmSummary[] = [];
 	const matrix: ExperimentDetail["matrix"] = {};
 	const tasks = new Set<string>();
-	for (const [canonical, members] of groups) {
+	each(groups, ([canonical, members]) => {
 		members.sort((a, b) => a.createdAt - b.createdAt);
 		const base = members.find(m => armOf(m.jobName) === canonical) ?? members[0];
 		const armLabel = base.label || canonical;
@@ -329,44 +346,44 @@ export function experimentDetail(store: RunStore, id: string): ExperimentDetail 
 		if (members.length > 1) summary.config += ` · merged ${members.length} runs`;
 		arms.push(summary);
 		const cells: Record<string, { status: string; reward: number | null }> = {};
-		for (const t of merged) {
+		each(merged, t => {
 			tasks.add(t.task);
 			cells[t.task] = { status: t.status, reward: t.reward };
-		}
+		});
 		matrix[armLabel] = cells;
-	}
+	});
 	// Replace naive running-arm pass projections with the sibling-calibrated
 	// estimate: per-task difficulty from every other arm's outcome on the
 	// shared sample.
 	const taskList = [...tasks];
-	for (const arm of arms) {
-		if (!arm.projected) continue;
+	each(arms, arm => {
+		if (!arm.projected) return;
 		const own = matrix[arm.arm] ?? {};
 		const siblings = new Map<string, { passes: number; decided: number }>();
-		for (const otherArm in matrix) {
-			if (otherArm === arm.arm) continue;
+		each(forInKeys(matrix), otherArm => {
+			if (otherArm === arm.arm) return;
 			const cells = matrix[otherArm];
-			for (const task in cells) {
+			each(forInKeys(cells), task => {
 				const cell = cells[task];
-				if (cell.status !== "pass" && cell.status !== "fail") continue;
+				if (cell.status !== "pass" && cell.status !== "fail") return;
 				const s = siblings.get(task) ?? { passes: 0, decided: 0 };
 				s.decided++;
 				if (cell.status === "pass") s.passes++;
 				siblings.set(task, s);
-			}
-		}
+			});
+		});
 		const decided: Array<{ task: string; passed: boolean }> = [];
 		const decidedTasks = new Set<string>();
-		for (const task in own) {
+		each(forInKeys(own), task => {
 			const cell = own[task];
-			if (cell.status !== "pass" && cell.status !== "fail") continue;
+			if (cell.status !== "pass" && cell.status !== "fail") return;
 			decided.push({ task, passed: cell.status === "pass" });
 			decidedTasks.add(task);
-		}
+		});
 		const remaining = taskList.filter(task => !decidedTasks.has(task));
 		const calibrated = calibratedFinalPassPct({ decided, siblings, remaining, nTotal: arm.run.nTotal });
 		if (calibrated !== null) arm.projected.passPct = calibrated;
-	}
+	});
 	// Baselines first, then variants, then untagged — the table reads as
 	// "reference rows, then treatments".
 	const roleRank = (role: string) => (role === "baseline" ? 0 : role === "variant" ? 1 : 2);

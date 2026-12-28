@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { Badge, CodeBlock, DiffBlock, InvalidArg, Note, Output, PathText, ResultText, Row } from "../parts";
 import type { ToolRenderer, ToolRenderProps } from "../types";
 import { detailsRecord, isRecord, languageFromPath, num, shortenPath, str } from "../util";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 interface AstEditOp {
 	pat: string;
@@ -24,20 +25,20 @@ interface AstEditDetails {
 function pathsOf(args: Record<string, unknown>): string[] {
 	if (!Array.isArray(args.paths)) return [];
 	const paths: string[] = [];
-	for (const p of args.paths) {
+	each(args.paths, p => {
 		const s = str(p);
 		if (s) paths.push(s);
-	}
+	});
 	return paths;
 }
 
 function opsOf(args: Record<string, unknown>): AstEditOp[] {
 	if (!Array.isArray(args.ops)) return [];
 	const ops: AstEditOp[] = [];
-	for (const op of args.ops) {
-		if (!isRecord(op)) continue;
+	each(args.ops, op => {
+		if (!isRecord(op)) return;
 		ops.push({ pat: str(op.pat) ?? "", out: str(op.out) ?? "" });
-	}
+	});
 	return ops;
 }
 
@@ -46,18 +47,18 @@ function detailsOf(result: ToolRenderProps["result"]): AstEditDetails | null {
 	if (!d) return null;
 	const fileReplacements: AstEditDetails["fileReplacements"] = [];
 	if (Array.isArray(d.fileReplacements)) {
-		for (const fr of d.fileReplacements) {
-			if (!isRecord(fr)) continue;
+		each(d.fileReplacements, fr => {
+			if (!isRecord(fr)) return;
 			const path = str(fr.path);
 			if (path) fileReplacements.push({ path, count: num(fr.count) });
-		}
+		});
 	}
 	const parseErrors: string[] = [];
 	if (Array.isArray(d.parseErrors)) {
-		for (const e of d.parseErrors) {
+		each(d.parseErrors, e => {
 			const s = str(e);
 			if (s) parseErrors.push(s);
-		}
+		});
 	}
 	return {
 		totalReplacements: num(d.totalReplacements),

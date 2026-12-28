@@ -18,6 +18,7 @@ import { padTo, truncate, visibleWidth } from "../../text/width";
 import type { Theme } from "../../theme/contract";
 import { type Block, definePainter, EMPTY_BLOCK } from "../paint";
 import { styledText } from "./layout";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Eighth-block glyphs, lowest first. */
 export const SPARK_LEVELS = ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"] as const;
@@ -56,19 +57,21 @@ export function sparkline(values: readonly (number | null | undefined)[], option
 	let max = options.max;
 	if (max === undefined) {
 		max = min;
-		for (const value of values) if (present(value) && value > max) max = value;
+		each(values, value => {
+			if (present(value) && value > max!) max = value;
+		});
 	}
 	const gap = options.gap ?? " ";
 	let out = "";
-	for (const value of values) {
+	each(values, value => {
 		if (!present(value)) {
 			out += gap;
-			continue;
+			return;
 		}
-		const fraction = fractionOf(value, min, max);
+		const fraction = fractionOf(value, min, max!);
 		const glyph = SPARK_LEVELS[levelOf(fraction)]!;
 		out += options.style ? options.style(glyph, value, fraction) : glyph;
-	}
+	});
 	return out;
 }
 
@@ -92,12 +95,12 @@ export function peakBuckets(
 	const out: (number | undefined)[] = Array.from({ length: cells }, () => undefined);
 	const span = now - since;
 	if (cells === 0 || !(span > 0)) return out;
-	for (const point of points) {
-		if (point.at < since || point.at > now) continue;
+	each(points, point => {
+		if (point.at < since || point.at > now) return;
 		const cell = Math.min(cells - 1, Math.floor(((point.at - since) / span) * cells));
 		const held = out[cell];
 		if (held === undefined || point.value > held) out[cell] = point.value;
-	}
+	});
 	return out;
 }
 
@@ -107,12 +110,35 @@ type Series = NonNullable<TspChartProps["series"]>;
 function fitSeries(series: Series, width: number): Series {
 	if (series.length <= width) return series;
 	const out: { value: number; tone?: TspTone }[] = [];
-	for (let cell = 0; cell < width; cell++) {
-		const start = Math.floor((cell * series.length) / width);
-		const end = Math.max(start + 1, Math.floor(((cell + 1) * series.length) / width));
-		let best = series[start]!;
-		for (let i = start + 1; i < end; i++) if (series[i]!.value > best.value) best = series[i]!;
-		out.push(best.tone === undefined ? { value: best.value } : { value: best.value, tone: best.tone });
+	{
+		let cursor = 0;
+		const spin2 = (cell: number, budget: number): Break | undefined => {
+			if (!(cell < width)) return BREAK;
+			const start = Math.floor((cell * series.length) / width);
+			const end = Math.max(start + 1, Math.floor(((cell + 1) * series.length) / width));
+			let best = series[start]!;
+			{
+				let cursor2 = start + 1;
+				const spin = (i: number, budget2: number): Break | undefined => {
+					if (!(i < end)) return BREAK;
+					if (series[i]!.value > best.value) best = series[i]!;
+					if (budget2 === 0) {
+						cursor2 = i + 1;
+						return;
+					}
+					return spin(i + 1, budget2 - 1);
+				};
+				unfold(() => spin(cursor2, 64));
+			}
+			out.push(best.tone === undefined ? { value: best.value } : { value: best.value, tone: best.tone });
+
+			if (budget === 0) {
+				cursor = cell + 1;
+				return;
+			}
+			return spin2(cell + 1, budget - 1);
+		};
+		unfold(() => spin2(cursor, 64));
 	}
 	return out;
 }
@@ -123,8 +149,12 @@ function domainOf(props: TspChartProps, series: Series): { min: number; max: num
 	let max = props.max;
 	if (max === undefined) {
 		max = min;
-		for (const item of series) if (present(item.value) && item.value > max) max = item.value;
-		for (const mark of props.marks ?? []) if (mark.value > max) max = mark.value;
+		each(series, item => {
+			if (present(item.value) && item.value > max!) max = item.value;
+		});
+		each(props.marks ?? [], mark => {
+			if (mark.value > max!) max = mark.value;
+		});
 	}
 	return { min, max };
 }
@@ -140,10 +170,10 @@ function paintSpark(props: TspChartProps, theme: Theme, width: number): string[]
 	const series = fitSeries(props.series ?? [], width);
 	const { min, max } = domainOf(props, series);
 	let row = "";
-	for (const item of series) {
+	each(series, item => {
 		const glyph = present(item.value) ? SPARK_LEVELS[levelOf(fractionOf(item.value, min, max))]! : " ";
 		row += colorize(theme, props, item.tone, glyph);
-	}
+	});
 	return [row];
 }
 
@@ -161,15 +191,37 @@ function paintBars(props: TspChartProps, theme: Theme, width: number): string[] 
 		),
 	);
 	const rows: string[] = [];
-	for (let row = 0; row < height; row++) {
-		const floor = (height - 1 - row) * 8;
-		let out = "";
-		for (let i = 0; i < series.length; i++) {
-			const fill = Math.min(8, Math.max(0, eighths[i]! - floor));
-			if (fill === 0) out += markRows.has(row) ? theme.fg("muted", "┄") : " ";
-			else out += colorize(theme, props, series[i]!.tone, SPARK_LEVELS[fill - 1]!);
-		}
-		rows.push(out);
+	{
+		let cursor3 = 0;
+		const spin4 = (row: number, budget3: number): Break | undefined => {
+			if (!(row < height)) return BREAK;
+			const floor = (height - 1 - row) * 8;
+			let out = "";
+			{
+				let cursor4 = 0;
+				const spin3 = (i: number, budget4: number): Break | undefined => {
+					if (!(i < series.length)) return BREAK;
+					const fill = Math.min(8, Math.max(0, eighths[i]! - floor));
+					if (fill === 0) out += markRows.has(row) ? theme.fg("muted", "┄") : " ";
+					else out += colorize(theme, props, series[i]!.tone, SPARK_LEVELS[fill - 1]!);
+
+					if (budget4 === 0) {
+						cursor4 = i + 1;
+						return;
+					}
+					return spin3(i + 1, budget4 - 1);
+				};
+				unfold(() => spin3(cursor4, 64));
+			}
+			rows.push(out);
+
+			if (budget3 === 0) {
+				cursor3 = row + 1;
+				return;
+			}
+			return spin4(row + 1, budget3 - 1);
+		};
+		unfold(() => spin4(cursor3, 64));
 	}
 	return rows;
 }
@@ -185,15 +237,15 @@ function paintHeatmap(props: TspChartProps, theme: Theme, width: number): string
 	const rows: string[] = [];
 	if (props.cols && props.cols.length > 0) {
 		let head = "";
-		for (const { at, label } of props.cols) {
-			if (at < visibleWidth(head) || at >= columns) continue;
+		each(props.cols, ({ at, label }) => {
+			if (at < visibleWidth(head) || at >= columns) return;
 			head = padTo(head, at) + label;
-		}
+		});
 		rows.push(theme.fg("muted", " ".repeat(lead) + truncate(head, columns)));
 	}
 	cells.forEach((line, index) => {
 		let out = labelWidth > 0 ? `${theme.fg("muted", padTo(labels[index] ?? "", labelWidth))} ` : "";
-		for (const value of line.slice(0, columns)) {
+		each(line.slice(0, columns), value => {
 			out += present(value)
 				? colorize(
 						theme,
@@ -202,7 +254,7 @@ function paintHeatmap(props: TspChartProps, theme: Theme, width: number): string
 						SHADES[Math.min(SHADES.length - 1, Math.floor(Math.min(1, Math.max(0, value)) * SHADES.length))]!,
 					)
 				: " ";
-		}
+		});
 		rows.push(out);
 	});
 	return rows;

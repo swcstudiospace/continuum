@@ -45,6 +45,7 @@ import { type WidgetContext, widgetContext, widgetFor } from "../term/widgets";
 import "../term/painters";
 import type { NativeClock, TspConnection } from "./connection";
 import { Reconciler, stringifyTspOp } from "./reconcile";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** How long the oldest unacknowledged frame may wait before the credits reset. */
 export const STALLED_ACK_MS = 5000;
@@ -339,7 +340,9 @@ export class NativeBackend {
 	#halt(): void {
 		this.#running = false;
 		this.#clearFrames();
-		for (const off of this.#unsubscribe.splice(0)) off();
+		each(this.#unsubscribe.splice(0), off => {
+			off();
+		});
 	}
 
 	#clearFrames(): void {
@@ -375,11 +378,11 @@ export class NativeBackend {
 	/** Send the registered program stylesheets the surface lacks, ahead of a frame whose `el` nodes use them. */
 	#sendStylesheets(connection: TspConnection): void {
 		if (!connection.hasFeature("styles")) return;
-		for (const [name, css] of nativeStylesheets()) {
-			if (this.#sheets.get(name) === css) continue;
+		each(nativeStylesheets(), ([name, css]) => {
+			if (this.#sheets.get(name) === css) return;
 			connection.sendJson("s", { sf: this.id, name, css } satisfies TspStylesheet);
 			this.#sheets.set(name, css);
-		}
+		});
 	}
 
 	/**
@@ -439,25 +442,34 @@ export class NativeBackend {
 		const openedAfter = this.#openedAfter;
 		let sent = false;
 		let reconciled = false;
-		do {
-			if (!this.#pending) {
-				reconciled = true;
-				const { ops, blobs } = reconciler.reconcile();
-				if (ops.length === 0) break;
-				this.#pending = { ops, start: 0, overflow: undefined };
-				connection.ensureBlobs(blobs);
-				if (!this.#pending) break; // Input on the write stack can invalidate the batch.
-			}
-			this.#sendStylesheets(connection);
-			this.#writeFrame(connection, this.#pending);
-			sent = true;
-		} while (
-			this.#opened &&
-			this.#openedAfter === openedAfter &&
-			!this.#resyncPending &&
-			(this.#pending || (force && active && !reconciled && reconciler.dirty)) &&
-			(force || this.#canSend())
-		);
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!this.#pending) {
+					reconciled = true;
+					const { ops, blobs } = reconciler.reconcile();
+					if (ops.length === 0) return BREAK;
+					this.#pending = { ops, start: 0, overflow: undefined };
+					connection.ensureBlobs(blobs);
+					if (!this.#pending) return BREAK; // Input on the write stack can invalidate the batch.
+				}
+				this.#sendStylesheets(connection);
+				this.#writeFrame(connection, this.#pending);
+				sent = true;
+
+				if (
+					!(
+						this.#opened &&
+						this.#openedAfter === openedAfter &&
+						!this.#resyncPending &&
+						(this.#pending || (force && active && !reconciled && reconciler.dirty)) &&
+						(force || this.#canSend())
+					)
+				)
+					return BREAK;
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
+		}
 		if (!this.#pending) {
 			// A split can finish with input routed during it still unsent: its echo goes next.
 			if (!reconciler.dirty) this.#inputPending = false;
@@ -472,18 +484,25 @@ export class NativeBackend {
 		let body = `${this.#framePrefix}${s},"ops":[`;
 		let bytes = Buffer.byteLength(body) + 2; // Closing `]}`.
 		let end = start;
-		for (; end < ops.length; end++) {
-			const json = pending.overflow?.json ?? stringifyTspOp(ops[end]!);
-			const size = pending.overflow?.bytes ?? Buffer.byteLength(json);
-			const separator = end === start ? "" : ",";
-			// A wire op is indivisible; send an oversized op by itself.
-			if (separator && bytes + 1 + size > MAX_FRAME_BYTES) {
-				pending.overflow = { json, bytes: size };
-				break;
-			}
-			pending.overflow = undefined;
-			body += separator + json;
-			bytes += separator.length + size;
+		{
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(end < ops.length)) return BREAK;
+				const json = pending.overflow?.json ?? stringifyTspOp(ops[end]!);
+				const size = pending.overflow?.bytes ?? Buffer.byteLength(json);
+				const separator = end === start ? "" : ",";
+				// A wire op is indivisible; send an oversized op by itself.
+				if (separator && bytes + 1 + size > MAX_FRAME_BYTES) {
+					pending.overflow = { json, bytes: size };
+					return BREAK;
+				}
+				pending.overflow = undefined;
+				body += separator + json;
+				bytes += separator.length + size;
+
+				end++;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
 		}
 		pending.start = end;
 		if (end === ops.length) this.#pending = undefined;
@@ -507,24 +526,49 @@ export class NativeBackend {
 		reconciler.forget(ids, gone);
 		// An evicted id the reconciler still holds (a changed settled block queued
 		// as del + add) keeps its ops so the add recreates it; drop the rest.
-		for (const id of ids) if (!gone.has(id) && !reconciler.resolve({ id })) gone.set(id, null);
+		each(ids, id => {
+			if (!gone.has(id) && !reconciler.resolve({ id })) gone.set(id, null);
+		});
 		if (gone.size === 0) return;
 		// The terminal can evict between batches. Skip ops for lost nodes and
 		// keep surviving insertions in order if their `before` sibling was lost.
 		const { ops, start } = pending;
 		let end = start;
-		for (let i = start; i < ops.length; i++) {
-			let op = ops[i]!;
-			if (op[1] != null && gone.has(op[1])) continue;
-			if (op[0] === "add" || op[0] === "move") {
-				if (gone.has(op[2])) continue;
-				const before = op[3];
-				if (before !== null && gone.has(before)) {
-					const next = gone.get(before) ?? null;
-					op = op[0] === "add" ? ["add", op[1], op[2], next, op[4]] : ["move", op[1], op[2], next];
+		{
+			let cursor = start;
+			const spin3 = (i: number, budget3: number): Break | undefined => {
+				if (!(i < ops.length)) return BREAK;
+				let op = ops[i]!;
+				if (op[1] != null && gone.has(op[1])) {
+					if (budget3 === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin3(i + 1, budget3 - 1);
 				}
-			}
-			ops[end++] = op;
+				if (op[0] === "add" || op[0] === "move") {
+					if (gone.has(op[2])) {
+						if (budget3 === 0) {
+							cursor = i + 1;
+							return;
+						}
+						return spin3(i + 1, budget3 - 1);
+					}
+					const before = op[3];
+					if (before !== null && gone.has(before)) {
+						const next = gone.get(before) ?? null;
+						op = op[0] === "add" ? ["add", op[1], op[2], next, op[4]] : ["move", op[1], op[2], next];
+					}
+				}
+				ops[end++] = op;
+
+				if (budget3 === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin3(i + 1, budget3 - 1);
+			};
+			unfold(() => spin3(cursor, 64));
 		}
 		ops.length = end;
 		if (end === start) this.#pending = undefined;
@@ -716,9 +760,15 @@ export class NativeBackend {
 		const described = id === undefined ? null : this.#reconciler!.resolve({ id });
 		if (described) return this.#rooted(described);
 		const surface = this.#surface;
-		for (const roots of [surface.layer(), surface.dock(), surface.main()]) {
-			const path = pathTo(roots, focused);
-			if (path.length > 0) return this.#rooted(path);
+		{
+			const walked = first(
+				[surface.layer(), surface.dock(), surface.main()],
+				(roots): Returned<readonly UiNode[]> | undefined => {
+					const path = pathTo(roots, focused);
+					if (path.length > 0) return returning(this.#rooted(path));
+				},
+			);
+			if (walked) return walked.value;
 		}
 		return this.#rooted([focused]);
 	}

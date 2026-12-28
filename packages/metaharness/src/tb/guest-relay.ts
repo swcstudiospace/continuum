@@ -19,6 +19,7 @@
  * the guest has only this file and the omp binary.
  */
 import type { Socket } from "bun";
+import { type Break, BREAK, forAwait, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One tunnel frame. */
 export type RelayFrame =
@@ -33,11 +34,17 @@ export function splitLines(onLine: (line: string) => void): (text: string) => vo
 	return text => {
 		buffer += text;
 		let newline = buffer.indexOf("\n");
-		while (newline !== -1) {
-			const line = buffer.slice(0, newline);
-			buffer = buffer.slice(newline + 1);
-			if (line.length > 0) onLine(line);
-			newline = buffer.indexOf("\n");
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(newline !== -1)) return BREAK;
+				const line = buffer.slice(0, newline);
+				buffer = buffer.slice(newline + 1);
+				if (line.length > 0) onLine(line);
+				newline = buffer.indexOf("\n");
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 	};
 }
@@ -72,14 +79,18 @@ export class RelayConnection {
 	flush(): void {
 		const socket = this.#socket;
 		if (!socket) return;
-		while (this.#pending.length > 0) {
-			const chunk = this.#pending[0];
-			const written = socket.write(chunk);
-			if (written < chunk.byteLength) {
-				this.#pending[0] = chunk.subarray(Math.max(written, 0));
-				return;
-			}
-			this.#pending.shift();
+		{
+			const walked = unfold(() => {
+				if (!(this.#pending.length > 0)) return BREAK;
+				const chunk = this.#pending[0];
+				const written = socket.write(chunk);
+				if (written < chunk.byteLength) {
+					this.#pending[0] = chunk.subarray(Math.max(written, 0));
+					return returning(undefined);
+				}
+				this.#pending.shift();
+			});
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 		if (this.#ending) socket.end();
 	}
@@ -127,6 +138,8 @@ if (import.meta.main) {
 		}
 	});
 	const decoder = new TextDecoder();
-	for await (const chunk of Bun.stdin.stream()) onLine(decoder.decode(chunk, { stream: true }));
+	await forAwait(Bun.stdin.stream(), async chunk => {
+		onLine(decoder.decode(chunk, { stream: true }));
+	});
 	process.exit(0);
 }

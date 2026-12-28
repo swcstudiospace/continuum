@@ -17,6 +17,7 @@ import {
 	RECOVERY_KINDS,
 	toolIcon,
 } from "./meta";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 type Unit = "tokens" | "usd";
 
@@ -300,13 +301,13 @@ function ToolNetList({
 			fullSavedTokens: 0,
 		};
 		let excess: number | null = null;
-		for (const row of rest) {
+		each(rest, row => {
 			totals.results += row.results;
 			totals.shaped += row.shaped;
 			totals.savedTokens += row.savedTokens;
 			const own = adjustedByTool.get(row.tool)?.excessTokens.value ?? null;
 			if (own !== null) excess = (excess ?? 0) + own;
-		}
+		});
 		rows.push({
 			tool: OTHER_TOOLS,
 			totals,

@@ -1,4 +1,5 @@
 import type { Database, SQLQueryBindings } from "bun:sqlite";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Bind parameters per statement; SQLite builds older than 3.32 cap a statement at 999. */
 const MAX_BINDS = 999;
@@ -56,7 +57,9 @@ export class ChunkedInsert {
 			if (this.#database.query(this.#claimed).get(...identity, sessionFile)) return;
 			this.#buffered.set(key, sessionFile);
 		}
-		for (const value of values) this.#params.push(value);
+		each(values, value => {
+			this.#params.push(value);
+		});
 		if (++this.#rows === this.#chunkRows) this.#flush();
 	}
 

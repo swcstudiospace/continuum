@@ -12,6 +12,7 @@ import {
 	SessionManager,
 	type SessionStats,
 } from "@oh-my-pi/pi-coding-agent";
+import { each, eachAsync, forAwait } from "@oh-my-pi/pi-continuum/unfold";
 import type { ConfiguredThinkingLevel } from "@oh-my-pi/pi-coding-agent/utils/render-utils";
 import { isEnoent, logger, TempDir } from "@oh-my-pi/pi-utils";
 import type { SharedInfra } from "@oh-my-pi/typescript-edit-benchmark/in-process-client";
@@ -47,10 +48,10 @@ const IGNORED_DIRS = ["node_modules/", ".git/", ".omp/"];
 /** Content hash per workspace-relative file. */
 async function snapshot(root: string): Promise<Map<string, number | bigint>> {
 	const files = new Map<string, number | bigint>();
-	for await (const file of new Bun.Glob("**/*").scan({ cwd: root, dot: true, onlyFiles: true })) {
-		if (IGNORED_DIRS.some(dir => file.startsWith(dir) || file.includes(`/${dir}`))) continue;
+	await forAwait(new Bun.Glob("**/*").scan({ cwd: root, dot: true, onlyFiles: true }), async file => {
+		if (IGNORED_DIRS.some(dir => file.startsWith(dir) || file.includes(`/${dir}`))) return;
 		files.set(file, Bun.hash(await fs.readFile(path.join(root, file))));
-	}
+	});
 	return files;
 }
 
@@ -60,12 +61,12 @@ async function snapshot(root: string): Promise<Map<string, number | bigint>> {
  */
 function rewritePrompt(blocks: string[], rewrites: readonly PromptRewrite[]): string[] {
 	let rewritten = blocks;
-	for (const [find, replace] of rewrites) {
+	rewrites.forEach(([find, replace]) => {
 		if (!rewritten.some(block => block.includes(find))) {
 			throw new Error(`rewrite target is not in the system prompt: ${find.trim().slice(0, 80)}`);
 		}
 		rewritten = rewritten.map(block => block.replaceAll(find, replace));
-	}
+	});
 	return rewritten;
 }
 
@@ -154,11 +155,11 @@ function score(
  */
 export async function rescoreRun(run: ScopeRun, task: ScopeTask, jobDir: string): Promise<ScopeRun> {
 	const timeline = new CallTimeline();
-	for (const event of Bun.JSONL.parse(await Bun.file(path.join(jobDir, run.trace)).text())) {
-		if (!isTraceToolEvent(event)) continue;
+	each(Bun.JSONL.parse(await Bun.file(path.join(jobDir, run.trace)).text()), event => {
+		if (!isTraceToolEvent(event)) return;
 		if (event.type === "tool_execution_start") timeline.start(event.toolCallId, event.toolName, event.args, event.t);
 		else timeline.end(event.toolCallId, event.t);
-	}
+	});
 	const fixture = (await snapshot(task.repoDir)).keys();
 	return {
 		...run,
@@ -178,11 +179,13 @@ export async function rescoreRun(run: ScopeRun, task: ScopeTask, jobDir: string)
 function busyMs(intervals: ReadonlyArray<readonly [number, number]>): number {
 	let total = 0;
 	let reached = Number.NEGATIVE_INFINITY;
-	for (const [start, end] of intervals.toSorted((a, b) => a[0] - b[0])) {
-		if (end <= reached) continue;
-		total += end - Math.max(start, reached);
-		reached = end;
-	}
+	intervals
+		.toSorted((a, b) => a[0] - b[0])
+		.forEach(([start, end]) => {
+			if (end <= reached) return;
+			total += end - Math.max(start, reached);
+			reached = end;
+		});
 	return total;
 }
 
@@ -190,27 +193,29 @@ function busyMs(intervals: ReadonlyArray<readonly [number, number]>): number {
 async function verify(spec: VerifySpec, root: string, files: readonly string[], answer: string): Promise<string[]> {
 	const failures: string[] = [];
 	const expected = spec.files ?? {};
-	for (const file in expected) {
+	await eachAsync(Object.keys(expected), async file => {
 		let text: string;
 		try {
 			text = await Bun.file(path.join(root, file)).text();
 		} catch (err) {
 			if (!isEnoent(err)) throw err;
 			failures.push(`${file} is missing`);
-			continue;
+			return;
 		}
-		for (const pattern of expected[file]) {
+		expected[file].forEach(pattern => {
 			if (!new RegExp(pattern).test(text)) failures.push(`${file} lacks /${pattern}/`);
-		}
-	}
+		});
+	});
 	const absent = (spec.absent ?? []).map(pattern => new RegExp(pattern));
 	if (absent.length > 0) {
-		for (const file of files) {
+		await eachAsync(files, async file => {
 			const text = await Bun.file(path.join(root, file)).text();
-			for (const pattern of absent) if (pattern.test(text)) failures.push(`${file} still matches ${pattern}`);
-		}
+			absent.forEach(pattern => {
+				if (pattern.test(text)) failures.push(`${file} still matches ${pattern}`);
+			});
+		});
 	}
-	for (const command of spec.commands ?? []) {
+	await eachAsync(spec.commands ?? [], async command => {
 		const proc = Bun.spawn(command.argv, {
 			cwd: path.join(root, command.cwd ?? "."),
 			stdout: "pipe",
@@ -229,10 +234,10 @@ async function verify(spec: VerifySpec, root: string, files: readonly string[], 
 		} else if (command.stdout !== undefined && !new RegExp(command.stdout).test(stdout)) {
 			failures.push(`${shown} printed no /${command.stdout}/`);
 		}
-	}
-	for (const pattern of spec.answer ?? []) {
+	});
+	spec.answer?.forEach(pattern => {
 		if (!new RegExp(pattern, "i").test(answer)) failures.push(`answer lacks /${pattern}/`);
-	}
+	});
 	return failures;
 }
 

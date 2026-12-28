@@ -8,6 +8,7 @@ import { gatewayProviderIds, startProviderForwarder } from "./forwarder";
 import { TbStore, type TbSummaryRow } from "./store";
 import { runTrial } from "./trial";
 import type { AgentConfig, GatewayConfig, OpenRouterVariant, TbTask, TrialResult, TrialRow, VmonConfig } from "./types";
+import { type Break, BREAK, each, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "../../../..");
 
@@ -113,7 +114,9 @@ export function parseArgs(argv: string[]): Config {
 	};
 	let modelsSpecified = false;
 
-	for (let i = 0; i < argv.length; i++) {
+	let i = 0;
+	unfold(() => {
+		if (i >= argv.length) return BREAK;
 		let arg = argv[i];
 		let inlineValue: string | null = null;
 		const equals = arg.startsWith("--") ? arg.indexOf("=") : -1;
@@ -216,21 +219,26 @@ export function parseArgs(argv: string[]): Config {
 			default:
 				throw new Error(`unknown option: ${arg}`);
 		}
-	}
+		i++;
+		return undefined;
+	});
 
 	if (config.help) return config;
 	if (config.models.length === 0) throw new Error("at least one --model is required");
-	for (const model of config.models) {
+	each(config.models, model => {
 		const slash = model.indexOf("/");
 		if (slash <= 0 || slash === model.length - 1) throw new Error(`invalid model ${model}; expected provider/model`);
-	}
-	for (const [flag, value] of [
-		["--attempts", config.attempts],
-		["--concurrency", config.concurrency],
-		["--epochs", config.epochs],
-	] as const) {
-		if (!Number.isInteger(value) || value < 1) throw new Error(`${flag} must be a positive integer`);
-	}
+	});
+	each(
+		[
+			["--attempts", config.attempts],
+			["--concurrency", config.concurrency],
+			["--epochs", config.epochs],
+		] as const,
+		([flag, value]) => {
+			if (!Number.isInteger(value) || value < 1) throw new Error(`${flag} must be a positive integer`);
+		},
+	);
 	if (config.budget !== null && (!Number.isFinite(config.budget) || config.budget < 0)) {
 		throw new Error("--budget must be a non-negative number");
 	}
@@ -265,9 +273,17 @@ class Semaphore {
 
 function shuffled<T>(values: T[]): T[] {
 	const result = [...values];
-	for (let i = result.length - 1; i > 0; i--) {
-		const j = Math.floor(Math.random() * (i + 1));
-		[result[i], result[j]] = [result[j]!, result[i]!];
+	{
+		let i = result.length - 1;
+		const spin = (budget2: number): Break | undefined => {
+			if (!(i > 0)) return BREAK;
+			const j = Math.floor(Math.random() * (i + 1));
+			[result[i], result[j]] = [result[j]!, result[i]!];
+
+			i--;
+			return budget2 === 0 ? undefined : spin(budget2 - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return result;
 }
@@ -289,17 +305,17 @@ function printSummary(epoch: number, rows: TbSummaryRow[], overall: TbSummaryRow
 	console.log(
 		`${pad("model", 28, true)} ${pad("trials", 6)} ${pad("pass", 5)} ${pad("pass%", 7)} ${pad("reward", 7)} ${pad("timeouts", 8)} ${pad("errors", 6)} ${pad("tokens in/out", 19)} ${pad("cost", 9)} ${pad("turns", 7)} ${pad("agent min", 9)}`,
 	);
-	for (const row of rows) {
+	each(rows, row => {
 		const passPercent = row.trials === 0 ? 0 : (row.passed / row.trials) * 100;
 		console.log(
 			`${pad(row.model, 28, true)} ${pad(row.trials, 6)} ${pad(row.passed, 5)} ${pad(`${passPercent.toFixed(1)}%`, 7)} ${pad(row.meanReward.toFixed(3), 7)} ${pad(row.agentTimeouts, 8)} ${pad(row.errors, 6)} ${pad(`${row.inputTokens}/${row.outputTokens}`, 19)} ${pad(`$${row.costUsd.toFixed(3)}`, 9)} ${pad(row.meanTurns.toFixed(1), 7)} ${pad((row.meanAgentMs / 60_000).toFixed(1), 9)}`,
 		);
-	}
+	});
 	console.log("\nCumulative pass rate");
-	for (const row of overall) {
+	each(overall, row => {
 		const passPercent = row.trials === 0 ? 0 : (row.passed / row.trials) * 100;
 		console.log(`${pad(row.model, 28, true)} ${row.passed}/${row.trials} (${passPercent.toFixed(1)}%)`);
-	}
+	});
 }
 
 async function preflightVmon(url: string, token: string): Promise<void> {
@@ -359,7 +375,9 @@ export async function main(argv: string[]): Promise<void> {
 	const tasksDir = await resolveDataset(config.dataset, path.join(config.jobsDir, "_dataset"));
 	const tasks = await loadTasks(tasksDir, { include: config.include, exclude: config.exclude });
 	if (config.list) {
-		for (const task of tasks) console.log(task.name);
+		each(tasks, task => {
+			console.log(task.name);
+		});
 		return;
 	}
 	if (tasks.length === 0) throw new Error("no tasks matched the requested filters");
@@ -402,7 +420,8 @@ export async function main(argv: string[]): Promise<void> {
 	try {
 		let epoch = store.resumeEpoch() ?? store.beginEpoch();
 		let epochsStarted = 0;
-		while (!stopping && (config.forever || epochsStarted < config.epochs)) {
+		await unfoldAsync(async () => {
+			if (!(!stopping && (config.forever || epochsStarted < config.epochs))) return BREAK;
 			epochsStarted++;
 			const completedKeys = store.completedKeys(epoch);
 			const work = shuffled(
@@ -464,12 +483,12 @@ export async function main(argv: string[]): Promise<void> {
 				}),
 			);
 
-			if (stopping) break;
+			if (stopping) return BREAK;
 			store.finishEpoch(epoch);
 			printSummary(epoch, store.epochSummary(epoch), store.overallSummary());
-			if (!config.forever && epochsStarted >= config.epochs) break;
+			if (!config.forever && epochsStarted >= config.epochs) return BREAK;
 			epoch = store.beginEpoch();
-		}
+		});
 	} finally {
 		process.off("SIGINT", onSignal);
 		store.close();

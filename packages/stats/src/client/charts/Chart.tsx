@@ -12,6 +12,7 @@ import { Fragment, type ReactNode, useId, useMemo, useState } from "react";
 import { formatCompact } from "../data/formatters";
 import type { ChartKind, ChartSeries, ReferenceLine, SlotMarker } from "./types";
 import { useWidth } from "./useWidth";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface ChartProps {
 	/** Number of x positions; every series' `values` has this length. */
@@ -96,43 +97,84 @@ export function Chart({
 		const bottoms = Array.from({ length: slots }, () => 0);
 		let leftMax = 0;
 		let leftMin = 0;
-		for (const s of left) {
+		each(left, s => {
 			if (stackable(s)) {
 				const base = Array.from({ length: slots }, () => 0);
-				for (let i = 0; i < slots; i++) {
-					const v = s.values[i] ?? 0;
-					if (v < 0) {
-						base[i] = bottoms[i];
-						bottoms[i] += v;
-					} else {
-						base[i] = tops[i];
-						tops[i] += v;
-					}
+				{
+					let i = 0;
+					const spin = (budget: number): Break | undefined => {
+						if (!(i < slots)) return BREAK;
+						const v = s.values[i] ?? 0;
+						if (v < 0) {
+							base[i] = bottoms[i];
+							bottoms[i] += v;
+						} else {
+							base[i] = tops[i];
+							tops[i] += v;
+						}
+
+						i++;
+						return budget === 0 ? undefined : spin(budget - 1);
+					};
+					unfold(() => spin(64));
 				}
 				bases.set(s.key, base);
 			} else {
-				for (let i = 0; i < slots; i++) {
-					leftMax = Math.max(leftMax, s.values[i] ?? 0);
-					leftMin = Math.min(leftMin, s.values[i] ?? 0);
+				{
+					let cursor = 0;
+					const spin2 = (i: number, budget2: number): Break | undefined => {
+						if (!(i < slots)) return BREAK;
+						leftMax = Math.max(leftMax, s.values[i] ?? 0);
+						leftMin = Math.min(leftMin, s.values[i] ?? 0);
+
+						if (budget2 === 0) {
+							cursor = i + 1;
+							return;
+						}
+						return spin2(i + 1, budget2 - 1);
+					};
+					unfold(() => spin2(cursor, 64));
 				}
 			}
-		}
-		for (let i = 0; i < slots; i++) {
-			leftMax = Math.max(leftMax, tops[i]);
-			leftMin = Math.min(leftMin, bottoms[i]);
+		});
+		{
+			let cursor2 = 0;
+			const spin3 = (i: number, budget3: number): Break | undefined => {
+				if (!(i < slots)) return BREAK;
+				leftMax = Math.max(leftMax, tops[i]);
+				leftMin = Math.min(leftMin, bottoms[i]);
+
+				if (budget3 === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin3(i + 1, budget3 - 1);
+			};
+			unfold(() => spin3(cursor2, 64));
 		}
 		let rightMax = 0;
 		let rightMin = 0;
-		for (const s of right) {
-			for (let i = 0; i < slots; i++) {
-				rightMax = Math.max(rightMax, s.values[i] ?? 0);
-				rightMin = Math.min(rightMin, s.values[i] ?? 0);
+		each(right, s => {
+			{
+				let cursor3 = 0;
+				const spin4 = (i: number, budget4: number): Break | undefined => {
+					if (!(i < slots)) return BREAK;
+					rightMax = Math.max(rightMax, s.values[i] ?? 0);
+					rightMin = Math.min(rightMin, s.values[i] ?? 0);
+
+					if (budget4 === 0) {
+						cursor3 = i + 1;
+						return;
+					}
+					return spin4(i + 1, budget4 - 1);
+				};
+				unfold(() => spin4(cursor3, 64));
 			}
-		}
-		for (const r of references ?? []) {
+		});
+		each(references ?? [], r => {
 			if (r.axis === "right") rightMax = Math.max(rightMax, r.value);
 			else leftMax = Math.max(leftMax, r.value);
-		}
+		});
 
 		const leftScale = niceScale(yMax ?? leftMax, leftMin);
 		const rightScale = right.length > 0 ? niceScale(yMaxRight ?? rightMax, rightMin) : null;
@@ -441,7 +483,16 @@ export function niceScale(max: number, min = 0): AxisScale {
 	const top = Math.ceil(hi / step) * step;
 	const bottom = Math.floor(lo / step) * step;
 	const ticks: number[] = [];
-	for (let t = bottom; t <= top + step / 2; t += step) ticks.push(Number(t.toPrecision(12)));
+	{
+		let t = bottom;
+		const spin5 = (budget5: number): Break | undefined => {
+			if (!(t <= top + step / 2)) return BREAK;
+			ticks.push(Number(t.toPrecision(12)));
+			t += step;
+			return budget5 === 0 ? undefined : spin5(budget5 - 1);
+		};
+		unfold(() => spin5(64));
+	}
 	// An all-negative axis still needs a span above its lowest tick.
 	return { min: bottom, max: top > bottom ? top : bottom + step, ticks };
 }
@@ -454,14 +505,31 @@ function labelWidth(labels: readonly string[]): number {
 function pathThrough(slots: number, x: (i: number) => number, y: (i: number) => number | null): string {
 	let d = "";
 	let pen = false;
-	for (let i = 0; i < slots; i++) {
-		const yi = y(i);
-		if (yi === null) {
-			pen = false;
-			continue;
-		}
-		d += `${pen ? "L" : "M"}${x(i).toFixed(1)},${yi.toFixed(1)}`;
-		pen = true;
+	{
+		let cursor4 = 0;
+		const spin6 = (i: number, budget6: number): Break | undefined => {
+			if (!(i < slots)) return BREAK;
+			const yi = y(i);
+			if (yi === null) {
+				pen = false;
+				{
+					if (budget6 === 0) {
+						cursor4 = i + 1;
+						return;
+					}
+					return spin6(i + 1, budget6 - 1);
+				}
+			}
+			d += `${pen ? "L" : "M"}${x(i).toFixed(1)},${yi.toFixed(1)}`;
+			pen = true;
+
+			if (budget6 === 0) {
+				cursor4 = i + 1;
+				return;
+			}
+			return spin6(i + 1, budget6 - 1);
+		};
+		unfold(() => spin6(cursor4, 64));
 	}
 	return d;
 }

@@ -6,6 +6,7 @@
  * hosts such as editor extensions can render tool cards the way omp does.
  */
 import * as path from "node:path";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const collabDir = path.join(import.meta.dir, "..");
 const defaultOutFile = path.join(collabDir, "../coding-agent/dist/tool-views.js");
@@ -23,11 +24,11 @@ export async function buildToolViews(outFile: string = defaultOutFile): Promise<
 
 	let js = "";
 	let css = "";
-	for (const artifact of result.outputs) {
+	await eachAsync(result.outputs, async artifact => {
 		if (artifact.path.endsWith(".css")) css += await artifact.text();
 		else if (artifact.path.endsWith(".js")) js += await artifact.text();
 		else throw new Error(`Unexpected tool views asset: ${artifact.path}`);
-	}
+	});
 	if (!js) throw new Error("Tool views bundle produced no JavaScript");
 
 	// Hosts load one script, so the stylesheet is injected before the element registers.

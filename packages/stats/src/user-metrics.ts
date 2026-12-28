@@ -5,6 +5,8 @@
  * and standalone testing.
  */
 
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 export interface UserMessageMetrics {
 	/** Total characters of analyzed text. */
 	chars: number;
@@ -549,7 +551,14 @@ const MAX_PROSE_LINES = 3;
 function countMatches(text: string, re: RegExp): number {
 	let count = 0;
 	re.lastIndex = 0;
-	while (re.exec(text) !== null) count++;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(re.exec(text) !== null)) return BREAK;
+			count++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
 	return count;
 }
 
@@ -579,14 +588,20 @@ function countYellingSentences(text: string): number {
 	let count = 0;
 	SENTENCE_RE.lastIndex = 0;
 	let match: RegExpExecArray | null = SENTENCE_RE.exec(text);
-	while (match !== null) {
-		const sentence = match[0];
-		const letters = countMatches(sentence, LETTER_RE);
-		if (letters >= YELLING_MIN_LETTERS) {
-			const upper = countMatches(sentence, UPPER_LETTER_RE);
-			if (upper / letters > YELLING_THRESHOLD && isShoutedSentence(sentence)) count++;
-		}
-		match = SENTENCE_RE.exec(text);
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(match !== null)) return BREAK;
+			const sentence = match[0];
+			const letters = countMatches(sentence, LETTER_RE);
+			if (letters >= YELLING_MIN_LETTERS) {
+				const upper = countMatches(sentence, UPPER_LETTER_RE);
+				if (upper / letters > YELLING_THRESHOLD && isShoutedSentence(sentence)) count++;
+			}
+			match = SENTENCE_RE.exec(text);
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	return count;
 }
@@ -626,9 +641,9 @@ export function judgeProse(text: string): string {
 
 function countNonEmptyLines(text: string): number {
 	let count = 0;
-	for (const line of text.split("\n")) {
+	each(text.split("\n"), line => {
 		if (line.trim().length > 0) count++;
-	}
+	});
 	return count;
 }
 

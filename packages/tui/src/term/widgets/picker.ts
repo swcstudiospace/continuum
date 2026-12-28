@@ -27,6 +27,7 @@ import type { UiNode } from "../../node";
 import { PICKER_HOVER, pickerNavIds, pickerPage, pickerTerm } from "../painters/picker";
 import { widgetActionOf, widgetKeyMatches } from "../keymap";
 import { defineWidget, nodeState, type WidgetContext } from "../widgets";
+import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Widget actions an action's chord stands for: any of their keys runs it. */
 const ALIASED = ["select.cancel", "select.confirm"] as const;
@@ -36,12 +37,15 @@ export function actionForKey(
 	actions: readonly TspPickerAction[] | undefined,
 	key: KeyEvent,
 ): TspPickerAction | undefined {
-	for (const action of actions ?? []) {
-		if (!action.keys || action.keys.length === 0 || action.disabled) continue;
-		const chord = action.keys.map(part => (part === "esc" ? "escape" : part.toLowerCase())).join("+");
-		if (chord === key.id) return action;
-		const alias = widgetActionOf(chord, ALIASED);
-		if (alias && widgetKeyMatches(key, alias)) return action;
+	{
+		const walked = first(actions ?? [], (action): Returned<TspPickerAction | undefined> | undefined => {
+			if (!action.keys || action.keys.length === 0 || action.disabled) return;
+			const chord = action.keys.map(part => (part === "esc" ? "escape" : part.toLowerCase())).join("+");
+			if (chord === key.id) return returning(action);
+			const alias = widgetActionOf(chord, ALIASED);
+			if (alias && widgetKeyMatches(key, alias)) return returning(action);
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }

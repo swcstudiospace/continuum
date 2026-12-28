@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { Badge, DiffBlock, InvalidArg, Kv, KvGrid, Note, Output, PathText, ResultText } from "../parts";
 import type { ToolRenderer, ToolRenderProps } from "../types";
 import { detailsRecord, isRecord, normalizeWs, num, str, truncate } from "../util";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Path from a hashline `[path#TAG]` / `[path]` header line, or null. */
 function headerPath(line: string): string | null {
@@ -44,7 +45,7 @@ function inputFacts(input: string): { paths: string[]; opCount: number } {
 	}
 	const paths: string[] = [];
 	let sloppy = false;
-	for (const rawLine of stripped.split("\n")) {
+	each(stripped.split("\n"), rawLine => {
 		const line = rawLine.replace(/\r$/, "");
 		const edit = SLOPPY_FILE_HEADER_RE.exec(line);
 		if (edit) {
@@ -57,17 +58,17 @@ function inputFacts(input: string): { paths: string[]; opCount: number } {
 			if (path) paths.push(path);
 			if (OP_HEADER_RE.test(line)) opCount++;
 		}
-	}
+	});
 	return { paths, opCount };
 }
 
 function diffStats(diff: string): { added: number; removed: number } {
 	let added = 0;
 	let removed = 0;
-	for (const line of diff.split("\n")) {
+	each(diff.split("\n"), line => {
 		if (line.startsWith("+")) added++;
 		else if (line.startsWith("-")) removed++;
-	}
+	});
 	return { added, removed };
 }
 
@@ -94,7 +95,9 @@ function fileEntry(d: Record<string, unknown>): FileEntry {
 	const diag = isRecord(d.diagnostics) ? d.diagnostics : null;
 	const messages: string[] = [];
 	if (diag && Array.isArray(diag.messages)) {
-		for (const m of diag.messages) if (typeof m === "string") messages.push(m);
+		each(diag.messages, m => {
+			if (typeof m === "string") messages.push(m);
+		});
 	}
 	return {
 		path: str(d.path),
@@ -115,10 +118,10 @@ function Summary({ args, result }: ToolRenderProps): ReactNode {
 	const argPath = str(args.file_path) ?? str(args.path);
 	if (paths.length === 0 && argPath) paths.push(argPath);
 	if (paths.length === 0 && Array.isArray(args.edits)) {
-		for (const e of args.edits) {
+		each(args.edits, e => {
 			const p = isRecord(e) ? str(e.path) : null;
 			if (p && !paths.includes(p)) paths.push(p);
-		}
+		});
 	}
 	const details = detailsRecord(result);
 	const diff = details && result?.isError !== true ? str(details.diff) : null;
@@ -209,7 +212,9 @@ function Body({ args, result }: ToolRenderProps): ReactNode {
 	const details = detailsRecord(result);
 	const perFile: FileEntry[] = [];
 	if (details && Array.isArray(details.perFileResults)) {
-		for (const f of details.perFileResults) if (isRecord(f)) perFile.push(fileEntry(f));
+		each(details.perFileResults, f => {
+			if (isRecord(f)) perFile.push(fileEntry(f));
+		});
 	}
 	const fallbackPath = str(args.file_path) ?? str(args.path) ?? (input ? (inputFacts(input).paths[0] ?? null) : null);
 

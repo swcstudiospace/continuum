@@ -15,6 +15,7 @@ import {
 	TAB_WIDE_SWITCHES,
 } from "../../../coding-agent/src/tools/browser/relay/protocol";
 import type { RelayLink } from "./relay";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Root-session commands that switch something on the shared attachment. */
 const SHARED_SWITCHES = [...TAB_WIDE_SWITCHES, "Target.setAutoAttach"] as const;
@@ -115,20 +116,22 @@ export async function sendToTab(
 export function adoptOrphans(attached: readonly number[], origin: RelayLink): number[] {
 	const adopted: number[] = [];
 	if (!origin.open) return adopted;
-	for (const tabId of attached) {
-		if (shared.has(tabId) || pending.has(tabId)) continue;
+	each(attached, (tabId) => {
+		if (shared.has(tabId) || pending.has(tabId)) return;
 		shared.set(tabId, { holders: new Set([origin]), wants: new Map() });
 		adopted.push(tabId);
-	}
+	
+});
 	return adopted;
 }
 
 /** `origin` ended: it leaves every tab it held; attachments it alone held stay for the next link to adopt. */
 export function releaseLink(origin: RelayLink): void {
-	for (const [tabId, tab] of shared) {
+	each(shared, ([tabId, tab]) => {
 		leave(tabId, tab, origin);
 		if (tab.holders.size === 0) shared.delete(tabId);
-	}
+	
+});
 }
 
 /** Chrome ended tab `tabId`'s attachment (`chrome.debugger.onDetach`): drop its holders; whether a holder's detach did. */
@@ -144,14 +147,15 @@ function isSharedSwitch(method: string): method is SharedSwitch {
 /** Drop `origin` from `tab`, turning off for the holders left what only `origin` had switched on. */
 function leave(tabId: number, tab: Shared, origin: RelayLink): void {
 	tab.holders.delete(origin);
-	for (const [method, wanting] of tab.wants) {
-		if (!wanting.delete(origin) || wanting.size > 0 || tab.holders.size === 0) continue;
+	each(tab.wants, ([method, wanting]) => {
+		if (!wanting.delete(origin) || wanting.size > 0 || tab.holders.size === 0) return;
 		const off =
 			method === "Target.setAutoAttach"
 				? { autoAttach: false, waitForDebuggerOnStart: false, flatten: true }
 				: { enabled: false };
 		void chrome.debugger.sendCommand({ tabId }, method, off).catch(() => {});
-	}
+	
+});
 }
 
 /** Run `op` once the tab's previous attach or detach settled. */

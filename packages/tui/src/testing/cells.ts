@@ -10,6 +10,7 @@
  * invisible parts of a space's style (its foreground, weight and slant).
  */
 import { segmentGraphemes } from "@oh-my-pi/pi-utils/graphemes";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One terminal cell. A wide grapheme fills its first cell; the cells it covers hold `""`. */
 export interface Cell {
@@ -98,104 +99,121 @@ function colonColor(sub: readonly string[]): string {
 
 function applySgr(pen: Pen, body: string): void {
 	const params = body === "" ? ["0"] : body.split(";");
-	for (let i = 0; i < params.length; i++) {
-		const param = params[i]!;
-		if (param.includes(":")) {
-			const sub = param.split(":");
-			const code = Number(sub[0]);
-			if (code === 4) pen.underline = Number(sub[1] ?? 1);
-			else if (code === 38) pen.fg = colonColor(sub);
-			else if (code === 48) pen.bg = colonColor(sub);
-			continue;
-		}
-		const code = param === "" ? 0 : Number(param);
-		if (code === 38 || code === 48) {
-			const { color, next } = extendedColor(params, i + 1);
-			if (code === 38) pen.fg = color;
-			else pen.bg = color;
-			i = next - 1;
-			continue;
-		}
-		if (code === 58) {
-			// Underline color: skip its operands.
-			i = extendedColor(params, i + 1).next - 1;
-			continue;
-		}
-		switch (code) {
-			case 0: {
-				const link = pen.link;
-				Object.assign(pen, freshPen());
-				pen.link = link;
-				break;
+	{
+		let i = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(i < params.length)) return BREAK;
+			const param = params[i]!;
+			if (param.includes(":")) {
+				const sub = param.split(":");
+				const code = Number(sub[0]);
+				if (code === 4) pen.underline = Number(sub[1] ?? 1);
+				else if (code === 38) pen.fg = colonColor(sub);
+				else if (code === 48) pen.bg = colonColor(sub);
+				{
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
 			}
-			case 1:
-				pen.bold = true;
-				break;
-			case 2:
-				pen.faint = true;
-				break;
-			case 3:
-				pen.italic = true;
-				break;
-			case 4:
-				pen.underline = 1;
-				break;
-			case 5:
-			case 6:
-				pen.blink = true;
-				break;
-			case 7:
-				pen.inverse = true;
-				break;
-			case 8:
-				pen.hidden = true;
-				break;
-			case 9:
-				pen.strike = true;
-				break;
-			case 21:
-				pen.underline = 2;
-				break;
-			case 22:
-				pen.bold = false;
-				pen.faint = false;
-				break;
-			case 23:
-				pen.italic = false;
-				break;
-			case 24:
-				pen.underline = 0;
-				break;
-			case 25:
-				pen.blink = false;
-				break;
-			case 27:
-				pen.inverse = false;
-				break;
-			case 28:
-				pen.hidden = false;
-				break;
-			case 29:
-				pen.strike = false;
-				break;
-			case 39:
-				pen.fg = "";
-				break;
-			case 49:
-				pen.bg = "";
-				break;
-			case 53:
-				pen.overline = true;
-				break;
-			case 55:
-				pen.overline = false;
-				break;
-			default:
-				if (code >= 30 && code <= 37) pen.fg = `p${code - 30}`;
-				else if (code >= 90 && code <= 97) pen.fg = `p${code - 90 + 8}`;
-				else if (code >= 40 && code <= 47) pen.bg = `p${code - 40}`;
-				else if (code >= 100 && code <= 107) pen.bg = `p${code - 100 + 8}`;
-		}
+			const code = param === "" ? 0 : Number(param);
+			if (code === 38 || code === 48) {
+				const { color, next } = extendedColor(params, i + 1);
+				if (code === 38) pen.fg = color;
+				else pen.bg = color;
+				i = next - 1;
+				{
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			if (code === 58) {
+				// Underline color: skip its operands.
+				i = extendedColor(params, i + 1).next - 1;
+				{
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			switch (code) {
+				case 0: {
+					const link = pen.link;
+					Object.assign(pen, freshPen());
+					pen.link = link;
+					break;
+				}
+				case 1:
+					pen.bold = true;
+					break;
+				case 2:
+					pen.faint = true;
+					break;
+				case 3:
+					pen.italic = true;
+					break;
+				case 4:
+					pen.underline = 1;
+					break;
+				case 5:
+				case 6:
+					pen.blink = true;
+					break;
+				case 7:
+					pen.inverse = true;
+					break;
+				case 8:
+					pen.hidden = true;
+					break;
+				case 9:
+					pen.strike = true;
+					break;
+				case 21:
+					pen.underline = 2;
+					break;
+				case 22:
+					pen.bold = false;
+					pen.faint = false;
+					break;
+				case 23:
+					pen.italic = false;
+					break;
+				case 24:
+					pen.underline = 0;
+					break;
+				case 25:
+					pen.blink = false;
+					break;
+				case 27:
+					pen.inverse = false;
+					break;
+				case 28:
+					pen.hidden = false;
+					break;
+				case 29:
+					pen.strike = false;
+					break;
+				case 39:
+					pen.fg = "";
+					break;
+				case 49:
+					pen.bg = "";
+					break;
+				case 53:
+					pen.overline = true;
+					break;
+				case 55:
+					pen.overline = false;
+					break;
+				default:
+					if (code >= 30 && code <= 37) pen.fg = `p${code - 30}`;
+					else if (code >= 90 && code <= 97) pen.fg = `p${code - 90 + 8}`;
+					else if (code >= 40 && code <= 47) pen.bg = `p${code - 40}`;
+					else if (code >= 100 && code <= 107) pen.bg = `p${code - 100 + 8}`;
+			}
+
+			i++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 }
 
@@ -216,28 +234,54 @@ export function cellRow(row: string): Cell[] {
 	let plainStart = 0;
 	const flush = (end: number): void => {
 		if (end <= plainStart) return;
-		for (const { segment } of segmentGraphemes(row.slice(plainStart, end))) {
+		each(segmentGraphemes(row.slice(plainStart, end)), ({ segment }) => {
 			const width = Bun.stringWidth(segment);
 			if (width === 0) {
 				// Combining marks and zero-width joiners attach to the previous grapheme's cell.
 				const last = cells.at(-1);
 				if (last) cells[cells.length - 1] = { ...last, ch: last.ch + segment };
-				continue;
+				return;
 			}
 			cells.push({ ch: segment, ...pen });
-			for (let i = 1; i < width; i++) cells.push({ ch: "", ...pen });
-		}
+			{
+				let cursor = 1;
+				const spin2 = (i: number, budget2: number): Break | undefined => {
+					if (!(i < width)) return BREAK;
+					cells.push({ ch: "", ...pen });
+					if (budget2 === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin2(i + 1, budget2 - 1);
+				};
+				unfold(() => spin2(cursor, 64));
+			}
+		});
 	};
-	for (let i = 0; i < row.length; i++) {
-		if (row.charCodeAt(i) !== 0x1b) continue;
-		ESCAPE.lastIndex = i;
-		const match = ESCAPE.exec(row);
-		if (!match) continue;
-		flush(i);
-		if (match[3] === "m" && match[2] === "") applySgr(pen, match[1] ?? "");
-		else if (match[4] !== undefined) osc(pen, match[4]);
-		i += match[0].length - 1;
-		plainStart = i + 1;
+	{
+		let i = 0;
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(i < row.length)) return BREAK;
+			if (row.charCodeAt(i) !== 0x1b) {
+				i++;
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			}
+			ESCAPE.lastIndex = i;
+			const match = ESCAPE.exec(row);
+			if (!match) {
+				i++;
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			}
+			flush(i);
+			if (match[3] === "m" && match[2] === "") applySgr(pen, match[1] ?? "");
+			else if (match[4] !== undefined) osc(pen, match[4]);
+			i += match[0].length - 1;
+			plainStart = i + 1;
+
+			i++;
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 	flush(row.length);
 	return cells;
@@ -261,7 +305,14 @@ export function cellGrid(rows: readonly string[]): Cell[][] {
 	return rows.map(row => {
 		const cells = cellRow(row);
 		let end = cells.length;
-		while (end > 0 && isBlankCell(cells[end - 1]!)) end--;
+		{
+			const spin4 = (budget4: number): Break | undefined => {
+				if (!(end > 0 && isBlankCell(cells[end - 1]!))) return BREAK;
+				end--;
+				return budget4 === 0 ? undefined : spin4(budget4 - 1);
+			};
+			unfold(() => spin4(64));
+		}
 		return end === cells.length ? cells : cells.slice(0, end);
 	});
 }
@@ -327,26 +378,58 @@ export function firstCellDiff(expectedRows: readonly string[], actualRows: reado
 	const expected = cellGrid(expectedRows);
 	const actual = cellGrid(actualRows);
 	const rows = Math.max(expected.length, actual.length);
-	for (let row = 0; row < rows; row++) {
-		const want = expected[row];
-		const got = actual[row];
-		if (!want || !got) {
-			return want
-				? `row ${row}: missing; expected ${JSON.stringify(plainRow(want))} (${expected.length} rows expected, ${actual.length} painted)`
-				: `row ${row}: extra ${JSON.stringify(plainRow(got!))} (${expected.length} rows expected, ${actual.length} painted)`;
-		}
-		const cols = Math.max(want.length, got.length);
-		for (let col = 0; col < cols; col++) {
-			const a = want[col];
-			const b = got[col];
-			if (sameCell(a, b)) continue;
-			const describe = (cell: Cell | undefined): string =>
-				cell ? `${JSON.stringify(cell.ch)} ${describeStyle(cell)}` : "nothing";
-			return [
-				`row ${row} col ${col}: expected ${describe(a)}, got ${describe(b)}`,
-				`  expected: ${JSON.stringify(plainRow(want))}`,
-				`  actual:   ${JSON.stringify(plainRow(got))}`,
-			].join("\n");
+	{
+		let cursor2 = 0;
+		const spin6 = (row: number, budget5: number): Returned<string | null> | Break | undefined => {
+			if (!(row < rows)) return BREAK;
+			const want = expected[row];
+			const got = actual[row];
+			if (!want || !got) {
+				return returning(
+					want
+						? `row ${row}: missing; expected ${JSON.stringify(plainRow(want))} (${expected.length} rows expected, ${actual.length} painted)`
+						: `row ${row}: extra ${JSON.stringify(plainRow(got!))} (${expected.length} rows expected, ${actual.length} painted)`,
+				);
+			}
+			const cols = Math.max(want.length, got.length);
+			{
+				let cursor3 = 0;
+				const spin5 = (col: number, budget6: number): Returned<string | null> | Break | undefined => {
+					if (!(col < cols)) return BREAK;
+					const a = want[col];
+					const b = got[col];
+					if (sameCell(a, b)) {
+						if (budget6 === 0) {
+							cursor3 = col + 1;
+							return;
+						}
+						return spin5(col + 1, budget6 - 1);
+					}
+					const describe = (cell: Cell | undefined): string =>
+						cell ? `${JSON.stringify(cell.ch)} ${describeStyle(cell)}` : "nothing";
+					return returning(
+						[
+							`row ${row} col ${col}: expected ${describe(a)}, got ${describe(b)}`,
+							`  expected: ${JSON.stringify(plainRow(want))}`,
+							`  actual:   ${JSON.stringify(plainRow(got))}`,
+						].join("\n"),
+					);
+				};
+				{
+					const walked = unfold(() => spin5(cursor3, 64));
+					if (walked !== undefined && walked !== BREAK) return walked;
+				}
+			}
+
+			if (budget5 === 0) {
+				cursor2 = row + 1;
+				return;
+			}
+			return spin6(row + 1, budget5 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin6(cursor2, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
 	}
 	return null;

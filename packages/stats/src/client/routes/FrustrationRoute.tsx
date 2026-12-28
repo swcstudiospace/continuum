@@ -37,6 +37,7 @@ import {
 	TableSkeleton,
 } from "../ui";
 import "./frustration.css";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface FrustrationRouteProps {
 	active: boolean;
@@ -488,9 +489,20 @@ function isMostlyRegex(row: FrustrationModelStats): boolean {
 /** FNV-1a: a stable preferred palette slot per family, independent of range. */
 function hashString(value: string): number {
 	let hash = 0x811c9dc5;
-	for (let i = 0; i < value.length; i++) {
-		hash ^= value.charCodeAt(i);
-		hash = Math.imul(hash, 0x01000193);
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < value.length)) return BREAK;
+			hash ^= value.charCodeAt(i);
+			hash = Math.imul(hash, 0x01000193);
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return hash >>> 0;
 }
@@ -504,14 +516,25 @@ function assignFamilyColors(models: readonly FrustrationModelStats[]): Map<strin
 	const keys = [...new Set(models.map(familyKey))].sort();
 	const taken = new Set<number>();
 	const colors = new Map<string, string>();
-	for (const key of keys) {
+	each(keys, key => {
 		let slot = hashString(key) % SERIES_COLORS.length;
-		for (let probe = 0; probe < SERIES_COLORS.length && taken.has(slot); probe++) {
-			slot = (slot + 1) % SERIES_COLORS.length;
+		{
+			let cursor2 = 0;
+			const spin2 = (probe: number, budget2: number): Break | undefined => {
+				if (!(probe < SERIES_COLORS.length && taken.has(slot))) return BREAK;
+				slot = (slot + 1) % SERIES_COLORS.length;
+
+				if (budget2 === 0) {
+					cursor2 = probe + 1;
+					return;
+				}
+				return spin2(probe + 1, budget2 - 1);
+			};
+			unfold(() => spin2(cursor2, 64));
 		}
 		taken.add(slot);
 		colors.set(key, SERIES_COLORS[slot]);
-	}
+	});
 	return colors;
 }
 
@@ -562,19 +585,21 @@ function FrustrationModelsSection({ models, stale }: { models: FrustrationModelS
 
 	const classes = useMemo(() => {
 		const totals = new Map<string, number>();
-		for (const row of models) totals.set(row.modelClass, (totals.get(row.modelClass) ?? 0) + row.messages);
+		each(models, row => {
+			totals.set(row.modelClass, (totals.get(row.modelClass) ?? 0) + row.messages);
+		});
 		return totals;
 	}, [models]);
 
 	const defaultClass = useMemo(() => {
 		let best: string | null = null;
 		let bestMessages = -1;
-		for (const [modelClass, messages] of classes) {
+		each(classes, ([modelClass, messages]) => {
 			if (messages > bestMessages) {
 				best = modelClass;
 				bestMessages = messages;
 			}
-		}
+		});
 		return best ?? ALL_CLASSES;
 	}, [classes]);
 
@@ -602,12 +627,12 @@ function FrustrationModelsSection({ models, stale }: { models: FrustrationModelS
 
 	const families = useMemo(() => {
 		const byKey = new Map<string, FamilyOption>();
-		for (const row of inClass) {
+		each(inClass, row => {
 			const key = familyKey(row);
 			const existing = byKey.get(key);
 			if (existing) {
 				existing.messages += row.messages;
-				continue;
+				return;
 			}
 			const family = row.family ?? "unclassified";
 			byKey.set(key, {
@@ -615,7 +640,7 @@ function FrustrationModelsSection({ models, stale }: { models: FrustrationModelS
 				label: activeClass === ALL_CLASSES ? `${row.modelClass} · ${family}` : family,
 				messages: row.messages,
 			});
-		}
+		});
 		return [...byKey.values()];
 	}, [inClass, activeClass]);
 
@@ -746,10 +771,12 @@ function FrustrationChart({
 			else groups.set(id, { family, regex, slots: [i] });
 		});
 		const out: ChartSeries[] = [];
-		for (const layer of LAYERS) {
-			for (const [id, group] of groups) {
+		each(LAYERS, layer => {
+			each(groups, ([id, group]) => {
 				const values: (number | null)[] = rows.map(() => null);
-				for (const i of group.slots) values[i] = percent(layerCount(rows[i], layer.key), rows[i].messages);
+				each(group.slots, i => {
+					values[i] = percent(layerCount(rows[i], layer.key), rows[i].messages);
+				});
 				out.push({
 					key: `${layer.key}|${id}`,
 					label: layer.label,
@@ -757,8 +784,8 @@ function FrustrationChart({
 					values,
 					pattern: group.regex ? "hatch" : undefined,
 				});
-			}
-		}
+			});
+		});
 		out.push({
 			key: "trend",
 			label: "At assistant (total)",

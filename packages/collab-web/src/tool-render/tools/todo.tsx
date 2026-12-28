@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { Badges, ResultText, Row } from "../parts";
 import type { ToolRenderer, ToolRenderProps } from "../types";
 import { detailsRecord, isRecord, normalizeWs, str, truncate } from "../util";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 type TaskStatus = "pending" | "in_progress" | "completed" | "abandoned";
 
@@ -29,8 +30,8 @@ function Summary({ args }: ToolRenderProps): ReactNode {
 	const counts: Record<string, number> = {};
 	const order: string[] = [];
 	let firstTask: string | null = null;
-	for (const entry of ops) {
-		if (!isRecord(entry)) continue;
+	each(ops, entry => {
+		if (!isRecord(entry)) return;
 		const op = str(entry.op) ?? "update";
 		if (counts[op] === undefined) {
 			counts[op] = 0;
@@ -44,7 +45,7 @@ function Summary({ args }: ToolRenderProps): ReactNode {
 				if (head && Array.isArray(head.items)) firstTask = str(head.items[0]);
 			}
 		}
-	}
+	});
 	const labels = order.map(op => (counts[op] > 1 ? `${op}×${counts[op]}` : op));
 	return (
 		<>
@@ -67,9 +68,9 @@ function opRow(entry: unknown, key: number): ReactNode {
 	}
 	if (Array.isArray(entry.list) && entry.list.length > 0) {
 		let tasks = 0;
-		for (const phaseEntry of entry.list) {
+		each(entry.list, phaseEntry => {
 			if (isRecord(phaseEntry) && Array.isArray(phaseEntry.items)) tasks += phaseEntry.items.length;
-		}
+		});
 		parts.push(`${entry.list.length} phase${entry.list.length === 1 ? "" : "s"} · ${tasks} tasks`);
 	}
 	return (
@@ -81,28 +82,69 @@ function opRow(entry: unknown, key: number): ReactNode {
 
 function Board({ phases }: { phases: unknown[] }): ReactNode {
 	const rendered: ReactNode[] = [];
-	for (let i = 0; i < phases.length; i++) {
-		const phase = phases[i];
-		if (!isRecord(phase)) continue;
-		rendered.push(
-			<div key={`p${i}`} className="tv-todo-phase">
-				{romanNumeral(i + 1)}. {str(phase.name) ?? ""}
-			</div>,
-		);
-		if (!Array.isArray(phase.tasks)) continue;
-		for (let t = 0; t < phase.tasks.length; t++) {
-			const task: unknown = phase.tasks[t];
-			if (!isRecord(task)) continue;
-			const raw: unknown = task.status;
-			const status: TaskStatus =
-				raw === "completed" || raw === "in_progress" || raw === "abandoned" ? raw : "pending";
+	{
+		let cursor = 0;
+		const spin2 = (i: number, budget: number): Break | undefined => {
+			if (!(i < phases.length)) return BREAK;
+			const phase = phases[i];
+			if (!isRecord(phase)) {
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin2(i + 1, budget - 1);
+			}
 			rendered.push(
-				<div key={`p${i}t${t}`} className={`tv-task tv-task--${status}`}>
-					<span className="tv-task-icon">{TASK_ICONS[status]}</span>
-					<span>{str(task.content) ?? ""}</span>
+				<div key={`p${i}`} className="tv-todo-phase">
+					{romanNumeral(i + 1)}. {str(phase.name) ?? ""}
 				</div>,
 			);
-		}
+			if (!Array.isArray(phase.tasks)) {
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin2(i + 1, budget - 1);
+			}
+			{
+				const tasks: unknown[] = phase.tasks;
+				let cursor2 = 0;
+				const spin = (t: number, budget2: number): Break | undefined => {
+					if (!(t < tasks.length)) return BREAK;
+					const task: unknown = tasks[t];
+					if (!isRecord(task)) {
+						if (budget2 === 0) {
+							cursor2 = t + 1;
+							return;
+						}
+						return spin(t + 1, budget2 - 1);
+					}
+					const raw: unknown = task.status;
+					const status: TaskStatus =
+						raw === "completed" || raw === "in_progress" || raw === "abandoned" ? raw : "pending";
+					rendered.push(
+						<div key={`p${i}t${t}`} className={`tv-task tv-task--${status}`}>
+							<span className="tv-task-icon">{TASK_ICONS[status]}</span>
+							<span>{str(task.content) ?? ""}</span>
+						</div>,
+					);
+
+					if (budget2 === 0) {
+						cursor2 = t + 1;
+						return;
+					}
+					return spin(t + 1, budget2 - 1);
+				};
+				unfold(() => spin(cursor2, 64));
+			}
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget - 1);
+		};
+		unfold(() => spin2(cursor, 64));
 	}
 	if (rendered.length === 0) return null;
 	return <div className="tv-todo">{rendered}</div>;

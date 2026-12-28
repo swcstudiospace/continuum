@@ -12,6 +12,7 @@
  * a new line in an editor.
  */
 import type { KeyEvent } from "../events";
+import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Every rebindable widget action and its native keys. */
 export const DEFAULT_WIDGET_KEYMAP = {
@@ -67,12 +68,12 @@ let ordered = new Map<WidgetAction, readonly string[]>();
 export function setWidgetKeymap(overrides: WidgetKeymap = {}): void {
 	const next = new Map<WidgetAction, ReadonlySet<string>>();
 	const lists = new Map<WidgetAction, readonly string[]>();
-	for (const id in DEFAULT_WIDGET_KEYMAP) {
+	each(forInKeys(DEFAULT_WIDGET_KEYMAP), id => {
 		const action = id as WidgetAction;
 		const keys = [...(overrides[action] ?? DEFAULT_WIDGET_KEYMAP[action])];
 		next.set(action, new Set(keys));
 		lists.set(action, keys);
-	}
+	});
 	keymap = next;
 	ordered = lists;
 }
@@ -91,6 +92,11 @@ export function widgetKeyMatches(key: KeyEvent, action: WidgetAction): boolean {
 
 /** The first of `actions` whose keys hold `id`. */
 export function widgetActionOf<A extends WidgetAction>(id: string, actions: readonly A[]): A | undefined {
-	for (const action of actions) if (keymap.get(action)!.has(id)) return action;
+	{
+		const walked = first(actions, (action): Returned<A | undefined> | undefined => {
+			if (keymap.get(action)!.has(id)) return returning(action);
+		});
+		if (walked) return walked.value;
+	}
 	return undefined;
 }

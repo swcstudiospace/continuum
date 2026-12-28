@@ -17,6 +17,7 @@ import { AuthBrokerClient, resolveAuthBrokerConfig } from "@oh-my-pi/pi-ai/auth-
 import type { ClientUsageClientSummary } from "@oh-my-pi/pi-ai/usage";
 import { getAgentDbPath, logger } from "@oh-my-pi/pi-utils";
 import type { ProviderWindowInsight, UsageWindowPoint, UsageWindowSeries } from "./shared-types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Subset of a `usage_history` row consumed by the window analytics. */
 export interface UsageSnapshotRow {
@@ -176,12 +177,12 @@ async function fetchFleetTokens(client: AuthBrokerClient, sinceMs: number): Prom
  */
 export function sumFleetTokens(clients: ClientUsageClientSummary[]): Map<string, number> | null {
 	const tokens = new Map<string, number>();
-	for (const client of clients) {
-		for (const p of client.providers) {
+	each(clients, client => {
+		each(client.providers, p => {
 			const total = p.inputTokens + p.outputTokens + p.cacheReadTokens + p.cacheWriteTokens;
 			tokens.set(p.provider, (tokens.get(p.provider) ?? 0) + total);
-		}
-	}
+		});
+	});
 	return tokens.size > 0 ? tokens : null;
 }
 
@@ -202,16 +203,16 @@ function downsamplePoints(points: UsageWindowPoint[]): UsageWindowPoint[] {
 	const bucketMs = Math.max(1, Math.ceil(span / MAX_SERIES_POINTS));
 	const out: UsageWindowPoint[] = [];
 	let bucket = -1;
-	for (const point of points) {
+	each(points, point => {
 		const b = Math.floor((point.timestamp - first) / bucketMs);
 		if (b !== bucket) {
 			out.push(point);
 			bucket = b;
-			continue;
+			return;
 		}
 		const last = out[out.length - 1];
 		if ((point.usedFraction ?? -1) >= (last.usedFraction ?? -1)) out[out.length - 1] = point;
-	}
+	});
 	return out;
 }
 
@@ -281,7 +282,7 @@ export function computeUsageWindowStats(
 	tokensByProvider: ReadonlyMap<string, number>,
 ): UsageWindowStats {
 	const groups = new Map<string, WindowGroup>();
-	for (const row of rows) {
+	each(rows, row => {
 		const windowKey = windowKeyOf(row);
 		const groupKey = `${row.provider}\u0000${windowKey}`;
 		let group = groups.get(groupKey);
@@ -303,17 +304,17 @@ export function computeUsageWindowStats(
 		}
 		if (row.email || row.accountId) account.accountLabel = row.email ?? row.accountId ?? row.accountKey;
 		account.rows.push(row);
-	}
+	});
 
 	const usageSeries: UsageWindowSeries[] = [];
 	const windowInsights: ProviderWindowInsight[] = [];
 
-	for (const group of groups.values()) {
+	each(groups.values(), group => {
 		let fractionConsumed = 0;
 		let cycles = 0;
 		let exhaustedEvents = 0;
 
-		for (const account of group.accounts.values()) {
+		each(group.accounts.values(), account => {
 			const points: UsageWindowPoint[] = account.rows.map(row => ({
 				timestamp: row.recordedAt,
 				usedFraction: row.usedFraction,
@@ -330,19 +331,19 @@ export function computeUsageWindowStats(
 
 			let prevFraction: number | null = null;
 			let prevExhausted = false;
-			for (const row of account.rows) {
+			each(account.rows, row => {
 				const exhausted = isExhausted(row.usedFraction, row.status);
 				if (exhausted && !prevExhausted) exhaustedEvents++;
 				prevExhausted = exhausted;
-				if (row.usedFraction === null) continue;
+				if (row.usedFraction === null) return;
 				if (prevFraction !== null) {
 					const delta = row.usedFraction - prevFraction;
 					if (delta > 0) fractionConsumed += delta;
 					else if (delta < -RESET_DROP_THRESHOLD) cycles++;
 				}
 				prevFraction = row.usedFraction;
-			}
-		}
+			});
+		});
 
 		const providerTokens = tokensByProvider.get(group.provider) ?? 0;
 		const peak = peakConcurrentFraction(group);
@@ -361,7 +362,7 @@ export function computeUsageWindowStats(
 			idealAccounts: Math.max(1, Math.ceil(peak / TARGET_PEAK_UTILIZATION)),
 			exhaustedEvents,
 		});
-	}
+	});
 
 	usageSeries.sort(
 		(a, b) =>
@@ -381,21 +382,21 @@ export function computeUsageWindowStats(
 function peakConcurrentFraction(group: WindowGroup): number {
 	type Event = { timestamp: number; account: string; fraction: number };
 	const events: Event[] = [];
-	for (const account of group.accounts.values()) {
-		for (const row of account.rows) {
-			if (row.usedFraction === null) continue;
+	each(group.accounts.values(), account => {
+		each(account.rows, row => {
+			if (row.usedFraction === null) return;
 			events.push({ timestamp: row.recordedAt, account: account.accountKey, fraction: row.usedFraction });
-		}
-	}
+		});
+	});
 	events.sort((a, b) => a.timestamp - b.timestamp);
 
 	const current = new Map<string, number>();
 	let sum = 0;
 	let peak = 0;
-	for (const event of events) {
+	each(events, event => {
 		sum += event.fraction - (current.get(event.account) ?? 0);
 		current.set(event.account, event.fraction);
 		if (sum > peak) peak = sum;
-	}
+	});
 	return peak;
 }

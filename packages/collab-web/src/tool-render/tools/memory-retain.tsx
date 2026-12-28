@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { Badge, InvalidArg, ResultText, Row } from "../parts";
 import type { ToolRenderer, ToolRenderProps } from "../types";
 import { detailsRecord, isRecord, normalizeWs, num, replaceTabs, resultTextOf, str, truncate } from "../util";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 interface RetainItem {
 	content: string;
@@ -15,12 +16,12 @@ function retainItems(args: Record<string, unknown>): RetainItem[] | null {
 	if (raw === undefined) return [];
 	if (!Array.isArray(raw)) return null;
 	const items: RetainItem[] = [];
-	for (const entry of raw) {
-		if (!isRecord(entry)) continue;
+	each(raw, entry => {
+		if (!isRecord(entry)) return;
 		const content = replaceTabs((str(entry.content) ?? "").trim());
-		if (!content) continue;
+		if (!content) return;
 		items.push({ content, context: str(entry.context) });
-	}
+	});
 	return items;
 }
 

@@ -68,6 +68,15 @@ import {
 	up,
 } from "./ansi";
 import { planRegionScroll, planShift } from "./shift";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Where frames go: the terminal's output stream. */
 export interface OutputSink {
@@ -599,7 +608,19 @@ export class FrameWriter {
 	#pushedBy(by: number): void {
 		if (!this.#topKnown() || this.#shown.length === 0 || this.#pendingClear || this.#options.multiplexer()) return;
 		let blank = Math.max(0, this.#rows + by - (this.#topLo + this.#shown.length));
-		for (let row = this.#shown.length - 1; row > this.#cursorRow && this.#shown[row] === ""; row--) blank++;
+		{
+			let cursor2 = this.#shown.length - 1;
+			const spin = (row: number, budget2: number): Break | undefined => {
+				if (!(row > this.#cursorRow && this.#shown[row] === "")) return BREAK;
+				blank++;
+				if (budget2 === 0) {
+					cursor2 = row - 1;
+					return;
+				}
+				return spin(row - 1, budget2 - 1);
+			};
+			unfold(() => spin(cursor2, 64));
+		}
 		const pushed = Math.max(0, by - blank);
 		const rows = Math.min(Math.max(0, pushed - this.#topLo), this.#cursorRow);
 		const cursor = this.#topLo + this.#cursorRow - pushed;
@@ -762,15 +783,26 @@ export class FrameWriter {
 		const widths: number[] = [];
 		let graphics = false;
 		let osc66 = false;
-		for (let i = first; i < rows.length; i++) {
-			const row = rows[i]!;
-			let entry = next.get(row) ?? previous?.get(row);
-			if (!entry) entry = normalizeRowMeta(row, width);
-			next.set(row, entry);
-			out.push(entry.text);
-			widths.push(entry.width);
-			graphics ||= entry.graphics;
-			osc66 ||= entry.osc66;
+		{
+			let cursor3 = first;
+			const spin2 = (i: number, budget3: number): Break | undefined => {
+				if (!(i < rows.length)) return BREAK;
+				const row = rows[i]!;
+				let entry = next.get(row) ?? previous?.get(row);
+				if (!entry) entry = normalizeRowMeta(row, width);
+				next.set(row, entry);
+				out.push(entry.text);
+				widths.push(entry.width);
+				graphics ||= entry.graphics;
+				osc66 ||= entry.osc66;
+
+				if (budget3 === 0) {
+					cursor3 = i + 1;
+					return;
+				}
+				return spin2(i + 1, budget3 - 1);
+			};
+			unfold(() => spin2(cursor3, 64));
 		}
 		this.#normalized = next;
 		this.#normalizedWidth = width;
@@ -852,13 +884,13 @@ export class FrameWriter {
 		let pastGraphics = false;
 		let pastOsc66 = false;
 		if (history) {
-			for (const row of history.rows) {
+			each(history.rows, row => {
 				const meta = normalizeRowMeta(row, width);
 				past.push(meta.text);
 				pastWidths.push(meta.width);
 				pastGraphics ||= meta.graphics;
 				pastOsc66 ||= meta.osc66;
-			}
+			});
 		}
 		let skipped = 0;
 		if (this.#pushed.length > 0 && (this.#pendingClear || history?.kind === "replay")) this.#pushed = [];
@@ -866,12 +898,19 @@ export class FrameWriter {
 			// Rows a height shrink already pushed into scrollback are not written twice. Compare the
 			// original identity of rows whose cut image was replaced, not the replacement's bytes.
 			let same = 0;
-			while (same < past.length && same < this.#pushed.length) {
-				// The pushed copy is the original row, or already the cut one when the viewport had cut it.
-				const pushed = this.#pushed[same];
-				const original = history?.originalRows?.[same];
-				if (past[same] !== pushed && (original === undefined || normalizeRow(original, width) !== pushed)) break;
-				same++;
+			{
+				const spin3 = (budget4: number): Break | undefined => {
+					if (!(same < past.length && same < this.#pushed.length)) return BREAK;
+					// The pushed copy is the original row, or already the cut one when the viewport had cut it.
+					const pushed = this.#pushed[same];
+					const original = history?.originalRows?.[same];
+					if (past[same] !== pushed && (original === undefined || normalizeRow(original, width) !== pushed))
+						return BREAK;
+					same++;
+
+					return budget4 === 0 ? undefined : spin3(budget4 - 1);
+				};
+				unfold(() => spin3(64));
 			}
 			this.#pushed = same === past.length ? this.#pushed.slice(same) : [];
 			skipped = same;
@@ -881,7 +920,7 @@ export class FrameWriter {
 		// Compare plain rows before adding one-shot control sequences: a resize
 		// can already have scrolled some of these rows beyond the writer's reach.
 		if (history?.marks) {
-			for (const { row, before, after } of history.marks) {
+			each(history.marks, ({ row, before, after }) => {
 				const index = row - skipped;
 				const text = past[index];
 				if (text !== undefined) {
@@ -892,7 +931,7 @@ export class FrameWriter {
 						if (before.includes("\x1b]66;") || after.includes("\x1b]66;")) pastOsc66 = true;
 					}
 				}
-			}
+			});
 		}
 		// History under an empty viewport ends with the row the cursor parks on, made by a line feed like
 		// every row past the bottom: the next frame (or the shell) writes there, never over history.
@@ -916,13 +955,24 @@ export class FrameWriter {
 					let diffs = 0;
 					let moved = 0;
 					let shownSet: Set<string> | undefined;
-					for (let i = 0; i < stream.length; i++) {
-						const row = stream[i]!;
-						if (row !== this.#shown[i]) {
-							diffs++;
-							if (row !== "" && (shownSet ??= new Set(this.#shown)).has(row)) moved++;
-							if (diffs >= 3 && moved >= 2) break;
-						}
+					{
+						let cursor4 = 0;
+						const spin4 = (i: number, budget5: number): Break | undefined => {
+							if (!(i < stream.length)) return BREAK;
+							const row = stream[i]!;
+							if (row !== this.#shown[i]) {
+								diffs++;
+								if (row !== "" && (shownSet ??= new Set(this.#shown)).has(row)) moved++;
+								if (diffs >= 3 && moved >= 2) return BREAK;
+							}
+
+							if (budget5 === 0) {
+								cursor4 = i + 1;
+								return;
+							}
+							return spin4(i + 1, budget5 - 1);
+						};
+						unfold(() => spin4(cursor4, 64));
 					}
 					shift = diffs >= 3 && moved >= 2;
 				}
@@ -975,17 +1025,30 @@ export class FrameWriter {
 	} {
 		const bands: (PlacedBand | undefined)[] = [];
 		let drawn: string[] | undefined;
-		for (let k = 0; k < rows.length; k++) {
-			const row = rows[k]!;
-			const kept = row === this.#shown[k] ? this.#bands[k] : undefined;
-			const band = kept ?? placeBand(row, this.#nextPlacement);
-			if (!band) continue;
-			if (!kept) this.#nextPlacement++;
-			bands[k] = band;
-			(drawn ??= [...rows])[k] = band.row;
+		{
+			let k = 0;
+			const spin5 = (budget6: number): Break | undefined => {
+				if (!(k < rows.length)) return BREAK;
+				const row = rows[k]!;
+				const kept = row === this.#shown[k] ? this.#bands[k] : undefined;
+				const band = kept ?? placeBand(row, this.#nextPlacement);
+				if (!band) {
+					k++;
+					return budget6 === 0 ? undefined : spin5(budget6 - 1);
+				}
+				if (!kept) this.#nextPlacement++;
+				bands[k] = band;
+				(drawn ??= [...rows])[k] = band.row;
+
+				k++;
+				return budget6 === 0 ? undefined : spin5(budget6 - 1);
+			};
+			unfold(() => spin5(64));
 		}
 		let retired = "";
-		for (const band of this.#bands) if (band && !bands.includes(band)) retired += band.deletion;
+		each(this.#bands, band => {
+			if (band && !bands.includes(band)) retired += band.deletion;
+		});
 		return { rows: drawn ?? rows, bands, retired };
 	}
 
@@ -998,10 +1061,27 @@ export class FrameWriter {
 	): Pen {
 		const pen = new Pen(this.#cursorRow, this.#existing());
 		const shown = this.#shown;
-		for (let k = 0; k < stream.length; k++) {
-			if (k < shown.length && k < pen.limit && shown[k] === stream[k]) continue;
-			pen.goto(k);
-			pen.out += drawRow(drawn[k]!, this.#columns, osc66 ? coveredCells(stream, k) : 0, widths[k]);
+		{
+			let cursor5 = 0;
+			const spin6 = (k: number, budget7: number): Break | undefined => {
+				if (!(k < stream.length)) return BREAK;
+				if (k < shown.length && k < pen.limit && shown[k] === stream[k]) {
+					if (budget7 === 0) {
+						cursor5 = k + 1;
+						return;
+					}
+					return spin6(k + 1, budget7 - 1);
+				}
+				pen.goto(k);
+				pen.out += drawRow(drawn[k]!, this.#columns, osc66 ? coveredCells(stream, k) : 0, widths[k]);
+
+				if (budget7 === 0) {
+					cursor5 = k + 1;
+					return;
+				}
+				return spin6(k + 1, budget7 - 1);
+			};
+			unfold(() => spin6(cursor5, 64));
 		}
 		if (shown.length > stream.length) {
 			pen.goto(stream.length);
@@ -1025,10 +1105,27 @@ export class FrameWriter {
 		const scroll = Math.max(0, top + h + n - height);
 		const pushed = Math.max(0, scroll - top);
 		// Rows past the screen bottom are reached with line feeds there, which scroll.
-		for (let row = 0; row < pushed; row++) {
-			if (current[row] === stream[row]) continue;
-			pen.goto(row);
-			pen.out += drawRow(stream[row]!, this.#columns, 0, widths[row]);
+		{
+			let cursor6 = 0;
+			const spin7 = (row: number, budget8: number): Break | undefined => {
+				if (!(row < pushed)) return BREAK;
+				if (current[row] === stream[row]) {
+					if (budget8 === 0) {
+						cursor6 = row + 1;
+						return;
+					}
+					return spin7(row + 1, budget8 - 1);
+				}
+				pen.goto(row);
+				pen.out += drawRow(stream[row]!, this.#columns, 0, widths[row]);
+
+				if (budget8 === 0) {
+					cursor6 = row + 1;
+					return;
+				}
+				return spin7(row + 1, budget8 - 1);
+			};
+			unfold(() => spin7(cursor6, 64));
 		}
 		// Line feeds on the bottom row push the rest out (pen rows are content rows: the bottom is existing - 1 + scroll).
 		if (scroll > 0) pen.goto(existing - 1 + scroll);
@@ -1043,7 +1140,7 @@ export class FrameWriter {
 			topIsScreenTop: regionTop === 0,
 			avoidDuplicates: !this.#options.synchronizedOutput(),
 		});
-		for (const step of plan) {
+		each(plan, step => {
 			pen.goto(step.row + pushed);
 			if (step.kind === "delete") pen.out += deleteLines(step.count);
 			else if (step.kind === "insert") pen.out += insertLines(step.count);
@@ -1054,7 +1151,7 @@ export class FrameWriter {
 					0,
 					widths[step.row + pushed],
 				);
-		}
+		});
 		return pen;
 	}
 
@@ -1062,7 +1159,19 @@ export class FrameWriter {
 	#eraseBelow(count: number): string {
 		if (this.#columns > 1) return `\r${right(1)}${ERASE_DOWN}\r${ERASE_LINE_LEFT}`;
 		let out = "";
-		for (let row = 0; row < count; row++) out += `${row > 0 ? down(1) : ""}${ERASE_LINE}`;
+		{
+			let cursor7 = 0;
+			const spin8 = (row: number, budget9: number): Break | undefined => {
+				if (!(row < count)) return BREAK;
+				out += `${row > 0 ? down(1) : ""}${ERASE_LINE}`;
+				if (budget9 === 0) {
+					cursor7 = row + 1;
+					return;
+				}
+				return spin8(row + 1, budget9 - 1);
+			};
+			unfold(() => spin8(cursor7, 64));
+		}
 		return `${out}${up(count - 1)}`;
 	}
 
@@ -1078,9 +1187,12 @@ export class FrameWriter {
 		if (history.rows.length <= this.#rows - Math.max(1, n)) return false;
 		const budget = this.#fillBudget();
 		let bytes = 0;
-		for (const row of history.rows) {
-			bytes += row.length;
-			if (bytes > budget) return true;
+		{
+			const walked = firstKernel(history.rows, (row): Returned<boolean> | undefined => {
+				bytes += row.length;
+				if (bytes > budget) return returning(true);
+			});
+			if (walked) return walked.value;
 		}
 		return false;
 	}
@@ -1136,9 +1248,26 @@ export class FrameWriter {
 		this.#layoutFill(fill, fill.viewport.length, history ? this.#fillRows(history) : []);
 		const screen = this.#fillScreen(fill, false);
 		const osc66 = screen.some(row => row.includes("\x1b]66;"));
-		for (let row = 0; row < screen.length; row++) {
-			if (screen[row] === fill.screen[row]) continue;
-			body += `${position(row, 0)}${drawRow(screen[row]!, this.#columns, osc66 ? coveredCells(screen, row) : 0)}`;
+		{
+			let cursor8 = 0;
+			const spin9 = (row: number, budget10: number): Break | undefined => {
+				if (!(row < screen.length)) return BREAK;
+				if (screen[row] === fill.screen[row]) {
+					if (budget10 === 0) {
+						cursor8 = row + 1;
+						return;
+					}
+					return spin9(row + 1, budget10 - 1);
+				}
+				body += `${position(row, 0)}${drawRow(screen[row]!, this.#columns, osc66 ? coveredCells(screen, row) : 0)}`;
+
+				if (budget10 === 0) {
+					cursor8 = row + 1;
+					return;
+				}
+				return spin9(row + 1, budget10 - 1);
+			};
+			unfold(() => spin9(cursor8, 64));
 		}
 		if (screen.length < fill.screen.length) body += `${position(screen.length, 0)}${ERASE_DOWN}`;
 		fill.screen = screen;
@@ -1159,9 +1288,25 @@ export class FrameWriter {
 	/** Keep the newest history that fits above a viewport of `n` rows on screen; older rows wait in the queue. */
 	#layoutFill(fill: Fill, n: number, added: readonly FillRow[]): void {
 		const room = Math.max(0, this.#rows - n);
-		for (const row of added) fill.above.push(row);
-		while (fill.above.length > room) fill.queue.push(fill.above.shift()!);
-		while (fill.above.length < room && fill.queue.length > fill.head) fill.above.unshift(fill.queue.pop()!);
+		each(added, row => {
+			fill.above.push(row);
+		});
+		{
+			const spin10 = (budget11: number): Break | undefined => {
+				if (!(fill.above.length > room)) return BREAK;
+				fill.queue.push(fill.above.shift()!);
+				return budget11 === 0 ? undefined : spin10(budget11 - 1);
+			};
+			unfold(() => spin10(64));
+		}
+		{
+			const spin11 = (budget12: number): Break | undefined => {
+				if (!(fill.above.length < room && fill.queue.length > fill.head)) return BREAK;
+				fill.above.unshift(fill.queue.pop()!);
+				return budget12 === 0 ? undefined : spin11(budget12 - 1);
+			};
+			unfold(() => spin11(64));
+		}
 	}
 
 	/**
@@ -1172,7 +1317,9 @@ export class FrameWriter {
 	 */
 	#fillScreen(fill: Fill, final: boolean): string[] {
 		const screen = fill.above.map(row => (final ? row.marked : row.plain));
-		for (const row of fill.drawn) screen.push(row);
+		each(fill.drawn, row => {
+			screen.push(row);
+		});
 		if (!final) dropCutImages(screen, 0);
 		return screen;
 	}
@@ -1186,10 +1333,10 @@ export class FrameWriter {
 			const plain = band?.row ?? text;
 			return { plain, marked: plain };
 		});
-		for (const { row, before, after } of history.marks ?? []) {
+		each(history.marks ?? [], ({ row, before, after }) => {
 			const entry = rows[row];
 			if (entry) rows[row] = { plain: entry.plain, marked: before + entry.plain + after };
-		}
+		});
 		return rows;
 	}
 
@@ -1201,17 +1348,28 @@ export class FrameWriter {
 	#fillChunk(fill: Fill): void {
 		const budget = this.#fillBudget();
 		let bytes = 0;
-		for (const row of fill.screen) bytes += row.length;
+		each(fill.screen, row => {
+			bytes += row.length;
+		});
 		const shown = new Set(kittyReferences(fill.screen).keys());
 		const images = new Set<number>();
 		let end = fill.head;
-		for (; end < fill.queue.length; end++) {
-			const row = fill.queue[end]!.marked;
-			const fresh = [...kittyReferences([row]).keys()].filter(id => !shown.has(id) && !images.has(id));
-			const cut = end > fill.head && fill.queue[end - 1]!.plain.trim() !== RESERVED_ROW;
-			if (cut && (bytes >= budget || (fresh.length > 0 && images.size > 0))) break;
-			for (const id of fresh) images.add(id);
-			bytes += row.length;
+		{
+			const spin12 = (budget13: number): Break | undefined => {
+				if (!(end < fill.queue.length)) return BREAK;
+				const row = fill.queue[end]!.marked;
+				const fresh = [...kittyReferences([row]).keys()].filter(id => !shown.has(id) && !images.has(id));
+				const cut = end > fill.head && fill.queue[end - 1]!.plain.trim() !== RESERVED_ROW;
+				if (cut && (bytes >= budget || (fresh.length > 0 && images.size > 0))) return BREAK;
+				each(fresh, id => {
+					images.add(id);
+				});
+				bytes += row.length;
+
+				end++;
+				return budget13 === 0 ? undefined : spin12(budget13 - 1);
+			};
+			unfold(() => spin12(64));
 		}
 		const started = performance.now();
 		const written = this.#writeChunk(fill, end, "");
@@ -1233,7 +1391,9 @@ export class FrameWriter {
 		}
 		const final = fill.head === fill.queue.length;
 		const screen = this.#fillScreen(fill, final);
-		for (const row of screen) stream.push(row);
+		each(screen, row => {
+			stream.push(row);
+		});
 		// The last chunk is one sequential stream: an image is cut only if it began in scrollback.
 		if (final) dropCutImages(stream, 0);
 		const osc66 = stream.some(row => row.includes("\x1b]66;"));
@@ -1351,25 +1511,38 @@ export class FrameWriter {
 		let anchors = false;
 		let altGraphics = false;
 		let altOsc66 = false;
-		for (let row = 0; row < height; row++) {
-			const raw = rows[row] ?? "";
-			let entry = nextNorm.get(raw) ?? prevNorm?.get(raw);
-			if (!entry) entry = normalizeRowMeta(raw, width);
-			nextNorm.set(raw, entry);
-			anchors ||= entry.text.includes("\x1b7\x1b[");
-			const placement = placeBand(entry.text, FIRST_ALT_PLACEMENT + row);
-			next.push(placement?.row ?? entry.text);
-			nextWidths.push(placement ? undefined : entry.width);
-			altGraphics ||= entry.graphics || Boolean(placement);
-			altOsc66 ||= entry.osc66;
-			if (placement) (placements ??= new Set()).add(placement.deletion);
+		{
+			let cursor9 = 0;
+			const spin13 = (row: number, budget14: number): Break | undefined => {
+				if (!(row < height)) return BREAK;
+				const raw = rows[row] ?? "";
+				let entry = nextNorm.get(raw) ?? prevNorm?.get(raw);
+				if (!entry) entry = normalizeRowMeta(raw, width);
+				nextNorm.set(raw, entry);
+				anchors ||= entry.text.includes("\x1b7\x1b[");
+				const placement = placeBand(entry.text, FIRST_ALT_PLACEMENT + row);
+				next.push(placement?.row ?? entry.text);
+				nextWidths.push(placement ? undefined : entry.width);
+				altGraphics ||= entry.graphics || Boolean(placement);
+				altOsc66 ||= entry.osc66;
+				if (placement) (placements ??= new Set()).add(placement.deletion);
+
+				if (budget14 === 0) {
+					cursor9 = row + 1;
+					return;
+				}
+				return spin13(row + 1, budget14 - 1);
+			};
+			unfold(() => spin13(cursor9, 64));
 		}
 		this.#altNormalized = nextNorm;
 		this.#altNormalizedWidth = width;
 		this.#altNormalizedEpoch = epoch;
 		const hadAltPlacements = Boolean(this.#altPlacements);
 		if (this.#altPlacements) {
-			for (const deletion of this.#altPlacements) if (!placements?.has(deletion)) lead += deletion;
+			each(this.#altPlacements, deletion => {
+				if (!placements?.has(deletion)) lead += deletion;
+			});
 		}
 		this.#altPlacements = placements;
 		const hadAltAnchors = this.#altAnchors;
@@ -1394,21 +1567,74 @@ export class FrameWriter {
 					body += `${scrollRegion(top, scroll.bottom)}${position(top, 0)}${op}${SCROLL_REGION_RESET}`;
 					const sim = shown.slice();
 					if (scroll.delta < 0) {
-						for (let r = top; r <= scroll.bottom - shift; r++) sim[r] = shown[r + shift] ?? "";
-						for (let r = scroll.bottom - shift + 1; r <= scroll.bottom; r++) sim[r] = "";
+						{
+							let r = top;
+							const spin14 = (budget15: number): Break | undefined => {
+								if (!(r <= scroll.bottom - shift)) return BREAK;
+								sim[r] = shown[r + shift] ?? "";
+								r++;
+								return budget15 === 0 ? undefined : spin14(budget15 - 1);
+							};
+							unfold(() => spin14(64));
+						}
+						{
+							let r = scroll.bottom - shift + 1;
+							const spin15 = (budget16: number): Break | undefined => {
+								if (!(r <= scroll.bottom)) return BREAK;
+								sim[r] = "";
+								r++;
+								return budget16 === 0 ? undefined : spin15(budget16 - 1);
+							};
+							unfold(() => spin15(64));
+						}
 					} else {
-						for (let r = scroll.bottom; r >= top + shift; r--) sim[r] = shown[r - shift] ?? "";
-						for (let r = top; r < top + shift; r++) sim[r] = "";
+						{
+							let r = scroll.bottom;
+							const spin16 = (budget17: number): Break | undefined => {
+								if (!(r >= top + shift)) return BREAK;
+								sim[r] = shown[r - shift] ?? "";
+								r--;
+								return budget17 === 0 ? undefined : spin16(budget17 - 1);
+							};
+							unfold(() => spin16(64));
+						}
+						{
+							let r = top;
+							const spin17 = (budget18: number): Break | undefined => {
+								if (!(r < top + shift)) return BREAK;
+								sim[r] = "";
+								r++;
+								return budget18 === 0 ? undefined : spin17(budget18 - 1);
+							};
+							unfold(() => spin17(64));
+						}
 					}
 					baseline = sim;
 				}
 			}
 		}
 		this.#altShownGraphics = altGraphics;
-		for (let row = 0; row < height; row++) {
-			const text = next[row]!;
-			if (this.#altShown && baseline[row] === text && !damaged?.[row]) continue;
-			body += `${position(row, 0)}${drawRow(text, width, altOsc66 ? coveredCells(next, row) : 0, nextWidths[row])}`;
+		{
+			let cursor10 = 0;
+			const spin18 = (row: number, budget19: number): Break | undefined => {
+				if (!(row < height)) return BREAK;
+				const text = next[row]!;
+				if (this.#altShown && baseline[row] === text && !damaged?.[row]) {
+					if (budget19 === 0) {
+						cursor10 = row + 1;
+						return;
+					}
+					return spin18(row + 1, budget19 - 1);
+				}
+				body += `${position(row, 0)}${drawRow(text, width, altOsc66 ? coveredCells(next, row) : 0, nextWidths[row])}`;
+
+				if (budget19 === 0) {
+					cursor10 = row + 1;
+					return;
+				}
+				return spin18(row + 1, budget19 - 1);
+			};
+			unfold(() => spin18(cursor10, 64));
 		}
 		this.#altShown = next;
 		const show = cursor !== null && cursor.row >= 0 && cursor.row < height;
@@ -1452,10 +1678,21 @@ export class FrameWriter {
 		const columns = this.#columns;
 		let above = 0;
 		let total = 0;
-		for (let row = 0; row < this.#shown.length; row++) {
-			const rows = reflowHeight(this.#shown[row]!, columns);
-			if (row < this.#cursorRow) above += rows;
-			total += rows;
+		{
+			let cursor11 = 0;
+			const spin19 = (row: number, budget20: number): Break | undefined => {
+				if (!(row < this.#shown.length)) return BREAK;
+				const rows = reflowHeight(this.#shown[row]!, columns);
+				if (row < this.#cursorRow) above += rows;
+				total += rows;
+
+				if (budget20 === 0) {
+					cursor11 = row + 1;
+					return;
+				}
+				return spin19(row + 1, budget20 - 1);
+			};
+			unfold(() => spin19(cursor11, 64));
 		}
 		above += Math.floor(Math.max(0, this.#cursorCol) / columns);
 		return { above, below: Math.max(0, total - above - 1), total };
@@ -1640,11 +1877,17 @@ function renewSync(body: string): string {
 	if (body.length <= SYNC_RENEW_BYTES) return body;
 	let out = "";
 	let from = 0;
-	while (body.length - from > SYNC_RENEW_BYTES) {
-		const at = body.indexOf("\r", from + SYNC_RENEW_BYTES);
-		if (at < 0) break;
-		out += body.slice(from, at) + SYNC_BEGIN;
-		from = at;
+	{
+		const spin20 = (budget21: number): Break | undefined => {
+			if (!(body.length - from > SYNC_RENEW_BYTES)) return BREAK;
+			const at = body.indexOf("\r", from + SYNC_RENEW_BYTES);
+			if (at < 0) return BREAK;
+			out += body.slice(from, at) + SYNC_BEGIN;
+			from = at;
+
+			return budget21 === 0 ? undefined : spin20(budget21 - 1);
+		};
+		unfold(() => spin20(64));
 	}
 	return out + body.slice(from);
 }

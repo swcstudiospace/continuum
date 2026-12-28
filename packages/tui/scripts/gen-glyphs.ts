@@ -20,6 +20,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { $ } from "bun";
 import { decodeSimpleGlyph, encodeSimpleGlyph, TrueTypeFont } from "./truetype";
+import { each, eachAsync, forAwait } from "@oh-my-pi/pi-continuum/unfold";
 
 const NERD_FONTS_VERSION = "v3.5.1";
 const NERD_FONTS_ARCHIVE = `https://github.com/ryanoasis/nerd-fonts/releases/download/${NERD_FONTS_VERSION}/JetBrainsMono.tar.xz`;
@@ -46,20 +47,20 @@ function isPrivateUse(cp: number): boolean {
 async function collectCodepoints(): Promise<number[]> {
 	const glob = new Bun.Glob("**/*.{ts,tsx,json}");
 	const found = new Set<number>();
-	for (const root of SCAN_ROOTS) {
-		for await (const rel of glob.scan({ cwd: root })) {
-			if (rel.endsWith(".test.ts") || rel.endsWith("glyph-bundle.json")) continue;
+	await eachAsync(SCAN_ROOTS, async root => {
+		await forAwait(glob.scan({ cwd: root }), async rel => {
+			if (rel.endsWith(".test.ts") || rel.endsWith("glyph-bundle.json")) return;
 			const text = await Bun.file(path.join(root, rel)).text();
-			for (const ch of text) {
+			each(text, ch => {
 				const cp = ch.codePointAt(0)!;
 				if (isPrivateUse(cp)) found.add(cp);
-			}
-			for (const match of text.matchAll(ESCAPE_PATTERN)) {
+			});
+			each(text.matchAll(ESCAPE_PATTERN), match => {
 				const cp = Number.parseInt(match[1] ?? match[2]!, 16);
 				if (isPrivateUse(cp)) found.add(cp);
-			}
-		}
-	}
+			});
+		});
+	});
 	return [...found].sort((a, b) => a - b);
 }
 
@@ -92,12 +93,12 @@ async function main(): Promise<void> {
 	const glyphs: Record<string, { glyf: string; stretch?: true }> = {};
 	const skipped: string[] = [];
 	let advance: number | undefined;
-	for (const cp of codepoints) {
+	each(codepoints, cp => {
 		const hex = cp.toString(16);
 		const glyphId = font.glyphId(cp);
 		if (glyphId === undefined) {
 			skipped.push(`${hex} (not in font)`);
-			continue;
+			return;
 		}
 		// Lift the outline so the layout box is [0, aw] × [0, asc - desc] with
 		// y=0 at the descender line: implementations (Ghostty) treat the
@@ -109,7 +110,7 @@ async function main(): Promise<void> {
 			.filter(contour => contour.length > 0);
 		if (outline.length === 0) {
 			skipped.push(`${hex} (empty outline)`);
-			continue;
+			return;
 		}
 		const pointCount = outline.reduce((sum, contour) => sum + contour.length, 0);
 		if (pointCount > MAX_POINTS)
@@ -128,7 +129,7 @@ async function main(): Promise<void> {
 		const entry: { glyf: string; stretch?: true } = { glyf: Buffer.from(bytes).toString("base64") };
 		if (cp >= POWERLINE_RANGE[0] && cp <= POWERLINE_RANGE[1]) entry.stretch = true;
 		glyphs[hex] = entry;
-	}
+	});
 	if (advance === undefined) throw new Error("no glyphs found");
 
 	const bundle = {

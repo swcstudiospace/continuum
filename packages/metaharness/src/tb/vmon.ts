@@ -14,6 +14,7 @@ import {
 import { RelayConnection, type RelayFrame, splitLines } from "./guest-relay";
 import { fetchImageConfig } from "./oci";
 import type { GuestArch, VmonConfig } from "./types";
+import { drain, each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Control-plane request deadline; sandbox creates may wait for placement. */
 const API_REQUEST_TIMEOUT_MS = 5 * 60_000;
@@ -148,14 +149,21 @@ class StdinPipe {
 		const handle = this.#handle;
 		if (!handle || this.#flushing) return;
 		this.#flushing = true;
-		try {
-			while (this.#queue.length > 0) await handle.sendStdin(Buffer.concat(this.#queue.splice(0)));
-		} catch (error) {
-			this.#queue = [];
-			this.#onError(error);
-		} finally {
-			this.#flushing = false;
-		}
+		await drain(
+			() => this.#queue.length > 0,
+			async () => {
+				try {
+					await handle.sendStdin(Buffer.concat(this.#queue.splice(0)));
+				} catch (error) {
+					// Drop what was queued behind the failed write before the drain is released.
+					this.#queue = [];
+					this.#onError(error);
+				}
+			},
+			() => {
+				this.#flushing = false;
+			},
+		);
 	}
 }
 
@@ -169,7 +177,7 @@ async function waitExitCode(handle: GuestProcess): Promise<number> {
 }
 
 async function collectFiles(root: string, dir: string, guestDir: string, entries: UploadEntry[]): Promise<void> {
-	for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+	await eachAsync(await fs.readdir(dir, { withFileTypes: true }), async entry => {
 		const absolute = path.join(dir, entry.name);
 		if (entry.isDirectory()) {
 			await collectFiles(root, absolute, guestDir, entries);
@@ -177,7 +185,7 @@ async function collectFiles(root: string, dir: string, guestDir: string, entries
 			const relative = path.relative(root, absolute).split(path.sep).join("/");
 			entries.push({ path: path.posix.join(guestDir, relative), data: Bun.file(absolute) });
 		}
-	}
+	});
 }
 
 /** The guest relay process and its host-side connections to the tunnelled host services. */
@@ -328,7 +336,9 @@ export class TrialVm {
 		let stderrTail = "";
 		const stdin = new StdinPipe(error => {
 			ready.reject(error);
-			for (const connection of connections.values()) connection.end();
+			each(connections.values(), connection => {
+				connection.end();
+			});
 			connections.clear();
 		});
 		const send = (frame: RelayFrame): void => stdin.write(`${JSON.stringify(frame)}\n`);
@@ -478,7 +488,9 @@ export class TrialVm {
 		const tunnels = this.#tunnels;
 		this.#tunnels = null;
 		if (tunnels) {
-			for (const connection of tunnels.connections.values()) connection.end();
+			each(tunnels.connections.values(), connection => {
+				connection.end();
+			});
 			tunnels.connections.clear();
 			await tunnels.handle.kill().catch(() => false);
 		}

@@ -11,6 +11,7 @@ import { visibleWidth } from "../width";
 import { INLINE_TAGS, type InlineTagToken, type LocationToken, type MathToken, type Token, type Tokens } from "./lexer";
 import { extensionLinkMarker } from "./links";
 import type { MarkdownStyles } from "./styles";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** How plain text is drawn where inline content sits. */
 export interface InlineContext {
@@ -101,12 +102,12 @@ function markedText(env: InlineEnvironment, ctx: InlineContext, text: string): s
 	const marks = env.marks;
 	if (!marks || marks.length === 0) return ctx.text(text);
 	let best: { at: number; mark: TspSpan } | undefined;
-	for (const mark of marks) {
-		if (mark.t === "") continue;
+	each(marks, mark => {
+		if (mark.t === "") return;
 		const at = text.indexOf(mark.t);
-		if (at === -1) continue;
+		if (at === -1) return;
 		if (!best || at < best.at || (at === best.at && mark.t.length > best.mark.t.length)) best = { at, mark };
-	}
+	});
 	if (!best) return ctx.text(text);
 	const before = text.slice(0, best.at);
 	const after = text.slice(best.at + best.mark.t.length);
@@ -121,11 +122,19 @@ function proseText(env: InlineEnvironment, ctx: InlineContext, raw: string): str
 	let out = "";
 	let last = 0;
 	PROSE_HEX.lastIndex = 0;
-	for (let match = PROSE_HEX.exec(text); match; match = PROSE_HEX.exec(text)) {
-		const start = match.index + match[1]!.length;
-		if (start > last) out += markedText(env, ctx, text.slice(last, start));
-		out += swatch(env, match[2]!) + ctx.restore;
-		last = start + match[2]!.length;
+	{
+		let match = PROSE_HEX.exec(text);
+		const spin = (budget: number): Break | undefined => {
+			if (!match) return BREAK;
+			const start = match.index + match[1]!.length;
+			if (start > last) out += markedText(env, ctx, text.slice(last, start));
+			out += swatch(env, match[2]!) + ctx.restore;
+			last = start + match[2]!.length;
+
+			match = PROSE_HEX.exec(text);
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	if (last < text.length) out += markedText(env, ctx, text.slice(last));
 	return out;
@@ -229,7 +238,10 @@ export function renderInline(
 		out = `${trimLineEnd(out)}\n`;
 		afterBreak = true;
 	};
-	for (let index = 0; index < tokens.length; index++) {
+	let nextIndex = 0;
+	unfold(() => {
+		if (nextIndex >= tokens.length) return BREAK;
+		const index = nextIndex++;
 		const token = tokens[index]!;
 		const breakBefore: boolean = afterBreak;
 		afterBreak = false;
@@ -238,14 +250,14 @@ export function renderInline(
 			const tag = parseTag(raw);
 			if (COMMENT.test(raw.trim())) {
 				afterBreak = breakBefore;
-				continue;
+				return;
 			}
 			if (!tag || !FORMATTING_TAGS[tag.name]) {
 				if (pendingBreak && !atLineStart(out)) lineBreak();
 				pendingBreak = false;
 				afterMarker = false;
 				out += proseText(env, activeCtx(), raw);
-				continue;
+				return;
 			}
 			switch (tag.name) {
 				case "br":
@@ -272,7 +284,7 @@ export function renderInline(
 					if (pendingBreak && !atLineStart(out)) lineBreak();
 					pendingBreak = false;
 					out += styles.code(code) + restoreStyle(ctx, sgr);
-					index = close;
+					nextIndex = close + 1;
 					break;
 				}
 				case "ul":
@@ -297,7 +309,7 @@ export function renderInline(
 					out += " ".repeat(depth * 2) + styles.bullet(marker);
 					pendingBreak = false;
 					afterMarker = true;
-					continue;
+					return;
 				}
 				case "p":
 					if (tag.closing) pendingBreak = true;
@@ -306,13 +318,13 @@ export function renderInline(
 					break;
 			}
 			afterMarker = afterMarker && tag.name === "p" && !tag.closing;
-			continue;
+			return;
 		}
 		if (token.type === "text" && !(token as Tokens.Text).tokens && (token as Tokens.Text).text.trim() === "") {
 			// Formatting whitespace between structural tags draws nothing.
 			if (lists.length > 0 || pendingBreak || afterMarker || breakBefore) {
 				afterBreak = breakBefore;
-				continue;
+				return;
 			}
 		}
 		if (pendingBreak && !atLineStart(out)) lineBreak();
@@ -391,6 +403,7 @@ export function renderInline(
 			default:
 				out += activeCtx().text(token.raw);
 		}
-	}
+		return;
+	});
 	return out;
 }

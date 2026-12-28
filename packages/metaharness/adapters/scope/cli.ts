@@ -22,6 +22,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { parseArgs } from "node:util";
 import { CLI_THINKING_LEVELS } from "@oh-my-pi/pi-coding-agent/thinking/cli-levels";
+import { eachAsync, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 import { parseCliThinkingLevel } from "@oh-my-pi/pi-coding-agent/thinking/levels";
 import { postmortem } from "@oh-my-pi/pi-utils";
 import { discoverSharedInfra } from "@oh-my-pi/typescript-edit-benchmark/in-process-client";
@@ -63,11 +64,11 @@ async function compare(files: string[]): Promise<void> {
 async function rescore(files: string[]): Promise<void> {
 	if (files.length === 0) throw new Error("usage: rescore <result.json>...");
 	const tasks = new Map((await loadTasks()).map(task => [task.id, task]));
-	for (const file of files) {
+	await eachAsync(files, async file => {
 		const result: ScopeResult = await Bun.file(file).json();
 		if (result.finishedAt === null) {
 			log(`skip ${file}: still running`);
-			continue;
+			return;
 		}
 		const jobDir = path.dirname(path.resolve(file));
 		result.runs = await Promise.all(
@@ -83,7 +84,7 @@ async function rescore(files: string[]): Promise<void> {
 		log(
 			`rescored ${result.config.label}: pass ${result.summary.passRate} · verified ${result.summary.verifiedRate} · ${result.summary.checksDuringPerRun} checks during work/run`,
 		);
-	}
+	});
 }
 
 /**
@@ -221,13 +222,16 @@ async function run(argv: string[]): Promise<void> {
 	const queue = tasks.flatMap(task => Array.from({ length: runs }, (_, index) => ({ task, attempt: index + 1 })));
 	try {
 		const worker = async (): Promise<void> => {
-			for (let job = queue.shift(); job; job = queue.shift()) {
+			await unfoldAsync<boolean>(async () => {
+				const job = queue.shift();
+				if (!job) return true;
 				const finished = await runTrial(job.task, job.attempt, trialConfig, shared);
 				result.runs.push(finished);
 				result.summary = summarize(result.runs);
 				log(progressLine(finished));
 				await save();
-			}
+				return undefined;
+			});
 		};
 		await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, worker));
 	} finally {

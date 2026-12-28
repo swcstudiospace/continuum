@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export type SystemTheme = "light" | "dark";
 export type ThemePreference = "system" | "light" | "dark";
@@ -46,7 +47,9 @@ export function createThemeStore(storageKey: string): ThemeStore {
 	const listeners = new Set<() => void>();
 
 	function emit(): void {
-		for (const listener of listeners) listener();
+		each(listeners, listener => {
+			listener();
+		});
 	}
 
 	function applyResolvedTheme(): void {

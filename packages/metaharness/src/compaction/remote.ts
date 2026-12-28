@@ -8,6 +8,7 @@
 import * as path from "node:path";
 import { readLines } from "@oh-my-pi/pi-utils";
 import type { Subprocess } from "bun";
+import { forAwait, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=4"];
 
@@ -76,30 +77,35 @@ export class RemoteHost {
 	async followJsonl(container: string, file: string, onRecord: (record: unknown) => boolean): Promise<void> {
 		let consumed = 0;
 		const decoder = new TextDecoder();
-		while (true) {
-			const child = this.spawn(
-				[],
-				`docker exec ${shq(container)} tail -n +${consumed + 1} -F ${shq(file)} 2>/dev/null`,
-			);
-			try {
-				for await (const line of readLines(child.stdout)) {
-					consumed++;
-					let record: unknown;
-					try {
-						record = JSON.parse(decoder.decode(line));
-					} catch {
-						continue;
+		return (
+			await unfoldAsync(async () => {
+				const child = this.spawn(
+					[],
+					`docker exec ${shq(container)} tail -n +${consumed + 1} -F ${shq(file)} 2>/dev/null`,
+				);
+				try {
+					{
+						const walked = await forAwait(readLines(child.stdout), async line => {
+							consumed++;
+							let record: unknown;
+							try {
+								record = JSON.parse(decoder.decode(line));
+							} catch {
+								return;
+							}
+							if (onRecord(record)) return returning(undefined);
+						});
+						if (walked) return walked;
 					}
-					if (onRecord(record)) return;
+				} finally {
+					child.kill();
+					await child.exited;
+					// Killing local ssh leaves the remote `tail -F` running; reap it.
+					await this.sh(`docker exec ${shq(container)} pkill -f -- ${shq(`-F ${file}`)}`, { nothrow: true });
 				}
-			} finally {
-				child.kill();
-				await child.exited;
-				// Killing local ssh leaves the remote `tail -F` running; reap it.
-				await this.sh(`docker exec ${shq(container)} pkill -f -- ${shq(`-F ${file}`)}`, { nothrow: true });
-			}
-			await Bun.sleep(2_000);
-		}
+				await Bun.sleep(2_000);
+			})
+		).value;
 	}
 
 	async #scp(from: string, to: string): Promise<void> {

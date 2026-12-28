@@ -9,6 +9,7 @@ import { type BoxGlyphs, CONSERVATIVE_EMOJI, type EmojiSupport, type SymbolSet }
 import SYMBOL_DATA from "./data/symbols.json" with { type: "json" };
 import { unicodeCompactionGlyphs } from "./compaction-symbols";
 import type { SpinnerFramesOverride, SymbolPreset } from "./schema";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Glyph of every symbol key, per preset. */
 export type SymbolTable = Readonly<Record<string, string>>;
@@ -99,13 +100,15 @@ export class ThemeSymbols implements SymbolSet {
 		const base = PRESETS[options.preset];
 		const table: Record<string, string> = { ...base };
 		const overrides = options.overrides ?? {};
-		for (const key in overrides) {
+		each(forInKeys(overrides), key => {
 			if (key in base) table[key] = overrides[key]!;
 			else logger.debug("Invalid symbol key in override", { key });
-		}
+		});
 		const emoji = options.emoji ?? CONSERVATIVE_EMOJI;
 		// A theme's override is drawn as written: the rule only picks forms of the preset's own glyphs.
-		for (const key in table) if (!(key in overrides)) table[key] = emojiForm(key, table[key]!, emoji);
+		each(forInKeys(table), key => {
+			if (!(key in overrides)) table[key] = emojiForm(key, table[key]!, emoji);
+		});
 		// `status.done` aliases `status.success` unless a theme overrides it.
 		if (!("status.done" in overrides)) table["status.done"] = table["status.success"]!;
 		this.#table = table;

@@ -8,6 +8,7 @@
 import { forEachEscape } from "../../text/ansi";
 import { textSizedRows } from "../../text/osc";
 import { replaceTabs, truncate, visibleWidth } from "../../text/width";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export const CSI = "\x1b[";
 /** Begin / end synchronized update (DEC 2026). */
@@ -102,10 +103,24 @@ export function normalizeRow(row: string, width: number): string {
 /** Parse decimal integer in `text[start..end)`; returns 0 for an empty slice. */
 function parseSgrInt(text: string, start: number, end: number): number {
 	let value = 0;
-	for (let i = start; i < end; i++) {
-		const cu = text.charCodeAt(i);
-		if (cu < 0x30 || cu > 0x39) return -1;
-		value = value * 10 + (cu - 0x30);
+	{
+		let cursor = start;
+		const spin = (i: number, budget: number): Returned<number> | Break | undefined => {
+			if (!(i < end)) return BREAK;
+			const cu = text.charCodeAt(i);
+			if (cu < 0x30 || cu > 0x39) return returning(-1);
+			value = value * 10 + (cu - 0x30);
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return value;
 }
@@ -143,86 +158,126 @@ function trailingSpacesVisible(row: string, end: number): boolean {
 		let skip = 0;
 		let expectMode = false;
 		let pos = bodyStart;
-		while (pos <= bodyEnd) {
-			let semi = bodyEnd;
-			for (let i = pos; i < bodyEnd; i++) {
-				if (row.charCodeAt(i) === 0x3b) {
-					semi = i;
-					break;
-				}
-			}
+		{
+			const spin5 = (budget2: number): Break | undefined => {
+				if (!(pos <= bodyEnd)) return BREAK;
+				{
+					let semi = bodyEnd;
+					{
+						let cursor2 = pos;
+						const spin2 = (i: number, budget3: number): Break | undefined => {
+							if (!(i < bodyEnd)) return BREAK;
+							if (row.charCodeAt(i) === 0x3b) {
+								semi = i;
+								return BREAK;
+							}
 
-			let colon = -1;
-			for (let i = pos; i < semi; i++) {
-				if (row.charCodeAt(i) === 0x3a) {
-					colon = i;
-					break;
-				}
-			}
-			const headEnd = colon === -1 ? semi : colon;
-			const code = parseSgrInt(row, pos, headEnd);
-			pos = semi + 1;
-			if (code < 0) continue;
+							if (budget3 === 0) {
+								cursor2 = i + 1;
+								return;
+							}
+							return spin2(i + 1, budget3 - 1);
+						};
+						unfold(() => spin2(cursor2, 64));
+					}
 
-			if (expectMode) {
-				expectMode = false;
-				if (colon === -1) {
-					if (code === 5) skip = 1;
-					else if (code === 2) skip = 3;
-					continue;
-				}
-			}
-			if (skip > 0) {
-				skip--;
-				continue;
-			}
+					let colon = -1;
+					{
+						let cursor3 = pos;
+						const spin3 = (i: number, budget4: number): Break | undefined => {
+							if (!(i < semi)) return BREAK;
+							if (row.charCodeAt(i) === 0x3a) {
+								colon = i;
+								return BREAK;
+							}
 
-			if (colon !== -1) {
-				if (code === 48) {
-					spaceMask |= 1;
-				} else if (code === 4) {
-					let subEnd = semi;
-					for (let i = colon + 1; i < semi; i++) {
-						if (row.charCodeAt(i) === 0x3a) {
-							subEnd = i;
-							break;
+							if (budget4 === 0) {
+								cursor3 = i + 1;
+								return;
+							}
+							return spin3(i + 1, budget4 - 1);
+						};
+						unfold(() => spin3(cursor3, 64));
+					}
+					const headEnd = colon === -1 ? semi : colon;
+					const code = parseSgrInt(row, pos, headEnd);
+					pos = semi + 1;
+					if (code < 0) return budget2 === 0 ? undefined : spin5(budget2 - 1);
+
+					if (expectMode) {
+						expectMode = false;
+						if (colon === -1) {
+							if (code === 5) skip = 1;
+							else if (code === 2) skip = 3;
+							return budget2 === 0 ? undefined : spin5(budget2 - 1);
 						}
 					}
-					const sub = parseSgrInt(row, colon + 1, subEnd);
-					if (sub === 0) spaceMask &= ~2;
-					else spaceMask |= 2;
-				}
-				continue;
-			}
+					if (skip > 0) {
+						skip--;
+						return budget2 === 0 ? undefined : spin5(budget2 - 1);
+					}
 
-			if (code === 0) {
-				spaceMask = 0;
-			} else if (code === 38 || code === 58) {
-				expectMode = true;
-			} else if (code === 48) {
-				spaceMask |= 1;
-				expectMode = true;
-			} else if ((code >= 40 && code <= 47) || (code >= 100 && code <= 107)) {
-				spaceMask |= 1;
-			} else if (code === 49) {
-				spaceMask &= ~1;
-			} else if (code === 4 || code === 21) {
-				spaceMask |= 2;
-			} else if (code === 24) {
-				spaceMask &= ~2;
-			} else if (code === 7) {
-				spaceMask |= 4;
-			} else if (code === 27) {
-				spaceMask &= ~4;
-			} else if (code === 9) {
-				spaceMask |= 8;
-			} else if (code === 29) {
-				spaceMask &= ~8;
-			} else if (code === 53) {
-				spaceMask |= 16;
-			} else if (code === 55) {
-				spaceMask &= ~16;
-			}
+					if (colon !== -1) {
+						if (code === 48) {
+							spaceMask |= 1;
+						} else if (code === 4) {
+							let subEnd = semi;
+							{
+								let cursor4 = colon + 1;
+								const spin4 = (i: number, budget5: number): Break | undefined => {
+									if (!(i < semi)) return BREAK;
+									if (row.charCodeAt(i) === 0x3a) {
+										subEnd = i;
+										return BREAK;
+									}
+
+									if (budget5 === 0) {
+										cursor4 = i + 1;
+										return;
+									}
+									return spin4(i + 1, budget5 - 1);
+								};
+								unfold(() => spin4(cursor4, 64));
+							}
+							const sub = parseSgrInt(row, colon + 1, subEnd);
+							if (sub === 0) spaceMask &= ~2;
+							else spaceMask |= 2;
+						}
+						return budget2 === 0 ? undefined : spin5(budget2 - 1);
+					}
+
+					if (code === 0) {
+						spaceMask = 0;
+					} else if (code === 38 || code === 58) {
+						expectMode = true;
+					} else if (code === 48) {
+						spaceMask |= 1;
+						expectMode = true;
+					} else if ((code >= 40 && code <= 47) || (code >= 100 && code <= 107)) {
+						spaceMask |= 1;
+					} else if (code === 49) {
+						spaceMask &= ~1;
+					} else if (code === 4 || code === 21) {
+						spaceMask |= 2;
+					} else if (code === 24) {
+						spaceMask &= ~2;
+					} else if (code === 7) {
+						spaceMask |= 4;
+					} else if (code === 27) {
+						spaceMask &= ~4;
+					} else if (code === 9) {
+						spaceMask |= 8;
+					} else if (code === 29) {
+						spaceMask &= ~8;
+					} else if (code === 53) {
+						spaceMask |= 16;
+					} else if (code === 55) {
+						spaceMask &= ~16;
+					}
+				}
+				return budget2 === 0 ? undefined : spin5(budget2 - 1);
+			};
+			unfold(() => spin5(64));
 		}
 	});
 	return inLink || spaceMask !== 0;
@@ -249,7 +304,14 @@ export function drawRow(row: string, width: number, covered = 0, knownWidth?: nu
 	if (covered === 0) {
 		if (!row.includes("\x1b")) {
 			let trimEnd = row.length;
-			while (trimEnd > 0 && row.charCodeAt(trimEnd - 1) === 0x20) trimEnd--;
+			{
+				const spin6 = (budget6: number): Break | undefined => {
+					if (!(trimEnd > 0 && row.charCodeAt(trimEnd - 1) === 0x20)) return BREAK;
+					trimEnd--;
+					return budget6 === 0 ? undefined : spin6(budget6 - 1);
+				};
+				unfold(() => spin6(64));
+			}
 			if (trimEnd === 0) return `\r${ERASE_LINE}`;
 			if (trimEnd < row.length) return `\r${row.slice(0, trimEnd)}${ERASE_LINE_RIGHT}`;
 			return (knownWidth ?? visibleWidth(row)) >= width ? `\r${row}` : `\r${row}${ERASE_LINE_RIGHT}`;
@@ -257,7 +319,14 @@ export function drawRow(row: string, width: number, covered = 0, knownWidth?: nu
 		const suffix = row.endsWith(SGR_RESET) ? SGR_RESET : "";
 		const bodyEnd = row.length - suffix.length;
 		let trimEnd = bodyEnd;
-		while (trimEnd > 0 && row.charCodeAt(trimEnd - 1) === 0x20) trimEnd--;
+		{
+			const spin7 = (budget7: number): Break | undefined => {
+				if (!(trimEnd > 0 && row.charCodeAt(trimEnd - 1) === 0x20)) return BREAK;
+				trimEnd--;
+				return budget7 === 0 ? undefined : spin7(budget7 - 1);
+			};
+			unfold(() => spin7(64));
+		}
 		if (trimEnd < bodyEnd && !trailingSpacesVisible(row, trimEnd)) {
 			if (trimEnd === 0) return `\r${ERASE_LINE}`;
 			return `\r${row.slice(0, trimEnd)}${suffix}${ERASE_LINE_RIGHT}`;
@@ -271,17 +340,20 @@ export function drawRow(row: string, width: number, covered = 0, knownWidth?: nu
  * (the covering row's width), 0 when none reaches it.
  */
 export function coveredCells(rows: readonly string[], k: number): number {
-	for (let j = k - 1; j >= 0 && k - j < 8; j--) {
-		const row = rows[j]!;
-		if (!row.includes("\x1b]66;") || textSizedRows(row) <= k - j) continue;
-		// Up to the end of the last scaled span: trailing padding after it covers nothing.
-		const start = row.lastIndexOf("\x1b]66;");
-		const st = row.indexOf("\x1b\\", start);
-		const bel = row.indexOf("\x07", start);
-		const end = st < 0 ? (bel < 0 ? row.length : bel + 1) : bel >= 0 && bel < st ? bel + 1 : st + 2;
-		return visibleWidth(row.slice(0, end));
-	}
-	return 0;
+	return coverFrom(rows, k, k - 1);
+}
+
+/** {@link coveredCells} looking at row `j` and the few above it that a scaled glyph can reach down from. */
+function coverFrom(rows: readonly string[], k: number, j: number): number {
+	if (j < 0 || k - j >= 8) return 0;
+	const row = rows[j]!;
+	if (!row.includes("\x1b]66;") || textSizedRows(row) <= k - j) return coverFrom(rows, k, j - 1);
+	// Up to the end of the last scaled span: trailing padding after it covers nothing.
+	const start = row.lastIndexOf("\x1b]66;");
+	const st = row.indexOf("\x1b\\", start);
+	const bel = row.indexOf("\x07", start);
+	const end = st < 0 ? (bel < 0 ? row.length : bel + 1) : bel >= 0 && bel < st ? bel + 1 : st + 2;
+	return visibleWidth(row.slice(0, end));
 }
 
 /** Screen rows `row` takes once a terminal rewraps it at `columns`. */

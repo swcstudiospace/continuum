@@ -21,6 +21,7 @@ import { getDataVersion, getFileMtimes, initDb } from "./db";
 import { isExcludedTranscriptPath } from "./parser";
 import { getRollupStatus, refreshRollups } from "./rollup";
 import type { LiveStatus, LiveSyncStatus } from "./shared-types";
+import { drain, each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Wait this long after the last transcript write before syncing it. */
 const WATCH_DEBOUNCE_MS = 800;
@@ -116,16 +117,19 @@ export class StatsLive {
 		this.#watcher = null;
 		clearInterval(this.#pollTimer ?? undefined);
 		this.#pollTimer = null;
-		for (const timer of [
-			this.#fullSyncTimer,
-			this.#debounceTimer,
-			this.#maxWaitTimer,
-			this.#versionTimer,
-			this.#progressTimer,
-			this.#retryTimer,
-		]) {
-			clearTimeout(timer ?? undefined);
-		}
+		each(
+			[
+				this.#fullSyncTimer,
+				this.#debounceTimer,
+				this.#maxWaitTimer,
+				this.#versionTimer,
+				this.#progressTimer,
+				this.#retryTimer,
+			],
+			timer => {
+				clearTimeout(timer ?? undefined);
+			},
+		);
 		this.#fullSyncTimer = this.#debounceTimer = this.#maxWaitTimer = null;
 		this.#versionTimer = this.#progressTimer = this.#retryTimer = null;
 		this.#watched.clear();
@@ -140,24 +144,29 @@ export class StatsLive {
 	requestSync(files?: readonly string[]): void {
 		if (!files) this.#queued = "all";
 		else if (this.#queued !== "all") {
-			this.#queued ??= new Set();
-			for (const file of files) this.#queued.add(file);
+			const queued = this.#queued ?? new Set<string>();
+			this.#queued = queued;
+			each(files, file => {
+				queued.add(file);
+			});
 		}
 		void this.#drain();
 	}
 
 	async #drain(): Promise<void> {
-		if (this.#syncing) return;
+		const work = this.#queued;
+		if (this.#syncing || !work) return;
+		this.#queued = null;
 		this.#syncing = true;
 		try {
-			while (this.#queued) {
-				const work = this.#queued;
-				this.#queued = null;
-				await this.#runSync(work === "all" ? undefined : [...work]);
-			}
+			await this.#runSync(work === "all" ? undefined : [...work]);
 		} finally {
+			// Released one turn after the run: the poll skips while `#syncing`, and must not see a finished run as busy.
 			this.#syncing = false;
 		}
+		// Re-checked in the turn that released the flag, so no request is stranded. Not awaited:
+		// back-to-back runs must not chain promises.
+		void this.#drain();
 	}
 
 	async #runSync(files: string[] | undefined): Promise<void> {
@@ -192,9 +201,9 @@ export class StatsLive {
 					}
 				},
 			});
-			for (const [file, storedMs] of getFileMtimes(files ?? Date.now() - POLL_WINDOW_MS)) {
+			each(getFileMtimes(files ?? Date.now() - POLL_WINDOW_MS), ([file, storedMs]) => {
 				if (this.#polled.get(file)?.storedMs !== storedMs) this.#polled.set(file, { storedMs });
-			}
+			});
 			this.#sync = {
 				...this.#sync,
 				phase: "idle",
@@ -276,22 +285,28 @@ export class StatsLive {
 			return;
 		}
 		this.#refreshing = true;
+		let first = true;
 		try {
-			do {
-				this.#refreshAgain = false;
-				await refreshRollups({
-					onProgress: remaining => {
-						this.#indexingHours = remaining;
-						// Each rolled batch fills in more history for open pages; the rows
-						// themselves are already being rolled, so only the version moves.
-						if (remaining > 0) this.#bumpVersion();
-					},
-				});
-			} while (this.#refreshAgain);
+			await drain(
+				() => first || this.#refreshAgain,
+				async () => {
+					first = false;
+					this.#refreshAgain = false;
+					await refreshRollups({
+						onProgress: remaining => {
+							this.#indexingHours = remaining;
+							// Each rolled batch fills in more history for open pages; the rows
+							// themselves are already being rolled, so only the version moves.
+							if (remaining > 0) this.#bumpVersion();
+						},
+					});
+				},
+				() => {
+					this.#refreshing = false;
+				},
+			);
 		} catch (error) {
 			logger.warn("Stats rollup refresh failed", { error: String(error) });
-		} finally {
-			this.#refreshing = false;
 		}
 		this.#indexingHours = getRollupStatus().dirtyHours;
 		this.#emit();
@@ -326,10 +341,10 @@ export class StatsLive {
 			this.#polling = false;
 		}
 		if (changed.length === 0 || busy() || !this.#started) return;
-		for (const { polled } of changed) {
+		each(changed, ({ polled }) => {
 			polled.retryMs = polled.retryMs ? Math.min(polled.retryMs * 2, FULL_SYNC_INTERVAL_MS) : SYNC_RETRY_MS;
 			polled.retryAt = Date.now() + polled.retryMs;
-		}
+		});
 		this.requestSync(changed.map(({ file }) => file));
 	}
 
@@ -342,7 +357,9 @@ export class StatsLive {
 			const files = [...this.#watched];
 			this.#watched.clear();
 			// Polled even before anything of it is stored, so a sync that skips it is repeated.
-			for (const file of files) if (!this.#polled.has(file)) this.#polled.set(file, { storedMs: 0 });
+			each(files, file => {
+				if (!this.#polled.has(file)) this.#polled.set(file, { storedMs: 0 });
+			});
 			this.requestSync(files);
 		};
 		try {
@@ -384,13 +401,13 @@ export class StatsLive {
 		const frame = JSON.stringify(status);
 		if (frame === this.#lastFrame) return;
 		this.#lastFrame = frame;
-		for (const listener of this.#listeners) {
+		each(this.#listeners, listener => {
 			try {
 				listener(status, frame);
 			} catch (error) {
 				logger.warn("Stats live listener failed", { error: String(error) });
 			}
-		}
+		});
 	}
 }
 

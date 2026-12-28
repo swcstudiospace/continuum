@@ -27,6 +27,17 @@ import type {
 	TraceToolStat,
 	TraceTrack,
 } from "./types";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Client-supplied path escaped the sessions root or is not a transcript. Maps to HTTP 400. */
 export class TracePathError extends Error {}
@@ -198,9 +209,13 @@ function headText(value: string, max: number): string {
 function contentHead(content: unknown, max: number): string | undefined {
 	if (typeof content === "string") return content.trim() ? headText(content, max) : undefined;
 	if (!Array.isArray(content)) return undefined;
-	for (const block of content) {
-		if (!block || typeof block !== "object" || !("type" in block) || block.type !== "text") continue;
-		if ("text" in block && typeof block.text === "string" && block.text.trim()) return headText(block.text, max);
+	{
+		const walked = first(content, (block): Returned<string | undefined> | undefined => {
+			if (!block || typeof block !== "object" || !("type" in block) || block.type !== "text") return;
+			if ("text" in block && typeof block.text === "string" && block.text.trim())
+				return returning(headText(block.text, max));
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -217,15 +232,26 @@ function unionLength(intervals: Array<[number, number]>): number {
 	intervals.sort((a, b) => a[0] - b[0]);
 	let total = 0;
 	let [curStart, curEnd] = intervals[0];
-	for (let i = 1; i < intervals.length; i++) {
-		const [s, e] = intervals[i];
-		if (s > curEnd) {
-			total += curEnd - curStart;
-			curStart = s;
-			curEnd = e;
-		} else if (e > curEnd) {
-			curEnd = e;
-		}
+	{
+		let cursor2 = 1;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < intervals.length)) return BREAK;
+			const [s, e] = intervals[i];
+			if (s > curEnd) {
+				total += curEnd - curStart;
+				curStart = s;
+				curEnd = e;
+			} else if (e > curEnd) {
+				curEnd = e;
+			}
+
+			if (budget === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor2, 64));
 	}
 	return total + (curEnd - curStart);
 }
@@ -237,19 +263,25 @@ function unionLength(intervals: Array<[number, number]>): number {
 function activeChain(views: readonly EntryView[]): EntryView[] {
 	const byId = new Map<string, EntryView>();
 	let last: EntryView | undefined;
-	for (const entry of views) {
+	each(views, entry => {
 		if (typeof entry.id === "string" && entry.id.length > 0) {
 			byId.set(entry.id, entry);
 			last = entry;
 		}
-	}
+	});
 	if (!last) return [];
 	const keep = new Set<string>();
 	let cursor: EntryView | undefined = last;
-	while (cursor) {
-		if (typeof cursor.id !== "string" || keep.has(cursor.id)) break;
-		keep.add(cursor.id);
-		cursor = typeof cursor.parentId === "string" ? byId.get(cursor.parentId) : undefined;
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!cursor) return BREAK;
+			if (typeof cursor.id !== "string" || keep.has(cursor.id)) return BREAK;
+			keep.add(cursor.id);
+			cursor = typeof cursor.parentId === "string" ? byId.get(cursor.parentId) : undefined;
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	return views.filter(entry => typeof entry.id === "string" && keep.has(entry.id));
 }
@@ -322,7 +354,7 @@ function scanTranscript(
 	let lastChainTs = 0;
 
 	// Title slot and session header may sit outside the id chain — scan all entries.
-	for (const raw of views) {
+	each(views, raw => {
 		if (raw.type === "title" && typeof raw.title === "string") slotTitle = raw.title;
 		else if (raw.type === "session") {
 			if (typeof raw.cwd === "string") cwd = raw.cwd;
@@ -332,9 +364,9 @@ function scanTranscript(
 			if (typeof raw.agent === "string") initAgent = raw.agent;
 			if (typeof raw.resolvedModel === "string") initModel = raw.resolvedModel;
 		}
-	}
+	});
 
-	for (const entry of chain) {
+	each(chain, entry => {
 		const envelopeTs = toMs(entry.timestamp);
 		if (envelopeTs !== undefined && envelopeTs > lastChainTs) lastChainTs = envelopeTs;
 
@@ -350,10 +382,10 @@ function scanTranscript(
 				const recordedAt = (typeof data.recordedAt === "string" ? toMs(data.recordedAt) : undefined) ?? envelopeTs;
 				const pendingIds = new Set<string>();
 				if (Array.isArray(data.pendingToolCalls)) {
-					for (const pending of data.pendingToolCalls) {
-						if (!pending || typeof pending !== "object" || !("toolCallId" in pending)) continue;
+					each(data.pendingToolCalls, pending => {
+						if (!pending || typeof pending !== "object" || !("toolCallId" in pending)) return;
 						if (typeof pending.toolCallId === "string") pendingIds.add(pending.toolCallId);
-					}
+					});
 				}
 				if (recordedAt !== undefined) {
 					sessionExit = { recordedAt, pendingIds };
@@ -364,19 +396,19 @@ function scanTranscript(
 					});
 				}
 			}
-			continue;
+			return;
 		}
 
 		if (entry.type === "custom_message") {
 			// Async-result deliveries persist as `custom_message` entries carrying `details.jobs[].jobId`.
 			if (entry.customType === "async-result" && envelopeTs !== undefined && Array.isArray(entry.details?.jobs)) {
-				for (const job of entry.details.jobs) {
+				each(entry.details.jobs, job => {
 					if (job && typeof job === "object" && "jobId" in job && typeof job.jobId === "string") {
 						closeBackgroundJob(activeBackgroundJobs, job.jobId, envelopeTs);
 					}
-				}
+				});
 			}
-			continue;
+			return;
 		}
 
 		if (entry.type === "compaction" && envelopeTs !== undefined) {
@@ -385,22 +417,22 @@ function scanTranscript(
 				kind: "compaction",
 				label: `compaction ${compactTokens(entry.tokensBefore)}→${compactTokens(entry.tokensAfter)}`,
 			});
-			continue;
+			return;
 		}
 		if (entry.type === "model_change" && envelopeTs !== undefined) {
 			markers.push({ time: envelopeTs, kind: "model_change", label: String(entry.model ?? "model change") });
-			continue;
+			return;
 		}
 		if (entry.type === "mode_change" && envelopeTs !== undefined) {
 			markers.push({ time: envelopeTs, kind: "mode_change", label: String(entry.mode ?? "mode change") });
-			continue;
+			return;
 		}
 		if (entry.type === "reset_boundary" && envelopeTs !== undefined) {
 			markers.push({ time: envelopeTs, kind: "reset", label: "reset" });
-			continue;
+			return;
 		}
 
-		if (entry.type !== "message" || !entry.message) continue;
+		if (entry.type !== "message" || !entry.message) return;
 		const msg = entry.message;
 
 		if (msg.role === "assistant") {
@@ -442,7 +474,7 @@ function scanTranscript(
 						: undefined;
 			if (start === undefined) {
 				const fallbackEnd = end ?? envelopeTs;
-				if (fallbackEnd === undefined) continue;
+				if (fallbackEnd === undefined) return;
 				end = fallbackEnd;
 				start = end - (typeof msg.duration === "number" ? msg.duration : 0);
 			}
@@ -468,10 +500,10 @@ function scanTranscript(
 			if (msg.stopReason === "error" || msg.errorMessage) span.isError = true;
 			spans.push(span);
 			if (Array.isArray(msg.content)) {
-				for (const block of msg.content) {
-					if (!block || typeof block !== "object" || !("type" in block) || block.type !== "toolCall") continue;
-					if (!("id" in block) || typeof block.id !== "string") continue;
-					if (!("name" in block) || typeof block.name !== "string") continue;
+				each(msg.content, block => {
+					if (!block || typeof block !== "object" || !("type" in block) || block.type !== "toolCall") return;
+					if (!("id" in block) || typeof block.id !== "string") return;
+					if (!("name" in block) || typeof block.name !== "string") return;
 					pendingTools.push({
 						callId: block.id,
 						name: block.name,
@@ -479,15 +511,15 @@ function scanTranscript(
 						assistantEntryId: entry.id ?? "",
 						modelEnd: end,
 					});
-				}
+				});
 			}
-			continue;
+			return;
 		}
 
 		if (msg.role === "toolResult") {
-			if (typeof msg.toolCallId !== "string") continue;
+			if (typeof msg.toolCallId !== "string") return;
 			const end = typeof msg.timestamp === "number" && Number.isFinite(msg.timestamp) ? msg.timestamp : envelopeTs;
-			if (end === undefined) continue;
+			if (end === undefined) return;
 			toolResults.set(msg.toolCallId, {
 				end,
 				isError: msg.isError === true,
@@ -524,7 +556,7 @@ function scanTranscript(
 						? proc.jobs
 						: undefined;
 			if (Array.isArray(reportedJobs)) {
-				for (const job of reportedJobs) {
+				each(reportedJobs, job => {
 					if (
 						job &&
 						typeof job === "object" &&
@@ -540,12 +572,11 @@ function scanTranscript(
 								: end;
 						closeBackgroundJob(activeBackgroundJobs, job.id, settledAt);
 					}
-				}
+				});
 			}
 			if (msg.toolName === "task" && Array.isArray(details?.results)) {
-				for (const result of details.results) {
-					if (!result || typeof result !== "object" || !("id" in result) || typeof result.id !== "string")
-						continue;
+				each(details.results, result => {
+					if (!result || typeof result !== "object" || !("id" in result) || typeof result.id !== "string") return;
 					taskResults.push({
 						childId: result.id,
 						agent: "agent" in result && typeof result.agent === "string" ? result.agent : undefined,
@@ -555,24 +586,24 @@ function scanTranscript(
 						resultEntryId: entry.id ?? "",
 						toolSpanEnd: end,
 					});
-				}
+				});
 			}
-			continue;
+			return;
 		}
 
 		if (msg.role === "user" && msg.synthetic !== true) {
 			const time = typeof msg.timestamp === "number" && Number.isFinite(msg.timestamp) ? msg.timestamp : envelopeTs;
-			if (time === undefined) continue;
+			if (time === undefined) return;
 			turns.push({
 				time,
 				label: contentHead(msg.content, LABEL_MAX) ?? "user",
 				entryId: entry.id,
 			});
 		}
-	}
+	});
 
 	// Tool spans: join call blocks with start markers and results.
-	for (const pending of pendingTools) {
+	each(pendingTools, pending => {
 		const marker = toolStarts.get(pending.callId);
 		const result = toolResults.get(pending.callId);
 		const start = marker?.start ?? pending.modelEnd;
@@ -602,10 +633,10 @@ function scanTranscript(
 		if (result?.isError) span.isError = true;
 		if (unterminated) span.unterminated = true;
 		spans.push(span);
-	}
+	});
 
 	// Background spans: opened by an async-running tool result, closed by the async-result delivery.
-	for (const [backgroundIndex, job] of backgroundJobs.entries()) {
+	each(backgroundJobs.entries(), ([backgroundIndex, job]) => {
 		const end = job.end ?? (lastChainTs || job.start);
 		const span: TraceSpan = {
 			id: `${trackId}:bg:${backgroundIndex}:${job.jobId}`,
@@ -617,26 +648,37 @@ function scanTranscript(
 		if (job.entryId) span.entryId = job.entryId;
 		if (job.end === undefined) span.unterminated = true;
 		spans.push(span);
-	}
+	});
 
 	// Turn spans: user message → max end of spans starting before the next turn.
 	turns.sort((a, b) => a.time - b.time);
-	for (let i = 0; i < turns.length; i++) {
-		const turn = turns[i];
-		const nextTime = i + 1 < turns.length ? turns[i + 1].time : Number.POSITIVE_INFINITY;
-		let end = turn.time;
-		for (const span of spans) {
-			if (span.start >= turn.time && span.start < nextTime && span.end > end) end = span.end;
-		}
-		const span: TraceSpan = {
-			id: `${trackId}:${turn.entryId ?? `turn${i}`}`,
-			kind: "turn",
-			start: turn.time,
-			end,
-			label: turn.label,
+	{
+		let cursor3 = 0;
+		const spin3 = (i: number, budget3: number): Break | undefined => {
+			if (!(i < turns.length)) return BREAK;
+			const turn = turns[i];
+			const nextTime = i + 1 < turns.length ? turns[i + 1].time : Number.POSITIVE_INFINITY;
+			let end = turn.time;
+			each(spans, span => {
+				if (span.start >= turn.time && span.start < nextTime && span.end > end) end = span.end;
+			});
+			const span: TraceSpan = {
+				id: `${trackId}:${turn.entryId ?? `turn${i}`}`,
+				kind: "turn",
+				start: turn.time,
+				end,
+				label: turn.label,
+			};
+			if (turn.entryId) span.entryId = turn.entryId;
+			spans.push(span);
+
+			if (budget3 === 0) {
+				cursor3 = i + 1;
+				return;
+			}
+			return spin3(i + 1, budget3 - 1);
 		};
-		if (turn.entryId) span.entryId = turn.entryId;
-		spans.push(span);
+		unfold(() => spin3(cursor3, 64));
 	}
 
 	spans.sort((a, b) => a.start - b.start || a.end - b.end);
@@ -644,10 +686,10 @@ function scanTranscript(
 
 	let firstActivity: number | undefined;
 	let lastActivity: number | undefined;
-	for (const span of spans) {
+	each(spans, span => {
 		if (firstActivity === undefined || span.start < firstActivity) firstActivity = span.start;
 		if (lastActivity === undefined || span.end > lastActivity) lastActivity = span.end;
-	}
+	});
 
 	return {
 		track: {
@@ -718,20 +760,20 @@ async function buildTrackTree(
 			if (!isEnoent(err)) throw err;
 		}
 		names.sort();
-		for (const name of names) {
+		await eachAsync(names, async name => {
 			// `.jsonl.*.bak` backups fail both suffix checks and are skipped.
-			if (!name.endsWith(".jsonl") && !name.endsWith(".jsonl.gz")) continue;
+			if (!name.endsWith(".jsonl") && !name.endsWith(".jsonl.gz")) return;
 			const childFile = path.join(artifactsDir, name);
 			const stem = path.basename(transcriptStem(childFile));
 			const childTrackId = trackId === "main" ? stem : `${trackId}/${stem}`;
 			const childScan = await buildTrackTree(childFile, childTrackId, trackId, depth + 1, visited, out, scans);
-			if (!childScan) continue;
+			if (!childScan) return;
 			const isAdvisor = stem === "__advisor" || stem.startsWith("__advisor.");
 			childScan.track.label = isAdvisor
 				? "Advisor"
 				: headText(`${childScan.track.agent ?? "agent"} ${stem}`, LABEL_MAX);
 			childrenById.set(stem, childScan);
-		}
+		});
 	}
 
 	linkChildTracks(scan, childrenById);
@@ -743,7 +785,7 @@ function linkChildTracks(scan: TrackScan, childrenById: ReadonlyMap<string, Trac
 	const trackId = scan.track.id;
 	// Subagent spans on this track, one per task SingleResult.
 	const linkedChildren = new Set<string>();
-	for (const result of scan.taskResults) {
+	each(scan.taskResults, result => {
 		const child = childrenById.get(result.childId);
 		if (child) linkedChildren.add(result.childId);
 		let start: number;
@@ -755,7 +797,7 @@ function linkChildTracks(scan: TrackScan, childrenById: ReadonlyMap<string, Trac
 			start = result.toolSpanEnd - result.durationMs;
 			end = result.toolSpanEnd;
 		} else {
-			continue;
+			return;
 		}
 		const span: TraceSpan = {
 			id: `${trackId}:${result.resultEntryId}:${result.childId}`,
@@ -771,13 +813,13 @@ function linkChildTracks(scan: TrackScan, childrenById: ReadonlyMap<string, Trac
 			if (child.track.model) span.model = child.track.model;
 		}
 		scan.track.spans.push(span);
-	}
+	});
 	// Children with no structured task result — async task jobs (results are
 	// delivered as formatted text), crashed parents, advisors — still get a
 	// parent span from their own activity bounds so the Agents lane shows them.
-	for (const [stem, child] of childrenById) {
-		if (linkedChildren.has(stem)) continue;
-		if (child.firstActivity === undefined || child.lastActivity === undefined) continue;
+	each(childrenById, ([stem, child]) => {
+		if (linkedChildren.has(stem)) return;
+		if (child.firstActivity === undefined || child.lastActivity === undefined) return;
 		const span: TraceSpan = {
 			id: `${trackId}:sub:${stem}`,
 			kind: "subagent",
@@ -788,7 +830,7 @@ function linkChildTracks(scan: TrackScan, childrenById: ReadonlyMap<string, Trac
 		};
 		if (child.track.model) span.model = child.track.model;
 		scan.track.spans.push(span);
-	}
+	});
 	scan.track.spans.sort((a, b) => a.start - b.start || a.end - b.end);
 }
 
@@ -989,14 +1031,14 @@ export function buildSessionTraceFromSnapshots(
 ): SessionTrace {
 	const children = new Map<string | null, Array<[string, SubSessionTraceSnapshot]>>();
 	if (subSessions) {
-		for (const key of Object.keys(subSessions).sort()) {
+		each(Object.keys(subSessions).sort(), key => {
 			const snapshot = subSessions[key];
 			const parent =
 				snapshot.parent !== null && Object.hasOwn(subSessions, snapshot.parent) ? snapshot.parent : null;
 			const siblings = children.get(parent);
 			if (siblings) siblings.push([key, snapshot]);
 			else children.set(parent, [[key, snapshot]]);
-		}
+		});
 	}
 
 	const tracks: TraceTrack[] = [];
@@ -1006,7 +1048,7 @@ export function buildSessionTraceFromSnapshots(
 		tracks.push(scan.track);
 		scans.push(scan);
 		const childrenById = new Map<string, TrackScan>();
-		for (const [childKey, childSnapshot] of children.get(parentId === null ? null : key) ?? []) {
+		each(children.get(parentId === null ? null : key) ?? [], ([childKey, childSnapshot]) => {
 			const child = visit(childSnapshot, childKey, key);
 			const stem = childKey.slice(childKey.lastIndexOf("/") + 1);
 			child.track.label =
@@ -1014,7 +1056,7 @@ export function buildSessionTraceFromSnapshots(
 					? "Advisor"
 					: headText(`${child.track.agent ?? "agent"} ${stem}`, LABEL_MAX);
 			childrenById.set(stem, child);
-		}
+		});
 		linkChildTracks(scan, childrenById);
 		return scan;
 	};
@@ -1042,11 +1084,11 @@ function assembleSessionTrace(
 	let unpricedRequests = 0;
 	const toolStats = new Map<string, TraceToolStat>();
 
-	for (const scan of scans) {
+	each(scans, scan => {
 		requests += scan.requests;
 		toolCalls += scan.toolCalls;
 		unpricedRequests += scan.unpricedRequests;
-		for (const span of scan.track.spans) {
+		each(scan.track.spans, span => {
 			intervals.push([span.start, span.end]);
 			if (startedAt === undefined || span.start < startedAt) startedAt = span.start;
 			if (endedAt === undefined || span.end > endedAt) endedAt = span.end;
@@ -1071,17 +1113,17 @@ function assembleSessionTrace(
 					});
 				}
 			}
-		}
-	}
+		});
+	});
 
 	let modelMs = 0;
 	let toolMs = 0;
 	let turns = 0;
-	for (const span of rootScan.track.spans) {
+	each(rootScan.track.spans, span => {
 		if (span.kind === "model") modelMs += span.end - span.start;
 		else if (span.kind === "tool") toolMs += span.end - span.start;
 		else if (span.kind === "turn") turns++;
-	}
+	});
 
 	const start = startedAt ?? rootScan.headerTs ?? rootMtimeMs;
 	const end = endedAt ?? start;
@@ -1125,8 +1167,11 @@ export async function getTraceEntry(fileParam: string, entryId: string): Promise
 		if (isEnoent(err)) return null;
 		throw err;
 	}
-	for (const entry of parseAllSessionEntries(bytes)) {
-		if ("id" in entry && entry.id === entryId) return entry;
+	{
+		const walked1 = first(parseAllSessionEntries(bytes), (entry): Returned<SessionEntry | null> | undefined => {
+			if ("id" in entry && entry.id === entryId) return returning(entry);
+		});
+		if (walked1) return walked1.value;
 	}
 	return null;
 }
@@ -1150,17 +1195,18 @@ async function readSessionMetadataHead(file: string): Promise<string> {
 	let remaining = TITLE_SCAN_BYTES;
 	let head = "";
 	try {
-		while (remaining > 0) {
+		await unfoldAsync(async () => {
+			if (!(remaining > 0)) return BREAK;
 			const { done, value } = await reader.read();
 			if (done) {
 				head += decoder.decode();
-				break;
+				return BREAK;
 			}
 			const chunk = value.subarray(0, remaining);
 			remaining -= chunk.byteLength;
 			head += decoder.decode(chunk, { stream: remaining > 0 && chunk.byteLength === value.byteLength });
-			if (chunk.byteLength < value.byteLength) break;
-		}
+			if (chunk.byteLength < value.byteLength) return BREAK;
+		});
 	} finally {
 		await reader.cancel();
 	}
@@ -1182,25 +1228,25 @@ async function readSessionMetadata(file: string): Promise<SessionMetadata> {
 	let cwd: string | null = null;
 	try {
 		const head = await readSessionMetadataHead(file);
-		for (const line of head.split("\n")) {
-			if (!line.trim()) continue;
+		first(head.split("\n"), line => {
+			if (!line.trim()) return;
 			let parsed: EntryView;
 			try {
 				// Boundary cast: fields re-checked with typeof below.
 				parsed = JSON.parse(line) as EntryView;
 			} catch {
-				continue;
+				return;
 			}
 			if (parsed.type === "title" && typeof parsed.title === "string") {
 				title = parsed.title;
-				continue;
+				return;
 			}
 			if (parsed.type === "session") {
 				if (title === null && typeof parsed.title === "string") title = parsed.title;
 				if (typeof parsed.cwd === "string") cwd = parsed.cwd;
-				break;
+				return BREAK;
 			}
-		}
+		});
 	} catch {
 		// Unreadable head (gc'd, gz, permission) → keep the row with path-derived metadata.
 	}
@@ -1293,11 +1339,11 @@ export async function listSessionSummaries(limit = 100, q?: string): Promise<Ses
 	const sessionsDir = getSessionsDir();
 	const byRoot = new Map<string, SummaryFold>();
 
-	for (const row of getSessionRollups()) {
+	each(getSessionRollups(), row => {
 		const rel = path.relative(sessionsDir, row.sessionFile);
-		if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) continue;
+		if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return;
 		const segments = rel.split(path.sep);
-		if (segments.length < 2) continue;
+		if (segments.length < 2) return;
 		const isChild = segments.length > 2;
 		const rootFile = isChild ? path.join(sessionsDir, segments[0], `${segments[1]}.jsonl`) : row.sessionFile;
 
@@ -1329,20 +1375,20 @@ export async function listSessionSummaries(limit = 100, q?: string): Promise<Ses
 		fold.costTotal += row.costTotal ?? 0;
 		fold.unpricedRequests += row.unpricedRequests ?? 0;
 		if (row.models) {
-			for (const model of row.models.split(",")) {
+			each(row.models.split(","), model => {
 				if (model) fold.modelSet.add(model);
-			}
+			});
 		}
-	}
+	});
 
 	// Fold in on-disk roots the sync pass hasn't indexed yet, so the currently
 	// running session shows up without a manual Sync.
-	for (const root of await scanDiskRoots(LIST_FOLD_LIMIT)) {
+	each(await scanDiskRoots(LIST_FOLD_LIMIT), root => {
 		const existing = byRoot.get(root.file);
 		if (existing) {
 			// Live sessions keep writing after the last sync; sort by real recency.
 			if (root.mtimeMs > existing.endedAt) existing.endedAt = root.mtimeMs;
-			continue;
+			return;
 		}
 		byRoot.set(root.file, {
 			file: root.file,
@@ -1359,7 +1405,7 @@ export async function listSessionSummaries(limit = 100, q?: string): Promise<Ses
 			models: [],
 			modelSet: new Set(),
 		});
-	}
+	});
 
 	const folds = [...byRoot.values()].sort((a, b) => b.endedAt - a.endedAt).slice(0, LIST_FOLD_LIMIT);
 	await Promise.all(

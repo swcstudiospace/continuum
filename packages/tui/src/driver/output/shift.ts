@@ -9,6 +9,8 @@
  */
 
 /** One step on a screen region (rows relative to the region top). */
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 export type ShiftStep =
 	/** Delete `count` lines at `row` (rows below move up, blanks enter at the bottom). */
 	| { readonly kind: "delete"; readonly row: number; readonly count: number }
@@ -25,24 +27,33 @@ function matchRows(current: readonly string[], target: readonly string[]): [numb
 	const m = target.length;
 	// LCS lengths of current[i..] and target[j..], flattened at i * (m + 1) + j.
 	const lengths = new Uint16Array((n + 1) * (m + 1));
-	for (let i = n - 1; i >= 0; i--) {
-		for (let j = m - 1; j >= 0; j--) {
-			lengths[i * (m + 1) + j] =
-				current[i] !== "" && current[i] === target[j]
-					? lengths[(i + 1) * (m + 1) + j + 1]! + 1
-					: Math.max(lengths[(i + 1) * (m + 1) + j]!, lengths[i * (m + 1) + j + 1]!);
-		}
-	}
+	// Filled from the last row and column back, so every cell reads cells already filled.
+	current.reduceRight((_, row, i) => {
+		target.reduceRight((_, other, j) => {
+			const at = i * (m + 1) + j;
+			const below = at + m + 1;
+			lengths[at] =
+				row !== "" && row === other ? lengths[below + 1]! + 1 : Math.max(lengths[below]!, lengths[at + 1]!);
+			return 0;
+		}, 0);
+		return 0;
+	}, 0);
 	const pairs: [number, number][] = [];
 	let i = 0;
 	let j = 0;
-	while (i < n && j < m) {
-		if (current[i] !== "" && current[i] === target[j]) {
-			pairs.push([i, j]);
-			i++;
-			j++;
-		} else if (lengths[(i + 1) * (m + 1) + j]! >= lengths[i * (m + 1) + j + 1]!) i++;
-		else j++;
+	{
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(i < n && j < m)) return BREAK;
+			if (current[i] !== "" && current[i] === target[j]) {
+				pairs.push([i, j]);
+				i++;
+				j++;
+			} else if (lengths[(i + 1) * (m + 1) + j]! >= lengths[i * (m + 1) + j + 1]!) i++;
+			else j++;
+
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 	return pairs;
 }
@@ -67,11 +78,18 @@ export function planShift(
 	const sim: number[] = current.map((_, index) => index);
 	const steps: ShiftStep[] = [];
 	const fill = (): void => {
-		while (sim.length < length) sim.push(-1);
+		{
+			const spin4 = (budget4: number): Break | undefined => {
+				if (!(sim.length < length)) return BREAK;
+				sim.push(-1);
+				return budget4 === 0 ? undefined : spin4(budget4 - 1);
+			};
+			unfold(() => spin4(64));
+		}
 	};
-	for (const [from, to] of matchRows(current, target)) {
+	each(matchRows(current, target), ([from, to]) => {
 		const at = sim.indexOf(from);
-		if (at < 0) continue; // pushed off the bottom by an earlier insert
+		if (at < 0) return; // pushed off the bottom by an earlier insert
 		if (at > to && to === 0 && topIsScreenTop) {
 			// Delete rows 1..at (the row itself included); row 0 is rewritten below.
 			sim.splice(1, at);
@@ -86,21 +104,46 @@ export function planShift(
 			sim.length = length;
 			steps.push({ kind: "insert", row: at, count: to - at });
 		}
-	}
+	});
 	const shown = (row: number): string => (sim[row]! < 0 ? "" : current[sim[row]!]!);
-	for (let row = 0; row < length; row++) {
-		const text = target[row]!;
-		if (shown(row) === text) continue;
-		if (avoidDuplicates) {
-			// A stale copy of this text further down goes first, so it never shows twice.
-			for (let other = row + 1; other < length && text !== ""; other++) {
-				if (shown(other) === text && target[other] !== text) {
-					steps.push({ kind: "clear", row: other });
-					sim[other] = -1;
+	{
+		let cursor = 0;
+		const spin6 = (row: number, budget5: number): Break | undefined => {
+			if (!(row < length)) return BREAK;
+			const text = target[row]!;
+			if (shown(row) === text) {
+				if (budget5 === 0) {
+					cursor = row + 1;
+					return;
+				}
+				return spin6(row + 1, budget5 - 1);
+			}
+			if (avoidDuplicates) {
+				// A stale copy of this text further down goes first, so it never shows twice.
+				{
+					let other = row + 1;
+					const spin5 = (budget6: number): Break | undefined => {
+						if (!(other < length && text !== "")) return BREAK;
+						if (shown(other) === text && target[other] !== text) {
+							steps.push({ kind: "clear", row: other });
+							sim[other] = -1;
+						}
+
+						other++;
+						return budget6 === 0 ? undefined : spin5(budget6 - 1);
+					};
+					unfold(() => spin5(64));
 				}
 			}
-		}
-		steps.push({ kind: "write", row });
+			steps.push({ kind: "write", row });
+
+			if (budget5 === 0) {
+				cursor = row + 1;
+				return;
+			}
+			return spin6(row + 1, budget5 - 1);
+		};
+		unfold(() => spin6(cursor, 64));
 	}
 	return steps;
 }
@@ -118,48 +161,99 @@ export function planRegionScroll(
 	let top = -1;
 	let bottom = -1;
 	let diffs = 0;
-	for (let i = 0; i < height; i++) {
-		if (current[i] !== target[i]) {
-			if (top === -1) top = i;
-			bottom = i;
-			diffs++;
-		}
+	{
+		let cursor2 = 0;
+		const spin7 = (i: number, budget7: number): Break | undefined => {
+			if (!(i < height)) return BREAK;
+			if (current[i] !== target[i]) {
+				if (top === -1) top = i;
+				bottom = i;
+				diffs++;
+			}
+
+			if (budget7 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin7(i + 1, budget7 - 1);
+		};
+		unfold(() => spin7(cursor2, 64));
 	}
 	const span = bottom - top + 1;
 	if (top < 0 || span < 4 || diffs < 4) return undefined;
 
 	const maxShift = Math.floor(span / 2);
 	const indexMap = new Map<string, number[]>();
-	for (let i = top; i <= bottom; i++) {
-		const row = current[i]!;
-		if (row === "") continue;
-		let list = indexMap.get(row);
-		if (!list) {
-			list = [i];
-			indexMap.set(row, list);
-		} else if (list.length < 4) {
-			list.push(i);
-		}
+	{
+		let cursor3 = top;
+		const spin8 = (i: number, budget8: number): Break | undefined => {
+			if (!(i <= bottom)) return BREAK;
+			const row = current[i]!;
+			if (row === "") {
+				if (budget8 === 0) {
+					cursor3 = i + 1;
+					return;
+				}
+				return spin8(i + 1, budget8 - 1);
+			}
+			let list = indexMap.get(row);
+			if (!list) {
+				list = [i];
+				indexMap.set(row, list);
+			} else if (list.length < 4) {
+				list.push(i);
+			}
+
+			if (budget8 === 0) {
+				cursor3 = i + 1;
+				return;
+			}
+			return spin8(i + 1, budget8 - 1);
+		};
+		unfold(() => spin8(cursor3, 64));
 	}
 
 	const votes = new Map<number, number>();
 	let bestDelta = 0;
 	let bestVotes = 0;
-	for (let j = top; j <= bottom; j++) {
-		const row = target[j]!;
-		if (row === "") continue;
-		const indices = indexMap.get(row);
-		if (!indices) continue;
-		for (const i of indices) {
-			const delta = j - i;
-			if (delta === 0 || Math.abs(delta) > maxShift) continue;
-			const count = (votes.get(delta) ?? 0) + 1;
-			votes.set(delta, count);
-			if (count > bestVotes) {
-				bestVotes = count;
-				bestDelta = delta;
+	{
+		let cursor4 = top;
+		const spin9 = (j: number, budget9: number): Break | undefined => {
+			if (!(j <= bottom)) return BREAK;
+			const row = target[j]!;
+			if (row === "") {
+				if (budget9 === 0) {
+					cursor4 = j + 1;
+					return;
+				}
+				return spin9(j + 1, budget9 - 1);
 			}
-		}
+			const indices = indexMap.get(row);
+			if (!indices) {
+				if (budget9 === 0) {
+					cursor4 = j + 1;
+					return;
+				}
+				return spin9(j + 1, budget9 - 1);
+			}
+			each(indices, i => {
+				const delta = j - i;
+				if (delta === 0 || Math.abs(delta) > maxShift) return;
+				const count = (votes.get(delta) ?? 0) + 1;
+				votes.set(delta, count);
+				if (count > bestVotes) {
+					bestVotes = count;
+					bestDelta = delta;
+				}
+			});
+
+			if (budget9 === 0) {
+				cursor4 = j + 1;
+				return;
+			}
+			return spin9(j + 1, budget9 - 1);
+		};
+		unfold(() => spin9(cursor4, 64));
 	}
 
 	if (bestVotes < Math.max(4, Math.floor(span / 3))) return undefined;

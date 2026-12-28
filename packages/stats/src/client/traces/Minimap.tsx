@@ -10,6 +10,7 @@ import type { TraceSpanKind, TraceTrack } from "../types";
 import type { TimelineViewport } from "./TimelineCanvas";
 import type { TraceScale } from "./time-scale";
 import { type TraceTheme, useTraceTheme } from "./trace-colors";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface MinimapProps {
 	tracks: TraceTrack[];
@@ -54,26 +55,63 @@ function paintDensity(
 	const [d0, d1] = scale.domain;
 	const dSpan = Math.max(d1 - d0, 1e-9);
 	const buckets = STRIP_KINDS.map(() => new Float32Array(width));
-	for (const track of tracks) {
-		for (const span of track.spans) {
+	each(tracks, track => {
+		each(track.spans, span => {
 			const k = STRIP_KINDS.indexOf(span.kind);
-			if (k === -1) continue;
+			if (k === -1) return;
 			const strip = buckets[k];
 			const x0 = Math.max(0, Math.floor(((scale.toU(span.start) - d0) / dSpan) * width));
 			const x1 = Math.min(width - 1, Math.ceil(((scale.toU(span.end) - d0) / dSpan) * width));
-			for (let x = x0; x <= x1; x++) strip[x] = Math.min(1, strip[x] + 0.34);
-		}
-	}
+			{
+				let x = x0;
+				const spin = (budget: number): Break | undefined => {
+					if (!(x <= x1)) return BREAK;
+					strip[x] = Math.min(1, strip[x] + 0.34);
+					x++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				};
+				unfold(() => spin(64));
+			}
+		});
+	});
 	const stripH = HEIGHT / STRIP_KINDS.length;
-	for (let k = 0; k < STRIP_KINDS.length; k++) {
-		const strip = buckets[k];
-		ctx.fillStyle = colors.category[STRIP_KINDS[k]];
-		for (let x = 0; x < width; x++) {
-			if (strip[x] <= 0) continue;
-			ctx.globalAlpha = 0.25 + strip[x] * 0.75;
-			ctx.fillRect(x, k * stripH + 1, 1, stripH - 2);
-		}
-		ctx.globalAlpha = 1;
+	{
+		let cursor = 0;
+		const spin3 = (k: number, budget2: number): Break | undefined => {
+			if (!(k < STRIP_KINDS.length)) return BREAK;
+			const strip = buckets[k];
+			ctx.fillStyle = colors.category[STRIP_KINDS[k]];
+			{
+				let cursor2 = 0;
+				const spin2 = (x: number, budget3: number): Break | undefined => {
+					if (!(x < width)) return BREAK;
+					if (strip[x] <= 0) {
+						if (budget3 === 0) {
+							cursor2 = x + 1;
+							return;
+						}
+						return spin2(x + 1, budget3 - 1);
+					}
+					ctx.globalAlpha = 0.25 + strip[x] * 0.75;
+					ctx.fillRect(x, k * stripH + 1, 1, stripH - 2);
+
+					if (budget3 === 0) {
+						cursor2 = x + 1;
+						return;
+					}
+					return spin2(x + 1, budget3 - 1);
+				};
+				unfold(() => spin2(cursor2, 64));
+			}
+			ctx.globalAlpha = 1;
+
+			if (budget2 === 0) {
+				cursor = k + 1;
+				return;
+			}
+			return spin3(k + 1, budget2 - 1);
+		};
+		unfold(() => spin3(cursor, 64));
 	}
 	return layer;
 }

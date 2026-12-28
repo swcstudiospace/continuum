@@ -3,6 +3,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { $ } from "bun";
+import { BREAK, each, eachAsync, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const GENERATED_FILE = path.join("src", "embedded-client.generated.txt");
 const DIST_CLIENT_DIR = path.join("dist", "client");
@@ -25,14 +26,14 @@ const TAR_CHECKSUM_LENGTH = 8;
 async function collectFiles(dir: string): Promise<string[]> {
 	const entries = await fs.readdir(dir, { withFileTypes: true });
 	const files: string[] = [];
-	for (const entry of entries) {
+	await eachAsync(entries, async entry => {
 		const fullPath = path.join(dir, entry.name);
 		if (entry.isDirectory()) {
 			files.push(...(await collectFiles(fullPath)));
 		} else if (entry.isFile()) {
 			files.push(fullPath);
 		}
-	}
+	});
 	files.sort();
 	return files;
 }
@@ -54,24 +55,33 @@ function writeTarOctal(bytes: Uint8Array, offset: number, length: number, value:
 }
 
 function normalizeTarMetadata(bytes: Uint8Array): void {
-	for (let offset = 0; offset + TAR_BLOCK_SIZE <= bytes.length;) {
-		const header = bytes.subarray(offset, offset + TAR_BLOCK_SIZE);
-		if (header.every(byte => byte === 0)) return;
+	{
+		let offset = 0;
+		{
+			const walked = unfold(() => {
+				if (!(offset + TAR_BLOCK_SIZE <= bytes.length)) return BREAK;
+				const header = bytes.subarray(offset, offset + TAR_BLOCK_SIZE);
+				if (header.every(byte => byte === 0)) return returning(undefined);
 
-		const size = readTarOctal(header, TAR_SIZE_OFFSET, TAR_SIZE_LENGTH);
-		writeTarOctal(header, TAR_MTIME_OFFSET, TAR_MTIME_LENGTH, 0);
-		header.fill(0x20, TAR_CHECKSUM_OFFSET, TAR_CHECKSUM_OFFSET + TAR_CHECKSUM_LENGTH);
+				const size = readTarOctal(header, TAR_SIZE_OFFSET, TAR_SIZE_LENGTH);
+				writeTarOctal(header, TAR_MTIME_OFFSET, TAR_MTIME_LENGTH, 0);
+				header.fill(0x20, TAR_CHECKSUM_OFFSET, TAR_CHECKSUM_OFFSET + TAR_CHECKSUM_LENGTH);
 
-		let checksum = 0;
-		for (const byte of header) checksum += byte;
-		const checksumOctal = checksum.toString(8).padStart(6, "0");
-		if (checksumOctal.length > 6) throw new Error(`Tar checksum ${checksum} exceeds the header field`);
-		header.set(Buffer.from(checksumOctal), TAR_CHECKSUM_OFFSET);
-		header[TAR_CHECKSUM_OFFSET + 6] = 0;
-		header[TAR_CHECKSUM_OFFSET + 7] = 0x20;
+				let checksum = 0;
+				each(header, byte => {
+					checksum += byte;
+				});
+				const checksumOctal = checksum.toString(8).padStart(6, "0");
+				if (checksumOctal.length > 6) throw new Error(`Tar checksum ${checksum} exceeds the header field`);
+				header.set(Buffer.from(checksumOctal), TAR_CHECKSUM_OFFSET);
+				header[TAR_CHECKSUM_OFFSET + 6] = 0;
+				header[TAR_CHECKSUM_OFFSET + 7] = 0x20;
 
-		offset += TAR_BLOCK_SIZE * (1 + Math.ceil(size / TAR_BLOCK_SIZE));
-		if (offset > bytes.length) throw new Error("Tar entry extends beyond the archive");
+				offset += TAR_BLOCK_SIZE * (1 + Math.ceil(size / TAR_BLOCK_SIZE));
+				if (offset > bytes.length) throw new Error("Tar entry extends beyond the archive");
+			});
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 }
 
@@ -79,10 +89,10 @@ function normalizeTarMetadata(bytes: Uint8Array): void {
 export async function buildArchiveBase64(dir: string): Promise<string> {
 	const files = await collectFiles(dir);
 	const entries: Record<string, Uint8Array> = {};
-	for (const filePath of files) {
+	await eachAsync(files, async filePath => {
 		const relativePath = path.relative(dir, filePath).split(path.sep).join("/");
 		entries[relativePath] = await Bun.file(filePath).bytes();
-	}
+	});
 
 	const archiveBytes = await new Bun.Archive(entries).bytes();
 	normalizeTarMetadata(archiveBytes);

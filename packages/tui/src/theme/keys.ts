@@ -10,6 +10,7 @@
 import type { SymbolSet } from "./contract";
 import type { SymbolPreset } from "./schema";
 import { presetSymbols } from "./symbols";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** How keys read: the symbol preset and the platform whose modifier keycaps they name. */
 export interface KeyStyle {
@@ -101,12 +102,12 @@ export function formatKey(key: string, style: KeyStyle): string {
 	if (label === "") return "";
 	const modifiers = parts.map(part => part.toLowerCase());
 	let out = "";
-	for (const modifier of MODIFIERS) {
-		if (!modifiers.includes(modifier)) continue;
+	each(MODIFIERS, modifier => {
+		if (!modifiers.includes(modifier)) return;
 		const modifierLabel = glyph(style, modifierSymbol(modifier, mac)) ?? modifier;
-		if (modifierLabel === "") continue;
+		if (modifierLabel === "") return;
 		out += LETTERS.test(modifierLabel) ? `${modifierLabel}+` : modifierLabel + (glyph(style, "key.joiner") ?? "");
-	}
+	});
 	return out + label;
 }
 
@@ -134,16 +135,33 @@ export function formatKeys(keys: string | readonly string[], style: KeyStyle): s
 export function formatKeyCaps(keys: readonly string[], style: KeyStyle): string {
 	const labels: string[] = [];
 	let chord = "";
-	for (let i = 0; i < keys.length; i++) {
-		const key = keys[i]!;
-		chord += key;
-		if (i + 1 < keys.length && isModifier(key.toLowerCase())) {
-			chord += "+";
-			continue;
-		}
-		const label = formatKey(chord, style);
-		if (label !== "") labels.push(label);
-		chord = "";
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < keys.length)) return BREAK;
+			const key = keys[i]!;
+			chord += key;
+			if (i + 1 < keys.length && isModifier(key.toLowerCase())) {
+				chord += "+";
+				{
+					if (budget === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin(i + 1, budget - 1);
+				}
+			}
+			const label = formatKey(chord, style);
+			if (label !== "") labels.push(label);
+			chord = "";
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return labels.join("/");
 }

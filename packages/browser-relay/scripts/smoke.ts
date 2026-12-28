@@ -13,6 +13,7 @@ import { discoverRelayEndpoints } from "../../coding-agent/src/tools/browser/rel
  */
 import type { Target } from "puppeteer-core";
 import puppeteer from "puppeteer-core";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const relayUrl = Bun.argv[2] ?? (await discoverRelayEndpoints())[0];
 if (!relayUrl) throw new Error("No local omp browser relay found; supply the relay URL explicitly.");
@@ -47,11 +48,11 @@ console.log(
 );
 if (pages.length === 0) throw new Error("no page targets discovered");
 
-let picked = null;
-for (const page of pages) {
+let picked = null as (typeof pages)[number] | null;
+await eachAsync(pages, async page => {
 	const title = await page.title().catch(() => "");
 	if (page.url().includes(matcher) || title.includes(matcher)) picked = page;
-}
+});
 if (!picked) throw new Error(`no page matching ${JSON.stringify(matcher)}`);
 const targetId = targetIdOf(picked.target());
 const wsEndpoint = supervisor.wsEndpoint();

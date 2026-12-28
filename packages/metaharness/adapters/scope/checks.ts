@@ -16,6 +16,7 @@
  * docs edit neither needs verification nor resets one.
  */
 
+import { each, first } from "@oh-my-pi/pi-continuum/unfold";
 import { patchInputPaths } from "@oh-my-pi/pi-utils/edit-input-paths";
 
 /** Work a command segment performs. `scan` = a search rooted at `/`, `~`, or a top-level system directory. */
@@ -176,7 +177,9 @@ function mutationTargets(call: ToolCallRecord): string[] {
 	if (typeof args === "object" && args !== null) {
 		if ("path" in args && typeof args.path === "string") targets.push(args.path);
 		if ("input" in args && typeof args.input === "string") {
-			for (const path of patchInputPaths(args.input)) targets.push(path);
+			each(patchInputPaths(args.input), path => {
+				targets.push(path);
+			});
 		}
 	}
 	return targets;
@@ -223,7 +226,7 @@ function mutatesWorkspace(
 		if (target.length < 3 || SCRATCH_PATH.test(target) || (inScratch && !target.startsWith("/"))) return false;
 		return changed.some(file => target.endsWith(file) || file.endsWith(target));
 	};
-	for (const redirect of segment.matchAll(REDIRECT)) if (hitsChanged(redirect[1])) return true;
+	if (first(segment.matchAll(REDIRECT), redirect => hitsChanged(redirect[1]) || undefined)) return true;
 	const writer = PATH_WRITER.exec(segment);
 	if (!writer) return false;
 	const paths = segment
@@ -259,7 +262,7 @@ export function analyzeCalls(
 	const found: Array<{ call: number; kinds: CheckKind[]; command: string }> = [];
 	const edited = new Set<string>();
 	let postEditReads = 0;
-	for (const [index, call] of calls.entries()) {
+	calls.forEach((call, index) => {
 		const texts = executedText(call);
 		const segments = texts.flatMap(text => commandSegments(stripScripts(text)));
 		const kinds = new Set<CheckKind>();
@@ -273,9 +276,9 @@ export function analyzeCalls(
 			steps.push({ call: index, mutates: true, checks: false, verifies: false });
 		}
 		let inScratch = false;
-		for (const segment of segments) {
+		segments.forEach(segment => {
 			const segmentKinds = classifySegment(segment);
-			for (const kind of segmentKinds) kinds.add(kind);
+			segmentKinds.forEach(kind => kinds.add(kind));
 			const mutates = mutatesWorkspace(segment, inScratch, code, docs);
 			const checks = segmentKinds.length > 0;
 			if (mutates || checks) {
@@ -284,7 +287,7 @@ export function analyzeCalls(
 			if (segment.startsWith("cd ")) {
 				inScratch = SCRATCH_PATH.test(segment.slice(3).trim().replace(SURROUNDING_QUOTES, ""));
 			}
-		}
+		});
 		if (cellRunsProject(call, opts.paths)) {
 			kinds.add("run");
 			steps.push({ call: index, mutates: false, checks: true, verifies: true });
@@ -292,14 +295,14 @@ export function analyzeCalls(
 		if (kinds.size > 0) found.push({ call: index, kinds: [...kinds], command: texts.join("\n").slice(0, 240) });
 
 		if (targets) {
-			for (const file of named) edited.add(file);
+			named.forEach(file => edited.add(file));
 		} else if (
 			(READ_TOOLS[call.name] === true || segments.some(segment => READ_COMMAND.test(segment))) &&
 			named.some(file => edited.has(file))
 		) {
 			postEditReads++;
 		}
-	}
+	});
 
 	// A changed workspace with no edit in sight means the edit went unrecognized: every check may have followed it.
 	const changed = code.length > 0;
@@ -307,11 +310,11 @@ export function analyzeCalls(
 	const lastEdit = steps.findLastIndex(step => step.mutates);
 	const final = new Set<number>();
 	const before = new Set<number>();
-	for (const [index, step] of steps.entries()) {
-		if (!step.checks) continue;
+	steps.forEach((step, index) => {
+		if (!step.checks) return;
 		if (changed && step.verifies && index > lastEdit) final.add(step.call);
 		if (!changed || (firstEdit !== -1 && index < firstEdit)) before.add(step.call);
-	}
+	});
 	return {
 		checks: found.map(check => ({
 			tool: calls[check.call].name,

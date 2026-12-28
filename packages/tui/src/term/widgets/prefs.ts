@@ -45,6 +45,7 @@ import {
 import { widgetKeyMatches } from "../keymap";
 import { defineWidget, nodeState, type WidgetContext } from "../widgets";
 import { PLAIN_THEME } from "../../theme/plain";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Items of the page (glyphs do not matter for navigation). */
 function itemsOf(node: UiNode): PrefsItem[] {
@@ -123,11 +124,25 @@ function stepPage(node: UiNode, delta: -1 | 1, cx: WidgetContext): boolean {
 		0,
 		pages.findIndex(page => page.id === props.page),
 	);
-	for (let n = 1; n <= pages.length; n++) {
-		const page = pages[(((at + delta * n) % pages.length) + pages.length) % pages.length]!;
-		if (page.disabled) continue;
-		cx.emit({ type: "action", key: cx.keypath, act: "page", value: page.id, mods: [] });
-		return true;
+	{
+		let cursor = 1;
+		const spin = (n: number, budget: number): Returned<boolean> | Break | undefined => {
+			if (!(n <= pages.length)) return BREAK;
+			const page = pages[(((at + delta * n) % pages.length) + pages.length) % pages.length]!;
+			if (page.disabled) {
+				if (budget === 0) {
+					cursor = n + 1;
+					return;
+				}
+				return spin(n + 1, budget - 1);
+			}
+			cx.emit({ type: "action", key: cx.keypath, act: "page", value: page.id, mods: [] });
+			return returning(true);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return true;
 }

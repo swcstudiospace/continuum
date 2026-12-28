@@ -25,6 +25,7 @@ import {
 } from "../ui";
 import { REQUEST_COST_COLUMN, RequestTable } from "../ui/RequestTable";
 import "./errors.css";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface ErrorsRouteProps {
 	active: boolean;
@@ -50,12 +51,12 @@ export function ErrorsRoute({ active, range, onRequestClick }: ErrorsRouteProps)
 		const rows = (errors.data ?? []).map(row => ({ row, signature: errorSignature(row.errorMessage) }));
 		const groups = groupErrorsBySignature(errors.data ?? []);
 		const byModel = new Map<string, { model: string; provider: string; count: number }>();
-		for (const { row } of rows) {
+		each(rows, ({ row }) => {
 			const key = modelKey(row.model, row.provider);
 			const entry = byModel.get(key);
 			if (entry) entry.count++;
 			else byModel.set(key, { model: row.model, provider: row.provider, count: 1 });
-		}
+		});
 		const models = [...byModel.entries()]
 			.map(([key, entry]) => ({ key, ...entry }))
 			.sort((a, b) => b.count - a.count || a.model.localeCompare(b.model));
