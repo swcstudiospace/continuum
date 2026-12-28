@@ -708,7 +708,11 @@ function emitFor(edit: Edit, loop: ts.ForStatement, ctx: Ctx, facts: Facts, anno
 				const params = read ? counter.param : `_${counter.param}`;
 				// The seed is passed inside unfold's synchronous arrow, so an awaiting one is evaluated first.
 				const awaiting = initializer !== undefined && evaluatesAwait(initializer);
-				const walkOnce = spin(edit, ctx, stops, type, true, { params, initial: awaiting ? cursor : counter.seed, body });
+				const walkOnce = spin(edit, ctx, stops, type, true, {
+					params,
+					initial: awaiting ? cursor : counter.seed,
+					body,
+				});
 				return wrap(awaiting ? `const ${cursor} = ${counter.seed};\n${walkOnce}` : walkOnce);
 			}
 			const walk = spin(edit, ctx, stops, type, true, {
@@ -850,14 +854,29 @@ function delegation(edit: Edit, loop: ts.ForOfStatement, ctx: Ctx): string | und
 	return `yield* ${relay}(${emit(edit, loop.expression, ctx).trim()});`;
 }
 
-function importLine(edit: Edit): string {
-	const specifiers = [
-		...[...edit.types]
-			.sort()
-			.map(name => `type ${name}${local(edit, name) === name ? "" : ` as ${local(edit, name)}`}`),
-		...[...edit.used].sort().map(name => `${name}${local(edit, name) === name ? "" : ` as ${local(edit, name)}`}`),
-	];
-	return `import { ${specifiers.join(", ")} } from "${KERNEL}";`;
+interface Specifier {
+	readonly name: string;
+	readonly as: string;
+	readonly type: boolean;
+}
+
+/** The kernel import: the specifiers it `already` had, as written, joined with the rewrite's names. */
+function importLine(edit: Edit, already: readonly Specifier[] = []): string {
+	const specifiers = new Map<string, Specifier>();
+	const add = (specifier: Specifier): void => {
+		const key = `${specifier.name} ${specifier.as}`;
+		const type = specifier.type && (specifiers.get(key)?.type ?? true);
+		specifiers.set(key, { ...specifier, type });
+	};
+	already.forEach(add);
+	edit.types.forEach(name => add({ name, as: local(edit, name), type: true }));
+	edit.used.forEach(name => add({ name, as: local(edit, name), type: false }));
+	const order = (a: Specifier, b: Specifier): number =>
+		Number(b.type) - Number(a.type) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+	const text = [...specifiers.values()]
+		.sort(order)
+		.map(({ name, as, type }) => `${type ? "type " : ""}${name}${as === name ? "" : ` as ${as}`}`);
+	return `import { ${text.join(", ")} } from "${KERNEL}";`;
 }
 
 /** `output` with the kernel imports merged into the file's import block. */
@@ -866,12 +885,14 @@ function withImports(edit: Edit, output: string): string {
 	const parsed = ts.createSourceFile(edit.file, output, ts.ScriptTarget.Latest, true);
 	const imports = parsed.statements.filter(ts.isImportDeclaration);
 	const existing = imports.find(isKernelImport);
-	if (existing?.importClause?.namedBindings && ts.isNamedImports(existing.importClause.namedBindings)) {
-		existing.importClause.namedBindings.elements.forEach(element => {
-			const name = (element.propertyName ?? element.name).text;
-			(element.isTypeOnly ? edit.types : edit.used).add(name);
-		});
-		return output.slice(0, existing.getStart(parsed)) + importLine(edit) + output.slice(existing.end);
+	const clause = existing?.importClause;
+	if (existing && clause?.namedBindings && ts.isNamedImports(clause.namedBindings)) {
+		const already = clause.namedBindings.elements.map(element => ({
+			name: (element.propertyName ?? element.name).text,
+			as: element.name.text,
+			type: clause.isTypeOnly || element.isTypeOnly,
+		}));
+		return output.slice(0, existing.getStart(parsed)) + importLine(edit, already) + output.slice(existing.end);
 	}
 	const anchor = imports.at(-1);
 	if (anchor) return `${output.slice(0, anchor.end)}\n${importLine(edit)}${output.slice(anchor.end)}`;

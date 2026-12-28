@@ -244,6 +244,14 @@ export function testModulePaths(file: string, text: string): string[] {
 	const declaration = /\s*(?:pub\s*(?:\([^)]*\)\s*)?)?mod\s+(?:r#)?(\w+)\s*;/y;
 	const dir = path.posix.dirname(file);
 	const stem = path.posix.basename(file, ".rs");
+	// `mod x;` names a sibling in `mod.rs` and in a crate root, else a child of the file's stem.
+	const root =
+		stem === "mod" ||
+		stem === "lib" ||
+		stem === "main" ||
+		/(^|\/)src\/bin$/.test(dir) ||
+		(!/(^|\/)src\//.test(dir) && /(^|\/)(tests|benches|examples)$/.test(dir));
+	const base = root ? dir : path.posix.join(dir, stem);
 	const paths: string[] = [];
 	// State of the run of adjacent attributes on one item.
 	let previous = -1;
@@ -266,9 +274,8 @@ export function testModulePaths(file: string, text: string): string[] {
 			paths.push(path.posix.join(dir, target));
 			return;
 		}
-		each([path.posix.join(dir, name), path.posix.join(dir, stem, name)], module => {
-			paths.push(`${module}.rs`, `${module}/`);
-		});
+		const module = path.posix.join(base, name);
+		paths.push(`${module}.rs`, `${module}/`);
 	});
 	return paths;
 }

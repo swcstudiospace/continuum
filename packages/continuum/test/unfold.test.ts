@@ -92,6 +92,10 @@ describe("first", () => {
 			if (value < 4) queue.push(value + 1);
 		});
 		expect(seen).toEqual([1, 2, 3, 4]);
+		// What the visitor returns never stops an `each`, not even on an appended item.
+		const growing = [1];
+		each(growing, value => (value < 4 ? growing.push(value + 1) : 0));
+		expect(growing).toEqual([1, 2, 3, 4]);
 	});
 
 	it("visits the holes of a sparse array, like for…of", () => {

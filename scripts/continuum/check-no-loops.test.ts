@@ -128,11 +128,23 @@ describe("loop gate", () => {
 			"// #[cfg(test)] mod commented;",
 		].join("\n");
 		expect(testModulePaths("crates/a/src/trace.rs", source)).toEqual([
-			"crates/a/src/suites.rs",
-			"crates/a/src/suites/",
 			"crates/a/src/trace/suites.rs",
 			"crates/a/src/trace/suites/",
 			"crates/a/src/viz/semantic_tests.rs",
+		]);
+		// `mod.rs`, `lib.rs` and integration test roots declare siblings.
+		const tests = "#[cfg(test)]\nmod suites;";
+		expect(testModulePaths("crates/a/src/trace/mod.rs", tests)).toEqual([
+			"crates/a/src/trace/suites.rs",
+			"crates/a/src/trace/suites/",
+		]);
+		expect(testModulePaths("crates/a/tests/vfs.rs", tests)).toEqual([
+			"crates/a/tests/suites.rs",
+			"crates/a/tests/suites/",
+		]);
+		expect(testModulePaths("crates/a/src/shell/tests/session.rs", tests)).toEqual([
+			"crates/a/src/shell/tests/session/suites.rs",
+			"crates/a/src/shell/tests/session/suites/",
 		]);
 	});
 });

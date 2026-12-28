@@ -42,13 +42,15 @@ describe("generate reentrancy", () => {
 	it("refuses next, return and throw from its own step, as a native generator does", () => {
 		const errors: unknown[] = [];
 		const sequence: Generator<number> = generate<number>(() => {
-			[() => sequence.next(), () => sequence.return(undefined), () => sequence.throw(new Error("x"))].forEach(call => {
-				try {
-					call();
-				} catch (error) {
-					errors.push(error);
-				}
-			});
+			[() => sequence.next(), () => sequence.return(undefined), () => sequence.throw(new Error("x"))].forEach(
+				call => {
+					try {
+						call();
+					} catch (error) {
+						errors.push(error);
+					}
+				},
+			);
 			return emit(1);
 		});
 		expect(sequence.next()).toEqual({ done: false, value: 1 });

@@ -221,7 +221,11 @@ export function each<T>(items: Iterable<T>, visit: (item: T, index: number) => v
 			visit(item, index);
 			return false;
 		});
-		if (array.length > length) walkAppended<T, never>(array, length, visit);
+		if (array.length > length) {
+			walkAppended(array, length, (item, index) => {
+				visit(item, index);
+			});
+		}
 		return;
 	}
 	first(items, (item, index) => {

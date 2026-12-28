@@ -385,9 +385,9 @@ describe("loop codemod", () => {
 			"export function collect(log: string[]): void {",
 			"\tlet id = 0;",
 			"\tconst box = { last: 0 };",
-			"\tfor ({ id } of [{ id: 1 }, { id: 2 }]) log.push(`${id}`);",
-			"\tfor ({ id: box.last } of [{ id: 3 }]) log.push(`${box.last}`);",
-			"\tfor ([id] of [[4]]) log.push(`${id}`);",
+			"\tfor ({ id } of [{ id: 1 }, { id: 2 }]) log.push(String(id));",
+			"\tfor ({ id: box.last } of [{ id: 3 }]) log.push(String(box.last));",
+			"\tfor ([id] of [[4]]) log.push(String(id));",
 			"}",
 		].join("\n");
 		const rewritten = transform("patterns.ts", source);
@@ -438,6 +438,24 @@ describe("loop codemod", () => {
 		// The loaded module is the fixture above.
 		const program = (await load(rewritten.output)) as unknown as { firstFrom(rows: string[]): Promise<string[]> };
 		expect(await program.firstFrom(["a", "b", "c"])).toEqual(["b"]);
+	});
+
+	it("keeps the aliases of a kernel import it extends", async () => {
+		const source = [
+			'import { first as findFirst } from "@oh-my-pi/pi-continuum/unfold";',
+			"export function scan(rows: number[]): [number | undefined, number] {",
+			"\tlet sum = 0;",
+			"\tfor (const row of rows) sum += row;",
+			"\treturn [findFirst(rows, row => (row > 1 ? row : undefined)), sum];",
+			"}",
+		].join("\n");
+		const rewritten = transform("alias.ts", source);
+		expect(rewritten.manual).toEqual([]);
+		// The loaded module is the fixture above.
+		const program = (await load(rewritten.output)) as unknown as {
+			scan(rows: number[]): [number | undefined, number];
+		};
+		expect(program.scan([1, 2, 3])).toEqual([2, 6]);
 	});
 
 	it("leaves a drain loop whose idle reset follows an enclosing block", () => {
