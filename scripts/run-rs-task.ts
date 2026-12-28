@@ -2,6 +2,15 @@
 
 import * as path from "node:path";
 import { $ } from "bun";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	eachAsync,
+	firstAsync,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const RUST_AFFECTING_FILE_NAMES = [
 	"Cargo.toml",
@@ -104,12 +113,12 @@ if (taskName !== "fmt:rs") {
 	if (!decision.run) process.exit(0);
 }
 
-for (const command of TASK_COMMANDS[taskName]) {
+await eachAsync<readonly string[]>(TASK_COMMANDS[taskName], async command => {
 	const exitCode = await runCommand(command);
 	if (exitCode !== 0) {
 		process.exit(exitCode);
 	}
-}
+});
 
 function isRustTaskName(value: string | undefined): value is RustTaskName {
 	return value != null && value in TASK_COMMANDS;
@@ -169,14 +178,17 @@ async function changedPathsSinceTrunk(): Promise<string[] | string> {
 	if (!status.ok) return status.error;
 	const paths = getChangedPathsFromPorcelain(status.text);
 	let diffed = false;
-	for (const trunk of TRUNKS) {
-		const base = await git("merge-base", "HEAD", `refs/remotes/${trunk}`);
-		if (!base.ok) continue;
-		diffed = true;
-		// `--no-renames` reports both sides, so moving a file out of a crate still counts.
-		const committed = await git("diff", "--no-renames", "--name-only", "-z", base.text.trim(), "HEAD");
-		if (!committed.ok) return committed.error;
-		paths.push(...committed.text.split("\0").filter(Boolean));
+	{
+		const walked = await firstAsync(TRUNKS, async (trunk): Promise<Returned<string[] | string> | undefined> => {
+			const base = await git("merge-base", "HEAD", `refs/remotes/${trunk}`);
+			if (!base.ok) return;
+			diffed = true;
+			// `--no-renames` reports both sides, so moving a file out of a crate still counts.
+			const committed = await git("diff", "--no-renames", "--name-only", "-z", base.text.trim(), "HEAD");
+			if (!committed.ok) return returning(committed.error);
+			paths.push(...committed.text.split("\0").filter(Boolean));
+		});
+		if (walked) return walked.value;
 	}
 	return diffed ? paths : `no fetched ${TRUNKS.join(" or ")}`;
 }
@@ -192,23 +204,34 @@ function getChangedPathsFromPorcelain(porcelain: string): string[] {
 	const entries = porcelain.split("\0").filter(Boolean);
 	const changedPaths: string[] = [];
 
-	for (let index = 0; index < entries.length; index += 1) {
-		const entry = entries[index];
-		if (entry.length < 4) continue;
-
-		const status = entry.slice(0, 2);
-		const changedPath = entry.slice(3);
-		if (changedPath !== "") {
-			changedPaths.push(changedPath);
-		}
-
-		if (status.includes("R") || status.includes("C")) {
-			const renamedPath = entries[index + 1];
-			if (renamedPath) {
-				changedPaths.push(renamedPath);
+	{
+		let index = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(index < entries.length)) return BREAK;
+			const entry = entries[index];
+			if (entry.length < 4) {
 				index += 1;
+				return budget === 0 ? undefined : spin(budget - 1);
 			}
-		}
+
+			const status = entry.slice(0, 2);
+			const changedPath = entry.slice(3);
+			if (changedPath !== "") {
+				changedPaths.push(changedPath);
+			}
+
+			if (status.includes("R") || status.includes("C")) {
+				const renamedPath = entries[index + 1];
+				if (renamedPath) {
+					changedPaths.push(renamedPath);
+					index += 1;
+				}
+			}
+
+			index += 1;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 
 	return changedPaths;

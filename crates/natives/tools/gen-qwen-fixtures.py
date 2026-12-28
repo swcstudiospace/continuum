@@ -72,17 +72,15 @@ texts += [
 ]
 
 # Dedup, preserve order.
-seen = set()
-ordered = []
-for t in texts:
-    if t not in seen:
-        seen.add(t)
-        ordered.append(t)
+ordered = list(dict.fromkeys(texts))
 
-cases = []
-for text in ordered:
+
+def encode_case(text):
     ids = tok.encode(text, add_special_tokens=False).ids
-    cases.append({"text": text, "ids": ids, "count": len(ids)})
+    return {"text": text, "ids": ids, "count": len(ids)}
+
+
+cases = [encode_case(text) for text in ordered]
 
 out = {
     "generator": "tools/gen-qwen-fixtures.py: HF tokenizers Tokenizer.from_file(tools/cache/qwen3.8.tokenizer.json).encode(text, add_special_tokens=False)",

@@ -8,6 +8,7 @@
 
 import { existsSync } from "node:fs";
 import * as path from "node:path";
+import { eachAsync } from "../../../packages/continuum/src/unfold";
 
 const root = path.resolve(import.meta.dir, "..");
 const candidates = [process.env.CTOK_SRC, path.join(root, "tools/cache")].filter(
@@ -17,7 +18,7 @@ const candidates = [process.env.CTOK_SRC, path.join(root, "tools/cache")].filter
 const MAGIC = "CTOK"; // container magic written by gen-ctok-vocab.ts
 const VERSION = 2; // format version byte (compact C0 marker alphabet)
 
-for (const name of ["ctok_v3.bin", "ctok_v4_7.bin"]) {
+await eachAsync(["ctok_v3.bin", "ctok_v4_7.bin"], async name => {
 	const dir = candidates.find((d) => existsSync(path.join(d, name)));
 	if (!dir) throw new Error(`${name}: not found in ${candidates.join(", ")}`);
 	const raw = new Uint8Array(await Bun.file(path.join(dir, name)).arrayBuffer());
@@ -29,4 +30,4 @@ for (const name of ["ctok_v3.bin", "ctok_v4_7.bin"]) {
 	const out = path.join(root, "data", `${name}.zst`);
 	await Bun.write(out, packed);
 	console.log(`${out}: ${raw.length} -> ${packed.length} bytes`);
-}
+});

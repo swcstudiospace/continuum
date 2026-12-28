@@ -29,8 +29,9 @@ import json
 import re
 import sqlite3
 import sys
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 from datetime import datetime, timezone
+from itertools import starmap
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -124,12 +125,15 @@ def merge_intervals(ivs: list[tuple[int, int]]) -> list[tuple[int, int]]:
         return []
     ivs = sorted(ivs)
     out = [ivs[0]]
-    for s, e in ivs[1:]:
+
+    def absorb(s: int, e: int) -> None:
         ls, le = out[-1]
         if s <= le + 1:  # touching or overlapping
             out[-1] = (ls, max(le, e))
         else:
             out.append((s, e))
+
+    deque(starmap(absorb, ivs[1:]), maxlen=0)
     return out
 
 
@@ -168,14 +172,17 @@ def collect(conn, since_ms) -> dict[tuple[str, str], list[tuple[int, int, int, s
     by_key: dict[tuple[str, str], list[tuple[int, int | None, int | None, str]]] = (
         defaultdict(list)
     )
-    for session, seq, _ts, arg_json in iter_reads(conn, since_ms):
+    def add_read(row) -> None:
+        session, seq, _ts, arg_json = row
         parsed = args_to_interval(arg_json)
         if parsed is None:
-            continue
+            return
         base, start, end, kind = parsed
         if not base or base.endswith("/") or "://" in base:
-            continue
+            return
         by_key[(session, base)].append((seq, start, end, kind))
+
+    deque(map(add_read, iter_reads(conn, since_ms)), maxlen=0)
     return by_key
 
 
@@ -190,31 +197,34 @@ def analyze(by_key: dict) -> dict:
     first_kind_counts: Counter = Counter()
     # Position counter across all follow-ups (not just first one).
     followup_positions: Counter = Counter()
-    for (session, base), reads in by_key.items():
+    def visit_group(key: tuple[str, str], reads: list) -> None:
+        session, base = key
         first = reads[0]
         _, s0, e0, kind0 = first
         first_kind_counts[kind0] += 1
         if kind0 != "range" or s0 is None or e0 is None:
-            continue
+            return
         followups = reads[1:]
 
         intervals = [(s0, e0)]
         followup_kinds: list[str] = []
         first_followup_pos: str | None = None
 
-        for _, s, e, k in followups:
+        def visit_followup(_seq, s, e, k) -> None:
+            nonlocal first_followup_pos
             followup_kinds.append(k)
             # `range` (explicit) and `default` (bare path → first page) both
             # contribute a known interval to coverage. `raw`/`conflicts`
             # have no line bounds so we skip them here.
             if k not in ("range", "default") or s is None or e is None:
-                continue
+                return
             pos = classify_followup(s, e, s0, e0)
             followup_positions[pos] += 1
             if first_followup_pos is None:
                 first_followup_pos = pos
             intervals.append((s, e))
 
+        deque(starmap(visit_followup, followups), maxlen=0)
         merged = merge_intervals(intervals)
         covered_lines = sum(e - s + 1 for s, e in merged)
         init_size = e0 - s0 + 1
@@ -246,6 +256,8 @@ def analyze(by_key: dict) -> dict:
                 "gap_lines": gap_lines,
             }
         )
+
+    deque(starmap(visit_group, by_key.items()), maxlen=0)
     return {
         "eligible": eligible,
         "first_kind": dict(first_kind_counts),
@@ -281,11 +293,16 @@ def report(stats: dict) -> None:
     total_pairs = sum(first_kind.values())
 
     print("first-read selector breakdown across (session, file) pairs:")
-    for k in ("default", "range", "raw", "conflicts", "none"):
+    def print_first_kind(k: str) -> None:
         n = first_kind.get(k, 0)
         if n == 0:
-            continue
+            return
         print(f"  {k:<10} {n:>8,}  {100 * n / total_pairs:>5.1f}%")
+
+    deque(
+        map(print_first_kind, ("default", "range", "raw", "conflicts", "none")),
+        maxlen=0,
+    )
     print(f"  total      {total_pairs:>8,}")
 
     if not eligible:
@@ -306,11 +323,13 @@ def report(stats: dict) -> None:
     print("  ----- follow-up position breakdown (all follow-up reads) -----")
     positions = stats["followup_pos"]
     total_pos = sum(positions.values())
-    for k in POS_ORDER:
+    def print_position(k: str) -> None:
         v = positions.get(k, 0)
         if v == 0:
-            continue
+            return
         print(f"  {k:<10} {v:>8,}  ({100 * v / total_pos:>5.1f}%)  -- {POS_HELP[k]}")
+
+    deque(map(print_position, POS_ORDER), maxlen=0)
 
     # Region count distribution.
     regions = np.array([e["regions"] for e in eligible], dtype=np.int64)
@@ -322,8 +341,13 @@ def report(stats: dict) -> None:
     edges = [1, 2, 3, 4, 6, 11, 10**6]
     labels = ["1 (contig)", "2", "3", "4-5", "6-10", "11+"]
     hist, _ = np.histogram(regions, bins=edges)
-    for label, nb in zip(labels, hist):
-        print(f"  {label:<10} {nb:>8,}  ({100 * nb / regions.size:>5.1f}%)")
+    deque(
+        (
+            print(f"  {label:<10} {nb:>8,}  ({100 * nb / regions.size:>5.1f}%)")
+            for label, nb in zip(labels, hist)
+        ),
+        maxlen=0,
+    )
 
     # Extra lines vs initial (only when follow-ups exist).
     fu = [e for e in eligible if e["n_range_followups"] > 0]
@@ -338,8 +362,13 @@ def report(stats: dict) -> None:
         edges = [0, 1, 51, 201, 501, 2001, 10**9]
         labels = ["0 (no new)", "1-50", "51-200", "201-500", "501-2000", "2000+"]
         hist, _ = np.histogram(extra, bins=edges)
-        for label, nb in zip(labels, hist):
-            print(f"  {label:<12} {nb:>8,}  ({100 * nb / extra.size:>5.1f}%)")
+        deque(
+            (
+                print(f"  {label:<12} {nb:>8,}  ({100 * nb / extra.size:>5.1f}%)")
+                for label, nb in zip(labels, hist)
+            ),
+            maxlen=0,
+        )
 
     # Coverage ratio.
     init_sizes = np.array([e["init_size"] for e in fu], dtype=np.int64)
@@ -378,15 +407,20 @@ def plot(stats: dict, since: str) -> Path | None:
         vals = [100 * pos[k] / total for k in keys]
         colors = [POS_COLORS[k] for k in keys]
         bars = ax.bar(keys, vals, color=colors, edgecolor="#111", linewidth=0.5)
-        for bar, v, k in zip(bars, vals, keys):
-            ax.text(
-                bar.get_x() + bar.get_width() / 2,
-                v + 1.0,
-                f"{v:.1f}%\nn={pos[k]:,}",
-                ha="center",
-                va="bottom",
-                fontsize=8,
-            )
+        deque(
+            (
+                ax.text(
+                    bar.get_x() + bar.get_width() / 2,
+                    v + 1.0,
+                    f"{v:.1f}%\nn={pos[k]:,}",
+                    ha="center",
+                    va="bottom",
+                    fontsize=8,
+                )
+                for bar, v, k in zip(bars, vals, keys)
+            ),
+            maxlen=0,
+        )
         ax.set_title(f"where do follow-up reads land vs initial range  (n={total:,})")
         ax.set_ylabel("share of follow-up reads")
         ax.set_ylim(0, max(vals) + 12)
@@ -402,15 +436,20 @@ def plot(stats: dict, since: str) -> Path | None:
     pct = 100 * hist / regions.size
     colors = ["#16a34a"] + ["#2563eb"] * 5
     bars = ax.bar(labels, pct, color=colors, edgecolor="#111", linewidth=0.5)
-    for bar, p, h in zip(bars, pct, hist):
-        ax.text(
-            bar.get_x() + bar.get_width() / 2,
-            p + 1.5,
-            f"{p:.1f}%\nn={h:,}",
-            ha="center",
-            va="bottom",
-            fontsize=8,
-        )
+    deque(
+        (
+            ax.text(
+                bar.get_x() + bar.get_width() / 2,
+                p + 1.5,
+                f"{p:.1f}%\nn={h:,}",
+                ha="center",
+                va="bottom",
+                fontsize=8,
+            )
+            for bar, p, h in zip(bars, pct, hist)
+        ),
+        maxlen=0,
+    )
     ax.set_title(f"disjoint regions in final coverage  (n={regions.size:,})")
     ax.set_ylabel("share of (session, file) pairs")
     ax.set_ylim(0, max(pct.max() + 12, 20))
@@ -427,15 +466,20 @@ def plot(stats: dict, since: str) -> Path | None:
         hist, _ = np.histogram(extra, bins=edges)
         pct = 100 * hist / extra.size
         bars = ax.bar(labels, pct, color="#d97706", edgecolor="#7c2d12", linewidth=0.5)
-        for bar, p, h in zip(bars, pct, hist):
-            ax.text(
-                bar.get_x() + bar.get_width() / 2,
-                p + 1.5,
-                f"{p:.1f}%\nn={h:,}",
-                ha="center",
-                va="bottom",
-                fontsize=8,
-            )
+        deque(
+            (
+                ax.text(
+                    bar.get_x() + bar.get_width() / 2,
+                    p + 1.5,
+                    f"{p:.1f}%\nn={h:,}",
+                    ha="center",
+                    va="bottom",
+                    fontsize=8,
+                )
+                for bar, p, h in zip(bars, pct, hist)
+            ),
+            maxlen=0,
+        )
         ax.set_title(
             f"extra lines covered beyond initial range\n"
             f"(only pairs that follow up, n={extra.size:,})"
@@ -463,7 +507,7 @@ def plot(stats: dict, since: str) -> Path | None:
             linewidth=1.0,
             label="covered = initial",
         )
-        for q in (0.5, 0.9):
+        def mark_quantile(q: float) -> None:
             x = np.interp(q, cdf, ratio)
             ax.scatter([x], [q], color="#dc2626", s=22, zorder=3)
             ax.annotate(
@@ -473,6 +517,8 @@ def plot(stats: dict, since: str) -> Path | None:
                 xytext=(6, -8),
                 fontsize=9,
             )
+
+        deque(map(mark_quantile, (0.5, 0.9)), maxlen=0)
         ax.set_xscale("log")
         ax.set_xlim(0.8, max(ratio.max(), 10))
         ax.set_xlabel("total covered lines / initial range  (×, log)")
@@ -507,11 +553,9 @@ def dump_examples(stats: dict, k: int = 8) -> None:
     # with many candidates prefer one whose initial range isn't the bare-path
     # default [1, 500] so the maps look more meaningful.
     buckets: dict[int, list[dict]] = defaultdict(list)
-    for e in fu:
-        bucket = min(e["regions"], 10)
-        buckets[bucket].append(e)
-    picks: list[dict] = []
-    for r in sorted(buckets.keys()):
+    deque(map(lambda e: buckets[min(e["regions"], 10)].append(e), fu), maxlen=0)
+
+    def pick(r: int) -> dict:
         candidates = buckets[r]
         # Prefer ones with non-default initial windows.
         non_default = [
@@ -519,30 +563,40 @@ def dump_examples(stats: dict, k: int = 8) -> None:
             for c in candidates
             if (c["init_start"], c["init_end"]) != (1, DEFAULT_PAGE)
         ]
-        chosen = non_default[0] if non_default else candidates[0]
-        picks.append(chosen)
-        if len(picks) >= k:
-            break
+        return non_default[0] if non_default else candidates[0]
+
+    picks = [pick(r) for r in sorted(buckets.keys())[: max(k, 1)]]
     print("\nexample coverage maps:")
-    for e in picks[:k]:
+
+    def print_map(e: dict) -> None:
         # Compact ASCII map of intervals over the bounding range.
         bbox_lo = e["intervals"][0][0]
         bbox_hi = e["intervals"][-1][1]
         width = 50
         span = max(1, bbox_hi - bbox_lo)
         bar = ["·"] * width
-        for s, ee in e["intervals"]:
-            i0 = int((s - bbox_lo) / span * (width - 1))
-            i1 = int((ee - bbox_lo) / span * (width - 1))
-            for i in range(i0, i1 + 1):
-                bar[i] = "█"
+
+        def column(line: int) -> int:
+            return int((line - bbox_lo) / span * (width - 1))
+
+        deque(
+            (
+                bar.__setitem__(i, "█")
+                for s, ee in e["intervals"]
+                for i in range(column(s), column(ee) + 1)
+            ),
+            maxlen=0,
+        )
         # Highlight initial range positions.
         init_s, init_e = e["init_start"], e["init_end"]
-        i0 = int((init_s - bbox_lo) / span * (width - 1))
-        i1 = int((init_e - bbox_lo) / span * (width - 1))
-        for i in range(i0, i1 + 1):
-            if bar[i] == "█":
-                bar[i] = "▓"
+        deque(
+            (
+                bar.__setitem__(i, "▓")
+                for i in range(column(init_s), column(init_e) + 1)
+                if bar[i] == "█"
+            ),
+            maxlen=0,
+        )
         bar_str = "".join(bar)
         file_short = e["file"][-50:]
         print(
@@ -550,6 +604,8 @@ def dump_examples(stats: dict, k: int = 8) -> None:
             f"init=[{e['init_start']},{e['init_end']}] "
             f"covered={e['covered']:>4} span={e['span']:>4}  {file_short}"
         )
+
+    deque(map(print_map, picks[:k]), maxlen=0)
 
 
 # --------------------------------------------------------------------------- #

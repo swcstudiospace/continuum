@@ -31,6 +31,7 @@
 
 import { $, Glob } from "bun";
 import { compareVersions } from "../packages/utils/src/version";
+import { type Break, BREAK, each, eachAsync, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const changelogGlob = new Glob("packages/*/CHANGELOG.md");
 const REPO = process.env.OMP_REPO ?? process.env.GITHUB_REPOSITORY ?? "can1357/oh-my-pi";
@@ -59,15 +60,26 @@ export function enumerateChangelogVersions(content: string): ChangelogVersionSpa
 	// Indexes of *any* `## [` heading (including Unreleased) so a version's
 	// span ends at the next heading of any kind.
 	const headingIdx: number[] = [];
-	for (let i = 0; i < lines.length; i++) {
-		if (lines[i].startsWith("## [")) headingIdx.push(i);
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < lines.length)) return BREAK;
+			if (lines[i].startsWith("## [")) headingIdx.push(i);
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
-	for (const idx of headingIdx) {
+	each(headingIdx, idx => {
 		const m = lines[idx].match(/^## \[(\d+\.\d+\.\d+)\]/);
-		if (!m) continue;
+		if (!m) return;
 		const nextIdx = headingIdx.find(j => j > idx) ?? lines.length;
 		spans.push({ version: m[1], start: idx, end: nextIdx });
-	}
+	});
 	return spans;
 }
 
@@ -95,7 +107,7 @@ export function mergePackageSection(content: string, floorExclusive: string | nu
 	const buckets = new Map<string, string[]>();
 	const seenLines = new Set<string>();
 
-	for (const span of spans) {
+	each(spans, span => {
 		let currentCat: string | null = null;
 		let buf: string[] = [];
 		const flushCurrent = () => {
@@ -106,31 +118,54 @@ export function mergePackageSection(content: string, floorExclusive: string | nu
 				buckets.set(currentCat, bucket);
 				seenCategories.push(currentCat);
 			}
-			for (const line of buf) {
+			each(buf, line => {
 				const key = line.trim();
-				if (key.length === 0) continue;
-				if (seenLines.has(key)) continue;
+				if (key.length === 0) return;
+				if (seenLines.has(key)) return;
 				seenLines.add(key);
 				bucket.push(line);
-			}
+			});
 		};
 		// Skip the `## [X.Y.Z]` heading line itself.
-		for (let i = span.start + 1; i < span.end; i++) {
-			const line = lines[i];
-			const catMatch = line.match(/^### (.+?)\s*$/);
-			if (catMatch) {
-				flushCurrent();
-				currentCat = catMatch[1];
-				buf = [];
-				continue;
-			}
-			// Pre-category prose (rare; usually blank padding) is dropped — there
-			// is no surrounding `###` to attribute it to in the merged output.
-			if (currentCat === null) continue;
-			buf.push(line);
+		{
+			let cursor2 = span.start + 1;
+			const spin2 = (i: number, budget2: number): Break | undefined => {
+				if (!(i < span.end)) return BREAK;
+				const line = lines[i];
+				const catMatch = line.match(/^### (.+?)\s*$/);
+				if (catMatch) {
+					flushCurrent();
+					currentCat = catMatch[1];
+					buf = [];
+					{
+						if (budget2 === 0) {
+							cursor2 = i + 1;
+							return;
+						}
+						return spin2(i + 1, budget2 - 1);
+					}
+				}
+				// Pre-category prose (rare; usually blank padding) is dropped — there
+				// is no surrounding `###` to attribute it to in the merged output.
+				if (currentCat === null) {
+					if (budget2 === 0) {
+						cursor2 = i + 1;
+						return;
+					}
+					return spin2(i + 1, budget2 - 1);
+				}
+				buf.push(line);
+
+				if (budget2 === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin2(i + 1, budget2 - 1);
+			};
+			unfold(() => spin2(cursor2, 64));
 		}
 		flushCurrent();
-	}
+	});
 
 	if (seenCategories.length === 0) return "";
 
@@ -144,24 +179,37 @@ export function mergePackageSection(content: string, floorExclusive: string | nu
 	});
 
 	const out: string[] = [];
-	for (const cat of seenCategories) {
+	each(seenCategories, cat => {
 		const bucket = buckets.get(cat) ?? [];
 		// Collapse runs of blank lines and strip trailing blanks per bucket.
 		const collapsed: string[] = [];
 		let prevBlank = false;
-		for (const line of bucket) {
+		each(bucket, line => {
 			const blank = line.trim().length === 0;
-			if (blank && prevBlank) continue;
+			if (blank && prevBlank) return;
 			collapsed.push(line);
 			prevBlank = blank;
+		});
+		{
+			const spin3 = (budget3: number): Break | undefined => {
+				if (!(collapsed.length > 0 && collapsed[collapsed.length - 1].trim().length === 0)) return BREAK;
+				collapsed.pop();
+
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			};
+			unfold(() => spin3(64));
 		}
-		while (collapsed.length > 0 && collapsed[collapsed.length - 1].trim().length === 0) {
-			collapsed.pop();
-		}
-		if (collapsed.length === 0) continue;
+		if (collapsed.length === 0) return;
 		out.push(`### ${cat}`, "", ...collapsed, "");
+	});
+	{
+		const spin4 = (budget4: number): Break | undefined => {
+			if (!(out.length > 0 && out[out.length - 1] === "")) return BREAK;
+			out.pop();
+			return budget4 === 0 ? undefined : spin4(budget4 - 1);
+		};
+		unfold(() => spin4(64));
 	}
-	while (out.length > 0 && out[out.length - 1] === "") out.pop();
 	return out.join("\n");
 }
 
@@ -253,14 +301,14 @@ async function main(): Promise<void> {
 	const sections: string[] = [];
 	const changelogPaths = await Array.fromAsync(changelogGlob.scan("."));
 	changelogPaths.sort();
-	for (const changelogPath of changelogPaths) {
+	await eachAsync(changelogPaths, async changelogPath => {
 		const content = await Bun.file(changelogPath).text();
 		const merged = mergePackageSection(content, floor, version);
-		if (merged === "") continue;
+		if (merged === "") return;
 		const pkgDir = changelogPath.replace(/\/CHANGELOG\.md$/, "");
 		const name = await loadPackageName(pkgDir);
 		sections.push(`## ${name}\n\n${merged}`);
-	}
+	});
 
 	if (sections.length === 0) {
 		console.warn(`No CHANGELOG entries found for version ${version}; writing empty release notes to ${outputPath}.`);

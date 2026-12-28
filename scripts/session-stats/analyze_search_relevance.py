@@ -27,8 +27,9 @@ import json
 import re
 import sqlite3
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict, deque
 from datetime import datetime, timezone
+from itertools import takewhile
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -69,7 +70,8 @@ def extract_paths(result_text: str | None) -> tuple[list[str], dict[str, int]]:
 
     current_dir: str | None = None
     current_file: str | None = None
-    for line in result_text.splitlines():
+    def visit_line(line: str) -> None:
+        nonlocal current_dir, current_file
         stripped = line.rstrip()
         # `## └─ filename` — new file under current_dir.
         m = _TREE_FILE.match(stripped)
@@ -78,30 +80,29 @@ def extract_paths(result_text: str | None) -> tuple[list[str], dict[str, int]]:
             seen.setdefault(path, None)
             counts.setdefault(path, 0)
             current_file = path
-            continue
+            return
         # `# dir` — directory header.
         m = _TREE_DIR.match(stripped)
         if m:
             current_dir = m.group(1).strip()
             current_file = None
-            continue
-        # Flat path with line marker (`path/file.ext:14|…`).
-        flat_match = None
-        for fm in _FLAT_PATH.finditer(stripped):
-            flat_match = fm
-        if flat_match is not None:
-            p = flat_match.group(1)
+            return
+        # Flat path with line marker (`path/file.ext:14|…`); last match wins.
+        flat_matches = deque(_FLAT_PATH.finditer(stripped), maxlen=1)
+        if flat_matches:
+            p = flat_matches[0].group(1)
             seen.setdefault(p, None)
             counts[p] = counts.get(p, 0) + 1
             current_file = None
-            continue
+            return
         # Otherwise treat as a body row for the most recently named file.
         if current_file is not None and stripped:
             # Skip anchor markers like `@imp_2#WJMV` and pure separators.
             if stripped.startswith(("@", "-@", "----@", "#")):
-                continue
+                return
             counts[current_file] = counts.get(current_file, 0) + 1
 
+    deque(map(visit_line, result_text.splitlines()), maxlen=0)
     return list(seen.keys()), counts
 
 
@@ -128,7 +129,7 @@ def search_signature(arg_obj: dict) -> tuple:
 
 
 def search_offset(arg_obj: dict) -> int:
-    for key in ("skip", "offset"):
+    def probe(key: str) -> int | None:
         v = arg_obj.get(key)
         if isinstance(v, int):
             return v
@@ -136,8 +137,10 @@ def search_offset(arg_obj: dict) -> int:
             try:
                 return int(v)
             except ValueError:
-                continue
-    return 0
+                return None
+        return None
+
+    return next((v for v in map(probe, ("skip", "offset")) if v is not None), 0)
 
 
 def read_path(arg_obj: dict) -> str | None:
@@ -173,44 +176,55 @@ def classify_sessions(conn: sqlite3.Connection, since_ms: int) -> list[dict]:
         ORDER BY c.session_file, c.seq
     """
     by_session: dict[str, list[tuple]] = defaultdict(list)
-    for row in conn.execute(sql, (since_ms,)):
-        by_session[row[0]].append(row[1:])
+    deque(
+        map(lambda row: by_session[row[0]].append(row[1:]), conn.execute(sql, (since_ms,))),
+        maxlen=0,
+    )
 
     # Also need user message seqs for window cutoffs.
     user_seqs: dict[str, list[int]] = defaultdict(list)
-    for sess, seq in conn.execute(
-        "SELECT session_file, seq FROM ss_user_msgs WHERE timestamp >= ? ORDER BY session_file, seq",
-        (since_ms,),
-    ):
-        user_seqs[sess].append(seq)
+    deque(
+        (
+            user_seqs[sess].append(seq)
+            for sess, seq in conn.execute(
+                "SELECT session_file, seq FROM ss_user_msgs WHERE timestamp >= ? ORDER BY session_file, seq",
+                (since_ms,),
+            )
+        ),
+        maxlen=0,
+    )
 
-    records: list[dict] = []
-    for sess, calls in by_session.items():
-        user_msg_seqs = user_seqs.get(sess, [])
-        for idx, (seq, tool, arg_json, result_text) in enumerate(calls):
-            if tool not in ("search", "grep"):
-                continue
-            try:
-                arg = json.loads(arg_json) if arg_json else {}
-            except json.JSONDecodeError:
-                continue
-            sig = search_signature(arg)
-            if sig[0] is None:
-                continue
-            paths, match_counts = extract_paths(result_text)
-            if not paths:
-                # Empty / unparseable results: skip — there's nothing to engage with.
-                continue
-            cutoff_seq = next((s for s in user_msg_seqs if s > seq), None)
-            outcome = walk_ahead(calls, idx, sig, paths, cutoff_seq)
-            outcome["session"] = sess
-            outcome["seq"] = seq
-            outcome["tool"] = tool
-            outcome["pattern"] = sig[0]
-            outcome["n_results"] = len(paths)
-            outcome["matches_per_file"] = [match_counts.get(p, 0) for p in paths]
-            records.append(outcome)
-    return records
+    def classify_call(sess: str, calls: list[tuple], idx: int) -> dict | None:
+        seq, tool, arg_json, result_text = calls[idx]
+        if tool not in ("search", "grep"):
+            return None
+        try:
+            arg = json.loads(arg_json) if arg_json else {}
+        except json.JSONDecodeError:
+            return None
+        sig = search_signature(arg)
+        if sig[0] is None:
+            return None
+        paths, match_counts = extract_paths(result_text)
+        if not paths:
+            # Empty / unparseable results: skip — there's nothing to engage with.
+            return None
+        cutoff_seq = next((s for s in user_seqs.get(sess, []) if s > seq), None)
+        outcome = walk_ahead(calls, idx, sig, paths, cutoff_seq)
+        outcome["session"] = sess
+        outcome["seq"] = seq
+        outcome["tool"] = tool
+        outcome["pattern"] = sig[0]
+        outcome["n_results"] = len(paths)
+        outcome["matches_per_file"] = [match_counts.get(p, 0) for p in paths]
+        return outcome
+
+    return [
+        outcome
+        for sess, calls in by_session.items()
+        for outcome in (classify_call(sess, calls, idx) for idx in range(len(calls)))
+        if outcome is not None
+    ]
 
 
 def walk_ahead(calls, idx, sig, paths, cutoff_seq) -> dict:
@@ -222,33 +236,42 @@ def walk_ahead(calls, idx, sig, paths, cutoff_seq) -> dict:
     engaged_count = 0
 
     upper = min(len(calls), idx + 1 + LOOKAHEAD)
-    for j in range(idx + 1, upper):
-        seq, tool, arg_json, _result = calls[j]
-        if cutoff_seq is not None and seq >= cutoff_seq:
-            break
+    def visit_call(call: tuple) -> None:
+        nonlocal deepest_index, next_page, refined, engaged_count
+        _seq, tool, arg_json, _result = call
         try:
             arg = json.loads(arg_json) if arg_json else {}
         except json.JSONDecodeError:
-            continue
+            return
 
         if tool == "read":
             path = read_path(arg)
             if path is not None and path in path_to_index:
                 deepest_index = max(deepest_index or 0, path_to_index[path])
                 engaged_count += 1
-            continue
+            return
 
         if tool in ("search", "grep"):
             other_sig = search_signature(arg)
             if other_sig == sig and search_offset(arg) > 0:
                 next_page = True
                 # Don't break — model may also read something afterward.
-                continue
+                return
             if other_sig != sig:
                 # Different query — flag as potential refinement, but keep
                 # scanning in case the model later reads from THIS list.
                 refined = True
-            continue
+
+    deque(
+        map(
+            visit_call,
+            takewhile(
+                lambda call: cutoff_seq is None or call[0] < cutoff_seq,
+                calls[idx + 1 : upper],
+            ),
+        ),
+        maxlen=0,
+    )
 
     # Outcome label.
     if deepest_index is not None:
@@ -285,15 +308,19 @@ def report(records: list[dict]) -> None:
         print("no search/grep calls with extractable paths in window.")
         return
     total = len(records)
-    by_outcome = defaultdict(int)
-    for r in records:
-        by_outcome[r["outcome"]] += 1
+    by_outcome = Counter(r["outcome"] for r in records)
 
     print(f"\nsearch/grep calls analysed: {total:,}")
     print(f"  {'outcome':<14} {'count':>8}  {'share':>7}")
-    for outcome in ("engaged-read", "next-page", "refined", "abandoned"):
+
+    def print_outcome(outcome: str) -> None:
         n = by_outcome.get(outcome, 0)
         print(f"  {outcome:<14} {n:>8,}  {100 * n / total:>6.1f}%")
+
+    deque(
+        map(print_outcome, ("engaged-read", "next-page", "refined", "abandoned")),
+        maxlen=0,
+    )
 
     engaged = [r for r in records if r["outcome"] == "engaged-read"]
     if engaged:
@@ -373,17 +400,17 @@ def report(records: list[dict]) -> None:
         (21, 50, "21-50"),
         (51, 10**9, "51+"),
     ]
-    for lo, hi, label in bins:
-        bucket = [r for r in records if lo <= r["n_results"] <= hi]
-        if not bucket:
-            continue
-        eng = [r for r in bucket if r["outcome"] == "engaged-read"]
-        eng_share = 100 * len(eng) / len(bucket)
-        if eng:
-            p50_deep = int(np.median([r["deepest_index"] + 1 for r in eng]))
-        else:
-            p50_deep = 0
-        print(f"  {label:<22} {len(bucket):>9,}  {eng_share:>9.1f}%  {p50_deep:>12}")
+    def print_bins(table: list[tuple[int, int, str]], in_bin) -> None:
+        labels, n_calls, eng_share, deep_p50 = _engagement_by_bin(records, table, in_bin)
+        deque(
+            (
+                print(f"  {label:<22} {n:>9,}  {share:>9.1f}%  {p50_deep:>12}")
+                for label, n, share, p50_deep in zip(labels, n_calls, eng_share, deep_p50)
+            ),
+            maxlen=0,
+        )
+
+    print_bins(bins, _in_result_bin)
 
     print(
         f"\n  {'max matches/file':<22} {'n calls':>9}  {'engaged %':>10}  {'p50 deepest':>12}"
@@ -395,21 +422,35 @@ def report(records: list[dict]) -> None:
         (21, 100, "21-100"),
         (101, 10**9, "100+"),
     ]
-    for lo, hi, label in bins:
-        bucket = [
-            r
-            for r in records
-            if r["matches_per_file"] and lo <= max(r["matches_per_file"]) <= hi
-        ]
-        if not bucket:
-            continue
-        eng = [r for r in bucket if r["outcome"] == "engaged-read"]
-        eng_share = 100 * len(eng) / len(bucket)
-        if eng:
-            p50_deep = int(np.median([r["deepest_index"] + 1 for r in eng]))
-        else:
-            p50_deep = 0
-        print(f"  {label:<22} {len(bucket):>9,}  {eng_share:>9.1f}%  {p50_deep:>12}")
+    print_bins(bins, _in_matches_bin)
+
+
+def _in_result_bin(r: dict, lo: int, hi: int) -> bool:
+    return lo <= r["n_results"] <= hi
+
+
+def _in_matches_bin(r: dict, lo: int, hi: int) -> bool:
+    return bool(r["matches_per_file"]) and lo <= max(r["matches_per_file"]) <= hi
+
+
+def _engagement_by_bin(
+    records: list[dict], table: list[tuple[int, int, str]], in_bin
+) -> tuple[list[str], list[int], list[float], list[int]]:
+    """(labels, n calls, engaged %, p50 deepest index) for every non-empty bin."""
+    rows = [
+        (label, len(bucket), [r for r in bucket if r["outcome"] == "engaged-read"])
+        for lo, hi, label in table
+        if (bucket := [r for r in records if in_bin(r, lo, hi)])
+    ]
+    return (
+        [label for label, _, _ in rows],
+        [n for _, n, _ in rows],
+        [100 * len(eng) / n for _, n, eng in rows],
+        [
+            int(np.median([r["deepest_index"] + 1 for r in eng])) if eng else 0
+            for _, _, eng in rows
+        ],
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -426,24 +467,27 @@ def plot(records: list[dict], since: str) -> Path | None:
 
     # Panel A — outcome breakdown.
     ax = axes[0, 0]
-    counts = defaultdict(int)
-    for r in records:
-        counts[r["outcome"]] += 1
+    counts = Counter(r["outcome"] for r in records)
     ordered = ["engaged-read", "next-page", "refined", "abandoned"]
     nvals = [counts.get(o, 0) for o in ordered]
     total = sum(nvals)
     pct = [100 * n / total for n in nvals]
     colors = [OUTCOME_COLORS[o] for o in ordered]
     bars = ax.bar(ordered, pct, color=colors, edgecolor="#1f2937", linewidth=0.5)
-    for b, p, n in zip(bars, pct, nvals):
-        ax.text(
-            b.get_x() + b.get_width() / 2,
-            p + 1.5,
-            f"{p:.1f}%\nn={n:,}",
-            ha="center",
-            va="bottom",
-            fontsize=9,
-        )
+    deque(
+        (
+            ax.text(
+                b.get_x() + b.get_width() / 2,
+                p + 1.5,
+                f"{p:.1f}%\nn={n:,}",
+                ha="center",
+                va="bottom",
+                fontsize=9,
+            )
+            for b, p, n in zip(bars, pct, nvals)
+        ),
+        maxlen=0,
+    )
     ax.set_title(f"search outcome (n={total:,})")
     ax.set_ylabel("share of calls")
     ax.set_ylim(0, max(pct) + 12)
@@ -460,15 +504,20 @@ def plot(records: list[dict], since: str) -> Path | None:
         hist, _ = np.histogram(deepest, bins=edges)
         pct = 100 * hist / deepest.size
         bars = ax.bar(labels, pct, color="#0f766e", edgecolor="#134e4a", linewidth=0.5)
-        for b, p, n in zip(bars, pct, hist):
-            ax.text(
-                b.get_x() + b.get_width() / 2,
-                p + 1.2,
-                f"{p:.1f}%\nn={n:,}",
-                ha="center",
-                va="bottom",
-                fontsize=8,
-            )
+        deque(
+            (
+                ax.text(
+                    b.get_x() + b.get_width() / 2,
+                    p + 1.2,
+                    f"{p:.1f}%\nn={n:,}",
+                    ha="center",
+                    va="bottom",
+                    fontsize=8,
+                )
+                for b, p, n in zip(bars, pct, hist)
+            ),
+            maxlen=0,
+        )
         ax.set_title("deepest result index the model read")
         ax.set_ylabel("share of engaged-read calls")
         ax.set_ylim(0, max(pct) + 12)
@@ -502,10 +551,10 @@ def plot(records: list[dict], since: str) -> Path | None:
     # Panel D — result-list size distribution per outcome.
     ax = axes[1, 1]
     bins = np.logspace(0, np.log10(max(r["n_results"] for r in records) + 1), 30)
-    for outcome in ordered:
+    def hist_outcome(outcome: str) -> None:
         sizes = [r["n_results"] for r in records if r["outcome"] == outcome]
         if not sizes:
-            continue
+            return
         ax.hist(
             sizes,
             bins=bins,
@@ -514,6 +563,8 @@ def plot(records: list[dict], since: str) -> Path | None:
             color=OUTCOME_COLORS[outcome],
             label=f"{outcome} (p50={int(np.median(sizes))})",
         )
+
+    deque(map(hist_outcome, ordered), maxlen=0)
     ax.set_xscale("log")
     ax.set_yscale("log")
     ax.set_xlabel("result list size")
@@ -533,21 +584,9 @@ def plot(records: list[dict], since: str) -> Path | None:
         (21, 50, "21-50"),
         (51, 10**9, "51+"),
     ]
-    labels = []
-    eng_share = []
-    deep_p50 = []
-    n_calls = []
-    for lo, hi, label in bins:
-        bucket = [r for r in records if lo <= r["n_results"] <= hi]
-        if not bucket:
-            continue
-        labels.append(label)
-        n_calls.append(len(bucket))
-        engs = [r for r in bucket if r["outcome"] == "engaged-read"]
-        eng_share.append(100 * len(engs) / len(bucket))
-        deep_p50.append(
-            int(np.median([r["deepest_index"] + 1 for r in engs])) if engs else 0
-        )
+    labels, n_calls, eng_share, deep_p50 = _engagement_by_bin(
+        records, bins, _in_result_bin
+    )
     x = np.arange(len(labels))
     bars = ax.bar(
         x,
@@ -557,15 +596,20 @@ def plot(records: list[dict], since: str) -> Path | None:
         linewidth=0.5,
         label="engaged %",
     )
-    for b, p, n in zip(bars, eng_share, n_calls):
-        ax.text(
-            b.get_x() + b.get_width() / 2,
-            p + 0.8,
-            f"{p:.0f}%\nn={n:,}",
-            ha="center",
-            va="bottom",
-            fontsize=8,
-        )
+    deque(
+        (
+            ax.text(
+                b.get_x() + b.get_width() / 2,
+                p + 0.8,
+                f"{p:.0f}%\nn={n:,}",
+                ha="center",
+                va="bottom",
+                fontsize=8,
+            )
+            for b, p, n in zip(bars, eng_share, n_calls)
+        ),
+        maxlen=0,
+    )
     ax.set_xticks(x)
     ax.set_xticklabels(labels)
     ax.set_ylabel("engaged %", color="#15803d")
@@ -595,25 +639,9 @@ def plot(records: list[dict], since: str) -> Path | None:
         (21, 100, "21-100"),
         (101, 10**9, "100+"),
     ]
-    labels = []
-    eng_share = []
-    deep_p50 = []
-    n_calls = []
-    for lo, hi, label in bins:
-        bucket = [
-            r
-            for r in records
-            if r["matches_per_file"] and lo <= max(r["matches_per_file"]) <= hi
-        ]
-        if not bucket:
-            continue
-        labels.append(label)
-        n_calls.append(len(bucket))
-        engs = [r for r in bucket if r["outcome"] == "engaged-read"]
-        eng_share.append(100 * len(engs) / len(bucket))
-        deep_p50.append(
-            int(np.median([r["deepest_index"] + 1 for r in engs])) if engs else 0
-        )
+    labels, n_calls, eng_share, deep_p50 = _engagement_by_bin(
+        records, bins, _in_matches_bin
+    )
     x = np.arange(len(labels))
     bars = ax.bar(
         x,
@@ -623,15 +651,20 @@ def plot(records: list[dict], since: str) -> Path | None:
         linewidth=0.5,
         label="engaged %",
     )
-    for b, p, n in zip(bars, eng_share, n_calls):
-        ax.text(
-            b.get_x() + b.get_width() / 2,
-            p + 0.8,
-            f"{p:.0f}%\nn={n:,}",
-            ha="center",
-            va="bottom",
-            fontsize=8,
-        )
+    deque(
+        (
+            ax.text(
+                b.get_x() + b.get_width() / 2,
+                p + 0.8,
+                f"{p:.0f}%\nn={n:,}",
+                ha="center",
+                va="bottom",
+                fontsize=8,
+            )
+            for b, p, n in zip(bars, eng_share, n_calls)
+        ),
+        maxlen=0,
+    )
     ax.set_xticks(x)
     ax.set_xticklabels(labels)
     ax.set_ylabel("engaged %", color="#991b1b")

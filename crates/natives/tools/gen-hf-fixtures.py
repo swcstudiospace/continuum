@@ -4,8 +4,10 @@
 #
 # Usage: uv run --with tokenizers tools/gen-hf-fixtures.py
 
+import itertools
 import json
 import random
+from collections import deque
 from pathlib import Path
 
 import tokenizers
@@ -22,12 +24,9 @@ SOURCES = {
 def byte_decoder():
     bs = list(range(ord("!"), ord("~") + 1)) + list(range(0xA1, 0xAD)) + list(range(0xAE, 0x100))
     cs = bs[:]
-    n = 0
-    for b in range(256):
-        if b not in bs:
-            bs.append(b)
-            cs.append(256 + n)
-            n += 1
+    missing = [b for b in range(256) if b not in bs]
+    bs.extend(missing)
+    cs.extend(range(256, 256 + len(missing)))
     return {chr(c): b for c, b in zip(cs, bs)}
 
 
@@ -110,45 +109,49 @@ pools = [
     (0x1F300, 0x1F700),
     (0x20000, 0x20100),
 ]
-random_texts = []
-for _ in range(150):
+
+
+def random_text():
     lo, hi = rng.choice(pools)
-    random_texts.append(
-        "".join(
-            chr(rng.randrange(lo, hi)) if rng.random() < 0.8 else rng.choice(" \n\t\r.,'/0123")
-            for _ in range(rng.randint(1, 60))
-        )
+    return "".join(
+        chr(rng.randrange(lo, hi)) if rng.random() < 0.8 else rng.choice(" \n\t\r.,'/0123")
+        for _ in range(rng.randint(1, 60))
     )
+
+
+random_texts = [random_text() for _ in range(150)]
 
 
 def vocab_texts(vocab):
     """Every 997th vocab entry that is valid UTF-8, as is and extended out of vocab."""
-    texts = []
-    for key, _ in sorted(vocab.items(), key=lambda kv: kv[1])[::997]:
+
+    def expand(key):
         try:
             text = bytes(INV[c] for c in key).decode("utf-8")
         except UnicodeDecodeError:
-            continue
-        texts += [text, text + "龘", "x" + text]
-    return texts
+            return []
+        return [text, text + "龘", "x" + text]
+
+    return [t for key, _ in sorted(vocab.items(), key=lambda kv: kv[1])[::997] for t in expand(key)]
 
 
-for name, source in SOURCES.items():
+def encode_case(tok, text):
+    ids = tok.encode(text, add_special_tokens=False).ids
+    return {"text": text, "ids": ids, "count": len(ids)}
+
+
+def generate(name, source):
     path = ROOT / f"tools/cache/{source}.tokenizer.json"
     tok = Tokenizer.from_file(str(path))
     tj = json.loads(path.read_text())
     texts = corpus + edge_cases + provider_probes + random_texts + vocab_texts(tj["model"]["vocab"])
-    seen = set()
-    cases = []
-    for text in texts:
-        if text in seen:
-            continue
-        seen.add(text)
-        ids = tok.encode(text, add_special_tokens=False).ids
-        cases.append({"text": text, "ids": ids, "count": len(ids)})
+    cases = [encode_case(tok, text) for text in dict.fromkeys(texts)]
     out = {
         "generator": f"uv run --with tokenizers tools/gen-hf-fixtures.py (tokenizers {tokenizers.__version__}, {source}, add_special_tokens=False)",
         "cases": cases,
     }
     (ROOT / f"fixtures/{name}.json").write_text(json.dumps(out, ensure_ascii=False, indent=1) + "\n")
     print(f"{name}: {len(cases)} cases")
+
+
+deque(itertools.starmap(generate, SOURCES.items()), maxlen=0)

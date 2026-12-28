@@ -13,6 +13,7 @@ import { $ } from "bun";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const repoRoot = path.join(import.meta.dir, "..");
 const script = path.join(import.meta.dir, "gen-clippy-bazelrc.ts");
@@ -150,13 +151,13 @@ function coverageNames(stdout: string): string[] {
 async function optedInCrateNames(root: string): Promise<string[]> {
 	const cratesDir = path.join(root, "crates");
 	const names: string[] = [];
-	for (const name of await fs.readdir(cratesDir)) {
+	await eachAsync(await fs.readdir(cratesDir), async name => {
 		const cargoPath = path.join(cratesDir, name, "Cargo.toml");
 		const text = await fs.readFile(cargoPath, "utf8").catch(() => null);
-		if (text == null) continue;
+		if (text == null) return;
 		const parsed = Bun.TOML.parse(text) as { lints?: { workspace?: unknown } };
 		if (parsed.lints?.workspace === true) names.push(name);
-	}
+	});
 	return names;
 }
 

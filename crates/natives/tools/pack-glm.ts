@@ -6,6 +6,7 @@
 //
 // Usage: bun tools/pack-glm.ts
 
+import { each } from "../../../packages/continuum/src/unfold";
 import { byteLevelBytes, writeUtok1 } from "./utok1";
 
 const EXPECTED = 154_820;
@@ -14,15 +15,15 @@ const tj = await Bun.file(new URL("cache/glm-5.tokenizer.json", import.meta.url)
 const vocab: Record<string, number> = tj.model.vocab;
 
 // added_tokens must all be out-of-vocab (above base range).
-for (const t of tj.added_tokens) {
+each(tj.added_tokens as { id: number; content: string }[], t => {
 	if (t.id < EXPECTED) throw new Error(`added token '${t.content}' (id ${t.id}) inside base vocab`);
 	if (vocab[t.content] !== undefined) throw new Error(`added token '${t.content}' also in model.vocab`);
-}
+});
 
 // Decode each key to raw bytes; assert contiguity + alphabet cleanliness.
 const byRank: Uint8Array[] = new Array(EXPECTED);
 let seen = 0;
-for (const key in vocab) {
+each(Object.keys(vocab), key => {
 	const rank = vocab[key];
 	seen++;
 	if (!Number.isInteger(rank) || rank < 0 || rank >= EXPECTED)
@@ -31,9 +32,10 @@ for (const key in vocab) {
 	const bytes = byteLevelBytes(key);
 	if (bytes === undefined) throw new Error(`rank ${rank}: '${key}' has a char outside the GPT-2 byte alphabet`);
 	byRank[rank] = bytes;
-}
+});
 if (seen !== EXPECTED) throw new Error(`vocab size ${seen} != ${EXPECTED}`);
-for (let i = 0; i < EXPECTED; i++) if (byRank[i] === undefined) throw new Error(`missing rank ${i}`);
+const gap = byRank.findIndex(bytes => bytes === undefined);
+if (gap >= 0) throw new Error(`missing rank ${gap}`);
 
 const size = await writeUtok1(Bun.fileURLToPath(new URL("../data/glm5.bin.zst", import.meta.url)), byRank);
 console.log(`glm5: ${EXPECTED} tokens, raw ${size.raw} B, zst ${size.zst} B`);

@@ -18,6 +18,7 @@
  *   git mpr feature-branch
  */
 import { $ } from "bun";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 interface PrMeta {
 	number: number;
@@ -34,19 +35,27 @@ function parseArgs(argv: string[]) {
 	let branch: string | undefined;
 	let pr: number | undefined;
 	let dryRun = false;
-	for (let i = 0; i < argv.length; i++) {
-		const arg = argv[i];
-		if (arg === "--dry-run" || arg === "-n") dryRun = true;
-		else if (arg === "--pr") {
-			const val = argv[++i];
-			if (!val || !/^\d+$/.test(val)) fail("--pr requires a numeric PR number");
-			pr = Number(val);
-		} else if (arg === "--help" || arg === "-h") {
-			console.log("usage: merge-pr.ts <branch> [--pr <number>] [--dry-run]");
-			process.exit(0);
-		} else if (arg.startsWith("-")) fail(`unknown flag: ${arg}`);
-		else if (branch) fail(`unexpected argument: ${arg}`);
-		else branch = arg;
+	{
+		let i = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(i < argv.length)) return BREAK;
+			const arg = argv[i];
+			if (arg === "--dry-run" || arg === "-n") dryRun = true;
+			else if (arg === "--pr") {
+				const val = argv[++i];
+				if (!val || !/^\d+$/.test(val)) fail("--pr requires a numeric PR number");
+				pr = Number(val);
+			} else if (arg === "--help" || arg === "-h") {
+				console.log("usage: merge-pr.ts <branch> [--pr <number>] [--dry-run]");
+				process.exit(0);
+			} else if (arg.startsWith("-")) fail(`unknown flag: ${arg}`);
+			else if (branch) fail(`unexpected argument: ${arg}`);
+			else branch = arg;
+
+			i++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	if (!branch) fail("usage: merge-pr.ts <branch> [--pr <number>] [--dry-run]");
 	return { branch, pr, dryRun };

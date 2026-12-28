@@ -46,20 +46,21 @@ def message_text(
     if not isinstance(content, list):
         return None
 
-    fragments: list[str] = []
-    for block in content:
+    def fragment(block: object) -> str:
         if not isinstance(block, dict):
-            continue
+            return ""
         block_type = block.get("type")
         if block_type == "text" and isinstance(block.get("text"), str):
-            fragments.append(cast(str, block["text"]))
-        elif (
+            return cast(str, block["text"])
+        if (
             include_thinking
             and block_type == "thinking"
             and isinstance(block.get("thinking"), str)
         ):
-            fragments.append(cast(str, block["thinking"]))
-    return "".join(fragments) or None
+            return cast(str, block["thinking"])
+        return ""
+
+    return "".join(map(fragment, content)) or None
 
 
 def message_text_with_thinking(message: AgentMessage) -> str | None:

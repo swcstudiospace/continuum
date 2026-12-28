@@ -19,7 +19,7 @@ import shlex
 import sqlite3
 import sys
 import time
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 from pathlib import Path
 
 from sloppy_history import colon_sloppy_verbs, is_colon_sloppy
@@ -207,11 +207,29 @@ _EXCLUDE_SET = {
 def _get_utils_optimized(cmd: str) -> list[str]:
     cmd = cmd.replace("\n", " ")
     parts = _SEPARATORS_RE.split(cmd)
-    utils = []
-    for part in parts:
+
+    def probe_token(t: str) -> list[str] | None:
+        """None skips to the next token; a list ends the scan of this part."""
+        if "=" in t and not t.startswith("-"):
+            return None
+        if t in ("sudo", "nohup", "time", "exec", "env", "xargs", "set"):
+            return None
+        val = t.split("/")[-1]
+        if not val:
+            return None
+        val = val.strip("'\"()[]{}")
+        if val.lower() in _EXCLUDE_SET:
+            return None
+        if re.match(r"^[a-zA-Z0-9_\-\.\+]+$", val):
+            if val.isdigit() or val == ".":
+                return None
+            return [val]
+        return []
+
+    def part_utils(part: str) -> list[str]:
         part = part.strip()
         if not part or part in ("||", "&&", "|", ";", "`", "$("):
-            continue
+            return []
 
         # Optimize: only use shlex if quotes are present
         if "'" in part or '"' in part:
@@ -222,22 +240,9 @@ def _get_utils_optimized(cmd: str) -> list[str]:
         else:
             tokens = part.split()
 
-        for t in tokens:
-            if "=" in t and not t.startswith("-"):
-                continue
-            if t in ("sudo", "nohup", "time", "exec", "env", "xargs", "set"):
-                continue
-            val = t.split("/")[-1]
-            if val:
-                val = val.strip("'\"()[]{}")
-                if val.lower() in _EXCLUDE_SET:
-                    continue
-                if re.match(r"^[a-zA-Z0-9_\-\.\+]+$", val):
-                    if val.isdigit() or val == ".":
-                        continue
-                    utils.append(val)
-                break
-    return utils
+        return next((u for u in map(probe_token, tokens) if u is not None), [])
+
+    return [u for part in parts for u in part_utils(part)]
 
 
 def cmd_tools(args: argparse.Namespace) -> int:
@@ -345,12 +350,14 @@ def cmd_tools(args: argparse.Namespace) -> int:
     print("\n=== per-tool tokens ===")
     print(f"{'tool':<24} {'calls':>7} {'args':>14} {'results':>14} {'total':>14}")
     print("-" * 78)
-    for r in rows:
+    def print_tool_row(r: sqlite3.Row) -> None:
         total = r["arg_tok"] + r["res_tok"]
         print(
             f"{r['tool_name']:<24} {r['calls']:>7} "
             f"{commas(r['arg_tok']):>14} {commas(r['res_tok']):>14} {commas(total):>14}"
         )
+
+    deque(map(print_tool_row, rows), maxlen=0)
 
     # Print most common bash commands
     bash_tools = (
@@ -374,25 +381,32 @@ def cmd_tools(args: argparse.Namespace) -> int:
 
     if bash_calls:
         bash_counter = Counter()
-        for r in bash_calls:
+
+        def count_utils(r: sqlite3.Row) -> None:
             arg_json = r["arg_json"]
             if not arg_json:
-                continue
+                return
             try:
                 obj = json.loads(arg_json)
                 cmd = obj.get("command") or obj.get("cmd")
                 if cmd:
-                    for u in _get_utils_optimized(cmd):
-                        bash_counter[u] += 1
+                    bash_counter.update(_get_utils_optimized(cmd))
             except Exception:
                 pass
+
+        deque(map(count_utils, bash_calls), maxlen=0)
 
         if bash_counter:
             print("\n=== common bash commands ===")
             print(f"{'command':<24} {'calls':>10}")
             print("-" * 35)
-            for u, count in bash_counter.most_common(20):
-                print(f"{u:<24} {commas(count):>10}")
+            deque(
+                (
+                    print(f"{u:<24} {commas(count):>10}")
+                    for u, count in bash_counter.most_common(20)
+                ),
+                maxlen=0,
+            )
 
     if args.by:
         bucket = parse_bucket(args.by)
@@ -458,14 +472,13 @@ def _print_buckets(
     ).fetchall()
 
     by_bucket: dict[int, list[sqlite3.Row]] = defaultdict(list)
-    for r in rows:
-        by_bucket[r["bucket"]].append(r)
+    deque(map(lambda r: by_bucket[r["bucket"]].append(r), rows), maxlen=0)
 
     print(
         f"\n=== per-tool tokens, bucketed by {bucket_secs}s "
         f"({'all tools' if not tool_filter else tool_filter}) ==="
     )
-    for bucket in sorted(by_bucket.keys(), reverse=True)[:20]:
+    def print_bucket(bucket: int) -> None:
         from datetime import datetime, timezone
 
         label = datetime.fromtimestamp(bucket, tz=timezone.utc).strftime(
@@ -473,13 +486,17 @@ def _print_buckets(
         )
         print(f"\n[{label}]")
         ranked = sorted(by_bucket[bucket], key=lambda r: -(r["arg_tok"] + r["res_tok"]))
-        for r in ranked[:top]:
-            tot = r["arg_tok"] + r["res_tok"]
-            print(
-                f"  {r['tool_name']:<22} {r['calls']:>5}c "
-                f"args={commas(r['arg_tok']):>12} res={commas(r['res_tok']):>12} "
-                f"tot={commas(tot):>12}"
-            )
+        deque(map(print_bucket_row, ranked[:top]), maxlen=0)
+
+    def print_bucket_row(r: sqlite3.Row) -> None:
+        tot = r["arg_tok"] + r["res_tok"]
+        print(
+            f"  {r['tool_name']:<22} {r['calls']:>5}c "
+            f"args={commas(r['arg_tok']):>12} res={commas(r['res_tok']):>12} "
+            f"tot={commas(tot):>12}"
+        )
+
+    deque(map(print_bucket, sorted(by_bucket.keys(), reverse=True)[:20]), maxlen=0)
 
 
 # --------------------------------------------------------------------------- #
@@ -652,20 +669,21 @@ _SLOPPY_OP = re.compile(
 
 def _hashline_ops(inp: str) -> list[str]:
     """Op kinds in a hashline edit `input`, excluding body/recovery rows."""
-    ops: list[str] = []
-    for line in inp.splitlines():
+
+    def op_of(line: str) -> str | None:
         stripped = line.lstrip()
         if not stripped or stripped.startswith("+"):
-            continue
+            return None
         match = _HASHLINE_OP.fullmatch(line)
         if match:
-            ops.append(next(name.upper() for name, value in match.groupdict().items() if value))
-            continue
+            return next(name.upper() for name, value in match.groupdict().items() if value)
         match = _HISTORICAL_HASHLINE_OP.fullmatch(line)
         if match:
             op = match.group("op").upper()
-            ops.append(_HASHLINE_OP_ALIASES.get(op, op))
-    return ops
+            return _HASHLINE_OP_ALIASES.get(op, op)
+        return None
+
+    return [op for op in map(op_of, inp.splitlines()) if op is not None]
 
 
 def _detect_edit_format(tool_name: str, args_obj: dict | None) -> str:
@@ -760,25 +778,16 @@ def _classify_edit_args(
         else:
             edits = args_obj.get("edits")
             if isinstance(edits, list):
-                for op in edits:
-                    if not isinstance(op, dict):
-                        continue
-                    loc_val = op.get("loc")
-                    loc_shapes.append(
-                        _loc_shape(loc_val if isinstance(loc_val, str) else "")
-                    )
-                    v: list[str] = []
-                    if op.get("splice"):
-                        v.append("splice")
-                    if op.get("pre"):
-                        v.append("pre")
-                    if op.get("post"):
-                        v.append("post")
-                    if op.get("sed"):
-                        v.append("sed")
-                    if not v:
-                        v.append("none")
-                    verbs.append("+".join(v))
+                dict_ops = [op for op in edits if isinstance(op, dict)]
+                loc_shapes.extend(
+                    _loc_shape(loc if isinstance(loc := op.get("loc"), str) else "")
+                    for op in dict_ops
+                )
+                verbs.extend(
+                    "+".join(k for k in ("splice", "pre", "post", "sed") if op.get(k))
+                    or "none"
+                    for op in dict_ops
+                )
     return fmt, verbs, loc_shapes
 
 
@@ -823,7 +832,7 @@ def cmd_edits(args: argparse.Namespace) -> int:
     sessions = set()
     failed_samples: list[tuple[str, str, list[str], list[str], str]] = []
 
-    for r in rows:
+    def tally(r: sqlite3.Row) -> None:
         sessions.add(r["session_file"])
         tool = r["tool_name"]
         try:
@@ -837,12 +846,10 @@ def cmd_edits(args: argparse.Namespace) -> int:
         by_format[fmt] += 1
         status_by_tool[tool][status] += 1
         status_by_format[fmt][status] += 1
-        for v in verbs:
-            verb_count[v] += 1
-            fails_by_verb[v][status] += 1
-        for l in locs:
-            loc_count[l] += 1
-            fails_by_loc[l][status] += 1
+        verb_count.update(verbs)
+        deque(map(lambda v: fails_by_verb[v].update((status,)), verbs), maxlen=0)
+        loc_count.update(locs)
+        deque(map(lambda loc: fails_by_loc[loc].update((status,)), locs), maxlen=0)
 
         if status.startswith("fail") and len(failed_samples) < 8:
             text = r["result_text"] or ""
@@ -851,53 +858,79 @@ def cmd_edits(args: argparse.Namespace) -> int:
                 (tool, status, verbs, locs, truncate_line(first, 220))
             )
 
+    deque(map(tally, rows), maxlen=0)
+
+    def print_statuses(statuses: Counter) -> None:
+        deque(
+            (
+                print(f"    {st:<28} {n}")
+                for st, n in sorted(statuses.items(), key=lambda kv: -kv[1])
+            ),
+            maxlen=0,
+        )
+
     print("# Edit-tool usage")
     print(f"\nTotal tool calls: {len(rows)} (across {len(sessions)} sessions)")
 
     _print_counter("\n## By tool", by_tool)
     print("\n## Outcome by tool")
-    for tool in sorted(by_tool):
+    def print_tool_outcome(tool: str) -> None:
         print(f"\n  {tool} ({by_tool[tool]} calls):")
-        for st, n in sorted(status_by_tool[tool].items(), key=lambda kv: -kv[1]):
-            print(f"    {st:<28} {n}")
+        print_statuses(status_by_tool[tool])
+
+    deque(map(print_tool_outcome, sorted(by_tool)), maxlen=0)
 
     _print_counter("\n## edit verb distribution (per sub-edit)", verb_count)
     _print_counter("\n## edit locator shape distribution", loc_count)
 
     print("\n## Failure rate per verb shape")
-    for v, _ in verb_count.most_common():
-        total, failed = _fail_totals(fails_by_verb[v])
-        print(f"  {v:<20} {failed}/{total} failed ({pct(failed, total):.0f}%)")
+    def print_fail_rate(key: str, statuses: Counter) -> None:
+        total, failed = _fail_totals(statuses)
+        print(f"  {key:<20} {failed}/{total} failed ({pct(failed, total):.0f}%)")
+
+    deque(
+        (print_fail_rate(v, fails_by_verb[v]) for v, _ in verb_count.most_common()),
+        maxlen=0,
+    )
 
     print("\n## Failure rate per locator shape")
-    for l, _ in loc_count.most_common():
-        total, failed = _fail_totals(fails_by_loc[l])
-        print(f"  {l:<20} {failed}/{total} failed ({pct(failed, total):.0f}%)")
+    deque(
+        (print_fail_rate(loc, fails_by_loc[loc]) for loc, _ in loc_count.most_common()),
+        maxlen=0,
+    )
 
     _print_counter("\n## edit-tool argument-format usage", by_format)
 
     print("\n## Failure rate per argument format")
-    for f, _ in by_format.most_common():
+    def print_format_rate(f: str) -> None:
         total, failed = _fail_totals(status_by_format[f])
         print(f"  {f:<32} {failed:>6}/{total:<6} failed ({pct(failed, total):.0f}%)")
 
+    deque((print_format_rate(f) for f, _ in by_format.most_common()), maxlen=0)
+
     print("\n## Failure breakdown per top format")
-    for f, _ in by_format.most_common(8):
+
+    def print_format_breakdown(f: str) -> None:
         print(f"\n  {f} ({by_format[f]} total)")
-        for st, n in sorted(status_by_format[f].items(), key=lambda kv: -kv[1]):
-            print(f"    {st:<28} {n}")
+        print_statuses(status_by_format[f])
+
+    deque((print_format_breakdown(f) for f, _ in by_format.most_common(8)), maxlen=0)
 
     print("\n## Sample failed edits")
-    for tool, status, verbs, locs, snippet in failed_samples:
-        print(f"\n— {tool} [{status}] verbs={verbs} loc={locs}\n  result: {snippet}")
+    deque(
+        (
+            print(f"\n— {tool} [{status}] verbs={verbs} loc={locs}\n  result: {snippet}")
+            for tool, status, verbs, locs, snippet in failed_samples
+        ),
+        maxlen=0,
+    )
 
     return 0
 
 
 def _print_counter(header: str, c: Counter) -> None:
     print(header)
-    for k, v in c.most_common():
-        print(f"  {k:<32} {v}")
+    deque((print(f"  {k:<32} {v}") for k, v in c.most_common()), maxlen=0)
 
 
 def _fail_totals(c: Counter) -> tuple[int, int]:
@@ -978,8 +1011,10 @@ def cmd_followups(args: argparse.Namespace) -> int:
 
     # Index sections by (session_file, call_id).
     sec_by_call: dict[tuple[str, str], list[sqlite3.Row]] = defaultdict(list)
-    for s in section_rows:
-        sec_by_call[(s["session_file"], s["call_id"])].append(s)
+    deque(
+        map(lambda s: sec_by_call[(s["session_file"], s["call_id"])].append(s), section_rows),
+        maxlen=0,
+    )
 
     # Build per-(session, target_file) ordered list of (call_meta, section).
     by_session_file: dict[tuple[str, str], list[tuple[sqlite3.Row, sqlite3.Row]]] = (
@@ -990,32 +1025,31 @@ def cmd_followups(args: argparse.Namespace) -> int:
     payload_dups: list[dict] = []
     anchor_dups: list[dict] = []
 
-    for c in call_rows:
-        if c["success"] == 1:
-            total_successful_edits += 1
-            warns = json.loads(c["warnings"] or "[]")
-            seen: list[str] = []
-            for w in warns:
-                if w not in seen:
-                    seen.append(w)
-            if seen:
-                files_csv = ",".join(
-                    s["target_file"]
-                    for s in sec_by_call.get((c["session_file"], c["call_id"]), [])
-                )
-                for kind in seen:
-                    warning_hits.append(
-                        {
-                            "session": c["session_file"],
-                            "call_id": c["call_id"],
-                            "kind": kind,
-                            "files": files_csv,
-                            "input_len": c["raw_input_len"],
-                        }
-                    )
+    def visit_call(c: sqlite3.Row) -> None:
+        nonlocal total_successful_edits
         if c["success"] != 1:
-            continue
-        for s in sec_by_call.get((c["session_file"], c["call_id"]), []):
+            return
+        total_successful_edits += 1
+        warns = json.loads(c["warnings"] or "[]")
+        seen: list[str] = []
+        deque((seen.append(w) for w in warns if w not in seen), maxlen=0)
+        if seen:
+            files_csv = ",".join(
+                s["target_file"]
+                for s in sec_by_call.get((c["session_file"], c["call_id"]), [])
+            )
+            warning_hits.extend(
+                {
+                    "session": c["session_file"],
+                    "call_id": c["call_id"],
+                    "kind": kind,
+                    "files": files_csv,
+                    "input_len": c["raw_input_len"],
+                }
+                for kind in seen
+            )
+
+        def visit_section(s: sqlite3.Row) -> None:
             by_session_file[(c["session_file"], s["target_file"])].append((c, s))
             # Payload self-dup
             if s["longest_repeat_len"] >= 4:
@@ -1034,75 +1068,95 @@ def cmd_followups(args: argparse.Namespace) -> int:
                 dups = json.loads(s["dup_anchors"] or "[]")
             except Exception:
                 dups = []
-            for d in dups:
-                anchor_dups.append(
-                    {
-                        "session": c["session_file"],
-                        "call_id": c["call_id"],
-                        "files": d[2] if len(d) > 2 else s["target_file"],
-                        "anchor": d[0],
-                        "count": d[1],
-                    }
-                )
+            anchor_dups.extend(
+                {
+                    "session": c["session_file"],
+                    "call_id": c["call_id"],
+                    "files": d[2] if len(d) > 2 else s["target_file"],
+                    "anchor": d[0],
+                    "count": d[1],
+                }
+                for d in dups
+            )
+
+        deque(
+            map(visit_section, sec_by_call.get((c["session_file"], c["call_id"]), [])),
+            maxlen=0,
+        )
+
+    deque(map(visit_call, call_rows), maxlen=0)
 
     # (1) small-fix follow-ups + (3) same-locus re-edits.
     fix_hits: list[dict] = []
     locus_hits: list[dict] = []
-    for (session, target), entries in by_session_file.items():
-        for i in range(len(entries) - 1):
-            ac, asec = entries[i]
-            bc, bsec = entries[i + 1]
-            if ac["call_id"] == bc["call_id"]:
-                continue
-            first_size = asec["change_size"]
-            second_size = bsec["change_size"]
-            gap = max(0, (bc["timestamp"] - ac["timestamp"]) // 1000)
+    def compare_pair(
+        session: str,
+        target: str,
+        first: tuple[sqlite3.Row, sqlite3.Row],
+        second: tuple[sqlite3.Row, sqlite3.Row],
+    ) -> None:
+        ac, asec = first
+        bc, bsec = second
+        if ac["call_id"] == bc["call_id"]:
+            return
+        first_size = asec["change_size"]
+        second_size = bsec["change_size"]
+        gap = max(0, (bc["timestamp"] - ac["timestamp"]) // 1000)
 
-            # (1) small fix on big edit
-            if 0 < second_size <= args.max_fix and first_size > 2:
-                pl = _flatten_payload(bsec)
-                pattern = _classify_fix(bsec["deleted_lines"], pl)
-                summary = _render_section_summary(bsec, pl)
-                fix_hits.append(
+        # (1) small fix on big edit
+        if 0 < second_size <= args.max_fix and first_size > 2:
+            pl = _flatten_payload(bsec)
+            pattern = _classify_fix(bsec["deleted_lines"], pl)
+            summary = _render_section_summary(bsec, pl)
+            fix_hits.append(
+                {
+                    "session": session,
+                    "file": target,
+                    "first_call_id": ac["call_id"],
+                    "second_call_id": bc["call_id"],
+                    "first_size": first_size,
+                    "first_input_len": ac["raw_input_len"],
+                    "second_size": second_size,
+                    "pattern": pattern,
+                    "second_summary": summary,
+                    "gap_secs": gap,
+                }
+            )
+
+        # (3) same-locus re-edit (both > max-fix)
+        if (
+            first_size > 2
+            and second_size > args.max_fix
+            and asec["min_line"] is not None
+            and asec["max_line"] is not None
+            and bsec["min_line"] is not None
+            and bsec["max_line"] is not None
+        ):
+            a_lo, a_hi = asec["min_line"], asec["max_line"]
+            b_lo, b_hi = bsec["min_line"], bsec["max_line"]
+            if max(a_lo, b_lo) <= min(a_hi, b_hi):
+                locus_hits.append(
                     {
                         "session": session,
                         "file": target,
                         "first_call_id": ac["call_id"],
                         "second_call_id": bc["call_id"],
+                        "first_range": (a_lo, a_hi),
+                        "second_range": (b_lo, b_hi),
                         "first_size": first_size,
-                        "first_input_len": ac["raw_input_len"],
                         "second_size": second_size,
-                        "pattern": pattern,
-                        "second_summary": summary,
                         "gap_secs": gap,
                     }
                 )
 
-            # (3) same-locus re-edit (both > max-fix)
-            if (
-                first_size > 2
-                and second_size > args.max_fix
-                and asec["min_line"] is not None
-                and asec["max_line"] is not None
-                and bsec["min_line"] is not None
-                and bsec["max_line"] is not None
-            ):
-                a_lo, a_hi = asec["min_line"], asec["max_line"]
-                b_lo, b_hi = bsec["min_line"], bsec["max_line"]
-                if max(a_lo, b_lo) <= min(a_hi, b_hi):
-                    locus_hits.append(
-                        {
-                            "session": session,
-                            "file": target,
-                            "first_call_id": ac["call_id"],
-                            "second_call_id": bc["call_id"],
-                            "first_range": (a_lo, a_hi),
-                            "second_range": (b_lo, b_hi),
-                            "first_size": first_size,
-                            "second_size": second_size,
-                            "gap_secs": gap,
-                        }
-                    )
+    deque(
+        (
+            compare_pair(session, target, first, second)
+            for (session, target), entries in by_session_file.items()
+            for first, second in zip(entries, entries[1:])
+        ),
+        maxlen=0,
+    )
 
     if args.max_gap > 0:
         fix_hits = [h for h in fix_hits if h["gap_secs"] <= args.max_gap]
@@ -1124,12 +1178,15 @@ def cmd_followups(args: argparse.Namespace) -> int:
     print("=== heuristic followup hits ===")
     print(f"total hits: {commas(len(fix_hits))}")
     print("\nby pattern:")
-    for label, n in by_pattern.most_common():
-        print(f"  {label:<22} {n:>6}")
+    deque(
+        (print(f"  {label:<22} {n:>6}") for label, n in by_pattern.most_common()),
+        maxlen=0,
+    )
 
     shown = min(args.show, len(fix_hits))
     print(f"\n=== top {shown} hits (by first-edit input size) ===")
-    for h in fix_hits[:shown]:
+
+    def print_fix_hit(h: dict) -> None:
         print(
             f"[{h['pattern']}] {h['file']}  first={h['first_size']}L "
             f"({h['first_input_len']}B) → second={h['second_size']}L  gap={h['gap_secs']}s"
@@ -1140,12 +1197,14 @@ def cmd_followups(args: argparse.Namespace) -> int:
         )
         print(f"        fix: {h['second_summary']}")
 
+    deque(map(print_fix_hit, fix_hits[:shown]), maxlen=0)
+
     print("\n=== tool self-corrections ===")
     print(
         "(emitted as warnings on otherwise-successful edits — the tool caught what the model wrote)"
     )
     by_kind = Counter(w["kind"] for w in warning_hits)
-    for kind, n in by_kind.most_common():
+    def print_kind(kind: str, n: int) -> None:
         suffix = (
             (
                 f" ({pct(n, total_successful_edits):.2f}% of "
@@ -1156,18 +1215,23 @@ def cmd_followups(args: argparse.Namespace) -> int:
         )
         print(f"  {kind:<16} {n:>6}{suffix}")
 
+    deque((print_kind(kind, n) for kind, n in by_kind.most_common()), maxlen=0)
+
     warn_show = min(args.show, len(warning_hits))
     if warn_show:
         print(f"\n--- top {warn_show} self-correction examples (by input size) ---")
         sorted_warns = sorted(warning_hits, key=lambda w: -w["input_len"])
-        for w in sorted_warns[:warn_show]:
+
+        def print_warning(w: dict) -> None:
             print(f"[{w['kind']}] {truncate_line(w['files'], 80)}  ({w['input_len']}B)")
             print(f"        session={w['session']} call={w['call_id']}")
+
+        deque(map(print_warning, sorted_warns[:warn_show]), maxlen=0)
 
     print("\n=== same-locus re-edits (overlapping anchor ranges, both > max-fix) ===")
     print(f"hits: {commas(len(locus_hits))}")
     locus_show = min(args.show, len(locus_hits))
-    for h in locus_hits[:locus_show]:
+    def print_locus_hit(h: dict) -> None:
         print(
             f"{h['file']}  first={h['first_range'][0]}..{h['first_range'][1]} "
             f"({h['first_size']}L) → second={h['second_range'][0]}..{h['second_range'][1]} "
@@ -1178,6 +1242,8 @@ def cmd_followups(args: argparse.Namespace) -> int:
             f"        first_call={h['first_call_id']} second_call={h['second_call_id']}"
         )
 
+    deque(map(print_locus_hit, locus_hits[:locus_show]), maxlen=0)
+
     print(
         "\n=== payload self-duplication (model pasted same N-line chunk twice in one payload) ==="
     )
@@ -1186,19 +1252,23 @@ def cmd_followups(args: argparse.Namespace) -> int:
         f"({pct(len(payload_dups), total_successful_edits):.2f}% of "
         f"{commas(total_successful_edits)} successful edits)"
     )
-    for p in payload_dups[: args.show]:
+    def print_payload_dup(p: dict) -> None:
         print(f"k={p['repeat_len']} block={p['block_len']}L  {p['file']}")
         print(f"        session={p['session']} call={p['call_id']}")
         print(f"        sample: {p['sample']}")
 
+    deque(map(print_payload_dup, payload_dups[: args.show]), maxlen=0)
+
     print("\n=== same-anchor reused by multiple ops in one input ===")
     print(f"hits: {commas(len(anchor_dups))}")
-    for a in anchor_dups[: args.show]:
+    def print_anchor_dup(a: dict) -> None:
         print(
             f"anchor {a['anchor']} referenced {a['count']}x  "
             f"files={truncate_line(a['files'], 80)}"
         )
         print(f"        session={a['session']} call={a['call_id']}")
+
+    deque(map(print_anchor_dup, anchor_dups[: args.show]), maxlen=0)
 
     return 0
 
@@ -1208,10 +1278,7 @@ def _flatten_payload(section_row: sqlite3.Row) -> list[str]:
         blocks = json.loads(section_row["payload_blocks"] or "[]")
     except Exception:
         return []
-    out: list[str] = []
-    for b in blocks:
-        out.extend(b)
-    return out
+    return [line for b in blocks for line in b]
 
 
 def _block_len(section_row: sqlite3.Row, idx: int | None) -> int:

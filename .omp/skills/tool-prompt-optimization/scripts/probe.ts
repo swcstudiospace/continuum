@@ -85,11 +85,7 @@ function resolveModel(ref: string): Model<Api> {
 }
 
 function extractText(content: AssistantMessage["content"]): string {
-	let out = "";
-	for (const block of content) {
-		if (block.type === "text") out += block.text;
-	}
-	return out.trim();
+	return content.reduce((out, block) => (block.type === "text" ? out + block.text : out), "").trim();
 }
 
 function buildUserPrompt(name: string, schema: unknown, template: string): string {
@@ -210,14 +206,14 @@ async function main(): Promise<void> {
 		return;
 	}
 
-	for (const result of run.results) {
+	run.results.forEach(result => {
 		console.log(`\n############ ${result.model} ############`);
 		result.samples.forEach((s, i) => {
 			const tag = s.error ? `ERROR: ${s.error}` : `${s.stopReason}${formatUsage(s.usage)}`;
 			console.log(`\n----- sample ${i + 1}/${result.samples.length} [${tag}] -----`);
 			console.log(s.error ? "" : s.text);
 		});
-	}
+	});
 }
 
 if (import.meta.main) {

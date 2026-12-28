@@ -36,28 +36,28 @@ import {
 /** Every docs page's MDX frontmatter, keyed by slug ("" is /docs). */
 const metaBySlug = new Map<string, MdxMeta>();
 const PAGE_DIR = "./routes/docs/pages/";
-for (const [file, meta] of Object.entries(
-	import.meta.glob<MdxMeta>("./routes/docs/pages/*.mdx", { eager: true, import: "meta" }),
-)) {
-	const name = file.slice(PAGE_DIR.length, -".mdx".length);
-	const slug = name === "index" ? "" : name;
-	if (meta.slug !== slug) throw new Error(`${file}: frontmatter slug "${meta.slug}" must be "${slug}"`);
-	metaBySlug.set(slug, meta);
-}
+Object.entries(import.meta.glob<MdxMeta>("./routes/docs/pages/*.mdx", { eager: true, import: "meta" })).forEach(
+	([file, meta]) => {
+		const name = file.slice(PAGE_DIR.length, -".mdx".length);
+		const slug = name === "index" ? "" : name;
+		if (meta.slug !== slug) throw new Error(`${file}: frontmatter slug "${meta.slug}" must be "${slug}"`);
+		metaBySlug.set(slug, meta);
+	},
+);
 /* The sidebar (`nav.ts`) and the page files must agree exactly: a page
    missing from either side, or a header that disagrees with its sidebar
    entry, fails the prerender instead of shipping a broken link. */
-for (const page of flatPages) {
+flatPages.forEach(page => {
 	const meta = metaBySlug.get(page.path);
 	const file = `${PAGE_DIR}${page.path || "index"}.mdx`;
 	if (!meta) throw new Error(`nav.ts lists /docs/${page.path} but ${file} does not exist`);
 	if (meta.title !== page.title) throw new Error(`${file}: title "${meta.title}" must match nav.ts "${page.title}"`);
 	if (meta.group !== page.group) throw new Error(`${file}: group "${meta.group}" must match nav.ts "${page.group}"`);
-}
-for (const slug of metaBySlug.keys()) {
+});
+metaBySlug.forEach((_, slug) => {
 	if (!flatPages.some(p => p.path === slug))
 		throw new Error(`${PAGE_DIR}${slug || "index"}.mdx is missing from nav.ts`);
-}
+});
 
 /** One docs page as the Markdown export (`llms.txt`, `.md` copies) lists it, in sidebar order. */
 export type DocsPage = { path: string; group: string; title: string; summary: string; lede: string };
@@ -118,10 +118,12 @@ export async function renderRoute(url: string): Promise<{ html: string; head: st
 		</StrictMode>,
 	);
 	const decoder = new TextDecoder();
-	let raw = "";
-	for await (const chunk of prelude as unknown as AsyncIterable<Uint8Array | string>) {
-		raw += typeof chunk === "string" ? chunk : decoder.decode(chunk, { stream: true });
-	}
-	raw += decoder.decode();
+	const chunks = (prelude as unknown as AsyncIterable<Uint8Array | string>)[Symbol.asyncIterator]();
+	const collect = async (text: string): Promise<string> => {
+		const { done, value } = await chunks.next();
+		if (done) return text + decoder.decode();
+		return collect(text + (typeof value === "string" ? value : decoder.decode(value, { stream: true })));
+	};
+	const raw = await collect("");
 	return { html: stripInlineSeo(raw), head: renderToStaticMarkup(<Seo {...routeSeoFor(url, raw)} />) };
 }

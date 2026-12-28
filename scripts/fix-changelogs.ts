@@ -2,6 +2,17 @@
 
 import * as path from "node:path";
 import { $, Glob } from "bun";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first,
+	forAwait,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const CHANGELOG_GLOB = "packages/*/CHANGELOG.md";
 const ORDERED_SECTION_TITLES = ["Breaking Changes", "Added", "Changed", "Fixed", "Removed"] as const;
@@ -148,25 +159,43 @@ export function parseChangelog(content: string): ChangelogDocument {
 	const sections: ReleaseSection[] = [];
 	let index = 0;
 
-	while (index < numberedLines.length && !isReleaseHeading(numberedLines[index]?.text ?? "")) {
-		const line = numberedLines[index];
-		if (line) prefixLines.push(line);
-		index++;
+	{
+		const spin = (budget2: number): Break | undefined => {
+			if (!(index < numberedLines.length && !isReleaseHeading(numberedLines[index]?.text ?? ""))) return BREAK;
+			const line = numberedLines[index];
+			if (line) prefixLines.push(line);
+			index++;
+
+			return budget2 === 0 ? undefined : spin(budget2 - 1);
+		};
+		unfold(() => spin(64));
 	}
 
-	while (index < numberedLines.length) {
-		const headingLine = numberedLines[index];
-		if (!headingLine) break;
-		index++;
-
-		const bodyLines: NumberedLine[] = [];
-		while (index < numberedLines.length && !isReleaseHeading(numberedLines[index]?.text ?? "")) {
-			const line = numberedLines[index];
-			if (line) bodyLines.push(line);
+	{
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(index < numberedLines.length)) return BREAK;
+			const headingLine = numberedLines[index];
+			if (!headingLine) return BREAK;
 			index++;
-		}
 
-		sections.push(parseReleaseSection(headingLine.text, bodyLines));
+			const bodyLines: NumberedLine[] = [];
+			{
+				const spin2 = (budget4: number): Break | undefined => {
+					if (!(index < numberedLines.length && !isReleaseHeading(numberedLines[index]?.text ?? ""))) return BREAK;
+					const line = numberedLines[index];
+					if (line) bodyLines.push(line);
+					index++;
+
+					return budget4 === 0 ? undefined : spin2(budget4 - 1);
+				};
+				unfold(() => spin2(64));
+			}
+
+			sections.push(parseReleaseSection(headingLine.text, bodyLines));
+
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 
 	return { prefixLines, sections };
@@ -177,25 +206,43 @@ function parseReleaseSection(heading: string, bodyLines: readonly NumberedLine[]
 	const subsections: Subsection[] = [];
 	let index = 0;
 
-	while (index < bodyLines.length && !isSubsectionHeading(bodyLines[index]?.text ?? "")) {
-		const line = bodyLines[index];
-		if (line) leadingLines.push(line);
-		index++;
+	{
+		const spin4 = (budget5: number): Break | undefined => {
+			if (!(index < bodyLines.length && !isSubsectionHeading(bodyLines[index]?.text ?? ""))) return BREAK;
+			const line = bodyLines[index];
+			if (line) leadingLines.push(line);
+			index++;
+
+			return budget5 === 0 ? undefined : spin4(budget5 - 1);
+		};
+		unfold(() => spin4(64));
 	}
 
-	while (index < bodyLines.length) {
-		const headingLine = bodyLines[index];
-		if (!headingLine) break;
-		index++;
-
-		const lines: NumberedLine[] = [];
-		while (index < bodyLines.length && !isSubsectionHeading(bodyLines[index]?.text ?? "")) {
-			const line = bodyLines[index];
-			if (line) lines.push(line);
+	{
+		const spin6 = (budget6: number): Break | undefined => {
+			if (!(index < bodyLines.length)) return BREAK;
+			const headingLine = bodyLines[index];
+			if (!headingLine) return BREAK;
 			index++;
-		}
 
-		subsections.push({ title: parseSubsectionTitle(headingLine.text), lines });
+			const lines: NumberedLine[] = [];
+			{
+				const spin5 = (budget7: number): Break | undefined => {
+					if (!(index < bodyLines.length && !isSubsectionHeading(bodyLines[index]?.text ?? ""))) return BREAK;
+					const line = bodyLines[index];
+					if (line) lines.push(line);
+					index++;
+
+					return budget7 === 0 ? undefined : spin5(budget7 - 1);
+				};
+				unfold(() => spin5(64));
+			}
+
+			subsections.push({ title: parseSubsectionTitle(headingLine.text), lines });
+
+			return budget6 === 0 ? undefined : spin6(budget6 - 1);
+		};
+		unfold(() => spin6(64));
 	}
 
 	return {
@@ -209,8 +256,22 @@ function parseReleaseSection(heading: string, bodyLines: readonly NumberedLine[]
 function trimBlankLines(lines: readonly string[]): string[] {
 	let start = 0;
 	let end = lines.length;
-	while (start < end && lines[start]?.trim() === "") start++;
-	while (end > start && lines[end - 1]?.trim() === "") end--;
+	{
+		const spin7 = (budget8: number): Break | undefined => {
+			if (!(start < end && lines[start]?.trim() === "")) return BREAK;
+			start++;
+			return budget8 === 0 ? undefined : spin7(budget8 - 1);
+		};
+		unfold(() => spin7(64));
+	}
+	{
+		const spin8 = (budget9: number): Break | undefined => {
+			if (!(end > start && lines[end - 1]?.trim() === "")) return BREAK;
+			end--;
+			return budget9 === 0 ? undefined : spin8(budget9 - 1);
+		};
+		unfold(() => spin8(64));
+	}
 	return lines.slice(start, end);
 }
 
@@ -242,29 +303,42 @@ export function parseItems(lines: readonly NumberedLine[]): ParsedItem[] {
 	const items: ParsedItem[] = [];
 	let index = 0;
 
-	while (index < lines.length) {
-		const line = lines[index];
-		if (!line || !isListItemLine(line.text)) {
-			index++;
-			continue;
-		}
+	{
+		const spin10 = (budget10: number): Break | undefined => {
+			if (!(index < lines.length)) return BREAK;
+			{
+				const line = lines[index];
+				if (!line || !isListItemLine(line.text)) {
+					index++;
+					return budget10 === 0 ? undefined : spin10(budget10 - 1);
+				}
 
-		const start = index;
-		index++;
-		while (index < lines.length && !isListItemLine(lines[index]?.text ?? "")) {
-			index++;
-		}
+				const start = index;
+				index++;
+				{
+					const spin9 = (budget11: number): Break | undefined => {
+						if (!(index < lines.length && !isListItemLine(lines[index]?.text ?? ""))) return BREAK;
+						index++;
 
-		const itemLines = lines.slice(start, index);
-		const firstLine = itemLines[0];
-		const lastLine = itemLines[itemLines.length - 1];
-		if (firstLine && lastLine) {
-			items.push({
-				startLine: firstLine.lineNumber,
-				endLine: lastLine.lineNumber,
-				lines: trimBlankLines(numberedText(itemLines)),
-			});
-		}
+						return budget11 === 0 ? undefined : spin9(budget11 - 1);
+					};
+					unfold(() => spin9(64));
+				}
+
+				const itemLines = lines.slice(start, index);
+				const firstLine = itemLines[0];
+				const lastLine = itemLines[itemLines.length - 1];
+				if (firstLine && lastLine) {
+					items.push({
+						startLine: firstLine.lineNumber,
+						endLine: lastLine.lineNumber,
+						lines: trimBlankLines(numberedText(itemLines)),
+					});
+				}
+			}
+			return budget10 === 0 ? undefined : spin10(budget10 - 1);
+		};
+		unfold(() => spin10(64));
 	}
 
 	return items;
@@ -272,11 +346,22 @@ export function parseItems(lines: readonly NumberedLine[]): ParsedItem[] {
 
 export function lineRangeSet(items: readonly ParsedItem[]): Set<number> {
 	const lines = new Set<number>();
-	for (const item of items) {
-		for (let line = item.startLine; line <= item.endLine; line++) {
-			lines.add(line);
+	each(items, item => {
+		{
+			let cursor = item.startLine;
+			const spin11 = (line: number, budget12: number): Break | undefined => {
+				if (!(line <= item.endLine)) return BREAK;
+				lines.add(line);
+
+				if (budget12 === 0) {
+					cursor = line + 1;
+					return;
+				}
+				return spin11(line + 1, budget12 - 1);
+			};
+			unfold(() => spin11(cursor, 64));
 		}
-	}
+	});
 	return lines;
 }
 
@@ -287,23 +372,26 @@ function itemTextKey(itemLines: readonly string[]): string {
 function subsectionHasItem(subsection: Subsection, itemLines: readonly string[]): boolean {
 	const wanted = itemTextKey(itemLines);
 	if (!wanted) return true;
-	for (const item of parseItems(subsection.lines)) {
-		if (itemTextKey(item.lines) === wanted) return true;
+	{
+		const walked = first(parseItems(subsection.lines), (item): Returned<boolean> | undefined => {
+			if (itemTextKey(item.lines) === wanted) return returning(true);
+		});
+		if (walked) return walked.value;
 	}
 	return false;
 }
 
 function collectReleasedItemKeys(document: ChangelogDocument): Set<string> {
 	const keys = new Set<string>();
-	for (const section of document.sections) {
-		if (section.title === "Unreleased") continue;
-		for (const subsection of section.subsections) {
-			for (const item of parseItems(subsection.lines)) {
+	each(document.sections, section => {
+		if (section.title === "Unreleased") return;
+		each(section.subsections, subsection => {
+			each(parseItems(subsection.lines), item => {
 				const key = itemTextKey(item.lines);
 				if (key) keys.add(key);
-			}
-		}
-	}
+			});
+		});
+	});
 	return keys;
 }
 
@@ -321,17 +409,19 @@ function dropUnreleasedDuplicatesOfReleased(
 	const unreleased = document.sections.find(section => section.title === "Unreleased");
 	if (!unreleased) return 0;
 	const releasedKeys = collectReleasedItemKeys(document);
-	for (const key of historicalReleasedItemKeys) releasedKeys.add(key);
+	each(historicalReleasedItemKeys, key => {
+		releasedKeys.add(key);
+	});
 	if (releasedKeys.size === 0) return 0;
 
 	let dropped = 0;
-	for (const subsection of unreleased.subsections) {
+	each(unreleased.subsections, subsection => {
 		const duplicates = parseItems(subsection.lines).filter(item => releasedKeys.has(itemTextKey(item.lines)));
-		if (duplicates.length === 0) continue;
+		if (duplicates.length === 0) return;
 		const linesToRemove = lineRangeSet(duplicates);
 		subsection.lines = subsection.lines.filter(line => !linesToRemove.has(line.lineNumber));
 		dropped += duplicates.length;
-	}
+	});
 	return dropped;
 }
 
@@ -393,19 +483,19 @@ function normalizeSection(section: ReleaseSection): FixCounters {
 	const subsectionByTitle = new Map<string, Subsection>();
 	const normalizedSubsections: Subsection[] = [];
 
-	for (const subsection of section.subsections) {
+	each(section.subsections, subsection => {
 		const trimmedLines = compactAdjacentListSpacing(trimBlankLines(numberedText(subsection.lines)));
 
 		if (trimmedLines.length === 0) {
 			counters.removedEmptyHeadings++;
-			continue;
+			return;
 		}
 
 		const existing = subsectionByTitle.get(subsection.title);
 		if (existing) {
 			appendSubsectionLines(existing, trimmedLines);
 			counters.mergedDuplicateHeadings++;
-			continue;
+			return;
 		}
 
 		const normalized: Subsection = {
@@ -414,7 +504,7 @@ function normalizeSection(section: ReleaseSection): FixCounters {
 		};
 		subsectionByTitle.set(subsection.title, normalized);
 		normalizedSubsections.push(normalized);
-	}
+	});
 
 	if (section.title === "Unreleased") {
 		normalizedSubsections.sort((a, b) => titleOrder(a.title) - titleOrder(b.title));
@@ -446,9 +536,23 @@ function compareVersionTitlesDesc(left: string, right: string): number {
 	const leftParts = left.split(".").map(part => Number.parseInt(part, 10));
 	const rightParts = right.split(".").map(part => Number.parseInt(part, 10));
 	const limit = Math.max(leftParts.length, rightParts.length);
-	for (let index = 0; index < limit; index++) {
-		const difference = (rightParts[index] ?? 0) - (leftParts[index] ?? 0);
-		if (difference !== 0) return difference;
+	{
+		let cursor2 = 0;
+		const spin12 = (index: number, budget13: number): Returned<number> | Break | undefined => {
+			if (!(index < limit)) return BREAK;
+			const difference = (rightParts[index] ?? 0) - (leftParts[index] ?? 0);
+			if (difference !== 0) return returning(difference);
+
+			if (budget13 === 0) {
+				cursor2 = index + 1;
+				return;
+			}
+			return spin12(index + 1, budget13 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin12(cursor2, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
 	}
 	return 0;
 }
@@ -471,12 +575,12 @@ function rebuildReleasedSectionsFromHistory(
 	const unreleasedSections: ReleaseSection[] = [];
 	const releasedSections: ReleaseSection[] = [];
 	const seenTitles = new Set<string>();
-	for (const section of document.sections) {
+	each(document.sections, section => {
 		if (section.title === "Unreleased") {
 			unreleasedSections.push(section);
-			continue;
+			return;
 		}
-		if (seenTitles.has(section.title)) continue;
+		if (seenTitles.has(section.title)) return;
 		seenTitles.add(section.title);
 
 		const historical = historicalSectionsByTitle.get(section.title);
@@ -490,16 +594,16 @@ function rebuildReleasedSectionsFromHistory(
 					lines: syntheticLines(trimBlankLines(numberedText(subsection.lines))),
 				})),
 			});
-			continue;
+			return;
 		}
 
 		releasedSections.push(section);
-	}
+	});
 
-	for (const [title, section] of historicalSectionsByTitle) {
-		if (seenTitles.has(title)) continue;
+	each(historicalSectionsByTitle, ([title, section]) => {
+		if (seenTitles.has(title)) return;
 		releasedSections.push(cloneReleaseSection(section));
-	}
+	});
 
 	document.sections = [...unreleasedSections, ...releasedSections];
 	sortReleaseSections(document);
@@ -513,24 +617,30 @@ export function renderChangelog(document: ChangelogDocument): string {
 		output.push(...prefix, "");
 	}
 
-	for (const section of document.sections) {
+	each(document.sections, section => {
 		output.push(section.heading);
 		const leading = trimBlankLines(numberedText(section.leadingLines));
 		if (leading.length > 0) {
 			output.push("", ...leading);
 		}
 
-		for (const subsection of section.subsections) {
+		each(section.subsections, subsection => {
 			const lines = trimBlankLines(numberedText(subsection.lines));
-			if (lines.length === 0) continue;
+			if (lines.length === 0) return;
 			output.push("", `### ${subsection.title}`, "", ...lines);
-		}
+		});
 
 		output.push("");
-	}
+	});
 
-	while (output.length > 0 && output[output.length - 1] === "") {
-		output.pop();
+	{
+		const spin13 = (budget14: number): Break | undefined => {
+			if (!(output.length > 0 && output[output.length - 1] === "")) return BREAK;
+			output.pop();
+
+			return budget14 === 0 ? undefined : spin13(budget14 - 1);
+		};
+		unfold(() => spin13(64));
 	}
 	return `${output.join("\n")}\n`;
 }
@@ -548,11 +658,25 @@ function archiveLinkLine(changelogPath: string, commit: string): string {
 function splitArchiveFooter(content: string): { body: string; archiveLink: string | undefined } {
 	const lines = splitContentLines(content);
 	let end = lines.length;
-	while (end > 0 && (lines[end - 1] ?? "").trim() === "") end--;
+	{
+		const spin14 = (budget15: number): Break | undefined => {
+			if (!(end > 0 && (lines[end - 1] ?? "").trim() === "")) return BREAK;
+			end--;
+			return budget15 === 0 ? undefined : spin14(budget15 - 1);
+		};
+		unfold(() => spin14(64));
+	}
 	const last = lines[end - 1];
 	if (!last || !ARCHIVE_LINK_PATTERN.test(last)) return { body: content, archiveLink: undefined };
 	let bodyEnd = end - 1;
-	while (bodyEnd > 0 && (lines[bodyEnd - 1] ?? "").trim() === "") bodyEnd--;
+	{
+		const spin15 = (budget16: number): Break | undefined => {
+			if (!(bodyEnd > 0 && (lines[bodyEnd - 1] ?? "").trim() === "")) return BREAK;
+			bodyEnd--;
+			return budget16 === 0 ? undefined : spin15(budget16 - 1);
+		};
+		unfold(() => spin15(64));
+	}
 	return { body: `${lines.slice(0, bodyEnd).join("\n")}\n`, archiveLink: last };
 }
 
@@ -579,8 +703,19 @@ function collapseChangelogTail(
 
 	const lines = splitContentLines(content);
 	const headingLines: number[] = [];
-	for (let index = 0; index < lines.length; index++) {
-		if (isReleaseHeading(lines[index] ?? "")) headingLines.push(index);
+	{
+		let cursor3 = 0;
+		const spin16 = (index: number, budget17: number): Break | undefined => {
+			if (!(index < lines.length)) return BREAK;
+			if (isReleaseHeading(lines[index] ?? "")) headingLines.push(index);
+
+			if (budget17 === 0) {
+				cursor3 = index + 1;
+				return;
+			}
+			return spin16(index + 1, budget17 - 1);
+		};
+		unfold(() => spin16(cursor3, 64));
 	}
 	if (headingLines.length <= 2) return { content, collapsedReleases: 0 };
 
@@ -588,23 +723,49 @@ function collapseChangelogTail(
 	// oxlint-disable-next-line unicorn/no-new-array -- length preallocation
 	const cumulativeBytes = new Array<number>(lines.length + 1);
 	cumulativeBytes[0] = 0;
-	for (let index = 0; index < lines.length; index++) {
-		cumulativeBytes[index + 1] = (cumulativeBytes[index] ?? 0) + Buffer.byteLength(lines[index] ?? "", "utf8") + 1;
+	{
+		let index = 0;
+		const spin17 = (budget18: number): Break | undefined => {
+			if (!(index < lines.length)) return BREAK;
+			cumulativeBytes[index + 1] = (cumulativeBytes[index] ?? 0) + Buffer.byteLength(lines[index] ?? "", "utf8") + 1;
+
+			index++;
+			return budget18 === 0 ? undefined : spin17(budget18 - 1);
+		};
+		unfold(() => spin17(64));
 	}
 
 	const bodyEndBeforeLine = (headingLine: number): number => {
 		let end = headingLine;
-		while (end > 0 && (lines[end - 1] ?? "").trim() === "") end--;
+		{
+			const spin18 = (budget19: number): Break | undefined => {
+				if (!(end > 0 && (lines[end - 1] ?? "").trim() === "")) return BREAK;
+				end--;
+				return budget19 === 0 ? undefined : spin18(budget19 - 1);
+			};
+			unfold(() => spin18(64));
+		}
 		return end;
 	};
 
 	const budget = maxBytes - footerBytes;
 	let keptSections = 2;
-	for (let candidate = headingLines.length - 1; candidate >= 2; candidate--) {
-		if ((cumulativeBytes[bodyEndBeforeLine(headingLines[candidate] ?? 0)] ?? 0) <= budget) {
-			keptSections = candidate;
-			break;
-		}
+	{
+		let cursor4 = headingLines.length - 1;
+		const spin19 = (candidate: number, budget20: number): Break | undefined => {
+			if (!(candidate >= 2)) return BREAK;
+			if ((cumulativeBytes[bodyEndBeforeLine(headingLines[candidate] ?? 0)] ?? 0) <= budget) {
+				keptSections = candidate;
+				return BREAK;
+			}
+
+			if (budget20 === 0) {
+				cursor4 = candidate - 1;
+				return;
+			}
+			return spin19(candidate - 1, budget20 - 1);
+		};
+		unfold(() => spin19(cursor4, 64));
 	}
 
 	const bodyEnd = bodyEndBeforeLine(headingLines[keptSections] ?? 0);
@@ -625,34 +786,34 @@ function fixChangelogContent(
 
 	const droppedReleasedDuplicates = dropUnreleasedDuplicatesOfReleased(document, historicalReleasedItemKeys);
 
-	for (const section of document.sections) {
-		if (section.title === "Unreleased") continue;
+	each(document.sections, section => {
+		if (section.title === "Unreleased") return;
 
-		for (const subsection of section.subsections) {
+		each(section.subsections, subsection => {
 			const items = parseItems(subsection.lines).filter(item => promotableAddedItemStartLines.has(item.startLine));
-			if (items.length === 0) continue;
+			if (items.length === 0) return;
 
 			const linesToRemove = lineRangeSet(items);
 			subsection.lines = subsection.lines.filter(line => !linesToRemove.has(line.lineNumber));
 
 			unreleased ??= getOrCreateUnreleasedSection(document);
 			const targetSubsection = getOrCreateSubsection(unreleased, subsection.title);
-			for (const item of items) {
+			each(items, item => {
 				if (!subsectionHasItem(targetSubsection, item.lines)) {
 					appendSubsectionLines(targetSubsection, item.lines);
 				}
 				promotedItems++;
-			}
-		}
-	}
+			});
+		});
+	});
 
 	let mergedDuplicateHeadings = 0;
 	let removedEmptyHeadings = 0;
-	for (const section of document.sections) {
+	each(document.sections, section => {
 		const counters = normalizeSection(section);
 		mergedDuplicateHeadings += counters.mergedDuplicateHeadings;
 		removedEmptyHeadings += counters.removedEmptyHeadings;
-	}
+	});
 
 	sortReleaseSections(document);
 	const renderedContent = renderChangelog(document);
@@ -683,26 +844,26 @@ function collectPromotableAddedItemLines(diffText: string): Map<string, Set<numb
 	let currentPath = "";
 	let newLine = 0;
 	let hunkIndex = -1;
-	for (const rawLine of diffText.replace(/\r\n/g, "\n").split("\n")) {
+	each(diffText.replace(/\r\n/g, "\n").split("\n"), rawLine => {
 		if (rawLine.startsWith("+++ b/")) {
 			currentPath = rawLine.slice("+++ b/".length);
-			continue;
+			return;
 		}
 
 		if (rawLine.startsWith("diff --git ")) {
 			currentPath = "";
 			hunkIndex = -1;
-			continue;
+			return;
 		}
 
 		const hunkMatch = rawLine.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
 		if (hunkMatch) {
 			newLine = Number(hunkMatch[2]);
 			hunkIndex++;
-			continue;
+			return;
 		}
 
-		if (!currentPath || hunkIndex < 0 || rawLine.length === 0) continue;
+		if (!currentPath || hunkIndex < 0 || rawLine.length === 0) return;
 
 		const marker = rawLine[0];
 		const text = rawLine.slice(1);
@@ -722,7 +883,7 @@ function collectPromotableAddedItemLines(diffText: string): Map<string, Set<numb
 				});
 			}
 			newLine++;
-			continue;
+			return;
 		}
 
 		if (marker === "-") {
@@ -734,16 +895,16 @@ function collectPromotableAddedItemLines(diffText: string): Map<string, Set<numb
 					pairedWithAddition: false,
 				});
 			}
-			continue;
+			return;
 		}
 
 		if (marker === " ") {
 			newLine++;
 		}
-	}
+	});
 
 	const removalsByItem = new Map<string, RemovedItemOccurrence[]>();
-	for (const removal of removals) {
+	each(removals, removal => {
 		const key = itemKey(removal.path, removal.text);
 		const existing = removalsByItem.get(key);
 		if (existing) {
@@ -751,32 +912,32 @@ function collectPromotableAddedItemLines(diffText: string): Map<string, Set<numb
 		} else {
 			removalsByItem.set(key, [removal]);
 		}
-	}
+	});
 
-	for (const candidate of candidates) {
+	each(candidates, candidate => {
 		const sameItemRemovals = removalsByItem.get(itemKey(candidate.path, candidate.text));
 		const matchingRemoval = sameItemRemovals?.find(removal => !removal.pairedWithAddition);
 		if (matchingRemoval) {
 			matchingRemoval.pairedWithAddition = true;
 			candidate.pairedWithRemoval = true;
 		}
-	}
+	});
 
 	const unpairedRemovalCountByHunk = new Map<string, number>();
-	for (const removal of removals) {
-		if (removal.pairedWithAddition) continue;
+	each(removals, removal => {
+		if (removal.pairedWithAddition) return;
 		const key = hunkKey(removal.hunk);
 		unpairedRemovalCountByHunk.set(key, (unpairedRemovalCountByHunk.get(key) ?? 0) + 1);
-	}
+	});
 
 	const linesByPath = new Map<string, Set<number>>();
-	for (const candidate of candidates) {
+	each(candidates, candidate => {
 		const key = hunkKey(candidate.hunk);
-		if (candidate.pairedWithRemoval || addedReleaseHeadingHunks.has(key)) continue;
+		if (candidate.pairedWithRemoval || addedReleaseHeadingHunks.has(key)) return;
 		const unpairedRemovalCount = unpairedRemovalCountByHunk.get(key) ?? 0;
 		if (unpairedRemovalCount > 0) {
 			unpairedRemovalCountByHunk.set(key, unpairedRemovalCount - 1);
-			continue;
+			return;
 		}
 
 		const existing = linesByPath.get(candidate.path);
@@ -785,7 +946,7 @@ function collectPromotableAddedItemLines(diffText: string): Map<string, Set<numb
 		} else {
 			linesByPath.set(candidate.path, new Set([candidate.lineNumber]));
 		}
-	}
+	});
 
 	return linesByPath;
 }
@@ -871,15 +1032,15 @@ async function collectHistoricalReleaseRecovery(
 	const tags = await recoveryTags(repoRoot);
 	const recoveryByPath = new Map<string, HistoricalReleaseRecovery>();
 
-	for (const tag of tags) {
-		for (const changelogPath of paths) {
+	await eachAsync(tags, async tag => {
+		await eachAsync(paths, async changelogPath => {
 			const content = await gitMaybe(["show", `${tag}:${changelogPath}`], repoRoot);
-			if (content === undefined) continue;
+			if (content === undefined) return;
 
 			const document = parseChangelog(content);
 			let recovery = recoveryByPath.get(changelogPath);
-			for (const section of document.sections) {
-				if (section.title === "Unreleased" || !sectionHasContent(section)) continue;
+			each(document.sections, section => {
+				if (section.title === "Unreleased" || !sectionHasContent(section)) return;
 				if (!recovery) {
 					recovery = { itemKeys: new Set<string>(), sectionsByTitle: new Map<string, ReleaseSection>() };
 					recoveryByPath.set(changelogPath, recovery);
@@ -888,15 +1049,15 @@ async function collectHistoricalReleaseRecovery(
 					recovery.sectionsByTitle.set(section.title, cloneReleaseSection(section));
 				}
 				if (recovery.sectionsByTitle.get(section.title) !== undefined) {
-					for (const subsection of section.subsections) {
-						for (const item of parseItems(subsection.lines)) {
-							recovery.itemKeys.add(itemTextKey(item.lines));
-						}
-					}
+					each(section.subsections, subsection => {
+						each(parseItems(subsection.lines), item => {
+							recovery!.itemKeys.add(itemTextKey(item.lines));
+						});
+					});
 				}
-			}
-		}
-	}
+			});
+		});
+	});
 
 	return recoveryByPath;
 }
@@ -904,12 +1065,12 @@ async function collectHistoricalReleaseRecovery(
 export async function changelogPaths(repoRoot: string): Promise<string[]> {
 	const glob = new Glob(CHANGELOG_GLOB);
 	const paths: string[] = [];
-	for await (const changelogPath of glob.scan(repoRoot)) {
+	await forAwait(glob.scan(repoRoot), async changelogPath => {
 		const relative = path.isAbsolute(changelogPath) ? path.relative(repoRoot, changelogPath) : changelogPath;
 		// Repo-relative paths feed git pathspecs and GitHub archive URLs, so they
 		// must use `/` even when the glob reports Windows separators.
 		paths.push(relative.split(path.sep).join("/"));
-	}
+	});
 	paths.sort();
 	return paths;
 }
@@ -931,7 +1092,7 @@ export async function runChangelogFixer(options: RunChangelogFixerOptions = {}):
 		: new Map<string, HistoricalReleaseRecovery>();
 	const changedFiles: ChangedChangelogSummary[] = [];
 
-	for (const changelogPath of paths) {
+	await eachAsync(paths, async changelogPath => {
 		const absolutePath = path.join(repoRoot, changelogPath);
 		const rawContent = await Bun.file(absolutePath).text();
 		const { body: currentContent, archiveLink: existingArchiveLink } = splitArchiveFooter(rawContent);
@@ -968,7 +1129,7 @@ export async function runChangelogFixer(options: RunChangelogFixerOptions = {}):
 		}
 
 		const finalContent = archiveLink ? appendArchiveFooter(body, archiveLink) : body;
-		if (finalContent === rawContent) continue;
+		if (finalContent === rawContent) return;
 
 		changedFiles.push({
 			path: changelogPath,
@@ -982,7 +1143,7 @@ export async function runChangelogFixer(options: RunChangelogFixerOptions = {}):
 		if (options.write !== false) {
 			await Bun.write(absolutePath, finalContent);
 		}
-	}
+	});
 
 	return { since, changedFiles };
 }
@@ -998,42 +1159,50 @@ async function dirtyChangelogs(repoRoot: string): Promise<string[]> {
 
 function parseCliArgs(args: readonly string[]): CliOptions {
 	const options: CliOptions = { mode: "write", recover: false, pin: false, help: false };
-	for (let index = 0; index < args.length; index++) {
-		const arg = args[index];
-		switch (arg) {
-			case "--dry-run":
-				options.mode = "dry-run";
-				break;
-			case "--check":
-				options.mode = "check";
-				break;
-			case "--recover":
-				options.recover = true;
-				break;
-			case "--pin":
-				options.pin = true;
-				break;
-			case "--since": {
-				const value = args[index + 1];
-				if (!value) throw new Error("--since requires a tag or commit");
-				options.since = value;
-				index++;
-				break;
+	{
+		let index = 0;
+		const spin20 = (budget21: number): Break | undefined => {
+			if (!(index < args.length)) return BREAK;
+			const arg = args[index];
+			switch (arg) {
+				case "--dry-run":
+					options.mode = "dry-run";
+					break;
+				case "--check":
+					options.mode = "check";
+					break;
+				case "--recover":
+					options.recover = true;
+					break;
+				case "--pin":
+					options.pin = true;
+					break;
+				case "--since": {
+					const value = args[index + 1];
+					if (!value) throw new Error("--since requires a tag or commit");
+					options.since = value;
+					index++;
+					break;
+				}
+				case "--repo-root": {
+					const value = args[index + 1];
+					if (!value) throw new Error("--repo-root requires a path");
+					options.repoRoot = value;
+					index++;
+					break;
+				}
+				case "-h":
+				case "--help":
+					options.help = true;
+					break;
+				default:
+					throw new Error(`Unknown argument: ${arg}`);
 			}
-			case "--repo-root": {
-				const value = args[index + 1];
-				if (!value) throw new Error("--repo-root requires a path");
-				options.repoRoot = value;
-				index++;
-				break;
-			}
-			case "-h":
-			case "--help":
-				options.help = true;
-				break;
-			default:
-				throw new Error(`Unknown argument: ${arg}`);
-		}
+
+			index++;
+			return budget21 === 0 ? undefined : spin20(budget21 - 1);
+		};
+		unfold(() => spin20(64));
 	}
 	return options;
 }
@@ -1080,7 +1249,7 @@ function printSummary(result: RunChangelogFixerResult, mode: CliOptions["mode"])
 	}
 
 	console.log(`Fixed ${result.changedFiles.length} changelog(s) since ${result.since}${suffix}:`);
-	for (const file of result.changedFiles) {
+	each(result.changedFiles, file => {
 		const parts = [
 			`${file.promotedItems} promoted item(s)`,
 			`${file.mergedDuplicateHeadings} merged duplicate heading(s)`,
@@ -1091,7 +1260,7 @@ function printSummary(result: RunChangelogFixerResult, mode: CliOptions["mode"])
 			parts.push(`${file.collapsedReleases} collapsed release(s)`);
 		}
 		console.log(`  ${file.path}: ${parts.join(", ")}`);
-	}
+	});
 }
 
 async function main(): Promise<void> {

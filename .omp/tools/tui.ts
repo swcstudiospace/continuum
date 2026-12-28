@@ -36,6 +36,7 @@ import type * as KittyVt from "kitty-vt-wasm";
 import type { Color, KittyEvent, KittyTerminal } from "kitty-vt-wasm";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { BREAK, eachAsync, iterate, unfold, unfoldAsync } from "../../packages/continuum/src/unfold";
 
 /** Minimal slice of the host schema builder (`omp.zod`) this tool uses. */
 interface Schema {
@@ -232,16 +233,16 @@ async function loadCanvas() {
 		families.find((family) => /nerd font mono/i.test(family)) ??
 		families.find((family) => /nerd font/i.test(family));
 	if (nerd) stack.push(nerd);
-	for (const wanted of [
-		"Apple Braille",
-		"PingFang SC",
-		"Hiragino Sans",
-		"Noto Sans CJK SC",
-		"Apple Color Emoji",
-		"Noto Color Emoji",
-	]) {
-		if (families.includes(wanted)) stack.push(wanted);
-	}
+	stack.push(
+		...[
+			"Apple Braille",
+			"PingFang SC",
+			"Hiragino Sans",
+			"Noto Sans CJK SC",
+			"Apple Color Emoji",
+			"Noto Color Emoji",
+		].filter((wanted) => families.includes(wanted)),
+	);
 	canvasApi = {
 		create: mod.createCanvas,
 		load: mod.loadImage,
@@ -398,11 +399,14 @@ export class Screen {
 		const off = create(width, height);
 		const ctx = off.getContext("2d");
 		const data = ctx.createImageData(width, height);
-		for (let i = 0, j = 0; i < width * height; i++, j += channels) {
-			data.data[i * 4] = image.bytes[j];
-			data.data[i * 4 + 1] = image.bytes[j + 1];
-			data.data[i * 4 + 2] = image.bytes[j + 2];
-			data.data[i * 4 + 3] = channels === 4 ? image.bytes[j + 3] : 255;
+		const rgba = data.data;
+		if (channels === 4) {
+			rgba.set(image.bytes.subarray(0, width * height * 4));
+		} else {
+			rgba.forEach((_, k) => {
+				const channel = k & 3;
+				rgba[k] = channel === 3 ? 255 : image.bytes[(k >> 2) * 3 + channel];
+			});
 		}
 		ctx.putImageData(data, 0, 0);
 		return off;
@@ -420,14 +424,25 @@ export class Screen {
 		];
 		if (history > 0) {
 			const total = term.scrollbackLength;
-			for (let i = Math.max(0, total - history); i < total; i++) {
-				out.push(
-					`┆${(term.scrollbackLine(i) ?? "").replace(PLACEHOLDER_RE, "▒")}`,
-				);
-			}
+			iterate(
+				Math.max(0, total - history),
+				(i) => i < total,
+				(i) => i + 1,
+				(i) => {
+					out.push(
+						`┆${(term.scrollbackLine(i) ?? "").replace(PLACEHOLDER_RE, "▒")}`,
+					);
+				},
+			);
 		}
-		for (let y = 0; y < term.rows; y++)
-			out.push(`│${term.line(y).replace(PLACEHOLDER_RE, "▒")}`);
+		iterate(
+			0,
+			(y) => y < term.rows,
+			(y) => y + 1,
+			(y) => {
+				out.push(`│${term.line(y).replace(PLACEHOLDER_RE, "▒")}`);
+			},
+		);
 		return out.join("\n");
 	}
 
@@ -468,62 +483,73 @@ export class Screen {
 			row: number;
 			col: number;
 		}[] = [];
-		for (let y = 0; y < rows; y++) {
-			for (let x = 0; x < cols; x++) {
-				const cell = term.cell(x, y);
-				// Wide-char continuations are drawn by their lead cell.
-				if (!cell || cell.wideTrail) continue;
-				let fg = this.#rgb(cell.fg, defFg);
-				let bg = cell.bg ? this.#rgb(cell.bg, defBg) : null;
-				if (cell.reverse) {
-					const swap = fg;
-					fg = bg ?? defBg;
-					bg = swap;
-				}
-				if (cell.dim) fg = lerpColor(fg, bg ?? defBg, 0.45);
-				const span = cell.wide ? 2 : 1;
-				const px = x * CW;
-				const py = y * CH;
-				if (bg !== null) {
-					ctx.fillStyle = css(bg);
-					ctx.fillRect(px, py, span * CW, CH);
-				}
-				if (cell.ch.codePointAt(0) === 0x10eeee) {
-					// Image placeholder: fg encodes the image id, combining
-					// diacritics the tile row/col; omitted diacritics continue
-					// the previous cell's run (kitty spec).
-					const id = cell.fg
-						? "rgb" in cell.fg
-							? cell.fg.rgb
-							: cell.fg.index
-						: 0;
-					const row = rowcolIndex.get(cell.combining[0]?.codePointAt(0) ?? -1);
-					const col = rowcolIndex.get(cell.combining[1]?.codePointAt(0) ?? -1);
-					const prev = holders.at(-1);
-					const run = prev && prev.id === id && prev.py === py;
-					holders.push({
-						px,
-						py,
-						id,
-						row: row ?? (run ? prev.row : 0),
-						col: col ?? (run ? prev.col + 1 : 0),
-					});
-					continue;
-				}
-				cells.push({
+		const paintCell = (x: number, y: number) => {
+			const cell = term.cell(x, y);
+			// Wide-char continuations are drawn by their lead cell.
+			if (!cell || cell.wideTrail) return;
+			let fg = this.#rgb(cell.fg, defFg);
+			let bg = cell.bg ? this.#rgb(cell.bg, defBg) : null;
+			if (cell.reverse) {
+				const swap = fg;
+				fg = bg ?? defBg;
+				bg = swap;
+			}
+			if (cell.dim) fg = lerpColor(fg, bg ?? defBg, 0.45);
+			const span = cell.wide ? 2 : 1;
+			const px = x * CW;
+			const py = y * CH;
+			if (bg !== null) {
+				ctx.fillStyle = css(bg);
+				ctx.fillRect(px, py, span * CW, CH);
+			}
+			if (cell.ch.codePointAt(0) === 0x10eeee) {
+				// Image placeholder: fg encodes the image id, combining
+				// diacritics the tile row/col; omitted diacritics continue
+				// the previous cell's run (kitty spec).
+				const id = cell.fg
+					? "rgb" in cell.fg
+						? cell.fg.rgb
+						: cell.fg.index
+					: 0;
+				const row = rowcolIndex.get(cell.combining[0]?.codePointAt(0) ?? -1);
+				const col = rowcolIndex.get(cell.combining[1]?.codePointAt(0) ?? -1);
+				const prev = holders.at(-1);
+				const run = prev && prev.id === id && prev.py === py;
+				holders.push({
 					px,
 					py,
-					ch: cell.ch ? cell.ch + cell.combining.join("") : " ",
-					fg,
-					deco: cell.decorationFg ? this.#rgb(cell.decorationFg, fg) : fg,
-					bold: cell.bold,
-					italic: cell.italic,
-					underline: cell.underline,
-					strike: cell.strikethrough,
-					span,
+					id,
+					row: row ?? (run ? prev.row : 0),
+					col: col ?? (run ? prev.col + 1 : 0),
 				});
+				return;
 			}
-		}
+			cells.push({
+				px,
+				py,
+				ch: cell.ch ? cell.ch + cell.combining.join("") : " ",
+				fg,
+				deco: cell.decorationFg ? this.#rgb(cell.decorationFg, fg) : fg,
+				bold: cell.bold,
+				italic: cell.italic,
+				underline: cell.underline,
+				strike: cell.strikethrough,
+				span,
+			});
+		};
+		iterate(
+			0,
+			(y) => y < rows,
+			(y) => y + 1,
+			(y) => {
+				iterate(
+					0,
+					(x) => x < cols,
+					(x) => x + 1,
+					(x) => paintCell(x, y),
+				);
+			},
+		);
 		// Decode every image referenced by a placement or placeholder cell.
 		const placements = term.graphicsPlacements();
 		const drawable = new Map<
@@ -531,15 +557,15 @@ export class Screen {
 			CanvasModule.Image | CanvasModule.Canvas
 		>();
 		const wanted = new Set(holders.map((holder) => holder.id));
-		for (const placement of placements) {
+		placements.forEach((placement) => {
 			if (!placement.unicodePlacement) wanted.add(placement.imageId);
-		}
-		for (const id of wanted) {
+		});
+		await eachAsync(wanted, async (id) => {
 			const stored = this.#images.get(id);
-			if (!stored) continue;
+			if (!stored) return;
 			const image = await this.#decodeImage(create, load, stored);
 			if (image) drawable.set(id, image);
-		}
+		});
 		const direct = placements
 			.filter((placement) => !placement.unicodePlacement)
 			.sort((a, b) => a.zIndex - b.zIndex);
@@ -559,20 +585,10 @@ export class Screen {
 			);
 		};
 		// kitty z-order: negative z-index draws under text, the rest above.
-		for (const placement of direct)
+		direct.forEach((placement) => {
 			if (placement.zIndex < 0) drawDirect(placement);
-		for (const {
-			px,
-			py,
-			ch,
-			fg,
-			deco,
-			bold,
-			italic,
-			underline,
-			strike,
-			span,
-		} of cells) {
+		});
+		cells.forEach(({ px, py, ch, fg, deco, bold, italic, underline, strike, span }) => {
 			if (underline) {
 				// Coarse style fidelity: double gets two bars; straight,
 				// curly, dotted, and dashed all render as one.
@@ -586,7 +602,7 @@ export class Screen {
 			}
 			ctx.fillStyle = css(fg);
 			if (strike) ctx.fillRect(px, py + 15, span * CW, 2);
-			if (ch === " ") continue;
+			if (ch === " ") return;
 			const cp = ch.codePointAt(0) ?? 0;
 			if (cp >= 0xe0b0 && cp <= 0xe0b3) {
 				// Powerline separators as vector paths: font metrics leave
@@ -609,19 +625,20 @@ export class Screen {
 					ctx.strokeStyle = css(fg);
 					ctx.stroke();
 				}
-				continue;
+				return;
 			}
 			ctx.font =
 				`${italic ? "italic " : ""}${bold ? "bold " : ""}` +
 				`${FONT_PX}px ${stack}`;
 			ctx.fillText(ch, px, py + BASELINE);
-		}
-		for (const placement of direct)
+		});
+		direct.forEach((placement) => {
 			if (placement.zIndex >= 0) drawDirect(placement);
+		});
 		// Placeholder tiles: scale each image to its virtual grid (or the max
 		// extent seen) and draw the cell's slice.
 		const grids = new Map<number, { cols: number; rows: number }>();
-		for (const placement of placements) {
+		placements.forEach((placement) => {
 			if (
 				placement.unicodePlacement &&
 				placement.numCols &&
@@ -632,17 +649,17 @@ export class Screen {
 					rows: placement.numRows,
 				});
 			}
-		}
-		for (const holder of holders) {
+		});
+		holders.forEach((holder) => {
 			const grid = grids.get(holder.id) ?? { cols: 0, rows: 0 };
 			grid.cols = Math.max(grid.cols, holder.col + 1);
 			grid.rows = Math.max(grid.rows, holder.row + 1);
 			grids.set(holder.id, grid);
-		}
-		for (const holder of holders) {
+		});
+		holders.forEach((holder) => {
 			const image = drawable.get(holder.id);
 			const grid = grids.get(holder.id);
-			if (!image || !grid) continue;
+			if (!image || !grid) return;
 			const sw = image.width / grid.cols;
 			const sh = image.height / grid.rows;
 			ctx.drawImage(
@@ -656,7 +673,7 @@ export class Screen {
 				CW,
 				CH,
 			);
-		}
+		});
 		const cursor = term.cursor;
 		if (cursor.visible) {
 			ctx.globalAlpha = 0.4;
@@ -716,10 +733,12 @@ function capture(session: Session, chunk: Uint8Array) {
 	session.raw.push(bytes);
 	session.rawBytes += bytes.length;
 	// Cap the capture at 8 MiB, dropping the oldest chunks.
-	while (session.rawBytes > 8 * 1024 * 1024 && session.raw.length > 1) {
+	unfold(() => {
+		if (session.rawBytes <= 8 * 1024 * 1024 || session.raw.length <= 1) return BREAK;
 		session.rawBytes -= session.raw[0].length;
 		session.raw.shift();
-	}
+		return undefined;
+	});
 }
 
 function connectSocket(
@@ -806,10 +825,10 @@ function sleep(ms: number): Promise<null> {
 function disposeSession(session: Session) {
 	session.closed = true;
 	session.screen.onReply = null;
-	for (const waiter of session.waiters.splice(0)) {
+	session.waiters.splice(0).forEach((waiter) => {
 		clearTimeout(waiter.timer);
 		waiter.reject(new Error("Session stopped"));
-	}
+	});
 	session.sock?.destroy();
 	session.sock = null;
 	try {
@@ -914,7 +933,7 @@ function renderTree(node: unknown, depth: number, out: string[]) {
 	);
 	const children = field(node, "children");
 	if (Array.isArray(children)) {
-		for (const child of children) renderTree(child, depth + 1, out);
+		children.forEach((child) => renderTree(child, depth + 1, out));
 	}
 }
 
@@ -934,35 +953,36 @@ function count(haystack: Buffer, needle: string): number {
 	const bytes = Buffer.from(needle, "latin1");
 	let total = 0;
 	let from = 0;
-	for (;;) {
+	return unfold(() => {
 		const index = haystack.indexOf(bytes, from);
 		if (index < 0) return total;
 		total += 1;
 		from = index + bytes.length;
-	}
+		return undefined;
+	});
 }
 
 /** Escapes control bytes so raw terminal output is printable. */
 function visible(bytes: Buffer): string {
-	let out = "";
-	for (const byte of bytes) {
-		if (byte === 0x1b) out += "\\e";
-		else if (byte === 0x0a) out += "\n";
-		else if (byte === 0x0d) out += "\\r";
-		else if (byte < 0x20 || byte === 0x7f)
-			out += `\\x${byte.toString(16).padStart(2, "0")}`;
-		else out += String.fromCharCode(byte);
-	}
-	return out;
+	return bytes.reduce((out, byte) => {
+		if (byte === 0x1b) return out + "\\e";
+		if (byte === 0x0a) return out + "\n";
+		if (byte === 0x0d) return out + "\\r";
+		if (byte < 0x20 || byte === 0x7f) return out + `\\x${byte.toString(16).padStart(2, "0")}`;
+		return out + String.fromCharCode(byte);
+	}, "");
 }
 
 /** Unescapes `\e`, `\r`, `\n`, `\t`, and `\xNN` in a `send` payload. */
 function unescapeBytes(text: string): Buffer {
 	const out: number[] = [];
-	for (let index = 0; index < text.length; index++) {
+	let index = 0;
+	unfold(() => {
+		if (index >= text.length) return BREAK;
 		if (text[index] !== "\\") {
 			out.push(...Buffer.from(text[index], "utf8"));
-			continue;
+			index++;
+			return undefined;
 		}
 		const next = text[index + 1];
 		if (next === "e") {
@@ -983,7 +1003,9 @@ function unescapeBytes(text: string): Buffer {
 		} else {
 			out.push(0x5c);
 		}
-	}
+		index++;
+		return undefined;
+	});
 	return Buffer.from(out);
 }
 
@@ -1236,7 +1258,7 @@ const factory = (omp: ToolHost) => {
 					active.exitError = error;
 				},
 			);
-			for (const chunk of pending) capture(session, chunk);
+			pending.forEach((chunk) => capture(active, chunk));
 			pending.length = 0;
 			sessions.set(name, session);
 
@@ -1259,16 +1281,19 @@ const factory = (omp: ToolHost) => {
 				// The socket binds at terminal entry, before the first frame
 				// paints; retry until the snapshot exists so `start` reliably
 				// returns the opening screenshot.
-				let shot = await request(session, { op: "text" });
-				while (
-					shot.ok === false &&
-					String(shot.error ?? "").includes("no frame painted yet") &&
-					session.exit === null &&
-					Date.now() < deadline
-				) {
+				let shot = await request(active, { op: "text" });
+				await unfoldAsync(async () => {
+					if (
+						shot.ok !== false ||
+						!String(shot.error ?? "").includes("no frame painted yet") ||
+						active.exit !== null ||
+						Date.now() >= deadline
+					)
+						return BREAK;
 					await sleep(50);
-					shot = await request(session, { op: "text" });
-				}
+					shot = await request(active, { op: "text" });
+					return undefined;
+				});
 				text += `\n${screenshotText(shot)}`;
 			} else {
 				text +=
@@ -1450,14 +1475,14 @@ const factory = (omp: ToolHost) => {
 					renderTree(field(response.tree, "root"), 0, out);
 					const overlays = field(response.tree, "overlays");
 					if (Array.isArray(overlays)) {
-						for (const layer of overlays) {
+						overlays.forEach((layer) => {
 							out.push(
 								`overlay #${field(layer, "overlay")} ` +
 									`band=${JSON.stringify(field(layer, "band"))}` +
 									`${field(layer, "hidden") === true ? " hidden" : ""}`,
 							);
 							renderTree(field(layer, "root"), 1, out);
-						}
+						});
 					}
 					return reply(out.join("\n"), response);
 				}
@@ -1553,10 +1578,10 @@ const factory = (omp: ToolHost) => {
 					const session = need(params.name);
 					const blob = Buffer.concat(session.raw);
 					const stats: Record<string, number> = { bytes: blob.length };
-					for (const key in SEQUENCES) {
-						const total = count(blob, SEQUENCES[key]);
+					Object.entries(SEQUENCES).forEach(([key, sequence]) => {
+						const total = count(blob, sequence);
 						if (total > 0) stats[key] = total;
-					}
+					});
 					if (params.clear) {
 						session.raw = [];
 						session.rawBytes = 0;
@@ -1575,14 +1600,14 @@ const factory = (omp: ToolHost) => {
 
 		onSession(event: { reason?: string }) {
 			if (event.reason === "shutdown") {
-				for (const session of sessions.values()) {
+				sessions.forEach((session) => {
 					try {
 						session.proc.kill("SIGKILL");
 						disposeSession(session);
 					} catch {
 						// Best-effort teardown.
 					}
-				}
+				});
 				sessions.clear();
 			}
 		},

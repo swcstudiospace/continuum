@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import difflib
+import itertools
 import json
 import os
 import shutil
@@ -15,6 +16,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
@@ -554,10 +556,13 @@ class VerbosePrinter:
                 self._open_kind = kind
 
             parts = delta.splitlines(keepends=True)
-            for index, part in enumerate(parts):
+
+            def write_part(index: int, part: str) -> None:
                 if index > 0:
                     sys.stderr.write(self._prefix(kind))
                 sys.stderr.write(part)
+
+            deque(map(write_part, itertools.count(), parts), maxlen=0)
 
             if delta.endswith("\n"):
                 self._open_kind = None
@@ -584,9 +589,10 @@ class VerbosePrinter:
         if not isinstance(content, list):
             return
 
-        for content_index, block in enumerate(content):
+
+        def emit_block(content_index: int, block: Any) -> None:
             if not isinstance(block, dict):
-                continue
+                return
 
             block_type = block.get("type")
             if block_type == "text":
@@ -596,15 +602,17 @@ class VerbosePrinter:
                 text = block.get("thinking")
                 kind = "thinking"
             else:
-                continue
+                return
 
             if not isinstance(text, str) or not text:
-                continue
+                return
 
             key = (kind, content_index)
             seen = self._seen_block_lengths.get(key, 0)
             if seen < len(text):
                 self.emit_delta(kind, text[seen:], content_index)
+
+        deque(map(emit_block, itertools.count(), content), maxlen=0)
 
     def emit_redacted_thinking_notice(self, message: dict[str, Any]) -> None:
         content = message.get("content")
@@ -719,8 +727,7 @@ def install_verbose_logging(
     ]
 
     def cleanup() -> None:
-        for remove in reversed(removers):
-            remove()
+        deque(map(lambda remove: remove(), reversed(removers)), maxlen=0)
         printer.flush()
 
     return cleanup
@@ -778,7 +785,10 @@ def run_benchmark_for_model(
             tool_count_remover = client.on_tool_execution_start(handle_tool_count)
 
             try:
-                for turn in range(1, max_turns + 1):
+
+                def attempt(turn: int) -> bool:
+                    """Run one prompt turn; true once the file matches."""
+                    nonlocal prompt_attempts, success
                     prompt_attempts = turn
 
                     if turn == 1:
@@ -799,12 +809,15 @@ def run_benchmark_for_model(
                             client.wait_for_idle(timeout=10)
                         except Exception:
                             pass
-                        continue
+                        return False
 
                     current_content = test_file.read_text()
                     if current_content.strip() == EXPECTED_CONTENT.strip():
                         success = True
-                        break
+                        return True
+                    return False
+
+                any(attempt(turn) for turn in range(1, max_turns + 1))
 
                 stats = client.get_session_stats()
                 token_input = stats.tokens.input
@@ -851,32 +864,33 @@ async def run_all(
 
     selected_models = args.models or MODELS
 
-    tasks = []
-    for model in selected_models:
+
+    def schedule(model: str) -> Any:
         model_slug = model.replace("/", "_")
         workspace = workspace_root / model_slug
         workspace.mkdir(parents=True, exist_ok=True)
         print(f"Starting benchmark for {model}...", file=sys.stderr)
-        tasks.append(
-            asyncio.to_thread(
-                run_benchmark_for_model,
-                spec=spec,
-                model=model,
-                omp_bin=omp_bin,
-                workspace=workspace,
-                timeout=args.timeout,
-                log_mode="verbose"
-                if args.verbose
-                else ("print" if args.print else None),
-                thinking=args.thinking,
-                max_turns=args.max_turns,
-            )
+        return asyncio.to_thread(
+            run_benchmark_for_model,
+            spec=spec,
+            model=model,
+            omp_bin=omp_bin,
+            workspace=workspace,
+            timeout=args.timeout,
+            log_mode="verbose"
+            if args.verbose
+            else ("print" if args.print else None),
+            thinking=args.thinking,
+            max_turns=args.max_turns,
         )
+
+    tasks = [schedule(model) for model in selected_models]
 
     benchmark_results = await asyncio.gather(*tasks, return_exceptions=True)
 
     results: dict[str, dict[str, Any]] = {}
-    for model, result in zip(selected_models, benchmark_results):
+
+    def record(model: str, result: Any) -> None:
         if isinstance(result, Exception):
             results[model] = {
                 "tokens_in": 0,
@@ -889,7 +903,7 @@ async def run_all(
                 "error": f"{type(result).__name__}: {result}",
             }
             print(f"  {model}: error - {result}", file=sys.stderr)
-            continue
+            return
 
         results[model] = {
             "tokens_in": result.token_input,
@@ -903,6 +917,8 @@ async def run_all(
         }
         status = "success" if result.success else "failed"
         print(f"  {model}: {status} in {result.turns_used} turns", file=sys.stderr)
+
+    deque(map(record, selected_models, benchmark_results), maxlen=0)
 
     return results
 

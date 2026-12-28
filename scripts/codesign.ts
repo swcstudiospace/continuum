@@ -31,6 +31,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { rootCertificates } from "node:tls";
 import { parseArgs } from "node:util";
+import { type Break, type Returned, BREAK, each, returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** SSL.com's public RFC 3161 timestamp authority. */
 export const DEFAULT_TSA_URL = "http://ts.ssl.com";
@@ -300,14 +301,22 @@ async function request(url: string, { body, token }: { body?: object; token?: st
  * DNS, timeout) or answers 429 or 5xx; any other reply or error returns at once.
  */
 async function retryTransient<T extends { status: number }>(attempt: () => Promise<T>): Promise<T> {
-	for (let delay = 1_000; ; delay *= 3) {
-		try {
-			const reply = await attempt();
-			if (delay > 9_000 || (reply.status !== 429 && reply.status < 500)) return reply;
-		} catch (error) {
-			if (delay > 9_000 || !(error instanceof TypeError || (error instanceof Error && "code" in error))) throw error;
-		}
-		await Bun.sleep(delay);
+	{
+		let delay = 1_000;
+		return (
+			await unfoldAsync(async (): Promise<Returned<T> | undefined> => {
+				try {
+					const reply = await attempt();
+					if (delay > 9_000 || (reply.status !== 429 && reply.status < 500)) return returning(reply);
+				} catch (error) {
+					if (delay > 9_000 || !(error instanceof TypeError || (error instanceof Error && "code" in error)))
+						throw error;
+				}
+				await Bun.sleep(delay);
+
+				delay *= 3;
+			})
+		).value;
 	}
 }
 
@@ -348,14 +357,17 @@ function secret(value: string): string {
 
 /** `text` with every registered secret, raw or JSON-escaped (as a server would echo it), replaced by `***`. */
 function redact(text: string): string {
-	for (const value of SECRETS)
+	each(SECRETS, value => {
 		text = text.replaceAll(value, "***").replaceAll(JSON.stringify(value).slice(1, -1), "***");
+	});
 	return text;
 }
 
 function field(json: unknown, keys: readonly string[]): unknown {
 	let value = json;
-	for (const key of keys) value = typeof value === "object" && value !== null ? Reflect.get(value, key) : undefined;
+	each(keys, key => {
+		value = typeof value === "object" && value !== null ? Reflect.get(value, key) : undefined;
+	});
 	return value;
 }
 
@@ -383,7 +395,16 @@ function tlv(tag: number, ...content: Uint8Array[]): Buffer {
 	if (length < 0x80) header.push(length);
 	else {
 		const octets: number[] = [];
-		for (let rest = length; rest > 0; rest = Math.floor(rest / 256)) octets.unshift(rest & 0xff);
+		{
+			let rest = length;
+			const spin = (budget: number): Break | undefined => {
+				if (!(rest > 0)) return BREAK;
+				octets.unshift(rest & 0xff);
+				rest = Math.floor(rest / 256);
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
+		}
 		header.push(0x80 | octets.length, ...octets);
 	}
 	return Buffer.concat([Uint8Array.from(header), ...content]);
@@ -409,11 +430,20 @@ const der = {
 	oid(dotted: string) {
 		const [first, second, ...rest] = dotted.split(".").map(Number);
 		const octets: number[] = [];
-		for (const arc of [first * 40 + second, ...rest]) {
+		each([first * 40 + second, ...rest], arc => {
 			const septets = [arc & 0x7f];
-			for (let high = arc >>> 7; high > 0; high >>>= 7) septets.unshift((high & 0x7f) | 0x80);
+			{
+				let high = arc >>> 7;
+				const spin2 = (budget2: number): Break | undefined => {
+					if (!(high > 0)) return BREAK;
+					septets.unshift((high & 0x7f) | 0x80);
+					high >>>= 7;
+					return budget2 === 0 ? undefined : spin2(budget2 - 1);
+				};
+				unfold(() => spin2(64));
+			}
 			octets.push(...septets);
-		}
+		});
 		return tlv(0x06, Uint8Array.from(octets));
 	},
 };
@@ -635,10 +665,27 @@ class PeImage {
 /** PE image checksum (ImageHlp CheckSumMappedFile): folded 16-bit word sum without CheckSum, plus the length. */
 function peChecksum(image: Buffer, checksumOffset: number): number {
 	let sum = 0;
-	for (let i = 0; i < image.length; i += 2) {
-		if (i === checksumOffset || i === checksumOffset + 2) continue;
-		sum += image[i] | (image[i + 1] << 8);
-		sum = (sum & 0xffff) + (sum >>> 16);
+	{
+		let cursor = 0;
+		const spin3 = (i: number, budget3: number): Break | undefined => {
+			if (!(i < image.length)) return BREAK;
+			if (i === checksumOffset || i === checksumOffset + 2) {
+				if (budget3 === 0) {
+					cursor = i + 2;
+					return;
+				}
+				return spin3(i + 2, budget3 - 1);
+			}
+			sum += image[i] | (image[i + 1] << 8);
+			sum = (sum & 0xffff) + (sum >>> 16);
+
+			if (budget3 === 0) {
+				cursor = i + 2;
+				return;
+			}
+			return spin3(i + 2, budget3 - 1);
+		};
+		unfold(() => spin3(cursor, 64));
 	}
 	return sum + image.length;
 }
@@ -718,11 +765,25 @@ function chainsToRoot(certificate: X509Certificate, intermediates: readonly X509
 		valid(parent) && child.checkIssued(parent) && child.verify(parent.publicKey);
 	const roots = rootCertificates.map(pem => new X509Certificate(pem));
 	let current = certificate;
-	for (let depth = 0; valid(current) && depth < 8; depth++) {
-		if (roots.some(root => signedBy(current, root))) return true;
-		const issuer = intermediates.find(cert => cert.ca && cert !== current && signedBy(current, cert));
-		if (!issuer) return false;
-		current = issuer;
+	{
+		let cursor2 = 0;
+		const spin4 = (depth: number, budget4: number): Returned<boolean> | Break | undefined => {
+			if (!(valid(current) && depth < 8)) return BREAK;
+			if (roots.some(root => signedBy(current, root))) return returning(true);
+			const issuer = intermediates.find(cert => cert.ca && cert !== current && signedBy(current, cert));
+			if (!issuer) return returning(false);
+			current = issuer;
+
+			if (budget4 === 0) {
+				cursor2 = depth + 1;
+				return;
+			}
+			return spin4(depth + 1, budget4 - 1);
+		};
+		{
+			const walked = unfold(() => spin4(cursor2, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return false;
 }
@@ -766,7 +827,14 @@ class Asn1 {
 		if (length === 0x80) {
 			// Indefinite length: the contents run to the end-of-contents octets.
 			let end = offset;
-			while (bytes[end] !== 0 || bytes[end + 1] !== 0) end += Asn1.parse(bytes, end).raw.length;
+			{
+				const spin5 = (budget5: number): Break | undefined => {
+					if (!(bytes[end] !== 0 || bytes[end + 1] !== 0)) return BREAK;
+					end += Asn1.parse(bytes, end).raw.length;
+					return budget5 === 0 ? undefined : spin5(budget5 - 1);
+				};
+				unfold(() => spin5(64));
+			}
 			return new Asn1(tag, bytes.subarray(start, end + 2), bytes.subarray(offset, end));
 		}
 		if (length > 0x80) {
@@ -780,10 +848,17 @@ class Asn1 {
 
 	get children(): Asn1[] {
 		const children: Asn1[] = [];
-		for (let at = 0; at < this.content.length;) {
-			const child = Asn1.parse(this.content, at);
-			children.push(child);
-			at += child.raw.length;
+		{
+			let at = 0;
+			const spin6 = (budget6: number): Break | undefined => {
+				if (!(at < this.content.length)) return BREAK;
+				const child = Asn1.parse(this.content, at);
+				children.push(child);
+				at += child.raw.length;
+
+				return budget6 === 0 ? undefined : spin6(budget6 - 1);
+			};
+			unfold(() => spin6(64));
 		}
 		return children;
 	}
@@ -842,7 +917,9 @@ async function main(argv: string[]): Promise<void> {
 	const options = { outputDir: values["output-dir"], programName: values["program-name"] };
 	const signed =
 		command === "sign" ? await signer.signFiles(files, options) : await signer.signDetached(files, options);
-	for (const file of signed) console.log(`signed ${file}`);
+	each(signed, file => {
+		console.log(`signed ${file}`);
+	});
 }
 
 if (import.meta.main) {

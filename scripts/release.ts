@@ -22,6 +22,16 @@ import { compareVersions } from "../packages/utils/src/version.ts";
 import { STENCIL_RELEASE_KEYS, verifyBuildManifest } from "../packages/coding-agent/src/cli/build-manifest.ts";
 import { runChangelogFixer } from "./fix-changelogs";
 import { generateNixBunDeps, resolveNixBunDepsGenerator } from "./gen-nix-bun";
+import {
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	firstAsync,
+	forAwait,
+	returning,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Whether build.stencil.so serves omp `version`'s manifest with a signature that verifies
@@ -100,98 +110,100 @@ async function watchCI(): Promise<boolean> {
 	const commitSha = (await git(["rev-parse", "HEAD"]).text()).trim();
 	console.log(`  Commit: ${commitSha.slice(0, 8)}`);
 
-	while (true) {
-		const runsOutput = await $`gh run list --commit ${commitSha} --json databaseId,status,conclusion,name`.text();
-		const runs: Array<{ databaseId: number; status: string; conclusion: string | null; name: string }> =
-			JSON.parse(runsOutput);
+	return (
+		await unfoldAsync(async (): Promise<Returned<boolean> | undefined> => {
+			const runsOutput = await $`gh run list --commit ${commitSha} --json databaseId,status,conclusion,name`.text();
+			const runs: Array<{ databaseId: number; status: string; conclusion: string | null; name: string }> =
+				JSON.parse(runsOutput);
 
-		if (runs.length === 0) {
-			console.log("  Waiting for CI to start...");
-			await Bun.sleep(3000);
-			continue;
-		}
-
-		// Check job-level status for in-progress runs (fail fast on first job failure)
-		const failedJobs: Array<{ workflow: string; job: string; jobId: number; conclusion: string }> = [];
-		const inProgressRuns = runs.filter(r => r.status === "in_progress" || r.status === "queued");
-
-		for (const run of inProgressRuns) {
-			const jobsOutput = await $`gh run view ${run.databaseId} --json jobs`.quiet().nothrow().text();
-			try {
-				const { jobs } = JSON.parse(jobsOutput) as {
-					jobs: Array<{ name: string; databaseId: number; status: string; conclusion: string | null }>;
-				};
-				for (const job of jobs) {
-					if (job.status === "completed" && job.conclusion !== "success" && job.conclusion !== "skipped") {
-						failedJobs.push({
-							workflow: run.name,
-							job: job.name,
-							jobId: job.databaseId,
-							conclusion: job.conclusion ?? "unknown",
-						});
-					}
-				}
-			} catch {
-				// Ignore parse errors
+			if (runs.length === 0) {
+				console.log("  Waiting for CI to start...");
+				await Bun.sleep(3000);
+				return;
 			}
-		}
 
-		if (failedJobs.length > 0) {
-			console.error("\nCI job failed:");
-			for (const f of failedJobs) {
-				console.error(`  - ${f.workflow} / ${f.job} (job ${f.jobId}): ${f.conclusion}`);
-				// Tail the failed job's log
-				const log = await $`gh run view --job ${f.jobId} --log-failed`.quiet().nothrow().text();
-				if (log.trim()) {
-					const lines = log.trimEnd().split("\n");
-					const tail = lines.slice(-20).join("\n");
-					console.error(`\n--- Last 20 lines of ${f.job} ---\n${tail}\n`);
-				}
-			}
-			return false;
-		}
+			// Check job-level status for in-progress runs (fail fast on first job failure)
+			const failedJobs: Array<{ workflow: string; job: string; jobId: number; conclusion: string }> = [];
+			const inProgressRuns = runs.filter(r => r.status === "in_progress" || r.status === "queued");
 
-		// Check workflow-level status
-		const pending = runs.filter(r => r.status !== "completed");
-		const failed = runs.filter(r => r.status === "completed" && r.conclusion !== "success");
-		const passed = runs.filter(r => r.status === "completed" && r.conclusion === "success");
-
-		console.log(`  ${passed.length} passed, ${pending.length} pending, ${failed.length} failed`);
-
-		if (failed.length > 0) {
-			console.error("\nCI failed:");
-			for (const r of failed) {
-				console.error(`  - ${r.name}: ${r.conclusion}`);
-				// Fetch failed jobs and tail their logs
-				const jobsOutput = await $`gh run view ${r.databaseId} --json jobs`.quiet().nothrow().text();
+			await eachAsync(inProgressRuns, async run => {
+				const jobsOutput = await $`gh run view ${run.databaseId} --json jobs`.quiet().nothrow().text();
 				try {
 					const { jobs } = JSON.parse(jobsOutput) as {
 						jobs: Array<{ name: string; databaseId: number; status: string; conclusion: string | null }>;
 					};
-					for (const job of jobs) {
-						if (job.conclusion !== "success" && job.conclusion !== "skipped") {
-							const log = await $`gh run view --job ${job.databaseId} --log-failed`.quiet().nothrow().text();
-							if (log.trim()) {
-								const lines = log.trimEnd().split("\n");
-								const tail = lines.slice(-20).join("\n");
-								console.error(`\n--- Last 20 lines of ${job.name} (job ${job.databaseId}) ---\n${tail}\n`);
-							}
+					each(jobs, job => {
+						if (job.status === "completed" && job.conclusion !== "success" && job.conclusion !== "skipped") {
+							failedJobs.push({
+								workflow: run.name,
+								job: job.name,
+								jobId: job.databaseId,
+								conclusion: job.conclusion ?? "unknown",
+							});
 						}
-					}
+					});
 				} catch {
 					// Ignore parse errors
 				}
+			});
+
+			if (failedJobs.length > 0) {
+				console.error("\nCI job failed:");
+				await eachAsync(failedJobs, async f => {
+					console.error(`  - ${f.workflow} / ${f.job} (job ${f.jobId}): ${f.conclusion}`);
+					// Tail the failed job's log
+					const log = await $`gh run view --job ${f.jobId} --log-failed`.quiet().nothrow().text();
+					if (log.trim()) {
+						const lines = log.trimEnd().split("\n");
+						const tail = lines.slice(-20).join("\n");
+						console.error(`\n--- Last 20 lines of ${f.job} ---\n${tail}\n`);
+					}
+				});
+				return returning(false);
 			}
-			return false;
-		}
 
-		if (pending.length === 0) {
-			console.log("  All CI checks passed!\n");
-			return true;
-		}
+			// Check workflow-level status
+			const pending = runs.filter(r => r.status !== "completed");
+			const failed = runs.filter(r => r.status === "completed" && r.conclusion !== "success");
+			const passed = runs.filter(r => r.status === "completed" && r.conclusion === "success");
 
-		await Bun.sleep(5000);
-	}
+			console.log(`  ${passed.length} passed, ${pending.length} pending, ${failed.length} failed`);
+
+			if (failed.length > 0) {
+				console.error("\nCI failed:");
+				await eachAsync(failed, async r => {
+					console.error(`  - ${r.name}: ${r.conclusion}`);
+					// Fetch failed jobs and tail their logs
+					const jobsOutput = await $`gh run view ${r.databaseId} --json jobs`.quiet().nothrow().text();
+					try {
+						const { jobs } = JSON.parse(jobsOutput) as {
+							jobs: Array<{ name: string; databaseId: number; status: string; conclusion: string | null }>;
+						};
+						await eachAsync(jobs, async job => {
+							if (job.conclusion !== "success" && job.conclusion !== "skipped") {
+								const log = await $`gh run view --job ${job.databaseId} --log-failed`.quiet().nothrow().text();
+								if (log.trim()) {
+									const lines = log.trimEnd().split("\n");
+									const tail = lines.slice(-20).join("\n");
+									console.error(`\n--- Last 20 lines of ${job.name} (job ${job.databaseId}) ---\n${tail}\n`);
+								}
+							}
+						});
+					} catch {
+						// Ignore parse errors
+					}
+				});
+				return returning(false);
+			}
+
+			if (pending.length === 0) {
+				console.log("  All CI checks passed!\n");
+				return returning(true);
+			}
+
+			await Bun.sleep(5000);
+		})
+	).value;
 }
 
 function hasUnreleasedContent(content: string): boolean {
@@ -209,12 +221,12 @@ function removeEmptyVersionEntries(content: string): string {
 async function updateChangelogsForRelease(version: string): Promise<void> {
 	const date = new Date().toISOString().split("T")[0];
 
-	for await (const changelog of changelogGlob.scan(".")) {
+	await forAwait(changelogGlob.scan("."), async changelog => {
 		let content = await Bun.file(changelog).text();
 
 		if (!content.includes("## [Unreleased]")) {
 			console.log(`  Skipping ${changelog}: no [Unreleased] section`);
-			continue;
+			return;
 		}
 
 		// Only create version entry if [Unreleased] has content
@@ -228,7 +240,7 @@ async function updateChangelogsForRelease(version: string): Promise<void> {
 
 		await Bun.write(changelog, content);
 		console.log(`  Updated ${changelog}`);
-	}
+	});
 }
 
 // =============================================================================
@@ -366,23 +378,23 @@ async function cmdRelease(versionOrBump: string, signing: SigningMode | undefine
 
 	// Filter out private packages
 	const publicPkgPaths: string[] = [];
-	for (const pkgPath of pkgJsonPaths) {
+	await eachAsync(pkgJsonPaths, async pkgPath => {
 		const pkgJson = await Bun.file(pkgPath).json();
 		if (pkgJson.private) {
 			console.log(`  Skipping ${pkgJson.name} (private)`);
-			continue;
+			return;
 		}
 		publicPkgPaths.push(pkgPath);
-	}
+	});
 
 	await $`sd '"version": "[^"]+"' ${`"version": "${version}"`} ${publicPkgPaths}`;
 
 	// Verify
 	console.log("  Verifying versions:");
-	for (const pkgPath of publicPkgPaths) {
+	await eachAsync(publicPkgPaths, async pkgPath => {
 		const pkgJson = await Bun.file(pkgPath).json();
 		console.log(`    ${pkgJson.name}: ${pkgJson.version}`);
-	}
+	});
 	console.log();
 
 	// Update @oh-my-pi/* catalog entries in root package.json
@@ -404,7 +416,7 @@ async function cmdRelease(versionOrBump: string, signing: SigningMode | undefine
 	}
 
 	// List crates using workspace version
-	for await (const cargoPath of cargoTomlGlob.scan(".")) {
+	await forAwait(cargoTomlGlob.scan("."), async cargoPath => {
 		const content = await Bun.file(cargoPath).text();
 		if (content.includes("version.workspace = true")) {
 			const nameMatch = content.match(/^name = "([^"]+)"/m);
@@ -412,7 +424,7 @@ async function cmdRelease(versionOrBump: string, signing: SigningMode | undefine
 				console.log(`  ${nameMatch[1]}: ${version} (workspace)`);
 			}
 		}
-	}
+	});
 	console.log();
 
 	// omp-natives addons carry no per-release Rust edit: every install stamps
@@ -447,13 +459,13 @@ async function cmdRelease(versionOrBump: string, signing: SigningMode | undefine
 		// authoritative rewrite) when newer than `latestTag`, else `latestTag`. This
 		// keeps a release run from re-promoting bullets a prior `--recover` restored.
 		const fixResult = await runChangelogFixer({});
-		for (const fixed of fixResult.changedFiles) {
+		each(fixResult.changedFiles, fixed => {
 			console.log(
 				`  Fixed ${fixed.path}: ${fixed.promotedItems} promoted, ` +
 					`${fixed.mergedDuplicateHeadings} duplicate heading(s) merged, ` +
 					`${fixed.removedEmptyHeadings} empty heading(s) removed`,
 			);
-		}
+		});
 		await updateChangelogsForRelease(version);
 		console.log();
 
@@ -467,17 +479,17 @@ async function cmdRelease(versionOrBump: string, signing: SigningMode | undefine
 		if (!current) throw new Error("scripts/install.sh has no OMP_VERSION_FLOOR");
 		const [major, minor] = version.split(".").map(Number) as [number, number];
 		let floor: string | undefined;
-		for (const tag of (await git(["tag", "--list", "v*", "--sort=-v:refname"]).text()).split("\n")) {
+		await firstAsync((await git(["tag", "--list", "v*", "--sort=-v:refname"]).text()).split("\n"), async tag => {
 			const match = /^v(\d+)\.(\d+)\.(\d+)$/.exec(tag.trim());
-			if (!match || Number(match[1]) > major || (Number(match[1]) === major && Number(match[2]) >= minor)) continue;
+			if (!match || Number(match[1]) > major || (Number(match[1]) === major && Number(match[2]) >= minor)) return;
 			const candidate = match[0].slice(1);
-			if (compareVersions(candidate, current) <= 0) break;
+			if (compareVersions(candidate, current) <= 0) return BREAK;
 			if (await servesSignedManifest(candidate)) {
 				floor = candidate;
-				break;
+				return BREAK;
 			}
 			console.log(`  ${candidate} has no published signed manifest; not a floor`);
-		}
+		});
 		if (floor) {
 			console.log(`Raising the install scripts' version floor from ${current} to ${floor}\n`);
 			await $`sd '^OMP_VERSION_FLOOR="[^"]+"' ${`OMP_VERSION_FLOOR="${floor}"`} scripts/install.sh`;

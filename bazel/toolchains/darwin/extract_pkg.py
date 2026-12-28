@@ -22,6 +22,7 @@ exists. Standard library only. The three nested formats:
     cpio    the decoded stream: odc ("070707") entries, octal ASCII headers
 """
 
+import itertools
 import lzma
 import os
 import shutil
@@ -34,6 +35,11 @@ import zlib
 _CHUNK = 1 << 20
 
 
+def _unfold(step):
+    """Calls `step` until it returns something other than None."""
+    return next(r for r in (step() for _ in itertools.count()) if r is not None)
+
+
 def _payload_span(pkg):
     """Returns (offset, length, encoding) of the top-level `Payload` member."""
     header = pkg.read(28)
@@ -43,12 +49,13 @@ def _payload_span(pkg):
     pkg.seek(header_size)
     toc = ET.fromstring(zlib.decompress(pkg.read(toc_compressed)))
     heap = header_size + toc_compressed
-    for entry in toc.find("toc").findall("file"):
-        if entry.findtext("name") == "Payload":
-            data = entry.find("data")
-            encoding = data.find("encoding").get("style")
-            return heap + int(data.findtext("offset")), int(data.findtext("length")), encoding
-    raise SystemExit("extract_pkg: package has no Payload member")
+    files = toc.find("toc").findall("file")
+    entry = next((e for e in files if e.findtext("name") == "Payload"), None)
+    if entry is None:
+        raise SystemExit("extract_pkg: package has no Payload member")
+    data = entry.find("data")
+    encoding = data.find("encoding").get("style")
+    return heap + int(data.findtext("offset")), int(data.findtext("length")), encoding
 
 
 def _pbzx_chunks(pkg, offset, length):
@@ -58,10 +65,16 @@ def _pbzx_chunks(pkg, offset, length):
         raise SystemExit("extract_pkg: Payload is not a pbzx stream")
     (flags,) = struct.unpack(">Q", pkg.read(8))
     end = offset + length
-    while flags & (1 << 24) and pkg.tell() < end:
+
+    def next_chunk():
+        nonlocal flags
+        if not (flags & (1 << 24) and pkg.tell() < end):
+            return None
         flags, size = struct.unpack(">QQ", pkg.read(16))
         chunk = pkg.read(size)
-        yield lzma.decompress(chunk) if chunk.startswith(b"\xfd7zXZ\x00") else chunk
+        return lzma.decompress(chunk) if chunk.startswith(b"\xfd7zXZ\x00") else chunk
+
+    yield from iter(next_chunk, None)
 
 
 class _Stream:
@@ -71,33 +84,38 @@ class _Stream:
         self._chunks = chunks
         self._buf = bytearray()
 
+    def _fill(self):
+        chunk = next(self._chunks, None)
+        if chunk is None:
+            raise SystemExit("extract_pkg: truncated cpio stream")
+        self._buf += chunk
+
     def read(self, n):
-        while len(self._buf) < n:
-            chunk = next(self._chunks, None)
-            if chunk is None:
-                raise SystemExit("extract_pkg: truncated cpio stream")
-            self._buf += chunk
+        _unfold(lambda: True if len(self._buf) >= n else self._fill())
         out = bytes(self._buf[:n])
         del self._buf[:n]
         return out
 
     def copy(self, n, out):
-        while n:
+        def step():
+            nonlocal n
+            if not n:
+                return True
             if not self._buf:
-                chunk = next(self._chunks, None)
-                if chunk is None:
-                    raise SystemExit("extract_pkg: truncated cpio stream")
-                self._buf += chunk
+                self._fill()
             take = min(n, len(self._buf), _CHUNK)
             if out:
                 out.write(self._buf[:take])
             del self._buf[:take]
             n -= take
 
+        _unfold(step)
+
 
 def _cpio_entries(stream):
     """Yields (name, mode, size) for each odc cpio entry; data follows each yield."""
-    while True:
+
+    def next_entry():
         header = stream.read(76)
         if header[:6] != b"070707":
             raise SystemExit("extract_pkg: unsupported cpio format (want odc 070707)")
@@ -105,9 +123,9 @@ def _cpio_entries(stream):
         namesize = int(header[59:65], 8)
         size = int(header[65:76], 8)
         name = stream.read(namesize)[:-1].decode("utf-8")
-        if name == "TRAILER!!!":
-            return
-        yield name, mode, size
+        return None if name == "TRAILER!!!" else (name, mode, size)
+
+    yield from iter(next_entry, None)
 
 
 def main(argv):
@@ -115,20 +133,19 @@ def main(argv):
         raise SystemExit(__doc__)
     pkg_path, member, dest = argv[0], argv[1].strip("/"), argv[2]
     rest = argv[3:]
-    excludes = []
-    while rest:
-        if rest[0] != "--exclude" or len(rest) < 2:
-            raise SystemExit(__doc__)
-        excludes.append(rest[1].strip("/") + "/")
-        rest = rest[2:]
+    if len(rest) % 2 or any(flag != "--exclude" for flag in rest[::2]):
+        raise SystemExit(__doc__)
+    excludes = [subpath.strip("/") + "/" for subpath in rest[1::2]]
     prefix = member + "/"
-    found = False
     with open(pkg_path, "rb") as pkg:
         offset, length, encoding = _payload_span(pkg)
         if encoding != "application/octet-stream":
             raise SystemExit("extract_pkg: unsupported Payload encoding " + encoding)
         stream = _Stream(_pbzx_chunks(pkg, offset, length))
-        for name, mode, size in _cpio_entries(stream):
+
+        def extract(entry):
+            """Writes one cpio entry; True when it belongs to the requested tree."""
+            name, mode, size = entry
             name = name[2:] if name.startswith("./") else name
             rel = None
             if name == member:
@@ -137,8 +154,7 @@ def main(argv):
                 rel = name[len(prefix):]
             if rel is None or any((rel + "/").startswith(e) for e in excludes):
                 stream.copy(size, None)
-                continue
-            found = True
+                return False
             path = os.path.join(dest, rel)
             kind = stat.S_IFMT(mode)
             if kind == stat.S_IFDIR:
@@ -148,7 +164,7 @@ def main(argv):
                 link = stream.read(size).decode("utf-8")
                 target = os.path.normpath(os.path.join(os.path.dirname(rel), link))
                 if not os.path.isabs(link) and (target == "." or (rel + "/").startswith(target + "/")):
-                    continue
+                    return True
                 os.makedirs(os.path.dirname(path), exist_ok=True)
                 os.symlink(link, path)
             elif kind == stat.S_IFREG:
@@ -158,6 +174,10 @@ def main(argv):
                 os.chmod(path, (mode & 0o777) | 0o644)
             else:
                 raise SystemExit("extract_pkg: unsupported entry type for " + name)
+            return True
+
+        # sum() drains every entry; the stream must be consumed to the trailer.
+        found = sum(map(extract, _cpio_entries(stream)))
     if not found:
         shutil.rmtree(dest, ignore_errors=True)
         raise SystemExit("extract_pkg: package payload has no " + member)

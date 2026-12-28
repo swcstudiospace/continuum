@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import itertools
 import json
 import os
 import shutil
@@ -11,6 +12,7 @@ import tempfile
 import textwrap
 import threading
 import time
+from collections import deque
 from dataclasses import asdict, dataclass, is_dataclass
 from pathlib import Path
 from typing import Any, TextIO
@@ -828,8 +830,7 @@ class ProgressPrinter:
     def _mutate_model(self, model: str, **changes: Any) -> None:
         with self._lock:
             progress = self._states[model]
-            for key, value in changes.items():
-                setattr(progress, key, value)
+            deque(map(setattr, itertools.repeat(progress), changes.keys(), changes.values()), maxlen=0)
             self._refresh_locked()
 
     def _refresh_locked(self) -> None:
@@ -878,7 +879,7 @@ class ProgressPrinter:
         table.add_column("Tools", justify="right", no_wrap=True, width=5)
         table.add_column("Tokens", justify="right", no_wrap=True, width=8)
 
-        for model in self._model_order:
+        def add_model_row(model: str) -> None:
             state = self._states[model]
             table.add_row(
                 self._model_text(state),
@@ -887,6 +888,8 @@ class ProgressPrinter:
                 str(state.tool_calls),
                 format_count(state.token_total),
             )
+
+        deque(map(add_model_row, self._model_order), maxlen=0)
 
         if self._final_message:
             footer = Panel(
@@ -928,22 +931,34 @@ def slugify(value: str) -> str:
     return "".join(char if char.isalnum() or char in "._-" else "_" for char in value)
 
 
+def _write_files(target_dir: Path, files: dict[str, str]) -> None:
+    deque(
+        map(
+            lambda name, content: (target_dir / name).write_text(content),
+            files.keys(),
+            files.values(),
+        ),
+        maxlen=0,
+    )
+
+
 def materialize_workspace(target_dir: Path) -> None:
-    for name, content in WORKSPACE_FILES.items():
-        (target_dir / name).write_text(content)
+    _write_files(target_dir, WORKSPACE_FILES)
 
 
 def sync_reference_fixtures(fixtures_dir: Path) -> None:
     fixtures_dir.mkdir(parents=True, exist_ok=True)
     keep = set(REFERENCE_FILES)
-    for child in fixtures_dir.iterdir():
+
+    def prune(child: Path) -> None:
         if child.name not in keep:
             if child.is_dir():
                 shutil.rmtree(child)
             else:
                 child.unlink()
-    for name, content in REFERENCE_FILES.items():
-        (fixtures_dir / name).write_text(content)
+
+    deque(map(prune, fixtures_dir.iterdir()), maxlen=0)
+    _write_files(fixtures_dir, REFERENCE_FILES)
 
 
 def resolve_omp_bin(raw: str | None) -> str:
@@ -1067,9 +1082,11 @@ class ModelRunRecorder:
         self._touch()
         self.agent_ended = True
         assistant_count = 0
-        for message in event.messages:
+
+        def visit(message: Any) -> None:
+            nonlocal assistant_count
             if not isinstance(message, dict) or message.get("role") != "assistant":
-                continue
+                return
             text = assistant_text(message)
             if (
                 assistant_count >= self._consumed_assistant_messages
@@ -1079,18 +1096,24 @@ class ModelRunRecorder:
                 self.review_sections.append(text.strip())
             assistant_count += 1
 
+        deque(map(visit, event.messages), maxlen=0)
+
         self._consumed_assistant_messages = assistant_count
 
-        for message in reversed(event.messages):
-            if isinstance(message, dict) and message.get("role") == "assistant":
-                token_input, token_output, token_total = extract_usage_tokens(message)
-                self.token_input = token_input
-                self.token_output = token_output
-                self.token_total = token_total
-                self.printer.note_usage(
-                    self.run_id, token_input, token_output, token_total
-                )
-                break
+        message = next(
+            (
+                message
+                for message in reversed(event.messages)
+                if isinstance(message, dict) and message.get("role") == "assistant"
+            ),
+            None,
+        )
+        if message is not None:
+            token_input, token_output, token_total = extract_usage_tokens(message)
+            self.token_input = token_input
+            self.token_output = token_output
+            self.token_total = token_total
+            self.printer.note_usage(self.run_id, token_input, token_output, token_total)
 
     def record_message_update(self, event: MessageUpdateEvent) -> None:
         self._touch()
@@ -1206,7 +1229,10 @@ def run_model_sync(
 
             def wait_for_settle() -> None:
                 last_timeout: RpcError | None = None
-                while True:
+
+                def poll() -> bool | None:
+                    """One settle check; true once the agent has settled."""
+                    nonlocal last_timeout
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
                         if last_timeout is not None:
@@ -1221,7 +1247,7 @@ def run_model_sync(
                                     max(recorder.auto_retry_delay_ms / 1000.0, 0.2), 2.0
                                 )
                             )
-                            continue
+                            return None
                         if recorder.agent_ended:
                             grace = min(0.5, max(deadline - time.monotonic(), 0.0))
                             if grace > 0:
@@ -1233,17 +1259,19 @@ def run_model_sync(
                                         2.0,
                                     )
                                 )
-                                continue
-                            return
+                                return None
+                            return True
                         if recorder.is_effectively_complete(quiet_seconds=2.0):
-                            return
+                            return True
                         time.sleep(0.2)
                     except RpcError as error:
                         if "Timed out waiting for agent_end" not in str(error):
                             raise
                         last_timeout = error
                         if recorder.is_effectively_complete(quiet_seconds=2.0):
-                            return
+                            return True
+
+                next(settled for settled in (poll() for _ in itertools.count()) if settled)
 
             printer.mark_prompt_submitted(run_id)
             client.prompt(build_fixture_prompt())
@@ -1313,10 +1341,12 @@ def run_model_sync(
 
 def build_oracle_review_prompt(sources: list[tuple[str, str, str]]) -> str:
     review_sections: list[str] = []
-    for model, fixture, review_path in sorted(sources):
+
+    def add_review(source: tuple[str, str, str]) -> None:
+        model, fixture, review_path = source
         review_text = Path(review_path).read_text(encoding="utf-8").strip()
         if not review_text:
-            continue
+            return
         review_sections.append(
             textwrap.dedent(
                 f"""\
@@ -1330,6 +1360,8 @@ def build_oracle_review_prompt(sources: list[tuple[str, str, str]]) -> str:
                 """
             ).strip()
         )
+
+    deque(map(add_review, sorted(sources)), maxlen=0)
 
     if not review_sections:
         raise ValueError("No review content available for oracle synthesis")
@@ -1347,28 +1379,36 @@ def oracle_sources_from_results(
 def oracle_sources_from_dir(results_dir: Path) -> list[tuple[str, str, str]]:
     known_fixtures = {fixture for fixture, _ in FIXTURES}
     sources: list[tuple[str, str, str]] = []
-    for path in sorted(results_dir.glob("review_*.md")):
+
+    def add_source(path: Path) -> None:
         stem = path.stem.removeprefix("review_")
         fixture = "all"
         model = stem.replace("_", "/", 1)
-        for candidate in known_fixtures:
-            if stem.endswith(f"_{candidate}"):
-                fixture = candidate
-                model = stem[: -len(candidate) - 1].replace("_", "/", 1)
-                break
+        candidate = next(
+            (name for name in known_fixtures if stem.endswith(f"_{name}")), None
+        )
+        if candidate is not None:
+            fixture = candidate
+            model = stem[: -len(candidate) - 1].replace("_", "/", 1)
         sources.append((model, fixture, str(path)))
+
+    deque(map(add_source, sorted(results_dir.glob("review_*.md"))), maxlen=0)
     return sources
 
 
 def format_combined_reviews(sources: list[tuple[str, str, str]]) -> str:
     sections: list[str] = []
-    for model, _fixture, review_path in sorted(sources):
+
+    def add_section(source: tuple[str, str, str]) -> None:
+        model, _fixture, review_path = source
         review_text = Path(review_path).read_text(encoding="utf-8").strip()
         if not review_text:
-            continue
+            return
         bar = "=" * 13
         header = f"{bar} {model} {bar}"
         sections.append(f"{header}\n\n{review_text}")
+
+    deque(map(add_section, sorted(sources)), maxlen=0)
     return "\n\n".join(sections)
 
 

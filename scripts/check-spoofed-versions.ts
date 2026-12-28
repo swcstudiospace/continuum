@@ -15,6 +15,7 @@
 
 import * as path from "node:path";
 import { USER_AGENT } from "@oh-my-pi/pi-utils";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const REPO_ROOT = path.join(import.meta.dir, "..");
 const SEMVER_RE = /(\d+\.\d+\.\d+)/;
@@ -85,26 +86,26 @@ async function run() {
 	let anyDrift = false;
 	let anyChecked = false;
 
-	for (const check of checks) {
+	await eachAsync(checks, async check => {
 		const file = path.join(REPO_ROOT, check.file);
 		const source = await Bun.file(file).text();
 		const match = check.sourcePattern.exec(source);
 		if (!match?.[1]) {
 			console.error(`[WARN] Could not extract current ${check.name} version from ${check.file}`);
-			continue;
+			return;
 		}
 
 		const current = match[1];
 		const latest = await check.fetchLatest();
 		if (!latest) {
 			console.error(`[FAIL] Could not fetch latest ${check.name} version`);
-			continue;
+			return;
 		}
 
 		anyChecked = true;
 		if (current === latest) {
 			console.log(`[OK]   ${check.name}: ${current} (up to date)`);
-			continue;
+			return;
 		}
 
 		console.log(`[DRIFT] ${check.name}: ${current} -> ${latest}`);
@@ -113,7 +114,7 @@ async function run() {
 			await Bun.write(file, source.replace(match[0], match[0].replace(current, latest)));
 			console.log(`       Updated ${check.file}`);
 		}
-	}
+	});
 
 	if (!anyChecked) {
 		console.error("\nNo version checks succeeded. Cannot verify freshness.");

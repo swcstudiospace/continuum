@@ -43,6 +43,18 @@ import {
 import { resolveBundledModelSpec } from "@oh-my-pi/pi-catalog/models";
 import { getAgentDbPath, isEnoent } from "@oh-my-pi/pi-utils";
 import SYSTEM_PROMPT from "./audit-prompt.md" with { type: "text" };
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first,
+	iterateAsync,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const SESSIONS_ROOT = path.join(os.homedir(), ".omp", "agent", "sessions");
 const DEFAULT_MODEL = "anthropic/claude-sonnet-5-6";
@@ -246,10 +258,15 @@ const TRUNCATED_RESULT_RE = /\[Output truncated - (\d+) tokens?\]/;
  * strip trailing line/raw selectors (`:50-200`, `:raw`, `:2-4:raw`, …). */
 function normalizeReadPath(p: string): string {
 	let out = p;
-	for (;;) {
-		const next = out.replace(/:(?:raw|conflicts|[0-9][0-9+\-,]*)$/i, "");
-		if (next === out) return out;
-		out = next;
+	{
+		const spin = (budget: number): Returned<string> | undefined => {
+			const next = out.replace(/:(?:raw|conflicts|[0-9][0-9+\-,]*)$/i, "");
+			if (next === out) return returning(out);
+			out = next;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		return unfold(() => spin(64)).value;
 	}
 }
 
@@ -257,11 +274,11 @@ function contentText(content: unknown): string {
 	if (typeof content === "string") return content;
 	if (!Array.isArray(content)) return "";
 	let out = "";
-	for (const item of content) {
+	each(content, item => {
 		if (item && typeof item === "object" && (item as { type?: string }).type === "text") {
 			out += (item as { text?: string }).text ?? "";
 		}
-	}
+	});
 	return out;
 }
 
@@ -274,9 +291,12 @@ function clip(text: string, max: number): string {
 function argSummary(name: string, args: Record<string, unknown> | undefined): string {
 	if (!args) return "";
 	const pick = (...keys: string[]): string => {
-		for (const k of keys) {
-			const v = args[k];
-			if (typeof v === "string" && v) return v;
+		{
+			const walked = first(keys, (k): Returned<string> | undefined => {
+				const v = args[k];
+				if (typeof v === "string" && v) return returning(v);
+			});
+			if (walked) return walked.value;
 		}
 		return "";
 	};
@@ -349,28 +369,28 @@ async function scanFile(filePath: string): Promise<FileScan | undefined> {
 		return agg;
 	};
 
-	for (const line of text.split("\n")) {
-		if (!line) continue;
+	each(text.split("\n"), line => {
+		if (!line) return;
 		let entry: Record<string, unknown>;
 		try {
 			entry = JSON.parse(line);
 		} catch {
-			continue; // torn tail line from a crashed writer
+			return; // torn tail line from a crashed writer
 		}
 		const type = entry.type;
 		if (type === "session") {
 			scan.title = (entry.title as string) ?? undefined;
 			const ts = Date.parse((entry.timestamp as string) ?? "");
 			if (Number.isFinite(ts)) scan.firstTs = ts;
-			continue;
+			return;
 		}
 		if (type === "compaction") {
 			scan.compactions++;
-			continue;
+			return;
 		}
-		if (type !== "message") continue;
+		if (type !== "message") return;
 		const msg = entry.message as Record<string, unknown> | undefined;
-		if (!msg) continue;
+		if (!msg) return;
 		const ts = typeof msg.timestamp === "number" ? msg.timestamp : 0;
 		if (ts) {
 			if (!scan.firstTs) scan.firstTs = ts;
@@ -391,7 +411,7 @@ async function scanFile(filePath: string): Promise<FileScan | undefined> {
 				tools: new Map(),
 				spawnAgents: [],
 			});
-			continue;
+			return;
 		}
 
 		if (role === "assistant") {
@@ -420,12 +440,12 @@ async function scanFile(filePath: string): Promise<FileScan | undefined> {
 			}
 
 			const content = Array.isArray(msg.content) ? msg.content : [];
-			for (const block of content) {
+			each(content, block => {
 				const b = block as Record<string, unknown>;
 				if (b.type === "text" && typeof b.text === "string" && b.text.trim()) {
 					scan.lastAssistantText = clip(b.text, 300);
 				}
-				if (b.type !== "toolCall") continue;
+				if (b.type !== "toolCall") return;
 				const name = (b.name as string) ?? "?";
 				const args = b.arguments as Record<string, unknown> | undefined;
 				const argToks = estTokens(JSON.stringify(args ?? {}));
@@ -462,8 +482,8 @@ async function scanFile(filePath: string): Promise<FileScan | undefined> {
 					spawnByCallId.set(callId, spawn);
 					if (turn) turn.spawnAgents.push(spawn.agent);
 				}
-			}
-			continue;
+			});
+			return;
 		}
 
 		if (role === "toolResult") {
@@ -503,19 +523,19 @@ async function scanFile(filePath: string): Promise<FileScan | undefined> {
 			}
 			pending.delete(callId);
 		}
-	}
+	});
 
 	// Context residency: result tokens weighted by how many later requests re-paid them.
-	for (const r of resultLog) {
+	each(resultLog, r => {
 		const later = Math.max(0, requestCount - r.requestIndex);
 		const agg = scan.toolAgg.get(r.tool);
 		if (agg) agg.residency += r.toks * later;
-	}
+	});
 	// Per-path read residency: same weighting, attributed to the normalized path.
-	for (const r of readLog) {
+	each(readLog, r => {
 		const rec = scan.readCounts.get(r.path);
 		if (rec) rec.residency += r.toks * Math.max(0, requestCount - r.requestIndex);
-	}
+	});
 	scan.topResults.sort((a, b) => b.toks - a.toks);
 	scan.topResults.length = Math.min(scan.topResults.length, 12);
 	return scan;
@@ -551,19 +571,19 @@ async function discoverGroups(opts: CliOptions): Promise<DiscoveredGroup[]> {
 	} catch {
 		throw new Error(`sessions root not found: ${SESSIONS_ROOT}`);
 	}
-	for (const folder of folders) {
-		if (opts.folder && !folder.includes(opts.folder)) continue;
-		if (opts.exclude && folder.includes(opts.exclude)) continue;
+	await eachAsync(folders, async folder => {
+		if (opts.folder && !folder.includes(opts.folder)) return;
+		if (opts.exclude && folder.includes(opts.exclude)) return;
 		const folderPath = path.join(SESSIONS_ROOT, folder);
 		let entries: Dirent[];
 		try {
 			entries = await fs.readdir(folderPath, { withFileTypes: true });
 		} catch {
-			continue;
+			return;
 		}
 		const subdirs = new Set<string>();
 		const mains = new Map<string, { path: string; mtime: number }>();
-		for (const e of entries) {
+		await eachAsync(entries, async e => {
 			if (e.isDirectory()) {
 				subdirs.add(e.name);
 			} else if (e.name.endsWith(".jsonl")) {
@@ -571,28 +591,28 @@ async function discoverGroups(opts: CliOptions): Promise<DiscoveredGroup[]> {
 				const stat = await fs.stat(p);
 				mains.set(e.name.slice(0, -6), { path: p, mtime: stat.mtimeMs });
 			}
-		}
-		for (const [id, main] of mains) {
+		});
+		await eachAsync(mains, async ([id, main]) => {
 			const childPaths: string[] = [];
 			let mtime = main.mtime;
 			if (subdirs.has(id)) {
 				const dirPath = path.join(folderPath, id);
 				const nested = await fs.readdir(dirPath, { withFileTypes: true, recursive: true });
-				for (const e of nested) {
-					if (!e.isFile() || !e.name.endsWith(".jsonl")) continue;
+				each(nested, e => {
+					if (!e.isFile() || !e.name.endsWith(".jsonl")) return;
 					const p = path.join(e.parentPath, e.name);
 					childPaths.push(p);
-				}
+				});
 				childPaths.sort();
-				for (const p of childPaths) {
+				await eachAsync(childPaths, async p => {
 					const stat = await fs.stat(p);
 					mtime = Math.max(mtime, stat.mtimeMs);
-				}
+				});
 			}
-			if (mtime < cutoff) continue;
+			if (mtime < cutoff) return;
 			groups.push({ folder, id, mainPath: main.path, childPaths, mtime });
-		}
-	}
+		});
+	});
 	groups.sort((a, b) => b.mtime - a.mtime);
 	if (opts.limit !== undefined) groups.length = Math.min(groups.length, opts.limit);
 	return groups;
@@ -602,17 +622,17 @@ async function scanGroup(d: DiscoveredGroup): Promise<SessionGroup | undefined> 
 	const main = await scanFile(d.mainPath);
 	if (!main) return undefined;
 	const children: FileScan[] = [];
-	for (const p of d.childPaths) {
+	await eachAsync(d.childPaths, async p => {
 		const child = await scanFile(p);
 		if (child) children.push(child);
-	}
+	});
 	const usage = emptyUsage();
 	const subUsage = emptyUsage();
 	addUsage(usage, main.usage);
-	for (const c of children) {
+	each(children, c => {
 		addUsage(usage, c.usage);
 		addUsage(subUsage, c.usage);
-	}
+	});
 	if (usage.requests === 0) return undefined; // header-only session, never used
 	return { folder: d.folder, id: d.id, mtime: d.mtime, main, children, usage, subUsage };
 }
@@ -627,10 +647,11 @@ async function mapPool<T, R>(
 	const out = new Array<R>(items.length);
 	let next = 0;
 	const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-		while (next < items.length) {
+		await unfoldAsync(async () => {
+			if (!(next < items.length)) return BREAK;
 			const i = next++;
 			out[i] = await fn(items[i], i);
-		}
+		});
 	});
 	await Promise.all(workers);
 	return out;
@@ -680,8 +701,8 @@ function toolLine(name: string, agg: ToolAgg): string {
 
 function mergeToolAggs(scans: FileScan[]): Map<string, ToolAgg> {
 	const merged = new Map<string, ToolAgg>();
-	for (const s of scans) {
-		for (const [name, agg] of s.toolAgg) {
+	each(scans, s => {
+		each(s.toolAgg, ([name, agg]) => {
 			const m = merged.get(name);
 			if (m) {
 				m.calls += agg.calls;
@@ -692,8 +713,8 @@ function mergeToolAggs(scans: FileScan[]): Map<string, ToolAgg> {
 			} else {
 				merged.set(name, { ...agg });
 			}
-		}
-	}
+		});
+	});
 	return merged;
 }
 
@@ -736,26 +757,39 @@ function buildDigest(g: SessionGroup): string {
 	lines.push(`\n## Turn flow (main context)`);
 	const t0 = m.turns[0]?.ts ?? m.firstTs;
 	const shown = m.turns.slice(0, 40);
-	for (let i = 0; i < shown.length; i++) {
-		const t = shown[i];
-		const toolStr =
-			[...t.tools.entries()]
-				.sort((a, b) => b[1] - a[1])
-				.slice(0, 6)
-				.map(([n, c]) => `${n}×${c}`)
-				.join(" ") || "none";
-		const spawnStr = t.spawnAgents.length ? ` | spawns: ${t.spawnAgents.join(",")}` : "";
-		const syn = t.synthetic ? " [synthetic/steering]" : "";
-		lines.push(
-			`T${i + 1} +${fmtDur(t.ts - t0)}${syn} [${fmtTok(t.tokens)}t] "${t.text}"` +
-				`\n    → ${t.requests} req | tools: ${toolStr} | out ${fmtTok(t.outToks)} | ${fmtMoney(t.cost)}${spawnStr}`,
-		);
+	{
+		let cursor = 0;
+		const spin2 = (i: number, budget2: number): Break | undefined => {
+			if (!(i < shown.length)) return BREAK;
+			const t = shown[i];
+			const toolStr =
+				[...t.tools.entries()]
+					.sort((a, b) => b[1] - a[1])
+					.slice(0, 6)
+					.map(([n, c]) => `${n}×${c}`)
+					.join(" ") || "none";
+			const spawnStr = t.spawnAgents.length ? ` | spawns: ${t.spawnAgents.join(",")}` : "";
+			const syn = t.synthetic ? " [synthetic/steering]" : "";
+			lines.push(
+				`T${i + 1} +${fmtDur(t.ts - t0)}${syn} [${fmtTok(t.tokens)}t] "${t.text}"` +
+					`\n    → ${t.requests} req | tools: ${toolStr} | out ${fmtTok(t.outToks)} | ${fmtMoney(t.cost)}${spawnStr}`,
+			);
+
+			if (budget2 === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor, 64));
 	}
 	if (m.turns.length > shown.length) lines.push(`… ${m.turns.length - shown.length} more turns`);
 
 	lines.push(`\n## Tool traffic in main context (token counts are ~estimates)`);
 	const sortedTools = [...m.toolAgg.entries()].sort((a, b) => b[1].resultToks - a[1].resultToks);
-	for (const [name, agg] of sortedTools.slice(0, 14)) lines.push(toolLine(name, agg));
+	each(sortedTools.slice(0, 14), ([name, agg]) => {
+		lines.push(toolLine(name, agg));
+	});
 
 	const repeats = [...m.readCounts.entries()]
 		.filter(([, r]) => r.count >= 3)
@@ -763,13 +797,16 @@ function buildDigest(g: SessionGroup): string {
 		.slice(0, 8);
 	if (repeats.length) {
 		lines.push(`\n## Repeated reads of the same file (waste signal)`);
-		for (const [p, r] of repeats)
+		each(repeats, ([p, r]) => {
 			lines.push(`${p} ×${r.count} (~${fmtTok(r.toks)}tok total, ~${fmtTok(r.residency)} residency)`);
+		});
 	}
 
 	if (m.topResults.length) {
 		lines.push(`\n## Largest single tool results in main context`);
-		for (const r of m.topResults.slice(0, 8)) lines.push(`${r.tool} "${r.summary}" → ~${fmtTok(r.toks)} tok`);
+		each(m.topResults.slice(0, 8), r => {
+			lines.push(`${r.tool} "${r.summary}" → ~${fmtTok(r.toks)} tok`);
+		});
 	}
 
 	if (m.editCalls) {
@@ -778,43 +815,54 @@ function buildDigest(g: SessionGroup): string {
 
 	// Spawn ↔ child linkage
 	const childByLabel = new Map<string, FileScan[]>();
-	for (const c of g.children) {
+	each(g.children, c => {
 		const key = baseLabel(c.stem);
 		const list = childByLabel.get(key) ?? [];
 		list.push(c);
 		childByLabel.set(key, list);
-	}
+	});
 	const linked = new Set<FileScan>();
 	if (m.spawns.length) {
 		lines.push(`\n## Task spawns from main context`);
-		for (const spawn of m.spawns.slice(0, 24)) {
+		each(m.spawns.slice(0, 24), spawn => {
 			const head = `task(agent=${spawn.agent}) prompt~${fmtTok(spawn.argToks)} → merged result~${fmtTok(spawn.resultToks)}${spawn.isError ? " [ERRORED]" : ""}`;
 			lines.push(head);
-			for (let i = 0; i < spawn.labels.length; i++) {
-				const label = spawn.labels[i];
-				const kids = childByLabel.get(label) ?? [];
-				const kid = kids.find(k => !linked.has(k)) ?? kids[0];
-				let childStr = "child log missing";
-				if (kid) {
-					linked.add(kid);
-					childStr =
-						`child: ${kid.usage.requests} req, billed ${fmtTok(billedTokens(kid.usage))}, ${fmtMoney(kid.usage.cost)}, ` +
-						`${fmtDur(kid.lastTs - kid.firstTs)}, ended: ${endedStr(kid)}`;
-				}
-				lines.push(`  - ${label}: "${spawn.descriptions[i] ?? ""}" | ${childStr}`);
+			{
+				let cursor2 = 0;
+				const spin3 = (i: number, budget3: number): Break | undefined => {
+					if (!(i < spawn.labels.length)) return BREAK;
+					const label = spawn.labels[i];
+					const kids = childByLabel.get(label) ?? [];
+					const kid = kids.find(k => !linked.has(k)) ?? kids[0];
+					let childStr = "child log missing";
+					if (kid) {
+						linked.add(kid);
+						childStr =
+							`child: ${kid.usage.requests} req, billed ${fmtTok(billedTokens(kid.usage))}, ${fmtMoney(kid.usage.cost)}, ` +
+							`${fmtDur(kid.lastTs - kid.firstTs)}, ended: ${endedStr(kid)}`;
+					}
+					lines.push(`  - ${label}: "${spawn.descriptions[i] ?? ""}" | ${childStr}`);
+
+					if (budget3 === 0) {
+						cursor2 = i + 1;
+						return;
+					}
+					return spin3(i + 1, budget3 - 1);
+				};
+				unfold(() => spin3(cursor2, 64));
 			}
 			if (spawn.resultSnippet) lines.push(`  merged result snippet: "${spawn.resultSnippet}"`);
-		}
+		});
 		if (m.spawns.length > 24) lines.push(`… ${m.spawns.length - 24} more spawn calls`);
 	}
 	const unlinked = g.children.filter(c => !linked.has(c));
 	if (unlinked.length) {
 		lines.push(`\n## Other subagent runs (eval agent()/irc/etc., not matched to a task call)`);
-		for (const c of unlinked.slice(0, 16)) {
+		each(unlinked.slice(0, 16), c => {
 			lines.push(
 				`${c.stem}: ${c.usage.requests} req, billed ${fmtTok(billedTokens(c.usage))}, ${fmtMoney(c.usage.cost)}, ended: ${endedStr(c)}`,
 			);
-		}
+		});
 		if (unlinked.length > 16) lines.push(`… ${unlinked.length - 16} more`);
 	}
 
@@ -1023,37 +1071,45 @@ async function completeStructured<T>(
 		strict: false,
 	};
 	let lastError = "";
-	for (let attempt = 0; attempt < 3; attempt++) {
-		const response = await completeSimple(
-			cls.model,
-			{
-				systemPrompt: [SYSTEM_PROMPT],
-				messages: [{ role: "user", content: [{ type: "text", text: prompt }], timestamp: Date.now() }],
-				tools: [respond],
-			},
-			{
-				apiKey: cls.apiKey,
-				toolChoice: { type: "tool", name: "respond" },
-				disableReasoning: true,
+	{
+		const walked1 = await iterateAsync(
+			0 as number,
+			attempt => attempt < 3,
+			attempt => attempt + 1,
+			async (attempt: number): Promise<Returned<{ value: T; usage: UsageTotals }> | undefined> => {
+				const response = await completeSimple(
+					cls.model,
+					{
+						systemPrompt: [SYSTEM_PROMPT],
+						messages: [{ role: "user", content: [{ type: "text", text: prompt }], timestamp: Date.now() }],
+						tools: [respond],
+					},
+					{
+						apiKey: cls.apiKey,
+						toolChoice: { type: "tool", name: "respond" },
+						disableReasoning: true,
+					},
+				);
+				if (response.stopReason === "error" || response.stopReason === "aborted") {
+					lastError = response.errorMessage ?? response.stopReason;
+					await Bun.sleep(1500 * (attempt + 1));
+					return;
+				}
+				const call = response.content.find((c): c is ToolCall => c.type === "toolCall" && c.name === "respond");
+				if (!call) {
+					lastError = "model returned no structured tool call";
+					return;
+				}
+				const value = call.arguments as T;
+				const problem = validate(value);
+				if (problem !== undefined) {
+					lastError = `invalid structured response: ${problem}`;
+					return;
+				}
+				return returning({ value, usage: usageOf(response) });
 			},
 		);
-		if (response.stopReason === "error" || response.stopReason === "aborted") {
-			lastError = response.errorMessage ?? response.stopReason;
-			await Bun.sleep(1500 * (attempt + 1));
-			continue;
-		}
-		const call = response.content.find((c): c is ToolCall => c.type === "toolCall" && c.name === "respond");
-		if (!call) {
-			lastError = "model returned no structured tool call";
-			continue;
-		}
-		const value = call.arguments as T;
-		const problem = validate(value);
-		if (problem !== undefined) {
-			lastError = `invalid structured response: ${problem}`;
-			continue;
-		}
-		return { value, usage: usageOf(response) };
+		if (walked1) return walked1.value;
 	}
 	throw new Error(`classifier call failed: ${lastError}`);
 }
@@ -1135,12 +1191,12 @@ function printScanReport(res: AuditResult): void {
 	const sub = emptyUsage();
 	let files = 0;
 	let compactions = 0;
-	for (const g of groups) {
+	each(groups, g => {
 		addUsage(total, g.usage);
 		addUsage(sub, g.subUsage);
 		files += 1 + g.children.length;
 		compactions += g.main.compactions;
-	}
+	});
 	const days = res.windowMs / 86_400_000;
 	console.log(`\nSESSION AUDIT — last ${days >= 1 ? `${days.toFixed(0)}d` : fmtDur(res.windowMs)}`);
 	console.log(`corpus: ${groups.length} sessions (${files} jsonl files)`);
@@ -1156,7 +1212,7 @@ function printScanReport(res: AuditResult): void {
 
 	// Folder split
 	const byFolder = new Map<string, { usage: UsageTotals; sub: UsageTotals; n: number }>();
-	for (const g of groups) {
+	each(groups, g => {
 		let rec = byFolder.get(g.folder);
 		if (!rec) {
 			rec = { usage: emptyUsage(), sub: emptyUsage(), n: 0 };
@@ -1165,49 +1221,51 @@ function printScanReport(res: AuditResult): void {
 		addUsage(rec.usage, g.usage);
 		addUsage(rec.sub, g.subUsage);
 		rec.n++;
-	}
+	});
 	console.log(`\nby project folder (top 12 by cost):`);
 	const folders = [...byFolder.entries()].sort((a, b) => b[1].usage.cost - a[1].usage.cost).slice(0, 12);
-	for (const [folder, rec] of folders) {
+	each(folders, ([folder, rec]) => {
 		console.log(
 			`  ${pad(clip(folder, 44), 46)} ${padl(fmtMoney(rec.usage.cost), 9)}  ${padl(fmtTok(billedTokens(rec.usage)), 8)} tok  ` +
 				`${padl(String(rec.n), 4)} sess  sub ${fmtPct(rec.sub.cost, rec.usage.cost)}`,
 		);
-	}
+	});
 
 	// Tool traffic across everything
 	const allScans: FileScan[] = [];
-	for (const g of groups) {
+	each(groups, g => {
 		allScans.push(g.main, ...g.children);
-	}
+	});
 	const tools = mergeToolAggs(allScans);
 	console.log(`\ntool traffic, all contexts (arg/result tokens are ~estimates):`);
 	console.log(
 		`  ${pad("tool", 16)} ${padl("calls", 7)} ${padl("argTok", 9)} ${padl("resTok", 9)} ${padl("res/call", 9)} ${padl("errs", 6)} ${padl("residency", 11)}`,
 	);
 	const toolRows = [...tools.entries()].sort((a, b) => b[1].resultToks - a[1].resultToks).slice(0, 16);
-	for (const [name, agg] of toolRows) {
+	each(toolRows, ([name, agg]) => {
 		console.log(
 			`  ${pad(clip(name, 15), 16)} ${padl(String(agg.calls), 7)} ${padl(fmtTok(agg.argToks), 9)} ${padl(fmtTok(agg.resultToks), 9)} ` +
 				`${padl(fmtTok(agg.calls ? agg.resultToks / agg.calls : 0), 9)} ${padl(String(agg.errors), 6)} ${padl(fmtTok(agg.residency), 11)}`,
 		);
-	}
+	});
 
 	// Biggest single results anywhere
 	const allTop: TopResult[] = [];
-	for (const s of allScans) allTop.push(...s.topResults);
+	each(allScans, s => {
+		allTop.push(...s.topResults);
+	});
 	allTop.sort((a, b) => b.toks - a.toks);
 	if (allTop.length) {
 		console.log(`\nlargest single tool results (corpus-wide):`);
-		for (const r of allTop.slice(0, 10)) {
+		each(allTop.slice(0, 10), r => {
 			console.log(`  ~${padl(fmtTok(r.toks), 7)}  ${r.tool}  ${r.summary}`);
-		}
+		});
 	}
 
 	// Top sessions
 	console.log(`\ntop sessions by cost:`);
 	const top = [...groups].sort((a, b) => b.usage.cost - a.usage.cost).slice(0, 15);
-	for (const g of top) {
+	each(top, g => {
 		const flags: string[] = [];
 		if (g.main.compactions) flags.push(`${g.main.compactions} compactions`);
 		if (g.main.asstErrors) flags.push(`${g.main.asstErrors} errors`);
@@ -1216,7 +1274,7 @@ function printScanReport(res: AuditResult): void {
 			`  ${padl(fmtMoney(g.usage.cost), 8)}  ${pad(new Date(g.main.firstTs).toISOString().slice(0, 16), 17)} ` +
 				`${pad(clip(g.folder, 26), 27)} "${clip(g.main.title ?? g.id, 46)}" sub ${fmtPct(g.subUsage.cost, g.usage.cost)}${flagStr}`,
 		);
-	}
+	});
 }
 
 function printVerdicts(res: AuditResult): void {
@@ -1224,24 +1282,26 @@ function printVerdicts(res: AuditResult): void {
 	console.log(`\n${"─".repeat(72)}`);
 	console.log(`LLM analysis (${res.classifierModel}) — ${res.verdicts.size} sessions`);
 	const ordered = res.groups.filter(g => res.verdicts.has(g.id)).sort((a, b) => b.usage.cost - a.usage.cost);
-	for (const g of ordered) {
+	each(ordered, g => {
 		const v = res.verdicts.get(g.id);
-		if (!v) continue;
+		if (!v) return;
 		console.log(
 			`\n[${fmtMoney(g.usage.cost)}] "${clip(g.main.title ?? g.id, 60)}" (${g.folder}) — score ${v.score}/10`,
 		);
 		console.log(`  ${v.headline}`);
 		if (v.multiTopic)
 			console.log(`  topics: ${v.topics.join(" | ")}${v.shouldHaveSplit ? "  → should have split" : ""}`);
-		for (const h of v.handoffOpportunities) console.log(`  handoff: ${h}`);
-		for (const s of v.spawnVerdicts) {
-			if (s.verdict === "good") continue;
+		each(v.handoffOpportunities, h => {
+			console.log(`  handoff: ${h}`);
+		});
+		each(v.spawnVerdicts, s => {
+			if (s.verdict === "good") return;
 			console.log(`  spawn ${s.label}: ${s.verdict} — ${s.why}`);
-		}
-		for (const w of v.waste) {
+		});
+		each(v.waste, w => {
 			console.log(`  waste ~${fmtMoney(w.estUsd)} (~${fmtTok(w.estTokens)}tok): ${w.source} → ${w.fix}`);
-		}
-	}
+		});
+	});
 }
 
 function printAggregate(res: AuditResult): void {
@@ -1250,15 +1310,28 @@ function printAggregate(res: AuditResult): void {
 	console.log(`\n${"─".repeat(72)}`);
 	console.log(`SYSTEMIC FINDINGS`);
 	console.log(`\n${agg.summary}`);
-	for (let i = 0; i < agg.systemicIssues.length; i++) {
-		const s = agg.systemicIssues[i];
-		console.log(`\n${i + 1}. ${s.issue}`);
-		console.log(`   evidence: ${s.evidence}`);
-		console.log(`   fix: ${s.fix}`);
+	{
+		let cursor3 = 0;
+		const spin4 = (i: number, budget4: number): Break | undefined => {
+			if (!(i < agg.systemicIssues.length)) return BREAK;
+			const s = agg.systemicIssues[i];
+			console.log(`\n${i + 1}. ${s.issue}`);
+			console.log(`   evidence: ${s.evidence}`);
+			console.log(`   fix: ${s.fix}`);
+
+			if (budget4 === 0) {
+				cursor3 = i + 1;
+				return;
+			}
+			return spin4(i + 1, budget4 - 1);
+		};
+		unfold(() => spin4(cursor3, 64));
 	}
 	if (agg.quickWins.length) {
 		console.log(`\nquick wins:`);
-		for (const q of agg.quickWins) console.log(`  - ${q}`);
+		each(agg.quickWins, q => {
+			console.log(`  - ${q}`);
+		});
 	}
 	console.log(
 		`\nclassifier spend: ${fmtMoney(res.classifierUsage.cost)} (${res.classifierUsage.requests} calls, ` +
@@ -1395,19 +1468,19 @@ async function main(): Promise<void> {
 			if (res.verdicts.size >= 2) {
 				const total = emptyUsage();
 				const sub = emptyUsage();
-				for (const g of groups) {
+				each(groups, g => {
 					addUsage(total, g.usage);
 					addUsage(sub, g.subUsage);
-				}
+				});
 				const parts: string[] = [
 					`# AGGREGATE across ${groups.length} sessions, window ${fmtDur(opts.since)}`,
 					`total nominal cost ${fmtMoney(total.cost)}; subagent share ${fmtPct(sub.cost, total.cost)}`,
 					`\nPer-session data (JSON, one per line):`,
 				];
 				const round2 = (n: number): number => Math.round(n * 100) / 100;
-				for (const g of groups) {
+				each(groups, g => {
 					const v = res.verdicts.get(g.id);
-					if (!v) continue;
+					if (!v) return;
 					parts.push(
 						JSON.stringify({
 							id: g.id,
@@ -1427,7 +1500,7 @@ async function main(): Promise<void> {
 							waste: v.waste.map(w => ({ source: w.source, estTokens: w.estTokens, estUsd: round2(w.estUsd) })),
 						}),
 					);
-				}
+				});
 				parts.push(
 					`\nProduce the cross-session aggregate: systemic issues (recurring patterns, not one-offs), quick wins, and a short summary addressed to the user. Cite only sessions and figures present in the data above.`,
 				);

@@ -24,12 +24,13 @@ Output:
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import math
 import re
 import sqlite3
 import sys
-from collections import defaultdict
+from collections import defaultdict, deque
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -156,13 +157,7 @@ class ReplayResult:
 
 
 def parse_int_list(spec: str) -> list[int]:
-    out: list[int] = []
-    for part in spec.split(","):
-        part = part.strip()
-        if not part:
-            continue
-        out.append(int(part))
-    return out
+    return [int(part) for part in (p.strip() for p in spec.split(",")) if part]
 
 
 def parse_path_selector(path: str) -> tuple[str, str, int | None, int | None]:
@@ -298,12 +293,10 @@ def delivered_interval(call: ReadCall, cfg: Config) -> tuple[int, int] | None:
 
 def is_covered(intervals: list[tuple[int, int]], target: tuple[int, int]) -> bool:
     s, e = target
-    for a, b in intervals:
-        if a <= s and e <= b:
-            return True
-        if a > s:
-            return False
-    return False
+    return next(
+        (a <= s and e <= b for a, b in intervals if (a <= s and e <= b) or a > s),
+        False,
+    )
 
 
 def add_interval(
@@ -312,7 +305,10 @@ def add_interval(
     s, e = item
     out: list[tuple[int, int]] = []
     placed = False
-    for a, b in intervals:
+
+    def merge(interval: tuple[int, int]) -> None:
+        nonlocal s, e, placed
+        a, b = interval
         if b + 1 < s:
             out.append((a, b))
         elif e + 1 < a:
@@ -323,6 +319,8 @@ def add_interval(
         else:
             s = min(s, a)
             e = max(e, b)
+
+    deque(map(merge, intervals), maxlen=0)
     if not placed:
         out.append((s, e))
     return out
@@ -363,11 +361,14 @@ def load_reads(
         ORDER BY c.session_file, c.seq
     """
     groups: dict[tuple[str, str], list[ReadCall]] = defaultdict(list)
-    for row in conn.execute(sql, (since_ms,)):
+
+    def add_row(row: tuple) -> None:
         call = parse_call(row)
         if call is None:
-            continue
+            return
         groups[(call.session, call.file)].append(call)
+
+    deque(map(add_row, conn.execute(sql, (since_ms,))), maxlen=0)
     return groups
 
 
@@ -389,7 +390,8 @@ def replay(groups: dict[tuple[str, str], list[ReadCall]], cfg: Config) -> Replay
     raw_tokens = 0.0
     raw_calls = 0
 
-    for group in groups.values():
+    def replay_group(group: list[ReadCall]) -> None:
+        nonlocal selector_groups, selector_groups_single_call, selector_groups_all_first
         first = group[0]
         selector_first = first.kind in ("explicit", "open")
         default_first = first.kind == "default"
@@ -401,7 +403,12 @@ def replay(groups: dict[tuple[str, str], list[ReadCall]], cfg: Config) -> Replay
         paid_selector_calls = 0
         covered_all_by_first = False
 
-        for idx, call in enumerate(group):
+        def replay_call(idx: int, call: ReadCall) -> None:
+            nonlocal tokens, calls, skipped, trunc, bytes_limited
+            nonlocal selector_tokens, selector_calls, selector_skipped
+            nonlocal default_tokens, default_calls, default_skipped
+            nonlocal raw_tokens, raw_calls
+            nonlocal coverage, paid_selector_calls, covered_all_by_first
             req = requested_interval(call, cfg)
             delivered = delivered_interval(call, cfg)
             if req is None or delivered is None:
@@ -417,7 +424,7 @@ def replay(groups: dict[tuple[str, str], list[ReadCall]], cfg: Config) -> Replay
                 elif default_first:
                     default_tokens += cost
                     default_calls += 1
-                continue
+                return
 
             if idx > 0 and is_covered(coverage, req):
                 skipped += 1
@@ -425,7 +432,7 @@ def replay(groups: dict[tuple[str, str], list[ReadCall]], cfg: Config) -> Replay
                     selector_skipped += 1
                 elif default_first:
                     default_skipped += 1
-                continue
+                return
 
             lines = delivered[1] - delivered[0] + 1
             if lines >= cfg.max_lines and call.kind == "explicit":
@@ -455,16 +462,19 @@ def replay(groups: dict[tuple[str, str], list[ReadCall]], cfg: Config) -> Replay
             if idx == 0 and selector_first:
                 # Check whether the first delivered interval covers every later
                 # bounded request in the historical group.
-                all_covered = True
-                for later in group[1:]:
-                    later_req = requested_interval(later, cfg)
-                    if later_req is not None and not is_covered([delivered], later_req):
-                        all_covered = False
-                        break
-                covered_all_by_first = all_covered
+                covered_all_by_first = all(
+                    later_req is None or is_covered([delivered], later_req)
+                    for later_req in (
+                        requested_interval(later, cfg) for later in group[1:]
+                    )
+                )
+
+        deque(map(replay_call, itertools.count(), group), maxlen=0)
 
         if selector_first and (covered_all_by_first or len(group) == 1):
             selector_groups_all_first += 1
+
+    deque(map(replay_group, groups.values()), maxlen=0)
 
     return ReplayResult(
         config=cfg,
@@ -492,15 +502,14 @@ def candidate_grid(args) -> list[Config]:
     maxes = parse_int_list(args.max_lines)
     leads = parse_int_list(args.leading)
     trails = parse_int_list(args.trailing)
-    out: list[Config] = []
-    for d in defaults:
-        for m in maxes:
-            if d > m:
-                continue
-            for l in leads:
-                for t in trails:
-                    out.append(Config(d, m, l, t))
-    return out
+    return [
+        Config(d, m, l, t)
+        for d in defaults
+        for m in maxes
+        if not d > m
+        for l in leads
+        for t in trails
+    ]
 
 
 def pareto(
@@ -518,10 +527,14 @@ def pareto(
     clean.sort(key=lambda r: (r.tokens, r.calls))
     frontier: list[ReplayResult] = []
     best_calls = math.inf
-    for r in clean:
+
+    def keep(r: ReplayResult) -> None:
+        nonlocal best_calls
         if r.calls < best_calls:
             frontier.append(r)
             best_calls = r.calls
+
+    deque(map(keep, clean), maxlen=0)
     return frontier
 
 
@@ -645,13 +658,19 @@ def plot(
 
     ax = axes[1, 0]
     by_default: dict[int, list[ReplayResult]] = defaultdict(list)
-    for r in results:
-        if (
-            r.truncations <= current.truncations
-            and r.config.leading == recommended.config.leading
-            and r.config.trailing == recommended.config.trailing
-        ):
-            by_default[r.config.default].append(r)
+    deque(
+        map(
+            lambda r: by_default[r.config.default].append(r),
+            (
+                r
+                for r in results
+                if r.truncations <= current.truncations
+                and r.config.leading == recommended.config.leading
+                and r.config.trailing == recommended.config.trailing
+            ),
+        ),
+        maxlen=0,
+    )
     defaults = sorted(by_default)
     vals = [min(v, key=lambda r: r.tokens).tokens / 1e6 for v in by_default.values()]
     ax.bar([str(d) for d in defaults], vals, color="#16a34a")
@@ -741,25 +760,28 @@ def main() -> int:
     print(
         f"\nTop token-minimizing configs (truncations <= current {current.truncations:,}):"
     )
-    for i, r in enumerate(sorted(allowed, key=lambda r: r.tokens)[: args.top], 1):
-        print_result(f"#{i}", r, current)
+    def print_ranked(ranked: list[ReplayResult]) -> None:
+        deque(
+            map(
+                lambda i, r: print_result(f"#{i}", r, current),
+                itertools.count(1),
+                ranked,
+            ),
+            maxlen=0,
+        )
+
+    print_ranked(sorted(allowed, key=lambda r: r.tokens)[: args.top])
 
     print(
         f"\nTop balanced configs (tokens + 250 tokens/read-call objective, truncations <= current {current.truncations:,}):"
     )
-    for i, r in enumerate(
-        sorted(allowed, key=lambda r: r.tokens + 250 * r.calls)[: args.top], 1
-    ):
-        print_result(f"#{i}", r, current)
+    print_ranked(sorted(allowed, key=lambda r: r.tokens + 250 * r.calls)[: args.top])
 
     no_call_increase = [r for r in allowed if r.calls <= current.calls]
     print(
         f"\nBest configs with calls <= current (truncations <= current {current.truncations:,}):"
     )
-    for i, r in enumerate(
-        sorted(no_call_increase, key=lambda r: r.tokens)[: args.top], 1
-    ):
-        print_result(f"#{i}", r, current)
+    print_ranked(sorted(no_call_increase, key=lambda r: r.tokens)[: args.top])
 
     print("\nRecommended breakdown:")
     print(f"  selector groups         : {recommended.selector_groups:,}")

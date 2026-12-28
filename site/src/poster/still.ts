@@ -57,6 +57,11 @@ function random01(value: number): number {
 	return (hashU32(value) >>> 8) / 16777216;
 }
 
+/** `[0, length)`, empty when `length` is not positive. */
+function indices(length: number): number[] {
+	return Array.from({ length }, (_, i) => i);
+}
+
 // mirror of lib.rs write_scene (capped rim anchors) + visible_arc
 function geometry(
 	width: number,
@@ -88,19 +93,18 @@ function geometry(
 
 	let thetaMin = Infinity;
 	let thetaMax = -Infinity;
-	for (let step = 0; step <= 32; step++) {
+	const sweep = (x: number, y: number): void => {
+		const theta = Math.atan2(y - centerY, x - centerX);
+		if (theta < thetaMin) thetaMin = theta;
+		if (theta > thetaMax) thetaMax = theta;
+	};
+	indices(33).forEach(step => {
 		const ratio = step / 32;
-		for (const [x, y] of [
-			[width * ratio, 0],
-			[width * ratio, height],
-			[0, height * ratio],
-			[width, height * ratio],
-		] as const) {
-			const theta = Math.atan2(y - centerY, x - centerX);
-			if (theta < thetaMin) thetaMin = theta;
-			if (theta > thetaMax) thetaMax = theta;
-		}
-	}
+		sweep(width * ratio, 0);
+		sweep(width * ratio, height);
+		sweep(0, height * ratio);
+		sweep(width, height * ratio);
+	});
 	return { scale, centerX, centerY, radius, thetaMin: thetaMin - 0.04, thetaMax: thetaMax + 0.04 };
 }
 
@@ -145,14 +149,15 @@ export function drawPoster(target: HTMLCanvasElement, width: number, height: num
 	const e10 = 10 * scale;
 	const e30 = 30 * scale;
 	const rim5 = 5 * scale;
-	for (let cy = 0; cy < rows; cy++) {
+	const cellColumns = indices(cols);
+	indices(rows).forEach(cy => {
 		const y = cy * 2;
 		const dy = y - centerY;
-		for (let cx = 0; cx < cols; cx++) {
+		cellColumns.forEach(cx => {
 			const x = cx * 2;
 			const dx = x - centerX;
 			const rim = Math.hypot(dx, dy) - radius;
-			if (rim < 0) continue;
+			if (rim < 0) return;
 			const shade = vignette(x + 1, y + 1);
 			let ink = null;
 			let m = shade;
@@ -182,13 +187,15 @@ export function drawPoster(target: HTMLCanvasElement, width: number, height: num
 				cellCol[ci * 3 + 1] = ink[1] * m;
 				cellCol[ci * 3 + 2] = ink[2] * m;
 			}
-		}
-	}
-	let pi = 0;
-	let di = 0;
-	for (let py = 0; py < height; py++) {
+		});
+	});
+	const pixelRows = indices(height);
+	const pixelColumns = indices(width);
+	pixelRows.forEach(py => {
 		const crow = (py >> 1) * cols;
-		for (let px = 0; px < width; px++, pi++, di += 4) {
+		pixelColumns.forEach(px => {
+			const pi = py * width + px;
+			const di = pi * 4;
 			const grain = (random01(pi ^ 0x9e3779b9) - 0.5) * 24;
 			const ci = crow + (px >> 1);
 			let r: number;
@@ -208,11 +215,11 @@ export function drawPoster(target: HTMLCanvasElement, width: number, height: num
 			d[di + 1] = g + grain;
 			d[di + 2] = b + grain;
 			d[di + 3] = 255;
-		}
-	}
+		});
+	});
 
 	// particle pass (travel = offset at t = 0), src-alpha blended 2x2 quads
-	for (let i = 0; i < particleCount; i++) {
+	indices(particleCount).forEach(i => {
 		const seed = hashU32(i ^ 0xa511e9b3);
 		const thetaBase = thetaMin + (thetaMax - thetaMin) * random01(seed);
 		const sampled = dustDepth * (1 - Math.cbrt(random01(seed ^ 0x63d83595)));
@@ -226,27 +233,28 @@ export function drawPoster(target: HTMLCanvasElement, width: number, height: num
 		const ccx = centerX + pr * Math.cos(theta);
 		const ccy = centerY + pr * Math.sin(theta);
 		const alpha = Math.max(0, Math.min(depth / 3, (maxDepth - depth) / (maxDepth * 0.25)));
-		if (alpha <= 0) continue;
+		if (alpha <= 0) return;
 		const inten = vignette(ccx, ccy);
 		const x0 = Math.ceil(ccx - 1.5);
 		const y0 = Math.ceil(ccy - 1.5);
-		for (let y = y0; y < y0 + 2; y++) {
-			if (y < 0 || y >= height) continue;
-			for (let x = x0; x < x0 + 2; x++) {
-				if (x < 0 || x >= width) continue;
-				const j = (y * width + x) * 4;
-				d[j]! += (pal.silver[0] * inten - d[j]!) * alpha;
-				d[j + 1]! += (pal.silver[1] * inten - d[j + 1]!) * alpha;
-				d[j + 2]! += (pal.silver[2] * inten - d[j + 2]!) * alpha;
-			}
-		}
-	}
+		const blend = (x: number, y: number): void => {
+			if (x < 0 || x >= width || y < 0 || y >= height) return;
+			const j = (y * width + x) * 4;
+			d[j]! += (pal.silver[0] * inten - d[j]!) * alpha;
+			d[j + 1]! += (pal.silver[1] * inten - d[j + 1]!) * alpha;
+			d[j + 2]! += (pal.silver[2] * inten - d[j + 2]!) * alpha;
+		};
+		blend(x0, y0);
+		blend(x0 + 1, y0);
+		blend(x0, y0 + 1);
+		blend(x0 + 1, y0 + 1);
+	});
 
 	// grade pass: 512px speckle tile, alpha 10/255
-	di = 0;
-	for (let py = 0; py < height; py++) {
+	pixelRows.forEach(py => {
 		const ty = (py & 511) * 512;
-		for (let px = 0; px < width; px++, di += 4) {
+		pixelColumns.forEach(px => {
+			const di = (py * width + px) * 4;
 			const v = random01((ty + (px & 511)) ^ 0xc2b2ae35);
 			if (v < 0.045) {
 				const tone = v < 0.023 ? 0 : 255;
@@ -255,8 +263,8 @@ export function drawPoster(target: HTMLCanvasElement, width: number, height: num
 				d[di + 1]! += (tone - d[di + 1]!) * a;
 				d[di + 2]! += (tone - d[di + 2]!) * a;
 			}
-		}
-	}
+		});
+	});
 
 	ctx.putImageData(img, 0, 0);
 }

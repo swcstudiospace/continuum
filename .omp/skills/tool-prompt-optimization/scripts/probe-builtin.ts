@@ -30,20 +30,15 @@ const MD_HEADER = /^#{1,6}\s/;
 /** Keep the summary + every section header/tag; collapse each body run to a single `...`. */
 function deriveOutline(description: string, dropSummary: boolean): string {
 	const lines = description.split("\n");
-	let i = 0;
-	const summary: string[] = [];
 	const isHeader = (l: string): boolean => {
 		const t = l.trim();
 		return OPEN_TAG.test(t) || CLOSE_TAG.test(t) || MD_HEADER.test(l);
 	};
-	while (i < lines.length && !isHeader(lines[i])) {
-		summary.push(lines[i]);
-		i++;
-	}
-	const parts: string[] = [dropSummary ? "" : summary.join("\n").trim()];
+	const headerAt = lines.findIndex(isHeader);
+	const bodyStart = headerAt === -1 ? lines.length : headerAt;
+	const parts: string[] = [dropSummary ? "" : lines.slice(0, bodyStart).join("\n").trim()];
 	let pendingBody = false;
-	for (; i < lines.length; i++) {
-		const line = lines[i];
+	lines.slice(bodyStart).forEach(line => {
 		const t = line.trim();
 		if (OPEN_TAG.test(t) || MD_HEADER.test(line)) {
 			parts.push("", line);
@@ -57,7 +52,7 @@ function deriveOutline(description: string, dropSummary: boolean): string {
 				pendingBody = true;
 			}
 		}
-	}
+	});
 	return parts.join("\n").trim();
 }
 
@@ -142,14 +137,14 @@ async function main(): Promise<void> {
 		return;
 	}
 
-	for (const result of run.results) {
+	run.results.forEach(result => {
 		console.log(`\n############ ${result.model} ############`);
 		result.samples.forEach((s, i) => {
 			const tag = s.error ? `ERROR: ${s.error}` : s.stopReason;
 			console.log(`\n----- sample ${i + 1}/${result.samples.length} [${tag}] -----`);
 			console.log(s.error ? "" : s.text);
 		});
-	}
+	});
 	console.log(`\n############ REAL PROMPT (${tool.name}) ############\n${realPrompt}`);
 }
 

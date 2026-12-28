@@ -21,6 +21,7 @@ import { countTokens, Encoding } from "@oh-my-pi/pi-natives";
 import { prompt } from "@oh-my-pi/pi-utils";
 import { loadBundledAgents } from "../packages/coding-agent/src/task/agents";
 import { isReadOnlyAgent } from "../packages/coding-agent/src/task/read-only-policy";
+import { each, eachAsync, forAwait } from "@oh-my-pi/pi-continuum/unfold";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..");
 const TOOL_PROMPT_DIR = path.join(REPO_ROOT, "packages/coding-agent/src/prompts/tools");
@@ -99,19 +100,19 @@ async function collectPromptPaths(positionals: readonly string[]): Promise<strin
 	}
 
 	const files: string[] = [];
-	for (const positional of positionals) {
+	await eachAsync(positionals, async positional => {
 		const resolved = path.resolve(REPO_ROOT, positional);
 		const stat = await fs.stat(resolved);
 		if (stat.isDirectory()) {
-			for await (const entry of new Bun.Glob("*.md").scan({ cwd: resolved, absolute: true, onlyFiles: true })) {
+			await forAwait(new Bun.Glob("*.md").scan({ cwd: resolved, absolute: true, onlyFiles: true }), async entry => {
 				files.push(entry);
-			}
+			});
 		} else if (stat.isFile()) {
 			files.push(resolved);
 		} else {
 			throw new Error(`${positional} is neither a file nor a directory.`);
 		}
-	}
+	});
 	return Array.from(new Set(files)).sort((a, b) => relativePath(a).localeCompare(relativePath(b)));
 }
 
@@ -207,11 +208,11 @@ function printTable(estimates: PromptEstimate[], encoding: Encoding): void {
 		`${"tokens".padStart(tokenWidth)}  ${"chars".padStart(charWidth)}  ${"lines".padStart(lineWidth)}  prompt`,
 	);
 	console.log(`${"-".repeat(tokenWidth)}  ${"-".repeat(charWidth)}  ${"-".repeat(lineWidth)}  ${"-".repeat(6)}`);
-	for (const row of rows) {
+	each(rows, row => {
 		console.log(
 			`${String(row.tokens).padStart(tokenWidth)}  ${String(row.chars).padStart(charWidth)}  ${String(row.lines).padStart(lineWidth)}  ${row.path}`,
 		);
-	}
+	});
 	console.log(`${"-".repeat(tokenWidth)}  ${"-".repeat(charWidth)}  ${"-".repeat(lineWidth)}  ${"-".repeat(6)}`);
 	console.log(
 		`${String(totalTokens).padStart(tokenWidth)}  ${String(totalChars).padStart(charWidth)}  ${String(totalLines).padStart(lineWidth)}  TOTAL (${rows.length} prompts)`,

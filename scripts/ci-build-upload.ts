@@ -48,6 +48,15 @@ import {
 } from "../packages/coding-agent/src/cli/build-manifest";
 import { enumerateChangelogVersions } from "./ci-release-notes";
 import { stencilSigner } from "./codesign";
+import {
+	type Returned,
+	each,
+	eachAsync,
+	forAwait,
+	forInKeys,
+	returning,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const PRODUCT = "omp";
 const AUDIENCE = "build.stencil.so";
@@ -123,10 +132,10 @@ export function releaseNotes(changelog: string, version: string): string | undef
 async function fingerprint(file: string): Promise<{ size: number; sha256: string }> {
 	const hasher = new Bun.CryptoHasher("sha256");
 	let size = 0;
-	for await (const chunk of Bun.file(file).stream()) {
+	await forAwait(Bun.file(file).stream(), async chunk => {
 		hasher.update(chunk);
 		size += chunk.byteLength;
-	}
+	});
 	return { size, sha256: hasher.digest("hex") };
 }
 
@@ -193,41 +202,55 @@ async function signManifest(
 	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-build-manifest-"));
 	const names = buildManifestFileNames(PRODUCT);
 	const signed: { file: string; entry: BuildFile }[] = [];
-	for (const [name, data] of [
-		[names.manifest, bytes],
-		[names.signature, signature],
-	] as const) {
-		const file = path.join(dir, name);
-		await Bun.write(file, data);
-		signed.push({
-			file,
-			entry: { name, platform: "web", arch: "wasm32", kind: "web", ...(await fingerprint(file)) },
-		});
-	}
+	await eachAsync(
+		[
+			[names.manifest, bytes],
+			[names.signature, signature],
+		] as const,
+		async ([name, data]) => {
+			const file = path.join(dir, name);
+			await Bun.write(file, data);
+			signed.push({
+				file,
+				entry: { name, platform: "web", arch: "wasm32", kind: "web", ...(await fingerprint(file)) },
+			});
+		},
+	);
 	return signed;
 }
 
 /** fetch() that throws with the response body on any non-2xx answer. */
 async function request(what: string, url: string, init: RequestInit, attempts = 1): Promise<Response> {
-	for (let attempt = 1; ; attempt++) {
-		let response: Response;
-		try {
-			response = await fetch(url, init);
-		} catch (err) {
-			if (attempt < attempts) {
-				console.warn(`${what}: ${err}; retrying`);
-				continue;
-			}
-			throw new Error(`${what}: ${err}`);
-		}
-		if (response.ok) return response;
-		const body = (await response.text()).trim();
-		const transient = response.status === 408 || response.status === 429 || response.status >= 500;
-		if (transient && attempt < attempts) {
-			console.warn(`${what}: HTTP ${response.status} ${body}; retrying`);
-			continue;
-		}
-		throw new Error(`${what}: HTTP ${response.status} ${body}`);
+	{
+		let attempt = 1;
+		return (
+			await unfoldAsync(async (): Promise<Returned<Response> | undefined> => {
+				let response: Response;
+				try {
+					response = await fetch(url, init);
+				} catch (err) {
+					if (attempt < attempts) {
+						console.warn(`${what}: ${err}; retrying`);
+						{
+							attempt++;
+							return;
+						}
+					}
+					throw new Error(`${what}: ${err}`);
+				}
+				if (response.ok) return returning(response);
+				const body = (await response.text()).trim();
+				const transient = response.status === 408 || response.status === 429 || response.status >= 500;
+				if (transient && attempt < attempts) {
+					console.warn(`${what}: HTTP ${response.status} ${body}; retrying`);
+					{
+						attempt++;
+						return;
+					}
+				}
+				throw new Error(`${what}: HTTP ${response.status} ${body}`);
+			})
+		).value;
 	}
 }
 
@@ -254,26 +277,26 @@ async function main(): Promise<void> {
 	const channel: Channel = version.includes("-canary.") ? "canary" : "stable";
 
 	const described: BuildFile[] = [];
-	for (const file of files) {
+	await eachAsync(files, async file => {
 		const entry = await describe(file);
 		if (described.some(d => d.name === entry.name)) throw new Error(`${entry.name} given twice`);
 		described.push(entry);
 		console.log(`${entry.name}\t${entry.platform}-${entry.arch}\t${entry.size}\t${entry.sha256}`);
-	}
+	});
 	const missing: string[] = [];
-	for (const name in ASSETS) {
+	each(forInKeys(ASSETS), name => {
 		if (!described.some(d => d.name === name)) missing.push(name);
-	}
+	});
 	if (missing.length > 0) throw new Error(`missing release binaries: ${missing.join(", ")}`);
 	const viewer = await describeViewer();
 	described.push(viewer.entry);
 	files.push(viewer.file);
 	console.log(`${viewer.entry.name}\tweb-wasm32\t${viewer.entry.size}\t${viewer.entry.sha256}`);
-	for (const signed of await signManifest(version, channel, described)) {
+	each(await signManifest(version, channel, described), signed => {
 		described.push(signed.entry);
 		files.push(signed.file);
 		console.log(`${signed.entry.name}\tweb-wasm32\t${signed.entry.size}\t${signed.entry.sha256}`);
-	}
+	});
 	const notes = releaseNotes(await Bun.file(CHANGELOG).text(), version);
 
 	const token = await oidcToken();
@@ -289,7 +312,7 @@ async function main(): Promise<void> {
 	const id = created.build.id;
 	console.log(`created ${PRODUCT} build ${id} (${version}, ${channel})`);
 
-	for (const [i, entry] of described.entries()) {
+	await eachAsync(described.entries(), async ([i, entry]) => {
 		const upload = created.uploads.find(u => u.name === entry.name);
 		if (!upload) throw new Error(`service returned no upload URL for ${entry.name}`);
 		console.log(`uploading ${entry.name}`);
@@ -304,7 +327,7 @@ async function main(): Promise<void> {
 				`upload ${entry.name} failed: ${put.stderr.toString().trim()} ${put.stdout.toString().trim()}`,
 			);
 		}
-	}
+	});
 
 	await request(
 		"publish build",

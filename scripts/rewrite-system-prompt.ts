@@ -41,6 +41,19 @@
 import * as path from "node:path";
 import { parseArgs } from "node:util";
 import STYLE_GUIDE from "./rewrite-system-prompt.style.md" with { type: "text" };
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first,
+	forAwait,
+	iterateAsync,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const DEFAULT_INPUT = "packages/coding-agent/src/prompts/system/system-prompt.md";
 const DEFAULT_MODEL = "anthropic/claude-sonnet-5.6";
@@ -146,9 +159,14 @@ export function isVerbatimLine(line: string): boolean {
  */
 export function preservesTokens(rewritten: string, tokens: readonly string[]): boolean {
 	const want = new Map<string, number>();
-	for (const tok of tokens) want.set(tok, (want.get(tok) ?? 0) + 1);
-	for (const [tok, n] of want) {
-		if (rewritten.split(tok).length - 1 < n) return false;
+	each(tokens, tok => {
+		want.set(tok, (want.get(tok) ?? 0) + 1);
+	});
+	{
+		const walked = first(want, ([tok, n]): Returned<boolean> | undefined => {
+			if (rewritten.split(tok).length - 1 < n) return returning(false);
+		});
+		if (walked) return walked.value;
 	}
 	return true;
 }
@@ -168,30 +186,58 @@ export function blockSkipMask(lines: readonly string[]): boolean[] {
 	// Leading YAML frontmatter: `---` on the first line, closed by the next `---`.
 	if (lines.length > 0 && lines[0].trim() === "---") {
 		let close = -1;
-		for (let j = 1; j < lines.length; j++) {
-			if (lines[j].trim() === "---") {
-				close = j;
-				break;
-			}
+		{
+			let cursor = 1;
+			const spin = (j: number, budget: number): Break | undefined => {
+				if (!(j < lines.length)) return BREAK;
+				if (lines[j].trim() === "---") {
+					close = j;
+					return BREAK;
+				}
+
+				if (budget === 0) {
+					cursor = j + 1;
+					return;
+				}
+				return spin(j + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 		if (close >= 0) {
-			for (let k = 0; k <= close; k++) skip[k] = true;
+			{
+				let k = 0;
+				const spin2 = (budget2: number): Break | undefined => {
+					if (!(k <= close)) return BREAK;
+					skip[k] = true;
+					k++;
+					return budget2 === 0 ? undefined : spin2(budget2 - 1);
+				};
+				unfold(() => spin2(64));
+			}
 			start = close + 1;
 		}
 	}
 	// Fenced code blocks; the closing fence must repeat the opening fence char.
 	let fenceChar: string | null = null;
-	for (let i = start; i < lines.length; i++) {
-		const m = lines[i].trim().match(/^(```+|~~~+)/);
-		if (fenceChar === null) {
-			if (m) {
-				fenceChar = m[1][0];
+	{
+		let i = start;
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(i < lines.length)) return BREAK;
+			const m = lines[i].trim().match(/^(```+|~~~+)/);
+			if (fenceChar === null) {
+				if (m) {
+					fenceChar = m[1][0];
+					skip[i] = true;
+				}
+			} else {
 				skip[i] = true;
+				if (m && m[1][0] === fenceChar) fenceChar = null;
 			}
-		} else {
-			skip[i] = true;
-			if (m && m[1][0] === fenceChar) fenceChar = null;
-		}
+
+			i++;
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 	return skip;
 }
@@ -201,14 +247,43 @@ export function planRewrite(content: string): RewritePlan {
 	const lines = content.split("\n");
 	const skip = blockSkipMask(lines);
 	const prose: ProseEntry[] = [];
-	for (let i = 0; i < lines.length; i++) {
-		if (skip[i]) continue; // frontmatter / fenced code block
-		const line = lines[i];
-		if (isVerbatimLine(line)) continue;
-		const { prefix, core, suffix } = peel(line);
-		if (core.trim() === "") continue; // nothing rewritable after peeling
-		const tokens = Array.from(core.matchAll(FRAGILE_RE), m => m[0]);
-		prose.push({ lineIndex: i, prefix, suffix, core, tokens });
+	{
+		let cursor2 = 0;
+		const spin4 = (i: number, budget4: number): Break | undefined => {
+			if (!(i < lines.length)) return BREAK;
+			if (skip[i]) {
+				if (budget4 === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin4(i + 1, budget4 - 1);
+			} // frontmatter / fenced code block
+			const line = lines[i];
+			if (isVerbatimLine(line)) {
+				if (budget4 === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin4(i + 1, budget4 - 1);
+			}
+			const { prefix, core, suffix } = peel(line);
+			if (core.trim() === "") {
+				if (budget4 === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin4(i + 1, budget4 - 1);
+			} // nothing rewritable after peeling
+			const tokens = Array.from(core.matchAll(FRAGILE_RE), m => m[0]);
+			prose.push({ lineIndex: i, prefix, suffix, core, tokens });
+
+			if (budget4 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin4(i + 1, budget4 - 1);
+		};
+		unfold(() => spin4(cursor2, 64));
 	}
 	return { lines, prose };
 }
@@ -217,7 +292,16 @@ export function planRewrite(content: string): RewritePlan {
 export function chunk<T>(items: readonly T[], size: number): T[][] {
 	const groups: T[][] = [];
 	const step = Math.max(1, size);
-	for (let i = 0; i < items.length; i += step) groups.push(items.slice(i, i + step));
+	{
+		let i = 0;
+		const spin5 = (budget5: number): Break | undefined => {
+			if (!(i < items.length)) return BREAK;
+			groups.push(items.slice(i, i + step));
+			i += step;
+			return budget5 === 0 ? undefined : spin5(budget5 - 1);
+		};
+		unfold(() => spin5(64));
+	}
 	return groups;
 }
 
@@ -232,10 +316,12 @@ async function mapPool<T, R>(
 	let next = 0;
 	const width = Math.max(1, Math.min(limit, items.length));
 	const workers = Array.from({ length: width }, async () => {
-		for (;;) {
-			const i = next++;
-			if (i >= items.length) break;
-			results[i] = await fn(items[i], i);
+		{
+			await unfoldAsync(async () => {
+				const i = next++;
+				if (i >= items.length) return BREAK;
+				results[i] = await fn(items[i], i);
+			});
 		}
 	});
 	await Promise.all(workers);
@@ -298,14 +384,14 @@ export async function rewriteAll(
 
 	let changed = 0;
 	let fallback = 0;
-	for (const group of resolved) {
-		for (const { entry, text, ok } of group) {
+	each(resolved, group => {
+		each(group, ({ entry, text, ok }) => {
 			const rebuilt = entry.prefix + text + entry.suffix;
 			lines[entry.lineIndex] = rebuilt;
 			if (!ok) fallback++;
 			else if (rebuilt !== plan.lines[entry.lineIndex]) changed++;
-		}
-	}
+		});
+	});
 
 	return {
 		content: lines.join("\n"),
@@ -336,11 +422,11 @@ export function parseItemsResponse(text: string): { id: number; text: string }[]
 	const items = (parsed as { items?: unknown })?.items;
 	if (!Array.isArray(items)) throw new Error("response missing items[]");
 	const out: { id: number; text: string }[] = [];
-	for (const it of items) {
+	each(items, it => {
 		const id = (it as { id?: unknown })?.id;
 		const value = (it as { text?: unknown })?.text;
 		if (typeof id === "number" && typeof value === "string") out.push({ id, text: value });
-	}
+	});
 	return out;
 }
 
@@ -387,53 +473,60 @@ export function makeOpenRouterRewriter(opts: OpenRouterOptions): RewriteChunk {
 		const result = new Map<number, string>();
 		let pending = items;
 		let lastErr: unknown;
-		for (let attempt = 0; attempt <= opts.retries && pending.length > 0; attempt++) {
-			try {
-				const body = JSON.stringify({
-					model: opts.model,
-					temperature: opts.temperature,
-					response_format: REWRITE_RESPONSE_FORMAT,
-					messages: [
-						{ role: "system", content: opts.system },
-						{
-							role: "user",
-							content: JSON.stringify({ items: pending.map(p => ({ id: p.id, text: p.text })) }),
+		await iterateAsync(
+			0 as number,
+			attempt => attempt <= opts.retries && pending.length > 0,
+			attempt => attempt + 1,
+			async (attempt: number) => {
+				try {
+					const body = JSON.stringify({
+						model: opts.model,
+						temperature: opts.temperature,
+						response_format: REWRITE_RESPONSE_FORMAT,
+						messages: [
+							{ role: "system", content: opts.system },
+							{
+								role: "user",
+								content: JSON.stringify({ items: pending.map(p => ({ id: p.id, text: p.text })) }),
+							},
+						],
+					});
+					const res = await fetch(`${opts.baseUrl}/chat/completions`, {
+						method: "POST",
+						headers: {
+							Authorization: `Bearer ${opts.apiKey}`,
+							"Content-Type": "application/json",
+							"HTTP-Referer": "https://omp.sh/",
+							"X-Title": "omp",
 						},
-					],
-				});
-				const res = await fetch(`${opts.baseUrl}/chat/completions`, {
-					method: "POST",
-					headers: {
-						Authorization: `Bearer ${opts.apiKey}`,
-						"Content-Type": "application/json",
-						"HTTP-Referer": "https://omp.sh/",
-						"X-Title": "omp",
-					},
-					body,
-				});
-				if (!res.ok) {
-					throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
+						body,
+					});
+					if (!res.ok) {
+						throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
+					}
+					const data = (await res.json()) as {
+						choices?: { message?: { content?: unknown } }[];
+					};
+					const content = data.choices?.[0]?.message?.content;
+					if (typeof content !== "string") throw new Error("no message content");
+					const got = new Map<number, string>();
+					each(parseItemsResponse(content), it => {
+						got.set(it.id, it.text);
+					});
+					// Keep only rewrites that preserve every fragile token; re-request the rest.
+					const stillPending: RewriteItem[] = [];
+					each(pending, p => {
+						const text = got.get(p.id);
+						if (text != null && preservesTokens(text, p.tokens)) result.set(p.id, text);
+						else stillPending.push(p);
+					});
+					pending = stillPending;
+				} catch (err) {
+					lastErr = err;
 				}
-				const data = (await res.json()) as {
-					choices?: { message?: { content?: unknown } }[];
-				};
-				const content = data.choices?.[0]?.message?.content;
-				if (typeof content !== "string") throw new Error("no message content");
-				const got = new Map<number, string>();
-				for (const it of parseItemsResponse(content)) got.set(it.id, it.text);
-				// Keep only rewrites that preserve every fragile token; re-request the rest.
-				const stillPending: RewriteItem[] = [];
-				for (const p of pending) {
-					const text = got.get(p.id);
-					if (text != null && preservesTokens(text, p.tokens)) result.set(p.id, text);
-					else stillPending.push(p);
-				}
-				pending = stillPending;
-			} catch (err) {
-				lastErr = err;
-			}
-			if (pending.length > 0 && attempt < opts.retries) await Bun.sleep(400 * (attempt + 1));
-		}
+				if (pending.length > 0 && attempt < opts.retries) await Bun.sleep(400 * (attempt + 1));
+			},
+		);
 		if (pending.length > 0) {
 			console.error(
 				`  ${pending.length} line(s) [${pending.map(p => p.id).join(",")}] kept original: ${String(lastErr ?? "rewrite dropped a token")}`,
@@ -501,12 +594,12 @@ function parseCli(argv: string[]): CliOptions {
 async function collectPromptFiles(): Promise<string[]> {
 	const root = path.resolve(import.meta.dir, "..");
 	const seen = new Set<string>();
-	for (const pattern of PROMPT_GLOBS) {
-		for await (const rel of new Bun.Glob(pattern).scan({ cwd: root, onlyFiles: true })) {
-			if (rel.endsWith(".rewritten.md")) continue; // skip stale artifacts from older runs
+	await eachAsync(PROMPT_GLOBS, async pattern => {
+		await forAwait(new Bun.Glob(pattern).scan({ cwd: root, onlyFiles: true }), async rel => {
+			if (rel.endsWith(".rewritten.md")) return; // skip stale artifacts from older runs
 			seen.add(path.join(root, rel));
-		}
-	}
+		});
+	});
 	return [...seen].sort();
 }
 
@@ -519,14 +612,14 @@ async function main(): Promise<void> {
 	}
 
 	if (opts.dryRun) {
-		for (const file of files) {
+		await eachAsync(files, async file => {
 			const content = await Bun.file(file).text();
 			const plan = planRewrite(content);
 			const groups = chunk(opts.limit > 0 ? plan.prose.slice(0, opts.limit) : plan.prose, opts.chunkSize);
 			console.error(
 				`${file}: ${plan.lines.length} lines, ${plan.prose.length} prose, ${plan.lines.length - plan.prose.length} verbatim, ${groups.length} chunk(s).`,
 			);
-		}
+		});
 		console.error("Dry run: no network calls, nothing written.");
 		return;
 	}
@@ -546,7 +639,7 @@ async function main(): Promise<void> {
 		system: STYLE_GUIDE,
 	});
 
-	for (const file of files) {
+	await eachAsync(files, async file => {
 		const output = opts.all ? file : opts.output;
 		const content = await Bun.file(file).text();
 		const { content: rewritten, stats } = await rewriteAll(content, rewriteChunk, {
@@ -561,7 +654,7 @@ async function main(): Promise<void> {
 		console.error(
 			`Wrote ${output}: ${stats.changed} changed, ${stats.fallback} fallback, ${stats.proseLines} prose / ${stats.totalLines} lines (model ${opts.model}).`,
 		);
-	}
+	});
 }
 
 if (import.meta.main) {

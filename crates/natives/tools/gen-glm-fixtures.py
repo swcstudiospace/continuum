@@ -5,7 +5,9 @@
 #
 # Usage: uv run --with tokenizers tools/gen-glm-fixtures.py
 
+import itertools
 import json
+from collections import deque
 from pathlib import Path
 
 from tokenizers import Tokenizer
@@ -27,12 +29,9 @@ tok_noim = Tokenizer.from_file(str(noim_path))
 def unicode_to_bytes():
     bs = list(range(ord("!"), ord("~") + 1)) + list(range(0xA1, 0xAD)) + list(range(0xAE, 0x100))
     cs = bs[:]
-    n = 0
-    for b in range(256):
-        if b not in bs:
-            bs.append(b)
-            cs.append(256 + n)
-            n += 1
+    missing = [b for b in range(256) if b not in bs]
+    bs.extend(missing)
+    cs.extend(range(256, 256 + len(missing)))
     return {chr(c): b for c, b in zip(cs, bs)}
 
 INV = unicode_to_bytes()
@@ -41,26 +40,30 @@ vocab = tj["model"]["vocab"]
 # Hunt probes: multi-char vocab tokens that decode to valid UTF-8 text,
 # survive pretokenization as a single piece (encode length 1 under
 # ignore_merges), but merge to something else without the flag.
-probes = []
-for key, rank in vocab.items():
+def probe(item):
+    key, rank = item
     if len(key) < 2:
-        continue
+        return None
     try:
         text = bytes(INV[c] for c in key).decode("utf-8")
     except (KeyError, UnicodeDecodeError):
-        continue
+        return None
     ids = tok.encode(text, add_special_tokens=False).ids
     if ids != [rank]:
-        continue  # pretokenizer splits it; not a whole-piece case
+        return None  # pretokenizer splits it; not a whole-piece case
     ids_noim = tok_noim.encode(text, add_special_tokens=False).ids
-    if ids_noim != ids:
-        probes.append((text, rank, ids_noim))
-        if len(probes) >= 5:
-            break
+    return (text, rank, ids_noim) if ids_noim != ids else None
+
+
+def report_probe(found):
+    text, rank, noim = found
+    print(f"  {text!r}: with={rank} without={noim}")
+
+
+probes = list(itertools.islice(filter(None, map(probe, vocab.items())), 5))
 
 print(f"ignore_merges probes found: {len(probes)}")
-for text, rank, noim in probes:
-    print(f"  {text!r}: with={rank} without={noim}")
+deque(map(report_probe, probes), maxlen=0)
 assert probes, "no ignore_merges divergence found — short-circuit unproven"
 
 corpus = json.loads((ROOT / "fixtures/corpus.json").read_text())
@@ -79,10 +82,12 @@ probe_texts = [t for t, _, _ in probes]
 probe_texts += [t + "龘" for t, _, _ in probes]
 probe_texts += ["龘" + t for t, _, _ in probes]
 
-cases = []
-for text in corpus + extra + probe_texts:
+def encode_case(text):
     enc = tok.encode(text, add_special_tokens=False)
-    cases.append({"text": text, "ids": enc.ids, "count": len(enc.ids)})
+    return {"text": text, "ids": enc.ids, "count": len(enc.ids)}
+
+
+cases = [encode_case(text) for text in corpus + extra + probe_texts]
 
 out = {
     "generator": "uv run --with tokenizers tools/gen-glm-fixtures.py (tokenizers reference, add_special_tokens=False)",

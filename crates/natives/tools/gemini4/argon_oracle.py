@@ -16,6 +16,7 @@ import random
 import sqlite3
 import threading
 import time
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -91,7 +92,9 @@ class Oracle:
         if not self.key:
             raise OracleError("Set OPENROUTER_API_KEY")
         last = ""
-        for attempt in range(12):
+
+        def request(attempt):
+            nonlocal last
             lane = model or self._lane()
             body = json.dumps({"model": lane, "messages": [{"role": "user", "content": text}], "max_tokens": 1,
                                "provider": {"only": [ENDPOINT], "allow_fallbacks": False}})
@@ -100,11 +103,11 @@ class Oracle:
             except requests.RequestException as e:
                 last = type(e).__name__
                 time.sleep(min(60, 2 ** attempt) * (0.5 + random.random()))
-                continue
+                return None
             last = f"HTTP {r.status_code}: {r.text[:300]}"
             if r.status_code in TRANSIENT:
                 self._backoff(lane, 5 + 5 * random.random())
-                continue
+                return None
             if r.status_code == 400 and "cannot be empty" in r.text:
                 return "empty"  # Vertex rejects whitespace-only content; nothing is billed
             if r.status_code == 403 and "blocked the request" in r.text:
@@ -116,20 +119,27 @@ class Oracle:
                 return "blocked"
             if "error" in j:
                 time.sleep(min(60, 2 ** attempt) * (0.5 + random.random()))
-                continue
+                return None
             u = j.get("usage") or {}
             if j.get("model") != lane or j.get("provider") != PROVIDER or not isinstance(u.get("prompt_tokens"), int):
                 raise OracleError(f"Unexpected response route/usage: {json.dumps(j)[:300]}")
             return u["prompt_tokens"] - self.frames[lane], float(u.get("cost") or 0), int(j.get("created") or 0)
-        raise OracleError(f"Transient failures persisted; stopped. Last: {last}")
+
+        result = next((r for r in map(request, range(12)) if r is not None), None)
+        if result is None:
+            raise OracleError(f"Transient failures persisted; stopped. Last: {last}")
+        return result
 
     def _check_anchor(self):
-        for model, frame in LANES:
+        def check(lane):
+            model, frame = lane
             tokens, cost, created = self._post("a", model)
             with self.lock:
                 self.db.execute("INSERT INTO anchor VALUES(?,?,?)", (created, tokens + frame, cost))
             if tokens != 1:
                 raise OracleError(f"Frame drift on {model}: prompt_tokens('a') = {tokens + frame}; stop and recalibrate")
+
+        deque(map(check, LANES), maxlen=0)
 
     def _measure(self, text):
         hit = self.cached(text)

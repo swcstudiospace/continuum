@@ -12,6 +12,7 @@ Examples:
 
 from __future__ import annotations
 
+import itertools
 import os
 import sys
 
@@ -26,7 +27,8 @@ from edit_benchmark_common import (
 def _extract_variant_arg() -> str | None:
     """Pop `--variant <value>` (or `--variant=<value>`) from sys.argv before argparse in common runs."""
     argv = sys.argv
-    for i, arg in enumerate(argv[1:], start=1):
+
+    def probe(i: int, arg: str) -> str | None:
         if arg == "--variant" and i + 1 < len(argv):
             value = argv[i + 1]
             del argv[i : i + 2]
@@ -35,7 +37,10 @@ def _extract_variant_arg() -> str | None:
             value = arg.split("=", 1)[1]
             del argv[i]
             return value
-    return None
+        return None
+
+    values = map(probe, itertools.count(1), argv[1:])
+    return next((value for value in values if value is not None), None)
 
 
 def _resolve_variant() -> str:
