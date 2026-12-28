@@ -1,6 +1,7 @@
 import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
 import { shortenEmbeddedPaths } from "../utils/render-utils";
 import { sanitizeText } from "@oh-my-pi/pi-utils";
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** How many trailing messages {@link resolveToolCallIntent} looks through. */
 const INTENT_LOOKBACK = 16;
@@ -13,13 +14,37 @@ const INTENT_LOOKBACK = 16;
  */
 export function resolveToolCallIntent(messages: readonly AgentMessage[], toolCallId: string): string | undefined {
 	const stop = Math.max(0, messages.length - INTENT_LOOKBACK);
-	for (let index = messages.length - 1; index >= stop; index--) {
-		const message = messages[index];
-		if (message.role !== "assistant") continue;
-		for (const block of message.content) {
-			if (block.type !== "toolCall" || block.id !== toolCallId) continue;
-			const intent = block.intent && shortenEmbeddedPaths(sanitizeText(block.intent).replace(/\s+/g, " ").trim());
-			return intent ? intent : undefined;
+	{
+		let cursor = messages.length - 1;
+		const spin = (index: number, budget: number): Returned<string | undefined> | Break | undefined => {
+			if (!(index >= stop)) return BREAK;
+			const message = messages[index];
+			if (message.role !== "assistant") {
+				if (budget === 0) {
+					cursor = index - 1;
+					return;
+				}
+				return spin(index - 1, budget - 1);
+			}
+			{
+				const walked = first(message.content, (block): Returned<string | undefined> | undefined => {
+					if (block.type !== "toolCall" || block.id !== toolCallId) return;
+					const intent =
+						block.intent && shortenEmbeddedPaths(sanitizeText(block.intent).replace(/\s+/g, " ").trim());
+					return returning(intent ? intent : undefined);
+				});
+				if (walked) return walked;
+			}
+
+			if (budget === 0) {
+				cursor = index - 1;
+				return;
+			}
+			return spin(index - 1, budget - 1);
+		};
+		{
+			const walked1 = unfold(() => spin(cursor, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
 	}
 	return undefined;

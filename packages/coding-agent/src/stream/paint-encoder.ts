@@ -13,6 +13,7 @@ import { STREAM_HISTORY_LIMIT, type StreamRow } from "@oh-my-pi/pi-wire";
 import type { PresentedFrame } from "@oh-my-pi/pi-tui";
 import type { StreamScreenFrame } from "./protocol";
 import type { StreamRedactor } from "./redactor";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const IMAGE_PLACEHOLDER = "\u{10eeee}";
 
@@ -47,69 +48,96 @@ export function normalizeStreamRow(row: string): string {
 	let output = "";
 	let runStart = 0;
 	let image = false;
-	for (let index = 0; index < row.length;) {
-		const code = row.charCodeAt(index);
-		if (code !== 0x1b) {
-			if (!((code >= 0x20 && (code < 0x7f || code > 0x9f)) || code === 0x09)) {
-				if (runStart < index) output += row.slice(runStart, index);
-				runStart = index + 1;
-			}
-			index++;
-			continue;
-		}
-		if (runStart < index) output += row.slice(runStart, index);
-		const kind = row[index + 1];
-		if (kind === "[") {
-			let end = index + 2;
-			while (end < row.length && (row.charCodeAt(end) < 0x40 || row.charCodeAt(end) > 0x7e)) end++;
-			if (end >= row.length) {
-				runStart = row.length;
-				break;
-			}
-			if (row[end] === "m") output += row.slice(index, end + 1);
-			index = runStart = end + 1;
-			continue;
-		}
-		if (kind === "]" || kind === "_" || kind === "P") {
-			let end = index + 2;
-			const tmuxDcs = kind === "P" && row.startsWith("tmux;", end);
-			while (end < row.length) {
-				const bell = row.charCodeAt(end) === 0x07;
-				const escapedTmuxEsc = tmuxDcs && end > index + 2 && row[end - 1] === "\x1b";
-				const st = row[end] === "\x1b" && row[end + 1] === "\\" && !escapedTmuxEsc;
-				if (bell || st) break;
-				end++;
-			}
-			const terminatedBySt = row[end] === "\x1b";
-			const sequenceEnd = Math.min(row.length, end + (terminatedBySt ? 2 : 1));
-			const payload = row.slice(index + 2, end);
-			if (kind === "]" && payload.startsWith("8;")) {
-				output += row.slice(index, sequenceEnd);
-			} else if (kind === "]" && payload.startsWith("66;")) {
-				const separator = payload.indexOf(";", 3);
-				if (separator >= 0) output += payload.slice(separator + 1);
-			} else if (kind === "]" && /(?:^|;)File=/.test(payload)) {
-				image = true;
-			} else if (kind === "_") {
-				const graphics = payload.startsWith("G") ? payload.slice(1) : "";
-				if (/(?:^|,)a=[pT](?:,|$)/.test(graphics) || /(?:^|,)U=1(?:,|$)/.test(graphics)) {
-					image = true;
+	{
+		let index = 0;
+		const spin4 = (budget: number): Break | undefined => {
+			if (!(index < row.length)) return BREAK;
+			const code = row.charCodeAt(index);
+			if (code !== 0x1b) {
+				if (!((code >= 0x20 && (code < 0x7f || code > 0x9f)) || code === 0x09)) {
+					if (runStart < index) output += row.slice(runStart, index);
+					runStart = index + 1;
 				}
-			} else if (kind === "P" && /^[0-9;]*q/.test(payload)) {
-				image = true;
-			} else if (kind === "P" && payload.startsWith("tmux;")) {
-				const nested = normalizeStreamRow(payload.slice(5).replaceAll("\x1b\x1b", "\x1b"));
-				if (nested === "[image]") image = true;
-				else output += nested;
+				index++;
+				return budget === 0 ? undefined : spin4(budget - 1);
 			}
-			index = runStart = sequenceEnd;
-			continue;
-		}
-		// ESC controls are paint mechanics rather than row content. Consume any
-		// intermediate bytes as well as the final byte (for example ESC ( 0).
-		let end = index + 1;
-		while (end < row.length && row.charCodeAt(end) >= 0x20 && row.charCodeAt(end) <= 0x2f) end++;
-		index = runStart = Math.min(row.length, end + 1);
+			if (runStart < index) output += row.slice(runStart, index);
+			const kind = row[index + 1];
+			if (kind === "[") {
+				let end = index + 2;
+				{
+					const spin = (budget2: number): Break | undefined => {
+						if (!(end < row.length && (row.charCodeAt(end) < 0x40 || row.charCodeAt(end) > 0x7e))) return BREAK;
+						end++;
+						return budget2 === 0 ? undefined : spin(budget2 - 1);
+					};
+					unfold(() => spin(64));
+				}
+				if (end >= row.length) {
+					runStart = row.length;
+					return BREAK;
+				}
+				if (row[end] === "m") output += row.slice(index, end + 1);
+				index = runStart = end + 1;
+				return budget === 0 ? undefined : spin4(budget - 1);
+			}
+			if (kind === "]" || kind === "_" || kind === "P") {
+				let end = index + 2;
+				const tmuxDcs = kind === "P" && row.startsWith("tmux;", end);
+				{
+					const spin2 = (budget3: number): Break | undefined => {
+						if (!(end < row.length)) return BREAK;
+						const bell = row.charCodeAt(end) === 0x07;
+						const escapedTmuxEsc = tmuxDcs && end > index + 2 && row[end - 1] === "\x1b";
+						const st = row[end] === "\x1b" && row[end + 1] === "\\" && !escapedTmuxEsc;
+						if (bell || st) return BREAK;
+						end++;
+
+						return budget3 === 0 ? undefined : spin2(budget3 - 1);
+					};
+					unfold(() => spin2(64));
+				}
+				const terminatedBySt = row[end] === "\x1b";
+				const sequenceEnd = Math.min(row.length, end + (terminatedBySt ? 2 : 1));
+				const payload = row.slice(index + 2, end);
+				if (kind === "]" && payload.startsWith("8;")) {
+					output += row.slice(index, sequenceEnd);
+				} else if (kind === "]" && payload.startsWith("66;")) {
+					const separator = payload.indexOf(";", 3);
+					if (separator >= 0) output += payload.slice(separator + 1);
+				} else if (kind === "]" && /(?:^|;)File=/.test(payload)) {
+					image = true;
+				} else if (kind === "_") {
+					const graphics = payload.startsWith("G") ? payload.slice(1) : "";
+					if (/(?:^|,)a=[pT](?:,|$)/.test(graphics) || /(?:^|,)U=1(?:,|$)/.test(graphics)) {
+						image = true;
+					}
+				} else if (kind === "P" && /^[0-9;]*q/.test(payload)) {
+					image = true;
+				} else if (kind === "P" && payload.startsWith("tmux;")) {
+					const nested = normalizeStreamRow(payload.slice(5).replaceAll("\x1b\x1b", "\x1b"));
+					if (nested === "[image]") image = true;
+					else output += nested;
+				}
+				index = runStart = sequenceEnd;
+				return budget === 0 ? undefined : spin4(budget - 1);
+			}
+			// ESC controls are paint mechanics rather than row content. Consume any
+			// intermediate bytes as well as the final byte (for example ESC ( 0).
+			let end = index + 1;
+			{
+				const spin3 = (budget4: number): Break | undefined => {
+					if (!(end < row.length && row.charCodeAt(end) >= 0x20 && row.charCodeAt(end) <= 0x2f)) return BREAK;
+					end++;
+					return budget4 === 0 ? undefined : spin3(budget4 - 1);
+				};
+				unfold(() => spin3(64));
+			}
+			index = runStart = Math.min(row.length, end + 1);
+
+			return budget === 0 ? undefined : spin4(budget - 1);
+		};
+		unfold(() => spin4(64));
 	}
 	if (image) return "[image]";
 	if (runStart === 0) return row;
@@ -169,7 +197,9 @@ export class StreamPaintEncoder {
 			this.#pendingHistorySkipped = 0;
 		}
 		if (paint.history.length > 0) {
-			for (const row of paint.history) this.#pendingHistory.push(row);
+			each(paint.history, row => {
+				this.#pendingHistory.push(row);
+			});
 			const capacity = this.#pendingHistorySkipped > 0 ? STREAM_HISTORY_LIMIT - 1 : STREAM_HISTORY_LIMIT;
 			if (this.#pendingHistory.length > capacity) {
 				const excess = this.#pendingHistory.length - (STREAM_HISTORY_LIMIT - 1);
@@ -252,8 +282,19 @@ export class StreamPaintEncoder {
 			return frames;
 		}
 		const ops: [number, StreamRow][] = [];
-		for (let index = 0; index < viewport.length; index++) {
-			if (viewport[index] !== last[index]) ops.push([index, viewport[index]!]);
+		{
+			let cursor = 0;
+			const spin5 = (index: number, budget5: number): Break | undefined => {
+				if (!(index < viewport.length)) return BREAK;
+				if (viewport[index] !== last[index]) ops.push([index, viewport[index]!]);
+
+				if (budget5 === 0) {
+					cursor = index + 1;
+					return;
+				}
+				return spin5(index + 1, budget5 - 1);
+			};
+			unfold(() => spin5(cursor, 64));
 		}
 		const changed = ops.length + Math.max(0, last.length - viewport.length);
 		if (changed === 0) return frames;

@@ -22,6 +22,7 @@ import reviewPrompt from "./prompts/review.md" with { type: "text" };
 import { CompressProtocol } from "./protocol";
 import { createCompressSession } from "./session";
 import type { CompressDraft, CompressFileResult, CompressResult, CompressStatus } from "./types";
+import { type Break, BREAK, each, eachAsync, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const DEFAULT_MAX_ROUNDS = 3;
 const DEFAULT_CONCURRENCY = 4;
@@ -53,23 +54,23 @@ export interface CompressCommandOptions {
  */
 export async function resolveCompressTargets(patterns: readonly string[], cwd: string): Promise<string[]> {
 	const found = new Set<string>();
-	for (const pattern of patterns) {
+	await eachAsync(patterns, async pattern => {
 		if (/[*?[\]{}]/.test(pattern)) {
 			// `dot: true` — prompt corpora live under dot directories such as `.omp/commands`.
 			const matches = new Bun.Glob(pattern).scanSync({ cwd, absolute: true, onlyFiles: true, dot: true });
 			let matched = 0;
-			for (const match of matches) {
+			each(matches, match => {
 				found.add(match);
 				matched += 1;
-			}
+			});
 			if (matched === 0) throw new Error(`No files matched "${pattern}"`);
-			continue;
+			return;
 		}
 		const resolved = path.resolve(cwd, pattern);
 		const stat = await fs.stat(resolved).catch(() => undefined);
 		if (!stat?.isFile()) throw new Error(`Not a file: ${shortenPath(resolved)}`);
 		found.add(resolved);
-	}
+	});
 	return [...found].sort();
 }
 
@@ -131,21 +132,41 @@ export async function runCompressCommand(options: CompressCommandOptions): Promi
 		progress.finish();
 
 		const files: CompressFileResult[] = [];
-		for (let index = 0; index < settled.results.length; index += 1) {
-			const outcome = settled.results[index];
-			const target = targets[index] ?? "<unknown>";
-			if (outcome?.status === "fulfilled") {
-				files.push(outcome.value);
-				continue;
-			}
-			const reason = outcome?.status === "rejected" ? outcome.reason : undefined;
-			const error = reason instanceof Error ? reason.message : reason ? String(reason) : "Cancelled";
-			const cancelled: CompressFileResult = { path: target, status: "cancelled", rounds: 0, error };
-			files.push(cancelled);
-			// Never streamed from the worker, so report it here regardless of mode.
-			if (!progress.interactive) reportFile(cancelled, emitToStdout);
+		{
+			let cursor = 0;
+			const spin = (index: number, budget: number): Break | undefined => {
+				if (!(index < settled.results.length)) return BREAK;
+				const outcome = settled.results[index];
+				const target = targets[index] ?? "<unknown>";
+				if (outcome?.status === "fulfilled") {
+					files.push(outcome.value);
+					{
+						if (budget === 0) {
+							cursor = index + 1;
+							return;
+						}
+						return spin(index + 1, budget - 1);
+					}
+				}
+				const reason = outcome?.status === "rejected" ? outcome.reason : undefined;
+				const error = reason instanceof Error ? reason.message : reason ? String(reason) : "Cancelled";
+				const cancelled: CompressFileResult = { path: target, status: "cancelled", rounds: 0, error };
+				files.push(cancelled);
+				// Never streamed from the worker, so report it here regardless of mode.
+				if (!progress.interactive) reportFile(cancelled, emitToStdout);
+
+				if (budget === 0) {
+					cursor = index + 1;
+					return;
+				}
+				return spin(index + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
-		if (progress.interactive) for (const file of files) reportFile(file, emitToStdout);
+		if (progress.interactive)
+			each(files, file => {
+				reportFile(file, emitToStdout);
+			});
 		return summarize(files, emitToStdout);
 	} finally {
 		progress.finish();
@@ -199,15 +220,16 @@ async function compressFile(input: {
 			}),
 		);
 		let reviewed = 0;
-		while (!protocol.approved) {
+		await unfoldAsync(async () => {
+			if (protocol.approved) return BREAK;
 			const draft = protocol.latest;
 			// No draft at all, a reviewed draft the agent neither replaced nor approved,
 			// or a draft past the budget: every one of these ends the run.
-			if (!draft || draft.round === reviewed || draft.round > maxRounds) break;
+			if (!draft || draft.round === reviewed || draft.round > maxRounds) return BREAK;
 			reviewed = draft.round;
 			protocol.markReviewed(draft.round);
 			await turn(session, renderReview({ protocol, draft, nonce, maxRounds, final: draft.round >= maxRounds }));
-		}
+		});
 
 		const draft = protocol.latest;
 		const status: CompressStatus = protocol.approved ? "approved" : draft ? "unapproved" : "stalled";
@@ -283,11 +305,11 @@ function reportFile(file: CompressFileResult, emitToStdout: boolean): void {
 	console.error(
 		`  ${label}: ${file.status}, ${size}, ${file.rounds} draft(s), ${file.draft?.losses.length ?? 0} loss(es)`,
 	);
-	for (const loss of file.draft?.losses ?? []) {
+	each(file.draft?.losses ?? [], loss => {
 		const content = loss.content.length > LOSS_PREVIEW ? `${loss.content.slice(0, LOSS_PREVIEW)}…` : loss.content;
 		console.error(`    - ${sanitizeText(content)}`);
 		console.error(`      ${sanitizeText(loss.reason)}`);
-	}
+	});
 	if (file.status !== "approved") {
 		console.error("      nothing written");
 		return;
@@ -301,12 +323,12 @@ function summarize(files: CompressFileResult[], emitToStdout: boolean): Compress
 	let sourceTokens = 0;
 	let draftTokens = 0;
 	let approved = 0;
-	for (const file of files) {
+	each(files, file => {
 		if (file.status === "approved") approved += 1;
-		if (!file.metrics || file.status !== "approved") continue;
+		if (!file.metrics || file.status !== "approved") return;
 		sourceTokens += file.metrics.sourceTokens;
 		draftTokens += file.metrics.draftTokens;
-	}
+	});
 	if (files.length > 1) {
 		const percent = sourceTokens === 0 ? "0.0" : (((sourceTokens - draftTokens) / sourceTokens) * 100).toFixed(1);
 		console.error(

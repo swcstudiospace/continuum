@@ -1,5 +1,6 @@
 import { type } from "@oh-my-pi/omptype";
 import { type VibeCli } from "../tools/details/vibe";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 /**
  * Vibe session lifecycle vocabulary: the persisted `vibe-session-lifecycle`
  * custom-entry schema and its parser.
@@ -91,9 +92,9 @@ export function parseLifecycleEvent(value: unknown): VibeLifecycleEvent | undefi
 /** Child ids claimed by valid Vibe spawn records from untrusted persisted JSON. */
 export function persistedVibeChildIds(entries: Iterable<unknown>): Set<string> {
 	const ids = new Set<string>();
-	for (const value of entries) {
+	each(entries, value => {
 		const entry = objectRecord(value);
-		if (entry?.type !== "custom" || entry.customType !== VIBE_LIFECYCLE_CUSTOM_TYPE) continue;
+		if (entry?.type !== "custom" || entry.customType !== VIBE_LIFECYCLE_CUSTOM_TYPE) return;
 		const event = parseLifecycleEvent(entry.data);
 		if (
 			event?.action === "spawn" &&
@@ -102,6 +103,6 @@ export function persistedVibeChildIds(entries: Iterable<unknown>): Set<string> {
 		) {
 			ids.add(event.id);
 		}
-	}
+	});
 	return ids;
 }

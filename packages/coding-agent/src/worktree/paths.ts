@@ -2,6 +2,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { VcsWorktreeEntry } from "@oh-my-pi/pi-natives";
 import { isEnoent } from "@oh-my-pi/pi-utils";
+import { type Returned, iterateAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Maximum disambiguation suffixes we try before giving up on a worktree path. */
 const WORKTREE_PATH_MAX_SUFFIX = 100;
@@ -22,18 +23,26 @@ export async function resolveAvailableWorktreePath(
 	existingWorktrees: VcsWorktreeEntry[],
 ): Promise<string> {
 	const registered = new Set(existingWorktrees.map(entry => path.resolve(entry.path)));
-	for (let attempt = 0; attempt < WORKTREE_PATH_MAX_SUFFIX; attempt += 1) {
-		const candidate = attempt === 0 ? basePath : `${basePath}-${attempt + 1}`;
-		const normalized = path.resolve(candidate);
-		if (registered.has(normalized)) continue;
-		try {
-			await fs.stat(normalized);
-		} catch (error) {
-			if (isEnoent(error)) {
-				return candidate;
-			}
-			throw error;
-		}
+	{
+		const walked = await iterateAsync(
+			0 as number,
+			attempt => attempt < WORKTREE_PATH_MAX_SUFFIX,
+			attempt => attempt + 1,
+			async (attempt: number): Promise<Returned<string> | undefined> => {
+				const candidate = attempt === 0 ? basePath : `${basePath}-${attempt + 1}`;
+				const normalized = path.resolve(candidate);
+				if (registered.has(normalized)) return;
+				try {
+					await fs.stat(normalized);
+				} catch (error) {
+					if (isEnoent(error)) {
+						return returning(candidate);
+					}
+					throw error;
+				}
+			},
+		);
+		if (walked) return walked.value;
 	}
 	throw new Error(
 		`could not find an unused worktree path under ${basePath} (tried ${WORKTREE_PATH_MAX_SUFFIX} suffixes)`,

@@ -40,6 +40,18 @@ import {
 	type SherpaVadConfig,
 } from "./sherpa-runtime";
 import { resolveWhisperPrompt, WhisperLanguageDetector, type WhisperLanguageIdModel } from "./whisper-language";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	forInKeys,
+	iterateAsync,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const ASR_TASK = "automatic-speech-recognition";
 // Whisper long-form decoding: split into 30s windows with 5s overlap so audio of
@@ -183,32 +195,40 @@ async function loadPipelineWithDeviceFallback(
 			device: devices[0],
 		});
 	}
-	for (let i = 0; i < devices.length; i += 1) {
-		const device = devices[i]!;
-		try {
-			return {
-				pipeline: await loadPipelineOnDevice(transformers, spec, modelKey, transport, requestId, device),
-				device,
-			};
-		} catch (error) {
-			if (i === devices.length - 1) throw error;
-			const fallbackDevice = devices[i + 1]!;
-			sendLog(transport, "warn", "stt: accelerated device failed; falling back", {
-				modelKey,
-				repo: spec.repo,
-				device,
-				fallbackDevice,
-				error: errorMessage(error),
-			});
-			transport.send({
-				type: "device_fallback",
-				id: requestId,
-				modelKey,
-				device,
-				fallbackDevice,
-				error: errorMessage(error),
-			});
-		}
+	{
+		const walked = await iterateAsync(
+			0 as number,
+			i => i < devices.length,
+			i => i + 1,
+			async (i: number): Promise<Returned<{ pipeline: WhisperPipeline; device: TinyModelDevice }> | undefined> => {
+				const device = devices[i]!;
+				try {
+					return returning({
+						pipeline: await loadPipelineOnDevice(transformers, spec, modelKey, transport, requestId, device),
+						device,
+					});
+				} catch (error) {
+					if (i === devices.length - 1) throw error;
+					const fallbackDevice = devices[i + 1]!;
+					sendLog(transport, "warn", "stt: accelerated device failed; falling back", {
+						modelKey,
+						repo: spec.repo,
+						device,
+						fallbackDevice,
+						error: errorMessage(error),
+					});
+					transport.send({
+						type: "device_fallback",
+						id: requestId,
+						modelKey,
+						device,
+						fallbackDevice,
+						error: errorMessage(error),
+					});
+				}
+			},
+		);
+		if (walked) return walked.value;
 	}
 	throw new Error("No stt model devices configured");
 }
@@ -278,27 +298,29 @@ async function downloadSherpaFile(
 	let lastEmitted = 0;
 	const reader = response.body.getReader();
 	try {
-		for (;;) {
-			const { done, value } = await reader.read();
-			if (done) break;
-			if (!value) continue;
-			await handle.write(value);
-			loaded += value.byteLength;
-			if (loaded - lastEmitted >= PROGRESS_EMIT_BYTES || (total > 0 && loaded >= total)) {
-				lastEmitted = loaded;
-				transport.send({
-					type: "progress",
-					id: requestId,
-					event: {
-						modelKey,
-						status: "progress",
-						name: `${repo}/${filename}`,
-						file: filename,
-						loaded,
-						total: total || loaded,
-					},
-				});
-			}
+		{
+			await unfoldAsync(async () => {
+				const { done, value } = await reader.read();
+				if (done) return BREAK;
+				if (!value) return;
+				await handle.write(value);
+				loaded += value.byteLength;
+				if (loaded - lastEmitted >= PROGRESS_EMIT_BYTES || (total > 0 && loaded >= total)) {
+					lastEmitted = loaded;
+					transport.send({
+						type: "progress",
+						id: requestId,
+						event: {
+							modelKey,
+							status: "progress",
+							name: `${repo}/${filename}`,
+							file: filename,
+							loaded,
+							total: total || loaded,
+						},
+					});
+				}
+			});
 		}
 	} finally {
 		await handle.close();
@@ -320,13 +342,13 @@ async function ensureSherpaModelFiles(
 	const revision = spec.revision ?? "main";
 	await fs.mkdir(dir, { recursive: true });
 	const resolved = {} as { encoder: string; decoder: string; joiner: string; tokens: string };
-	for (const role in spec.files) {
+	await eachAsync(forInKeys(spec.files), async role => {
 		const key = role as keyof typeof spec.files;
 		resolved[key] = await ensureHubFile(spec.repo, revision, dir, spec.files[key], modelKey, transport, requestId);
-	}
-	for (const filename of spec.externalData) {
+	});
+	await eachAsync(spec.externalData, async filename => {
 		await ensureHubFile(spec.repo, revision, dir, filename, modelKey, transport, requestId);
-	}
+	});
 	return resolved;
 }
 
@@ -483,18 +505,34 @@ async function loadModel(modelKey: SttModelKey, transport: SttTransport, request
 function quietestCut(audio: Float32Array, from: number, limit: number): number {
 	let cut = limit;
 	let quietest = Infinity;
-	for (
+	{
 		let start = Math.max(from, limit - CUT_SEARCH_SAMPLES);
-		start + CUT_FRAME_SAMPLES <= limit;
-		start += CUT_FRAME_SAMPLES
-	) {
-		let energy = 0;
-		for (let i = start; i < start + CUT_FRAME_SAMPLES; i++) energy += audio[i]! * audio[i]!;
-		// `<=` keeps the latest of equally quiet frames, so windows stay as long as allowed.
-		if (energy <= quietest) {
-			quietest = energy;
-			cut = start + CUT_FRAME_SAMPLES / 2;
-		}
+		const spin2 = (budget: number): Break | undefined => {
+			if (!(start + CUT_FRAME_SAMPLES <= limit)) return BREAK;
+			let energy = 0;
+			{
+				let cursor = start;
+				const spin = (i: number, budget2: number): Break | undefined => {
+					if (!(i < start + CUT_FRAME_SAMPLES)) return BREAK;
+					energy += audio[i]! * audio[i]!;
+					if (budget2 === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin(i + 1, budget2 - 1);
+				};
+				unfold(() => spin(cursor, 64));
+			}
+			// `<=` keeps the latest of equally quiet frames, so windows stay as long as allowed.
+			if (energy <= quietest) {
+				quietest = energy;
+				cut = start + CUT_FRAME_SAMPLES / 2;
+			}
+
+			start += CUT_FRAME_SAMPLES;
+			return budget === 0 ? undefined : spin2(budget - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	return cut;
 }
@@ -516,19 +554,30 @@ async function decodeSegment(
 			stream.acceptWaveform({ samples: audio, sampleRate: ASR_SAMPLE_RATE });
 			stream.acceptWaveform({ samples: ONLINE_TERMINAL_PADDING, sampleRate: ASR_SAMPLE_RATE });
 			stream.inputFinished();
-			while (model.recognizer.isReady(stream)) model.recognizer.decode(stream);
+			{
+				const spin3 = (budget3: number): Break | undefined => {
+					if (!model.recognizer.isReady(stream)) return BREAK;
+					model.recognizer.decode(stream);
+					return budget3 === 0 ? undefined : spin3(budget3 - 1);
+				};
+				unfold(() => spin3(64));
+			}
 			return { text: model.recognizer.getResult(stream).text.trim(), language };
 		}
 		// Graphs with an input limit decode longer audio in consecutive windows, cut at pauses, so no tail is dropped.
 		const window = model.maxInputSamples ?? audio.length;
 		const texts: string[] = [];
-		for (let from = 0; from < audio.length;) {
-			const to = audio.length - from <= window ? audio.length : quietestCut(audio, from, from + window);
-			const stream = model.recognizer.createStream();
-			stream.acceptWaveform({ samples: audio.subarray(from, to), sampleRate: ASR_SAMPLE_RATE });
-			const text = ((await model.recognizer.decodeAsync(stream)).text ?? "").trim();
-			if (text.length > 0) texts.push(text);
-			from = to;
+		{
+			let from = 0;
+			await unfoldAsync(async () => {
+				if (!(from < audio.length)) return BREAK;
+				const to = audio.length - from <= window ? audio.length : quietestCut(audio, from, from + window);
+				const stream = model.recognizer.createStream();
+				stream.acceptWaveform({ samples: audio.subarray(from, to), sampleRate: ASR_SAMPLE_RATE });
+				const text = ((await model.recognizer.decodeAsync(stream)).text ?? "").trim();
+				if (text.length > 0) texts.push(text);
+				from = to;
+			});
 		}
 		return { text: texts.join(" "), language };
 	}
@@ -651,10 +700,10 @@ function startStreamingSession(
 }
 
 function ingestStreamEvents(session: StreamingSession, events: EndpointerEvent[]): void {
-	for (const event of events) {
+	each(events, event => {
 		if (event.kind === "segment") session.segmentQueue.push(event.audio);
 		else session.pendingPartial = event.audio;
-	}
+	});
 }
 
 function commitOnlineSegment(session: StreamingSession, transport: SttTransport, text: string): void {
@@ -672,17 +721,23 @@ function decodeOnlineStream(
 	stream: SherpaOnlineStream,
 	final: boolean,
 ): void {
-	while (recognizer.isReady(stream)) {
-		recognizer.decode(stream);
-		const text = recognizer.getResult(stream).text.trim();
-		if (!final && text !== session.lastPartial) {
-			session.lastPartial = text;
-			transport.send({ type: "partial", id: session.id, text });
-		}
-		if (!final && recognizer.isEndpoint(stream)) {
-			commitOnlineSegment(session, transport, text);
-			recognizer.reset(stream);
-		}
+	{
+		const spin4 = (budget4: number): Break | undefined => {
+			if (!recognizer.isReady(stream)) return BREAK;
+			recognizer.decode(stream);
+			const text = recognizer.getResult(stream).text.trim();
+			if (!final && text !== session.lastPartial) {
+				session.lastPartial = text;
+				transport.send({ type: "partial", id: session.id, text });
+			}
+			if (!final && recognizer.isEndpoint(stream)) {
+				commitOnlineSegment(session, transport, text);
+				recognizer.reset(stream);
+			}
+
+			return budget4 === 0 ? undefined : spin4(budget4 - 1);
+		};
+		unfold(() => spin4(64));
 	}
 }
 
@@ -694,10 +749,10 @@ async function pumpOnlineSession(
 	await runOnModel(async () => {
 		if (session.cancelled) return;
 		const stream = (session.onlineStream ??= recognizer.createStream());
-		for (const audio of session.audioQueue) {
+		each(session.audioQueue, audio => {
 			stream.acceptWaveform({ samples: audio, sampleRate: ASR_SAMPLE_RATE });
 			decodeOnlineStream(session, transport, recognizer, stream, false);
-		}
+		});
 		session.audioQueue.length = 0;
 		if (!session.ended) return;
 		stream.acceptWaveform({ samples: ONLINE_TERMINAL_PADDING, sampleRate: ASR_SAMPLE_RATE });
@@ -722,58 +777,65 @@ async function pumpSession(session: StreamingSession, transport: SttTransport): 
 		if (model.engine === "sherpa" && model.mode === "online") {
 			// Audio or Stop can arrive while awaiting the model lock; drain again
 			// until neither queued audio nor an unfinished Stop remains.
-			while (!session.cancelled && sessions.get(session.id) === session) {
+			await unfoldAsync(async () => {
+				if (!(!session.cancelled && sessions.get(session.id) === session)) return BREAK;
 				await pumpOnlineSession(session, transport, model.recognizer);
-				if (session.audioQueue.length === 0 && !session.ended) break;
-			}
+				if (session.audioQueue.length === 0 && !session.ended) return BREAK;
+			});
 			return;
 		}
 		if (!endpointer) throw new Error(`stt: ${session.spec.key} session started without an endpointer`);
 		// Segmentation runs here rather than on message arrival: it needs the
 		// loaded VAD, and audio that lands mid-decode is picked up on the next pass.
-		while (!session.cancelled) {
-			if (session.audioQueue.length > 0) {
-				for (const audio of session.audioQueue.splice(0)) ingestStreamEvents(session, endpointer.push(audio));
-				continue;
-			}
-			if (session.ended && !session.flushed) {
-				session.flushed = true;
-				session.pendingPartial = null;
-				ingestStreamEvents(session, endpointer.flush());
-				continue;
-			}
-			if (session.segmentQueue.length > 0) {
-				const audio = session.segmentQueue.shift()!;
-				// A fresh segment supersedes any queued preview for the prior one.
-				session.pendingPartial = null;
-				const { text, language } = await runOnModel(() => decodeSegment(model, audio, session.language));
-				if (session.cancelled) return;
-				if (text.length > 0) {
-					// Detect once per session: the first utterance with words pins the language
-					// (a breath or noise segment transcribes empty and must not decide it).
-					session.language = language;
-					session.committed.push(text);
-					transport.send({ type: "segment", id: session.id, index: session.segmentIndex++, text });
+		{
+			const walked1 = await unfoldAsync(async () => {
+				if (session.cancelled) return BREAK;
+				if (session.audioQueue.length > 0) {
+					each(session.audioQueue.splice(0), audio => {
+						ingestStreamEvents(session, endpointer.push(audio));
+					});
+					return;
 				}
-				continue;
-			}
-			if (session.pendingPartial) {
-				const audio = session.pendingPartial;
-				session.pendingPartial = null;
-				const startedAt = performance.now();
-				// Until a segment pins the language, each preview detects it within its own
-				// decode (no extra pass); a fragment never pins it.
-				const { text } = await runOnModel(() => decodeSegment(model, audio, session.language));
-				if (session.cancelled) return;
-				endpointer.notePartialDecode(performance.now() - startedAt);
-				if (!endpointer.partialsEnabled) session.pendingPartial = null;
-				// Skip a now-stale preview if a segment finalized mid-decode.
-				if (text.length > 0 && session.segmentQueue.length === 0) {
-					transport.send({ type: "partial", id: session.id, text });
+				if (session.ended && !session.flushed) {
+					session.flushed = true;
+					session.pendingPartial = null;
+					ingestStreamEvents(session, endpointer.flush());
+					return;
 				}
-				continue;
-			}
-			break;
+				if (session.segmentQueue.length > 0) {
+					const audio = session.segmentQueue.shift()!;
+					// A fresh segment supersedes any queued preview for the prior one.
+					session.pendingPartial = null;
+					const { text, language } = await runOnModel(() => decodeSegment(model, audio, session.language));
+					if (session.cancelled) return returning(undefined);
+					if (text.length > 0) {
+						// Detect once per session: the first utterance with words pins the language
+						// (a breath or noise segment transcribes empty and must not decide it).
+						session.language = language;
+						session.committed.push(text);
+						transport.send({ type: "segment", id: session.id, index: session.segmentIndex++, text });
+					}
+					return;
+				}
+				if (session.pendingPartial) {
+					const audio = session.pendingPartial;
+					session.pendingPartial = null;
+					const startedAt = performance.now();
+					// Until a segment pins the language, each preview detects it within its own
+					// decode (no extra pass); a fragment never pins it.
+					const { text } = await runOnModel(() => decodeSegment(model, audio, session.language));
+					if (session.cancelled) return returning(undefined);
+					endpointer.notePartialDecode(performance.now() - startedAt);
+					if (!endpointer.partialsEnabled) session.pendingPartial = null;
+					// Skip a now-stale preview if a segment finalized mid-decode.
+					if (text.length > 0 && session.segmentQueue.length === 0) {
+						transport.send({ type: "partial", id: session.id, text });
+					}
+					return;
+				}
+				return BREAK;
+			});
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
 		if (session.flushed && !session.cancelled && session.segmentQueue.length === 0 && !session.pendingPartial) {
 			transport.send({ type: "stream_done", id: session.id, text: session.committed.join(" ") });

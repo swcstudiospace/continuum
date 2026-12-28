@@ -19,6 +19,7 @@ import { Settings } from "../config/settings";
 import { StencilCredential } from "../stencil/credential";
 
 import { cfgSkillsRegistryUrl } from "../extensibility/settings";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A registry failure: HTTP status plus the server's `{error}` message (or a local auth failure as 401). */
 export class SkillshareError extends Error {
@@ -246,7 +247,9 @@ export class SkillshareClient {
 	async #fetch(method: string, route: string, options: RequestOptions): Promise<Response> {
 		const url = new URL(`${this.registryUrl}${route}`);
 		if (options.query) {
-			for (const key in options.query) url.searchParams.set(key, options.query[key]);
+			each(forInKeys(options.query), key => {
+				url.searchParams.set(key, options.query![key]);
+			});
 		}
 		const headers: Record<string, string> = { Accept: "application/json", ...options.headers };
 		if (options.auth) {

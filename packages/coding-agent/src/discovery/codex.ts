@@ -16,6 +16,7 @@ import { type Skill, skillCapability } from "../capability/skill";
 import type { LoadContext, LoadResult } from "../capability/types";
 import { createSourceMeta, getProjectPath, scanSkillsFromDir } from "./helpers";
 import { resolvePluginStdioPaths } from "./substitute-plugin-root";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 const PROVIDER_ID = "codex";
 const DISPLAY_NAME = "OpenAI Codex";
@@ -32,13 +33,13 @@ async function loadMCPServers(ctx: LoadContext): Promise<LoadResult<MCPServer>> 
 	const items: MCPServer[] = [];
 	if (config) {
 		const servers = extractMCPServersFromToml(config, path.dirname(configPath));
-		for (const name in servers) {
+		each(forInKeys(servers), name => {
 			items.push({
 				name,
 				...servers[name],
 				_source: createSourceMeta(PROVIDER_ID, configPath, "project"),
 			});
-		}
+		});
 	}
 
 	return { items, warnings: [] };
@@ -86,7 +87,7 @@ function extractMCPServersFromToml(
 	const codexServers = toml.mcp_servers as Record<string, CodexMCPConfig>;
 	const result: Record<string, Partial<MCPServer>> = {};
 
-	for (const name in codexServers) {
+	each(forInKeys(codexServers), name => {
 		const config = codexServers[name];
 		// Root relative cwd/command against the Codex config directory. Codex
 		// spawns the process with the resolved cwd, so a relative command is
@@ -109,12 +110,12 @@ function extractMCPServersFromToml(
 		// Build env by merging explicit env and forwarded env_vars
 		const env: Record<string, string> = { ...config.env };
 		if (config.env_vars) {
-			for (const varName of config.env_vars) {
+			each(config.env_vars, varName => {
 				const value = Bun.env[varName];
 				if (value !== undefined) {
 					env[varName] = value;
 				}
-			}
+			});
 		}
 		if (Object.keys(env).length > 0) {
 			server.env = env;
@@ -123,12 +124,12 @@ function extractMCPServersFromToml(
 		// Build headers from http_headers, env_http_headers, and bearer_token_env_var
 		const headers: Record<string, string> = { ...config.http_headers };
 		if (config.env_http_headers) {
-			for (const [headerName, envVarName] of Object.entries(config.env_http_headers)) {
+			each(Object.entries(config.env_http_headers), ([headerName, envVarName]) => {
 				const value = Bun.env[envVarName];
 				if (value !== undefined) {
 					headers[headerName] = value;
 				}
-			}
+			});
 		}
 		if (config.bearer_token_env_var) {
 			const token = Bun.env[config.bearer_token_env_var];
@@ -153,7 +154,7 @@ function extractMCPServersFromToml(
 			server.timeout = config.tool_timeout_sec * 1000;
 		}
 		result[name] = server;
-	}
+	});
 
 	return result;
 }

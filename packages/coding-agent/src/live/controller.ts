@@ -57,6 +57,7 @@ import { VoiceTransport, type VoiceTransportOptions } from "./voice-transport";
 const HOST_AUDIO_ONLY =
 	"Grok Voice calls use this machine's microphone and speaker only; set live.model to GPT-Live for audio on a remote viewer.";
 import type { LivePhase } from "../modes/view-model/apps/live-visualizer";
+import { type Break, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Voice turns handed to the coding agent with each delegation: the newest ones within both caps. */
 const DELEGATION_CONTEXT_MAX_TURNS = 12;
@@ -187,14 +188,31 @@ function clipText(text: string, max: number): string {
 function newestTurns(turns: readonly LiveTurn[], maxTurns: number, maxChars: number, turnChars = maxChars): LiveTurn[] {
 	const kept: LiveTurn[] = [];
 	let remaining = maxChars;
-	for (let index = turns.length - 1; index >= 0 && kept.length < maxTurns; index -= 1) {
-		const turn = turns[index];
-		if (!turn) continue;
-		const budget = Math.min(turnChars, remaining);
-		if (budget < Math.min(MIN_CLIPPED_TURN_CHARS, turn.text.length)) break;
-		const text = clipText(turn.text, budget);
-		kept.push({ role: turn.role, text });
-		remaining -= text.length;
+	{
+		let cursor = turns.length - 1;
+		const spin = (index: number, budget2: number): Break | undefined => {
+			if (!(index >= 0 && kept.length < maxTurns)) return BREAK;
+			const turn = turns[index];
+			if (!turn) {
+				if (budget2 === 0) {
+					cursor = index - 1;
+					return;
+				}
+				return spin(index - 1, budget2 - 1);
+			}
+			const budget = Math.min(turnChars, remaining);
+			if (budget < Math.min(MIN_CLIPPED_TURN_CHARS, turn.text.length)) return BREAK;
+			const text = clipText(turn.text, budget);
+			kept.push({ role: turn.role, text });
+			remaining -= text.length;
+
+			if (budget2 === 0) {
+				cursor = index - 1;
+				return;
+			}
+			return spin(index - 1, budget2 - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return kept.reverse();
 }
@@ -208,9 +226,9 @@ function userText(message: AgentMessage): string {
 	if (message.role !== "user" || message.synthetic) return "";
 	if (typeof message.content === "string") return message.content.trim();
 	let text = "";
-	for (const part of message.content) {
+	each(message.content, part => {
 		if (part.type === "text") text += `${text ? "\n" : ""}${part.text}`;
-	}
+	});
 	return text.trim();
 }
 
@@ -786,9 +804,20 @@ export class LiveSessionController {
 	#sessionHistory(): LiveTurn[] {
 		const turns: LiveTurn[] = [];
 		const messages = this.#session.messages;
-		for (let index = messages.length - 1; index >= 0 && turns.length < HISTORY_MAX_TURNS; index -= 1) {
-			const turn = this.#historyTurn(messages[index]);
-			if (turn) turns.push(turn);
+		{
+			let cursor2 = messages.length - 1;
+			const spin2 = (index: number, budget3: number): Break | undefined => {
+				if (!(index >= 0 && turns.length < HISTORY_MAX_TURNS)) return BREAK;
+				const turn = this.#historyTurn(messages[index]);
+				if (turn) turns.push(turn);
+
+				if (budget3 === 0) {
+					cursor2 = index - 1;
+					return;
+				}
+				return spin2(index - 1, budget3 - 1);
+			};
+			unfold(() => spin2(cursor2, 64));
 		}
 		turns.reverse();
 		return newestTurns(turns, HISTORY_MAX_TURNS, HISTORY_MAX_CHARS, HISTORY_TURN_MAX_CHARS);
@@ -940,10 +969,10 @@ export class LiveSessionController {
 
 	#handleDelegation(event: Extract<LiveServerEvent, { type: "delegation.created" }>): void {
 		let request = "";
-		for (const content of event.item.content) {
-			if (content.type !== "input_text") continue;
+		each(event.item.content, content => {
+			if (content.type !== "input_text") return;
 			request += `${request ? "\n" : ""}${content.text}`;
-		}
+		});
 		request = request.trim();
 		if (!request) return;
 		const delegationId = event.item.id;
@@ -1138,9 +1167,9 @@ export class LiveSessionController {
 		}
 		if (message.stopReason === "toolUse") {
 			logger.debug("Live delegation progress", { delegationId: pending.id, chars: text.length });
-			for (const chunk of this.#contextChunks(text)) {
+			each(this.#contextChunks(text), chunk => {
 				this.#queueSend(buildDelegationContextAppend(pending.id, chunk, "commentary"));
-			}
+			});
 			return;
 		}
 		if (this.#pendingDelegations.at(-1) !== pending) {
@@ -1157,9 +1186,9 @@ export class LiveSessionController {
 		if (this.#deliveredAnswers.has(key)) return;
 		this.#deliveredAnswers.add(key);
 		const update = prompt.render(agentUpdateTemplate, { message: text });
-		for (const chunk of this.#contextChunks(update)) {
+		each(this.#contextChunks(update), chunk => {
 			this.#queueSend(buildSessionContextAppend(chunk, "speakable"));
-		}
+		});
 		logger.info("Live update delivered", { chars: text.length });
 	}
 
@@ -1173,17 +1202,30 @@ export class LiveSessionController {
 			return;
 		}
 		// No answer streamed for a pending request (a resumed run): the run's last visible answer goes to the newest.
-		for (let index = messages.length - 1; index >= 0; index -= 1) {
-			const message = messages[index];
-			if (message?.role !== "assistant") continue;
-			const text = this.#extractAssistantText(message).trim();
-			if (!text) continue;
-			const key = answerKey(message, text);
-			if (!this.#deliveredAnswers.has(key)) {
-				this.#deliverFinal(newest, text, key, "end");
-				return;
+		{
+			let index = messages.length - 1;
+			{
+				const walked = unfold(() => {
+					if (!(index >= 0)) return BREAK;
+					const message = messages[index];
+					if (message?.role !== "assistant") {
+						index -= 1;
+						return;
+					}
+					const text = this.#extractAssistantText(message).trim();
+					if (!text) {
+						index -= 1;
+						return;
+					}
+					const key = answerKey(message, text);
+					if (!this.#deliveredAnswers.has(key)) {
+						this.#deliverFinal(newest, text, key, "end");
+						return returning(undefined);
+					}
+					return BREAK;
+				});
+				if (walked !== undefined && walked !== BREAK) return walked.value;
 			}
-			break;
 		}
 		this.#retireThrough(newest);
 	}
@@ -1197,9 +1239,9 @@ export class LiveSessionController {
 				this.#queueSend(buildResponseSpeak(text, delegationId));
 			} else {
 				const finalContext = prompt.render(agentFinalMessageTemplate, { message: text });
-				for (const chunk of this.#contextChunks(finalContext)) {
+				each(this.#contextChunks(finalContext), chunk => {
 					this.#queueSend(buildDelegationContextAppend(delegationId, chunk));
-				}
+				});
 			}
 			logger.info("Live delegation answered", { delegationId, chars: text.length, timing });
 		}

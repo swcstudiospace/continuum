@@ -27,6 +27,7 @@ import type { ToolSession } from "../tools";
 import { isSharedBrowserUnit } from "../tools/browser/shared-daemon";
 import { resolveToCwd } from "../tools/path-utils";
 import { cfgLaunchEnabled, cfgLaunchOwnerNotifications, cfgLaunchPersist } from "../tools/settings";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Unit kind of every named service. */
 const SERVICE_KIND = "proc";
@@ -173,7 +174,9 @@ function trackUnownedLease(session: ToolSession, unit: UnitSnapshot): void {
 }
 
 function notifyListeners(session: ToolSession): void {
-	for (const listener of serviceState(session).listeners) listener();
+	each(serviceState(session).listeners, listener => {
+		listener();
+	});
 }
 
 /** Give back a lease a reconnect retake must not keep. A missing lease is already gone. */
@@ -219,8 +222,8 @@ function subscribe(session: ToolSession, client: DaemonClient): void {
 	});
 	// Leases died with the old connection: retake them before the units' idle grace runs out.
 	const unsubscribeReconnect = client.onReconnect(() => {
-		for (const [key, { leased, scope, id }] of serviceState(session).owned) {
-			if (!leased) continue;
+		each(serviceState(session).owned, ([key, { leased, scope, id }]) => {
+			if (!leased) return;
 			client
 				.open({ kind: SERVICE_KIND, scope, key, owner, awaitReady: false })
 				.then(result => {
@@ -241,9 +244,9 @@ function subscribe(session: ToolSession, client: DaemonClient): void {
 					}
 				})
 				.catch(error => warnRetakeFailed(key, error));
-		}
+		});
 		// Retaken without an owner, so opting out of owner notifications stays in force.
-		for (const [key, { scope, id }] of serviceState(session).unownedLeases) {
+		each(serviceState(session).unownedLeases, ([key, { scope, id }]) => {
 			client
 				.open({ kind: SERVICE_KIND, scope, key, awaitReady: false })
 				.then(result => {
@@ -262,7 +265,7 @@ function subscribe(session: ToolSession, client: DaemonClient): void {
 					}
 				})
 				.catch(error => warnRetakeFailed(key, error));
-		}
+		});
 	});
 	const detach = (): void => {
 		unsubscribeNotify();
@@ -313,7 +316,9 @@ export async function listServices(session: ToolSession, signal?: AbortSignal): 
 	);
 	const owner = serviceOwner(session);
 	serviceState(session).owned.clear();
-	for (const unit of units) if (unit.owner === owner) track(session, unit);
+	each(units, unit => {
+		if (unit.owner === owner) track(session, unit);
+	});
 	return units;
 }
 

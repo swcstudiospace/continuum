@@ -16,6 +16,7 @@ import { AgentRegistry, type AgentRegistryApi, MAIN_AGENT_ID } from "../registry
 import type { CustomMessage } from "../session/messages";
 import { agentMesh } from "./mesh";
 import { parsePeerAddress } from "./mesh-protocol";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 interface IrcWaiter {
 	filter: IrcWaitFilter;
@@ -293,16 +294,16 @@ export class IrcBus implements IrcBusApi {
 		const sends = this.#lastDirect.get(from);
 		if (!sends) return [];
 		const unanswered: UnansweredSend[] = [];
-		for (const [to, sent] of sends) {
-			if (sent.ts < sinceTs) continue;
+		each(sends, ([to, sent]) => {
+			if (sent.ts < sinceTs) return;
 			const after = (table: Map<string, Map<string, SendMark>>) => (table.get(to)?.get(from)?.seq ?? 0) > sent.seq;
 			const promised = after(this.#lastProgress);
-			if (after(this.#lastReply) || (!promised && after(this.#lastJobReply))) continue;
+			if (after(this.#lastReply) || (!promised && after(this.#lastJobReply))) return;
 			const row: UnansweredSend = { to, sentAt: sent.ts, promised, ask: sent.excerpt };
 			const promise = promised ? this.#lastProgress.get(to)?.get(from)?.excerpt : undefined;
 			if (promise !== undefined) row.promise = promise;
 			unanswered.push(row);
-		}
+		});
 		return unanswered;
 	}
 

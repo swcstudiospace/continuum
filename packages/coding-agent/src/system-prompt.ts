@@ -50,6 +50,16 @@ import { expandTilde } from "./tools/path-utils";
 import type { ModelInstruction } from "./session/model-instructions";
 import { matchModelPattern, type ModelPatternEntry } from "./utils/model-patterns";
 import { AGENTS_MD_LIMIT, buildWorkspaceTree, type WorkspaceTree } from "./workspace-tree";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	firstAsync,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Bundled personality specs, keyed by the `personality` setting value. */
 const PERSONALITY_SPECS: Record<Exclude<Personality, "none">, string> = {
@@ -103,20 +113,20 @@ function splitComparablePromptBlocks(content: string | null | undefined): string
 	const blocks: string[] = [];
 	let current: string[] = [];
 	let inFence = false;
-	for (const line of rendered.split("\n")) {
+	each(rendered.split("\n"), line => {
 		if (/^\s*(```|~~~)/.test(line)) {
 			inFence = !inFence;
 			current.push(line);
-			continue;
+			return;
 		}
 		if (!inFence && line.trim() === "" && current.length > 0 && current[current.length - 1].trim() !== "") {
 			const block = current.join("\n").trim();
 			if (block.length > 0) blocks.push(block);
 			current = [];
-			continue;
+			return;
 		}
 		current.push(line);
-	}
+	});
 	const tail = current.join("\n").trim();
 	if (tail.length > 0) blocks.push(tail);
 	return blocks;
@@ -131,8 +141,22 @@ function promptBlocksContain(sourceBlocks: string[], ruleBlocks: string[]): bool
 	if (sourceBlocks.length === 0 || ruleBlocks.length === 0 || ruleBlocks.length > sourceBlocks.length) {
 		return false;
 	}
-	for (let start = 0; start <= sourceBlocks.length - ruleBlocks.length; start += 1) {
-		if (ruleBlocks.every((block, offset) => sourceBlocks[start + offset] === block)) return true;
+	{
+		let cursor = 0;
+		const spin = (start: number, budget: number): Returned<boolean> | Break | undefined => {
+			if (!(start <= sourceBlocks.length - ruleBlocks.length)) return BREAK;
+			if (ruleBlocks.every((block, offset) => sourceBlocks[start + offset] === block)) return returning(true);
+
+			if (budget === 0) {
+				cursor = start + 1;
+				return;
+			}
+			return spin(start + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return false;
 }
@@ -160,9 +184,12 @@ function dedupePromptSource(source: string | null | undefined, otherSources: Arr
 }
 
 function firstNonEmpty(...values: (string | undefined | null)[]): string | null {
-	for (const value of values) {
-		const trimmed = value?.trim();
-		if (trimmed) return trimmed;
+	{
+		const walked1 = first(values, (value): Returned<string | null> | undefined => {
+			const trimmed = value?.trim();
+			if (trimmed) return returning(trimmed);
+		});
+		if (walked1) return walked1.value;
 	}
 	return null;
 }
@@ -269,17 +296,28 @@ export async function discoverSystemPromptOverride(cwd?: string): Promise<System
 	const result = await loadCapability<SystemPromptFile>(systemPromptCapability.id, {
 		cwd: cwd ?? getProjectDir(),
 	});
-	for (const level of ["project", "user"] as const) {
-		const text = result.items.find(item => item.level === level && (item.kind ?? "text") === "text");
-		if (text) return { kind: "text", path: text.path, content: await expandAtImports(text.content, text.path) };
-		const template = result.items.find(item => item.level === level && (item.kind ?? "text") === "template");
-		if (template) {
-			if (!template.content.trim()) {
-				logger.warn("Ignoring empty system prompt template", { path: template.path });
-				continue;
-			}
-			return { kind: "template", path: template.path, content: template.content };
-		}
+	{
+		const walked2 = await firstAsync(
+			["project", "user"] as const,
+			async (level): Promise<Returned<SystemPromptOverride | undefined> | undefined> => {
+				const text = result.items.find(item => item.level === level && (item.kind ?? "text") === "text");
+				if (text)
+					return returning({
+						kind: "text",
+						path: text.path,
+						content: await expandAtImports(text.content, text.path),
+					});
+				const template = result.items.find(item => item.level === level && (item.kind ?? "text") === "template");
+				if (template) {
+					if (!template.content.trim()) {
+						logger.warn("Ignoring empty system prompt template", { path: template.path });
+						return;
+					}
+					return returning({ kind: "template", path: template.path, content: template.content });
+				}
+			},
+		);
+		if (walked2) return walked2.value;
 	}
 	return undefined;
 }
@@ -503,12 +541,14 @@ export function projectSystemPromptToolMetadata(
 	};
 
 	if (projection.mode === "compact") {
-		for (const name of projection.toolNames) {
+		each(projection.toolNames, name => {
 			const tool = tools.get(name);
 			if (tool) addTool(name, tool);
-		}
+		});
 	} else {
-		for (const [name, tool] of tools) addTool(name, tool);
+		each(tools, ([name, tool]) => {
+			addTool(name, tool);
+		});
 	}
 
 	return metadata;
@@ -722,7 +762,9 @@ export function composeAppendPrompt(appendParts: readonly string[], appendSystem
 	if (!appendParts.length) return appendSystemPrompt;
 	const document = prompt.doc(userAppendPromptTemplate, { userAppend: appendSystemPrompt });
 	const generated = document.block("generated");
-	for (const part of appendParts) generated.append(part);
+	each(appendParts, part => {
+		generated.append(part);
+	});
 	return document.render();
 }
 
@@ -1006,13 +1048,13 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
 		}
 	}
 	if (failed.length > 0) {
-		for (const { name, error } of failed) {
+		each(failed, ({ name, error }) => {
 			logger.warn("System prompt preparation step failed; using minimal fallback", {
 				cwd: resolvedCwd,
 				step: name,
 				error: String(error),
 			});
-		}
+		});
 	}
 
 	const promptCwd = normalizePromptPath(resolvedCwd);
@@ -1034,9 +1076,9 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
 	// Mounted tool commands count as present for prompt gates ({% if "lsp" in tools %})
 	// and are referred to by their bare name, which is also the command to run.
 	// The Tool Inventory list stays limited to tools with a top-level definition.
-	for (const mounted of mountedCommands) {
+	each(mountedCommands, mounted => {
 		if (!toolPromptNames.has(mounted.name)) toolPromptNames.set(mounted.name, mounted.name);
-	}
+	});
 	const toolRefs = Object.fromEntries(toolPromptNames.entries());
 	const mountedCommandNames = new Set(mountedCommands.map(mounted => mounted.name));
 	// A direct custom tool can share a name with a mounted tool command.
@@ -1191,10 +1233,10 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
 	const renderBase = (template: string, options?: prompt.RenderOptions): prompt.TrackedRender => {
 		const document = prompt.doc(template, data, options);
 		unplacedInstructions = [];
-		for (const { at, text } of modelInstructions) {
+		each(modelInstructions, ({ at, text }) => {
 			if (at !== "append" && document.template.blocks.has(at)) document.block(at).append(text);
 			else unplacedInstructions.push(text);
-		}
+		});
 		return prompt.renderDocumentTracked(document, sourceItems);
 	};
 	let rendered: prompt.TrackedRender;
@@ -1218,10 +1260,10 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
 	}
 	const systemPrompt = [rendered.text];
 	const sources = trackedSources(rendered, 0, sourceIdentities);
-	for (const prelude of evalPreludes) {
+	each(evalPreludes, prelude => {
 		const guidance = prelude.guidance?.trim();
 		if (guidance) systemPrompt.push(guidance);
-	}
+	});
 	// Working-directory content (context files with their paths, workspace
 	// tree/roots, active repo) and session append text form one trailing
 	// `<project-context>` block after every static block, so sessions in
@@ -1229,7 +1271,9 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
 	// cache breakpoint lands right before this block.
 	const project = prompt.doc(projectPromptTemplate, { ...data, activeRepoContext: activeRepoContextPrompt });
 	if (resolvedAppendPrompt) project.block("append").append(resolvedAppendPrompt);
-	for (const text of unplacedInstructions) project.block("append").append(text);
+	each(unplacedInstructions, text => {
+		project.block("append").append(text);
+	});
 	const projectPrompt = trimTracked(prompt.renderDocumentTracked(project, sourceItems));
 	if (projectPrompt.text) {
 		sources.push(...trackedSources(projectPrompt, systemPrompt.length, sourceIdentities));

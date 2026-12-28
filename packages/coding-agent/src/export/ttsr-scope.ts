@@ -4,6 +4,7 @@
  * thing in both.
  */
 import type { Rule } from "../capability/rule";
+import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A parsed `tool[:name][(path-glob)]` or bare `name[(path-glob)]` scope token. */
 export interface TtsrToolScope {
@@ -21,16 +22,19 @@ export function matchesRulePathGlob(glob: Bun.Glob, filePaths: string[] | undefi
 	if (!filePaths || filePaths.length === 0) {
 		return false;
 	}
-	for (const filePath of filePaths) {
-		const normalized = normalizeRulePath(filePath);
-		if (glob.match(normalized)) {
-			return true;
-		}
-		const slashIndex = normalized.lastIndexOf("/");
-		const basename = slashIndex === -1 ? normalized : normalized.slice(slashIndex + 1);
-		if (basename !== normalized && glob.match(basename)) {
-			return true;
-		}
+	{
+		const walked = first(filePaths, (filePath): Returned<boolean> | undefined => {
+			const normalized = normalizeRulePath(filePath);
+			if (glob.match(normalized)) {
+				return returning(true);
+			}
+			const slashIndex = normalized.lastIndexOf("/");
+			const basename = slashIndex === -1 ? normalized : normalized.slice(slashIndex + 1);
+			if (basename !== normalized && glob.match(basename)) {
+				return returning(true);
+			}
+		});
+		if (walked) return walked.value;
 	}
 	return false;
 }

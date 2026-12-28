@@ -13,6 +13,7 @@ import { buildExperimentState, computeConfidence, findBestKeptMetric } from "../
 import { NO_ACTIVE_SESSION_ERROR, openActiveSession, type SessionRow } from "../storage";
 import type { ASIData, ExperimentResult, ExperimentState, LogDetails, NumericMetricMap } from "../tool-details";
 import type { AutoresearchToolFactoryOptions } from "../types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const EXPERIMENT_TOOL_NAMES = ["init_experiment", "run_experiment", "log_experiment", "update_notes"];
 
@@ -56,12 +57,12 @@ export function createLogExperimentTool(
 			const runtime = options.getRuntime(ctx);
 
 			const flaggedRuns: LogDetails["flaggedRuns"] = [];
-			for (const flag of params.flag_runs ?? []) {
+			each(params.flag_runs ?? [], flag => {
 				const target = storage.getRunById(flag.run_id);
-				if (!target || target.sessionId !== session.id) continue;
+				if (!target || target.sessionId !== session.id) return;
 				storage.flagRun(flag.run_id, flag.reason);
 				flaggedRuns.push({ runId: flag.run_id, reason: flag.reason });
-			}
+			});
 
 			const branchName = await getCurrentAutoresearchBranch(options.pi, ctx.cwd);
 			const onAutoresearchBranch = branchName !== null;
@@ -281,9 +282,9 @@ async function commitKeptExperiment(
 		status,
 		[primaryMetric]: metric,
 	};
-	for (const [name, value] of Object.entries(metrics)) {
+	each(Object.entries(metrics), ([name, value]) => {
 		payload[name] = value;
-	}
+	});
 	const commitMessage = `${description}\n\nResult: ${JSON.stringify(payload)}`;
 	try {
 		const commitSha = await repository.commitCreate(commitMessage, { files });
@@ -324,13 +325,13 @@ async function revertFailedExperiment(
 			return { error: `git restore failed: ${err instanceof Error ? err.message : String(err)}` };
 		}
 	}
-	for (const filePath of untracked) {
+	each(untracked, filePath => {
 		try {
 			fs.rmSync(path.join(cwd, filePath), { force: true, recursive: true });
 		} catch {
 			// best effort
 		}
-	}
+	});
 	return { note: `reverted ${total} file${total === 1 ? "" : "s"}` };
 }
 
@@ -346,15 +347,15 @@ async function detectModifiedPaths(
 
 function computeScopeDeviations(modifiedPaths: string[], session: SessionRow): string[] {
 	const deviations: string[] = [];
-	for (const filePath of modifiedPaths) {
+	each(modifiedPaths, filePath => {
 		if (session.offLimits.some(spec => pathMatchesSpec(filePath, spec))) {
 			deviations.push(filePath);
-			continue;
+			return;
 		}
 		if (session.scopePaths.length > 0 && !session.scopePaths.some(spec => pathMatchesSpec(filePath, spec))) {
 			deviations.push(filePath);
 		}
-	}
+	});
 	return deviations;
 }
 
@@ -364,13 +365,13 @@ function mergeMetrics(
 	primaryMetricName: string,
 ): NumericMetricMap {
 	const merged: NumericMetricMap = {};
-	for (const [name, value] of Object.entries(parsed ?? {})) {
-		if (name === primaryMetricName) continue;
+	each(Object.entries(parsed ?? {}), ([name, value]) => {
+		if (name === primaryMetricName) return;
 		merged[name] = value;
-	}
-	for (const [name, value] of Object.entries(ensureNumericMetricMap(overrides))) {
+	});
+	each(Object.entries(ensureNumericMetricMap(overrides)), ([name, value]) => {
 		merged[name] = value;
-	}
+	});
 	return merged;
 }
 
@@ -447,9 +448,9 @@ function buildLogText(
 		const formatted = flaggedRuns.map(({ runId, reason }) => `#${runId} (${reason})`).join(", ");
 		lines.push(`Flagged: ${formatted}`);
 	}
-	for (const warning of warnings) {
+	each(warnings, warning => {
 		lines.push(`Warning: ${warning}`);
-	}
+	});
 	return lines.join("\n");
 }
 

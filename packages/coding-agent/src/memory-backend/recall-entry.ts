@@ -11,6 +11,7 @@
  */
 import type { SessionEntry } from "../session/session-entries";
 import type { SessionManager } from "../session/session-manager";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export const MEMORY_RECALL_ENTRY_TYPE = "memory_recall";
 
@@ -116,23 +117,45 @@ export function findPersistedRecall(
 	const entries: SessionEntry[] = sessionManager.getBranch();
 	let turnFollowed = false;
 	let reported: RecalledMemory[] | undefined;
-	for (let index = entries.length - 1; index >= 0; index--) {
-		const entry = entries[index];
-		if (entry.type === "reset_boundary") return undefined;
-		if (entry.type === "message") {
-			turnFollowed = true;
-		} else if (entry.type === "custom_message" && entry.customType === MEMORY_RECALL_CHANGES_MESSAGE_TYPE) {
-			if (reported === undefined && isMemoryRecallChangesDetails(entry.details) && entry.details.scope === scope) {
-				reported = entry.details.memories;
+	{
+		let cursor = entries.length - 1;
+		const spin = (index: number, budget: number): Returned<PersistedRecall | undefined> | Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const entry = entries[index];
+			if (entry.type === "reset_boundary") return returning(undefined);
+			if (entry.type === "message") {
+				turnFollowed = true;
+			} else if (entry.type === "custom_message" && entry.customType === MEMORY_RECALL_CHANGES_MESSAGE_TYPE) {
+				if (
+					reported === undefined &&
+					isMemoryRecallChangesDetails(entry.details) &&
+					entry.details.scope === scope
+				) {
+					reported = entry.details.memories;
+				}
+			} else if (
+				turnFollowed &&
+				entry.type === "custom" &&
+				entry.customType === MEMORY_RECALL_ENTRY_TYPE &&
+				isMemoryRecallEntryData(entry.data) &&
+				entry.data.scope === scope
+			) {
+				return returning({
+					text: entry.data.text,
+					memories: reported ?? entry.data.memories,
+					query: entry.data.query,
+				});
 			}
-		} else if (
-			turnFollowed &&
-			entry.type === "custom" &&
-			entry.customType === MEMORY_RECALL_ENTRY_TYPE &&
-			isMemoryRecallEntryData(entry.data) &&
-			entry.data.scope === scope
-		) {
-			return { text: entry.data.text, memories: reported ?? entry.data.memories, query: entry.data.query };
+
+			if (budget === 0) {
+				cursor = index - 1;
+				return;
+			}
+			return spin(index - 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 	}
 	return undefined;

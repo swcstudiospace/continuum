@@ -23,6 +23,7 @@ import {
 } from "../skillshare/manifest";
 import { getProjectAncestorDirs } from "./builtin";
 import { createSourceMeta, SOURCE_PATHS } from "./helpers";
+import { forAwait } from "@oh-my-pi/pi-continuum/unfold";
 
 export const SKILLSHARE_PROVIDER_ID = "skillshare";
 const PRIORITY = 95;
@@ -91,11 +92,11 @@ async function loadLock(lockPath: string, level: "user" | "project", warnings: s
 export async function loadSkillshareSkills(ctx: LoadContext): Promise<LoadResult<Skill>> {
 	const warnings: string[] = [];
 	const projectLocks: Promise<Skill[]>[] = [];
-	for await (const { dir } of getProjectAncestorDirs(ctx)) {
+	await forAwait(getProjectAncestorDirs(ctx), async ({ dir }) => {
 		projectLocks.push(
 			loadLock(path.join(dir, SOURCE_PATHS.native.projectDir, SKILLS_LOCK_FILE), "project", warnings),
 		);
-	}
+	});
 	const userLock = loadLock(path.join(getAgentDir(), SKILLS_LOCK_FILE), "user", warnings);
 	const results = await Promise.all([...projectLocks, userLock]);
 	return { items: results.flat(), warnings };

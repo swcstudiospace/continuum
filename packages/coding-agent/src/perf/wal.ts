@@ -8,6 +8,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { FileLock } from "@oh-my-pi/pi-natives";
 import { isEnoent, isPidAlive } from "@oh-my-pi/pi-utils";
+import { type Returned, eachAsync, iterateAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const WAL_SUFFIX = ".wal";
 const LOCK_SUFFIX = ".lock";
@@ -23,17 +24,25 @@ export function walPath(dir: string, pid: number, startedAt: number): string {
 /** Append `text` to `wal` under its lock; false when a drain held the lock for the whole retry budget. */
 export async function appendWal(wal: string, text: string): Promise<boolean> {
 	await fs.mkdir(path.dirname(wal), { recursive: true, mode: 0o700 });
-	for (let attempt = 0; attempt < APPEND_ATTEMPTS; attempt++) {
-		const lock = FileLock.tryAcquire(wal + LOCK_SUFFIX);
-		if (lock.acquired) {
-			try {
-				await fs.appendFile(wal, text, { mode: 0o600 });
-			} finally {
-				lock.release();
-			}
-			return true;
-		}
-		await Bun.sleep(APPEND_RETRY_MS);
+	{
+		const walked = await iterateAsync(
+			0 as number,
+			attempt => attempt < APPEND_ATTEMPTS,
+			attempt => attempt + 1,
+			async (): Promise<Returned<boolean> | undefined> => {
+				const lock = FileLock.tryAcquire(wal + LOCK_SUFFIX);
+				if (lock.acquired) {
+					try {
+						await fs.appendFile(wal, text, { mode: 0o600 });
+					} finally {
+						lock.release();
+					}
+					return returning(true);
+				}
+				await Bun.sleep(APPEND_RETRY_MS);
+			},
+		);
+		if (walked) return walked.value;
 	}
 	return false;
 }
@@ -60,13 +69,13 @@ export async function drainWals(dir: string, record: (text: string) => void): Pr
 		throw error;
 	}
 	const present = new Set(names);
-	for (const name of names) {
+	await eachAsync(names, async name => {
 		if (name.endsWith(WAL_SUFFIX)) {
 			const wal = path.join(dir, name);
 			const lock = FileLock.tryAcquire(wal + LOCK_SUFFIX);
 			if (!lock.acquired) {
 				drain.skipped++;
-				continue;
+				return;
 			}
 			try {
 				record(await fs.readFile(wal, "utf8"));
@@ -83,7 +92,7 @@ export async function drainWals(dir: string, record: (text: string) => void): Pr
 		) {
 			await fs.rm(path.join(dir, name), { force: true });
 		}
-	}
+	});
 	return drain;
 }
 

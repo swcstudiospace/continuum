@@ -27,6 +27,7 @@ import chalk from "@oh-my-pi/pi-utils/chalk";
 import { Args, CliUsageError, Command } from "@oh-my-pi/pi-utils/cli";
 import { authHelp as commandHelp } from "../cli/command-help";
 import { resolveAuthBrokerConfig } from "../session/auth-broker-config";
+import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Format version of the `omp auth export` document. */
 export const AUTH_EXPORT_VERSION = 1;
@@ -152,19 +153,19 @@ export async function importAuthCredentials(
 	data: AuthExport,
 ): Promise<AuthImportSummary> {
 	const byProvider = new Map<string, AuthCredential[]>();
-	for (const { provider, credential } of data.credentials) {
+	each(data.credentials, ({ provider, credential }) => {
 		const list = byProvider.get(provider);
 		if (list) list.push(credential);
 		else byProvider.set(provider, [credential]);
-	}
-	for (const [provider, incoming] of byProvider) {
+	});
+	await eachAsync(byProvider, async ([provider, incoming]) => {
 		let merged = store.listAuthCredentials(provider).map(row => row.credential);
-		for (const credential of incoming) {
+		each(incoming, credential => {
 			merged = merged.filter(existing => !replacesCredential(provider, existing, credential));
 			merged.push(credential);
-		}
+		});
 		await store.replaceAuthCredentials(provider, merged);
-	}
+	});
 	return { imported: data.credentials.length, providers: [...byProvider.keys()] };
 }
 

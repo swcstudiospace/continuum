@@ -1,5 +1,6 @@
 import type { SecurityAuthRef, SecurityProducer, SecurityProvenance, SecurityScan } from "./contracts";
 import { canonicalSecurityJson } from "./contracts";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export const CODEX_SECURITY_UPSTREAM = {
 	repository: "https://github.com/openai/codex-security",
@@ -43,11 +44,11 @@ export function redactPrivateSecurityMetadata(value: unknown): unknown {
 	if (Array.isArray(value)) return value.map(redactPrivateSecurityMetadata);
 	if (!value || typeof value !== "object") return value;
 	const result: Record<string, unknown> = {};
-	for (const [key, item] of Object.entries(value)) {
+	each(Object.entries(value), ([key, item]) => {
 		const normalizedKey = key.toLowerCase().replace(/[^a-z0-9]/g, "");
-		if (PRIVATE_SECURITY_KEYS.has(normalizedKey)) continue;
+		if (PRIVATE_SECURITY_KEYS.has(normalizedKey)) return;
 		result[key] = redactPrivateSecurityMetadata(item);
-	}
+	});
 	return result;
 }
 

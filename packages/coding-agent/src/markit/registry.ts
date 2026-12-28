@@ -7,6 +7,7 @@ import { PdfConverter } from "./converters/pdf";
 import { PptxConverter } from "./converters/pptx";
 import { XlsxConverter } from "./converters/xlsx";
 import type { ConversionResult, Converter, MarkitOptions, StreamInfo } from "./types";
+import { type Returned, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * In-house document → markdown engine (replaces the `markit-ai` package).
@@ -43,13 +44,19 @@ export class Markit {
 
 	async convert(input: Buffer, streamInfo: StreamInfo): Promise<ConversionResult> {
 		const errors: { converter: string; error: Error }[] = [];
-		for (const converter of this.#converters) {
-			if (!converter.accepts(streamInfo)) continue;
-			try {
-				return await converter.convert(input, streamInfo, this.#options);
-			} catch (err) {
-				errors.push({ converter: converter.name, error: toError(err) });
-			}
+		{
+			const walked = await firstAsync(
+				this.#converters,
+				async (converter): Promise<Returned<ConversionResult> | undefined> => {
+					if (!converter.accepts(streamInfo)) return;
+					try {
+						return returning(await converter.convert(input, streamInfo, this.#options));
+					} catch (err) {
+						errors.push({ converter: converter.name, error: toError(err) });
+					}
+				},
+			);
+			if (walked) return walked.value;
 		}
 		if (errors.length > 0) {
 			const details = errors.map(e => `  ${e.converter}: ${e.error.message}`).join("\n");

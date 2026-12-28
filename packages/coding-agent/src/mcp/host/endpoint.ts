@@ -51,6 +51,17 @@ import {
 } from "./contract";
 import type { McpPeer, McpPeerDeps, McpPeerState, McpPeerSubscription, McpRoot, McpUpstreams } from "./peer";
 import { cacheParamsKey, isFresh, MCP_ERA_RECHECK_MS, type McpCacheEntry, type McpStore } from "./store";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forInKeys,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 type RequestId = string | number;
 
@@ -218,16 +229,27 @@ class Link {
 
 	async #drain(): Promise<void> {
 		try {
-			while (!this.closed) {
-				await this.tunnel.drained();
-				let sent = 0;
-				let open = true;
-				while (open && sent < this.#queue.length) open = this.tunnel.send(this.#queue[sent++]);
-				this.#queue.splice(0, sent);
-				if (open) {
-					this.#blocked = false;
-					return;
-				}
+			{
+				const walked = await unfoldAsync(async () => {
+					if (this.closed) return BREAK;
+					await this.tunnel.drained();
+					let sent = 0;
+					let open = true;
+					{
+						const spin = (budget: number): Break | undefined => {
+							if (!(open && sent < this.#queue.length)) return BREAK;
+							open = this.tunnel.send(this.#queue[sent++]);
+							return budget === 0 ? undefined : spin(budget - 1);
+						};
+						unfold(() => spin(64));
+					}
+					this.#queue.splice(0, sent);
+					if (open) {
+						this.#blocked = false;
+						return returning(undefined);
+					}
+				});
+				if (walked !== undefined && walked !== BREAK) return walked.value;
 			}
 		} catch (error) {
 			logger.debug("MCP link drain failed", { error: String(error) });
@@ -265,19 +287,19 @@ async function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promis
 function parseRoots(value: unknown): McpRoot[] {
 	const roots: McpRoot[] = [];
 	if (!Array.isArray(value)) return roots;
-	for (const item of value) {
-		if (!isRecord(item) || typeof item.uri !== "string") continue;
+	each(value, item => {
+		if (!isRecord(item) || typeof item.uri !== "string") return;
 		roots.push(typeof item.name === "string" ? { uri: item.uri, name: item.name } : { uri: item.uri });
-	}
+	});
 	return roots;
 }
 
 function parseFilter(value: unknown): MCPSubscriptionFilter | undefined {
 	if (!isRecord(value)) return undefined;
 	const filter: MCPSubscriptionFilter = {};
-	for (const change of LIST_CHANGES) {
+	each(LIST_CHANGES, change => {
 		if (value[change.flag] === true) filter[change.flag] = true;
-	}
+	});
 	if (Array.isArray(value.resourceSubscriptions)) {
 		const uris = value.resourceSubscriptions.filter(uri => typeof uri === "string");
 		if (uris.length > 0) filter.resourceSubscriptions = uris;
@@ -292,14 +314,14 @@ function supportedListChanges(
 ): MCPSubscriptionFilter {
 	const capabilities = discover && isRecord(discover.capabilities) ? discover.capabilities : undefined;
 	const supported: MCPSubscriptionFilter = {};
-	for (const change of LIST_CHANGES) {
-		if (!filter[change.flag]) continue;
+	each(LIST_CHANGES, change => {
+		if (!filter[change.flag]) return;
 		if (capabilities) {
 			const capability = capabilities[change.capability];
-			if (!isRecord(capability) || capability.listChanged !== true) continue;
+			if (!isRecord(capability) || capability.listChanged !== true) return;
 		}
 		supported[change.flag] = true;
-	}
+	});
 	return supported;
 }
 
@@ -313,10 +335,10 @@ function sameContent(a: Record<string, unknown>, b: Record<string, unknown>): bo
 /** `_meta` as it goes upstream: without the tunnel's private keys and the link's progress token. */
 function upstreamMeta(meta: Record<string, unknown>): Record<string, unknown> {
 	const result: Record<string, unknown> = {};
-	for (const key in meta) {
-		if (key === MCPMeta.progressToken || key.startsWith("omp/")) continue;
+	each(forInKeys(meta), key => {
+		if (key === MCPMeta.progressToken || key.startsWith("omp/")) return;
 		result[key] = meta[key];
-	}
+	});
 	return result;
 }
 
@@ -528,7 +550,12 @@ export class McpEndpoint implements ModuleUnit {
 			spawn: child => options.deps.spawn(child),
 			roots: () => {
 				if (this.#served) return this.#served.roots;
-				for (const link of this.#links) return link.roots;
+				{
+					const walked1 = first(this.#links, link => {
+						return returning(link.roots);
+					});
+					if (walked1) return walked1.value;
+				}
 				return [];
 			},
 		};
@@ -555,8 +582,11 @@ export class McpEndpoint implements ModuleUnit {
 	 */
 	busy(): boolean {
 		if (this.#forwarded > 0) return true;
-		for (const link of this.#links) {
-			if (link.requests.size > 0) return true;
+		{
+			const walked2 = first(this.#links, (link): Returned<boolean> | undefined => {
+				if (link.requests.size > 0) return returning(true);
+			});
+			if (walked2) return walked2.value;
 		}
 		return this.#links.size > 0 && (this.#starting !== undefined || this.#hostWork.size > 0);
 	}
@@ -570,7 +600,9 @@ export class McpEndpoint implements ModuleUnit {
 		this.#links.add(link);
 		tunnel.start(
 			chunk => {
-				for (const line of link.decoder.push(chunk)) this.#receive(link, line);
+				each(link.decoder.push(chunk), line => {
+					this.#receive(link, line);
+				});
 			},
 			() => this.#detach(link),
 		);
@@ -584,13 +616,16 @@ export class McpEndpoint implements ModuleUnit {
 			return;
 		}
 		this.#stopped = true;
-		for (const link of this.#links) {
+		each(this.#links, link => {
 			this.#detach(link);
 			link.tunnel.close();
-		}
+		});
 		await this.#stopPeer(reason);
 		// Interrupted starts are in here too, each until the upstream it may still produce is closed.
-		while (this.#retiring.size > 0) await Promise.all(this.#retiring);
+		await unfoldAsync(async () => {
+			if (!(this.#retiring.size > 0)) return BREAK;
+			await Promise.all(this.#retiring);
+		});
 		this.#exit.resolve({ reason });
 	}
 
@@ -615,10 +650,14 @@ export class McpEndpoint implements ModuleUnit {
 		if (this.#served === link) this.#served = undefined;
 		const requests = [...link.requests.values()];
 		link.requests.clear();
-		for (const controller of requests) controller.abort(new Error("MCP link closed"));
+		each(requests, controller => {
+			controller.abort(new Error("MCP link closed"));
+		});
 		const listens = [...link.listens.values()];
 		link.listens.clear();
-		for (const listen of listens) listen.upstream?.close();
+		each(listens, listen => {
+			listen.upstream?.close();
+		});
 		this.#abandonUnusedStart();
 		this.#publish();
 	}
@@ -632,7 +671,9 @@ export class McpEndpoint implements ModuleUnit {
 			exit: this.#state === "failed" ? this.#lastExit : undefined,
 		};
 		const message = { jsonrpc: "2.0", method: MCP_STATUS_METHOD, params: status };
-		for (const link of this.#links) link.send(message);
+		each(this.#links, link => {
+			link.send(message);
+		});
 	}
 
 	#setState(state: McpUpstreamStatus["state"]): void {
@@ -877,7 +918,9 @@ export class McpEndpoint implements ModuleUnit {
 	}
 
 	#abortHostWork(reason: string): void {
-		for (const controller of this.#hostWork) controller.abort(new Error(`MCP host work abandoned: ${reason}`));
+		each(this.#hostWork, controller => {
+			controller.abort(new Error(`MCP host work abandoned: ${reason}`));
+		});
 	}
 
 	/** Fetch a cacheable result in the background so the store catches up with the server. */
@@ -895,10 +938,10 @@ export class McpEndpoint implements ModuleUnit {
 	 * received before `before`; `#remember` reports differences.
 	 */
 	#revalidate(meta: Record<string, unknown>, methods: readonly string[], before: number): void {
-		for (const method of methods) {
+		each(methods, method => {
 			const entry = this.#stored(method, FIRST_PAGE);
 			if (entry && entry.receivedAt < before) this.#refetch(method, { _meta: meta }, FIRST_PAGE);
-		}
+		});
 	}
 
 	// ── shared fetches and the store ─────────────────────────────────────────
@@ -916,7 +959,9 @@ export class McpEndpoint implements ModuleUnit {
 		const promise = this.#call(method, params, {
 			signal: controller.signal,
 			onProgress: update => {
-				for (const sink of progress) sink(update);
+				each(progress, sink => {
+					sink(update);
+				});
 			},
 		})
 			.then(result => {
@@ -977,12 +1022,12 @@ export class McpEndpoint implements ModuleUnit {
 	 * parameters, whatever capabilities they declared.
 	 */
 	#invalidate(methods: readonly string[], key?: string): void {
-		for (const [id, flight] of this.#flights) {
-			if (!methods.includes(flight.method)) continue;
-			if (key !== undefined && flight.key !== key && !flight.key.startsWith(`${key}\n`)) continue;
+		each(this.#flights, ([id, flight]) => {
+			if (!methods.includes(flight.method)) return;
+			if (key !== undefined && flight.key !== key && !flight.key.startsWith(`${key}\n`)) return;
 			flight.superseded = true;
 			this.#flights.delete(id);
-		}
+		});
 		try {
 			this.#store.invalidate(this.#identity, methods, key);
 			if (this.#publicIdentity !== this.#identity) this.#store.invalidate(this.#publicIdentity, methods, key);
@@ -1223,42 +1268,46 @@ export class McpEndpoint implements ModuleUnit {
 		meta: Record<string, unknown>,
 	): Promise<void> {
 		let pauseMs = RESUBSCRIBE_MIN_MS;
-		while (this.#current === record) {
-			let subscription: McpPeerSubscription | undefined;
-			const work = this.#beginHostWork();
-			try {
-				subscription = await record.peer.listen(
-					filter,
-					meta,
-					(method, params) => this.#upstreamNotified(method, params),
-					work.signal,
-				);
-			} catch (error) {
-				const failure = normalizeMCPTransportError(error, { transport: this.#transport, stage: "receive" });
-				logger.debug("MCP host subscription failed", { server: this.#name, error: failure.message });
-				// A server that refuses the subscription will refuse it again.
-				if (failure.rpc) return;
-			} finally {
-				work.done();
-			}
-			if (subscription) {
-				if (this.#current !== record) {
-					subscription.close();
-					return;
+		{
+			const walked3 = await unfoldAsync(async () => {
+				if (!(this.#current === record)) return BREAK;
+				let subscription: McpPeerSubscription | undefined;
+				const work = this.#beginHostWork();
+				try {
+					subscription = await record.peer.listen(
+						filter,
+						meta,
+						(method, params) => this.#upstreamNotified(method, params),
+						work.signal,
+					);
+				} catch (error) {
+					const failure = normalizeMCPTransportError(error, { transport: this.#transport, stage: "receive" });
+					logger.debug("MCP host subscription failed", { server: this.#name, error: failure.message });
+					// A server that refuses the subscription will refuse it again.
+					if (failure.rpc) return returning(undefined);
+				} finally {
+					work.done();
 				}
-				this.#listChanges = subscription;
-				const openedAt = Date.now();
-				await subscription.ended;
-				if (this.#listChanges === subscription) this.#listChanges = undefined;
-				if (Date.now() - openedAt >= RESUBSCRIBE_MAX_MS) pauseMs = RESUBSCRIBE_MIN_MS;
-			}
-			if (this.#current !== record) return;
-			const pause = Promise.withResolvers<void>();
-			const timer = setTimeout(pause.resolve, pauseMs);
-			timer.unref();
-			await Promise.race([pause.promise, record.peer.closed]);
-			clearTimeout(timer);
-			pauseMs = Math.min(pauseMs * 2, RESUBSCRIBE_MAX_MS);
+				if (subscription) {
+					if (this.#current !== record) {
+						subscription.close();
+						return returning(undefined);
+					}
+					this.#listChanges = subscription;
+					const openedAt = Date.now();
+					await subscription.ended;
+					if (this.#listChanges === subscription) this.#listChanges = undefined;
+					if (Date.now() - openedAt >= RESUBSCRIBE_MAX_MS) pauseMs = RESUBSCRIBE_MIN_MS;
+				}
+				if (this.#current !== record) return returning(undefined);
+				const pause = Promise.withResolvers<void>();
+				const timer = setTimeout(pause.resolve, pauseMs);
+				timer.unref();
+				await Promise.race([pause.promise, record.peer.closed]);
+				clearTimeout(timer);
+				pauseMs = Math.min(pauseMs * 2, RESUBSCRIBE_MAX_MS);
+			});
+			if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
 		}
 	}
 
@@ -1295,7 +1344,9 @@ export class McpEndpoint implements ModuleUnit {
 		this.#crashes = [];
 		this.#refuseUntil = 0;
 		this.#invalidate([DISCOVER_METHOD, ...LIST_METHODS]);
-		for (const change of LIST_CHANGES) this.#fanOut(change, "host");
+		each(LIST_CHANGES, change => {
+			this.#fanOut(change, "host");
+		});
 		await this.#stopPeer("restart requested");
 	}
 
@@ -1317,11 +1368,11 @@ export class McpEndpoint implements ModuleUnit {
 			this.#resourceUpdated(params.uri);
 			return;
 		}
-		for (const link of this.#links) {
-			for (const [id, listen] of link.listens) {
+		each(this.#links, link => {
+			each(link.listens, ([id, listen]) => {
 				if (!listen.upstream) link.send(streamNotification(method, params, id));
-			}
-		}
+			});
+		});
 	}
 
 	/** Forget stored reads now that `uri` changed, and keep a read of it still in flight out of the store. */
@@ -1338,16 +1389,16 @@ export class McpEndpoint implements ModuleUnit {
 	 * other way to refresh a stale list in its sessions.
 	 */
 	#fanOut(change: ListChange, origin: "upstream" | "host"): void {
-		for (const link of this.#links) {
-			for (const [id, listen] of link.listens) {
+		each(this.#links, link => {
+			each(link.listens, ([id, listen]) => {
 				if (
 					origin === "upstream" ? listen.upstream || !listen.filter[change.flag] : !listen.requested[change.flag]
 				) {
-					continue;
+					return;
 				}
 				link.send(streamNotification(change.notification, {}, id));
-			}
-		}
+			});
+		});
 	}
 
 	async #listen(
@@ -1425,6 +1476,8 @@ export class McpEndpoint implements ModuleUnit {
 		link.listens.set(id, listen);
 		link.send(streamNotification(MCP_SUBSCRIPTION_ACKNOWLEDGED, { notifications: subscription.acknowledged }, id));
 		acknowledged = true;
-		for (const item of early) link.send(streamNotification(item.method, item.params, id));
+		each(early, item => {
+			link.send(streamNotification(item.method, item.params, id));
+		});
 	}
 }

@@ -1,5 +1,6 @@
 import { InternalUrlRouter } from "../internal-urls/router";
 import { ToolError } from "../tools/tool-errors";
+import { type Returned, each, first, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Shape forwarded from the plan-proposal handler to InteractiveMode's
  *  approval popup. Populated by the `propose` tool when the agent
@@ -72,13 +73,27 @@ export function resolvePlanTitle(input: { suppliedTitle?: unknown; planContent: 
 	if (stem) candidates.push({ value: stem, source: "filename" });
 	candidates.push({ value: "plan", source: "default" });
 
-	for (const candidate of candidates) {
-		try {
-			const normalized = normalizePlanTitle(candidate.value);
-			return { ...normalized, source: candidate.source };
-		} catch {
-			// Fall through to the next candidate.
-		}
+	{
+		const walked = first(
+			candidates,
+			(
+				candidate,
+			):
+				| Returned<{
+						title: string;
+						fileName: string;
+						source: "supplied" | "heading" | "filename" | "default";
+				  }>
+				| undefined => {
+				try {
+					const normalized = normalizePlanTitle(candidate.value);
+					return returning({ ...normalized, source: candidate.source });
+				} catch {
+					// Fall through to the next candidate.
+				}
+			},
+		);
+		if (walked) return walked.value;
 	}
 	// Last-ditch literal so the type-system contract holds even if `normalizePlanTitle("plan")` ever throws.
 	return { title: "plan", fileName: "plan.md", source: "default" };
@@ -175,12 +190,17 @@ export async function resolveApprovedPlan(input: ResolveApprovedPlanInput): Prom
 	if (input.statePlanFilePath && !canonicalListed.has(router.normalize(input.statePlanFilePath))) {
 		consider(input.statePlanFilePath);
 	}
-	for (const url of listed) consider(url);
+	each(listed, url => {
+		consider(url);
+	});
 	consider(input.statePlanFilePath);
 
-	for (const url of ordered) {
-		const content = await input.readPlan(url);
-		if (content !== null) return finalizeApprovedPlan(url, content, input.suppliedTitle);
+	{
+		const walked1 = await firstAsync(ordered, async (url): Promise<Returned<ResolvedApprovedPlan> | undefined> => {
+			const content = await input.readPlan(url);
+			if (content !== null) return returning(finalizeApprovedPlan(url, content, input.suppliedTitle));
+		});
+		if (walked1) return walked1.value;
 	}
 
 	const target = ordered[0] ?? input.statePlanFilePath;

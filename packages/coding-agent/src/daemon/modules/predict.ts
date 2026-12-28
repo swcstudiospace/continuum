@@ -29,6 +29,7 @@ import {
 import { smolLmWeightsReady } from "../../predict/smollm-weights";
 import type { DaemonModule, ModuleUnit } from "../module";
 import type { UnitPolicy } from "../protocol";
+import { BREAK, eachAsync, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Bumped on incompatible changes to {@link TextPredictOpenParams},
@@ -216,8 +217,14 @@ class Engine {
 		let ingested = 0;
 		if (this.#seed) {
 			const prompts = await readForeignPrompts();
-			for (let at = 0; at < prompts.length; at += INGEST_BATCH) {
-				await this.predictor.observe(prompts.slice(at, at + INGEST_BATCH));
+			{
+				let at = 0;
+				await unfoldAsync(async () => {
+					if (!(at < prompts.length)) return BREAK;
+					await this.predictor.observe(prompts.slice(at, at + INGEST_BATCH));
+
+					at += INGEST_BATCH;
+				});
 			}
 			this.#seed = false;
 			if (prompts.length > 0) this.markDirty();
@@ -235,13 +242,15 @@ class Engine {
 			const page = db.query<{ id: number; prompt: string }, [number, number]>(
 				"SELECT id, prompt FROM history WHERE id > ? AND typeof(prompt) = 'text' ORDER BY id LIMIT ?",
 			);
-			for (;;) {
-				const rows = page.all(this.cursor, INGEST_BATCH);
-				if (rows.length === 0) break;
-				await this.predictor.observe(rows.map(row => row.prompt));
-				this.cursor = rows.at(-1)?.id ?? this.cursor;
-				ingested += rows.length;
-				if (rows.length < INGEST_BATCH) break;
+			{
+				await unfoldAsync(async () => {
+					const rows = page.all(this.cursor, INGEST_BATCH);
+					if (rows.length === 0) return BREAK;
+					await this.predictor.observe(rows.map(row => row.prompt));
+					this.cursor = rows.at(-1)?.id ?? this.cursor;
+					ingested += rows.length;
+					if (rows.length < INGEST_BATCH) return BREAK;
+				});
 			}
 		} finally {
 			db.close();
@@ -358,10 +367,10 @@ class PredictUnit implements ModuleUnit {
 			}
 			case "sync": {
 				let ingested = 0;
-				for (const pending of this.#engines.values()) {
+				await eachAsync(this.#engines.values(), async pending => {
 					const engine = await pending.catch(() => undefined);
 					if (engine) ingested += await engine.ingest(this.#params.historyDbPath);
-				}
+				});
 				if (ingested > 0) this.#persistCadence.touch();
 				return { ingested };
 			}
@@ -480,15 +489,15 @@ class PredictUnit implements ModuleUnit {
 	}
 
 	async #persistAll(): Promise<void> {
-		for (const pending of this.#engines.values()) {
+		await eachAsync(this.#engines.values(), async pending => {
 			const engine = await pending.catch(() => undefined);
-			if (!engine) continue;
+			if (!engine) return;
 			try {
 				await engine.persist();
 			} catch (error) {
 				logger.warn("text-predict: persist failed", { method: engine.method, error: String(error) });
 			}
-		}
+		});
 	}
 }
 

@@ -9,6 +9,16 @@
 
 // Reused for all full (non-streaming) decodes; each decode() resets state, so a
 // single instance is safe and avoids per-message TextDecoder allocation.
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	first as firstKernel,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
+import { emit, end, generate, generateAsync } from "@oh-my-pi/pi-continuum/generate";
+
 const MESSAGE_DECODER = new TextDecoder("utf-8");
 const HEADER_TERMINATOR = [13, 10, 13, 10];
 
@@ -52,7 +62,7 @@ function chunkRange(chunks: Buffer[], from: number, to: number): Buffer {
 	const out = Buffer.allocUnsafe(to - from);
 	let global = 0;
 	let written = 0;
-	for (const chunk of chunks) {
+	firstKernel(chunks, chunk => {
 		const chunkEnd = global + chunk.length;
 		if (chunkEnd > from && global < to) {
 			const start = Math.max(from, global) - global;
@@ -61,8 +71,8 @@ function chunkRange(chunks: Buffer[], from: number, to: number): Buffer {
 			written += end - start;
 		}
 		global = chunkEnd;
-		if (global >= to) break;
-	}
+		if (global >= to) return BREAK;
+	});
 	return out;
 }
 
@@ -112,18 +122,22 @@ export class MessageFramer {
 	 * and the framer drops past the bogus terminator to recover instead of
 	 * stalling on the same junk header forever.
 	 */
-	*drain(onResync: (headerText: string) => void): Generator<string> {
-		if (this.#failure) throw this.#failure;
-		while (true) {
+	drain(onResync: (headerText: string) => void): Generator<string> {
+		let started = false;
+		return generate(() => {
+			if (!started) {
+				started = true;
+				if (this.#failure) throw this.#failure;
+			}
 			if (this.#contentLength === undefined) {
 				const headerEnd = this.#findHeaderEnd();
-				if (headerEnd === -1) break;
+				if (headerEnd === -1) return end();
 				const headerText = MESSAGE_DECODER.decode(chunkRange(this.#pendingChunks, 0, headerEnd));
 				const lengths = [...headerText.matchAll(/^Content-Length:[ \t]*([^\r\n]*)$/gim)];
 				if (lengths.length === 0) {
 					this.#dropFront(headerEnd + 4);
 					onResync(headerText);
-					continue;
+					return undefined;
 				}
 				const rawLength = lengths[0][1].trim();
 				if (lengths.length !== 1 || !/^\d+$/.test(rawLength)) {
@@ -138,27 +152,45 @@ export class MessageFramer {
 			}
 
 			const messageEnd = this.#messageStart + this.#contentLength;
-			if (this.#pendingLen < messageEnd) break;
+			if (this.#pendingLen < messageEnd) return end();
 			const text = MESSAGE_DECODER.decode(chunkRange(this.#pendingChunks, this.#messageStart, messageEnd));
 			this.#dropFront(messageEnd);
-			yield text;
-		}
+			return emit(text);
+		});
 	}
 
 	#findHeaderEnd(): number {
-		while (this.#scanChunk < this.#pendingChunks.length) {
-			const chunk = this.#pendingChunks[this.#scanChunk];
-			while (this.#scanOffset < chunk.length) {
-				const byte = chunk[this.#scanOffset++];
-				this.#scanned++;
-				this.#matched = byte === HEADER_TERMINATOR[this.#matched] ? this.#matched + 1 : byte === 13 ? 1 : 0;
-				if (this.#matched === 4) return this.#scanned - 4;
-				if (this.#scanned >= MAX_HEADER_BYTES) {
-					this.#fail(`JSON-RPC header exceeds ${MAX_HEADER_BYTES}-byte limit`);
+		{
+			const spin2 = (budget: number): Returned<number> | Break | undefined => {
+				if (!(this.#scanChunk < this.#pendingChunks.length)) return BREAK;
+				const chunk = this.#pendingChunks[this.#scanChunk];
+				{
+					const spin = (budget2: number): Returned<number> | Break | undefined => {
+						if (!(this.#scanOffset < chunk.length)) return BREAK;
+						const byte = chunk[this.#scanOffset++];
+						this.#scanned++;
+						this.#matched = byte === HEADER_TERMINATOR[this.#matched] ? this.#matched + 1 : byte === 13 ? 1 : 0;
+						if (this.#matched === 4) return returning(this.#scanned - 4);
+						if (this.#scanned >= MAX_HEADER_BYTES) {
+							this.#fail(`JSON-RPC header exceeds ${MAX_HEADER_BYTES}-byte limit`);
+						}
+
+						return budget2 === 0 ? undefined : spin(budget2 - 1);
+					};
+					{
+						const walked = unfold(() => spin(64));
+						if (walked !== undefined && walked !== BREAK) return walked;
+					}
 				}
+				this.#scanChunk++;
+				this.#scanOffset = 0;
+
+				return budget === 0 ? undefined : spin2(budget - 1);
+			};
+			{
+				const walked1 = unfold(() => spin2(64));
+				if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 			}
-			this.#scanChunk++;
-			this.#scanOffset = 0;
 		}
 		return -1;
 	}
@@ -166,8 +198,15 @@ export class MessageFramer {
 	#dropFront(count: number): void {
 		let consumed = 0;
 		let remaining = count;
-		while (consumed < this.#pendingChunks.length && this.#pendingChunks[consumed].length <= remaining) {
-			remaining -= this.#pendingChunks[consumed++].length;
+		{
+			const spin3 = (budget3: number): Break | undefined => {
+				if (!(consumed < this.#pendingChunks.length && this.#pendingChunks[consumed].length <= remaining))
+					return BREAK;
+				remaining -= this.#pendingChunks[consumed++].length;
+
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			};
+			unfold(() => spin3(64));
 		}
 		this.#pendingChunks.splice(0, consumed);
 		if (remaining > 0) this.#pendingChunks[0] = this.#pendingChunks[0].subarray(remaining);
@@ -206,15 +245,22 @@ interface ByteChunkReader {
  * Reads `reader` to its end, yielding the JSON text of each complete message as it arrives; `onResync` sees every
  * dropped non-protocol header block (see {@link MessageFramer.drain}). Shared by the LSP and DAP stdio readers.
  */
-export async function* readFramedMessages(
+export function readFramedMessages(
 	reader: ByteChunkReader,
 	onResync: (headerText: string) => void,
 ): AsyncGenerator<string> {
 	const framer = new MessageFramer(Buffer.alloc(0));
-	while (true) {
+	let drained: Generator<string> | undefined;
+	return generateAsync(async () => {
+		if (drained) {
+			const next = drained.next();
+			if (!next.done) return emit(next.value);
+			drained = undefined;
+		}
 		const { done, value } = await reader.read();
-		if (done) return;
+		if (done) return end();
 		framer.push(value);
-		yield* framer.drain(onResync);
-	}
+		drained = framer.drain(onResync);
+		return undefined;
+	});
 }

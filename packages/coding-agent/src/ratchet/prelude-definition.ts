@@ -27,6 +27,7 @@ import {
 	stageDigest,
 	trainView,
 } from "./ratchet";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const direction = type("'higher' | 'lower'");
 const price = type({
@@ -254,7 +255,9 @@ async function invokeRatchet(
 				gateVariant(cwd, await requireState(cwd, params.flow), params.variant, params.change ?? "", lookup),
 			);
 			const lines = [`${gate.variant}: ${gate.decision} — ${gate.reasons.join("; ")}`];
-			for (const warning of gate.warnings) lines.push(`warning: ${warning}`);
+			each(gate.warnings, warning => {
+				lines.push(`warning: ${warning}`);
+			});
 			if (gate.plateau)
 				lines.push("plateau reached: categorize remaining train failures before another content round");
 			else if (gate.done) lines.push("round limit reached: report");

@@ -69,6 +69,7 @@ import type * as SessionLeaseClient from "./session/lease-client";
 import type * as WorkerClient from "./subprocess/worker-client";
 import { captureHibernationWake } from "./utils/hibernation-wake";
 import { captureProgramResumeToken, getProgramResumeToken } from "./utils/program-resume-token";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 // Capture OSC7577_TOKEN and Tern's hibernation wake into memory and remove them
 // from process.env before any subprocess, worker, or tool can inherit them.
@@ -261,7 +262,9 @@ async function runWorkerEntrypoint(arg: string | undefined): Promise<boolean> {
 		else await import("@oh-my-pi/omp-stats/spotlight-worker");
 		const handler = scope.onmessage;
 		if (handler && handler !== buffer) {
-			for (const event of pending) handler.call(scope, event);
+			each(pending, event => {
+				handler.call(scope, event);
+			});
 		}
 		return true;
 	}
@@ -502,10 +505,18 @@ let runningCommand: string | undefined;
  */
 function runtimeFlagsForRespawn(execArgv: readonly string[]): string[] {
 	const flags: string[] = [];
-	for (let i = 0; i < execArgv.length; i++) {
-		const flag = execArgv[i]!;
-		if (flag === "--cwd") i++;
-		else if (!flag.startsWith("--cwd=")) flags.push(flag);
+	{
+		let i = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(i < execArgv.length)) return BREAK;
+			const flag = execArgv[i]!;
+			if (flag === "--cwd") i++;
+			else if (!flag.startsWith("--cwd=")) flags.push(flag);
+
+			i++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return flags;
 }

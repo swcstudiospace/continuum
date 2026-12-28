@@ -57,6 +57,17 @@ import type {
 	MCPToolsListResult,
 	MCPTransport,
 } from "./types";
+import {
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first,
+	forInKeys,
+	iterateAsync,
+	returning,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Default linger of an unleased modern unit: the `mcp.idleStopMinutes` default. */
 export const MCP_DEFAULT_IDLE_MS = 300_000;
@@ -210,10 +221,10 @@ class ConnectionListens {
 
 	/** Add to or remove from the watched resources and bring the stream in line. */
 	watch(uris: string[], watched: boolean): Promise<void> {
-		for (const uri of uris) {
+		each(uris, uri => {
 			if (watched) this.#uris.add(uri);
 			else this.#uris.delete(uri);
-		}
+		});
 		return this.#sync();
 	}
 
@@ -248,10 +259,12 @@ class ConnectionListens {
 		// The slot is freed in a continuation of the published run, so a pass
 		// that needs no await still leaves it free for the next change.
 		const run = (async () => {
-			do {
+			await unfoldAsync(async () => {
 				this.#stale = false;
 				await this.#replaceResources();
-			} while (this.#stale && !this.#closed);
+
+				if (!(this.#stale && !this.#closed)) return BREAK;
+			});
 		})().finally(() => {
 			if (this.#syncing === run) this.#syncing = undefined;
 		});
@@ -260,17 +273,21 @@ class ConnectionListens {
 	}
 
 	async #replaceResources(): Promise<void> {
-		while (!this.#closed) {
-			const uris = Array.from(this.#uris).sort();
-			const key = JSON.stringify(uris);
-			if (key === this.#resourcesKey) return;
-			// New stream first, so no update is missed between the two.
-			const next = uris.length > 0 ? await this.#open({ resourceSubscriptions: uris }) : undefined;
-			if (next?.over) throw new Error("subscription ended as soon as it was acknowledged");
-			const previous = this.#resources;
-			this.#resources = next;
-			this.#resourcesKey = key;
-			previous?.close();
+		{
+			const walked = await unfoldAsync(async () => {
+				if (this.#closed) return BREAK;
+				const uris = Array.from(this.#uris).sort();
+				const key = JSON.stringify(uris);
+				if (key === this.#resourcesKey) return returning(undefined);
+				// New stream first, so no update is missed between the two.
+				const next = uris.length > 0 ? await this.#open({ resourceSubscriptions: uris }) : undefined;
+				if (next?.over) throw new Error("subscription ended as soon as it was acknowledged");
+				const previous = this.#resources;
+				this.#resources = next;
+				this.#resourcesKey = key;
+				previous?.close();
+			});
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 		this.#resources?.close();
 	}
@@ -342,11 +359,11 @@ function withoutSubscriptionTag(params: unknown): unknown {
 	const untagged: Record<string, unknown> = { ...params };
 	const meta: Record<string, unknown> = {};
 	delete untagged._meta;
-	for (const key in tagged) {
-		if (key === MCPMeta.subscriptionId) continue;
+	each(forInKeys(tagged), key => {
+		if (key === MCPMeta.subscriptionId) return;
 		meta[key] = tagged[key];
 		untagged._meta = meta;
-	}
+	});
 	return untagged;
 }
 
@@ -536,12 +553,14 @@ async function listAll<R extends { nextCursor?: string }, T>(
 ): Promise<T[]> {
 	const all: T[] = [];
 	let cursor: string | undefined;
-	do {
+	await unfoldAsync(async () => {
 		const page = await connection.transport.request<R>(method, catalogParams(connection, cursor), options);
 		assertComplete(connection, method, page);
 		all.push(...items(page));
 		cursor = typeof page.nextCursor === "string" ? page.nextCursor : undefined;
-	} while (cursor !== undefined);
+
+		if (!(cursor !== undefined)) return BREAK;
+	});
 	return all;
 }
 
@@ -579,36 +598,52 @@ async function requestWithInput<T>(
 ): Promise<T> {
 	const resolvers = askResolvers(connection, method, options);
 	const capabilities: MCPClientCapabilities = {};
-	for (const ask of Object.keys(resolvers) as MCPAskMethod[]) Object.assign(capabilities, MCP_ASK_CAPABILITIES[ask]);
+	each(Object.keys(resolvers) as MCPAskMethod[], ask => {
+		Object.assign(capabilities, MCP_ASK_CAPABILITIES[ask]);
+	});
 	const requestOptions = { ...options, capabilities };
 	let attempt = params;
-	for (let round = 0; round < MCP_MAX_ROUND_TRIPS; round++) {
-		const result = await connection.transport.request<T | MCPInputRequiredResult>(method, attempt, requestOptions);
-		if (resultTypeOf(result) === "complete") return result as T;
-		const { inputRequests, requestState } = result as MCPInputRequiredResult;
-		if (inputRequests === undefined && requestState === undefined) {
-			throw new Error(`MCP server "${connection.name}" asked for input on ${method} without saying which`);
-		}
-		// Each retry is the original request plus this round's answers; state is echoed only when given.
-		attempt = { ...params };
-		if (requestState !== undefined) attempt.requestState = requestState;
-		if (inputRequests === undefined) continue;
-		// No prototype: a server may name an ask `__proto__`, and its answer must be a field like any other.
-		const inputResponses: Record<string, unknown> = Object.create(null);
-		// Asks are answered one after another: a user sees one question at a time.
-		for (const key in inputRequests) {
-			const ask: unknown = inputRequests[key];
-			const asked = isRecord(ask) ? ask.method : undefined;
-			const resolve =
-				typeof asked === "string" && Object.hasOwn(resolvers, asked) ? resolvers[asked as MCPAskMethod] : undefined;
-			if (!resolve) {
-				throw new Error(
-					`MCP server "${connection.name}" asked for unsupported input "${String(asked)}" on ${method}`,
+	{
+		const walked1 = await iterateAsync(
+			0 as number,
+			round => round < MCP_MAX_ROUND_TRIPS,
+			round => round + 1,
+			async (): Promise<Returned<T> | undefined> => {
+				const result = await connection.transport.request<T | MCPInputRequiredResult>(
+					method,
+					attempt,
+					requestOptions,
 				);
-			}
-			inputResponses[key] = await resolve(isRecord(ask) ? ask.params : undefined);
-		}
-		attempt.inputResponses = inputResponses;
+				if (resultTypeOf(result) === "complete") return returning(result as T);
+				const { inputRequests, requestState } = result as MCPInputRequiredResult;
+				if (inputRequests === undefined && requestState === undefined) {
+					throw new Error(`MCP server "${connection.name}" asked for input on ${method} without saying which`);
+				}
+				// Each retry is the original request plus this round's answers; state is echoed only when given.
+				attempt = { ...params };
+				if (requestState !== undefined) attempt.requestState = requestState;
+				if (inputRequests === undefined) return;
+				// No prototype: a server may name an ask `__proto__`, and its answer must be a field like any other.
+				const inputResponses: Record<string, unknown> = Object.create(null);
+				// Asks are answered one after another: a user sees one question at a time.
+				await eachAsync(forInKeys(inputRequests), async key => {
+					const ask: unknown = inputRequests[key];
+					const asked = isRecord(ask) ? ask.method : undefined;
+					const resolve =
+						typeof asked === "string" && Object.hasOwn(resolvers, asked)
+							? resolvers[asked as MCPAskMethod]
+							: undefined;
+					if (!resolve) {
+						throw new Error(
+							`MCP server "${connection.name}" asked for unsupported input "${String(asked)}" on ${method}`,
+						);
+					}
+					inputResponses[key] = await resolve(isRecord(ask) ? ask.params : undefined);
+				});
+				attempt.inputResponses = inputResponses;
+			},
+		);
+		if (walked1) return walked1.value;
 	}
 	throw new Error(
 		`MCP server "${connection.name}" still asked for input on ${method} after ${MCP_MAX_ROUND_TRIPS} round trips`,
@@ -631,11 +666,18 @@ function elicitRequestOf(connection: MCPServerConnection, method: string, params
 	const missing = required?.find(name => !Object.hasOwn(properties, name));
 	if (missing !== undefined) return fail(`it requires "${missing}", a field it does not define`);
 	// `oneOf` matches exactly one entry: a repeated choice could never be picked.
-	for (const name of Object.keys(properties)) {
-		const field = properties[name];
-		if (field.type === "string" && field.oneOf && new Set(field.oneOf.map(c => c.const)).size < field.oneOf.length) {
-			return fail(`its field "${name}" repeats a choice`);
-		}
+	{
+		const walked2 = first(Object.keys(properties), (name): Returned<MCPElicitRequest> | undefined => {
+			const field = properties[name];
+			if (
+				field.type === "string" &&
+				field.oneOf &&
+				new Set(field.oneOf.map(c => c.const)).size < field.oneOf.length
+			) {
+				return returning(fail(`its field "${name}" repeats a choice`));
+			}
+		});
+		if (walked2) return walked2.value;
 	}
 	return request;
 }

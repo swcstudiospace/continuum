@@ -41,6 +41,7 @@ import { sheetView } from "../src/ui/overlays/sheet";
 import { taskPresenter } from "../src/ui/tools/task";
 import { AsyncResult } from "../src/ui/transcript/messages/async-cards";
 import { toolNodeProps } from "../src/ui/transcript/tool-block";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The scenario's clock: minute 0, and now (minute 12). */
 const T0 = 1_790_700_000_000;
@@ -483,7 +484,16 @@ function scenario(main: (model: TrayModel) => JSXNode = () => undefined, dock?: 
 		showTape: () => {},
 	};
 	const feed = new TrayFeed(host, model);
-	for (now = T0; now <= NOW; now += STEP) feed.refresh();
+	{
+		now = T0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(now <= NOW)) return BREAK;
+			feed.refresh();
+			now += STEP;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
 	now = NOW;
 	feed.refresh();
 	return { model, feed, main, ...(dock ? { dock } : {}) };
@@ -495,10 +505,12 @@ function scenario(main: (model: TrayModel) => JSXNode = () => undefined, dock?: 
  */
 function fleetView(model: TrayModel, open: ReadonlySet<string>): FleetView {
 	const known = new Map<string, { kind: "agent" | "job"; status: TspTrayStatus }>();
-	for (const item of model.items.peek()) {
+	each(model.items.peek(), item => {
 		if (item.item === "agent") known.set(item.ref, { kind: "agent", status: item.status });
-	}
-	for (const job of model.jobs.peek()) known.set(job.ref, { kind: "job", status: job.status });
+	});
+	each(model.jobs.peek(), job => {
+		known.set(job.ref, { kind: "job", status: job.status });
+	});
 	return {
 		status: id => known.get(id)?.status,
 		mentions: (text, taken) => fleetMentions(text, known, taken),
@@ -638,27 +650,38 @@ async function record(fixture: Fixture, steps: readonly (() => void)[] = []): Pr
 	}));
 	const backend = new NativeBackend({ surface, id: "s:1", role: "omp.session", title: "omp" });
 	const settle = (): void => {
-		for (let i = 0; i < 20; i++) {
-			clock.advance(0);
-			tern.pump();
+		{
+			let cursor = 0;
+			const spin2 = (i: number, budget2: number): Break | undefined => {
+				if (!(i < 20)) return BREAK;
+				clock.advance(0);
+				tern.pump();
+
+				if (budget2 === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin2(i + 1, budget2 - 1);
+			};
+			unfold(() => spin2(cursor, 64));
 		}
 	};
 	backend.start(connection);
 	settle();
-	for (const step of steps) {
+	each(steps, step => {
 		step();
 		settle();
-	}
+	});
 	const lines: Line[] = [];
-	for (const message of tern.received) {
-		if (message.verb === "q") continue;
+	each(tern.received, message => {
+		if (message.verb === "q") return;
 		const body: unknown = JSON.parse(message.body);
 		lines.push({ t: NOW, dir: "out", verb: message.verb, body });
 		if (message.verb === "f") {
 			const frame = body as TspFrame;
 			lines.push({ t: NOW, dir: "in", verb: "e", params: {}, body: { ev: "ack", sf: frame.sf, s: frame.s } });
 		}
-	}
+	});
 	backend.dispose();
 	connection.close();
 	surface.dispose();
@@ -683,10 +706,16 @@ function focusTray(lines: readonly Line[]): Line[] {
 function themeLine(dir: string): Line | undefined {
 	const source = path.join(dir, "omp-tray.jsonl");
 	if (!fs.existsSync(source)) return undefined;
-	for (const raw of fs.readFileSync(source, "utf8").split("\n")) {
-		if (!raw.trim()) continue;
-		const line = JSON.parse(raw) as Line;
-		if (line.verb === "t") return { ...line, t: NOW };
+	{
+		const walked = first(
+			fs.readFileSync(source, "utf8").split("\n"),
+			(raw): Returned<Line | undefined> | undefined => {
+				if (!raw.trim()) return;
+				const line = JSON.parse(raw) as Line;
+				if (line.verb === "t") return returning({ ...line, t: NOW });
+			},
+		);
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -809,7 +838,9 @@ async function main(): Promise<void> {
 	);
 	const waiting = waitingDock();
 	written.push(write(dir, "fleet-jobs", await record(scenario(undefined, waiting.dock), [waiting.idle])));
-	for (const file of written) console.log(file);
+	each(written, file => {
+		console.log(file);
+	});
 }
 
 await main();

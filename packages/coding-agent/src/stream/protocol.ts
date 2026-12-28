@@ -13,6 +13,7 @@
  */
 import { type } from "@oh-my-pi/omptype";
 import { STREAM_HISTORY_LIMIT, type StreamChatMessage, type StreamRow } from "@oh-my-pi/pi-wire";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export const STREAM_LOCAL_PROTO = 1;
 
@@ -75,9 +76,9 @@ export function applyScreenFrame(screen: StreamScreen, frame: StreamScreenFrame)
 		case "patch":
 			screen.rows = frame.rows;
 			fitViewport(screen.viewport, frame.rows);
-			for (const [index, row] of frame.ops) {
+			each(frame.ops, ([index, row]) => {
 				if (index >= 0 && index < frame.rows) screen.viewport[index] = row;
-			}
+			});
 			break;
 		case "reset":
 			screen.history = [];
@@ -88,7 +89,14 @@ export function applyScreenFrame(screen: StreamScreen, frame: StreamScreenFrame)
 
 function fitViewport(viewport: StreamRow[], rows: number): void {
 	if (viewport.length > rows) viewport.length = rows;
-	while (viewport.length < rows) viewport.push("");
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(viewport.length < rows)) return BREAK;
+			viewport.push("");
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
 }
 
 /** Non-negative integer terminal dimension. */

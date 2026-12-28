@@ -3,6 +3,7 @@ import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { estimateToolSchemaTokens } from "@oh-my-pi/pi-coding-agent/session/context-usage";
 import { buildSystemPrompt } from "@oh-my-pi/pi-coding-agent/system-prompt";
 import { createTools, type Tool, type ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 function bytes(s: string): number {
 	return Buffer.byteLength(s, "utf-8");
@@ -32,21 +33,21 @@ const toolsMap = new Map<string, Tool>(tools.map(t => [t.name, t]));
 console.log(`active tools (${tools.length}): ${tools.map(t => t.name).join(", ")}\n`);
 
 const rows: Array<{ name: string; descBytes: number; tok: number; schemaTok: number }> = [];
-for (const t of tools) {
+each(tools, t => {
 	const tok = estimateToolSchemaTokens([t as never], tokenizer);
 	const descBytes = bytes(t.description ?? "");
 	const descTok = est(t.description ?? "");
 	rows.push({ name: t.name, descBytes, tok, schemaTok: tok - descTok });
-}
+});
 rows.sort((a, b) => b.tok - a.tok);
 
 const totalTok = estimateToolSchemaTokens(tools as never, tokenizer);
 console.log("per-tool tokens (sorted): name | total tok | desc bytes | ~schema tok");
-for (const r of rows) {
+each(rows, r => {
 	console.log(
 		`  ${r.name.padEnd(20)} ${String(r.tok).padStart(6)}  ${String(r.descBytes).padStart(7)}  ${String(r.schemaTok).padStart(6)}`,
 	);
-}
+});
 console.log(`\nTOOLS TOTAL tokens: ${totalTok}\n`);
 
 const built = await buildSystemPrompt({

@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { getTinyModelsCacheDir, logger } from "@oh-my-pi/pi-utils";
 import { withDownload } from "../downloads/activity";
 import { installPinnedHubFiles, type PinnedHubFile, pinnedHubFilesReady } from "../downloads/pinned-hub-files";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * On-demand weights for the `smollm` word-completion engine
@@ -105,7 +106,9 @@ export async function ensureSmolLmWeights(options: EnsureSmolLmWeightsOptions = 
 	});
 	onProgress?.(SMOLLM_TOTAL_BYTES, "verified");
 	// Engines read their weights at load, so a running one is unaffected.
-	for (const name of OBSOLETE_FILES) await fs.rm(path.join(dir, name), { force: true });
+	await eachAsync(OBSOLETE_FILES, async name => {
+		await fs.rm(path.join(dir, name), { force: true });
+	});
 	return dir;
 }
 

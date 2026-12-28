@@ -25,6 +25,7 @@ import {
 	unpackSession,
 	type UnpackMode,
 } from "../session/session-transfer";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const ACTIONS = ["pack", "unpack", "moved", "lease", "import-claude"] as const;
 type SessionAction = (typeof ACTIONS)[number];
@@ -58,8 +59,12 @@ function printSessionLeases(sessionIds: string[], json: boolean): void {
 		process.stdout.write(`${JSON.stringify(report)}\n`);
 		return;
 	}
-	for (const id of report.held) process.stdout.write(`held\t${id}\n`);
-	for (const id of report.unknown) process.stdout.write(`unknown\t${id}\n`);
+	each(report.held, id => {
+		process.stdout.write(`held\t${id}\n`);
+	});
+	each(report.unknown, id => {
+		process.stdout.write(`unknown\t${id}\n`);
+	});
 }
 
 export default class Session extends Command {

@@ -1,5 +1,14 @@
 import { countTokens, Encoding } from "@oh-my-pi/pi-natives";
 import { CONNECTION_URL_PASSWORD_RE, CREDENTIAL_PATTERNS } from "./patterns";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 export interface DetectedSecretSpan {
 	readonly start: number;
@@ -58,8 +67,8 @@ const MAX_CHARS_PER_TOKEN = 2.5;
 /** Find likely secrets in pasted text, without consulting the environment or mutating any store. */
 export function detectPastedSecrets(text: string): DetectedSecretSpan[] {
 	const spans: DetectedSecretSpan[] = [];
-	for (const { name, regex } of PATTERNS) {
-		for (const match of text.matchAll(regex)) {
+	each(PATTERNS, ({ name, regex }) => {
+		each(text.matchAll(regex), match => {
 			const value = match[0];
 			spans.push({
 				start: match.index,
@@ -68,14 +77,14 @@ export function detectPastedSecrets(text: string): DetectedSecretSpan[] {
 				kind: "pattern",
 				label: name,
 			});
-		}
-	}
-	for (const match of text.matchAll(URL_PASSWORD_RE)) {
+		});
+	});
+	each(text.matchAll(URL_PASSWORD_RE), match => {
 		const value = match[1];
-		if (value.length < 8) continue;
+		if (value.length < 8) return;
 		const [start, end] = match.indices![1]!;
 		spans.push({ start, end, value, kind: "url-password", label: "URL password" });
-	}
+	});
 	if (spans.length > 1) return deduplicateSpans(spans);
 	if (spans.length === 0) {
 		const token = detectHighEntropyToken(text);
@@ -114,15 +123,15 @@ function detectHighEntropyToken(text: string): DetectedSecretSpan | undefined {
 
 	const counts = new Map<string, number>();
 	let size = 0;
-	for (const char of value) {
+	each(value, char => {
 		counts.set(char, (counts.get(char) ?? 0) + 1);
 		size++;
-	}
+	});
 	let entropy = 0;
-	for (const count of counts.values()) {
+	each(counts.values(), count => {
 		const probability = count / size;
 		entropy -= probability * Math.log2(probability);
-	}
+	});
 	if (entropy < 3.6) return;
 	// Last, so only tokens that pass every cheaper check reach the tokenizer.
 	if (length / countTokens(value, Encoding.Cl100kBase) >= MAX_CHARS_PER_TOKEN) return;
@@ -145,10 +154,13 @@ function isReadableName(value: string): boolean {
 	const stem = extension ? value.slice(0, extension.index) : value;
 	if (extension && isHexDigest(stem)) return true;
 	let worded = false;
-	for (const segment of stem.split(NAME_SEPARATOR_RE)) {
-		if (segment === "") continue;
-		if (!NAME_SEGMENT_RE.test(segment)) return false;
-		worded ||= NAME_WORD_RE.test(segment);
+	{
+		const walked = firstKernel(stem.split(NAME_SEPARATOR_RE), (segment): Returned<boolean> | undefined => {
+			if (segment === "") return;
+			if (!NAME_SEGMENT_RE.test(segment)) return returning(false);
+			worded ||= NAME_WORD_RE.test(segment);
+		});
+		if (walked) return walked.value;
 	}
 	return worded;
 }
@@ -156,27 +168,45 @@ function isReadableName(value: string): boolean {
 function deduplicateSpans(spans: DetectedSecretSpan[]): DetectedSecretSpan[] {
 	spans.sort((a, b) => a.start - b.start);
 	const result: DetectedSecretSpan[] = [];
-	for (let i = 0; i < spans.length;) {
-		const first = spans[i];
-		let end = first.end;
-		let next = i + 1;
-		while (next < spans.length && spans[next].start < end) {
-			end = Math.max(end, spans[next++].end);
-		}
-		if (next === i + 1) {
-			result.push(first);
-		} else {
-			// Only spans in this group can compete. Prefer higher priority and then longer matches.
-			const group = spans
-				.slice(i, next)
-				.sort((a, b) => PRIORITY[a.kind] - PRIORITY[b.kind] || b.end - b.start - (a.end - a.start));
-			const accepted: DetectedSecretSpan[] = [];
-			for (const span of group) {
-				if (!accepted.some(other => span.start < other.end && span.end > other.start)) accepted.push(span);
+	{
+		let i = 0;
+		const spin2 = (budget: number): Break | undefined => {
+			if (!(i < spans.length)) return BREAK;
+			const first = spans[i];
+			let end = first.end;
+			let next = i + 1;
+			{
+				const spin = (budget2: number): Break | undefined => {
+					if (!(next < spans.length && spans[next].start < end)) return BREAK;
+					end = Math.max(end, spans[next++].end);
+
+					return budget2 === 0 ? undefined : spin(budget2 - 1);
+				};
+				unfold(() => spin(64));
 			}
-			for (const span of accepted.sort((a, b) => a.start - b.start)) result.push(span);
-		}
-		i = next;
+			if (next === i + 1) {
+				result.push(first);
+			} else {
+				// Only spans in this group can compete. Prefer higher priority and then longer matches.
+				const group = spans
+					.slice(i, next)
+					.sort((a, b) => PRIORITY[a.kind] - PRIORITY[b.kind] || b.end - b.start - (a.end - a.start));
+				const accepted: DetectedSecretSpan[] = [];
+				each(group, span => {
+					if (!accepted.some(other => span.start < other.end && span.end > other.start)) accepted.push(span);
+				});
+				each(
+					accepted.sort((a, b) => a.start - b.start),
+					span => {
+						result.push(span);
+					},
+				);
+			}
+			i = next;
+
+			return budget === 0 ? undefined : spin2(budget - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	return result;
 }

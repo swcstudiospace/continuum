@@ -15,6 +15,7 @@
  * Usage: bun scripts/generate-nerd-font-glyphs.ts [--version 3.4.0]
  */
 import * as path from "node:path";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 const args = process.argv.slice(2);
 const versionFlag = args.indexOf("--version");
@@ -28,16 +29,16 @@ if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
 const catalog = (await response.json()) as Record<string, { code?: string }>;
 
 const entries: string[] = [];
-for (const key in catalog) {
+each(forInKeys(catalog), key => {
 	const value = catalog[key]!;
-	if (key === "METADATA" || typeof value.code !== "string") continue;
+	if (key === "METADATA" || typeof value.code !== "string") return;
 	const codepoint = Number.parseInt(value.code, 16);
 	// The runtime search relies on names never containing the space or newline delimiters.
 	if (!/^[a-z0-9_]+-[a-z0-9_-]+$/.test(key) || !Number.isInteger(codepoint)) {
 		throw new Error(`unexpected glyphnames.json entry ${key}`);
 	}
 	entries.push(`${key} ${codepoint.toString(16)}`);
-}
+});
 entries.sort();
 
 const lines = [

@@ -4,6 +4,7 @@ import { shortenPath } from "../utils/render-utils";
 import { shellStreamId } from "../tools/shell-steps";
 import { truncate } from "@oh-my-pi/pi-utils";
 import type { JobTextChunk, JobTextSource } from "./types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Longest stream label: `producer → consumer` on one line. */
 const MAX_LABEL_CHARS = 80;
@@ -72,15 +73,15 @@ export class PipeTextSources {
 
 	list(): PipeTextSource[] {
 		const out: PipeTextSource[] = [];
-		for (const info of this.streams.list()) {
-			if (info.kind === "output") continue;
+		each(this.streams.list(), info => {
+			if (info.kind === "output") return;
 			let source = this.#sources.get(info.id);
 			if (!source) {
 				source = new PipeTextSource(this.streams, info);
 				this.#sources.set(info.id, source);
 			}
 			out.push(source);
-		}
+		});
 		return out;
 	}
 }

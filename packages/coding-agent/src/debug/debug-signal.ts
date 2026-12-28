@@ -30,6 +30,7 @@ import {
 import { type CpuProfile, captureCpuProfile, collectMemoryStats } from "./profiler";
 import { snapshotAgents } from "./agents";
 import { createReportBundle, type ReportBundleOptions } from "./report-bundle";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** How long a worker may overrun the profile window before its capture counts as failed. */
 const WORKER_PROFILE_GRACE_MS = 15_000;
@@ -171,18 +172,18 @@ async function writeProfileCapture(dir: string, seconds: number, captures: reado
 		"",
 		`pid ${process.pid}, ${seconds} s window, captured ${new Date().toISOString()}`,
 	];
-	for (const { name, result } of captures) {
+	await eachAsync(captures, async ({ name, result }) => {
 		summary.push("", `## ${name}`, "");
 		if (result.status === "rejected") {
 			const reason = result.reason instanceof Error ? result.reason.message : String(result.reason);
 			summary.push(`Capture failed: ${reason}`);
-			continue;
+			return;
 		}
 		const { data, markdown } = result.value;
 		await Bun.write(path.join(dir, `${name}.cpuprofile`), data);
 		await Bun.write(path.join(dir, `${name}.folded`), cpuProfileToFolded(data) ?? "");
 		summary.push(renderCpuProfile(data) ?? markdown);
-	}
+	});
 	await Bun.write(path.join(dir, "summary.md"), `${summary.join("\n")}\n`);
 }
 

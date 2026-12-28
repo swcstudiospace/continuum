@@ -1,6 +1,7 @@
 import { type } from "@oh-my-pi/omptype";
 import { getSecurityContractSchemas } from "./schemas";
 import type { SecurityFinding, SecurityScan, SecurityScanBundle, SecurityScanPlan } from "./types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 function schemaError(label: string, errors: type.errors): Error {
 	return new Error(`${label} failed schema validation: ${errors.summary}`);
@@ -57,14 +58,14 @@ export function parseSecurityScanBundle(value: unknown): SecurityScanBundle {
 	if (referencedFindingIds.size !== bundle.scan.findingIds.length) {
 		throw new Error("Security scan manifest contains duplicate finding references");
 	}
-	for (const findingId of referencedFindingIds) {
+	each(referencedFindingIds, findingId => {
 		if (!findingIds.has(findingId)) throw new Error(`Security scan references missing finding: ${findingId}`);
-	}
-	for (const findingId of findingIds) {
+	});
+	each(findingIds, findingId => {
 		if (!referencedFindingIds.has(findingId))
 			throw new Error(`Security scan omits finding from manifest: ${findingId}`);
-	}
-	for (const finding of bundle.findings) {
+	});
+	each(bundle.findings, finding => {
 		if (finding.scanId !== bundle.scan.id) {
 			throw new Error(`Finding ${finding.id} belongs to ${finding.scanId}, expected ${bundle.scan.id}`);
 		}
@@ -76,13 +77,13 @@ export function parseSecurityScanBundle(value: unknown): SecurityScanBundle {
 		if (occurrenceIds.size !== finding.occurrences.length) {
 			throw new Error(`Finding ${finding.id} contains duplicate occurrence ids`);
 		}
-		for (const occurrence of finding.occurrences) {
-			for (const evidenceId of occurrence.evidenceIds) {
+		each(finding.occurrences, occurrence => {
+			each(occurrence.evidenceIds, evidenceId => {
 				if (!evidenceIds.has(evidenceId)) {
 					throw new Error(`Occurrence ${occurrence.id} references missing evidence: ${evidenceId}`);
 				}
-			}
-		}
-	}
+			});
+		});
+	});
 	return bundle;
 }

@@ -1,3 +1,5 @@
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 const WAV_HEADER_BYTES = 44;
 const PCM16_FORMAT = 1;
 const BITS_PER_SAMPLE = 16;
@@ -39,15 +41,26 @@ export function encodeWav(samples: Float32Array, sampleRate: number): Uint8Array
 	view.setUint32(40, dataBytes, true);
 
 	let offset = WAV_HEADER_BYTES;
-	for (let i = 0; i < samples.length; i += 1) {
-		const sample = samples[i]!;
-		const clamped = sample > 1 ? 1 : sample < -1 ? -1 : sample;
-		const quantized =
-			clamped < 0
-				? Math.max(INT16_MIN, Math.round(clamped * -INT16_MIN))
-				: Math.min(INT16_MAX, Math.round(clamped * INT16_MAX));
-		view.setInt16(offset, quantized, true);
-		offset += 2;
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < samples.length)) return BREAK;
+			const sample = samples[i]!;
+			const clamped = sample > 1 ? 1 : sample < -1 ? -1 : sample;
+			const quantized =
+				clamped < 0
+					? Math.max(INT16_MIN, Math.round(clamped * -INT16_MIN))
+					: Math.min(INT16_MAX, Math.round(clamped * INT16_MAX));
+			view.setInt16(offset, quantized, true);
+			offset += 2;
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 
 	return new Uint8Array(buffer);
@@ -76,39 +89,67 @@ export function decodeWav(bytes: Uint8Array): DecodedWav {
 	}
 	let format: { tag: number; channels: number; sampleRate: number; bits: number } | undefined;
 	let offset = 12;
-	while (offset + 8 <= bytes.length) {
-		const id = readAscii(view, offset);
-		const size = view.getUint32(offset + 4, true);
-		const body = offset + 8;
-		// A streamed file may declare more data than it holds.
-		const end = Math.min(bytes.length, body + size);
-		if (id === "fmt " && end - body >= 16) {
-			let tag = view.getUint16(body, true);
-			if (tag === EXTENSIBLE_FORMAT && end - body >= 26) tag = view.getUint16(body + 24, true);
-			format = {
-				tag,
-				channels: view.getUint16(body + 2, true),
-				sampleRate: view.getUint32(body + 4, true),
-				bits: view.getUint16(body + 14, true),
-			};
-		} else if (id === "data") {
-			if (!format) throw new Error("WAVE data precedes its format");
-			const { tag, channels, sampleRate, bits } = format;
-			const width = bits / 8;
-			const read = wavSampleReader(view, tag, bits);
-			if (!read || channels === 0) throw new Error(`Unsupported WAVE sample format (tag ${tag}, ${bits}-bit)`);
-			const frames = Math.floor((end - body) / (width * channels));
-			const pcm = new Float32Array(frames);
-			for (let frame = 0; frame < frames; frame += 1) {
-				let sum = 0;
-				for (let channel = 0; channel < channels; channel += 1) {
-					sum += read(body + (frame * channels + channel) * width);
+	{
+		const spin4 = (budget2: number): Returned<DecodedWav> | Break | undefined => {
+			if (!(offset + 8 <= bytes.length)) return BREAK;
+			const id = readAscii(view, offset);
+			const size = view.getUint32(offset + 4, true);
+			const body = offset + 8;
+			// A streamed file may declare more data than it holds.
+			const end = Math.min(bytes.length, body + size);
+			if (id === "fmt " && end - body >= 16) {
+				let tag = view.getUint16(body, true);
+				if (tag === EXTENSIBLE_FORMAT && end - body >= 26) tag = view.getUint16(body + 24, true);
+				format = {
+					tag,
+					channels: view.getUint16(body + 2, true),
+					sampleRate: view.getUint32(body + 4, true),
+					bits: view.getUint16(body + 14, true),
+				};
+			} else if (id === "data") {
+				if (!format) throw new Error("WAVE data precedes its format");
+				const { tag, channels, sampleRate, bits } = format;
+				const width = bits / 8;
+				const read = wavSampleReader(view, tag, bits);
+				if (!read || channels === 0) throw new Error(`Unsupported WAVE sample format (tag ${tag}, ${bits}-bit)`);
+				const frames = Math.floor((end - body) / (width * channels));
+				const pcm = new Float32Array(frames);
+				{
+					let frame = 0;
+					const spin3 = (budget3: number): Break | undefined => {
+						if (!(frame < frames)) return BREAK;
+						let sum = 0;
+						{
+							let cursor2 = 0;
+							const spin2 = (channel: number, budget4: number): Break | undefined => {
+								if (!(channel < channels)) return BREAK;
+								sum += read(body + (frame * channels + channel) * width);
+
+								if (budget4 === 0) {
+									cursor2 = channel + 1;
+									return;
+								}
+								return spin2(channel + 1, budget4 - 1);
+							};
+							unfold(() => spin2(cursor2, 64));
+						}
+						pcm[frame] = sum / channels;
+
+						frame += 1;
+						return budget3 === 0 ? undefined : spin3(budget3 - 1);
+					};
+					unfold(() => spin3(64));
 				}
-				pcm[frame] = sum / channels;
+				return returning({ pcm, sampleRate });
 			}
-			return { pcm, sampleRate };
+			offset = end + (size % 2);
+
+			return budget2 === 0 ? undefined : spin4(budget2 - 1);
+		};
+		{
+			const walked = unfold(() => spin4(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
-		offset = end + (size % 2);
 	}
 	throw new Error("WAVE file has no audio data");
 }
@@ -142,7 +183,19 @@ function readAscii(view: DataView, offset: number): string {
 }
 
 function writeAscii(view: DataView, offset: number, text: string): void {
-	for (let i = 0; i < text.length; i += 1) view.setUint8(offset + i, text.charCodeAt(i));
+	{
+		let cursor3 = 0;
+		const spin5 = (i: number, budget5: number): Break | undefined => {
+			if (!(i < text.length)) return BREAK;
+			view.setUint8(offset + i, text.charCodeAt(i));
+			if (budget5 === 0) {
+				cursor3 = i + 1;
+				return;
+			}
+			return spin5(i + 1, budget5 - 1);
+		};
+		unfold(() => spin5(cursor3, 64));
+	}
 }
 
 /**
@@ -156,15 +209,26 @@ export function resamplePcm(pcm: Float32Array, fromRate: number, toRate: number)
 	const out = new Float32Array(Math.max(1, Math.round((pcm.length * toRate) / fromRate)));
 	const step = fromRate / toRate;
 	const last = pcm.length - 1;
-	for (let i = 0; i < out.length; i += 1) {
-		const position = i * step;
-		const lower = Math.floor(position);
-		if (lower >= last) {
-			out[i] = pcm[last]!;
-			continue;
-		}
-		const fraction = position - lower;
-		out[i] = pcm[lower]! + (pcm[lower + 1]! - pcm[lower]!) * fraction;
+	{
+		let i = 0;
+		const spin6 = (budget6: number): Break | undefined => {
+			if (!(i < out.length)) return BREAK;
+			const position = i * step;
+			const lower = Math.floor(position);
+			if (lower >= last) {
+				out[i] = pcm[last]!;
+				{
+					i += 1;
+					return budget6 === 0 ? undefined : spin6(budget6 - 1);
+				}
+			}
+			const fraction = position - lower;
+			out[i] = pcm[lower]! + (pcm[lower + 1]! - pcm[lower]!) * fraction;
+
+			i += 1;
+			return budget6 === 0 ? undefined : spin6(budget6 - 1);
+		};
+		unfold(() => spin6(64));
 	}
 	return out;
 }

@@ -6,6 +6,7 @@ import { envPassthroughKey } from "../eval/py/runtime";
 import type { ToolSession } from "../tools";
 import { binjaPythonDir, cfgBinjaInstall } from "./install";
 import { cfgBinjaPython } from "./settings";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Imports the API and initialises the core, which is where the licence is checked. */
 export const BINJA_PROBE = "import binaryninja as b; b.BinaryView.new(b'\\x00')";
@@ -76,10 +77,10 @@ export function buildBinjaEnv(
 	parentEnv: Record<string, string | undefined> = $env,
 ): Record<string, string> {
 	const env: Record<string, string> = {};
-	for (const key in candidateEnv) {
+	each(forInKeys(candidateEnv), key => {
 		const value = candidateEnv[key];
 		if (typeof value === "string" && key.toUpperCase() !== "BN_LICENSE") env[key] = value;
-	}
+	});
 	env.PYTHONUNBUFFERED = "1";
 	env.PYTHONIOENCODING = "utf-8";
 	env.PYTHONPATH = env.PYTHONPATH ? `${pythonDir}${path.delimiter}${env.PYTHONPATH}` : pythonDir;

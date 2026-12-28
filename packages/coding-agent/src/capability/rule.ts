@@ -8,6 +8,7 @@ import { logger } from "@oh-my-pi/pi-utils";
 import { LinearRegExp } from "@oh-my-pi/pi-utils/regex";
 import { defineCapability } from ".";
 import type { SourceMeta } from "./types";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const CONDITION_GLOB_SCOPE_TOOLS = ["edit", "write"] as const;
 
@@ -110,59 +111,124 @@ function splitScopeTokens(value: string): string[] {
 	let bracketDepth = 0;
 	let braceDepth = 0;
 	let quote: '"' | "'" | undefined;
-	for (let i = 0; i < value.length; i++) {
-		const char = value[i];
-		if (quote) {
-			current += char;
-			if (char === quote && value[i - 1] !== "\\") {
-				quote = undefined;
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < value.length)) return BREAK;
+			const char = value[i];
+			if (quote) {
+				current += char;
+				if (char === quote && value[i - 1] !== "\\") {
+					quote = undefined;
+				}
+				{
+					if (budget === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin(i + 1, budget - 1);
+				}
 			}
-			continue;
-		}
-		if (char === '"' || char === "'") {
-			quote = char;
-			current += char;
-			continue;
-		}
-		if (char === "(") {
-			parenDepth++;
-			current += char;
-			continue;
-		}
-		if (char === ")") {
-			parenDepth = Math.max(0, parenDepth - 1);
-			current += char;
-			continue;
-		}
-		if (char === "[") {
-			bracketDepth++;
-			current += char;
-			continue;
-		}
-		if (char === "]") {
-			bracketDepth = Math.max(0, bracketDepth - 1);
-			current += char;
-			continue;
-		}
-		if (char === "{") {
-			braceDepth++;
-			current += char;
-			continue;
-		}
-		if (char === "}") {
-			braceDepth = Math.max(0, braceDepth - 1);
-			current += char;
-			continue;
-		}
-		if (char === "," && parenDepth === 0 && bracketDepth === 0 && braceDepth === 0) {
-			const token = current.trim();
-			if (token.length > 0) {
-				tokens.push(token);
+			if (char === '"' || char === "'") {
+				quote = char;
+				current += char;
+				{
+					if (budget === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin(i + 1, budget - 1);
+				}
 			}
-			current = "";
-			continue;
-		}
-		current += char;
+			if (char === "(") {
+				parenDepth++;
+				current += char;
+				{
+					if (budget === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin(i + 1, budget - 1);
+				}
+			}
+			if (char === ")") {
+				parenDepth = Math.max(0, parenDepth - 1);
+				current += char;
+				{
+					if (budget === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin(i + 1, budget - 1);
+				}
+			}
+			if (char === "[") {
+				bracketDepth++;
+				current += char;
+				{
+					if (budget === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin(i + 1, budget - 1);
+				}
+			}
+			if (char === "]") {
+				bracketDepth = Math.max(0, bracketDepth - 1);
+				current += char;
+				{
+					if (budget === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin(i + 1, budget - 1);
+				}
+			}
+			if (char === "{") {
+				braceDepth++;
+				current += char;
+				{
+					if (budget === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin(i + 1, budget - 1);
+				}
+			}
+			if (char === "}") {
+				braceDepth = Math.max(0, braceDepth - 1);
+				current += char;
+				{
+					if (budget === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin(i + 1, budget - 1);
+				}
+			}
+			if (char === "," && parenDepth === 0 && bracketDepth === 0 && braceDepth === 0) {
+				const token = current.trim();
+				if (token.length > 0) {
+					tokens.push(token);
+				}
+				current = "";
+				{
+					if (budget === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin(i + 1, budget - 1);
+				}
+			}
+			current += char;
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 
 	const tail = current.trim();
@@ -273,15 +339,15 @@ export function parseRuleConditionAndScope(
 
 	const inferredScope: string[] = [];
 	const condition: string[] = [];
-	for (const token of parsedCondition ?? []) {
+	each(parsedCondition ?? [], token => {
 		if (isLikelyFileGlob(token)) {
-			for (const toolName of CONDITION_GLOB_SCOPE_TOOLS) {
+			each(CONDITION_GLOB_SCOPE_TOOLS, toolName => {
 				inferredScope.push(`tool:${toolName}(${token})`);
-			}
-			continue;
+			});
+			return;
 		}
 		condition.push(token);
-	}
+	});
 
 	if (condition.length === 0 && inferredScope.length > 0) {
 		condition.push(".*");
@@ -314,38 +380,70 @@ function canMatchWholeBufferFromStart(source: string): boolean {
 	let offset = 0;
 	let lookaheads = 0;
 	const prefix = "(?=[\\s\\S]*";
-	while (source.startsWith(prefix, offset) && source[offset + prefix.length] !== "?") {
-		let depth = 1;
-		let inCharacterClass = false;
-		let end = -1;
-		for (let index = offset + 3; index < source.length; index++) {
-			const char = source[index];
-			if (char === "\\") {
-				index++;
-				continue;
+	{
+		const spin3 = (budget2: number): Returned<boolean> | Break | undefined => {
+			if (!(source.startsWith(prefix, offset) && source[offset + prefix.length] !== "?")) return BREAK;
+			let depth = 1;
+			let inCharacterClass = false;
+			let end = -1;
+			{
+				let index = offset + 3;
+				const spin2 = (budget3: number): Break | undefined => {
+					if (!(index < source.length)) return BREAK;
+					const char = source[index];
+					if (char === "\\") {
+						index++;
+						{
+							index++;
+							return budget3 === 0 ? undefined : spin2(budget3 - 1);
+						}
+					}
+					if (inCharacterClass) {
+						if (char === "]") inCharacterClass = false;
+						{
+							index++;
+							return budget3 === 0 ? undefined : spin2(budget3 - 1);
+						}
+					}
+					if (char === "[") {
+						inCharacterClass = true;
+						{
+							index++;
+							return budget3 === 0 ? undefined : spin2(budget3 - 1);
+						}
+					}
+					if (char === "(") {
+						depth++;
+						{
+							index++;
+							return budget3 === 0 ? undefined : spin2(budget3 - 1);
+						}
+					}
+					if (char !== ")") {
+						index++;
+						return budget3 === 0 ? undefined : spin2(budget3 - 1);
+					}
+					depth--;
+					if (depth === 0) {
+						end = index + 1;
+						return BREAK;
+					}
+
+					index++;
+					return budget3 === 0 ? undefined : spin2(budget3 - 1);
+				};
+				unfold(() => spin2(64));
 			}
-			if (inCharacterClass) {
-				if (char === "]") inCharacterClass = false;
-				continue;
-			}
-			if (char === "[") {
-				inCharacterClass = true;
-				continue;
-			}
-			if (char === "(") {
-				depth++;
-				continue;
-			}
-			if (char !== ")") continue;
-			depth--;
-			if (depth === 0) {
-				end = index + 1;
-				break;
-			}
+			if (end === -1) return returning(false);
+			offset = end;
+			lookaheads++;
+
+			return budget2 === 0 ? undefined : spin3(budget2 - 1);
+		};
+		{
+			const walked = unfold(() => spin3(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
-		if (end === -1) return false;
-		offset = end;
-		lookaheads++;
 	}
 	return lookaheads > 0 && offset === source.length;
 }
@@ -406,13 +504,13 @@ export function onActiveRulesChange(listener: () => void): () => void {
 }
 
 function notifyActiveRulesListeners(): void {
-	for (const listener of Array.from(activeRulesListeners)) {
+	each(Array.from(activeRulesListeners), listener => {
 		try {
 			listener();
 		} catch (error) {
 			logger.warn("Rules: active-rules listener failed", { error: String(error) });
 		}
-	}
+	});
 }
 
 /**

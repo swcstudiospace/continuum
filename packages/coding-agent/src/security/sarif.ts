@@ -1,5 +1,6 @@
 import { pathToFileURL } from "node:url";
 import type { SecurityFinding, SecurityScanBundle } from "./contracts";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 function sarifLevel(finding: SecurityFinding): "error" | "warning" | "note" | "none" {
 	switch (finding.severity.level) {
@@ -17,9 +18,9 @@ function sarifLevel(finding: SecurityFinding): "error" | "warning" | "note" | "n
 
 export function exportSecurityBundleToSarif(bundle: SecurityScanBundle): Record<string, unknown> {
 	const rules = new Map<string, SecurityFinding>();
-	for (const finding of bundle.findings) {
+	each(bundle.findings, finding => {
 		if (!rules.has(finding.ruleId)) rules.set(finding.ruleId, finding);
-	}
+	});
 	return {
 		$schema: "https://json.schemastore.org/sarif-2.1.0.json",
 		version: "2.1.0",

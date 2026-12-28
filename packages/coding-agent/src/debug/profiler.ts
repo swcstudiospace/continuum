@@ -6,6 +6,7 @@ import { type HeapStats, heapStats } from "bun:jsc";
 import type { Profiler } from "node:inspector";
 import { holdLoopSampling } from "@oh-my-pi/pi-tui/diag/loop-sampler";
 import { isRegExpFrame, REGEXP_FRAME } from "../utils/cpuprofile";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface CpuProfile {
 	data: string;
@@ -64,16 +65,27 @@ function markIdleGaps(profile: Profiler.Profile, intervalUs: number, maxRunningG
 	const outSamples: number[] = [];
 	const outDeltas: number[] = [];
 	let idleHits = 0;
-	for (let i = 0; i < samples.length; i++) {
-		const delta = timeDeltas[i] ?? 0;
-		if (delta > maxRunningGapUs) {
-			outSamples.push(idleId, idleId, samples[i]!);
-			outDeltas.push(intervalUs, delta - 2 * intervalUs, intervalUs);
-			idleHits += 2;
-		} else {
-			outSamples.push(samples[i]!);
-			outDeltas.push(delta);
-		}
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < samples.length)) return BREAK;
+			const delta = timeDeltas[i] ?? 0;
+			if (delta > maxRunningGapUs) {
+				outSamples.push(idleId, idleId, samples[i]!);
+				outDeltas.push(intervalUs, delta - 2 * intervalUs, intervalUs);
+				idleHits += 2;
+			} else {
+				outSamples.push(samples[i]!);
+				outDeltas.push(delta);
+			}
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	if (idleHits === 0) return;
 	profile.nodes.push({
@@ -106,7 +118,7 @@ function formatProfileAsMarkdown(profileJson: string): string {
 		}
 
 		const nodeMap = new Map<number, NodeInfo>();
-		for (const node of nodes) {
+		each(nodes, node => {
 			nodeMap.set(node.id, {
 				id: node.id,
 				functionName: node.callFrame?.functionName ?? "(anonymous)",
@@ -115,18 +127,29 @@ function formatProfileAsMarkdown(profileJson: string): string {
 				selfTime: 0,
 				hitCount: node.hitCount ?? 0,
 			});
-		}
+		});
 
 		// Distribute sample times to nodes
 		const samples = profile.samples ?? [];
 		const timeDeltas = profile.timeDeltas ?? [];
-		for (let i = 0; i < samples.length; i++) {
-			const nodeId = samples[i];
-			const info = nodeId !== undefined ? nodeMap.get(nodeId) : undefined;
-			const delta = timeDeltas[i] ?? 0;
-			if (info) {
-				info.selfTime += delta;
-			}
+		{
+			let cursor2 = 0;
+			const spin2 = (i: number, budget2: number): Break | undefined => {
+				if (!(i < samples.length)) return BREAK;
+				const nodeId = samples[i];
+				const info = nodeId !== undefined ? nodeMap.get(nodeId) : undefined;
+				const delta = timeDeltas[i] ?? 0;
+				if (info) {
+					info.selfTime += delta;
+				}
+
+				if (budget2 === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin2(i + 1, budget2 - 1);
+			};
+			unfold(() => spin2(cursor2, 64));
 		}
 
 		// Sort by self time and get top functions
@@ -149,12 +172,12 @@ function formatProfileAsMarkdown(profileJson: string): string {
 		lines.push("| Function | Self Time (ms) | % | Location |");
 		lines.push("|----------|----------------|---|----------|");
 
-		for (const node of sorted) {
+		each(sorted, node => {
 			const selfMs = (node.selfTime / 1000).toFixed(1);
 			const pct = ((node.selfTime / totalTime) * 100).toFixed(1);
 			const location = node.url ? `${node.url}:${node.lineNumber}` : "-";
 			lines.push(`| ${node.functionName} | ${selfMs} | ${pct}% | ${location} |`);
-		}
+		});
 
 		return lines.join("\n");
 	} catch {
@@ -221,9 +244,9 @@ export async function startInspectorProfile(
 				await session.post("Profiler.disable");
 				markIdleGaps(profile, intervalUs, maxRunningGapUs);
 				// Profiles get written to report bundles and capture dirs: no RegExp source may leave here.
-				for (const node of profile.nodes) {
+				each(profile.nodes, node => {
 					if (isRegExpFrame(node.callFrame)) node.callFrame.functionName = REGEXP_FRAME;
-				}
+				});
 				return profile;
 			} finally {
 				session.disconnect();

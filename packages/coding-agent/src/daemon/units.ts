@@ -43,6 +43,7 @@ import {
 	type UnitSnapshot,
 } from "./protocol";
 import type { DaemonStore, StoredChildFds, StoredCompletionState, StoredUnit } from "./store";
+import { type Returned, BREAK, each, eachAsync, first, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const MAX_LOG_BYTES = 25 * 1024 * 1024;
 const LOG_READ_BYTES = 2 * 1024 * 1024;
@@ -353,10 +354,12 @@ class UnitLog {
 		});
 		// Appends queued behind the close write synchronously once it is done; wait for those too.
 		let queue: Promise<void>;
-		do {
+		await unfoldAsync(async () => {
 			queue = this.#queue;
 			await queue;
-		} while (queue !== this.#queue);
+
+			if (!(queue !== this.#queue)) return BREAK;
+		});
 	}
 
 	/** The re-exec failed: reopen the file and go back to queued appends. */
@@ -519,34 +522,44 @@ export class UnitTable {
 		this.#resumed = options.resumed;
 		this.#leaseGraceMs = options.leaseGraceMs;
 		this.#onLivenessChange = options.onLivenessChange;
-		for (const module of options.modules) this.#modules.set(module.kind, module);
+		each(options.modules, module => {
+			this.#modules.set(module.kind, module);
+		});
 	}
 
 	/** Module kind -> protocol version, for the welcome. */
 	caps(): Record<string, number> {
 		const caps: Record<string, number> = {};
-		for (const [kind, module] of this.#modules) caps[kind] = module.version;
+		each(this.#modules, ([kind, module]) => {
+			caps[kind] = module.version;
+		});
 		return caps;
 	}
 
 	/** The first module that still owns live state it cannot transfer to the next daemon image, and why. */
 	upgradeBlocker(): { module: string; reason: string } | undefined {
-		for (const module of this.#modules.values()) {
-			const reason = module.upgradeBlocker?.();
-			if (reason) return { module: module.kind, reason };
+		{
+			const walked = first(
+				this.#modules.values(),
+				(module): Returned<{ module: string; reason: string } | undefined> | undefined => {
+					const reason = module.upgradeBlocker?.();
+					if (reason) return returning({ module: module.kind, reason });
+				},
+			);
+			if (walked) return walked.value;
 		}
 		return undefined;
 	}
 
 	/** Initialize every module; a module whose init throws is logged and left serving without it. */
 	async #initModules(): Promise<void> {
-		for (const module of this.#modules.values()) {
+		await eachAsync(this.#modules.values(), async module => {
 			try {
 				await module.init?.(this.#context(module));
 			} catch (error) {
 				logger.error("Daemon module init failed", { kind: module.kind, error: errorMessage(error) });
 			}
-		}
+		});
 	}
 
 	/** Initialize modules, then rebuild the table from the store. */
@@ -556,19 +569,23 @@ export class UnitTable {
 			this.#holdIdleUntil = Date.now() + this.#leaseGraceMs;
 			// The daemon's own idle exit is held too; look again once the grace ends.
 			setTimeout(() => this.#onLivenessChange(), this.#leaseGraceMs + 50);
-			for (const fd of this.#readInheritedFds()) this.#inheritedFds.add(fd);
+			each(this.#readInheritedFds(), fd => {
+				this.#inheritedFds.add(fd);
+			});
 		}
 		this.#store.setMeta(INHERITED_FDS_META, "[]");
-		for (const stored of this.#store.loadUnits()) {
+		await eachAsync(this.#store.loadUnits(), async stored => {
 			try {
 				await this.#restore(stored);
 			} catch (error) {
 				logger.warn("Failed to restore daemon unit", { id: stored.id, error: errorMessage(error) });
 				this.#store.deleteUnit(stored.id);
 			}
-		}
+		});
 		this.#closeUnclaimedFds();
-		for (const entry of this.#units.values()) this.#evaluateIdle(entry);
+		each(this.#units.values(), entry => {
+			this.#evaluateIdle(entry);
+		});
 	}
 
 	#readInheritedFds(): number[] {
@@ -582,22 +599,25 @@ export class UnitTable {
 
 	/** Close fds the previous image kept for units that did not come back. */
 	#closeUnclaimedFds(): void {
-		for (const fd of this.#inheritedFds) {
+		each(this.#inheritedFds, fd => {
 			try {
 				fs.closeSync(fd);
 			} catch {
 				// Already closed.
 			}
-		}
+		});
 		this.#inheritedFds.clear();
 	}
 
 	/** Whether a unit other than a `hold: "detached"` one is live, or restored units still wait for their clients. */
 	keepsDaemonAlive(): boolean {
 		if (Date.now() < this.#holdIdleUntil) return true;
-		for (const entry of this.#units.values()) {
-			if (entry.externalConnection !== undefined) continue;
-			if (!isTerminal(entry.snapshot.state) && entry.snapshot.policy.hold !== "detached") return true;
+		{
+			const walked1 = first(this.#units.values(), (entry): Returned<boolean> | undefined => {
+				if (entry.externalConnection !== undefined) return;
+				if (!isTerminal(entry.snapshot.state) && entry.snapshot.policy.hold !== "detached") return returning(true);
+			});
+			if (walked1) return walked1.value;
 		}
 		return this.#starting.size > 0;
 	}
@@ -607,12 +627,12 @@ export class UnitTable {
 	list(operation: Op<"list">): DaemonResults["list"] {
 		const active: UnitSnapshot[] = [];
 		const terminal: UnitSnapshot[] = [];
-		for (const entry of this.#units.values()) {
+		each(this.#units.values(), entry => {
 			const snapshot = entry.snapshot;
-			if (operation.kind !== undefined && snapshot.kind !== operation.kind) continue;
-			if (operation.scope !== undefined && scopeKey(snapshot.scope) !== scopeKey(operation.scope)) continue;
+			if (operation.kind !== undefined && snapshot.kind !== operation.kind) return;
+			if (operation.scope !== undefined && scopeKey(snapshot.scope) !== scopeKey(operation.scope)) return;
 			(isTerminal(snapshot.state) ? terminal : active).push(copySnapshot(snapshot));
-		}
+		});
 		active.sort((left, right) => left.createdAt - right.createdAt);
 		terminal.sort((left, right) => (right.exitedAt ?? right.createdAt) - (left.exitedAt ?? left.createdAt));
 		return { units: [...active, ...terminal] };
@@ -632,10 +652,12 @@ export class UnitTable {
 
 	async open(connection: UnitConnection, request: OpenRequest): Promise<OpenResult> {
 		const id = identity(request.kind, request.scope, request.key);
-		for (;;) {
-			const inFlight = this.#starting.get(id);
-			if (!inFlight) break;
+		// Recurse rather than walk: finding no creation in flight and claiming the
+		// identity below must happen in one turn, or concurrent opens both create.
+		const inFlight = this.#starting.get(id);
+		if (inFlight) {
 			await inFlight.catch(() => undefined);
+			return this.open(connection, request);
 		}
 		let entry = this.#byIdentity.get(id);
 		let created = false;
@@ -982,14 +1004,14 @@ export class UnitTable {
 		} else {
 			// External units stay out of the identity index: match the triple among registrations.
 			const wanted = identity(ref.kind, ref.scope, ref.key);
-			for (const candidate of this.#units.values()) {
-				if (candidate.externalConnection !== connection.client.connectionId) continue;
+			first(this.#units.values(), candidate => {
+				if (candidate.externalConnection !== connection.client.connectionId) return;
 				const { kind, scope, key } = candidate.snapshot;
 				if (identity(kind, scope, key) === wanted) {
 					entry = candidate;
-					break;
+					return BREAK;
 				}
-			}
+			});
 		}
 		if (!entry) return { removed: false };
 		if (entry.externalConnection !== connection.client.connectionId) {
@@ -1001,41 +1023,41 @@ export class UnitTable {
 
 	subscribe(connection: UnitConnection, operation: Op<"subscribe">): DaemonResults["subscribe"] {
 		const subscriptionId = operation.subscriptionId;
-		for (const owner of operation.unsubscribes ?? []) {
+		each(operation.unsubscribes ?? [], owner => {
 			const current = this.#subscriptions.get(owner);
-			if (!this.#subscriptions.has(owner) || (current !== undefined && current !== subscriptionId)) continue;
+			if (!this.#subscriptions.has(owner) || (current !== undefined && current !== subscriptionId)) return;
 			this.#ownerConnections.delete(owner);
 			this.#subscriptions.delete(owner);
 			this.#setCompletionCapability(owner, false);
-		}
+		});
 		const acks = operation.acks ?? [];
-		for (const completionId of acks) {
-			for (const entry of this.#units.values()) {
+		each(acks, completionId => {
+			each(this.#units.values(), entry => {
 				const index = entry.pendingCompletions.findIndex(item => item.completionId === completionId);
-				if (index < 0) continue;
+				if (index < 0) return;
 				const registration = this.#ownerConnections.get(entry.pendingCompletions[index].owner);
 				if (
 					!registration ||
 					registration.connection.client.connectionId !== connection.client.connectionId ||
 					registration.subscriptionId !== subscriptionId
 				) {
-					continue;
+					return;
 				}
 				entry.pendingCompletions.splice(index, 1);
 				this.#persist(entry);
-			}
-		}
+			});
+		});
 		if (acks.length > 0) return {};
 		const replays = new Set(operation.replays ?? []);
 		const active = new Set(operation.owners);
 		const detached = new Set(operation.detachedOwners ?? []);
-		for (const [owner, current] of this.#subscriptions) {
-			if (current !== subscriptionId || active.has(owner) || detached.has(owner)) continue;
+		each(this.#subscriptions, ([owner, current]) => {
+			if (current !== subscriptionId || active.has(owner) || detached.has(owner)) return;
 			this.#ownerConnections.delete(owner);
 			this.#subscriptions.delete(owner);
 			this.#setCompletionCapability(owner, false);
-		}
-		for (const owner of active) {
+		});
+		each(active, owner => {
 			this.#subscriptions.set(owner, subscriptionId);
 			this.#setCompletionCapability(owner, true);
 			const previous = this.#ownerConnections.get(owner);
@@ -1043,20 +1065,20 @@ export class UnitTable {
 			// A returning owner does not get notify reports of output printed while it was away.
 			if (!sameConnection) this.#skipUnwatchedOutput(owner);
 			this.#ownerConnections.set(owner, { connection, subscriptionId });
-			if (sameConnection && !replays.has(owner)) continue;
-			for (const entry of this.#units.values()) {
-				for (const completion of entry.pendingCompletions) {
+			if (sameConnection && !replays.has(owner)) return;
+			each(this.#units.values(), entry => {
+				each(entry.pendingCompletions, completion => {
 					if (completion.owner === owner) connection.send(completion);
-				}
-			}
-		}
-		for (const owner of detached) {
+				});
+			});
+		});
+		each(detached, owner => {
 			const current = this.#subscriptions.get(owner);
-			if (this.#subscriptions.has(owner) && current !== subscriptionId) continue;
+			if (this.#subscriptions.has(owner) && current !== subscriptionId) return;
 			this.#subscriptions.set(owner, subscriptionId);
 			this.#setCompletionCapability(owner, true);
 			if (this.#ownerConnections.get(owner)?.subscriptionId === subscriptionId) this.#ownerConnections.delete(owner);
-		}
+		});
 		return {};
 	}
 
@@ -1065,20 +1087,20 @@ export class UnitTable {
 		const connectionId = connection.client.connectionId;
 		this.#watchers.delete(connection);
 		this.#dropConnectionLeases(connectionId);
-		for (const [owner, registration] of this.#ownerConnections) {
+		each(this.#ownerConnections, ([owner, registration]) => {
 			if (registration.connection.client.connectionId === connectionId) this.#ownerConnections.delete(owner);
-		}
+		});
 		// Deleting the current Map entry while iterating is safe.
-		for (const entry of this.#units.values()) {
+		each(this.#units.values(), entry => {
 			if (entry.externalConnection === connectionId) this.#removeEntry(entry);
-		}
-		for (const module of this.#modules.values()) {
+		});
+		each(this.#modules.values(), module => {
 			try {
 				module.disconnected?.(connection.client);
 			} catch (error) {
 				logger.warn("Daemon module disconnect hook failed", { kind: module.kind, error: errorMessage(error) });
 			}
-		}
+		});
 	}
 
 	/**
@@ -1092,25 +1114,25 @@ export class UnitTable {
 	async prepareReexec(): Promise<void> {
 		this.#shuttingDown = true;
 		// Deleting the current Map entry while iterating is safe.
-		for (const entry of this.#units.values()) {
-			if (this.#releaseForExit(entry)) continue;
-			if (isTerminal(entry.snapshot.state)) continue;
+		await eachAsync(this.#units.values(), async entry => {
+			if (this.#releaseForExit(entry)) return;
+			if (isTerminal(entry.snapshot.state)) return;
 			const survive = entry.snapshot.policy.survive;
 			if (entry.moduleRuntime) {
 				if (!(await this.#flushModule(entry, survive !== "none"))) {
 					await this.#stopEntry(entry, 2_000, "daemon replaced");
 				}
-				continue;
+				return;
 			}
 			const runtime = entry.procRuntime;
-			if (!runtime) continue;
+			if (!runtime) return;
 			if (survive === "none") await this.#stopEntry(entry, 2_000, "daemon replaced");
 			else if (runtime.restartTimer) {
 				// A relaunch racing the exec opens fds this image never records; the successor (or abortReexec) relaunches.
 				clearTimeout(runtime.restartTimer);
 				runtime.restartTimer = undefined;
 			}
-		}
+		});
 		await this.#disposeModules();
 	}
 
@@ -1122,19 +1144,21 @@ export class UnitTable {
 	 */
 	async pauseOutput(): Promise<void> {
 		const paused: Promise<void>[] = [];
-		for (const entry of this.#units.values()) {
+		each(this.#units.values(), entry => {
 			const runtime = entry.procRuntime;
 			if (runtime?.child) paused.push(runtime.child.pauseOutput());
 			// The pty pause is Unix-only in the natives; Windows never re-execs.
 			else if (typeof runtime?.pty?.pauseOutput === "function") paused.push(runtime.pty.pauseOutput());
-		}
-		for (const child of this.#moduleChildren) paused.push(child.pauseOutput());
+		});
+		each(this.#moduleChildren, child => {
+			paused.push(child.pauseOutput());
+		});
 		const results = await Promise.allSettled(paused);
-		for (const result of results) {
+		each(results, result => {
 			if (result.status === "rejected") {
 				logger.warn("Failed to pause child output before re-exec", { error: errorMessage(result.reason) });
 			}
-		}
+		});
 	}
 
 	/**
@@ -1153,9 +1177,9 @@ export class UnitTable {
 	 */
 	reexecFds(): number[] {
 		const keep = new Set<number>();
-		for (const entry of this.#units.values()) {
+		each(this.#units.values(), entry => {
 			const runtime = entry.procRuntime;
-			if (!runtime || isTerminal(entry.snapshot.state) || entry.snapshot.policy.survive !== "exec") continue;
+			if (!runtime || isTerminal(entry.snapshot.state) || entry.snapshot.policy.survive !== "exec") return;
 			if (runtime.child) {
 				const state = runtime.child.state();
 				entry.childFds = { kind: "pipe", stdin: state.stdin, stdout: state.stdout, stderr: state.stderr };
@@ -1168,11 +1192,11 @@ export class UnitTable {
 				}
 			}
 			this.#persist(entry);
-		}
-		for (const child of this.#moduleChildren) {
+		});
+		each(this.#moduleChildren, child => {
 			const state = child.state();
 			keep.add(state.stdin).add(state.stdout).add(state.stderr);
-		}
+		});
 		const fds = Array.from(keep);
 		this.#store.setMeta(INHERITED_FDS_META, JSON.stringify(fds));
 		return fds;
@@ -1183,7 +1207,7 @@ export class UnitTable {
 		this.#store.setMeta(INHERITED_FDS_META, "[]");
 		this.#shuttingDown = false;
 		await this.#initModules();
-		for (const entry of this.#units.values()) {
+		await eachAsync(this.#units.values(), async entry => {
 			entry.childFds = undefined;
 			const runtime = entry.procRuntime;
 			if (runtime?.log) {
@@ -1206,24 +1230,26 @@ export class UnitTable {
 			}
 			this.#persist(entry);
 			this.#evaluateIdle(entry);
-		}
-		for (const child of this.#moduleChildren) child.resumeOutput();
+		});
+		each(this.#moduleChildren, child => {
+			child.resumeOutput();
+		});
 	}
 
 	/** Stop everything except units that outlive the daemon; used by `shutdown`, the Windows `upgrade`, and daemon exit. */
 	async shutdown(): Promise<void> {
 		this.#shuttingDown = true;
 		// Deleting the current Map entry while iterating is safe.
-		for (const entry of this.#units.values()) {
-			if (this.#releaseForExit(entry)) continue;
+		await eachAsync(this.#units.values(), async entry => {
+			if (this.#releaseForExit(entry)) return;
 			const runtime = entry.procRuntime;
 			if (entry.moduleRuntime) {
-				if (isTerminal(entry.snapshot.state)) continue;
+				if (isTerminal(entry.snapshot.state)) return;
 				// `survive: "detached"` module units (their workers run in their own session) are re-adopted by the next daemon.
 				if (!(await this.#flushModule(entry, entry.snapshot.policy.survive === "detached"))) {
 					await this.#stopEntry(entry, 2_000, "daemon exited");
 				}
-				continue;
+				return;
 			}
 			const detached =
 				entry.snapshot.policy.survive === "detached" &&
@@ -1237,12 +1263,12 @@ export class UnitTable {
 					await runtime.log?.close();
 				}
 				this.#persist(entry);
-				continue;
+				return;
 			}
 			if (!isTerminal(entry.snapshot.state)) await this.#stopEntry(entry, 2_000, "daemon exited");
 			clearTimeout(runtime?.restartTimer);
 			await runtime?.log?.close();
-		}
+		});
 		await this.#disposeModules();
 	}
 
@@ -1272,13 +1298,13 @@ export class UnitTable {
 	}
 
 	async #disposeModules(): Promise<void> {
-		for (const module of this.#modules.values()) {
+		await eachAsync(this.#modules.values(), async module => {
 			try {
 				await module.dispose?.();
 			} catch (error) {
 				logger.warn("Daemon module dispose failed", { kind: module.kind, error: errorMessage(error) });
 			}
-		}
+		});
 	}
 
 	// ── creation ───────────────────────────────────────────────────────────
@@ -1488,7 +1514,9 @@ export class UnitTable {
 		entry.snapshot.idleAt = undefined;
 		clearTimeout(entry.idleTimer);
 		entry.idleTimer = undefined;
-		for (const tunnel of entry.tunnels) tunnel.close();
+		each(entry.tunnels, tunnel => {
+			tunnel.close();
+		});
 		this.#wake(entry);
 		this.#removeEntry(entry);
 		this.#onLivenessChange();
@@ -1582,11 +1610,11 @@ export class UnitTable {
 		}
 		const target = Process.fromPid(pid);
 		if (!target || target.status() !== "running") throw new Error(`No process with pid ${pid}`);
-		for (const other of this.#units.values()) {
+		each(this.#units.values(), other => {
 			if (!isTerminal(other.snapshot.state) && other.snapshot.pids.includes(pid)) {
 				throw new Error(`Process ${pid} already belongs to ${other.snapshot.kind} unit ${other.snapshot.key}`);
 			}
-		}
+		});
 		const policy: UnitPolicy = {
 			hold: "leases",
 			idleMs: 0,
@@ -1655,7 +1683,9 @@ export class UnitTable {
 		this.#units.delete(id);
 		const key = identity(entry.snapshot.kind, entry.snapshot.scope, entry.snapshot.key);
 		if (this.#byIdentity.get(key) === entry) this.#byIdentity.delete(key);
-		for (const leaseId of entry.leases) this.#unlinkLease(leaseId);
+		each(entry.leases, leaseId => {
+			this.#unlinkLease(leaseId);
+		});
 		entry.leases.clear();
 		entry.snapshot.leases = 0;
 		if (reason === "detach") {
@@ -1663,7 +1693,9 @@ export class UnitTable {
 			entry.pendingCompletions = [];
 			// Retire the polling loop and any log read in flight without settling the process.
 			runtime!.launch++;
-			for (const tunnel of entry.tunnels) tunnel.close();
+			each(entry.tunnels, tunnel => {
+				tunnel.close();
+			});
 			this.#wake(entry);
 		}
 		if (runtime) {
@@ -1687,12 +1719,21 @@ export class UnitTable {
 					!isTerminal(entry.snapshot.state) &&
 					entry.snapshot.state !== "stopping",
 			);
-		for (let units = live(); units.length >= cap; units = live()) {
-			const victim = units
-				.filter(entry => entry.leases.size === 0 && !this.#busy(entry))
-				.sort((left, right) => left.lastUsed - right.lastUsed)[0];
-			if (!victim) return;
-			await this.#stopEntry(victim, 2_000, "evicted", true);
+		{
+			let units = live();
+			{
+				const walked2 = await unfoldAsync(async () => {
+					if (!(units.length >= cap)) return BREAK;
+					const victim = units
+						.filter(entry => entry.leases.size === 0 && !this.#busy(entry))
+						.sort((left, right) => left.lastUsed - right.lastUsed)[0];
+					if (!victim) return returning(undefined);
+					await this.#stopEntry(victim, 2_000, "evicted", true);
+
+					units = live();
+				});
+				if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
+			}
 		}
 	}
 
@@ -1718,11 +1759,11 @@ export class UnitTable {
 	/** Drop a lost connection's leases. Not a release: each unit waits out the reconnect grace before idling. */
 	#dropConnectionLeases(connectionId: string): void {
 		const graceUntil = Date.now() + this.#leaseGraceMs;
-		for (const leaseId of this.#connectionLeases.get(connectionId) ?? []) {
+		each(this.#connectionLeases.get(connectionId) ?? [], leaseId => {
 			const entry = this.#leases.get(leaseId)?.entry;
 			if (entry) entry.idleNotBefore = Math.max(entry.idleNotBefore ?? 0, graceUntil);
 			this.#dropLease(leaseId);
-		}
+		});
 		this.#connectionLeases.delete(connectionId);
 	}
 
@@ -1892,7 +1933,9 @@ export class UnitTable {
 					// The PTY may exit between its final output and the reply.
 				}
 			}
-			for (const tunnel of entry.tunnels) tunnel.send(chunk);
+			each(entry.tunnels, tunnel => {
+				tunnel.send(chunk);
+			});
 			this.#onOutput(entry, launch, chunk);
 		};
 	}
@@ -1945,7 +1988,9 @@ export class UnitTable {
 		const stderrDecoder = new TextDecoder();
 		const forward = (decoder: TextDecoder) => (chunk: Uint8Array) => {
 			if (launch !== runtime.launch) return;
-			for (const tunnel of entry.tunnels) tunnel.send(chunk);
+			each(entry.tunnels, tunnel => {
+				tunnel.send(chunk);
+			});
 			this.#onOutput(entry, launch, decoder.decode(chunk, { stream: true }));
 		};
 		child.onStdout(forward(stdoutDecoder));
@@ -2012,10 +2057,15 @@ export class UnitTable {
 		runtime.monitoring = true;
 		void (async () => {
 			try {
-				while (!this.#shuttingDown && launch === runtime.launch && !isSettled(entry.snapshot.state)) {
-					await Bun.sleep(DETACHED_POLL_MS);
-					if (this.#shuttingDown || launch !== runtime.launch) return;
-					await this.#refreshDetached(entry);
+				{
+					const walked3 = await unfoldAsync(async () => {
+						if (!(!this.#shuttingDown && launch === runtime.launch && !isSettled(entry.snapshot.state)))
+							return BREAK;
+						await Bun.sleep(DETACHED_POLL_MS);
+						if (this.#shuttingDown || launch !== runtime.launch) return returning(undefined);
+						await this.#refreshDetached(entry);
+					});
+					if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
 				}
 			} finally {
 				runtime.monitoring = false;
@@ -2064,32 +2114,36 @@ export class UnitTable {
 					if (entry.outputOffset < size) {
 						const buffer = Buffer.allocUnsafe(Math.min(DETACHED_READ_BYTES, size - entry.outputOffset));
 						const decoder = new TextDecoder();
-						while (launch === runtime.launch && entry.outputOffset < size) {
-							const length = Math.min(buffer.length, size - entry.outputOffset);
-							const { bytesRead } = await file.read(buffer, 0, length, entry.outputOffset);
-							if (launch !== runtime.launch || bytesRead === 0) return;
-							entry.outputOffset += bytesRead;
-							entry.snapshot.outputBytes += bytesRead;
-							const chunk = buffer.subarray(0, bytesRead);
-							const text = decoder.decode(chunk, { stream: entry.outputOffset < size });
-							if (mode === "restore") {
-								takeLines(runtime, text);
-								continue;
-							}
-							let drains: Promise<void>[] | undefined;
-							for (const tunnel of entry.tunnels) {
-								if (tunnel.send(chunk)) continue;
-								// A slow reader must not queue the backlog or stall the unit indefinitely.
-								(drains ??= []).push(
-									withTimeout(
-										tunnel.drained(),
-										DETACHED_TUNNEL_DRAIN_MS,
-										"Service output tunnel stalled",
-									).catch(() => tunnel.close()),
-								);
-							}
-							this.#trackOutput(entry, launch, text);
-							if (drains) await Promise.all(drains);
+						{
+							const walked4 = await unfoldAsync(async () => {
+								if (!(launch === runtime.launch && entry.outputOffset < size)) return BREAK;
+								const length = Math.min(buffer.length, size - entry.outputOffset);
+								const { bytesRead } = await file.read(buffer, 0, length, entry.outputOffset);
+								if (launch !== runtime.launch || bytesRead === 0) return returning(undefined);
+								entry.outputOffset += bytesRead;
+								entry.snapshot.outputBytes += bytesRead;
+								const chunk = buffer.subarray(0, bytesRead);
+								const text = decoder.decode(chunk, { stream: entry.outputOffset < size });
+								if (mode === "restore") {
+									takeLines(runtime, text);
+									return;
+								}
+								let drains: Promise<void>[] | undefined;
+								each(entry.tunnels, tunnel => {
+									if (tunnel.send(chunk)) return;
+									// A slow reader must not queue the backlog or stall the unit indefinitely.
+									(drains ??= []).push(
+										withTimeout(
+											tunnel.drained(),
+											DETACHED_TUNNEL_DRAIN_MS,
+											"Service output tunnel stalled",
+										).catch(() => tunnel.close()),
+									);
+								});
+								this.#trackOutput(entry, launch, text);
+								if (drains) await Promise.all(drains);
+							});
+							if (walked4 !== undefined && walked4 !== BREAK) return walked4.value;
 						}
 					}
 					if (ownedLog && size >= MAX_LOG_BYTES && launch === runtime.launch) {
@@ -2169,14 +2223,13 @@ export class UnitTable {
 
 	/** Read past what `owner`'s detached units wrote while it was away. */
 	#skipUnwatchedOutput(owner: string): void {
-		for (const entry of this.#units.values()) {
+		each(this.#units.values(), entry => {
 			const runtime = entry.procRuntime;
-			if (entry.snapshot.owner !== owner || !runtime?.notify || entry.snapshot.policy.survive !== "detached")
-				continue;
+			if (entry.snapshot.owner !== owner || !runtime?.notify || entry.snapshot.policy.survive !== "detached") return;
 			void this.#readDetachedOutput(entry, runtime.launch).catch(error =>
 				logger.warn("Failed to read detached unit output", { id: entry.snapshot.id, error: errorMessage(error) }),
 			);
-		}
+		});
 	}
 
 	/** Catch up a detached unit's output and notice its exit when no process handle reports it. */
@@ -2196,14 +2249,18 @@ export class UnitTable {
 		const port = ready.port;
 		if (port === undefined) return;
 		const hosts = readinessHosts(ready);
-		while (launch === runtime.launch && !isTerminal(entry.snapshot.state)) {
-			if ((await listeningHost(hosts, port)) !== undefined) {
-				runtime.portReady = true;
-				syncReadyPending(entry);
-				this.#markReady(entry);
-				return;
-			}
-			await Bun.sleep(100);
+		{
+			const walked5 = await unfoldAsync(async () => {
+				if (!(launch === runtime.launch && !isTerminal(entry.snapshot.state))) return BREAK;
+				if ((await listeningHost(hosts, port)) !== undefined) {
+					runtime.portReady = true;
+					syncReadyPending(entry);
+					this.#markReady(entry);
+					return returning(undefined);
+				}
+				await Bun.sleep(100);
+			});
+			if (walked5 !== undefined && walked5 !== BREAK) return walked5.value;
 		}
 	}
 
@@ -2268,7 +2325,9 @@ export class UnitTable {
 			return;
 		}
 		snapshot.state = failed && !runtime.stopRequested ? "failed" : "exited";
-		for (const tunnel of entry.tunnels) tunnel.close();
+		each(entry.tunnels, tunnel => {
+			tunnel.close();
+		});
 		runtime.terminalSettled = this.#publishTerminal(entry);
 		await runtime.terminalSettled;
 	}
@@ -2311,7 +2370,9 @@ export class UnitTable {
 					scopeKey(entry.snapshot.scope) === scopeText,
 			)
 			.sort((left, right) => (right.snapshot.exitedAt ?? 0) - (left.snapshot.exitedAt ?? 0));
-		for (const entry of terminal.slice(MAX_TERMINAL_UNITS_PER_SCOPE)) this.#removeEntry(entry);
+		each(terminal.slice(MAX_TERMINAL_UNITS_PER_SCOPE), entry => {
+			this.#removeEntry(entry);
+		});
 	}
 
 	async #stopEntry(entry: UnitEntry, timeoutMs: number, reason: string, flush = false): Promise<void> {
@@ -2398,22 +2459,22 @@ export class UnitTable {
 
 	#setCompletionCapability(owner: string, capable: boolean): void {
 		const subscriptionId = capable ? this.#subscriptions.get(owner) : undefined;
-		for (const entry of this.#units.values()) {
-			if (entry.snapshot.owner !== owner) continue;
+		each(this.#units.values(), entry => {
+			if (entry.snapshot.owner !== owner) return;
 			// Settled history without pending events has nothing more to deliver.
-			if (isTerminal(entry.snapshot.state) && entry.pendingCompletions.length === 0) continue;
+			if (isTerminal(entry.snapshot.state) && entry.pendingCompletions.length === 0) return;
 			const clearPending = !capable && entry.pendingCompletions.length > 0;
 			if (
 				entry.completion.capable === capable &&
 				entry.completion.subscriptionId === subscriptionId &&
 				!clearPending
 			) {
-				continue;
+				return;
 			}
 			entry.completion = { capable, subscriptionId };
 			if (!capable) entry.pendingCompletions = [];
 			this.#persist(entry);
-		}
+		});
 	}
 
 	// ── restore ────────────────────────────────────────────────────────────
@@ -2650,7 +2711,9 @@ export class UnitTable {
 
 	/** Inherited fds now owned by an adopted unit or child; the rest are closed after restore. */
 	#claimInherited(...fds: number[]): void {
-		for (const fd of fds) this.#inheritedFds.delete(fd);
+		each(fds, fd => {
+			this.#inheritedFds.delete(fd);
+		});
 	}
 
 	#moduleChanged(unitId: string): void {
@@ -2722,7 +2785,9 @@ export class UnitTable {
 
 	#wake(entry: UnitEntry): void {
 		// A satisfied waiter removes only itself; Set iteration tolerates that.
-		for (const waiter of entry.waiters) waiter();
+		each(entry.waiters, waiter => {
+			waiter();
+		});
 	}
 
 	/** A state transition: persist, publish to the board, wake waiters. */
@@ -2737,10 +2802,10 @@ export class UnitTable {
 	}
 
 	#broadcast(event: DaemonEvent): void {
-		for (const watcher of this.#watchers) {
+		each(this.#watchers, watcher => {
 			if (watcher.closed) this.#watchers.delete(watcher);
 			else watcher.send(event);
-		}
+		});
 	}
 
 	#persist(entry: UnitEntry): void {

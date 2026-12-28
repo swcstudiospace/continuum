@@ -23,6 +23,7 @@ import {
 } from "./contracts";
 import { createPublicSecurityScan, redactPrivateSecurityMetadata } from "./provenance";
 import { exportSecurityBundleToSarif } from "./sarif";
+import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const STORE_SCHEMA_VERSION = 1;
 const PRIVATE_DIRECTORY_MODE = 0o700;
@@ -327,9 +328,9 @@ export class SecurityStore {
 	async listScans(): Promise<SecurityScanSummary[]> {
 		const index = await this.#readIndex();
 		const summaries: SecurityScanSummary[] = [];
-		for (const scanId of [...index.scanIds].reverse()) {
+		await eachAsync([...index.scanIds].reverse(), async scanId => {
 			const bundle = await this.getBundle(scanId);
-			if (!bundle) continue;
+			if (!bundle) return;
 			summaries.push({
 				id: bundle.scan.id,
 				status: bundle.scan.status,
@@ -339,7 +340,7 @@ export class SecurityStore {
 				findingCount: bundle.findings.length,
 				target: bundle.scan.target,
 			});
-		}
+		});
 		return summaries;
 	}
 
@@ -383,18 +384,20 @@ export class SecurityStore {
 			if (index < 0) throw new Error(`Unknown security finding: ${findingId}`);
 			const finding = bundle.findings[index];
 			const evidenceById = new Map(finding.evidence.map(item => [item.id, item]));
-			for (const item of evidence) evidenceById.set(item.id, item);
+			each(evidence, item => {
+				evidenceById.set(item.id, item);
+			});
 			const canonicalValidation: SecurityValidation = {
 				status: validation.status,
 				evidenceIds: [...new Set(validation.evidenceIds)],
 			};
 			if (validation.summary !== undefined) canonicalValidation.summary = validation.summary;
 			if (validation.validatedAt !== undefined) canonicalValidation.validatedAt = validation.validatedAt;
-			for (const evidenceId of canonicalValidation.evidenceIds) {
+			each(canonicalValidation.evidenceIds, evidenceId => {
 				if (!evidenceById.has(evidenceId)) {
 					throw new Error(`Unknown security validation evidence: ${evidenceId}`);
 				}
-			}
+			});
 			bundle.findings[index] = parseSecurityFinding({
 				...finding,
 				evidence: [...evidenceById.values()],

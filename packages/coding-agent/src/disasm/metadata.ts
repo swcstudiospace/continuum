@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { ToolError } from "../tools/tool-errors";
 import { databaseOwner } from "./backend";
 import { parseFatSlices, selectSlice, type FatSelection } from "./store";
+import { type Break, BREAK, each, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const MAX_TABLE_BYTES = 4 * 1024 * 1024;
 const MAX_ROWS = 8192;
@@ -48,11 +49,12 @@ export async function readBinaryMetadata(file: string, arch?: string): Promise<B
 			budget -= length;
 			const bytes = Buffer.allocUnsafe(length);
 			let done = 0;
-			while (done < length) {
+			await unfoldAsync(async () => {
+				if (!(done < length)) return BREAK;
 				const result = await handle.read(bytes, done, length - done, Number(position) + done);
 				if (result.bytesRead === 0) throw new ToolError("Malformed binary: truncated metadata");
 				done += result.bytesRead;
-			}
+			});
 			return bytes;
 		};
 		const initial = await read(0n, Number(size < 64n ? size : 64n));
@@ -66,16 +68,27 @@ export async function readBinaryMetadata(file: string, arch?: string): Promise<B
 				throw new ToolError("Malformed binary: invalid or truncated universal slice table");
 			const slices = parseFatSlices(await read(0n, tableEnd));
 			if (!slices) throw new ToolError("Malformed binary: invalid universal slice table");
-			for (const slice of slices) {
+			each(slices, slice => {
 				if (!Number.isSafeInteger(slice.offset) || !Number.isSafeInteger(slice.size))
 					throw new ToolError("Malformed binary: universal slice exceeds supported offset precision");
 				if (slice.offset < tableEnd || slice.size < 28 || BigInt(slice.offset) + BigInt(slice.size) > stat.size)
 					throw new ToolError("Malformed binary: out-of-range universal slice");
-			}
+			});
 			const sorted = [...slices].sort((a, b) => a.offset - b.offset);
-			for (let i = 1; i < sorted.length; i++) {
-				if (BigInt(sorted[i - 1].offset) + BigInt(sorted[i - 1].size) > BigInt(sorted[i].offset))
-					throw new ToolError("Malformed binary: overlapping universal slices");
+			{
+				let cursor = 1;
+				const spin = (i: number, budget2: number): Break | undefined => {
+					if (!(i < sorted.length)) return BREAK;
+					if (BigInt(sorted[i - 1].offset) + BigInt(sorted[i - 1].size) > BigInt(sorted[i].offset))
+						throw new ToolError("Malformed binary: overlapping universal slices");
+
+					if (budget2 === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin(i + 1, budget2 - 1);
+				};
+				unfold(() => spin(cursor, 64));
 			}
 			const slice = selectSlice(slices, arch);
 			fat = { slice, slices };
@@ -88,10 +101,11 @@ export async function readBinaryMetadata(file: string, arch?: string): Promise<B
 		const lines = [`file size ${stat.size} bytes`];
 		if (fat) {
 			lines.push(`universal Mach-O; selected ${fat.slice.arch}${arch === undefined ? " (default)" : " (explicit)"}`);
-			for (const slice of fat.slices)
+			each(fat.slices, slice => {
 				lines.push(
 					`  ${slice.arch}: file ${hex(slice.offset)} size ${hex(slice.size)}${slice === fat.slice ? " (shown)" : ""}`,
 				);
+			});
 		}
 		const checkRows = (count: number): void => {
 			if (!Number.isSafeInteger(count) || count < 0 || count > MAX_ROWS)
@@ -132,83 +146,111 @@ export async function readBinaryMetadata(file: string, arch?: string): Promise<B
 			let textAddress: bigint | undefined;
 			let textOffset = 0n;
 			let sectionsSeen = 0;
-			for (let i = 0; i < count; i++) {
-				if (at + 8 > commands.length) throw new ToolError("Malformed Mach-O: truncated load command");
-				const cmd = u32(commands, at);
-				const length = u32(commands, at + 4);
-				if (length < 8 || length % 4 !== 0 || at + length > commands.length)
-					throw new ToolError("Malformed Mach-O: invalid load command size");
-				const b = commands.subarray(at, at + length);
-				if (cmd === 1 || cmd === 0x19) {
-					if ((cmd === 0x19) !== wide || length < (wide ? 72 : 56))
-						throw new ToolError("Malformed Mach-O: invalid segment command");
-					const name = fixedName(b.subarray(8, 24));
-					const vm = word(b, 24),
-						vmSize = word(b, wide ? 32 : 28),
-						off = word(b, wide ? 40 : 32),
-						len = word(b, wide ? 48 : 36);
-					range(off, len);
-					const prot = u32(b, wide ? 60 : 44);
-					const n = u32(b, wide ? 64 : 48);
-					sectionsSeen += n;
-					checkRows(sectionsSeen);
-					if ((wide ? 72 : 56) + n * (wide ? 80 : 68) > length)
-						throw new ToolError("Malformed Mach-O: truncated section table");
-					if (len > 0n && (imageBase === undefined || vm < imageBase)) imageBase = vm;
-					if (name === "__TEXT") {
-						textAddress = vm;
-						textOffset = off;
-					}
-					lines.push(
-						`segment ${name}: vm ${hex(vm)}-${hex(vm + vmSize)} file ${hex(off)}+${hex(len)} ${prot & 1 ? "r" : "-"}${prot & 2 ? "w" : "-"}${prot & 4 ? "x" : "-"} flags ${hex(u32(b, wide ? 68 : 52))}`,
-					);
-					for (let s = 0; s < n; s++) {
-						const p = (wide ? 72 : 56) + s * (wide ? 80 : 68);
-						const addr = word(b, p + 32),
-							sectionSize = word(b, p + (wide ? 40 : 36));
-						const offset = u32(b, p + (wide ? 48 : 40)),
-							flags = u32(b, p + (wide ? 64 : 56));
-						if (![1, 12, 18].includes(flags & 0xff)) range(BigInt(offset), sectionSize);
-						lines.push(
-							`  section ${fixedName(b.subarray(p + 16, p + 32))},${fixedName(b.subarray(p, p + 16))}: vm ${hex(addr)}+${hex(sectionSize)} file ${hex(offset)} flags ${hex(flags)}`,
-						);
-					}
-				} else if (cmd === 4 || cmd === 5) {
-					// LC_THREAD/LC_UNIXTHREAD may contain several flavor/count state records.
-					let state = 8;
-					while (state < length) {
-						if (state + 8 > length) throw new ToolError("Malformed Mach-O: truncated thread state");
-						const flavor = u32(b, state),
-							words = u32(b, state + 4);
-						const end = state + 8 + words * 4;
-						if (end > length) throw new ToolError("Malformed Mach-O: truncated thread state");
-						let pcOffset: number | undefined;
-						let pcWide = false;
-						if (cpu === 0x01000007 && flavor === 4) {
-							pcOffset = 128;
-							pcWide = true;
-						} else if (cpu === 7 && flavor === 1) pcOffset = 40;
-						else if (cpu === 0x0100000c && flavor === 6) {
-							pcOffset = 256;
-							pcWide = true;
-						} else if (cpu === 12 && flavor === 1) pcOffset = 60;
-						if (pcOffset !== undefined) {
-							const pc = state + 8 + pcOffset;
-							if (pc + (pcWide ? 8 : 4) > end)
-								throw new ToolError("Malformed Mach-O: thread state lacks entry register");
-							threadEntry = pcWide
-								? little
-									? b.readBigUInt64LE(pc)
-									: b.readBigUInt64BE(pc)
-								: BigInt(u32(b, pc));
+			{
+				let cursor2 = 0;
+				const spin4 = (i: number, budget3: number): Break | undefined => {
+					if (!(i < count)) return BREAK;
+					if (at + 8 > commands.length) throw new ToolError("Malformed Mach-O: truncated load command");
+					const cmd = u32(commands, at);
+					const length = u32(commands, at + 4);
+					if (length < 8 || length % 4 !== 0 || at + length > commands.length)
+						throw new ToolError("Malformed Mach-O: invalid load command size");
+					const b = commands.subarray(at, at + length);
+					if (cmd === 1 || cmd === 0x19) {
+						if ((cmd === 0x19) !== wide || length < (wide ? 72 : 56))
+							throw new ToolError("Malformed Mach-O: invalid segment command");
+						const name = fixedName(b.subarray(8, 24));
+						const vm = word(b, 24),
+							vmSize = word(b, wide ? 32 : 28),
+							off = word(b, wide ? 40 : 32),
+							len = word(b, wide ? 48 : 36);
+						range(off, len);
+						const prot = u32(b, wide ? 60 : 44);
+						const n = u32(b, wide ? 64 : 48);
+						sectionsSeen += n;
+						checkRows(sectionsSeen);
+						if ((wide ? 72 : 56) + n * (wide ? 80 : 68) > length)
+							throw new ToolError("Malformed Mach-O: truncated section table");
+						if (len > 0n && (imageBase === undefined || vm < imageBase)) imageBase = vm;
+						if (name === "__TEXT") {
+							textAddress = vm;
+							textOffset = off;
 						}
-						state = end;
+						lines.push(
+							`segment ${name}: vm ${hex(vm)}-${hex(vm + vmSize)} file ${hex(off)}+${hex(len)} ${prot & 1 ? "r" : "-"}${prot & 2 ? "w" : "-"}${prot & 4 ? "x" : "-"} flags ${hex(u32(b, wide ? 68 : 52))}`,
+						);
+						{
+							let cursor3 = 0;
+							const spin2 = (s: number, budget4: number): Break | undefined => {
+								if (!(s < n)) return BREAK;
+								const p = (wide ? 72 : 56) + s * (wide ? 80 : 68);
+								const addr = word(b, p + 32),
+									sectionSize = word(b, p + (wide ? 40 : 36));
+								const offset = u32(b, p + (wide ? 48 : 40)),
+									flags = u32(b, p + (wide ? 64 : 56));
+								if (![1, 12, 18].includes(flags & 0xff)) range(BigInt(offset), sectionSize);
+								lines.push(
+									`  section ${fixedName(b.subarray(p + 16, p + 32))},${fixedName(b.subarray(p, p + 16))}: vm ${hex(addr)}+${hex(sectionSize)} file ${hex(offset)} flags ${hex(flags)}`,
+								);
+
+								if (budget4 === 0) {
+									cursor3 = s + 1;
+									return;
+								}
+								return spin2(s + 1, budget4 - 1);
+							};
+							unfold(() => spin2(cursor3, 64));
+						}
+					} else if (cmd === 4 || cmd === 5) {
+						// LC_THREAD/LC_UNIXTHREAD may contain several flavor/count state records.
+						let state = 8;
+						{
+							const spin3 = (budget5: number): Break | undefined => {
+								if (!(state < length)) return BREAK;
+								if (state + 8 > length) throw new ToolError("Malformed Mach-O: truncated thread state");
+								const flavor = u32(b, state),
+									words = u32(b, state + 4);
+								const end = state + 8 + words * 4;
+								if (end > length) throw new ToolError("Malformed Mach-O: truncated thread state");
+								let pcOffset: number | undefined;
+								let pcWide = false;
+								if (cpu === 0x01000007 && flavor === 4) {
+									pcOffset = 128;
+									pcWide = true;
+								} else if (cpu === 7 && flavor === 1) pcOffset = 40;
+								else if (cpu === 0x0100000c && flavor === 6) {
+									pcOffset = 256;
+									pcWide = true;
+								} else if (cpu === 12 && flavor === 1) pcOffset = 60;
+								if (pcOffset !== undefined) {
+									const pc = state + 8 + pcOffset;
+									if (pc + (pcWide ? 8 : 4) > end)
+										throw new ToolError("Malformed Mach-O: thread state lacks entry register");
+									threadEntry = pcWide
+										? little
+											? b.readBigUInt64LE(pc)
+											: b.readBigUInt64BE(pc)
+										: BigInt(u32(b, pc));
+								}
+								state = end;
+
+								return budget5 === 0 ? undefined : spin3(budget5 - 1);
+							};
+							unfold(() => spin3(64));
+						}
+					} else if (cmd === 0x80000028) {
+						if (length < 24) throw new ToolError("Malformed Mach-O: truncated LC_MAIN");
+						entry = little ? b.readBigUInt64LE(8) : b.readBigUInt64BE(8);
 					}
-				} else if (cmd === 0x80000028) {
-					if (length < 24) throw new ToolError("Malformed Mach-O: truncated LC_MAIN");
-					entry = little ? b.readBigUInt64LE(8) : b.readBigUInt64BE(8);
-				}
-				at += length;
+					at += length;
+
+					if (budget3 === 0) {
+						cursor2 = i + 1;
+						return;
+					}
+					return spin4(i + 1, budget3 - 1);
+				};
+				unfold(() => spin4(cursor2, 64));
 			}
 			if (at !== commands.length) throw new ToolError("Malformed Mach-O: load command count/size mismatch");
 			if (imageBase !== undefined) lines.push(`image base ${hex(imageBase)}`);
@@ -267,20 +309,31 @@ export async function readBinaryMetadata(file: string, arch?: string): Promise<B
 				throw new ToolError("Malformed ELF: invalid table dimensions");
 			const programs = await read(phoff, phsize * phnum);
 			let imageBase: bigint | undefined;
-			for (let i = 0; i < phnum; i++) {
-				const b = programs.subarray(i * phsize, (i + 1) * phsize);
-				const type = u32(b, 0),
-					flags = u32(b, wide ? 4 : 24),
-					off = word(b, wide ? 8 : 4),
-					vm = word(b, wide ? 16 : 8),
-					len = word(b, wide ? 32 : 16),
-					mem = word(b, wide ? 40 : 20);
-				range(off, len);
-				if (type === 1 && len > mem) throw new ToolError("Malformed ELF: load segment exceeds its memory size");
-				if (type === 1 && (imageBase === undefined || vm < imageBase)) imageBase = vm;
-				lines.push(
-					`segment ${label({ 0: "NULL", 1: "LOAD", 2: "DYNAMIC", 3: "INTERP", 4: "NOTE", 6: "PHDR", 7: "TLS" }, type)}: vm ${hex(vm)}+${hex(mem)} file ${hex(off)}+${hex(len)} ${flags & 4 ? "r" : "-"}${flags & 2 ? "w" : "-"}${flags & 1 ? "x" : "-"}`,
-				);
+			{
+				let cursor4 = 0;
+				const spin5 = (i: number, budget6: number): Break | undefined => {
+					if (!(i < phnum)) return BREAK;
+					const b = programs.subarray(i * phsize, (i + 1) * phsize);
+					const type = u32(b, 0),
+						flags = u32(b, wide ? 4 : 24),
+						off = word(b, wide ? 8 : 4),
+						vm = word(b, wide ? 16 : 8),
+						len = word(b, wide ? 32 : 16),
+						mem = word(b, wide ? 40 : 20);
+					range(off, len);
+					if (type === 1 && len > mem) throw new ToolError("Malformed ELF: load segment exceeds its memory size");
+					if (type === 1 && (imageBase === undefined || vm < imageBase)) imageBase = vm;
+					lines.push(
+						`segment ${label({ 0: "NULL", 1: "LOAD", 2: "DYNAMIC", 3: "INTERP", 4: "NOTE", 6: "PHDR", 7: "TLS" }, type)}: vm ${hex(vm)}+${hex(mem)} file ${hex(off)}+${hex(len)} ${flags & 4 ? "r" : "-"}${flags & 2 ? "w" : "-"}${flags & 1 ? "x" : "-"}`,
+					);
+
+					if (budget6 === 0) {
+						cursor4 = i + 1;
+						return;
+					}
+					return spin5(i + 1, budget6 - 1);
+				};
+				unfold(() => spin5(cursor4, 64));
 			}
 			if (imageBase !== undefined) lines.push(`image base ${hex(imageBase)}`);
 			const sections = await read(shoff, shsize * shnum);
@@ -292,23 +345,34 @@ export async function readBinaryMetadata(file: string, arch?: string): Promise<B
 					throw new ToolError("Malformed ELF: invalid section name table");
 				names = await read(word(b, wide ? 24 : 16), Number(length));
 			}
-			for (let i = 0; i < shnum; i++) {
-				const b = sections.subarray(i * shsize, (i + 1) * shsize);
-				const type = u32(b, 4),
-					flags = word(b, 8),
-					vm = word(b, wide ? 16 : 12),
-					off = word(b, wide ? 24 : 16),
-					len = word(b, wide ? 32 : 20),
-					nameAt = u32(b, 0);
-				if (type !== 8 && type !== 0) range(off, len);
-				if (namesIndex > 0 && nameAt >= names.length)
-					throw new ToolError("Malformed ELF: invalid section name offset");
-				if (namesIndex > 0 && names[names.length - 1] !== 0)
-					throw new ToolError("Malformed ELF: unterminated section name table");
-				const name = namesIndex > 0 ? fixedName(names.subarray(nameAt, nameAt + 256)) : `#${i}`;
-				lines.push(
-					`section ${name}: vm ${hex(vm)}+${hex(len)} file ${hex(off)} type ${hex(type)} flags ${hex(flags)} ${flags & 2n ? "a" : "-"}${flags & 1n ? "w" : "-"}${flags & 4n ? "x" : "-"}`,
-				);
+			{
+				let cursor5 = 0;
+				const spin6 = (i: number, budget7: number): Break | undefined => {
+					if (!(i < shnum)) return BREAK;
+					const b = sections.subarray(i * shsize, (i + 1) * shsize);
+					const type = u32(b, 4),
+						flags = word(b, 8),
+						vm = word(b, wide ? 16 : 12),
+						off = word(b, wide ? 24 : 16),
+						len = word(b, wide ? 32 : 20),
+						nameAt = u32(b, 0);
+					if (type !== 8 && type !== 0) range(off, len);
+					if (namesIndex > 0 && nameAt >= names.length)
+						throw new ToolError("Malformed ELF: invalid section name offset");
+					if (namesIndex > 0 && names[names.length - 1] !== 0)
+						throw new ToolError("Malformed ELF: unterminated section name table");
+					const name = namesIndex > 0 ? fixedName(names.subarray(nameAt, nameAt + 256)) : `#${i}`;
+					lines.push(
+						`section ${name}: vm ${hex(vm)}+${hex(len)} file ${hex(off)} type ${hex(type)} flags ${hex(flags)} ${flags & 2n ? "a" : "-"}${flags & 1n ? "w" : "-"}${flags & 4n ? "x" : "-"}`,
+					);
+
+					if (budget7 === 0) {
+						cursor5 = i + 1;
+						return;
+					}
+					return spin6(i + 1, budget7 - 1);
+				};
+				unfold(() => spin6(cursor5, 64));
 			}
 		} else if (header[0] === 0x4d && header[1] === 0x5a) {
 			if (header.length < 64) throw new ToolError("Malformed PE: truncated DOS header");
@@ -338,17 +402,28 @@ export async function readBinaryMetadata(file: string, arch?: string): Promise<B
 				`image base ${hex(imageBase)}; entry RVA ${hex(entry)} address ${hex(imageBase + BigInt(entry))}; image size ${hex(optional.readUInt32LE(56))}`,
 			);
 			const table = await read(BigInt(peoff) + 24n + BigInt(optionalSize), count * 40);
-			for (let i = 0; i < count; i++) {
-				const b = table.subarray(i * 40, (i + 1) * 40);
-				const vm = b.readUInt32LE(12),
-					mem = b.readUInt32LE(8),
-					len = b.readUInt32LE(16),
-					off = b.readUInt32LE(20),
-					f = b.readUInt32LE(36);
-				if (len > 0) range(BigInt(off), BigInt(len));
-				lines.push(
-					`section ${fixedName(b.subarray(0, 8))}: RVA ${hex(vm)} vm ${hex(imageBase + BigInt(vm))}+${hex(mem)} file ${hex(off)}+${hex(len)} ${f & 0x40000000 ? "r" : "-"}${f & 0x80000000 ? "w" : "-"}${f & 0x20000000 ? "x" : "-"} flags ${hex(f)}`,
-				);
+			{
+				let cursor6 = 0;
+				const spin7 = (i: number, budget8: number): Break | undefined => {
+					if (!(i < count)) return BREAK;
+					const b = table.subarray(i * 40, (i + 1) * 40);
+					const vm = b.readUInt32LE(12),
+						mem = b.readUInt32LE(8),
+						len = b.readUInt32LE(16),
+						off = b.readUInt32LE(20),
+						f = b.readUInt32LE(36);
+					if (len > 0) range(BigInt(off), BigInt(len));
+					lines.push(
+						`section ${fixedName(b.subarray(0, 8))}: RVA ${hex(vm)} vm ${hex(imageBase + BigInt(vm))}+${hex(mem)} file ${hex(off)}+${hex(len)} ${f & 0x40000000 ? "r" : "-"}${f & 0x80000000 ? "w" : "-"}${f & 0x20000000 ? "x" : "-"} flags ${hex(f)}`,
+					);
+
+					if (budget8 === 0) {
+						cursor6 = i + 1;
+						return;
+					}
+					return spin7(i + 1, budget8 - 1);
+				};
+				unfold(() => spin7(cursor6, 64));
 			}
 		} else {
 			throw new ToolError("Unrecognized executable format");

@@ -21,6 +21,7 @@ import type {
 	MCPResourceTemplate,
 	MCPServerConfig,
 } from "./types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Servers a child may use: its own declaration narrowed by its spawner's.
@@ -132,9 +133,9 @@ class ServerScopedMCPManager implements MCPManagerApi {
 
 	getServerInstructions(): Map<string, string> {
 		const scoped = new Map<string, string>();
-		for (const [name, text] of this.base.getServerInstructions()) {
+		each(this.base.getServerInstructions(), ([name, text]) => {
 			if (this.#has(name)) scoped.set(name, text);
-		}
+		});
 		return scoped;
 	}
 

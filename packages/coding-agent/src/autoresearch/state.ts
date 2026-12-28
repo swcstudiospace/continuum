@@ -9,6 +9,7 @@ import type {
 	RuntimeStore,
 } from "./types";
 import type { ExperimentResult, ExperimentState, MetricDef, MetricDirection, NumericMetricMap } from "./tool-details";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export function createExperimentState(): ExperimentState {
 	return {
@@ -56,12 +57,12 @@ export function findBestKeptMetric(
 	direction: MetricDirection,
 ): number | null {
 	let best: number | null = null;
-	for (const result of currentResults(results, segment)) {
-		if (result.status !== "keep" || result.flagged) continue;
+	each(currentResults(results, segment), result => {
+		if (result.status !== "keep" || result.flagged) return;
 		if (best === null || isBetter(result.metric, best, direction)) {
 			best = result.metric;
 		}
-	}
+	});
 	return best;
 }
 
@@ -92,12 +93,12 @@ export function computeConfidence(
 	if (baseline === null) return null;
 
 	let bestKept: number | null = null;
-	for (const result of current) {
-		if (result.status !== "keep" || result.metric <= 0) continue;
+	each(current, result => {
+		if (result.status !== "keep" || result.metric <= 0) return;
 		if (bestKept === null || isBetter(result.metric, bestKept, direction)) {
 			bestKept = result.metric;
 		}
-	}
+	});
 	if (bestKept === null || bestKept === baseline) return null;
 
 	return Math.abs(bestKept - baseline) / mad;
@@ -121,8 +122,8 @@ export function buildExperimentState(session: SessionRow, loggedRuns: RunRow[]):
 	state.currentSegment = session.currentSegment;
 	state.secondaryMetrics = session.secondaryMetrics.map(name => ({ name, unit: inferMetricUnitFromName(name) }));
 
-	for (const run of loggedRuns) {
-		if (run.status === null) continue;
+	each(loggedRuns, run => {
+		if (run.status === null) return;
 		const result: ExperimentResult = {
 			runNumber: run.id,
 			commit: run.commitHash ?? "",
@@ -144,7 +145,7 @@ export function buildExperimentState(session: SessionRow, loggedRuns: RunRow[]):
 		if (run.segment === state.currentSegment) {
 			registerSecondaryMetrics(state.secondaryMetrics, result.metrics);
 		}
-	}
+	});
 
 	state.bestMetric = findBaselineMetric(state.results, state.currentSegment);
 	state.confidence = computeConfidence(state.results, state.currentSegment, state.bestDirection);
@@ -155,17 +156,17 @@ export function reconstructControlState(entries: SessionEntry[]): ReconstructedC
 	let autoresearchMode = false;
 	let goal: string | null = null;
 	let lastMode: ReconstructedControlState["lastMode"] = null;
-	for (const entry of entries) {
-		if (entry.type !== "custom" || entry.customType !== "autoresearch-control") continue;
+	each(entries, entry => {
+		if (entry.type !== "custom" || entry.customType !== "autoresearch-control") return;
 		const data = parseControlEntry(entry.data);
-		if (!data) continue;
+		if (!data) return;
 		lastMode = data.mode;
 		autoresearchMode = data.mode === "on";
 		goal = data.goal ?? goal;
 		if (data.mode === "clear") {
 			goal = null;
 		}
-	}
+	});
 	return { autoresearchMode, goal, lastMode };
 }
 
@@ -186,13 +187,13 @@ export function createRuntimeStore(): RuntimeStore {
 }
 
 function registerSecondaryMetrics(metrics: MetricDef[], values: NumericMetricMap): void {
-	for (const name of Object.keys(values)) {
-		if (metrics.some(metric => metric.name === name)) continue;
+	each(Object.keys(values), name => {
+		if (metrics.some(metric => metric.name === name)) return;
 		metrics.push({
 			name,
 			unit: inferMetricUnitFromName(name),
 		});
-	}
+	});
 }
 
 function parseControlEntry(value: unknown): AutoresearchControlEntryData | null {

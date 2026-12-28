@@ -1,4 +1,5 @@
 import { LinearRegExp } from "@oh-my-pi/pi-utils/regex";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Add global flag while preserving user-provided flags. */
 function enforceGlobalFlag(flags: string): string {
@@ -54,29 +55,40 @@ export function requiredLiteral(regex: RegExp): string | undefined {
 	const source = regex.source;
 	if (regex.unicodeSets || hasTopLevelAlternation(source)) return undefined;
 	let at = 0;
-	for (;;) {
-		if (source[at] === "^") at++;
-		else if (source.startsWith("\\b", at) || source.startsWith("\\B", at)) at += 2;
-		else if (/^\(\?<?[=!]/.test(source.slice(at, at + 4))) at = groupEnd(source, at);
-		else break;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (source[at] === "^") at++;
+			else if (source.startsWith("\\b", at) || source.startsWith("\\B", at)) at += 2;
+			else if (/^\(\?<?[=!]/.test(source.slice(at, at + 4))) at = groupEnd(source, at);
+			else return BREAK;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	let literal = "";
-	while (at < source.length) {
-		let char = source[at]!;
-		let next = at + 1;
-		if (char === "\\") {
-			char = source[at + 1] ?? "";
-			if (!ESCAPED_LITERALS.has(char)) break;
-			next = at + 2;
-		} else if (SYNTAX.has(char) || char.charCodeAt(0) > 0x7f) {
-			break;
-		}
-		const quantifier = source[next];
-		// `?`, `*` and `{0,…}` let the character be absent; `+` keeps one copy.
-		if (quantifier === "?" || quantifier === "*" || quantifier === "{") break;
-		literal += char;
-		at = next;
-		if (quantifier === "+") break;
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(at < source.length)) return BREAK;
+			let char = source[at]!;
+			let next = at + 1;
+			if (char === "\\") {
+				char = source[at + 1] ?? "";
+				if (!ESCAPED_LITERALS.has(char)) return BREAK;
+				next = at + 2;
+			} else if (SYNTAX.has(char) || char.charCodeAt(0) > 0x7f) {
+				return BREAK;
+			}
+			const quantifier = source[next];
+			// `?`, `*` and `{0,…}` let the character be absent; `+` keeps one copy.
+			if (quantifier === "?" || quantifier === "*" || quantifier === "{") return BREAK;
+			literal += char;
+			at = next;
+			if (quantifier === "+") return BREAK;
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	return literal.length >= MIN_REQUIRED_LITERAL ? literal : undefined;
 }
@@ -135,33 +147,52 @@ export function regexMayMatchWhitespace(regex: RegExp): boolean {
 	if (regex.unicodeSets) return true;
 	const source = regex.source;
 	let at = 0;
-	while (at < source.length) {
-		if (/^\(\?<[=!]/.test(source.slice(at, at + 4))) {
-			at = groupEnd(source, at);
-			continue;
-		}
-		if (source[at] === ".") return true;
-		if (source[at] !== "[") {
-			const atom = atomAt(source, at);
-			if (atom.space) return true;
-			at = atom.next;
-			continue;
-		}
-		if (source[at + 1] === "^") return true;
-		at++;
-		while (at < source.length && source[at] !== "]") {
-			const lo = atomAt(source, at);
-			at = lo.next;
-			if (source[at] !== "-" || at + 1 >= source.length || source[at + 1] === "]") {
-				if (lo.space) return true;
-				continue;
+	{
+		const spin4 = (budget3: number): Returned<boolean> | Break | undefined => {
+			if (!(at < source.length)) return BREAK;
+			if (/^\(\?<[=!]/.test(source.slice(at, at + 4))) {
+				at = groupEnd(source, at);
+				return budget3 === 0 ? undefined : spin4(budget3 - 1);
 			}
-			const hi = atomAt(source, at + 1);
-			at = hi.next;
-			if (lo.space || hi.space) return true;
-			if (lo.code !== undefined && hi.code !== undefined && rangeHasWhitespace(lo.code, hi.code)) return true;
+			if (source[at] === ".") return returning(true);
+			if (source[at] !== "[") {
+				const atom = atomAt(source, at);
+				if (atom.space) return returning(true);
+				at = atom.next;
+				return budget3 === 0 ? undefined : spin4(budget3 - 1);
+			}
+			if (source[at + 1] === "^") return returning(true);
+			at++;
+			{
+				const spin3 = (budget4: number): Returned<boolean> | Break | undefined => {
+					if (!(at < source.length && source[at] !== "]")) return BREAK;
+					const lo = atomAt(source, at);
+					at = lo.next;
+					if (source[at] !== "-" || at + 1 >= source.length || source[at + 1] === "]") {
+						if (lo.space) return returning(true);
+						return budget4 === 0 ? undefined : spin3(budget4 - 1);
+					}
+					const hi = atomAt(source, at + 1);
+					at = hi.next;
+					if (lo.space || hi.space) return returning(true);
+					if (lo.code !== undefined && hi.code !== undefined && rangeHasWhitespace(lo.code, hi.code))
+						return returning(true);
+
+					return budget4 === 0 ? undefined : spin3(budget4 - 1);
+				};
+				{
+					const walked = unfold(() => spin3(64));
+					if (walked !== undefined && walked !== BREAK) return walked;
+				}
+			}
+			at++;
+
+			return budget3 === 0 ? undefined : spin4(budget3 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin4(64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
-		at++;
 	}
 	return false;
 }
@@ -170,13 +201,24 @@ export function regexMayMatchWhitespace(regex: RegExp): boolean {
 function groupEnd(source: string, start: number): number {
 	let depth = 0;
 	let inClass = false;
-	for (let at = start; at < source.length; at++) {
-		const char = source[at];
-		if (char === "\\") at++;
-		else if (inClass) inClass = char !== "]";
-		else if (char === "[") inClass = true;
-		else if (char === "(") depth++;
-		else if (char === ")" && --depth === 0) return at + 1;
+	{
+		let at = start;
+		const spin5 = (budget5: number): Returned<number> | Break | undefined => {
+			if (!(at < source.length)) return BREAK;
+			const char = source[at];
+			if (char === "\\") at++;
+			else if (inClass) inClass = char !== "]";
+			else if (char === "[") inClass = true;
+			else if (char === "(") depth++;
+			else if (char === ")" && --depth === 0) return returning(at + 1);
+
+			at++;
+			return budget5 === 0 ? undefined : spin5(budget5 - 1);
+		};
+		{
+			const walked2 = unfold(() => spin5(64));
+			if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
+		}
 	}
 	return source.length;
 }
@@ -185,14 +227,25 @@ function groupEnd(source: string, start: number): number {
 function hasTopLevelAlternation(source: string): boolean {
 	let depth = 0;
 	let inClass = false;
-	for (let at = 0; at < source.length; at++) {
-		const char = source[at];
-		if (char === "\\") at++;
-		else if (inClass) inClass = char !== "]";
-		else if (char === "[") inClass = true;
-		else if (char === "(") depth++;
-		else if (char === ")") depth--;
-		else if (char === "|" && depth === 0) return true;
+	{
+		let at = 0;
+		const spin6 = (budget6: number): Returned<boolean> | Break | undefined => {
+			if (!(at < source.length)) return BREAK;
+			const char = source[at];
+			if (char === "\\") at++;
+			else if (inClass) inClass = char !== "]";
+			else if (char === "[") inClass = true;
+			else if (char === "(") depth++;
+			else if (char === ")") depth--;
+			else if (char === "|" && depth === 0) return returning(true);
+
+			at++;
+			return budget6 === 0 ? undefined : spin6(budget6 - 1);
+		};
+		{
+			const walked3 = unfold(() => spin6(64));
+			if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
+		}
 	}
 	return false;
 }

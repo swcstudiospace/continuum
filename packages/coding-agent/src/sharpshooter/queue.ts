@@ -14,6 +14,7 @@ import * as path from "node:path";
 import { isEnoent } from "@oh-my-pi/pi-utils";
 import { sharpshooterQueueDir } from "./paths";
 import type { SharpshooterDelta } from "./types";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One queued delta plus the file backing it (consume token). */
 export interface QueuedSharpshooterDelta {
@@ -70,13 +71,13 @@ export async function listSharpshooterDeltas(agentDir: string, cwd: string): Pro
 	}
 
 	const groups: SharpshooterSessionDeltas[] = [];
-	for (const sessionId of sessionDirs) {
+	await eachAsync(sessionDirs, async sessionId => {
 		const dir = path.join(queueRoot, sessionId);
 		const names = (await fs.readdir(dir).catch(() => [] as string[]))
 			.filter(name => name.endsWith(".json"))
 			.sort((a, b) => a.localeCompare(b));
 		const deltas: QueuedSharpshooterDelta[] = [];
-		for (const name of names) {
+		await eachAsync(names, async name => {
 			const file = path.join(dir, name);
 			try {
 				const parsed = (await Bun.file(file).json()) as SharpshooterDelta;
@@ -86,9 +87,9 @@ export async function listSharpshooterDeltas(agentDir: string, cwd: string): Pro
 			} catch {
 				// Torn or foreign file: leave it for manual inspection, never consume.
 			}
-		}
+		});
 		if (deltas.length > 0) groups.push({ sessionId, deltas });
-	}
+	});
 
 	groups.sort((a, b) => (a.deltas[0]?.delta.ts ?? 0) - (b.deltas[0]?.delta.ts ?? 0));
 	return groups;
@@ -100,20 +101,20 @@ export async function listSharpshooterDeltas(agentDir: string, cwd: string): Pro
  */
 export async function consumeSharpshooterDeltas(files: readonly string[]): Promise<void> {
 	const dirs = new Set<string>();
-	for (const file of files) {
+	await eachAsync(files, async file => {
 		try {
 			await fs.rm(file, { force: true });
 		} catch {
 			// Best-effort: an unremovable file only causes re-delivery.
 		}
 		dirs.add(path.dirname(file));
-	}
-	for (const dir of dirs) {
+	});
+	await eachAsync(dirs, async dir => {
 		const remaining = await fs.readdir(dir).catch(() => null);
 		if (remaining !== null && remaining.length === 0) {
 			await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
 		}
-	}
+	});
 }
 
 /** Total queued delta count across sessions (for status displays). */

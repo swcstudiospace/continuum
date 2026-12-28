@@ -7,6 +7,16 @@ import {
 	resumePlaceholderScanAfterRejectedCandidate,
 	SecretValueSet,
 } from "./placeholder";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Helpers
@@ -29,20 +39,25 @@ export function transformOutsidePlaceholdersTracked(
 	let result = "";
 	let resultOrigin = "";
 	let pendingIndex = 0;
-	for (;;) {
-		const match = PLACEHOLDER_RE.exec(text);
-		if (match === null) break;
-		if (!shouldSkipPlaceholder(match[0])) {
-			resumePlaceholderScanAfterRejectedCandidate(match);
-			continue;
-		}
-		const transformed = transform(text.slice(pendingIndex, match.index));
-		result += transformed;
-		resultOrigin += "I".repeat(transformed.length);
-		const preserved = preservePlaceholder ? preservePlaceholder(match[0]) : match[0];
-		result += preserved;
-		resultOrigin += origin.slice(match.index, match.index + match[0].length);
-		pendingIndex = match.index + match[0].length;
+	{
+		const spin = (budget: number): Break | undefined => {
+			const match = PLACEHOLDER_RE.exec(text);
+			if (match === null) return BREAK;
+			if (!shouldSkipPlaceholder(match[0])) {
+				resumePlaceholderScanAfterRejectedCandidate(match);
+				return budget === 0 ? undefined : spin(budget - 1);
+			}
+			const transformed = transform(text.slice(pendingIndex, match.index));
+			result += transformed;
+			resultOrigin += "I".repeat(transformed.length);
+			const preserved = preservePlaceholder ? preservePlaceholder(match[0]) : match[0];
+			result += preserved;
+			resultOrigin += origin.slice(match.index, match.index + match[0].length);
+			pendingIndex = match.index + match[0].length;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	const trailing = transform(text.slice(pendingIndex));
 	result += trailing;
@@ -57,15 +72,20 @@ export function trailingOutsidePreservedPlaceholderChunk(
 	PLACEHOLDER_RE.lastIndex = 0;
 	let pendingIndex = 0;
 	let sawPlaceholder = false;
-	for (;;) {
-		const match = PLACEHOLDER_RE.exec(text);
-		if (match === null) break;
-		if (!shouldPreservePlaceholder(match[0])) {
-			resumePlaceholderScanAfterRejectedCandidate(match);
-			continue;
-		}
-		sawPlaceholder = true;
-		pendingIndex = match.index + match[0].length;
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			const match = PLACEHOLDER_RE.exec(text);
+			if (match === null) return BREAK;
+			if (!shouldPreservePlaceholder(match[0])) {
+				resumePlaceholderScanAfterRejectedCandidate(match);
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			}
+			sawPlaceholder = true;
+			pendingIndex = match.index + match[0].length;
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	return sawPlaceholder ? text.slice(pendingIndex) : "";
 }
@@ -98,13 +118,13 @@ export function buildReplaceRegexScan(
 		});
 	};
 
-	for (const range of ranges) {
+	each(ranges, range => {
 		appendSegment(text.slice(cursor, range.start), cursor, range.start, false, false);
 		const placeholder = text.slice(range.start, range.end);
 		const mapping = lookupFriendlyPlaceholderAlias(deobfuscateMap, placeholder);
 		appendSegment(mapping?.secret ?? placeholder, range.start, range.end, true, mapping?.recursive ?? false);
 		cursor = range.end;
-	}
+	});
 	appendSegment(text.slice(cursor), cursor, text.length, false, false);
 
 	return { text: scanText, segments };
@@ -148,15 +168,15 @@ export function mapReplaceRegexMatch(
 	// redacted on its own rather than skipped along with the cut span.
 	let cutResumeIndex = scanStart;
 	let firstPlaceholderScanStart = -1;
-	for (const segment of segments) {
-		if (segment.scanStart >= scanEnd || segment.scanEnd <= scanStart) continue;
+	each(segments, segment => {
+		if (segment.scanStart >= scanEnd || segment.scanEnd <= scanStart) return;
 		recursive ||= segment.recursive;
 		preserveGeneratedPlaceholders ||= segment.generatedPlaceholder;
 		if (segment.generatedPlaceholder) {
 			if (firstPlaceholderScanStart === -1) firstPlaceholderScanStart = segment.scanStart;
 			if (segment.scanEnd > cutResumeIndex) cutResumeIndex = segment.scanEnd;
 		}
-	}
+	});
 	return {
 		start,
 		end,
@@ -169,8 +189,11 @@ export function mapReplaceRegexMatch(
 }
 
 function findScanSegment(segments: ReadonlyArray<RegexScanSegment>, scanIndex: number): RegexScanSegment {
-	for (const segment of segments) {
-		if (scanIndex >= segment.scanStart && scanIndex < segment.scanEnd) return segment;
+	{
+		const walked = first(segments, (segment): Returned<RegexScanSegment> | undefined => {
+			if (scanIndex >= segment.scanStart && scanIndex < segment.scanEnd) return returning(segment);
+		});
+		if (walked) return walked.value;
 	}
 	throw new Error("regex match did not map to source text");
 }
@@ -198,10 +221,15 @@ function findScanSegment(segments: ReadonlyArray<RegexScanSegment>, scanIndex: n
  */
 export function extendPastAdjacentPlaceholders(segments: ReadonlyArray<RegexScanSegment>, index: number): number {
 	let cursor = index;
-	for (;;) {
-		const segment = segments.find(candidate => candidate.scanStart === cursor && candidate.generatedPlaceholder);
-		if (!segment) return cursor;
-		cursor = segment.scanEnd;
+	{
+		const spin3 = (budget3: number): Returned<number> | undefined => {
+			const segment = segments.find(candidate => candidate.scanStart === cursor && candidate.generatedPlaceholder);
+			if (!segment) return returning(cursor);
+			cursor = segment.scanEnd;
+
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		return unfold(() => spin3(64)).value;
 	}
 }
 
@@ -248,8 +276,8 @@ export function deobfuscateGeneratedPlaceholderRanges(
 	let result = "";
 	let cursor = start;
 	let recursive = false;
-	for (const range of ranges) {
-		if (range.end <= start || range.start >= end) continue;
+	each(ranges, range => {
+		if (range.end <= start || range.start >= end) return;
 		const overlapStart = Math.max(range.start, start);
 		const overlapEnd = Math.min(range.end, end);
 		result += text.slice(cursor, overlapStart);
@@ -258,7 +286,7 @@ export function deobfuscateGeneratedPlaceholderRanges(
 		result += mapping?.secret ?? placeholder;
 		recursive ||= mapping?.recursive ?? false;
 		cursor = overlapEnd;
-	}
+	});
 	result += text.slice(cursor, end);
 	return { text: result, recursive };
 }
@@ -276,14 +304,14 @@ export function placeholderInnerText(
 	deobfuscateMap: ReadonlyMap<string, { secret: string; recursive: boolean }>,
 ): string {
 	let result = "";
-	for (const range of ranges) {
-		if (range.end <= start || range.start >= end) continue;
+	each(ranges, range => {
+		if (range.end <= start || range.start >= end) return;
 		const overlapStart = Math.max(range.start, start);
 		const overlapEnd = Math.min(range.end, end);
 		const placeholder = text.slice(overlapStart, overlapEnd);
 		const mapping = lookupFriendlyPlaceholderAlias(deobfuscateMap, placeholder);
 		result += mapping?.secret ?? placeholder;
-	}
+	});
 	return result;
 }
 
@@ -300,13 +328,13 @@ export function textOutsidePlaceholderRanges(
 ): string {
 	let result = "";
 	let cursor = start;
-	for (const range of ranges) {
-		if (range.end <= start || range.start >= end) continue;
+	each(ranges, range => {
+		if (range.end <= start || range.start >= end) return;
 		const overlapStart = Math.max(range.start, start);
 		const overlapEnd = Math.min(range.end, end);
 		result += text.slice(cursor, overlapStart);
 		cursor = overlapEnd;
-	}
+	});
 	result += text.slice(cursor, end);
 	return result;
 }
@@ -344,10 +372,13 @@ export function outsidePlaceholderRangesAnyIndependentlyMatch(
 	// segment (placeholder ranges are exactly the gaps between such segments),
 	// so its scan-space span is a fixed offset from its text-space span.
 	const toScanSpace = (chunkStart: number, chunkEnd: number): [number, number] | undefined => {
-		for (const segment of segments) {
-			if (segment.generatedPlaceholder || segment.textStart > chunkStart || segment.textEnd < chunkEnd) continue;
-			const offset = segment.scanStart - segment.textStart;
-			return [chunkStart + offset, chunkEnd + offset];
+		{
+			const walked1 = first(segments, (segment): Returned<[number, number] | undefined> | undefined => {
+				if (segment.generatedPlaceholder || segment.textStart > chunkStart || segment.textEnd < chunkEnd) return;
+				const offset = segment.scanStart - segment.textStart;
+				return returning([chunkStart + offset, chunkEnd + offset]);
+			});
+			if (walked1) return walked1.value;
 		}
 		return undefined;
 	};
@@ -357,12 +388,15 @@ export function outsidePlaceholderRangesAnyIndependentlyMatch(
 		return scanSpan !== undefined && chunkMatchesInSourceContext(scanText, scanSpan[0], scanSpan[1], regex);
 	};
 	let cursor = start;
-	for (const range of ranges) {
-		if (range.end <= start || range.start >= end) continue;
-		const overlapStart = Math.max(range.start, start);
-		const overlapEnd = Math.min(range.end, end);
-		if (cursor < overlapStart && chunkIndependentlyMatches(cursor, overlapStart)) return true;
-		cursor = overlapEnd;
+	{
+		const walked2 = first(ranges, (range): Returned<boolean> | undefined => {
+			if (range.end <= start || range.start >= end) return;
+			const overlapStart = Math.max(range.start, start);
+			const overlapEnd = Math.min(range.end, end);
+			if (cursor < overlapStart && chunkIndependentlyMatches(cursor, overlapStart)) return returning(true);
+			cursor = overlapEnd;
+		});
+		if (walked2) return walked2.value;
 	}
 	return cursor < end && chunkIndependentlyMatches(cursor, end);
 }
@@ -372,12 +406,17 @@ export function outsidePlaceholderRangesAnyIndependentlyMatch(
 // surrounding bytes rather than an isolated slice's edges.
 function chunkMatchesInSourceContext(text: string, chunkStart: number, chunkEnd: number, regex: RegExp): boolean {
 	regex.lastIndex = chunkStart;
-	for (;;) {
-		const found = regex.exec(text);
-		if (found === null || found.index >= chunkEnd) return false;
-		const matchEnd = found.index + found[0].length;
-		if (matchEnd <= chunkEnd) return true;
-		regex.lastIndex = found[0].length === 0 ? found.index + 1 : matchEnd;
+	{
+		const spin4 = (budget4: number): Returned<boolean> | undefined => {
+			const found = regex.exec(text);
+			if (found === null || found.index >= chunkEnd) return returning(false);
+			const matchEnd = found.index + found[0].length;
+			if (matchEnd <= chunkEnd) return returning(true);
+			regex.lastIndex = found[0].length === 0 ? found.index + 1 : matchEnd;
+
+			return budget4 === 0 ? undefined : spin4(budget4 - 1);
+		};
+		return unfold(() => spin4(64)).value;
 	}
 }
 
@@ -387,12 +426,15 @@ export function firstOutsidePlaceholderRange(
 	ranges: ReadonlyArray<{ start: number; end: number }>,
 ): { start: number; end: number } | undefined {
 	let cursor = start;
-	for (const range of ranges) {
-		if (range.end <= start || range.start >= end) continue;
-		const overlapStart = Math.max(range.start, start);
-		const overlapEnd = Math.min(range.end, end);
-		if (cursor < overlapStart) return { start: cursor, end: overlapStart };
-		cursor = overlapEnd;
+	{
+		const walked3 = first(ranges, (range): Returned<{ start: number; end: number } | undefined> | undefined => {
+			if (range.end <= start || range.start >= end) return;
+			const overlapStart = Math.max(range.start, start);
+			const overlapEnd = Math.min(range.end, end);
+			if (cursor < overlapStart) return returning({ start: cursor, end: overlapStart });
+			cursor = overlapEnd;
+		});
+		if (walked3) return walked3.value;
 	}
 	return cursor < end ? { start: cursor, end } : undefined;
 }
@@ -404,13 +446,13 @@ export function countOutsidePlaceholderRanges(
 ): number {
 	let count = 0;
 	let cursor = start;
-	for (const range of ranges) {
-		if (range.end <= start || range.start >= end) continue;
+	each(ranges, range => {
+		if (range.end <= start || range.start >= end) return;
 		const overlapStart = Math.max(range.start, start);
 		const overlapEnd = Math.min(range.end, end);
 		if (cursor < overlapStart) count++;
 		cursor = overlapEnd;
-	}
+	});
 	if (cursor < end) count++;
 	return count;
 }
@@ -436,12 +478,12 @@ export function deepWalkStrings<T>(obj: T, transform: (s: string) => string): T 
 	if (obj !== null && typeof obj === "object" && isPlainRecord(obj)) {
 		let changed = false;
 		const result: Record<string, unknown> = {};
-		for (const key of Object.keys(obj)) {
+		each(Object.keys(obj), key => {
 			const value = (obj as Record<string, unknown>)[key];
 			const transformed = deepWalkStrings(value, transform);
 			if (transformed !== value) changed = true;
 			result[key] = transformed;
-		}
+		});
 		return (changed ? result : obj) as T;
 	}
 	return obj;
@@ -456,19 +498,21 @@ export function collectJsonRegexSecretValues(obfuscator: SecretObfuscator, value
 	const values = new SecretValueSet();
 	const collect = (item: JsonValue): void => {
 		if (typeof item === "string") {
-			for (const secretValue of obfuscator.collectRegexSecretValuesForObfuscation(item)) {
+			each(obfuscator.collectRegexSecretValuesForObfuscation(item), secretValue => {
 				values.add(secretValue);
-			}
+			});
 			return;
 		}
 		if (Array.isArray(item)) {
-			for (const child of item) collect(child);
+			each(item, child => {
+				collect(child);
+			});
 			return;
 		}
 		if (item !== null && typeof item === "object") {
-			for (const child of Object.values(item)) {
+			each(Object.values(item), child => {
 				if (child !== undefined) collect(child);
-			}
+			});
 		}
 	};
 	collect(value);
@@ -484,26 +528,37 @@ export function mapJsonStrings(value: JsonValue, fn: (s: string) => string): Jso
 	if (typeof value === "string") return fn(value);
 	if (Array.isArray(value)) {
 		let out: JsonValue[] | undefined;
-		for (let index = 0; index < value.length; index++) {
-			const item = value[index]!;
-			const next = mapJsonStrings(item, fn);
-			if (next === item) continue;
-			out ??= value.slice();
-			out[index] = next;
+		{
+			let index = 0;
+			const spin5 = (budget5: number): Break | undefined => {
+				if (!(index < value.length)) return BREAK;
+				const item = value[index]!;
+				const next = mapJsonStrings(item, fn);
+				if (next === item) {
+					index++;
+					return budget5 === 0 ? undefined : spin5(budget5 - 1);
+				}
+				out ??= value.slice();
+				out[index] = next;
+
+				index++;
+				return budget5 === 0 ? undefined : spin5(budget5 - 1);
+			};
+			unfold(() => spin5(64));
 		}
 		return out ?? value;
 	}
 	if (value !== null && typeof value === "object") {
 		let out: JsonRecord | undefined;
-		for (const key in value) {
-			if (!Object.hasOwn(value, key)) continue;
+		each(forInKeys(value), key => {
+			if (!Object.hasOwn(value, key)) return;
 			const item = value[key];
-			if (item === undefined) continue;
+			if (item === undefined) return;
 			const next = mapJsonStrings(item, fn);
-			if (next === item) continue;
+			if (next === item) return;
 			out ??= { ...value };
 			out[key] = next;
-		}
+		});
 		return out ?? value;
 	}
 	return value;

@@ -11,6 +11,7 @@ import {
 	readRelationships,
 	readXmlPart,
 } from "./xml";
+import { type Break, BREAK, each, eachAsync, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const EXTENSIONS = [".xlsx"];
 const MIMETYPES = ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"];
@@ -24,9 +25,9 @@ function stringItemText(item: Bun.XML.Node | undefined): string {
 	if (text) return nodeText(text);
 
 	let result = "";
-	for (const run of childElements(item, "r")) {
+	each(childElements(item, "r"), run => {
 		result += nodeText(firstChild(run, "t"));
-	}
+	});
 	return result;
 }
 
@@ -61,33 +62,40 @@ export class XlsxConverter implements Converter {
 		const relationships = await readRelationships(zip, "xl/_rels/workbook.xml.rels");
 
 		const sections: string[] = [];
-		for (const sheet of childElements(firstChild(workbook, "sheets"), "sheet")) {
+		await eachAsync(childElements(firstChild(workbook, "sheets"), "sheet"), async sheet => {
 			const target = relationships.get(sheet.attributes["r:id"])?.target;
-			if (!target) continue;
+			if (!target) return;
 			const sheetPath = target.startsWith("/") ? target.slice(1) : `xl/${target}`;
 			const worksheet = await readXmlPart(zip, sheetPath, "worksheet", NAMESPACES);
 			const rows = childElements(firstChild(worksheet, "sheetData"), "row");
 
 			const tableRows: string[][] = [];
 			let maxCols = 0;
-			for (const row of rows) {
+			each(rows, row => {
 				const values: string[] = [];
-				for (const cell of childElements(row, "c")) {
+				each(childElements(row, "c"), cell => {
 					values.push(cellValue(cell, shared));
-				}
+				});
 				maxCols = Math.max(maxCols, values.length);
 				tableRows.push(values);
-			}
-			if (tableRows.length === 0) continue;
+			});
+			if (tableRows.length === 0) return;
 
 			const lines: string[] = [];
-			for (const row of tableRows) {
-				while (row.length < maxCols) row.push("");
+			each(tableRows, row => {
+				{
+					const spin = (budget: number): Break | undefined => {
+						if (!(row.length < maxCols)) return BREAK;
+						row.push("");
+						return budget === 0 ? undefined : spin(budget - 1);
+					};
+					unfold(() => spin(64));
+				}
 				lines.push(`| ${row.join(" | ")} |`);
 				if (lines.length === 1) lines.push(`| ${row.map(() => "---").join(" | ")} |`);
-			}
+			});
 			sections.push(`## ${sheet.attributes.name}`, lines.join("\n"));
-		}
+		});
 		return { markdown: sections.join("\n\n") };
 	}
 }

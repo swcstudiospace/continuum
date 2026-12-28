@@ -29,6 +29,7 @@ import {
 	type WmBenchPhase,
 	type WmBenchSummary,
 } from "./runner";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const BAR_WIDTH = 16;
 
@@ -77,7 +78,12 @@ export function createWmBenchBoard(
 		output,
 	);
 	const print = (spans: TspSpan[]): void => {
-		for (const row of printRows(() => <text wrap="word" spans={spans} />, outputWidth(output))) board.log(row);
+		each(
+			printRows(() => <text wrap="word" spans={spans} />, outputWidth(output)),
+			row => {
+				board.log(row);
+			},
+		);
 	};
 
 	return {
@@ -119,7 +125,9 @@ export function createWmBenchBoard(
 		modelFinished(report) {
 			rows.delete(report.label);
 			print(verdictSpans(report, meta));
-			for (const line of failureDetail(report)) print(line);
+			each(failureDetail(report), line => {
+				print(line);
+			});
 		},
 		close: board.close,
 	};

@@ -5,6 +5,8 @@
  * model still follows the injected instructions and calls these as MCP — which
  * used to 404 and fall through to bash/python string replace.
  */
+import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
+
 const CURSOR_STRREPLACE_MCP_NAMES = new Set([
 	"StrReplace",
 	"str_replace",
@@ -19,9 +21,12 @@ const NEW_KEYS = ["new_string", "new_str", "new_text", "newString", "newText"];
 
 /** First string value among `keys`, in priority order. */
 function stringArg(args: Record<string, unknown>, keys: readonly string[]): string | undefined {
-	for (const key of keys) {
-		const value = args[key];
-		if (typeof value === "string") return value;
+	{
+		const walked = first(keys, (key): Returned<string | undefined> | undefined => {
+			const value = args[key];
+			if (typeof value === "string") return returning(value);
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }

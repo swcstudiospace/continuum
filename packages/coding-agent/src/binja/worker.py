@@ -28,6 +28,7 @@ import ast
 import collections
 import hashlib
 import io
+import itertools
 import json
 import os
 import re
@@ -42,6 +43,11 @@ import traceback
 # ---------------------------------------------------------------------------
 # Socket protocol
 # ---------------------------------------------------------------------------
+
+
+def unfold(step):
+    """Call `step` until it returns something other than None, and return that."""
+    return next(r for r in (step() for _ in itertools.count()) if r is not None)
 
 
 def _listen(args):
@@ -196,56 +202,67 @@ class _Transport:
         self._close = close
         self._dirty = dirty
         threading.Thread(target=self._accept_connections, name="omp-disasm-accept", daemon=True).start()
-        while not self._terminate:
+        def step():
+            if self._terminate:
+                return True
             if self._requests:
                 self._answer()
-                continue
+                return None
             self._arrived.clear()
             if self._requests or self._arrived.wait(1.0):
-                continue
+                return None
             with self._conn_lock:
                 orphaned = self._conn is None and time.monotonic() - self._disconnected_at > self.ORPHAN_S
-            if orphaned:
-                break
+            return True if orphaned else None
+
+        unfold(step)
         ok, value = self._run_close(True)
         sys.exit(0 if ok else 1)
 
     def _accept_connections(self):
         """Serve one daemon connection at a time; a new connection replaces the previous one."""
-        while True:
+        def step():
             try:
                 conn, _ = self._listener.accept()
             except OSError:
                 traceback.print_exc()
-                return
+                return True
             threading.Thread(target=self._read_requests, args=(conn,), name="omp-disasm-conn", daemon=True).start()
+
+        unfold(step)
 
     def _read_requests(self, conn):
         authenticated = False
+
+        def receive(line):
+            """Handle one frame; True drops the connection."""
+            nonlocal authenticated
+            try:
+                frame = json.loads(line)
+            except ValueError as e:
+                frame = e
+            if not authenticated:
+                if not isinstance(frame, dict) or frame.get("token") != self._token:
+                    return True
+                authenticated = True
+                with self._conn_lock:
+                    previous, self._conn = self._conn, conn
+                if previous is not None:
+                    try:
+                        previous.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+                return False
+            if isinstance(frame, dict) and "interrupt" in frame:
+                self._interrupt(frame["interrupt"])
+                return False
+            if line.strip():
+                self._requests.append(_Request(frame))
+                self._arrived.set()
+            return False
+
         try:
-            for line in conn.makefile("r", encoding="utf-8", newline="\n"):
-                try:
-                    frame = json.loads(line)
-                except ValueError as e:
-                    frame = e
-                if not authenticated:
-                    if not isinstance(frame, dict) or frame.get("token") != self._token:
-                        break
-                    authenticated = True
-                    with self._conn_lock:
-                        previous, self._conn = self._conn, conn
-                    if previous is not None:
-                        try:
-                            previous.shutdown(socket.SHUT_RDWR)
-                        except OSError:
-                            pass
-                    continue
-                if isinstance(frame, dict) and "interrupt" in frame:
-                    self._interrupt(frame["interrupt"])
-                    continue
-                if line.strip():
-                    self._requests.append(_Request(frame))
-                    self._arrived.set()
+            any(map(receive, conn.makefile("r", encoding="utf-8", newline="\n")))
         except (OSError, ValueError):
             pass
         with self._conn_lock:
@@ -399,8 +416,7 @@ def _wait_analysis(bv):
     done = threading.Event()
     binaryninja.AnalysisCompletionEvent(bv, done.set)
     bv.update_analysis()
-    while not done.wait(0.05):
-        pass
+    unfold(lambda: done.wait(0.05) or None)
 
 
 def wait_analysis():
@@ -420,9 +436,7 @@ def _symbol_address(bv, name):
     if symbols:
         return symbols[0].address
     # Functions Binary Ninja named itself (`sub_401020`) have no symbol.
-    for f in bv.get_functions_by_name(name):
-        return f.start
-    return None
+    return next((f.start for f in bv.get_functions_by_name(name)), None)
 
 
 def resolve(t):
@@ -435,10 +449,11 @@ def resolve(t):
     elif isinstance(t, str):
         s = t.strip()
         if s[:2].lower() != "0x":
-            for name in (s, "_" + s):
-                ea = _symbol_address(bv, name)
-                if ea is not None:
-                    return ea
+            found = next(
+                (a for name in (s, "_" + s) if (a := _symbol_address(bv, name)) is not None), None
+            )
+            if found is not None:
+                return found
             raise LookupError(f"unknown symbol or address: {s}")
         try:
             ea = int(s, 16)
@@ -456,9 +471,7 @@ def _function_containing(ea):
     f = bv.get_function_at(ea)
     if f is not None:
         return f
-    for f in bv.get_functions_containing(ea):
-        return f
-    return None
+    return next(iter(bv.get_functions_containing(ea)), None)
 
 
 def func(t):
@@ -559,23 +572,29 @@ _EXPORTED = (SymbolBinding.GlobalBinding, SymbolBinding.WeakBinding)
 def _plumbing(bv, f):
     """(entries, slots, inner) of a function: its PLT entries, its import slots, and the functions whose jump through a slot is plumbing."""
     entries, slots, inner = set(), set(), set()
-    for own in bv.get_symbols(f.start, 1):
+
+    def visit(own):
         if own.type == SymbolType.ImportedFunctionSymbol:
             # A function that only tail-jumps to an import carries the import's name as a second
             # symbol. It calls the import; it is not the import's entry.
             if own.name != f.name:
-                continue
+                return
             inner.add(f.start)
         elif own.type != SymbolType.FunctionSymbol or own.binding not in _EXPORTED:
             # A PLT entry binds to the exported definition, never to a static function of that name.
-            continue
-        for other in bv.get_symbols_by_name(own.name, own.namespace):
+            return
+
+        def visit_other(other):
             if other.type == SymbolType.ImportAddressSymbol:
                 slots.add(other.address)
             elif other.type == SymbolType.ImportedFunctionSymbol and other.address != f.start:
                 entry = bv.get_function_at(other.address)
                 if entry is not None and entry.name == own.name:
                     entries.add(other.address)
+
+        collections.deque(map(visit_other, bv.get_symbols_by_name(own.name, own.namespace)), maxlen=0)
+
+    collections.deque(map(visit, bv.get_symbols(f.start, 1)), maxlen=0)
     return entries, slots, inner | entries
 
 
@@ -587,11 +606,14 @@ def _code_refs(bv, ea):
     f = bv.get_function_at(ea)
     if f is not None:
         entries, slots, inner = _plumbing(bv, f)
-        for entry in entries:
-            refs += bv.get_code_refs(entry)
-        for slot in slots:
-            # A PLT entry's own jump through the slot is not a caller.
-            refs += (ref for ref in bv.get_code_refs(slot) if ref.function is None or ref.function.start not in inner)
+        refs += itertools.chain.from_iterable(map(bv.get_code_refs, entries))
+        # A PLT entry's own jump through the slot is not a caller.
+        refs += (
+            ref
+            for slot in slots
+            for ref in bv.get_code_refs(slot)
+            if ref.function is None or ref.function.start not in inner
+        )
     # Binary Ninja returns references in no particular order. Functions that share an instruction
     # each reference from it.
     return sorted(refs, key=lambda ref: ref.address)
@@ -601,23 +623,32 @@ def xrefs_to(t):
     """Cross-references to the target: [{"from", "type", "func"}], type CALL, CODE or DATA; code references to a function include those through its PLT entry or import slot."""
     bv = _bv()
     ea = resolve(t)
-    out = []
-    for ref in _code_refs(bv, ea):
+
+    def code_xref(ref):
         f = ref.function
         call = f is not None and _is_call(f, ref.address, ref.arch)
-        out.append({"from": ref.address, "type": "CALL" if call else "CODE", "func": f.name if f is not None else None})
-    for source in bv.get_data_refs(ea):
-        out.append({"from": source, "type": "DATA", "func": _func_name(source)})
+        return {"from": ref.address, "type": "CALL" if call else "CODE", "func": f.name if f is not None else None}
+
+    out = [code_xref(ref) for ref in _code_refs(bv, ea)]
+    out.extend({"from": source, "type": "DATA", "func": _func_name(source)} for source in bv.get_data_refs(ea))
     return sorted(out, key=lambda ref: ref["from"])
 
 
 def _instructions(f):
     """(address, architecture) of every instruction; blocks of one function can differ, as ARM and Thumb do."""
-    for block in _blocks(f):
+    def block_instructions(block):
         ea = block.start
-        for _, length in block:
-            yield ea, block.arch
+
+        def step(item):
+            nonlocal ea
+            _, length = item
+            here = ea, block.arch
             ea += length
+            return here
+
+        return map(step, block)
+
+    yield from itertools.chain.from_iterable(map(block_instructions, _blocks(f)))
 
 
 def xrefs_from(t):
@@ -632,14 +663,18 @@ def xrefs_from(t):
         blocks = _blocks(owner) if owner is not None else ()
         sources = [(ea, owner, next((block.arch for block in blocks if block.start <= ea < block.end), None))]
     out = []
-    for source, owner, arch in sources:
+
+    def visit(entry):
+        source, owner, arch = entry
         if owner is not None:
             targets = bv.get_code_refs_from(source, owner, arch)
             kind = "CALL" if targets and _is_call(owner, source, arch) else "CODE"
-            for target in targets:
-                out.append({"to": target, "type": kind, "func": _func_name(target)})
-        for target in bv.get_data_refs_from(source):
-            out.append({"to": target, "type": "DATA", "func": _func_name(target)})
+            out.extend({"to": target, "type": kind, "func": _func_name(target)} for target in targets)
+        out.extend(
+            {"to": target, "type": "DATA", "func": _func_name(target)} for target in bv.get_data_refs_from(source)
+        )
+
+    collections.deque(map(visit, sources), maxlen=0)
     return out
 
 
@@ -691,12 +726,7 @@ def _strings():
 def strings(pattern=None):
     """[(ea, text)] of all strings outside code, optionally filtered by case-insensitive regex."""
     rx = _regex(pattern)
-    out = []
-    for item in _strings():
-        value = item.value
-        if rx is None or rx.search(value):
-            out.append((item.start, value))
-    return out
+    return [(item.start, value) for item in _strings() for value in (item.value,) if rx is None or rx.search(value)]
 
 
 # Most to least specific: one import shows up as several of these.
@@ -726,19 +756,24 @@ def imports(pattern=None):
     external = {bare(symbol.name) for symbol in bv.get_symbols_of_type(SymbolType.ExternalSymbol)}
     found = {}
     named = set()
-    for kind in _IMPORT_TYPES:
-        for symbol in bv.get_symbols_of_type(kind):
+
+    def add_kind(kind):
+        def add(symbol):
             name = bare(symbol.name)
             if name not in external:
-                continue
+                return
             module = str(symbol.namespace or "")
             if module in _BUILTIN_NAMESPACES:
                 module = ""
             # The extern-section copy of an import that is already listed under its module.
             if not module and kind == SymbolType.ExternalSymbol and name in named:
-                continue
+                return
             found.setdefault((module, name), symbol.address)
+
+        collections.deque(map(add, bv.get_symbols_of_type(kind)), maxlen=0)
         named.update(name for _, name in found)
+
+    collections.deque(map(add_kind, _IMPORT_TYPES), maxlen=0)
     out = [(ea, module, name) for (module, name), ea in found.items() if rx is None or rx.search(f"{module}!{name}")]
     return sorted(out)
 
@@ -746,11 +781,12 @@ def imports(pattern=None):
 def _exports():
     """[(ea, name)] of exported function and data symbols, plus the program entry when no export names it."""
     bv = _bv()
-    out = []
-    for kind in (SymbolType.FunctionSymbol, SymbolType.DataSymbol):
-        for symbol in bv.get_symbols_of_type(kind):
-            if symbol.binding in _EXPORTED:
-                out.append((symbol.address, symbol.name))
+    out = [
+        (symbol.address, symbol.name)
+        for kind in (SymbolType.FunctionSymbol, SymbolType.DataSymbol)
+        for symbol in bv.get_symbols_of_type(kind)
+        if symbol.binding in _EXPORTED
+    ]
     # A PE executable exports nothing, yet its entry is an entry point: IDA and Ghidra both list it.
     entry = bv.entry_point
     if bv.get_function_at(entry) is not None and all(ea != entry for ea, _ in out):
@@ -767,13 +803,14 @@ def hexdump(t, size=64):
     """Classic 16-bytes-per-line hex dump at the target."""
     ea = resolve(t)
     data = read_bytes(ea, size)
-    lines = []
-    for off in range(0, len(data), 16):
+
+    def line(off):
         chunk = data[off : off + 16]
         hexpart = " ".join(f"{b:02x}" for b in chunk)
         ascii_part = "".join(chr(b) if 32 <= b < 127 else "." for b in chunk)
-        lines.append(f"0x{ea + off:x}  {hexpart:<47}  |{ascii_part}|")
-    return _text(lines)
+        return f"0x{ea + off:x}  {hexpart:<47}  |{ascii_part}|"
+
+    return _text([line(off) for off in range(0, len(data), 16)])
 
 
 def rename(t, name):
@@ -905,10 +942,12 @@ def _digests(data_or_path):
         md5.update(data_or_path)
         sha256.update(data_or_path)
     else:
+        def update(chunk):
+            md5.update(chunk)
+            sha256.update(chunk)
+
         with open(data_or_path, "rb") as f:
-            for chunk in iter(lambda: f.read(1 << 20), b""):
-                md5.update(chunk)
-                sha256.update(chunk)
+            collections.deque(map(update, iter(lambda: f.read(1 << 20), b"")), maxlen=0)
     return md5.hexdigest(), sha256.hexdigest()
 
 
@@ -916,8 +955,14 @@ def _original_contents(bv):
     """Bytes of the file the database was created from: its root snapshot, which later patches leave alone."""
     database = bv.file.database
     snapshot = database.current_snapshot if database is not None else None
-    while snapshot is not None and snapshot.first_parent is not None:
+
+    def step():
+        nonlocal snapshot
+        if snapshot is None or snapshot.first_parent is None:
+            return True
         snapshot = snapshot.first_parent
+
+    unfold(step)
     if snapshot is None or not snapshot.has_contents:
         return None
     return bytes(snapshot.file_contents)
@@ -989,19 +1034,16 @@ def _view_overview():
         _digest_line(),
         f"segments ({len(regions)}):",
     ]
-    for name, start, end, perm, sclass in regions:
-        lines.append(f"  {name} 0x{start:x}-0x{end:x} {perm} {sclass}")
+    lines.extend(f"  {name} 0x{start:x}-0x{end:x} {perm} {sclass}" for name, start, end, perm, sclass in regions)
     lines.append(f"entry points ({len(entries)}):")
-    for ea, name in entries[:_OVERVIEW_ENTRY_LIMIT]:
-        lines.append(f"  0x{ea:x} {name}")
+    lines.extend(f"  0x{ea:x} {name}" for ea, name in entries[:_OVERVIEW_ENTRY_LIMIT])
     if len(entries) > _OVERVIEW_ENTRY_LIMIT:
         lines.append(f"  … {len(entries) - _OVERVIEW_ENTRY_LIMIT} more (:exports)")
     lines.append(
         f"counts: {len(funcs)} functions, {len(imports())} imports, {len(entries)} exports, {len(_strings())} strings"
     )
     lines.append(f"functions ({len(funcs)}):")
-    for f in funcs:
-        lines.append(f"  0x{f.start:x}  {f.total_bytes:>6}  {f.name}")
+    lines.extend(f"  0x{f.start:x}  {f.total_bytes:>6}  {f.name}" for f in funcs)
     return _text(lines)
 
 
@@ -1022,8 +1064,7 @@ def _view_xrefs(target):
     ea = resolve(target)
     refs = xrefs_to(ea)
     lines = [f"xrefs to {name_of(ea)} (0x{ea:x}): {len(refs)}"]
-    for ref in refs:
-        lines.append(f"0x{ref['from']:x}  {ref['type']}  in {ref['func'] or '-'}")
+    lines.extend(f"0x{ref['from']:x}  {ref['type']}  in {ref['func'] or '-'}" for ref in refs)
     return _text(lines)
 
 

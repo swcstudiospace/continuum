@@ -1,5 +1,6 @@
 import * as vcs from "@oh-my-pi/pi-natives/vcs";
 import type { ASIData, ASIValue, NumericMetricMap } from "./tool-details";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export const METRIC_LINE_PREFIX = "METRIC";
 export const ASI_LINE_PREFIX = "ASI";
@@ -45,27 +46,33 @@ export class ExperimentOutputScanner {
 	#scan(final: boolean): void {
 		const carry = this.#carry;
 		let pos = 0;
-		while (pos < carry.length) {
-			const lineEnd = indexOfPattern(LINE_TERMINATOR_RE, carry, pos);
-			if (lineEnd < 0 && !final) break;
-			const prefixLength = carry.startsWith(METRIC_LINE_PREFIX, pos)
-				? METRIC_LINE_PREFIX.length
-				: carry.startsWith(ASI_LINE_PREFIX, pos)
-					? ASI_LINE_PREFIX.length
-					: 0;
-			if (prefixLength > 0) {
-				// `\s+` after the prefix may span lines: wait until the first non-blank
-				// continuation line is terminated before matching.
-				const valueStart = indexOfPattern(NON_WHITESPACE_RE, carry, pos + prefixLength);
-				const valueLineEnd = valueStart < 0 ? -1 : indexOfPattern(LINE_TERMINATOR_RE, carry, valueStart);
-				if (valueLineEnd < 0 && !final) break;
-				this.#matchAt(carry, pos);
-			}
-			if (lineEnd < 0) {
-				pos = carry.length;
-				break;
-			}
-			pos = lineEnd + 1;
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(pos < carry.length)) return BREAK;
+				const lineEnd = indexOfPattern(LINE_TERMINATOR_RE, carry, pos);
+				if (lineEnd < 0 && !final) return BREAK;
+				const prefixLength = carry.startsWith(METRIC_LINE_PREFIX, pos)
+					? METRIC_LINE_PREFIX.length
+					: carry.startsWith(ASI_LINE_PREFIX, pos)
+						? ASI_LINE_PREFIX.length
+						: 0;
+				if (prefixLength > 0) {
+					// `\s+` after the prefix may span lines: wait until the first non-blank
+					// continuation line is terminated before matching.
+					const valueStart = indexOfPattern(NON_WHITESPACE_RE, carry, pos + prefixLength);
+					const valueLineEnd = valueStart < 0 ? -1 : indexOfPattern(LINE_TERMINATOR_RE, carry, valueStart);
+					if (valueLineEnd < 0 && !final) return BREAK;
+					this.#matchAt(carry, pos);
+				}
+				if (lineEnd < 0) {
+					pos = carry.length;
+					return BREAK;
+				}
+				pos = lineEnd + 1;
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 		this.#carry = pos === 0 ? carry : carry.slice(pos);
 	}
@@ -137,37 +144,37 @@ export function pathMatchesSpec(pathValue: string, specValue: string): boolean {
 export function dedupeStrings(values: readonly string[]): string[] {
 	const out: string[] = [];
 	const seen = new Set<string>();
-	for (const value of values) {
+	each(values, value => {
 		const trimmed = value.trim();
-		if (trimmed.length === 0 || seen.has(trimmed)) continue;
+		if (trimmed.length === 0 || seen.has(trimmed)) return;
 		seen.add(trimmed);
 		out.push(trimmed);
-	}
+	});
 	return out;
 }
 
 export function ensureNumericMetricMap(value: NumericMetricMap | undefined): NumericMetricMap {
 	if (!value) return {};
 	const out: NumericMetricMap = {};
-	for (const [key, entryValue] of Object.entries(value)) {
-		if (DENIED_KEY_NAMES.has(key)) continue;
+	each(Object.entries(value), ([key, entryValue]) => {
+		if (DENIED_KEY_NAMES.has(key)) return;
 		if (typeof entryValue === "number" && Number.isFinite(entryValue)) {
 			out[key] = entryValue;
 		}
-	}
+	});
 	return out;
 }
 
 export function sanitizeAsi(value: { [key: string]: unknown } | undefined): ASIData | undefined {
 	if (!value) return undefined;
 	const result: ASIData = {};
-	for (const [key, entryValue] of Object.entries(value)) {
-		if (DENIED_KEY_NAMES.has(key)) continue;
+	each(Object.entries(value), ([key, entryValue]) => {
+		if (DENIED_KEY_NAMES.has(key)) return;
 		const sanitized = sanitizeAsiValue(entryValue);
 		if (sanitized !== undefined) {
 			result[key] = sanitized;
 		}
-	}
+	});
 	return Object.keys(result).length > 0 ? result : undefined;
 }
 
@@ -183,13 +190,13 @@ function sanitizeAsiValue(value: unknown): ASIValue | undefined {
 	if (typeof value === "object") {
 		const objectValue = value as { [key: string]: unknown };
 		const result: ASIData = {};
-		for (const [key, entryValue] of Object.entries(objectValue)) {
-			if (DENIED_KEY_NAMES.has(key)) continue;
+		each(Object.entries(objectValue), ([key, entryValue]) => {
+			if (DENIED_KEY_NAMES.has(key)) return;
 			const sanitized = sanitizeAsiValue(entryValue);
 			if (sanitized !== undefined) {
 				result[key] = sanitized;
 			}
-		}
+		});
 		return result;
 	}
 	return undefined;

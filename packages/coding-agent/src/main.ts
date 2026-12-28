@@ -217,6 +217,7 @@ import { canSpawnAtDepth } from "./task/types";
 import { cfgSkillsIncludeSkills } from "./extensibility/settings";
 import { cfgWorkspaceAdditionalDirectories } from "./session/context-settings";
 import { ensureTheme, getTerminalAppearance, initTheme, stopThemeWatcher } from "./ui/theme/service";
+import { each, eachAsync, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 type RunAcpMode = (createSession: AcpSessionFactory) => Promise<never>;
 
@@ -343,9 +344,9 @@ async function checkForNewVersion(currentVersion: string): Promise<string | unde
 // Protocol hosts pin OMP's neutral `protocolDefault`s instead of the user's interactive preferences,
 // only while nothing configures the setting (#2598, #3207).
 function applyProtocolDefaults(host: ProtocolHost, targetSettings: Settings): void {
-	for (const setting of all()) {
+	each(all(), setting => {
 		if (setting.definition.protocolDefault?.includes(host)) setting.pinDefault(targetSettings);
-	}
+	});
 }
 
 /** `--no-ui` only applies to RPC modes; reject it elsewhere (exit 1). */
@@ -867,17 +868,17 @@ async function runInteractiveMode(
 		}
 
 		const show = { warn: mode.showWarning, error: mode.showError, info: mode.showStatus } as const;
-		for (const notify of notifs) {
-			if (!notify) continue;
+		each(notifs, notify => {
+			if (!notify) return;
 			if (
 				notify.message === modelFallbackMessage &&
 				session.model &&
 				!modelsAreEqual(modelBeforeSetup, session.model)
 			) {
-				continue;
+				return;
 			}
 			show[notify.kind].call(mode, notify.message);
-		}
+		});
 
 		mode.watchLoginExpiry();
 
@@ -944,14 +945,14 @@ async function runInteractiveMode(
 			}),
 		);
 	}
-	for (const message of initialMessages) {
+	await eachAsync(initialMessages, async message => {
 		await reportErrors(() => submitCliPrompt(cliPromptHost, message, { streamingBehavior: "steer" }));
-	}
+	});
 	mode.settleStartupRun();
 
-	while (true) {
+	await unfoldAsync<never>(async () => {
 		await submitInteractiveInput(mode, session, await mode.getUserInput());
-	}
+	});
 }
 
 /** `"keep"`: open the session where it is stored, with the launch directory as its cwd, as `--resume <path>` does. */
@@ -1721,7 +1722,9 @@ export async function buildSessionOptions(
 			options.deferredPrewalk = { target, patterns: targetPatterns };
 		} else {
 			options.prewalk = selection.prewalk;
-			for (const warning of selection.warnings) warn(warning);
+			each(selection.warnings, warning => {
+				warn(warning);
+			});
 		}
 	}
 
@@ -2193,9 +2196,9 @@ export async function runRootCommand(
 			if (isInteractive) notifs.push({ kind: "warn", message: warning });
 			else writeStartupWarning(warning);
 		};
-		for (const continuation of resumedContinuations) {
+		each(resumedContinuations, continuation => {
 			startupNotice(formatSessionContinuationNotice(continuation), { plainNewline: true });
-		}
+		});
 		const resuming = Boolean(parsedArgs.continue || parsedArgs.resume || parsedArgs.fork || foreignSource);
 		if (sessionManager && resuming) {
 			const pendingToolWarning = describePendingToolCalls(sessionManager.getBranch());
@@ -2389,7 +2392,9 @@ export async function runRootCommand(
 		normalizeContinueSessionArgs(initialArgs, rawArgs);
 		await exitOnSessionResolutionError(() => validateSessionPersistenceArgs(initialArgs));
 		if (parsedArgs.trustedExtensions?.length) assertTrustedExtensionsLoaded(extensionsResult.errors);
-		for (const message of formatExtensionLoadNotifications(extensionsResult.errors)) startupNotice(message);
+		each(formatExtensionLoadNotifications(extensionsResult.errors), message => {
+			startupNotice(message);
+		});
 		// With the real extension flag set known, fail fast on unknown flags and invalid enum values: an
 		// unrecognized token would otherwise leak a positional as the prompt and start a real session (#2459).
 		const invalidValues = reportInvalidFlagValues(initialArgs);
@@ -2648,7 +2653,9 @@ export async function runRootCommand(
 		}
 
 		const modelRegistryError = modelRegistry.getError();
-		for (const warning of modelRegistry.drainConfigWarnings()) startupWarning(warning);
+		each(modelRegistry.drainConfigWarnings(), warning => {
+			startupWarning(warning);
+		});
 		if (modelRegistryError) notifs.push({ kind: "error", message: modelRegistryError.message });
 
 		if (!isInteractive && !session.model) {
@@ -2673,7 +2680,9 @@ export async function runRootCommand(
 						).slice(0, 5);
 				if (suggestions.length > 0) {
 					process.stderr.write(`${chalk.yellow("\nDid you mean:")}\n`);
-					for (const selector of suggestions) process.stderr.write(`  ${selector}\n`);
+					each(suggestions, selector => {
+						process.stderr.write(`  ${selector}\n`);
+					});
 				}
 				process.stderr.write(
 					`\nRun \`${APP_NAME} models find <pattern>\` to search, or \`${APP_NAME} models\` to list all.\n`,

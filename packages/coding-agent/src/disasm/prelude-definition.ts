@@ -18,6 +18,7 @@ import dsmPython from "./prelude.py" with { type: "text" };
 import { parseDatabaseHandle } from "./protocol";
 import { DSM_REFERENCES, type DsmReferenceOwner } from "./reference-owner";
 import { isExecutableFile, locateDatabase, splitSliceRef } from "./store";
+import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const REQUEST_TIMEOUT_MS = 120_000;
 const handleFields = { lease: type("string > 0"), backend: type.enumerated(...DISASM_BACKEND_IDS) };
@@ -70,7 +71,9 @@ export function releaseDsmReferences(session: ToolSession): Promise<void> {
 	if (!owner) return Promise.resolve();
 	if (owner.disposed) return owner.cleanup;
 	owner.disposed = true;
-	for (const unregister of owner.unregister) unregister();
+	each(owner.unregister, unregister => {
+		unregister();
+	});
 	owner.unregister.length = 0;
 	return releaseConversation(owner);
 }
@@ -169,11 +172,11 @@ export function createDsmPrelude(session: ToolSession): HostEvalPreludeDefinitio
 		};
 		const openDatabases = async () => {
 			const databases = new Map((await listDatabases(backend)).map(db => [db.handle, db]));
-			for (const entry of owner.references.values()) {
-				if (entry.backend !== backend || !entry.db.connected || databases.has(entry.db.handle)) continue;
+			await eachAsync(owner.references.values(), async entry => {
+				if (entry.backend !== backend || !entry.db.connected || databases.has(entry.db.handle)) return;
 				await entry.db.refresh();
 				if (entry.db.status.state === "open") databases.set(entry.db.handle, entry.db);
-			}
+			});
 			active(backend);
 			return [...databases.values()].filter(db => db.status.state === "open");
 		};

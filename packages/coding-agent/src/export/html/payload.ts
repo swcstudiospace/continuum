@@ -9,6 +9,9 @@
  */
 
 /** Write target for encoded chunks; Bun's `FileSink` in production. */
+import { flatMapLazy } from "@oh-my-pi/pi-continuum/generate";
+import { BREAK, eachAsync, forInKeys, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+
 export interface ChunkSink {
 	write(chunk: string): unknown;
 }
@@ -48,16 +51,17 @@ export async function writeBase64Json(value: unknown, sink: ChunkSink, chunkByte
 		length -= count;
 		await Bun.sleep(0);
 	};
-	for (const piece of jsonPieces(value, STREAM_DEPTH)) {
+	await eachAsync(jsonPieces(value, STREAM_DEPTH), async piece => {
 		let rest = piece;
-		while (rest.length > 0) {
+		await unfoldAsync(async () => {
+			if (!(rest.length > 0)) return BREAK;
 			// encodeInto stops before a code point that does not fit; flushing frees room for it.
 			const { read, written } = encoder.encodeInto(rest, buffer.subarray(length));
 			length += written;
 			rest = rest.slice(read);
 			if (rest.length > 0) await flush(false);
-		}
-	}
+		});
+	});
 	await flush(true);
 }
 
@@ -81,28 +85,30 @@ function* jsonPieces(value: unknown, depth: number): Generator<string> {
 	if (depth > 0 && typeof value === "object" && value !== null && !("toJSON" in value)) {
 		if (Array.isArray(value)) {
 			yield "[";
-			for (let i = 0; i < value.length; i++) {
-				if (i > 0) yield ",";
-				const item: unknown = value[i];
-				if (omittedByJson(item)) yield "null";
-				else yield* jsonPieces(item, depth - 1);
-			}
+			yield* flatMapLazy(value.keys(), i => jsonEntry(i > 0 ? "," : "", value[i], depth - 1));
 			yield "]";
 			return;
 		}
 		if (isPlainObject(value)) {
 			yield "{";
 			let separator = "";
-			for (const key in value) {
+			yield* flatMapLazy(forInKeys(value), key => {
 				const item = value[key];
-				if (omittedByJson(item)) continue;
-				yield `${separator}${JSON.stringify(key)}:`;
+				if (omittedByJson(item)) return [];
+				const prefix = `${separator}${JSON.stringify(key)}:`;
 				separator = ",";
-				yield* jsonPieces(item, depth - 1);
-			}
+				return jsonEntry(prefix, item, depth - 1);
+			});
 			yield "}";
 			return;
 		}
 	}
 	yield JSON.stringify(value);
+}
+
+/** One array element or object member: its prefix (separator and key), then its JSON. */
+function* jsonEntry(prefix: string, item: unknown, depth: number): Generator<string> {
+	if (prefix) yield prefix;
+	if (omittedByJson(item)) yield "null";
+	else yield* jsonPieces(item, depth);
 }

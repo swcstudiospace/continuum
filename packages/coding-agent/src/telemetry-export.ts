@@ -15,6 +15,7 @@
  */
 import type { AgentTelemetryConfig } from "@oh-my-pi/pi-agent-core";
 import { $otelEnv, logger } from "@oh-my-pi/pi-utils";
+import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Whether the model registered under a provider id and requested model id has known pricing. */
 export type TelemetryModelPricingResolver = (providerId: string, modelId: string) => boolean;
@@ -134,12 +135,15 @@ function signalEnabled(
 	if (exporterSelection) {
 		let hasSelection = false;
 		let hasOtlp = false;
-		for (const entry of exporterSelection.split(",")) {
-			const selection = entry.trim().toLowerCase();
-			if (!selection) continue;
-			hasSelection = true;
-			if (selection === "none") return false;
-			if (selection === "otlp") hasOtlp = true;
+		{
+			const walked = first(exporterSelection.split(","), (entry): Returned<boolean> | undefined => {
+				const selection = entry.trim().toLowerCase();
+				if (!selection) return;
+				hasSelection = true;
+				if (selection === "none") return returning(false);
+				if (selection === "otlp") hasOtlp = true;
+			});
+			if (walked) return walked.value;
 		}
 		if (hasSelection && !hasOtlp) return false;
 	}

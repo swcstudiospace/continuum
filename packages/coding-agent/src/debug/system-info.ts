@@ -4,6 +4,7 @@
 
 import * as os from "node:os";
 import { formatBytes, getProjectDir, VERSION } from "@oh-my-pi/pi-utils";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface SystemInfo {
 	os: string;
@@ -102,10 +103,10 @@ export function sanitizeEnv(env: Record<string, string | undefined>): Record<str
 	const SENSITIVE_PATTERNS = [/key/i, /secret/i, /token/i, /pass/i, /auth/i, /credential/i, /api/i, /private/i];
 
 	const result: Record<string, string> = {};
-	for (const [k, v] of Object.entries(env)) {
-		if (v === undefined) continue;
+	each(Object.entries(env), ([k, v]) => {
+		if (v === undefined) return;
 		const isSensitive = SENSITIVE_PATTERNS.some(p => p.test(k));
 		result[k] = isSensitive ? "[REDACTED]" : v;
-	}
+	});
 	return result;
 }

@@ -28,6 +28,7 @@ import type { TimeWindow } from "../session/time-window";
 import { parseCallArgs, type TranscriptKind } from "../session/transcript-view";
 import { mapWithConcurrencyLimitAllSettled } from "../task/parallel";
 import { type ArchiveScope, type ArchiveView, ago, listing, resolveSessionFile, scopeLabel, shortId } from "./archive";
+import { BREAK, each, eachAsync, first, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Text a `grep` searches: a message's text, or a tool call's arguments or result. */
 export type GrepSource = "user" | "assistant" | "thinking" | "args" | "result";
@@ -230,7 +231,7 @@ export async function archiveStats(
 	const origin = originOf(transcripts, found.headers, scope);
 	const buckets = new Map<string | null, ArchiveStat>();
 	const totals = { calls: 0, errors: 0 };
-	for (const counted of found.stats) {
+	each(found.stats, counted => {
 		const key = perOrigin ? origin(counted.file)[by] : (counted.key ?? null);
 		let bucket = buckets.get(key);
 		if (!bucket) {
@@ -241,7 +242,7 @@ export async function archiveStats(
 		bucket.errors += counted.errors;
 		totals.calls += counted.calls;
 		totals.errors += counted.errors;
-	}
+	});
 	const all = [...buckets.values()];
 	if (by === "day") all.sort((a, b) => (b.key ?? "").localeCompare(a.key ?? ""));
 	else all.sort((a, b) => b.calls - a.calls);
@@ -290,12 +291,12 @@ export async function archiveMessages(
 	// The newest records are the ones a reader came for; the listing keeps those.
 	const listed = records.slice(-LISTED_RECORDS);
 	if (listed.length < records.length) lines.push(`… ${records.length - listed.length} older in the returned records`);
-	for (const message of listed) {
+	each(listed, message => {
 		const when = message.at ? ago(message.at) : "undated";
 		const kind = message.tool ? `${message.kind} ${message.tool}${message.isError ? " (error)" : ""}` : message.kind;
 		const body = message.text ?? primaryArgument(message.args ?? {});
 		lines.push(`- ${when} · ${kind}: ${previewLine(body, PREVIEW_WIDTH)}`);
-	}
+	});
 	return { text: lines.join("\n"), records };
 }
 
@@ -339,38 +340,38 @@ async function transcriptsInScope(scope: ActivityScope): Promise<Transcripts> {
 	const transcripts: Transcripts = { files: [], origins: [] };
 	const mains: { path: string; index: number }[] = [];
 	const listed = await listStatedSessionFiles({ sessionDir: scope.cwd ? sessionDirForCwd(scope.cwd) : undefined });
-	for (const { file, stat } of listed) {
+	first(listed, ({ file, stat }) => {
 		// Newest mtime first: every later file went quiet before the window opened.
-		if (since !== undefined && stat.mtimeMs < since) break;
+		if (since !== undefined && stat.mtimeMs < since) return BREAK;
 		const name = parseSessionFileName(file);
-		if (until !== undefined && name && name.createdAt >= until) continue;
+		if (until !== undefined && name && name.createdAt >= until) return;
 		const index = transcripts.files.length;
 		transcripts.files.push({ path: file, newest: stat.mtimeMs });
 		transcripts.origins.push({ session: name?.id, agent: null, main: index });
 		mains.push({ path: file, index });
-	}
+	});
 	if (!scope.subagents) return transcripts;
 	const { results } = await mapWithConcurrencyLimitAllSettled(mains, SUBAGENT_LISTING_CONCURRENCY, async main => {
 		const found: { file: TranscriptFile; agent: string }[] = [];
-		for (const sub of await listSubSessionFiles(main.path)) {
+		await eachAsync(await listSubSessionFiles(main.path), async sub => {
 			const stat = await fs.promises.stat(sub.file).catch(() => undefined);
 			if (stat && (since === undefined || stat.mtimeMs >= since)) {
 				found.push({ file: { path: sub.file, newest: stat.mtimeMs }, agent: sub.key });
 			}
-		}
+		});
 		return found;
 	});
-	for (const [index, result] of results.entries()) {
+	each(results.entries(), ([index, result]) => {
 		if (result?.status !== "fulfilled") {
 			if (result) logger.debug("Subagent transcripts not listed", { error: String(result.reason) });
-			continue;
+			return;
 		}
 		const main = mains[index].index;
-		for (const { file, agent } of result.value) {
+		each(result.value, ({ file, agent }) => {
 			transcripts.files.push(file);
 			transcripts.origins.push({ session: transcripts.origins[main].session, agent, main });
-		}
-	}
+		});
+	});
 	return transcripts;
 }
 
@@ -411,10 +412,10 @@ function originLabel(origin: ArchiveOrigin, scope: ActivityScope): string {
 /** The longest string argument, the one that usually says what a call did (a command, a path, a pattern). */
 function primaryArgument(args: Record<string, unknown>): string {
 	let primary = "";
-	for (const key in args) {
+	each(forInKeys(args), key => {
 		const value = args[key];
 		if (typeof value === "string" && value.length > primary.length) primary = value;
-	}
+	});
 	return primary || JSON.stringify(args);
 }
 

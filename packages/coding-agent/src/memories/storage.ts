@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
 import { initializeSqliteSchema } from "@oh-my-pi/pi-utils";
+import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface MemoryThread {
 	id: string;
@@ -154,9 +155,9 @@ ON CONFLICT(id) DO UPDATE SET
 	source_kind = excluded.source_kind
 `);
 	const tx = db.transaction((rows: MemoryThread[]) => {
-		for (const row of rows) {
+		each(rows, row => {
 			stmt.run(row.id, row.updatedAt, row.rolloutPath, normalizeScopeCwd(row.cwd), row.sourceKind);
-		}
+		});
 	});
 	tx(threads);
 }
@@ -235,17 +236,17 @@ export function claimStage1Jobs(
 	const candidateRows = listRecentThreads(db, threadScanLimit);
 	const claims: Stage1Claim[] = [];
 	const excluded = new Set(excludeThreadIds);
-	for (const row of candidateRows) {
-		if (claims.length >= maxRolloutsPerStartup) break;
-		if (excluded.has(row.id)) continue;
-		if (row.sourceKind !== "cli" && row.sourceKind !== "app") continue;
-		if (nowSec - row.updatedAt > maxAgeSec) continue;
-		if (nowSec - row.updatedAt < minIdleSec) continue;
-		if (runningCount >= runningConcurrencyCap) break;
+	first(candidateRows, row => {
+		if (claims.length >= maxRolloutsPerStartup) return BREAK;
+		if (excluded.has(row.id)) return;
+		if (row.sourceKind !== "cli" && row.sourceKind !== "app") return;
+		if (nowSec - row.updatedAt > maxAgeSec) return;
+		if (nowSec - row.updatedAt < minIdleSec) return;
+		if (runningCount >= runningConcurrencyCap) return BREAK;
 		const stage1 = db.prepare("SELECT source_updated_at FROM stage1_outputs WHERE thread_id = ?").get(row.id) as
 			| { source_updated_at?: number }
 			| undefined;
-		if ((stage1?.source_updated_at ?? 0) >= row.updatedAt) continue;
+		if ((stage1?.source_updated_at ?? 0) >= row.updatedAt) return;
 		ensureStage1Job(db, row.id);
 		const ownershipToken = crypto.randomUUID();
 		const leaseUntil = nowSec + leaseSeconds;
@@ -287,7 +288,7 @@ WHERE kind = ? AND job_key = ?
 				row.updatedAt,
 				nowSec,
 			);
-		if (Number(claimed.changes ?? 0) <= 0) continue;
+		if (Number(claimed.changes ?? 0) <= 0) return;
 		claims.push({
 			threadId: row.id,
 			ownershipToken,
@@ -297,7 +298,7 @@ WHERE kind = ? AND job_key = ?
 			cwd: row.cwd,
 		});
 		runningCount += 1;
-	}
+	});
 	return claims;
 }
 

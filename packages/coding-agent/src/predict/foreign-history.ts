@@ -9,6 +9,7 @@ import * as path from "node:path";
 import { isEnoent, logger } from "@oh-my-pi/pi-utils";
 import { resolveClaudePaths } from "../config/claude-paths";
 import { readForeignJsonRecords } from "../session/foreign-session-jsonl";
+import { eachAsync, forAwait } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Claude Code placeholders for pasted text and images: not words the user typed. */
 const PLACEHOLDER = /\[(?:Pasted text|Image) #\d+[^\]]*\]/g;
@@ -20,19 +21,19 @@ export async function readForeignPrompts(): Promise<string[]> {
 		path.join(os.homedir(), ".codex", "history.jsonl"),
 	];
 	const prompts: string[] = [];
-	for (const file of files) {
+	await eachAsync(files, async file => {
 		try {
-			for await (const { value } of readForeignJsonRecords(file)) {
+			await forAwait(readForeignJsonRecords(file), async ({ value }) => {
 				// Claude Code writes `display`; Codex (and older Claude Code) `text`.
 				const text = value.display ?? value.text;
 				// Slash commands are not prose.
-				if (typeof text !== "string" || text.startsWith("/")) continue;
+				if (typeof text !== "string" || text.startsWith("/")) return;
 				const prompt = text.replace(PLACEHOLDER, " ").trim();
 				if (prompt) prompts.push(prompt);
-			}
+			});
 		} catch (error) {
 			if (!isEnoent(error)) logger.debug("text-predict: foreign history unreadable", { file, error: String(error) });
 		}
-	}
+	});
 	return prompts;
 }

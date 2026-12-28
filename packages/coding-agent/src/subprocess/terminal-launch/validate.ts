@@ -8,6 +8,7 @@ import {
 	type TerminalLaunchMultiplexer,
 	type TerminalLaunchRequest,
 } from "./types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const terminalControlBytes = /[\u0000-\u001f\u007f-\u009f]/u;
 
@@ -76,7 +77,7 @@ export function validateRequest(value: unknown): asserts value is TerminalLaunch
 		fail("cwd", "Shell-input launch working directories cannot contain terminal control bytes.");
 	}
 
-	for (const option of ["target", "name", "label"] as const) {
+	each(["target", "name", "label"] as const, option => {
 		const optionValue = request[option];
 		if (
 			optionValue !== undefined &&
@@ -84,7 +85,7 @@ export function validateRequest(value: unknown): asserts value is TerminalLaunch
 		) {
 			fail(option, `The terminal launch ${option} is invalid.`);
 		}
-	}
+	});
 	if (capabilities.target === false && request.target !== undefined) {
 		fail("target", `${multiplexer} ${placement} creation does not accept a target.`);
 	}
@@ -110,11 +111,11 @@ export function validateRequest(value: unknown): asserts value is TerminalLaunch
 	if (request.focus !== undefined && (capabilities.focus !== true || typeof request.focus !== "boolean")) {
 		fail("options", `${multiplexer} does not support the requested focus option.`);
 	}
-	for (const option of ["name", "label"] as const) {
+	each(["name", "label"] as const, option => {
 		if (request[option] !== undefined && capabilities[option] !== true) {
 			fail("options", `${multiplexer} ${placement} creation does not support ${option}.`);
 		}
-	}
+	});
 	if (capabilities.shellGrammar === "posix") {
 		if (request.shellGrammar !== "posix") {
 			fail(

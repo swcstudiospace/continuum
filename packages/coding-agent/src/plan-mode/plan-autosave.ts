@@ -5,6 +5,7 @@ import type { Settings } from "../config/settings";
 
 import { expandTilde } from "../tools/path-utils";
 import { cfgPlanAutosave, cfgPlanAutosaveDir } from "./settings";
+import { type Returned, iterateAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const PLAN_SAVE_STEM_MAX_LENGTH = 32;
 const MAX_AUTOSAVE_CANDIDATES = 1000;
@@ -62,14 +63,22 @@ function autosaveCandidate(dir: string, filename: string, index: number): string
  *  candidate (`<stem>-<n><ext>` on collision). `wx` (O_CREAT|O_EXCL) makes the
  *  check-and-claim a single syscall; EEXIST advances to the next candidate. */
 async function claimAutosavePath(dir: string, filename: string, planContent: string): Promise<string> {
-	for (let index = 0; index < MAX_AUTOSAVE_CANDIDATES; index += 1) {
-		const candidate = autosaveCandidate(dir, filename, index);
-		try {
-			await fs.writeFile(candidate, planContent, { flag: "wx" });
-			return candidate;
-		} catch (error) {
-			if ((error as { code?: string }).code !== "EEXIST") throw error;
-		}
+	{
+		const walked = await iterateAsync(
+			0 as number,
+			index => index < MAX_AUTOSAVE_CANDIDATES,
+			index => index + 1,
+			async (index: number): Promise<Returned<string> | undefined> => {
+				const candidate = autosaveCandidate(dir, filename, index);
+				try {
+					await fs.writeFile(candidate, planContent, { flag: "wx" });
+					return returning(candidate);
+				} catch (error) {
+					if ((error as { code?: string }).code !== "EEXIST") throw error;
+				}
+			},
+		);
+		if (walked) return walked.value;
 	}
 	const fallback = path.join(dir, `${Date.now()}-${filename}`);
 	await fs.writeFile(fallback, planContent, { flag: "wx" });

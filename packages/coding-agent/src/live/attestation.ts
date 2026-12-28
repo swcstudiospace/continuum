@@ -1,4 +1,5 @@
 import { deviceCheckGenerateToken } from "@oh-my-pi/pi-natives";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const CHATGPT_BUNDLE_ID = "com.openai.codex";
 const APP_SESSION_ID = crypto.randomUUID();
@@ -39,7 +40,9 @@ function cborText(value: string): Buffer {
 
 function cborMap(entries: ReadonlyArray<readonly [Buffer, Buffer]>): Buffer {
 	const values: Buffer[] = [cborHeader(160, entries.length)];
-	for (const [key, value] of entries) values.push(key, value);
+	each(entries, ([key, value]) => {
+		values.push(key, value);
+	});
 	return Buffer.concat(values);
 }
 

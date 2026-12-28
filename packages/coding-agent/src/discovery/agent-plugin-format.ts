@@ -16,6 +16,7 @@ import { isRecord } from "@oh-my-pi/pi-utils";
 import { readFile } from "../capability/fs";
 import { isContainedResolved, realpathIfExists, resolveContainedPath } from "./contained-path";
 import { registerPluginCacheInvalidator } from "./helpers";
+import { type Returned, each, eachAsync, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Canonical `plugin.json` `$schema` identifier for Agent Plugins 1.0.0 (spec §5.2). */
 export const AGENT_PLUGIN_MANIFEST_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json";
@@ -122,8 +123,11 @@ function validateSkillName(raw: unknown, dirName: string): string | null {
  * when the skill conforms. Frontmatter keys must be raw (unnormalized).
  */
 export function validateAgentSkillFrontmatter(frontmatter: Record<string, unknown>, dirName: string): string | null {
-	for (const key in frontmatter) {
-		if (!SKILL_FIELDS[key]) return `unexpected frontmatter field "${key}"`;
+	{
+		const walked = first(forInKeys(frontmatter), (key): Returned<string | null> | undefined => {
+			if (!SKILL_FIELDS[key]) return returning(`unexpected frontmatter field "${key}"`);
+		});
+		if (walked) return walked.value;
 	}
 
 	const nameViolation = validateSkillName(frontmatter.name, dirName);
@@ -147,8 +151,11 @@ export function validateAgentSkillFrontmatter(frontmatter: Record<string, unknow
 	const metadata = frontmatter.metadata;
 	if (metadata !== undefined) {
 		if (!isRecord(metadata)) return `"metadata" must be a map of string keys to string values`;
-		for (const key in metadata) {
-			if (typeof metadata[key] !== "string") return `"metadata.${key}" must be a string`;
+		{
+			const walked1 = first(forInKeys(metadata), (key): Returned<string | null> | undefined => {
+				if (typeof metadata[key] !== "string") return returning(`"metadata.${key}" must be a string`);
+			});
+			if (walked1) return walked1.value;
 		}
 	}
 
@@ -184,9 +191,9 @@ export function parseAgentPluginManifest(raw: string): AgentPluginManifestResult
 	const warnings: string[] = [];
 	// Unknown top-level fields are schema violations, but spec §5.2 requires
 	// reporting and ignoring them rather than rejecting the plugin.
-	for (const key in parsed) {
+	each(forInKeys(parsed), key => {
 		if (!MANIFEST_FIELDS[key]) warnings.push(`Ignoring unknown plugin.json field "${key}"`);
-	}
+	});
 
 	const name = parsed.name;
 	if (typeof name !== "string" || !isValidAgentPluginName(name)) {
@@ -194,11 +201,18 @@ export function parseAgentPluginManifest(raw: string): AgentPluginManifestResult
 	}
 
 	const manifest: AgentPluginManifest = { name };
-	for (const field of ["version", "description", "homepage", "repository", "license"] as const) {
-		const value = parsed[field];
-		if (value === undefined) continue;
-		if (typeof value !== "string") return { status: "invalid", reason: `"${field}" must be a string` };
-		manifest[field] = value;
+	{
+		const walked2 = first(
+			["version", "description", "homepage", "repository", "license"] as const,
+			(field): Returned<AgentPluginManifestResult> | undefined => {
+				const value = parsed[field];
+				if (value === undefined) return;
+				if (typeof value !== "string")
+					return returning({ status: "invalid", reason: `"${field}" must be a string` });
+				manifest[field] = value;
+			},
+		);
+		if (walked2) return walked2.value;
 	}
 
 	const keywords = parsed.keywords;
@@ -212,9 +226,13 @@ export function parseAgentPluginManifest(raw: string): AgentPluginManifestResult
 	const author = parsed.author;
 	if (author !== undefined) {
 		if (!isRecord(author)) return { status: "invalid", reason: `"author" must be an object` };
-		for (const key in author) {
-			if (!AUTHOR_FIELDS[key]) return { status: "invalid", reason: `unknown "author" field "${key}"` };
-			if (typeof author[key] !== "string") return { status: "invalid", reason: `"author.${key}" must be a string` };
+		{
+			const walked3 = first(forInKeys(author), (key): Returned<AgentPluginManifestResult> | undefined => {
+				if (!AUTHOR_FIELDS[key]) return returning({ status: "invalid", reason: `unknown "author" field "${key}"` });
+				if (typeof author[key] !== "string")
+					return returning({ status: "invalid", reason: `"author.${key}" must be a string` });
+			});
+			if (walked3) return walked3.value;
 		}
 		manifest.author = author as AgentPluginManifest["author"];
 	}
@@ -305,14 +323,17 @@ function validateRemoteUrl(rawUrl: string): string | null {
 
 function validateHeaders(headers: Record<string, unknown>): string | null {
 	const seen = new Set<string>();
-	for (const name in headers) {
-		const value = headers[name];
-		if (!HEADER_NAME_RE.test(name)) return `invalid header name "${name}"`;
-		if (typeof value !== "string") return `header "${name}" value must be a string`;
-		if (/[\0\r\n]/.test(value)) return `header "${name}" value contains control characters`;
-		const lower = name.toLowerCase();
-		if (seen.has(lower)) return `duplicate header name "${name}"`;
-		seen.add(lower);
+	{
+		const walked4 = first(forInKeys(headers), (name): Returned<string | null> | undefined => {
+			const value = headers[name];
+			if (!HEADER_NAME_RE.test(name)) return returning(`invalid header name "${name}"`);
+			if (typeof value !== "string") return returning(`header "${name}" value must be a string`);
+			if (/[\0\r\n]/.test(value)) return returning(`header "${name}" value contains control characters`);
+			const lower = name.toLowerCase();
+			if (seen.has(lower)) return returning(`duplicate header name "${name}"`);
+			seen.add(lower);
+		});
+		if (walked4) return walked4.value;
 	}
 	return null;
 }
@@ -325,8 +346,11 @@ async function parseStdioServer(
 	cfg: Record<string, unknown>,
 	{ pluginRoot, pluginData }: AgentPluginMcpOptions,
 ): Promise<ServerEntryResult> {
-	for (const key in cfg) {
-		if (!STDIO_FIELDS[key]) return { error: `unknown field "${key}"` };
+	{
+		const walked5 = first(forInKeys(cfg), (key): Returned<ServerEntryResult> | undefined => {
+			if (!STDIO_FIELDS[key]) return returning({ error: `unknown field "${key}"` });
+		});
+		if (walked5) return walked5.value;
 	}
 
 	// `command` is one executable token: a bare name resolved by platform search
@@ -357,11 +381,14 @@ async function parseStdioServer(
 	const expandedEnv: Record<string, string> = {};
 	if (env !== undefined) {
 		if (!isRecord(env)) return { error: `"env" must be an object of strings` };
-		for (const key in env) {
-			const value = env[key];
-			if (typeof value !== "string") return { error: `"env.${key}" must be a string` };
-			if (RESERVED_ENV_NAMES[key]) return { error: `"env" must not set reserved variable ${key}` };
-			expandedEnv[key] = expandAgentPluginPlaceholders(value, pluginRoot, pluginData);
+		{
+			const walked6 = first(forInKeys(env), (key): Returned<ServerEntryResult> | undefined => {
+				const value = env[key];
+				if (typeof value !== "string") return returning({ error: `"env.${key}" must be a string` });
+				if (RESERVED_ENV_NAMES[key]) return returning({ error: `"env" must not set reserved variable ${key}` });
+				expandedEnv[key] = expandAgentPluginPlaceholders(value, pluginRoot, pluginData);
+			});
+			if (walked6) return walked6.value;
 		}
 	}
 	// The client supplies the reserved variables itself, after the configured
@@ -401,8 +428,11 @@ async function parseStdioServer(
 }
 
 function parseRemoteServer(name: string, cfg: Record<string, unknown>, transport: "http" | "sse"): ServerEntryResult {
-	for (const key in cfg) {
-		if (!REMOTE_FIELDS[key]) return { error: `unknown field "${key}"` };
+	{
+		const walked7 = first(forInKeys(cfg), (key): Returned<ServerEntryResult> | undefined => {
+			if (!REMOTE_FIELDS[key]) return returning({ error: `unknown field "${key}"` });
+		});
+		if (walked7) return walked7.value;
 	}
 	const url = cfg.url;
 	if (typeof url !== "string" || url.length === 0) return { error: `"url" must be a non-empty string` };
@@ -445,17 +475,20 @@ export async function parseAgentPluginMcp(raw: string, options: AgentPluginMcpOp
 	if (parsed.$schema !== AGENT_PLUGIN_MCP_SCHEMA) {
 		return { status: "disabled", reason: `mcp.json $schema must be ${AGENT_PLUGIN_MCP_SCHEMA}` };
 	}
-	for (const key in parsed) {
-		if (key !== "$schema" && key !== "mcpServers") {
-			return { status: "disabled", reason: `mcp.json has unknown top-level field "${key}"` };
-		}
+	{
+		const walked8 = first(forInKeys(parsed), (key): Returned<AgentPluginMcpResult> | undefined => {
+			if (key !== "$schema" && key !== "mcpServers") {
+				return returning({ status: "disabled", reason: `mcp.json has unknown top-level field "${key}"` });
+			}
+		});
+		if (walked8) return walked8.value;
 	}
 	const servers = parsed.mcpServers;
 	if (!isRecord(servers)) return { status: "disabled", reason: `"mcpServers" must be an object` };
 
 	const items: AgentPluginMcpServer[] = [];
 	const warnings: string[] = [];
-	for (const name in servers) {
+	await eachAsync(forInKeys(servers), async name => {
 		const cfg = servers[name];
 		let result: ServerEntryResult;
 		if (!isRecord(cfg)) {
@@ -471,10 +504,10 @@ export async function parseAgentPluginMcp(raw: string, options: AgentPluginMcpOp
 		}
 		if ("error" in result) {
 			warnings.push(`Skipping MCP server "${name}": ${result.error}`);
-			continue;
+			return;
 		}
 		items.push(result.server);
-	}
+	});
 
 	return { status: "ok", servers: items, warnings };
 }

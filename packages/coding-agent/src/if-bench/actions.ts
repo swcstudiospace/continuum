@@ -9,6 +9,8 @@
  * so the model cannot lean on natural-language paraphrase.
  */
 
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
 /** Inclusive array-length bounds: `weave` needs an even split, `blocks` needs room for size 7. */
@@ -44,10 +46,18 @@ export function initialArray(length: number): string {
 		throw new Error(`Array length must be even (the weave action splits it in half), got ${length}`);
 	const chars = ALPHABET.slice(0, length).split("");
 	let seed = 0x9e3779b9;
-	for (let i = chars.length - 1; i > 0; i -= 1) {
-		seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
-		const j = seed % (i + 1);
-		[chars[i], chars[j]] = [chars[j]!, chars[i]!];
+	{
+		let i = chars.length - 1;
+		const spin = (budget: number): Break | undefined => {
+			if (!(i > 0)) return BREAK;
+			seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+			const j = seed % (i + 1);
+			[chars[i], chars[j]] = [chars[j]!, chars[i]!];
+
+			i -= 1;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return chars.join("");
 }
@@ -105,7 +115,7 @@ function action(length: number, index: number): Action {
 /** Run `actions` over `input` in order and return the resulting string. */
 export function applyActions(input: string, actions: readonly Action[]): string {
 	const chars = input.split("");
-	for (const action of actions) {
+	each(actions, action => {
 		switch (action.kind) {
 			case "swap":
 				[chars[action.first - 1], chars[action.second - 1]] = [chars[action.second - 1]!, chars[action.first - 1]!];
@@ -127,27 +137,76 @@ export function applyActions(input: string, actions: readonly Action[]): string 
 				chars.splice(action.to - 1, 0, chars.splice(action.from - 1, 1)[0]!);
 				break;
 			case "swap-pairs":
-				for (let index = 0; index + 1 < chars.length; index += 2) {
-					[chars[index], chars[index + 1]] = [chars[index + 1]!, chars[index]!];
+				{
+					let index = 0;
+					const spin2 = (budget2: number): Break | undefined => {
+						if (!(index + 1 < chars.length)) return BREAK;
+						[chars[index], chars[index + 1]] = [chars[index + 1]!, chars[index]!];
+
+						index += 2;
+						return budget2 === 0 ? undefined : spin2(budget2 - 1);
+					};
+					unfold(() => spin2(64));
 				}
 				break;
 			case "odd-even": {
 				const reordered: string[] = [];
-				for (let parity = 0; parity < 2; parity += 1) {
-					for (let index = parity; index < chars.length; index += 2) reordered.push(chars[index]!);
+				{
+					let cursor = 0;
+					const spin4 = (parity: number, budget3: number): Break | undefined => {
+						if (!(parity < 2)) return BREAK;
+						{
+							let cursor2 = parity;
+							const spin3 = (index: number, budget4: number): Break | undefined => {
+								if (!(index < chars.length)) return BREAK;
+								reordered.push(chars[index]!);
+								if (budget4 === 0) {
+									cursor2 = index + 2;
+									return;
+								}
+								return spin3(index + 2, budget4 - 1);
+							};
+							unfold(() => spin3(cursor2, 64));
+						}
+
+						if (budget3 === 0) {
+							cursor = parity + 1;
+							return;
+						}
+						return spin4(parity + 1, budget3 - 1);
+					};
+					unfold(() => spin4(cursor, 64));
 				}
 				chars.splice(0, chars.length, ...reordered);
 				break;
 			}
 			case "reverse-blocks":
-				for (let start = 0; start < chars.length; start += action.size) {
-					let left = start;
-					let right = Math.min(start + action.size, chars.length) - 1;
-					while (left < right) {
-						[chars[left], chars[right]] = [chars[right]!, chars[left]!];
-						left += 1;
-						right -= 1;
-					}
+				{
+					let cursor3 = 0;
+					const spin6 = (start: number, budget5: number): Break | undefined => {
+						if (!(start < chars.length)) return BREAK;
+						{
+							let left = start;
+							let right = Math.min(start + action.size, chars.length) - 1;
+							{
+								const spin5 = (budget6: number): Break | undefined => {
+									if (!(left < right)) return BREAK;
+									[chars[left], chars[right]] = [chars[right]!, chars[left]!];
+									left += 1;
+									right -= 1;
+
+									return budget6 === 0 ? undefined : spin5(budget6 - 1);
+								};
+								unfold(() => spin5(64));
+							}
+						}
+						if (budget5 === 0) {
+							cursor3 = start + action.size;
+							return;
+						}
+						return spin6(start + action.size, budget5 - 1);
+					};
+					unfold(() => spin6(cursor3, 64));
 				}
 				break;
 			case "rotate-span":
@@ -156,12 +215,24 @@ export function applyActions(input: string, actions: readonly Action[]): string 
 			case "weave": {
 				const half = chars.length / 2;
 				const woven: string[] = [];
-				for (let index = 0; index < half; index += 1) woven.push(chars[half + index]!, chars[index]!);
+				{
+					let cursor4 = 0;
+					const spin7 = (index: number, budget7: number): Break | undefined => {
+						if (!(index < half)) return BREAK;
+						woven.push(chars[half + index]!, chars[index]!);
+						if (budget7 === 0) {
+							cursor4 = index + 1;
+							return;
+						}
+						return spin7(index + 1, budget7 - 1);
+					};
+					unfold(() => spin7(cursor4, 64));
+				}
 				chars.splice(0, chars.length, ...woven);
 				break;
 			}
 		}
-	}
+	});
 	return chars.join("");
 }
 

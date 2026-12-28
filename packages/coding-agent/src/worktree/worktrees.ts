@@ -6,6 +6,7 @@ import { cfgIsolationBackend, ovnfsCommand } from "../task/settings";
 import type { ManagedWorktree, SessionWorktree, WorktreeBackend, WorktreeLocation } from "./backend";
 import { gitWorktree } from "./git";
 import { ovnfsWorktree } from "./ovnfs";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Choose one creation backend; an unavailable ovnfs daemon is not a fallback to Git. */
 export function creationBackend(settings: Settings): WorktreeBackend {
@@ -39,7 +40,7 @@ async function ovnfsLocations(cwd: string, settings?: Settings): Promise<Worktre
 
 function enclosing(cwd: string, locations: WorktreeLocation[]): WorktreeLocation | undefined {
 	let found: WorktreeLocation | undefined;
-	for (const location of locations) {
+	each(locations, location => {
 		if (
 			!location.removed &&
 			pathIsWithin(location.root, cwd) &&
@@ -47,17 +48,23 @@ function enclosing(cwd: string, locations: WorktreeLocation[]): WorktreeLocation
 		) {
 			found = location;
 		}
-	}
+	});
 	return found;
 }
 
 function originalRoot(cwd: string, locations: WorktreeLocation[]): string {
 	const visited = new Set<string>();
-	while (!visited.has(cwd)) {
-		visited.add(cwd);
-		const entry = enclosing(cwd, locations);
-		if (!entry) break;
-		cwd = entry.source;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (visited.has(cwd)) return BREAK;
+			visited.add(cwd);
+			const entry = enclosing(cwd, locations);
+			if (!entry) return BREAK;
+			cwd = entry.source;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return cwd;
 }

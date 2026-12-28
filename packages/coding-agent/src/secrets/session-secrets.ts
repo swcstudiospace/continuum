@@ -9,6 +9,7 @@ import { SECRET_ID_RE } from "./id";
 import { type NamedSecretEntry, SecretObfuscator } from "./obfuscator";
 import { cfgSecretsEnabled, isSecretsPasteEnabled, isSecretsScannerEnabled } from "./settings";
 import { UserSecretStore } from "./store";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A session's authorized values, independent of all other sessions using the same store. */
 export class SessionSecrets {
@@ -59,29 +60,33 @@ export class SessionSecrets {
 				return;
 			}
 			const ids = new Set<string>();
-			for (const entry of branch) {
+			each(branch, entry => {
 				if (entry.type === "message" && entry.message.role === "user" && entry.message.richText) {
-					for (const id of collectSecretIdsFromRichText(entry.message.richText)) if (!named.has(id)) ids.add(id);
+					each(collectSecretIdsFromRichText(entry.message.richText), id => {
+						if (!named.has(id)) ids.add(id);
+					});
 				} else if (
 					entry.type === "custom_message" &&
 					entry.customType === SKILL_PROMPT_MESSAGE_TYPE &&
 					entry.attribution === "user"
 				) {
 					const details = readSkillPromptDetails(entry.details);
-					if (!details) continue;
-					for (const rich of [details.richText, details.argsRichText]) {
-						if (!rich) continue;
-						for (const id of collectSecretIdsFromRichText(rich)) if (!named.has(id)) ids.add(id);
-					}
+					if (!details) return;
+					each([details.richText, details.argsRichText], rich => {
+						if (!rich) return;
+						each(collectSecretIdsFromRichText(rich), id => {
+							if (!named.has(id)) ids.add(id);
+						});
+					});
 				}
-			}
+			});
 			if (ids.size > 0) {
 				try {
 					const store = await this.store;
-					for (const id of ids) {
+					each(ids, id => {
 						const value = store.get(id);
 						if (value !== undefined) named.set(id, { id, value, ephemeral: false });
-					}
+					});
 				} catch {
 					logger.warn("Saved secrets could not be opened for this session");
 				}
@@ -95,9 +100,9 @@ export class SessionSecrets {
 		if (this.#closed) return;
 		this.#obfuscator = obfuscator;
 		this.#ephemeralIndex = 0;
-		for (const entry of obfuscator?.getNamedSecrets() ?? []) {
+		each(obfuscator?.getNamedSecrets() ?? [], entry => {
 			this.#ephemeralIndex = Math.max(this.#ephemeralIndex, entry.n ?? 0);
-		}
+		});
 	}
 
 	/** Rebuild scanner policy without changing the user-authorized set. */

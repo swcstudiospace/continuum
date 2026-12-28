@@ -34,6 +34,7 @@ import {
 	type VerbatimProbe,
 	type VerbatimProbeOutcome,
 } from "./score";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Probe family tag for live board updates. */
 export type SizeBenchProbeKind = "fact" | "verbatim";
@@ -187,9 +188,9 @@ async function runTarget(
 				return { ok: false, text: "", outputTokens: 0, cost: 0, error: "request aborted" };
 			}
 			let text = "";
-			for (const block of drained.message.content) {
+			each(drained.message.content, block => {
 				if (block.type === "text") text += block.text;
-			}
+			});
 			const tok =
 				Number.isFinite(drained.message.usage.output) && drained.message.usage.output > 0
 					? drained.message.usage.output

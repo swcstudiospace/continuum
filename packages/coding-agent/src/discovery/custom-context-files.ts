@@ -15,6 +15,7 @@ import type { LoadContext, LoadResult } from "../capability/types";
 import { cfgContextFilesExtra } from "../session/context-settings";
 import { worktreeOrigin } from "../worktree/worktrees";
 import { calculateDepth, createSourceMeta, loadStandaloneContextFiles } from "./helpers";
+import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const PROVIDER_ID = "custom-context";
 const DISPLAY_NAME = "Custom context files";
@@ -65,21 +66,23 @@ export async function loadCustomContextFiles(ctx: LoadContext): Promise<LoadResu
 	const warnings: string[] = [];
 	const seen = new Set<string>();
 
-	for (const name of names) {
+	await eachAsync(names, async name => {
 		const loaded = await loadStandaloneContextFiles(ctx, PROVIDER_ID, name);
 		if (loaded.warnings) warnings.push(...loaded.warnings);
-		for (const item of loaded.items) pushFile(items, seen, item);
-	}
+		each(loaded.items, item => {
+			pushFile(items, seen, item);
+		});
+	});
 
 	const origin = await worktreeOrigin(ctx.cwd, boundSettings());
 	const primary = origin ? path.resolve(origin) : undefined;
 	const walkRoot = ctx.repoRoot ? path.resolve(ctx.repoRoot) : undefined;
 	if (primary !== undefined && primary !== walkRoot) {
 		const depth = primaryDepth(ctx, primary);
-		for (const name of names) {
+		await eachAsync(names, async name => {
 			const candidate = path.join(primary, name);
 			const content = await readFile(candidate);
-			if (!content) continue;
+			if (!content) return;
 			pushFile(items, seen, {
 				path: candidate,
 				content,
@@ -88,15 +91,15 @@ export async function loadCustomContextFiles(ctx: LoadContext): Promise<LoadResu
 				additive: true,
 				_source: createSourceMeta(PROVIDER_ID, candidate, "project"),
 			});
-		}
+		});
 	}
 
 	if (includeAgentDir) {
 		const agentDir = ctx.agentDir ?? getAgentDir();
-		for (const name of names) {
+		await eachAsync(names, async name => {
 			const candidate = path.join(agentDir, name);
 			const content = await readFile(candidate);
-			if (!content) continue;
+			if (!content) return;
 			pushFile(items, seen, {
 				path: candidate,
 				content,
@@ -104,7 +107,7 @@ export async function loadCustomContextFiles(ctx: LoadContext): Promise<LoadResu
 				additive: true,
 				_source: createSourceMeta(PROVIDER_ID, candidate, "user"),
 			});
-		}
+		});
 	}
 
 	return { items, warnings };

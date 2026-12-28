@@ -31,6 +31,7 @@ import {
 } from "./public-protocol";
 import { cfgLiveApiKey, cfgLiveEndpoint, type LiveProviderChoice } from "./settings";
 import { type LiveVoice, matchLiveVoice } from "./voices";
+import { type Returned, each, first, iterateAsync, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const SIGNALING_URL = `${CODEX_BASE_URL}/codex/realtime/calls?intent=quicksilver&architecture=avas`;
 /** The account's live voices, as the Codex voice picker lists them. */
@@ -327,12 +328,12 @@ function liveSessionHeaders(
 function parseLiveVoices(body: unknown): LiveVoice[] {
 	const voices: LiveVoice[] = [];
 	if (!isRecord(body) || !Array.isArray(body.voices)) return voices;
-	for (const entry of body.voices) {
-		if (!isRecord(entry) || typeof entry.voice !== "string") continue;
+	each(body.voices, entry => {
+		if (!isRecord(entry) || typeof entry.voice !== "string") return;
 		const voice = entry.voice.trim();
-		if (!voice) continue;
+		if (!voice) return;
 		voices.push({ voice, name: typeof entry.name === "string" ? entry.name : voice });
-	}
+	});
 	return voices;
 }
 
@@ -618,68 +619,87 @@ export class LiveTransport implements LiveCall {
 		const credentials = liveEndpointHeaders(endpoint);
 		let url = new URL(liveEndpointCallsUrl(endpoint.baseUrl));
 		const origin = url.origin;
-		for (let redirects = 0; ; redirects++) {
-			this.#options.signal?.throwIfAborted();
-			const response = await fetch(url, {
-				method: "POST",
-				headers: { ...credentials, "Content-Type": "application/sdp" },
-				body: offer,
-				redirect: "manual",
-				proxy: getProxyForUrl(LIVE_ENDPOINT_PROXY, url),
-				signal: this.#options.signal,
-			});
-			const location = response.headers.get("location");
-			if (response.status >= 300 && response.status < 400) {
-				await response.body?.cancel();
-				const target = location ? new URL(location, url) : undefined;
-				const preservesPost = response.status === 307 || response.status === 308;
-				if (!target || !preservesPost || target.origin !== origin || redirects >= MAX_ENDPOINT_REDIRECTS) {
-					throw new LiveSignalingError(
-						response.status,
-						`Live endpoint signaling was redirected (${response.status}) to ${location ?? "nowhere"}; ` +
-							"only same-origin 307/308 redirects are followed",
-					);
-				}
-				url = target;
-				continue;
-			}
-			const answer = await response.text();
-			if (!response.ok) {
-				const detail = boundedErrorBody(answer, response.statusText);
-				throw new LiveSignalingError(
-					response.status,
-					`Live endpoint signaling failed (${response.status}): ${detail}`,
-				);
-			}
-			if (!answer.trim()) {
-				throw new LiveSignalingError(response.status, "Live endpoint signaling returned an empty SDP answer");
-			}
-			const callId = parseLiveEndpointCallId(location);
-			if (!callId) {
-				throw new LiveSignalingError(response.status, "Live endpoint signaling returned no call ID in Location");
-			}
-			logger.debug("Live signaling succeeded", { callId, server: url.origin });
-			const sideband = {
-				url: liveEndpointSidebandUrl(endpoint.baseUrl, callId),
-				headers: credentials,
-				proxyScope: LIVE_ENDPOINT_PROXY,
-			};
-			return { answer, sideband };
+		{
+			let redirects = 0;
+			return (
+				await unfoldAsync(async (): Promise<Returned<LiveSignalingResult> | undefined> => {
+					this.#options.signal?.throwIfAborted();
+					const response = await fetch(url, {
+						method: "POST",
+						headers: { ...credentials, "Content-Type": "application/sdp" },
+						body: offer,
+						redirect: "manual",
+						proxy: getProxyForUrl(LIVE_ENDPOINT_PROXY, url),
+						signal: this.#options.signal,
+					});
+					const location = response.headers.get("location");
+					if (response.status >= 300 && response.status < 400) {
+						await response.body?.cancel();
+						const target = location ? new URL(location, url) : undefined;
+						const preservesPost = response.status === 307 || response.status === 308;
+						if (!target || !preservesPost || target.origin !== origin || redirects >= MAX_ENDPOINT_REDIRECTS) {
+							throw new LiveSignalingError(
+								response.status,
+								`Live endpoint signaling was redirected (${response.status}) to ${location ?? "nowhere"}; ` +
+									"only same-origin 307/308 redirects are followed",
+							);
+						}
+						url = target;
+						{
+							redirects++;
+							return;
+						}
+					}
+					const answer = await response.text();
+					if (!response.ok) {
+						const detail = boundedErrorBody(answer, response.statusText);
+						throw new LiveSignalingError(
+							response.status,
+							`Live endpoint signaling failed (${response.status}): ${detail}`,
+						);
+					}
+					if (!answer.trim()) {
+						throw new LiveSignalingError(response.status, "Live endpoint signaling returned an empty SDP answer");
+					}
+					const callId = parseLiveEndpointCallId(location);
+					if (!callId) {
+						throw new LiveSignalingError(
+							response.status,
+							"Live endpoint signaling returned no call ID in Location",
+						);
+					}
+					logger.debug("Live signaling succeeded", { callId, server: url.origin });
+					const sideband = {
+						url: liveEndpointSidebandUrl(endpoint.baseUrl, callId),
+						headers: credentials,
+						proxyScope: LIVE_ENDPOINT_PROXY,
+					};
+					return returning({ answer, sideband });
+				})
+			).value;
 		}
 	}
 
 	async #connectSideband(sideband: LiveSideband): Promise<void> {
 		let failure = new Error(`${this.#label} ${this.#channel} connection failed`);
-		for (let attempt = 0; attempt < SIDEBAND_CONNECT_ATTEMPTS; attempt++) {
-			this.#options.signal?.throwIfAborted();
-			try {
-				await this.#openSideband(sideband);
-				return;
-			} catch (cause) {
-				failure = toError(cause);
-				if (this.#options.signal?.aborted) throw abortReason(this.#options.signal);
-				if (attempt + 1 < SIDEBAND_CONNECT_ATTEMPTS) await Bun.sleep(200 * 2 ** attempt);
-			}
+		{
+			const walked = await iterateAsync(
+				0 as number,
+				attempt => attempt < SIDEBAND_CONNECT_ATTEMPTS,
+				attempt => attempt + 1,
+				async (attempt: number) => {
+					this.#options.signal?.throwIfAborted();
+					try {
+						await this.#openSideband(sideband);
+						return returning(undefined);
+					} catch (cause) {
+						failure = toError(cause);
+						if (this.#options.signal?.aborted) throw abortReason(this.#options.signal);
+						if (attempt + 1 < SIDEBAND_CONNECT_ATTEMPTS) await Bun.sleep(200 * 2 ** attempt);
+					}
+				},
+			);
+			if (walked) return walked.value;
 		}
 		throw failure;
 	}
@@ -805,12 +825,12 @@ export class LiveTransport implements LiveCall {
 	#handleSidebandEvent(payload: string): void {
 		if (this.#state === "closed") return;
 		if (this.#adapter) {
-			for (const event of this.#adapter.receive(payload)) {
+			each(this.#adapter.receive(payload), event => {
 				if (event.type === "input_transcript.added" || event.type === "output_transcript.added") {
 					this.#armTurnQuiet();
 				}
 				this.#dispatchEvent(event);
-			}
+			});
 			return;
 		}
 		const event = parseLiveServerEvent(payload);
@@ -823,7 +843,9 @@ export class LiveTransport implements LiveCall {
 		this.#turnQuiet = setTimeout(() => {
 			this.#turnQuiet = undefined;
 			if (this.#state === "closed" || !this.#adapter) return;
-			for (const event of this.#adapter.endTurns()) this.#dispatchEvent(event);
+			each(this.#adapter.endTurns(), event => {
+				this.#dispatchEvent(event);
+			});
 		}, STENCIL_TURN_QUIET_MS);
 		this.#turnQuiet.unref?.();
 	}
@@ -869,11 +891,14 @@ export class LiveTransport implements LiveCall {
 	#flushPendingEvents(): void {
 		if (this.#pendingEvents.length === 0) return;
 		const pending = this.#pendingEvents.splice(0);
-		for (const event of pending) {
-			if (this.#state !== "connected") return;
-			try {
-				this.#options.callbacks.onEvent(event);
-			} catch {}
+		{
+			const walked1 = first(pending, event => {
+				if (this.#state !== "connected") return returning(undefined);
+				try {
+					this.#options.callbacks.onEvent(event);
+				} catch {}
+			});
+			if (walked1) return walked1.value;
 		}
 	}
 

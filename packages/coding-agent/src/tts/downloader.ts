@@ -2,6 +2,7 @@ import { pinnedHubFilesReady } from "../downloads/pinned-hub-files";
 import { getTtsModelDir } from "./checkpoint";
 import { getTtsLocalModelSpec } from "./models";
 import { ttsClient } from "./tts-client";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface TtsDownloadProgress {
 	stage: string;
@@ -42,7 +43,9 @@ export async function downloadTtsModel(
 			if (event.file === undefined || event.loaded === undefined) return;
 			fileBytes.set(event.file, event.loaded);
 			let loaded = 0;
-			for (const bytes of fileBytes.values()) loaded += bytes;
+			each(fileBytes.values(), bytes => {
+				loaded += bytes;
+			});
 			onProgress?.({ stage: `Downloading ${spec.label}`, percent: Math.round((loaded / totalBytes) * 100) });
 		},
 	});

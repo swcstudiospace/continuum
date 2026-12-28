@@ -12,6 +12,7 @@ import type { MCPRequestOptions, MCPTransport } from "../types";
 import type { McpRemoteSpec } from "./contract";
 import { mcpFetch } from "./header-policy";
 import { answerServerRequest, settleJsonRpcResponse } from "./stdio-upstream";
+import { each, forAwait } from "@oh-my-pi/pi-continuum/unfold";
 
 interface PendingRequest {
 	resolve(value: unknown): void;
@@ -152,7 +153,7 @@ export class SseUpstream implements MCPTransport {
 	): Promise<void> {
 		let endpointReceived = false;
 		try {
-			for await (const event of readSseEvents(body, signal)) {
+			await forAwait(readSseEvents(body, signal), async event => {
 				if (event.event === "endpoint") {
 					if (!this.#endpointUrl) {
 						const endpointUrl = new URL(event.data, this.#spec.url);
@@ -167,9 +168,9 @@ export class SseUpstream implements MCPTransport {
 						endpointReceived = true;
 						endpointReady.resolve();
 					}
-					continue;
+					return;
 				}
-				if (event.data === "" || event.data === "[DONE]") continue;
+				if (event.data === "" || event.data === "[DONE]") return;
 
 				let payload: unknown;
 				try {
@@ -177,8 +178,10 @@ export class SseUpstream implements MCPTransport {
 				} catch {
 					throw new SyntaxError(`Legacy SSE message event contained non-JSON data: ${event.data}`);
 				}
-				for (const message of Array.isArray(payload) ? payload : [payload]) this.#dispatchMessage(message);
-			}
+				each(Array.isArray(payload) ? payload : [payload], message => {
+					this.#dispatchMessage(message);
+				});
+			});
 			if (!endpointReceived) {
 				endpointReady.reject(
 					signal.aborted
@@ -340,7 +343,9 @@ export class SseUpstream implements MCPTransport {
 	#rejectPending(error: Error): void {
 		const pending = [...this.#pending.values()];
 		this.#pending.clear();
-		for (const entry of pending) entry.reject(error);
+		each(pending, entry => {
+			entry.reject(error);
+		});
 	}
 
 	/** Abort the stream and every in-flight POST; pending requests reject with the close reason. Idempotent. */

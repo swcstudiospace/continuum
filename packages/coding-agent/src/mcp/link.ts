@@ -35,6 +35,7 @@ import {
 	type MCPRoot,
 	type MCPTransport,
 } from "./types";
+import { type Break, BREAK, each, returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const LISTEN_METHOD = "subscriptions/listen";
 const CANCELLED_METHOD = "notifications/cancelled";
@@ -325,7 +326,9 @@ export class HostLink implements MCPTransport {
 	}
 
 	#failPending(error: MCPTransportError): void {
-		for (const [, pending] of this.#pending) pending.reject(error);
+		each(this.#pending, ([, pending]) => {
+			pending.reject(error);
+		});
 	}
 
 	/** @throws when `generation` was superseded: the caller's work is for an attachment nobody wants any more. */
@@ -389,7 +392,9 @@ export class HostLink implements MCPTransport {
 		this.#everAttached = true;
 		host.tunnel.start(
 			chunk => {
-				for (const line of decoder.push(chunk)) this.#receive(attached, line);
+				each(decoder.push(chunk), line => {
+					this.#receive(attached, line);
+				});
 			},
 			reason => this.#lost(attached, reason),
 		);
@@ -519,15 +524,25 @@ export class HostLink implements MCPTransport {
 	async #drain(attached: Attached): Promise<void> {
 		attached.draining = true;
 		try {
-			for (;;) {
-				await attached.host.tunnel.drained();
-				let full = false;
-				while (!full) {
-					const next = attached.backlog.shift();
-					if (next === undefined) break;
-					full = !attached.host.tunnel.send(next.line);
-				}
-				if (!full) return;
+			{
+				return (
+					await unfoldAsync(async () => {
+						await attached.host.tunnel.drained();
+						let full = false;
+						{
+							const spin = (budget: number): Break | undefined => {
+								if (full) return BREAK;
+								const next = attached.backlog.shift();
+								if (next === undefined) return BREAK;
+								full = !attached.host.tunnel.send(next.line);
+
+								return budget === 0 ? undefined : spin(budget - 1);
+							};
+							unfold(() => spin(64));
+						}
+						if (!full) return returning(undefined);
+					})
+				).value;
 			}
 		} catch (error) {
 			logger.debug("MCP host tunnel write failed", { path: `mcp:${this.#name}`, error });
@@ -700,7 +715,10 @@ export class HostLink implements MCPTransport {
 		const signal = options?.signal;
 		const startedAt = Date.now();
 		// A newer attachment may start being taken while this one is awaited.
-		while (this.#retaking) await this.#awaitShared(this.#retaking, signal, deadline.timeoutMs, startedAt);
+		await unfoldAsync(async () => {
+			if (!this.#retaking) return BREAK;
+			await this.#awaitShared(this.#retaking, signal, deadline.timeoutMs, startedAt);
+		});
 		const attached = this.#attached;
 		if (!attached) throw this.#notConnected();
 		if (signal?.aborted) throw abortReason(signal);

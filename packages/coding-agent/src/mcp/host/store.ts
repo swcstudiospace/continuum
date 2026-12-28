@@ -15,6 +15,7 @@ import * as path from "node:path";
 import { isRecord, logger, stableStringifyJson } from "@oh-my-pi/pi-utils";
 import { MCP_CLIENT_CAPABILITIES, MCPMeta } from "../protocol";
 import type { McpEra } from "./contract";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const SCHEMA_VERSION = 2;
 const DB_FILE = "cache.db";
@@ -147,7 +148,9 @@ function openStoreDatabase(file: string): Database {
 		logger.warn("MCP store corrupt; rebuilding", { file, error: String(error) });
 	}
 	try {
-		for (const suffix of ["", "-wal", "-shm"]) fs.rmSync(file + suffix, { force: true });
+		each(["", "-wal", "-shm"], suffix => {
+			fs.rmSync(file + suffix, { force: true });
+		});
 		return openDatabase(file);
 	} catch (error) {
 		logger.warn("MCP store unavailable; caching in memory", { file, error: String(error) });
@@ -246,14 +249,14 @@ export class McpStore {
 	 * whatever capabilities their requests declared.
 	 */
 	invalidate(key: string, methods: readonly string[], params?: string): void {
-		for (const method of methods) {
+		each(methods, method => {
 			if (params === undefined) this.#db.run("DELETE FROM results WHERE key = ? AND method = ?", [key, method]);
 			else
 				this.#db.run(
 					"DELETE FROM results WHERE key = ?1 AND method = ?2 AND (params = ?3 OR substr(params, 1, length(?4)) = ?4)",
 					[key, method, params, `${params}\n`],
 				);
-		}
+		});
 	}
 
 	/** Release the database; the next use opens it again. */

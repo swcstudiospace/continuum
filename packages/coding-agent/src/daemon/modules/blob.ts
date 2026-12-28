@@ -36,6 +36,7 @@ import { readBlobBrokerSavingsStatus } from "../../blob-broker/savings";
 import { lineReader } from "../../utils/line-reader";
 import type { DaemonModule, ModuleContext, ModuleTunnel, ModuleUnit } from "../module";
 import type { UnitPolicy } from "../protocol";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** How long a staged upload waits for its next slice or its `blob` call. */
 const UPLOAD_IDLE_MS = 60_000;
@@ -124,7 +125,9 @@ class RenderPeer {
 	close(): void {
 		if (this.#closed) return;
 		this.#closed = true;
-		for (const pending of this.#pending.values()) pending.reject(new Error("owning session disconnected"));
+		each(this.#pending.values(), pending => {
+			pending.reject(new Error("owning session disconnected"));
+		});
 		this.#pending.clear();
 		this.#tunnel.close();
 	}
@@ -365,9 +368,13 @@ class BlobUnit implements ModuleUnit {
 	async stop(reason: string): Promise<void> {
 		if (this.#stopped) return;
 		this.#stopped = true;
-		for (const peer of this.#peers.values()) peer.close();
+		each(this.#peers.values(), peer => {
+			peer.close();
+		});
 		this.#peers.clear();
-		for (const staged of this.#uploads.values()) clearTimeout(staged.timer);
+		each(this.#uploads.values(), staged => {
+			clearTimeout(staged.timer);
+		});
 		this.#uploads.clear();
 		// Stopping flushes the persisted URL index rather than losing the debounced write.
 		this.#backend.stop();

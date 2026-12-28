@@ -12,6 +12,7 @@ import { type SSHHost, sshCapability } from "../capability/ssh";
 import type { LoadContext, LoadResult, SourceMeta } from "../capability/types";
 import { expandTilde } from "../tools/path-utils";
 import { createSourceMeta, expandEnvVarsDeep } from "./helpers";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const PROVIDER_ID = "ssh-json";
 const DISPLAY_NAME = "SSH Config";
@@ -107,18 +108,18 @@ async function loadSshJsonFile(
 	}
 
 	const source = createSourceMeta(PROVIDER_ID, filePath, level);
-	for (const [name, rawHost] of Object.entries(config.hosts)) {
+	each(Object.entries(config.hosts), ([name, rawHost]) => {
 		if (!name.trim()) {
 			warnings.push(`Invalid SSH host name in ${filePath}`);
-			continue;
+			return;
 		}
 		if (!rawHost || typeof rawHost !== "object") {
 			warnings.push(`Invalid host entry in ${filePath}: ${name}`);
-			continue;
+			return;
 		}
 		const host = normalizeHost(name, rawHost, source, ctx.home, warnings);
 		if (host) items.push(host);
-	}
+	});
 
 	return {
 		items,

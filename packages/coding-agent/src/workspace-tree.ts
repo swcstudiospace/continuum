@@ -5,6 +5,7 @@ import { FileType, type GlobMatch, listWorkspace } from "@oh-my-pi/pi-natives";
 import { sanitizeDisplayWarning, TRUNCATE_LENGTHS } from "./utils/render-utils";
 import { truncateToWidth } from "./utils/text-width";
 import { formatAge, formatBytes } from "@oh-my-pi/pi-utils";
+import { type Break, BREAK, each, eachAsync, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Defaults for the workspace tree shown in the system prompt. */
 const WORKSPACE_DEFAULTS = {
@@ -222,12 +223,12 @@ function assembleTree(rootPath: string, entries: readonly GlobMatch[], opts: Ass
 		if (bucket) bucket.push(node);
 		else byParent.set(parentPath, [node]);
 	};
-	for (const entry of entries) {
+	each(entries, entry => {
 		addNode(entry.path, entry.fileType === FileType.Dir, entry.mtime ?? 0, entry.size ?? 0, undefined);
-	}
-	for (const entry of opts.special ?? []) {
+	});
+	each(opts.special ?? [], entry => {
 		addNode(entry.path, false, entry.mtimeMs, 0, entry.kind);
-	}
+	});
 
 	const root: Node = {
 		name: ".",
@@ -241,21 +242,27 @@ function assembleTree(rootPath: string, entries: readonly GlobMatch[], opts: Ass
 
 	let truncated = opts.nativeTruncated;
 	const stack: Array<{ node: Node; relPath: string }> = [{ node: root, relPath: "" }];
-	while (stack.length > 0) {
-		const { node, relPath } = stack.pop()!;
-		const all = (byParent.get(relPath) ?? []).slice().sort(byRecency);
-		const limit = node.depth === 0 ? opts.rootLimit : opts.perDirLimit;
-		if (limit !== null && all.length > limit) {
-			node.children = limit <= 1 ? all.slice(0, Math.max(0, limit)) : [...all.slice(0, limit - 1), all.at(-1)!];
-			node.droppedCount = all.length - limit;
-			truncated = true;
-		} else {
-			node.children = all;
-		}
-		for (const child of node.children) {
-			if (!child.isDir) continue;
-			stack.push({ node: child, relPath: relPath ? `${relPath}/${child.name}` : child.name });
-		}
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(stack.length > 0)) return BREAK;
+			const { node, relPath } = stack.pop()!;
+			const all = (byParent.get(relPath) ?? []).slice().sort(byRecency);
+			const limit = node.depth === 0 ? opts.rootLimit : opts.perDirLimit;
+			if (limit !== null && all.length > limit) {
+				node.children = limit <= 1 ? all.slice(0, Math.max(0, limit)) : [...all.slice(0, limit - 1), all.at(-1)!];
+				node.droppedCount = all.length - limit;
+				truncated = true;
+			} else {
+				node.children = all;
+			}
+			each(node.children, child => {
+				if (!child.isDir) return;
+				stack.push({ node: child, relPath: relPath ? `${relPath}/${child.name}` : child.name });
+			});
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 
 	const rawLines: RenderedLine[] = [];
@@ -318,14 +325,18 @@ function renderNode(node: Node, formatNodeAge: (mtimeMs: number) => string, out:
 	}
 
 	if (node.droppedCount === 0) {
-		for (const child of node.children) renderNode(child, formatNodeAge, out);
+		each(node.children, child => {
+			renderNode(child, formatNodeAge, out);
+		});
 		return;
 	}
 
 	// Layout: recent children, then "… N more" marker, then the oldest child.
 	const recent = node.children.slice(0, -1);
 	const oldest = node.children.at(-1);
-	for (const child of recent) renderNode(child, formatNodeAge, out);
+	each(recent, child => {
+		renderNode(child, formatNodeAge, out);
+	});
 	const childDepth = node.depth + 1;
 	out.push({
 		label: `${"  ".repeat(childDepth)}- … ${node.droppedCount} more`,
@@ -397,10 +408,10 @@ async function listSpecialEntries(
 ): Promise<SpecialEntry[]> {
 	if (process.platform === "win32" || maxDepth < 1) return [];
 	const dirs = [""];
-	for (const entry of entries) {
-		if (entry.fileType !== FileType.Dir || unreadable.has(entry.path)) continue;
+	each(entries, entry => {
+		if (entry.fileType !== FileType.Dir || unreadable.has(entry.path)) return;
 		if (entry.path.split("/").length < maxDepth) dirs.push(entry.path);
-	}
+	});
 	const perDir = await Promise.all(
 		dirs.map(async relDir => {
 			const absDir = relDir ? path.join(rootPath, relDir) : rootPath;
@@ -413,16 +424,16 @@ async function listSpecialEntries(
 				return [];
 			}
 			const found: SpecialEntry[] = [];
-			for (const dirent of dirents) {
+			await eachAsync(dirents, async dirent => {
 				const kind = specialKindOf(dirent);
-				if (!kind) continue;
+				if (!kind) return;
 				const stat = await fs.lstat(path.join(absDir, dirent.name)).catch(() => undefined);
 				found.push({
 					path: relDir ? `${relDir}/${dirent.name}` : dirent.name,
 					kind,
 					mtimeMs: stat?.mtimeMs ?? 0,
 				});
-			}
+			});
 			return found;
 		}),
 	);

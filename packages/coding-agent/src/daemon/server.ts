@@ -53,6 +53,7 @@ import {
 import { DaemonStartError, recordStartFailure } from "./start-failure";
 import { DaemonStore } from "./store";
 import { type UnitConnection, UnitTable } from "./units";
+import { type Returned, each, eachAsync, forInKeys, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Control lines carry whole launch environments; tunnels are unframed. */
 const MAX_FRAME_BYTES = 16 * 1024 * 1024;
@@ -109,7 +110,9 @@ class ConnectionTunnel implements ModuleTunnel {
 		this.#onClose = onClose;
 		const pending = this.#pending;
 		this.#pending = [];
-		for (const chunk of pending) onData(chunk);
+		each(pending, chunk => {
+			onData(chunk);
+		});
 		if (this.#closed) onClose();
 	}
 
@@ -281,7 +284,9 @@ class Daemon {
 		this.#server = undefined;
 		await this.#touch?.close();
 		this.#touch = undefined;
-		for (const connection of this.#connections) connection.connection.destroy();
+		each(this.#connections, connection => {
+			connection.connection.destroy();
+		});
 		this.#connections.clear();
 	}
 
@@ -298,7 +303,9 @@ class Daemon {
 
 	#onClose(state: DaemonConnection): void {
 		this.#connections.delete(state);
-		for (const controller of state.inFlight.values()) controller.abort();
+		each(state.inFlight.values(), controller => {
+			controller.abort();
+		});
 		state.inFlight.clear();
 		state.tunnel?.ended();
 		if (state.hello) this.#units.disconnected(state);
@@ -504,10 +511,10 @@ class Daemon {
 		const [command, ...rest] = hello.client.exe;
 		const application = Bun.which(command) ?? command;
 		const env: Record<string, string> = {};
-		for (const name in process.env) {
+		each(forInKeys(process.env), name => {
 			const value = process.env[name];
 			if (value !== undefined) env[name] = value;
-		}
+		});
 		env[DAEMON_RESUME_ENV] = "1";
 		// Output read from here on would have no log to land in: leave it in the pipes for the successor.
 		await this.#units.pauseOutput();
@@ -580,20 +587,24 @@ class Daemon {
  */
 async function acquireDaemonLock(retryMs: number): Promise<FileLock | undefined> {
 	const deadline = Date.now() + retryMs;
-	for (;;) {
-		const lock = FileLock.tryAcquire(daemonLockPath());
-		if (lock.acquired) {
-			const handover = await liveHandover();
-			if (handover === undefined || handover.pid === process.pid) {
-				await fs.rm(daemonHandoverPath(), { force: true });
-				return lock;
-			}
-			lock.release();
-			logger.debug("Another omp daemon is re-executing; stepping aside", { pid: handover.pid });
-			return undefined;
-		}
-		if (Date.now() >= deadline) return undefined;
-		await Bun.sleep(25);
+	{
+		return (
+			await unfoldAsync(async (): Promise<Returned<FileLock | undefined> | undefined> => {
+				const lock = FileLock.tryAcquire(daemonLockPath());
+				if (lock.acquired) {
+					const handover = await liveHandover();
+					if (handover === undefined || handover.pid === process.pid) {
+						await fs.rm(daemonHandoverPath(), { force: true });
+						return returning(lock);
+					}
+					lock.release();
+					logger.debug("Another omp daemon is re-executing; stepping aside", { pid: handover.pid });
+					return returning(undefined);
+				}
+				if (Date.now() >= deadline) return returning(undefined);
+				await Bun.sleep(25);
+			})
+		).value;
 	}
 }
 
@@ -628,11 +639,11 @@ export async function startDaemonFromEnvironment(): Promise<void> {
 			await daemon.start();
 			started = true;
 			// Best-effort: a launch record that cannot be removed must not tear down a daemon that is serving.
-			for (const record of [daemonStartFailurePath(), daemonLaunchClaimPath()]) {
+			await eachAsync([daemonStartFailurePath(), daemonLaunchClaimPath()], async record => {
 				await fs.rm(record, { force: true }).catch(error => {
 					logger.warn("Could not remove a daemon launch record", { record, error: errorMessage(error) });
 				});
-			}
+			});
 			await daemon.finished;
 		} finally {
 			cancelCleanup();

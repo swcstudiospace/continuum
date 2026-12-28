@@ -33,6 +33,18 @@ import type {
 	MCPToolDefinition,
 } from "./types";
 import type { MCPContent } from "../tools/details/mcp";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first,
+	forInKeys,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Options of an {@link MCPReconnect}. */
 export interface MCPReconnectOptions {
@@ -153,17 +165,17 @@ function omitUnusedOptionalArgs(args: MCPToolArgs, inputSchema: MCPToolDefinitio
 
 	let cleaned: MCPToolArgs | undefined;
 	const required = new Set(inputSchema.required ?? []);
-	for (const [key, value] of Object.entries(args)) {
+	each(Object.entries(args), ([key, value]) => {
 		if (
 			required.has(key) ||
 			!Object.hasOwn(properties, key) ||
 			!isUnusedOptionalPlaceholder(value, properties[key], inputSchema)
 		) {
-			continue;
+			return;
 		}
 		cleaned ??= { ...args };
 		delete cleaned[key];
-	}
+	});
 
 	return cleaned ?? args;
 }
@@ -218,25 +230,34 @@ async function resolveOutboundUrlArgs(
 
 	if (Array.isArray(value)) {
 		let resolved: unknown[] | undefined;
-		for (let index = 0; index < value.length; index++) {
-			const item = value[index];
-			const next = await resolveOutboundUrlArgs(item, context, seen);
-			if (next === item && !resolved) continue;
-			resolved ??= value.slice();
-			resolved[index] = next;
+		{
+			let index = 0;
+			await unfoldAsync(async () => {
+				if (!(index < value.length)) return BREAK;
+				const item = value[index];
+				const next = await resolveOutboundUrlArgs(item, context, seen);
+				if (next === item && !resolved) {
+					index++;
+					return;
+				}
+				resolved ??= value.slice();
+				resolved[index] = next;
+
+				index++;
+			});
 		}
 		return resolved ?? value;
 	}
 
 	const input = value as Record<string, unknown>;
 	let resolved: Record<string, unknown> | undefined;
-	for (const key in input) {
+	await eachAsync(forInKeys(input), async key => {
 		const item = input[key];
 		const next = await resolveOutboundUrlArgs(item, context, seen);
-		if (next === item && !resolved) continue;
+		if (next === item && !resolved) return;
 		resolved ??= { ...input };
 		resolved[key] = next;
-	}
+	});
 	return resolved ?? value;
 }
 
@@ -318,7 +339,7 @@ async function formatMCPContent(
 		text += text ? `\n\n${value}` : value;
 	};
 
-	for (const item of content) {
+	await eachAsync(content, async item => {
 		switch (item.type) {
 			case "text":
 				appendText(item.text);
@@ -352,7 +373,7 @@ async function formatMCPContent(
 				break;
 			}
 		}
-	}
+	});
 	flushText();
 	return blocks.length > 0 ? blocks : [{ type: "text", text: "" }];
 }
@@ -404,19 +425,22 @@ function structuredContentAlreadyInText(structured: unknown, content: MCPContent
 			: undefined;
 	const wrappedItems = Array.isArray(wrapped) ? wrapped : undefined;
 	const blocks: Array<{ trimmed: string; parsed: unknown }> = [];
-	for (const item of content) {
-		if (item.type !== "text") continue;
-		const trimmed = item.text.trim();
-		if (trimmed.length === 0) continue;
-		let parsed: unknown;
-		try {
-			parsed = JSON.parse(trimmed);
-		} catch {
-			parsed = undefined;
-		}
-		if (textCarries(trimmed, parsed, structured)) return true;
-		if (wrapped !== undefined && textCarries(trimmed, parsed, wrapped)) return true;
-		blocks.push({ trimmed, parsed });
+	{
+		const walked = first(content, (item): Returned<boolean> | undefined => {
+			if (item.type !== "text") return;
+			const trimmed = item.text.trim();
+			if (trimmed.length === 0) return;
+			let parsed: unknown;
+			try {
+				parsed = JSON.parse(trimmed);
+			} catch {
+				parsed = undefined;
+			}
+			if (textCarries(trimmed, parsed, structured)) return returning(true);
+			if (wrapped !== undefined && textCarries(trimmed, parsed, wrapped)) return returning(true);
+			blocks.push({ trimmed, parsed });
+		});
+		if (walked) return walked.value;
 	}
 	return (
 		wrappedItems !== undefined &&
@@ -755,10 +779,18 @@ export function canonicalMCPToolNameCandidates(name: string): string[] {
 	// inventing one, and requiring the halves to survive sanitization would drop
 	// exactly the names that need recovering. Only a genuinely absent half
 	// (`mcp____bank`, `mcp__srv__`) describes no split at all.
-	for (let boundary = suffix.indexOf("__"); boundary >= 0; boundary = suffix.indexOf("__", boundary + 1)) {
-		const serverName = suffix.slice(0, boundary);
-		const toolName = suffix.slice(boundary + 2);
-		if (serverName.length > 0 && toolName.length > 0) add(createMCPToolName(serverName, toolName));
+	{
+		let boundary = suffix.indexOf("__");
+		const spin = (budget: number): Break | undefined => {
+			if (!(boundary >= 0)) return BREAK;
+			const serverName = suffix.slice(0, boundary);
+			const toolName = suffix.slice(boundary + 2);
+			if (serverName.length > 0 && toolName.length > 0) add(createMCPToolName(serverName, toolName));
+
+			boundary = suffix.indexOf("__", boundary + 1);
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	// The whole-suffix candidate has no boundary, so there is no minted fallback
 	// shape to reproduce: a suffix that sanitizes away is a dead end.
@@ -802,10 +834,10 @@ export function resolveMCPToolAlias<T extends { readonly name: string }>(
 	lookup: (candidate: string) => T | undefined,
 ): T | undefined {
 	const matches: T[] = [];
-	for (const candidate of canonicalMCPToolNameCandidates(name)) {
+	each(canonicalMCPToolNameCandidates(name), candidate => {
 		const match = lookup(candidate);
 		if (match !== undefined && !matches.some(seen => seen.name === match.name)) matches.push(match);
-	}
+	});
 	return matches.length === 1 ? matches[0] : undefined;
 }
 
@@ -833,20 +865,20 @@ export function deduplicateMCPToolsByName<T extends MCPToolOriginSource>(tools: 
 	const deduplicated: T[] = [];
 	const registered = new Map<string, { tool: T; originKey: string; index: number }>();
 
-	for (const tool of tools) {
+	each(tools, tool => {
 		const originKey = getMCPToolOriginKey(tool);
 		if (originKey === undefined) {
 			deduplicated.push(tool);
-			continue;
+			return;
 		}
 		const existing = registered.get(tool.name);
 		if (!existing) {
 			registered.set(tool.name, { tool, originKey, index: deduplicated.length });
 			deduplicated.push(tool);
-			continue;
+			return;
 		}
 
-		if (existing.originKey === originKey) continue;
+		if (existing.originKey === originKey) return;
 
 		// Deterministic winner regardless of encounter order across reconnects.
 		const keepExisting = existing.originKey < originKey;
@@ -864,7 +896,7 @@ export function deduplicateMCPToolsByName<T extends MCPToolOriginSource>(tools: 
 			ignoredServer: loser.mcpServerName,
 			ignoredTool: loser.mcpToolName,
 		});
-	}
+	});
 
 	return deduplicated;
 }

@@ -25,6 +25,8 @@
  */
 
 /** Minimum length before the very first segment may cut at a sentence boundary. */
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 const FIRST_SEGMENT_MIN = 12;
 /** Buffer length past which the first segment may cut at a clause boundary instead. */
 const FIRST_CLAUSE_MIN = 40;
@@ -110,13 +112,30 @@ function normalizeSpeakable(raw: string): string {
  */
 function findSentenceCut(text: string, min: number): number {
 	SENTENCE_BOUNDARY_RE.lastIndex = 0;
-	for (let match = SENTENCE_BOUNDARY_RE.exec(text); match; match = SENTENCE_BOUNDARY_RE.exec(text)) {
-		const cut = match.index + match[0].length;
-		if (cut < min) continue;
-		const head = text.slice(0, cut);
-		if (ABBREVIATION_RE.test(head.trimEnd())) continue;
-		if ((head.match(/`/g)?.length ?? 0) % 2 !== 0) continue;
-		return cut;
+	{
+		let match = SENTENCE_BOUNDARY_RE.exec(text);
+		const spin = (budget: number): Returned<number> | Break | undefined => {
+			if (!match) return BREAK;
+			const cut = match.index + match[0].length;
+			if (cut < min) {
+				match = SENTENCE_BOUNDARY_RE.exec(text);
+				return budget === 0 ? undefined : spin(budget - 1);
+			}
+			const head = text.slice(0, cut);
+			if (ABBREVIATION_RE.test(head.trimEnd())) {
+				match = SENTENCE_BOUNDARY_RE.exec(text);
+				return budget === 0 ? undefined : spin(budget - 1);
+			}
+			if ((head.match(/`/g)?.length ?? 0) % 2 !== 0) {
+				match = SENTENCE_BOUNDARY_RE.exec(text);
+				return budget === 0 ? undefined : spin(budget - 1);
+			}
+			return returning(cut);
+		};
+		{
+			const walked = unfold(() => spin(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return -1;
 }
@@ -124,9 +143,20 @@ function findSentenceCut(text: string, min: number): number {
 /** Earliest clause boundary at or past `min` chars; -1 when none. */
 function findClauseCut(text: string, min: number): number {
 	CLAUSE_BOUNDARY_RE.lastIndex = 0;
-	for (let match = CLAUSE_BOUNDARY_RE.exec(text); match; match = CLAUSE_BOUNDARY_RE.exec(text)) {
-		const cut = match.index + match[0].length;
-		if (cut >= min) return cut;
+	{
+		let match = CLAUSE_BOUNDARY_RE.exec(text);
+		const spin2 = (budget2: number): Returned<number> | Break | undefined => {
+			if (!match) return BREAK;
+			const cut = match.index + match[0].length;
+			if (cut >= min) return returning(cut);
+
+			match = CLAUSE_BOUNDARY_RE.exec(text);
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin2(64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
 	}
 	return -1;
 }
@@ -139,10 +169,18 @@ function findClauseCut(text: string, min: number): number {
 function findLastClauseCut(text: string, min: number, max: number): number {
 	CLAUSE_BOUNDARY_RE.lastIndex = 0;
 	let best = -1;
-	for (let match = CLAUSE_BOUNDARY_RE.exec(text); match; match = CLAUSE_BOUNDARY_RE.exec(text)) {
-		const cut = match.index + match[0].length;
-		if (cut > max) break;
-		if (cut >= min) best = cut;
+	{
+		let match = CLAUSE_BOUNDARY_RE.exec(text);
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!match) return BREAK;
+			const cut = match.index + match[0].length;
+			if (cut > max) return BREAK;
+			if (cut >= min) best = cut;
+
+			match = CLAUSE_BOUNDARY_RE.exec(text);
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 	return best;
 }
@@ -202,7 +240,9 @@ export class SpeakableStream {
 	/** Consume a raw delta; returns segments now ready to speak, in order. */
 	push(delta: string): string[] {
 		const out: string[] = [];
-		for (const ch of delta) this.#consume(ch, out);
+		each(delta, ch => {
+			this.#consume(ch, out);
+		});
 		this.#extract(out);
 		return out;
 	}
@@ -337,43 +377,45 @@ export class SpeakableStream {
 
 	/** Cut ready segments off the front of the buffer (streaming path). */
 	#extract(out: string[]): void {
-		for (;;) {
-			const buf = this.#buf;
-			const min = this.#spoke ? MIN_SEGMENT : FIRST_SEGMENT_MIN;
-			// Bounded: a sentence past MAX_SEGMENT falls through to clause/word
-			// cuts instead.
-			const sentence = findSentenceCut(buf, min);
-			if (sentence !== -1 && sentence <= MAX_SEGMENT) {
-				this.#cut(sentence, out);
-				continue;
-			}
-			if (!this.#spoke && buf.length >= FIRST_CLAUSE_MIN) {
-				// Bounded like the sentence branch: in a one-shot buffer the earliest
-				// clause can lie far past the cap; per-char streaming would have
-				// force-cut at FIRST_FORCED_MAX long before seeing it.
-				const clause = findClauseCut(buf, FIRST_SEGMENT_MIN);
-				if (clause !== -1 && clause <= FIRST_FORCED_MAX) {
-					this.#cut(clause, out);
-					continue;
+		{
+			return unfold(() => {
+				const buf = this.#buf;
+				const min = this.#spoke ? MIN_SEGMENT : FIRST_SEGMENT_MIN;
+				// Bounded: a sentence past MAX_SEGMENT falls through to clause/word
+				// cuts instead.
+				const sentence = findSentenceCut(buf, min);
+				if (sentence !== -1 && sentence <= MAX_SEGMENT) {
+					this.#cut(sentence, out);
+					return;
 				}
-				if (buf.length >= FIRST_FORCED_MAX) {
-					this.#cut(findForcedCut(buf, FIRST_FORCED_MAX), out);
-					continue;
+				if (!this.#spoke && buf.length >= FIRST_CLAUSE_MIN) {
+					// Bounded like the sentence branch: in a one-shot buffer the earliest
+					// clause can lie far past the cap; per-char streaming would have
+					// force-cut at FIRST_FORCED_MAX long before seeing it.
+					const clause = findClauseCut(buf, FIRST_SEGMENT_MIN);
+					if (clause !== -1 && clause <= FIRST_FORCED_MAX) {
+						this.#cut(clause, out);
+						return;
+					}
+					if (buf.length >= FIRST_FORCED_MAX) {
+						this.#cut(findForcedCut(buf, FIRST_FORCED_MAX), out);
+						return;
+					}
 				}
-			}
-			if (this.#spoke && buf.length >= SOFT_CLAUSE_LEN) {
-				const clause = findLastClauseCut(buf, MIN_SEGMENT, SOFT_CLAUSE_LEN);
-				if (clause !== -1) {
-					this.#cut(clause, out);
-					continue;
+				if (this.#spoke && buf.length >= SOFT_CLAUSE_LEN) {
+					const clause = findLastClauseCut(buf, MIN_SEGMENT, SOFT_CLAUSE_LEN);
+					if (clause !== -1) {
+						this.#cut(clause, out);
+						return;
+					}
 				}
-			}
-			if (buf.length > MAX_SEGMENT) {
-				const clause = findLastClauseCut(buf, MIN_SEGMENT, MAX_SEGMENT);
-				this.#cut(clause !== -1 ? clause : findForcedCut(buf, MAX_SEGMENT), out);
-				continue;
-			}
-			return;
+				if (buf.length > MAX_SEGMENT) {
+					const clause = findLastClauseCut(buf, MIN_SEGMENT, MAX_SEGMENT);
+					this.#cut(clause !== -1 ? clause : findForcedCut(buf, MAX_SEGMENT), out);
+					return;
+				}
+				return returning(undefined);
+			}).value;
 		}
 	}
 

@@ -30,6 +30,7 @@ import {
 	type WireModel,
 	type WireType,
 } from "./model";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 type ObjectDef = Extract<WireDef, { kind: "object" }>;
 
@@ -115,7 +116,7 @@ function snake(text: string): string {
 /** Rust string literal. */
 function str(text: string): string {
 	let out = '"';
-	for (const char of text) {
+	each(text, char => {
 		const code = char.codePointAt(0) ?? 0;
 		if (char === "\\" || char === '"') out += `\\${char}`;
 		else if (char === "\n") out += "\\n";
@@ -123,7 +124,7 @@ function str(text: string): string {
 		else if (char === "\r") out += "\\r";
 		else if (code < 0x20 || code === 0x7f) out += `\\u{${code.toString(16)}}`;
 		else out += char;
-	}
+	});
 	return `${out}"`;
 }
 
@@ -158,37 +159,45 @@ class RustEmitter {
 
 	constructor(model: WireModel) {
 		this.#model = model;
-		for (const name of model.defs.keys()) this.#names.add(name);
+		each(model.defs.keys(), name => {
+			this.#names.add(name);
+		});
 		const visit = (type: WireType): void => {
 			if (type.kind === "ref") this.#direct.add(type.name);
 			else if (type.kind === "array") visit(type.items);
 			else if (type.kind === "record") visit(type.values);
-			else if (type.kind === "union") for (const member of type.members) visit(member);
+			else if (type.kind === "union")
+				each(type.members, member => {
+					visit(member);
+				});
 		};
-		for (const def of model.defs.values()) {
-			if (def.kind === "object") for (const field of def.fields) visit(field.type);
+		each(model.defs.values(), def => {
+			if (def.kind === "object")
+				each(def.fields, field => {
+					visit(field.type);
+				});
 			else if (!unionMembers(def)) visit(def.type);
-		}
-		for (const command of model.commands) {
+		});
+		each(model.commands, command => {
 			if (command.params) this.#direct.add(command.params);
 			if (command.result) this.#direct.add(command.result);
-		}
-		for (const def of model.defs.values()) {
+		});
+		each(model.defs.values(), def => {
 			const dispatch = unionDispatch(model, def.name);
-			if (!dispatch) continue;
-			for (const leaf of unionLeaves(model, def.name)) {
+			if (!dispatch) return;
+			each(unionLeaves(model, def.name), leaf => {
 				const leafDef = model.defs.get(leaf);
-				if (leafDef?.kind !== "object" || this.#direct.has(leaf)) continue;
+				if (leafDef?.kind !== "object" || this.#direct.has(leaf)) return;
 				const field = leafDef.fields.find(candidate => candidate.key === dispatch.property);
-				if (!field?.required || field.type.kind !== "literal" || typeof field.type.value !== "string") continue;
+				if (!field?.required || field.type.kind !== "literal" || typeof field.type.value !== "string") return;
 				let keys = this.#omitted.get(leaf);
 				if (!keys) {
 					keys = new Set();
 					this.#omitted.set(leaf, keys);
 				}
 				keys.add(field.key);
-			}
-		}
+			});
+		});
 	}
 
 	#object(name: string): ObjectDef {
@@ -347,8 +356,8 @@ class RustEmitter {
 		const omitted = this.#omitted.get(def.name);
 		const used = new Set<string>();
 		const plans: FieldPlan[] = [];
-		for (const field of fields) {
-			if (omitted?.has(field.key)) continue;
+		each(fields, field => {
+			if (omitted?.has(field.key)) return;
 			let name = snake(field.key);
 			if (def.open && name === "extra") name = "extra_";
 			if (used.has(name)) throw new Error(`${def.name}: duplicate field ${name}`);
@@ -395,7 +404,7 @@ class RustEmitter {
 				attrs.push(`deserialize_with = ${str(helper)}`);
 			}
 			plans.push({ field, name, type, attrs });
-		}
+		});
 		return plans;
 	}
 
@@ -462,10 +471,10 @@ class RustEmitter {
 		if (def?.kind !== "object") return [];
 		const omitted = this.#omitted.get(member);
 		const tags: [string, string][] = [];
-		for (const field of def.fields) {
-			if (field.type.kind !== "literal" || typeof field.type.value !== "string") continue;
+		each(def.fields, field => {
+			if (field.type.kind !== "literal" || typeof field.type.value !== "string") return;
 			if (omitted?.has(field.key) || field.key === property) tags.push([field.key, field.type.value]);
-		}
+		});
 		return tags;
 	}
 
@@ -486,7 +495,9 @@ class RustEmitter {
 			if (existing) return existing;
 			let variant = member;
 			if (dispatch && !unionMembers(model.defs.get(member))) {
-				for (const [value, target] of dispatch.cases) if (target === member) variant = pascal(value);
+				each(dispatch.cases, ([value, target]) => {
+					if (target === member) variant = pascal(value);
+				});
 			}
 			if ([...variants.values()].includes(variant) || variant === "Unknown") {
 				throw new Error(`${def.name}: duplicate variant ${variant}`);

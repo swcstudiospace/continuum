@@ -6,6 +6,7 @@
 import { FdStream, Process, reapChild, spawnRaw } from "@oh-my-pi/pi-natives";
 import { logger } from "@oh-my-pi/pi-utils";
 import type { ChildExit, ChildSpawn, ManagedChild, ManagedChildState } from "./module";
+import { BREAK, each, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** How long a reaped child's pipes get to deliver output written right before its exit. */
 const OUTPUT_DRAIN_GRACE_MS = 2_000;
@@ -42,7 +43,9 @@ class OutputChannel {
 		this.#sink = sink;
 		const pending = this.#pending;
 		this.#pending = [];
-		for (const chunk of pending) sink(chunk);
+		each(pending, chunk => {
+			sink(chunk);
+		});
 	}
 }
 
@@ -99,7 +102,10 @@ class RawManagedChild implements ManagedChild {
 					pid,
 					error: error instanceof Error ? error.message : String(error),
 				});
-				while (isSameProcess(pid, startedAt)) await Bun.sleep(250);
+				await unfoldAsync(async () => {
+					if (!isSameProcess(pid, startedAt)) return BREAK;
+					await Bun.sleep(250);
+				});
 				exit = {};
 			}
 			// Output written right before exit is still in the pipes. The grace timer is cleared

@@ -23,6 +23,7 @@ import { resolveLocalSpeechModelId } from "../tts/vocalizer";
 import { encodeWav } from "../tts/wav";
 
 import { cfgTtsLocalSpeed, cfgTtsLocalVoice } from "../tts/settings";
+import { each, forAwait } from "@oh-my-pi/pi-continuum/unfold";
 
 export default class Say extends Command {
 	static description = commandHelp.description;
@@ -83,18 +84,20 @@ export default class Say extends Command {
 			}
 
 			const stream = ttsClient.synthesizeStream(model, { voice, speed });
-			for (const segment of segments) stream.push(segment);
+			each(segments, segment => {
+				stream.push(segment);
+			});
 			stream.end();
 
 			if (flags.out) {
 				const pcms: Float32Array[] = [];
 				let total = 0;
 				let sampleRate = 0;
-				for await (const chunk of stream.chunks) {
+				await forAwait(stream.chunks, async chunk => {
 					pcms.push(chunk.pcm);
 					total += chunk.pcm.length;
 					sampleRate = chunk.sampleRate;
-				}
+				});
 				if (total === 0) {
 					this.#synthesisFailed(model);
 					exitCode = 1;
@@ -102,10 +105,10 @@ export default class Say extends Command {
 				}
 				const pcm = new Float32Array(total);
 				let offset = 0;
-				for (const part of pcms) {
+				each(pcms, part => {
 					pcm.set(part, offset);
 					offset += part.length;
-				}
+				});
 				const wav = encodeWav(pcm, sampleRate);
 				await Bun.write(flags.out, wav);
 				const durationSec = total / sampleRate;
@@ -119,12 +122,12 @@ export default class Say extends Command {
 			const player = new StreamingAudioPlayer();
 			let spoken = 0;
 			let seconds = 0;
-			for await (const chunk of stream.chunks) {
+			await forAwait(stream.chunks, async chunk => {
 				player.start(chunk.sampleRate);
 				player.write(chunk.pcm);
 				spoken++;
 				seconds += chunk.pcm.length / chunk.sampleRate;
-			}
+			});
 			if (spoken === 0) {
 				player.stop();
 				this.#synthesisFailed(model);

@@ -22,6 +22,7 @@ import {
 	parseSecurityScanBundle,
 	repositoryRelativePath,
 } from "../contracts";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 interface CodexManifest {
 	documentType?: string;
@@ -119,8 +120,8 @@ function importedLocationPath(value: string): string {
 
 function locationsForFinding(finding: CodexFinding): SecurityLocation[] {
 	const locations: SecurityLocation[] = [];
-	for (const location of finding.locations ?? []) {
-		if (typeof location.path !== "string" || typeof location.startLine !== "number") continue;
+	each(finding.locations ?? [], location => {
+		if (typeof location.path !== "string" || typeof location.startLine !== "number") return;
 		const normalized: SecurityLocation = {
 			path: importedLocationPath(location.path),
 			startLine: location.startLine,
@@ -128,7 +129,7 @@ function locationsForFinding(finding: CodexFinding): SecurityLocation[] {
 		if (location.endLine !== undefined) normalized.endLine = location.endLine;
 		if (location.role !== undefined) normalized.role = location.role;
 		locations.push(normalized);
-	}
+	});
 	return locations.length > 0 ? locations : [{ path: "unknown", startLine: 1, role: "unknown" }];
 }
 const canonicalValidationStatuses: Record<string, true> = {
@@ -205,6 +206,7 @@ export async function importCodexSecurityBundle(
 	) {
 		throw new Error("Codex Security bundle scan IDs do not agree");
 	}
+	const sourceScanId = manifest.scan.id;
 	const fixtureProvenance = await readJson<CodexFixtureProvenance>(path.join(root, "PROVENANCE.json")).catch(
 		(): CodexFixtureProvenance => ({}),
 	);
@@ -226,7 +228,7 @@ export async function importCodexSecurityBundle(
 	if (fixtureProvenance.pluginVersion !== undefined) upstream.pluginVersion = fixtureProvenance.pluginVersion;
 	if (fixtureProvenance.archiveSha256 !== undefined) upstream.archiveSha256 = fixtureProvenance.archiveSha256;
 	const findings: SecurityFinding[] = [];
-	for (const source of findingsDocument.findings ?? []) {
+	each(findingsDocument.findings ?? [], source => {
 		const ruleId = source.ruleId || "codex-security.unknown";
 		const category = source.taxonomy?.category || ruleId.split(/[./-]/)[0] || "security";
 		const hasSourceLocations = (source.locations ?? []).some(
@@ -264,7 +266,7 @@ export async function importCodexSecurityBundle(
 			createdAt,
 			importedAt: new Date().toISOString(),
 			sourceIds: {
-				scanId: manifest.scan.id,
+				scanId: sourceScanId,
 				...(source.findingId ? { findingId: source.findingId } : {}),
 				...(source.occurrenceId ? { occurrenceId: source.occurrenceId } : {}),
 			},
@@ -319,7 +321,7 @@ export async function importCodexSecurityBundle(
 		if (source.validation) finding.validation.summary = JSON.stringify(source.validation);
 		if (source.extensions !== undefined) finding.extensions = source.extensions;
 		findings.push(finding);
-	}
+	});
 
 	const target = manifest.scan.target ?? {};
 	const sourceKind = String(target.kind ?? "");

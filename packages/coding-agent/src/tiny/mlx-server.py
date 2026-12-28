@@ -20,6 +20,8 @@
 # per-byte progress can be reported; mlx-lm then loads that directory.
 
 import argparse
+import collections
+import itertools
 import json
 import os
 import sys
@@ -66,16 +68,21 @@ def _request(url):
     return urllib.request.Request(url, headers=headers)
 
 
+def unfold(step):
+    """Call `step` until it returns something other than None, and return that."""
+    return next(r for r in (step() for _ in itertools.count()) if r is not None)
+
+
 def list_repo_files(repo):
     with urllib.request.urlopen(_request(f"{HF_ENDPOINT}/api/models/{repo}/tree/main?recursive=true")) as res:
         entries = json.load(res)
-    files = []
-    for entry in entries:
-        if entry.get("type") != "file":
-            continue
-        name = entry["path"]
-        if any(fnmatch(name, pattern) for pattern in DOWNLOAD_PATTERNS):
-            files.append((name, int(entry.get("size") or 0)))
+    files = [
+        (name, int(entry.get("size") or 0))
+        for entry in entries
+        if entry.get("type") == "file"
+        for name in (entry["path"],)
+        if any(fnmatch(name, pattern) for pattern in DOWNLOAD_PATTERNS)
+    ]
     if not any(name.endswith(".safetensors") for name, _ in files):
         raise RuntimeError(f"{repo} has no safetensors weights on the Hub")
     return files
@@ -123,24 +130,33 @@ def download_repo(emit, request_id, model_key, repo, model_dir):
         )
 
     emit({"type": "progress", "id": request_id, "event": {"modelKey": model_key, "status": "download", "name": repo}})
-    for name, size in files:
+
+    def fetch(item):
+        nonlocal loaded
+        name, size = item
         target = os.path.join(model_dir, name)
         os.makedirs(os.path.dirname(target), exist_ok=True)
         if os.path.isfile(target) and os.path.getsize(target) == size:
             loaded += size
             progress(name)
-            continue
+            return
         part = f"{target}.part"
         with urllib.request.urlopen(_request(f"{HF_ENDPOINT}/{repo}/resolve/main/{name}")) as res, open(part, "wb") as out:
-            while True:
+
+            def copy_chunk():
+                nonlocal loaded
                 chunk = res.read(CHUNK_BYTES)
                 if not chunk:
-                    break
+                    return True
                 out.write(chunk)
                 loaded += len(chunk)
                 progress(name)
+
+            unfold(copy_chunk)
         os.replace(part, target)
         progress(name, force=True)
+
+    collections.deque(map(fetch, files), maxlen=0)
     with open(os.path.join(model_dir, COMPLETE_MARKER), "w", encoding="utf-8") as fh:
         json.dump({"repo": repo, "files": [name for name, _ in files]}, fh)
     emit({"type": "progress", "id": request_id, "event": {"modelKey": model_key, "status": "done", "name": repo}})
@@ -195,10 +211,14 @@ class Model:
             prompt += prefill
         stop = req.get("stop")
         text = ""
-        for response in stream_generate(model, tokenizer, prompt, max_tokens=int(req["maxNewTokens"])):
+
+        def consume(response):
+            """Append one chunk; True once the stop string appears."""
+            nonlocal text
             text += response.text
-            if stop and stop in text:
-                break
+            return bool(stop) and stop in text
+
+        any(map(consume, stream_generate(model, tokenizer, prompt, max_tokens=int(req["maxNewTokens"]))))
         import mlx.core as mx
 
         mx.clear_cache()
@@ -244,19 +264,21 @@ def handle(model, req):
 
 
 def serve(model):
-    for raw in sys.stdin.buffer:
+    def dispatch(raw):
         line = raw.strip()
         if not line:
-            continue
+            return
         try:
             req = json.loads(line)
         except ValueError:
             log(f"malformed request line: {line[:200]!r}")
-            continue
+            return
         try:
             handle(model, req)
         except Exception:  # noqa: BLE001 - every failure is reported to the client
             emit({"type": "error", "id": req.get("id"), "error": traceback.format_exc()})
+
+    collections.deque(map(dispatch, sys.stdin.buffer), maxlen=0)
     log("stdin closed; exiting")
     os._exit(0)
 

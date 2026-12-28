@@ -8,6 +8,7 @@ import { imageAttachmentSource } from "../utils/image-source";
 import type { ProviderWireResolver } from "./format";
 import { legacyTextToRichText } from "./legacy";
 import { modelAgentRefNumber, type WireReferenceKind } from "./wire-reference";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const IMAGE_ATTACHMENT_TYPE = "image-attachment";
 const VIDEO_ATTACHMENT_TYPE = "video-attachment";
@@ -49,9 +50,9 @@ function readMessageAudios(content: string | readonly UserContentBlock[]): Audio
 function readMessageText(content: string | readonly UserContentBlock[]): string {
 	if (typeof content === "string") return content;
 	let out = "";
-	for (const block of content) {
+	each(content, block => {
 		if (block.type === "text") out += (out ? "\n" : "") + block.text;
-	}
+	});
 	return out;
 }
 
@@ -80,10 +81,10 @@ export class SessionAtomRefs {
 		this.#nextVideo = 0;
 		this.#nextAudio = 0;
 		this.#nextAttachment = 0;
-		for (const entry of entries) {
-			if (entry.type !== "message") continue;
+		each(entries, entry => {
+			if (entry.type !== "message") return;
 			this.#observeMessage(entry.message);
-		}
+		});
 	}
 
 	/** Observe a queued or appended message so live counters stay ahead of pending messages. */
@@ -119,8 +120,8 @@ export class SessionAtomRefs {
 	}
 
 	#observeRichText(rich: RichText): void {
-		for (const part of flattenRichText(rich)) {
-			if (typeof part === "string") continue;
+		each(flattenRichText(rich), part => {
+			if (typeof part === "string") return;
 			if (part.type === "image") {
 				const ref = part.ref ?? part.n;
 				if (ref > this.#nextImage) this.#nextImage = ref;
@@ -137,7 +138,7 @@ export class SessionAtomRefs {
 				}
 				this.#observeRichText(part.content);
 			}
-		}
+		});
 	}
 
 	/**
@@ -194,19 +195,41 @@ export class SessionAtomRefs {
 		const bound = rich ? bindParts(rich) : undefined;
 		const imageRefs: number[] = [];
 		if (images?.length) {
-			for (let i = 0; i < images.length; i++) {
-				const localN = i + 1;
-				const isVideo = imageAttachmentSource(images[i]!)?.kind === "video";
-				const existing = isVideo ? videoByLocal.get(localN) : imageByLocal.get(localN);
-				imageRefs.push(existing ?? allocateMedia(isVideo ? "video" : "image", localN));
+			{
+				let cursor = 0;
+				const spin = (i: number, budget: number): Break | undefined => {
+					if (!(i < images.length)) return BREAK;
+					const localN = i + 1;
+					const isVideo = imageAttachmentSource(images[i]!)?.kind === "video";
+					const existing = isVideo ? videoByLocal.get(localN) : imageByLocal.get(localN);
+					imageRefs.push(existing ?? allocateMedia(isVideo ? "video" : "image", localN));
+
+					if (budget === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin(i + 1, budget - 1);
+				};
+				unfold(() => spin(cursor, 64));
 			}
 		}
 		const audioRefs: number[] = [];
 		if (audios?.length) {
-			for (let i = 0; i < audios.length; i++) {
-				const localN = i + 1;
-				const existing = audioByLocal.get(localN);
-				audioRefs.push(existing ?? allocateMedia("audio", localN));
+			{
+				let cursor2 = 0;
+				const spin2 = (i: number, budget2: number): Break | undefined => {
+					if (!(i < audios.length)) return BREAK;
+					const localN = i + 1;
+					const existing = audioByLocal.get(localN);
+					audioRefs.push(existing ?? allocateMedia("audio", localN));
+
+					if (budget2 === 0) {
+						cursor2 = i + 1;
+						return;
+					}
+					return spin2(i + 1, budget2 - 1);
+				};
+				unfold(() => spin2(cursor2, 64));
 			}
 		}
 		return { richText: bound, imageRefs, audioRefs };
@@ -230,15 +253,15 @@ export function buildWireReferenceResolver(
 	const key = (kind: BoundWireKind, n: number) => `${kind}:${n}`;
 	const record = (entry: ResolvedWireAtom) => entries.set(key(entry.kind, entry.n), entry);
 
-	for (const mention of modelMentions) {
+	each(modelMentions, mention => {
 		const n = modelAgentRefNumber(mention.agent);
-		if (n === undefined) continue;
+		if (n === undefined) return;
 		record({
 			kind: "MDL",
 			n,
 			atom: { type: "model", agent: mention.agent, name: mention.name, selector: mention.selector },
 		});
-	}
+	});
 
 	let pendingNotices: PendingAttachmentNotice[] = [];
 
@@ -247,8 +270,8 @@ export function buildWireReferenceResolver(
 		images: readonly ImageContent[],
 		notices: readonly PendingAttachmentNotice[],
 	): void => {
-		for (const part of flattenRichText(rich)) {
-			if (typeof part === "string") continue;
+		each(flattenRichText(rich), part => {
+			if (typeof part === "string") return;
 			if (part.type === "image" || part.type === "video") {
 				const kind: BoundWireKind = part.type === "video" ? "VID" : "IMG";
 				const ref = part.ref ?? part.n;
@@ -285,10 +308,10 @@ export function buildWireReferenceResolver(
 					record({ kind: "MDL", n, atom: part });
 				}
 			}
-		}
+		});
 	};
 
-	for (const message of messages) {
+	each(messages, message => {
 		if (
 			message.role === "custom" &&
 			(message.customType === IMAGE_ATTACHMENT_TYPE ||
@@ -311,7 +334,7 @@ export function buildWireReferenceResolver(
 				durationSeconds:
 					typeof message.details.durationSeconds === "number" ? message.details.durationSeconds : undefined,
 			});
-			continue;
+			return;
 		}
 
 		const isUser = message.role === "user";
@@ -319,7 +342,7 @@ export function buildWireReferenceResolver(
 			message.role === "custom" && message.customType === SKILL_PROMPT_TYPE && message.attribution === "user";
 		if (!isUser && !isUserSkill) {
 			if (message.role === "assistant") pendingNotices = [];
-			continue;
+			return;
 		}
 
 		const notices = pendingNotices;
@@ -334,51 +357,85 @@ export function buildWireReferenceResolver(
 			if (text) indexRichText(legacyTextToRichText(text, { imageCount: images.length }), images, notices);
 		}
 		// Cover non-composer prompts whose attached images/videos were not embedded inline as atoms.
-		for (let i = 0; i < images.length; i++) {
-			const localN = i + 1;
-			const image = images[i]!;
-			const notice = notices.find(item => item.index === localN);
-			const source = imageAttachmentSource(image);
-			const isVideo = notice?.kind === "video" || source?.kind === "video";
-			const kind: BoundWireKind = isVideo ? "VID" : "IMG";
-			const ref = notice?.ref ?? localN;
-			if (entries.has(key(kind, ref))) continue;
-			const sourcePath = notice?.path ?? source?.path;
-			record({
-				kind,
-				n: ref,
-				atom: {
-					type: isVideo ? "video" : "image",
-					n: localN,
-					ref,
-					...(sourcePath ? { link: sourcePath } : {}),
-				},
-				image,
-				sourcePath,
-			});
+		{
+			let cursor3 = 0;
+			const spin3 = (i: number, budget3: number): Break | undefined => {
+				if (!(i < images.length)) return BREAK;
+				const localN = i + 1;
+				const image = images[i]!;
+				const notice = notices.find(item => item.index === localN);
+				const source = imageAttachmentSource(image);
+				const isVideo = notice?.kind === "video" || source?.kind === "video";
+				const kind: BoundWireKind = isVideo ? "VID" : "IMG";
+				const ref = notice?.ref ?? localN;
+				if (entries.has(key(kind, ref))) {
+					if (budget3 === 0) {
+						cursor3 = i + 1;
+						return;
+					}
+					return spin3(i + 1, budget3 - 1);
+				}
+				const sourcePath = notice?.path ?? source?.path;
+				record({
+					kind,
+					n: ref,
+					atom: {
+						type: isVideo ? "video" : "image",
+						n: localN,
+						ref,
+						...(sourcePath ? { link: sourcePath } : {}),
+					},
+					image,
+					sourcePath,
+				});
+
+				if (budget3 === 0) {
+					cursor3 = i + 1;
+					return;
+				}
+				return spin3(i + 1, budget3 - 1);
+			};
+			unfold(() => spin3(cursor3, 64));
 		}
-		for (let i = 0; i < audios.length; i++) {
-			const localN = i + 1;
-			const audio = audios[i]!;
-			const notice = notices.find(item => item.index === localN && item.kind === "audio");
-			const ref = notice?.ref ?? localN;
-			if (entries.has(key("AUD", ref))) continue;
-			const sourcePath = notice?.path ?? audio.sourcePath;
-			const duration = audio.durationSeconds ?? notice?.durationSeconds;
-			record({
-				kind: "AUD",
-				n: ref,
-				atom: {
-					type: "audio",
-					n: localN,
-					ref,
-					...(duration !== undefined ? { duration } : {}),
-					...(sourcePath ? { link: sourcePath } : {}),
-				},
-				sourcePath,
-			});
+		{
+			let cursor4 = 0;
+			const spin4 = (i: number, budget4: number): Break | undefined => {
+				if (!(i < audios.length)) return BREAK;
+				const localN = i + 1;
+				const audio = audios[i]!;
+				const notice = notices.find(item => item.index === localN && item.kind === "audio");
+				const ref = notice?.ref ?? localN;
+				if (entries.has(key("AUD", ref))) {
+					if (budget4 === 0) {
+						cursor4 = i + 1;
+						return;
+					}
+					return spin4(i + 1, budget4 - 1);
+				}
+				const sourcePath = notice?.path ?? audio.sourcePath;
+				const duration = audio.durationSeconds ?? notice?.durationSeconds;
+				record({
+					kind: "AUD",
+					n: ref,
+					atom: {
+						type: "audio",
+						n: localN,
+						ref,
+						...(duration !== undefined ? { duration } : {}),
+						...(sourcePath ? { link: sourcePath } : {}),
+					},
+					sourcePath,
+				});
+
+				if (budget4 === 0) {
+					cursor4 = i + 1;
+					return;
+				}
+				return spin4(i + 1, budget4 - 1);
+			};
+			unfold(() => spin4(cursor4, 64));
 		}
-	}
+	});
 
 	return {
 		resolve(kind, n) {

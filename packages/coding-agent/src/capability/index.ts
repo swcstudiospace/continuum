@@ -25,6 +25,7 @@ import type {
 
 import { cfgDisabledExtensions } from "../extensibility/settings";
 import { cfgDisabledProviders } from "../config/model-settings";
+import { type Break, BREAK, each, first, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 // =============================================================================
 // Registry State
@@ -93,13 +94,13 @@ export function installProviderSwitches(switches: ProviderSwitches): void {
 }
 
 function notifySwitchListeners(): void {
-	for (const listener of Array.from(switchListeners)) {
+	each(Array.from(switchListeners), listener => {
 		try {
 			listener();
 		} catch (error) {
 			logger.warn("Capability: provider-switch listener failed", { error: String(error) });
 		}
-	}
+	});
 }
 
 /**
@@ -206,39 +207,39 @@ async function loadImpl<T>(
 		}),
 	);
 
-	for (const entry of results) {
+	each(results, entry => {
 		const { provider } = entry;
 		if ("error" in entry) {
 			allWarnings.push(`[${provider.displayName}] Failed to load: ${entry.error}`);
-			continue;
+			return;
 		}
 
 		const result = entry.result;
-		if (!result) continue;
+		if (!result) return;
 
 		if (result.warnings) {
 			allWarnings.push(...result.warnings.map(w => `[${provider.displayName}] ${w}`));
 		}
 
 		let contributedItemCount = 0;
-		for (const item of result.items) {
+		each(result.items, item => {
 			const itemWithSource = item as T & { _source: SourceMeta };
 			if (!itemWithSource._source) {
 				allWarnings.push(`[${provider.displayName}] Item missing _source metadata, skipping`);
-				continue;
+				return;
 			}
-			if (!projectTrusted && itemWithSource._source.level === "project") continue;
+			if (!projectTrusted && itemWithSource._source.level === "project") return;
 
 			const extensionId = capability.toExtensionId?.(itemWithSource);
 			const isDisabled =
 				(extensionId !== undefined && disabledExtensionIds.has(extensionId)) ||
 				(options.includeDisabled === true && options.isSourceDisabled?.(itemWithSource._source) === true);
 			if (isDisabled && !options.includeDisabled) {
-				continue;
+				return;
 			}
 
 			if (options.filter && !options.filter(itemWithSource)) {
-				continue;
+				return;
 			}
 
 			if (isDisabled) {
@@ -253,25 +254,25 @@ async function loadImpl<T>(
 				const suppressed = itemWithSource as T & { _source: SourceMeta; _shadowed?: boolean };
 				suppressedItems.add(suppressed);
 				allItems.push(suppressed);
-				continue;
+				return;
 			}
 
 			itemWithSource._source.providerName = provider.displayName;
 			allItems.push(itemWithSource as T & { _source: SourceMeta; _shadowed?: boolean });
 			contributedItemCount += 1;
-		}
+		});
 
 		if (contributedItemCount > 0) {
 			contributingProviders.push(provider.id);
 		}
-	}
+	});
 
 	// Deduplicate by key or semantic equivalence (first wins = highest priority)
 	const seen = new Set<string>();
 	const deduped: Array<T & { _source: SourceMeta }> = [];
 	const equivalent = capability.equivalent;
 
-	for (const item of allItems) {
+	each(allItems, item => {
 		const key = capability.key(item);
 
 		if (disabledItems.has(item)) {
@@ -288,19 +289,19 @@ async function loadImpl<T>(
 				deduped.some(existing => !disabledItems.has(existing) && equivalent(existing, item));
 			if (keySeen || aliasSeen) item._shadowed = true;
 			if (!suppressedItems.has(item)) deduped.push(item);
-			continue;
+			return;
 		}
 
 		if (suppressedItems.has(item)) {
 			// Claim key ownership (same-name precedence, including disabled
 			// state) without surviving or equivalence-shadowing survivors.
 			if (key !== undefined) seen.add(key);
-			continue;
+			return;
 		}
 
 		if (key === undefined) {
 			deduped.push(item);
-			continue;
+			return;
 		}
 
 		const keySeen = seen.has(key);
@@ -314,19 +315,30 @@ async function loadImpl<T>(
 		} else {
 			deduped.push(item);
 		}
-	}
+	});
 
 	// Validate items (only non-shadowed items)
 	if (capability.validate && !options.includeInvalid) {
-		for (let i = deduped.length - 1; i >= 0; i--) {
-			const error = capability.validate(deduped[i]);
-			if (error) {
-				const source = deduped[i]._source;
-				allWarnings.push(
-					`[${source?.providerName ?? "unknown"}] Invalid item at ${source?.path ?? "unknown"}: ${error}`,
-				);
-				deduped.splice(i, 1);
-			}
+		{
+			let cursor = deduped.length - 1;
+			const spin = (i: number, budget: number): Break | undefined => {
+				if (!(i >= 0)) return BREAK;
+				const error = capability.validate!(deduped[i]);
+				if (error) {
+					const source = deduped[i]._source;
+					allWarnings.push(
+						`[${source?.providerName ?? "unknown"}] Invalid item at ${source?.path ?? "unknown"}: ${error}`,
+					);
+					deduped.splice(i, 1);
+				}
+
+				if (budget === 0) {
+					cursor = i - 1;
+					return;
+				}
+				return spin(i - 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 	}
 
@@ -507,14 +519,14 @@ export function getProviderInfo(providerId: string): ProviderInfo | undefined {
 
 	// Find priority from first capability's provider list
 	let priority = 0;
-	for (const capId of caps) {
+	first(caps, capId => {
 		const cap = capabilities.get(capId);
 		const provider = cap?.providers.find(p => p.id === providerId);
 		if (provider) {
 			priority = provider.priority;
-			break;
+			return BREAK;
 		}
-	}
+	});
 
 	return {
 		id: providerId,
@@ -532,12 +544,12 @@ export function getProviderInfo(providerId: string): ProviderInfo | undefined {
 export function getAllProvidersInfo(): ProviderInfo[] {
 	const providers: ProviderInfo[] = [];
 
-	for (const providerId of providerMeta.keys()) {
+	each(providerMeta.keys(), providerId => {
 		const info = getProviderInfo(providerId);
 		if (info) {
 			providers.push(info);
 		}
-	}
+	});
 
 	// Sort by priority (highest first)
 	providers.sort((a, b) => b.priority - a.priority);

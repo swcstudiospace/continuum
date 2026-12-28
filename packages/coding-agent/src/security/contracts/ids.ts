@@ -1,14 +1,15 @@
 import type { SecurityLocation } from "./types";
+import { each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 function canonicalize(value: unknown): unknown {
 	if (Array.isArray(value)) return value.map(canonicalize);
 	if (!value || typeof value !== "object") return value;
 	const record = value as Record<string, unknown>;
 	const result: Record<string, unknown> = {};
-	for (const key of Object.keys(record).sort()) {
+	each(Object.keys(record).sort(), key => {
 		const item = record[key];
 		if (item !== undefined) result[key] = canonicalize(item);
-	}
+	});
 	return result;
 }
 
@@ -51,9 +52,12 @@ function normalizedLocations(
 			role: location.role,
 		}))
 		.sort((left, right) => {
-			for (const key of NORMALIZED_LOCATION_SORT_KEYS) {
-				const comparison = compareNormalizedLocationValues(left[key], right[key]);
-				if (comparison !== 0) return comparison;
+			{
+				const walked = first(NORMALIZED_LOCATION_SORT_KEYS, key => {
+					const comparison = compareNormalizedLocationValues(left[key], right[key]);
+					if (comparison !== 0) return returning(comparison);
+				});
+				if (walked) return walked.value;
 			}
 			return 0;
 		});

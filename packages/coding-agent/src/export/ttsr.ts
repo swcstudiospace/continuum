@@ -24,6 +24,16 @@ import {
 	type TtsrToolScope,
 } from "./ttsr-scope";
 import type { TtsrSettings } from "./ttsr-settings";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 export type TtsrMatchSource = "text" | "thinking" | "tool";
 
@@ -97,9 +107,9 @@ export async function judgeRules(
 	options?: JudgeOptions,
 ): Promise<Rule[]> {
 	const questions: Record<string, NoulQuestion> = {};
-	for (const [index, candidate] of candidates.entries()) {
+	each(candidates.entries(), ([index, candidate]) => {
 		questions[`q${index}`] = { type: "noul", instructions: candidate.question };
-	}
+	});
 	const { answers } = await judge.judge(
 		{ state: { output: output.subject, content: jevPrefix(output.content, JUDGED_CONTENT_MAX_TOKENS) }, questions },
 		options,
@@ -208,16 +218,29 @@ function readHexEscape(source: string, start: number, digits: number, literal: n
 function readDecimalEscape(source: string, start: number, groupCount: number, inClass: boolean): RegexEscape {
 	if (!inClass && source[start] !== "0") {
 		let end = start;
-		while (end < source.length && isDecimalDigit(source.charCodeAt(end))) end++;
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(end < source.length && isDecimalDigit(source.charCodeAt(end)))) return BREAK;
+				end++;
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
+		}
 		if (Number(source.slice(start, end)) <= groupCount) return { value: ESCAPE_NO_LINE_BREAK, next: end };
 	}
 	let value = 0;
 	let next = start;
-	while (next - start < 3 && next < source.length) {
-		const digit = source.charCodeAt(next) - 0x30;
-		if (digit < 0 || digit > 7 || value * 8 + digit > 0o377) break;
-		value = value * 8 + digit;
-		next++;
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(next - start < 3 && next < source.length)) return BREAK;
+			const digit = source.charCodeAt(next) - 0x30;
+			if (digit < 0 || digit > 7 || value * 8 + digit > 0o377) return BREAK;
+			value = value * 8 + digit;
+			next++;
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	return next === start ? { value: source.charCodeAt(start), next: start + 1 } : { value, next };
 }
@@ -277,27 +300,33 @@ function readClass(source: string, start: number): { matchesLineBreak: boolean; 
 	const negated = source[index] === "^";
 	if (negated) index++;
 	let includesLineBreak = false;
-	while (index < source.length && source[index] !== "]") {
-		const low =
-			source[index] === "\\"
-				? readEscape(source, index + 1, 0, true)
-				: { value: source.charCodeAt(index), next: index + 1 };
-		index = low.next;
-		if (source[index] === "-" && index + 1 < source.length && source[index + 1] !== "]") {
-			index++;
-			const high =
+	{
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(index < source.length && source[index] !== "]")) return BREAK;
+			const low =
 				source[index] === "\\"
 					? readEscape(source, index + 1, 0, true)
 					: { value: source.charCodeAt(index), next: index + 1 };
-			index = high.next;
-			if (low.value >= 0 && high.value >= 0) {
-				if (low.value <= 0x0a && high.value >= 0x0a) includesLineBreak = true;
-				continue;
+			index = low.next;
+			if (source[index] === "-" && index + 1 < source.length && source[index + 1] !== "]") {
+				index++;
+				const high =
+					source[index] === "\\"
+						? readEscape(source, index + 1, 0, true)
+						: { value: source.charCodeAt(index), next: index + 1 };
+				index = high.next;
+				if (low.value >= 0 && high.value >= 0) {
+					if (low.value <= 0x0a && high.value >= 0x0a) includesLineBreak = true;
+					return budget3 === 0 ? undefined : spin3(budget3 - 1);
+				}
+				// A class escape at either end makes the `-` literal.
+				if (high.value === ESCAPE_ANY_LINE_BREAK || high.value === 0x0a) includesLineBreak = true;
 			}
-			// A class escape at either end makes the `-` literal.
-			if (high.value === ESCAPE_ANY_LINE_BREAK || high.value === 0x0a) includesLineBreak = true;
-		}
-		if (low.value === ESCAPE_ANY_LINE_BREAK || low.value === 0x0a) includesLineBreak = true;
+			if (low.value === ESCAPE_ANY_LINE_BREAK || low.value === 0x0a) includesLineBreak = true;
+
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 	return { matchesLineBreak: negated !== includesLineBreak, next: index + 1 };
 }
@@ -311,35 +340,44 @@ function analyzeCondition(condition: RegExp): ConditionTraits {
 	let crossesLines = false;
 	let monotonic = true;
 	let index = 0;
-	while (index < source.length) {
-		const char = source[index];
-		if (char === "\\") {
-			const escape = readEscape(source, index + 1, groupCount, false);
-			if (escape.value === ESCAPE_ANY_LINE_BREAK || escape.value === 0x0a) crossesLines = true;
-			else if (escape.value === ESCAPE_BOUNDARY) monotonic = false;
-			index = escape.next;
-			continue;
+	{
+		const spin4 = (budget4: number): Returned<ConditionTraits> | Break | undefined => {
+			if (!(index < source.length)) return BREAK;
+			const char = source[index];
+			if (char === "\\") {
+				const escape = readEscape(source, index + 1, groupCount, false);
+				if (escape.value === ESCAPE_ANY_LINE_BREAK || escape.value === 0x0a) crossesLines = true;
+				else if (escape.value === ESCAPE_BOUNDARY) monotonic = false;
+				index = escape.next;
+				return budget4 === 0 ? undefined : spin4(budget4 - 1);
+			}
+			if (char === "[") {
+				const charClass = readClass(source, index + 1);
+				if (charClass.matchesLineBreak) crossesLines = true;
+				index = charClass.next;
+				return budget4 === 0 ? undefined : spin4(budget4 - 1);
+			}
+			if (char === "(" && source[index + 1] === "?") {
+				const kind = source[index + 2];
+				const lookbehind = kind === "<" && (source[index + 3] === "=" || source[index + 3] === "!");
+				if (lookbehind) sliceSafe = false;
+				else if (kind === "!") monotonic = false;
+				else if (kind !== ":" && kind !== "=" && kind !== "<") return returning(OPAQUE_CONDITION);
+				index += lookbehind ? 4 : 3;
+				return budget4 === 0 ? undefined : spin4(budget4 - 1);
+			}
+			if (char === "." && condition.dotAll) crossesLines = true;
+			else if (char === "^" && !condition.multiline) sliceSafe = false;
+			else if (char === "$") monotonic = false;
+			else if (char === "\n") crossesLines = true;
+			index++;
+
+			return budget4 === 0 ? undefined : spin4(budget4 - 1);
+		};
+		{
+			const walked = unfold(() => spin4(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
-		if (char === "[") {
-			const charClass = readClass(source, index + 1);
-			if (charClass.matchesLineBreak) crossesLines = true;
-			index = charClass.next;
-			continue;
-		}
-		if (char === "(" && source[index + 1] === "?") {
-			const kind = source[index + 2];
-			const lookbehind = kind === "<" && (source[index + 3] === "=" || source[index + 3] === "!");
-			if (lookbehind) sliceSafe = false;
-			else if (kind === "!") monotonic = false;
-			else if (kind !== ":" && kind !== "=" && kind !== "<") return OPAQUE_CONDITION;
-			index += lookbehind ? 4 : 3;
-			continue;
-		}
-		if (char === "." && condition.dotAll) crossesLines = true;
-		else if (char === "^" && !condition.multiline) sliceSafe = false;
-		else if (char === "$") monotonic = false;
-		else if (char === "\n") crossesLines = true;
-		index++;
 	}
 	return { sliceSafe, lineLocal: sliceSafe && !crossesLines, monotonic };
 }
@@ -420,7 +458,9 @@ class StreamBuffer {
 	append(delta: string): void {
 		if (delta.length > 0) {
 			this.#parts.push(delta);
-			for (const stream of this.#streams.values()) stream.push(delta);
+			each(this.#streams.values(), stream => {
+				stream.push(delta);
+			});
 		}
 		this.#advance(delta);
 	}
@@ -430,20 +470,22 @@ class StreamBuffer {
 		const current = this.#text();
 		if (snapshot === current || snapshot.startsWith(current)) {
 			const extension = snapshot.slice(current.length);
-			for (const stream of this.#streams.values()) stream.push(extension);
+			each(this.#streams.values(), stream => {
+				stream.push(extension);
+			});
 			this.#advance(extension);
 			this.#joined = snapshot;
 			return;
 		}
 		this.excerpts.clear();
 		this.#streams.clear();
-		for (const scan of this.#scans.values()) {
+		each(this.#scans.values(), scan => {
 			scan.scannedTo = -1;
 			scan.lineStart = 0;
 			scan.matched = false;
 			scan.settled = false;
 			scan.fullScannedTo = -1;
-		}
+		});
 		this.#length = 0;
 		this.#lineStart = 0;
 		this.#tail = "";
@@ -489,14 +531,14 @@ class StreamBuffer {
 		if (this.excerpts.has(ruleName)) return this.excerpts.get(ruleName);
 		const text = this.#text();
 		let excerpt: string | undefined;
-		for (const condition of conditions) {
+		first(conditions, condition => {
 			condition.lastIndex = 0;
 			const match = condition.exec(text);
 			if (match && match[0].length > 0) {
 				excerpt = matchExcerpt(text, match.index, match[0].length);
-				break;
+				return BREAK;
 			}
-		}
+		});
 		this.excerpts.set(ruleName, excerpt);
 		return excerpt;
 	}
@@ -614,7 +656,7 @@ export class TtsrManager {
 
 	#compileConditions(rule: Rule): LinearRegExp[] {
 		const compiled: LinearRegExp[] = [];
-		for (const pattern of rule.condition ?? []) {
+		each(rule.condition ?? [], pattern => {
 			try {
 				compiled.push(compileRuleCondition(pattern));
 			} catch (error) {
@@ -624,7 +666,7 @@ export class TtsrManager {
 					error: error instanceof Error ? error.message : String(error),
 				});
 			}
-		}
+		});
 
 		return compiled;
 	}
@@ -646,26 +688,26 @@ export class TtsrManager {
 			toolScopes: [],
 		};
 
-		for (const rawToken of rule.scope) {
+		each(rule.scope, rawToken => {
 			const token = rawToken.trim();
 			const normalizedToken = token.toLowerCase();
 			if (token.length === 0) {
-				continue;
+				return;
 			}
 
 			if (normalizedToken === "text") {
 				scope.allowText = true;
-				continue;
+				return;
 			}
 
 			if (normalizedToken === "thinking") {
 				scope.allowThinking = true;
-				continue;
+				return;
 			}
 
 			if (normalizedToken === "tool" || normalizedToken === "toolcall") {
 				scope.allowAnyTool = true;
-				continue;
+				return;
 			}
 
 			const toolScope = parseToolScopeToken(token);
@@ -674,16 +716,16 @@ export class TtsrManager {
 					ruleName: rule.name,
 					token: rawToken,
 				});
-				continue;
+				return;
 			}
 
 			if (!toolScope.toolName && !toolScope.pathGlob) {
 				scope.allowAnyTool = true;
-				continue;
+				return;
 			}
 
 			scope.toolScopes.push(toolScope);
-		}
+		});
 
 		return scope;
 	}
@@ -708,10 +750,13 @@ export class TtsrManager {
 			return true;
 		}
 
-		for (const glob of entry.globalPathGlobs) {
-			if (matchesRulePathGlob(glob, context.filePaths)) {
-				return true;
-			}
+		{
+			const walked1 = first(entry.globalPathGlobs, (glob): Returned<boolean> | undefined => {
+				if (matchesRulePathGlob(glob, context.filePaths)) {
+					return returning(true);
+				}
+			});
+			if (walked1) return walked1.value;
 		}
 
 		return false;
@@ -731,14 +776,17 @@ export class TtsrManager {
 		}
 
 		const toolName = context.toolName?.trim().toLowerCase();
-		for (const toolScope of entry.scope.toolScopes) {
-			if (toolScope.toolName && toolScope.toolName !== toolName) {
-				continue;
-			}
-			if (toolScope.pathGlob && !matchesRulePathGlob(toolScope.pathGlob, context.filePaths)) {
-				continue;
-			}
-			return true;
+		{
+			const walked2 = first(entry.scope.toolScopes, (toolScope): Returned<boolean> | undefined => {
+				if (toolScope.toolName && toolScope.toolName !== toolName) {
+					return;
+				}
+				if (toolScope.pathGlob && !matchesRulePathGlob(toolScope.pathGlob, context.filePaths)) {
+					return;
+				}
+				return returning(true);
+			});
+			if (walked2) return walked2.value;
 		}
 
 		return false;
@@ -855,21 +903,24 @@ export class TtsrManager {
 			return false;
 		}
 		const tool = toolName.trim().toLowerCase();
-		for (const entry of this.#rules.values()) {
-			if (
-				entry.question ||
-				entry.conditions.length === 0 ||
-				!this.#canTrigger(entry.rule) ||
-				!this.interrupts(entry.rule, "tool")
-			) {
-				continue;
-			}
-			if (
-				entry.scope.allowAnyTool ||
-				entry.scope.toolScopes.some(scope => !scope.toolName || scope.toolName === tool)
-			) {
-				return true;
-			}
+		{
+			const walked3 = first(this.#rules.values(), (entry): Returned<boolean> | undefined => {
+				if (
+					entry.question ||
+					entry.conditions.length === 0 ||
+					!this.#canTrigger(entry.rule) ||
+					!this.interrupts(entry.rule, "tool")
+				) {
+					return;
+				}
+				if (
+					entry.scope.allowAnyTool ||
+					entry.scope.toolScopes.some(scope => !scope.toolName || scope.toolName === tool)
+				) {
+					return returning(true);
+				}
+			});
+			if (walked3) return walked3.value;
 		}
 		return false;
 	}
@@ -886,11 +937,14 @@ export class TtsrManager {
 
 	/** Derive an ast-grep language alias from candidate paths (bare extension, e.g. "ts"), if any. */
 	#deriveLang(filePaths: string[] | undefined): string | undefined {
-		for (const filePath of filePaths ?? []) {
-			const ext = path.extname(normalizeRulePath(filePath));
-			if (ext.length > 1) {
-				return ext.slice(1).toLowerCase();
-			}
+		{
+			const walked4 = first(filePaths ?? [], (filePath): Returned<string | undefined> | undefined => {
+				const ext = path.extname(normalizeRulePath(filePath));
+				if (ext.length > 1) {
+					return returning(ext.slice(1).toLowerCase());
+				}
+			});
+			if (walked4) return walked4.value;
 		}
 		return undefined;
 	}
@@ -915,19 +969,19 @@ export class TtsrManager {
 		}
 
 		const candidates: TtsrEntry[] = [];
-		for (const entry of this.#rules.values()) {
+		each(this.#rules.values(), entry => {
 			if (entry.astConditions.length === 0 || entry.question) {
-				continue;
+				return;
 			}
 			if (
 				!this.#canTrigger(entry.rule) ||
 				!this.#matchesScope(entry, context) ||
 				!this.#matchesGlobalPaths(entry, context)
 			) {
-				continue;
+				return;
 			}
 			candidates.push(entry);
-		}
+		});
 		if (candidates.length === 0) {
 			return [];
 		}
@@ -940,7 +994,7 @@ export class TtsrManager {
 		this.#lastAstSnapshots.set(bufferKey, snapshot);
 
 		const matches: Rule[] = [];
-		for (const entry of candidates) {
+		await eachAsync(candidates, async entry => {
 			if (await this.#astConditionsMatch(entry.astConditions, snapshot, lang)) {
 				matches.push(entry.rule);
 				logger.debug("TTSR ast condition matched", {
@@ -950,7 +1004,7 @@ export class TtsrManager {
 					filePaths: context.filePaths,
 				});
 			}
-		}
+		});
 		return matches;
 	}
 
@@ -980,10 +1034,13 @@ export class TtsrManager {
 		if (!this.#settings.enabled) {
 			return false;
 		}
-		for (const entry of this.#rules.values()) {
-			if (entry.astConditions.length > 0 && !entry.question) {
-				return true;
-			}
+		{
+			const walked5 = first(this.#rules.values(), (entry): Returned<boolean> | undefined => {
+				if (entry.astConditions.length > 0 && !entry.question) {
+					return returning(true);
+				}
+			});
+			if (walked5) return walked5.value;
 		}
 		return false;
 	}
@@ -1003,7 +1060,7 @@ export class TtsrManager {
 			return [];
 		}
 		const candidates: JudgedCandidate[] = [];
-		for (const entry of this.#rules.values()) {
+		await eachAsync(this.#rules.values(), async entry => {
 			if (
 				!entry.question ||
 				!this.#canTrigger(entry.rule) ||
@@ -1011,10 +1068,10 @@ export class TtsrManager {
 				!this.#matchesGlobalPaths(entry, context) ||
 				!(await this.#passesPrefilter(entry, content, context))
 			) {
-				continue;
+				return;
 			}
 			candidates.push({ rule: entry.rule, question: entry.question });
-		}
+		});
 		return candidates;
 	}
 
@@ -1053,29 +1110,29 @@ export class TtsrManager {
 		}
 		const matches: Rule[] = [];
 		const deferred: TtsrEntry[] = [];
-		for (const entry of this.#rules.values()) {
+		each(this.#rules.values(), entry => {
 			if (entry.question || !this.#canTrigger(entry.rule)) {
-				continue;
+				return;
 			}
 			const interrupts = this.interrupts(entry.rule, context.source);
 			if (deferredOnly && interrupts) {
-				continue;
+				return;
 			}
 			if (!this.#matchesScope(entry, context) || !this.#matchesGlobalPaths(entry, context)) {
-				continue;
+				return;
 			}
 			if (!final && !interrupts) {
 				deferred.push(entry);
 			} else if (this.#bufferMatches(buffer, entry, context, final)) {
 				matches.push(entry.rule);
 			}
-		}
+		});
 		// A non-final match interrupts the stream, so this is the deferred rules' last check:
 		// the interrupt names every rule the discarded output broke.
 		if (matches.length > 0) {
-			for (const entry of deferred) {
+			each(deferred, entry => {
 				if (this.#bufferMatches(buffer, entry, context, true)) matches.push(entry.rule);
-			}
+			});
 		}
 		return matches;
 	}
@@ -1101,10 +1158,13 @@ export class TtsrManager {
 	/** Text that matched this rule in this stream; AST-only and zero-width matches have no excerpt. */
 	matchExcerpt(ruleName: string, context: TtsrMatchContext): string | undefined {
 		const key = this.#bufferKey(context);
-		for (const [bufferKey, buffer] of this.#buffers) {
-			if (bufferKey !== key && !bufferKey.startsWith(`${key}#`)) continue;
-			const excerpt = buffer.excerpts.get(ruleName);
-			if (excerpt !== undefined) return excerpt;
+		{
+			const walked6 = first(this.#buffers, ([bufferKey, buffer]): Returned<string | undefined> | undefined => {
+				if (bufferKey !== key && !bufferKey.startsWith(`${key}#`)) return;
+				const excerpt = buffer.excerpts.get(ruleName);
+				if (excerpt !== undefined) return returning(excerpt);
+			});
+			if (walked6) return walked6.value;
 		}
 		return undefined;
 	}
@@ -1120,10 +1180,10 @@ export class TtsrManager {
 	 */
 	markInjectedByNames(ruleNames: string[], deliveryTurn = this.#messageCount): void {
 		const lastInjectedAt = Math.max(deliveryTurn, this.#messageCount);
-		for (const rawName of ruleNames) {
+		each(ruleNames, rawName => {
 			const ruleName = rawName.trim();
 			if (ruleName.length === 0) {
-				continue;
+				return;
 			}
 			const record = this.#injectionRecords.get(ruleName);
 			if (!record) {
@@ -1133,7 +1193,7 @@ export class TtsrManager {
 				record.lastInjectedAt = Math.max(record.lastInjectedAt, lastInjectedAt);
 			}
 			logger.debug("TTSR rule marked as injected", { ruleName, lastInjectedAt });
-		}
+		});
 	}
 
 	/** Get names of all injected rules (for persistence). */
@@ -1143,9 +1203,9 @@ export class TtsrManager {
 
 	/** Restore injected state from a list of rule names. */
 	restoreInjected(ruleNames: string[]): void {
-		for (const name of ruleNames) {
+		each(ruleNames, name => {
 			this.#injectionRecords.set(name, { lastInjectedAt: 0 });
-		}
+		});
 		if (ruleNames.length > 0) {
 			logger.debug("TTSR injected state restored", { ruleNames });
 		}
@@ -1171,12 +1231,12 @@ export class TtsrManager {
 	/** Clear only one tool stream's transient matcher state. */
 	clearStream(streamKey: string): void {
 		const prefix = `${streamKey}#`;
-		for (const key of this.#buffers.keys()) {
+		each(this.#buffers.keys(), key => {
 			if (key === streamKey || key.startsWith(prefix)) this.#buffers.delete(key);
-		}
-		for (const key of this.#lastAstSnapshots.keys()) {
+		});
+		each(this.#lastAstSnapshots.keys(), key => {
 			if (key === streamKey || key.startsWith(prefix)) this.#lastAstSnapshots.delete(key);
-		}
+		});
 	}
 
 	/** Check if any TTSR rules are registered. */
@@ -1197,24 +1257,24 @@ export class TtsrManager {
 	 */
 	replaceRules(rules: readonly Rule[]): Set<string> {
 		const replacement = new TtsrManager(this.#settingsSource);
-		for (const rule of rules) {
+		each(rules, rule => {
 			replacement.addRule(rule);
-		}
+		});
 
 		const registered = new Set(replacement.#rules.keys());
 		this.#rules.clear();
-		for (const [name, entry] of replacement.#rules) {
+		each(replacement.#rules, ([name, entry]) => {
 			this.#rules.set(name, entry);
-		}
+		});
 		this.#canMatchText = replacement.#canMatchText;
 		this.#canMatchThinking = replacement.#canMatchThinking;
 		this.#hasJudgedRules = replacement.#hasJudgedRules;
 		this.resetBuffer();
 
 		if (!this.#settings.enabled) return registered;
-		for (const name of this.#injectionRecords.keys()) {
+		each(this.#injectionRecords.keys(), name => {
 			if (!registered.has(name)) this.#injectionRecords.delete(name);
-		}
+		});
 		return registered;
 	}
 

@@ -22,6 +22,7 @@ import { daemonClient } from "../client";
 import type { DaemonModule, ManagedChild, ModuleContext, ModuleOpen, ModuleTunnel, ModuleUnit } from "../module";
 import { type DaemonClient, type DaemonTunnel, GLOBAL_SCOPE, type UnitPolicy } from "../protocol";
 import { lineReader } from "../../utils/line-reader";
+import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Unit kind and `call` module name. */
 export const INFER_KIND = "infer";
@@ -92,7 +93,12 @@ function parseMessage(line: string): WireMessage | undefined {
 function isStringRecord(value: unknown): value is Record<string, string> {
 	if (!value || typeof value !== "object") return false;
 	const record = value as Record<string, unknown>;
-	for (const key in record) if (typeof record[key] !== "string") return false;
+	{
+		const walked = first(forInKeys(record), (key): Returned<boolean> | undefined => {
+			if (typeof record[key] !== "string") return returning(false);
+		});
+		if (walked) return walked.value;
+	}
 	return true;
 }
 
@@ -187,11 +193,11 @@ class InferUnit implements ModuleUnit {
 				// Nobody reads these answers, and a request the child never answers must
 				// not keep the unit busy forever; late replies find no entry and are dropped.
 				// An embed's reaper keeps running: the child may be wedged on it.
-				for (const [id, entry] of this.#inFlight) {
-					if (entry.tunnel !== state) continue;
+				each(this.#inFlight, ([id, entry]) => {
+					if (entry.tunnel !== state) return;
 					this.#inFlight.delete(id);
 					if (entry.timer) this.#orphanedReapers.set(id, entry.timer);
-				}
+				});
 			},
 		);
 	}
@@ -309,17 +315,19 @@ class InferUnit implements ModuleUnit {
 
 	/** The child running the orphaned embeds is gone; their reapers have nothing left to kill. */
 	#clearOrphanedReapers(): void {
-		for (const timer of this.#orphanedReapers.values()) clearTimeout(timer);
+		each(this.#orphanedReapers.values(), timer => {
+			clearTimeout(timer);
+		});
 		this.#orphanedReapers.clear();
 	}
 
 	#failAll(error: string): void {
 		const entries = [...this.#inFlight.values()];
 		this.#inFlight.clear();
-		for (const entry of entries) {
+		each(entries, entry => {
 			clearTimeout(entry.timer);
 			this.#reply(entry.tunnel, { type: "error", id: entry.id, error });
-		}
+		});
 	}
 
 	#reply(tunnel: TunnelState, message: WireMessage): void {
@@ -328,10 +336,10 @@ class InferUnit implements ModuleUnit {
 
 	#end(result: { exitCode?: number; reason?: string }): void {
 		this.#stopped = true;
-		for (const state of this.#tunnels) {
+		each(this.#tunnels, state => {
 			state.open = false;
 			state.tunnel.close();
-		}
+		});
 		this.#tunnels.clear();
 		this.#finish(result);
 	}
@@ -520,7 +528,9 @@ export class InferConnection<Req extends { id: string }, Res extends { type: str
 		);
 		const queued = this.#queue;
 		this.#queue = [];
-		for (const line of queued) tunnel.send(line);
+		each(queued, line => {
+			tunnel.send(line);
+		});
 	}
 
 	#end(error: Error): void {

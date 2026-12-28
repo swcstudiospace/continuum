@@ -14,6 +14,7 @@ import type { AgentStatus } from "../registry/agent-hub-types";
 import { type AgentKind, type AgentRef, AgentRegistry, type AgentRegistryApi } from "../registry/agent-registry";
 import { type AgentViewSession, isAgentViewSession } from "../session/agent-session-handle";
 import { requestDiagnostics } from "../ui/transcript/messages/request-line";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** How long one session's transcript flush or raw SSE read may take before the snapshot reports it as unreadable. */
 export const AGENT_READ_TIMEOUT_MS = 5_000;
@@ -27,9 +28,9 @@ export interface LiveAgent {
 /** Live agents of `registry`, in registration order (the main session first). */
 export function liveAgents(registry: AgentRegistryApi = AgentRegistry.global()): LiveAgent[] {
 	const agents: LiveAgent[] = [];
-	for (const ref of registry.list()) {
+	each(registry.list(), ref => {
 		if (ref.session && isAgentViewSession(ref.session)) agents.push({ ref, session: ref.session });
-	}
+	});
 	return agents;
 }
 

@@ -26,6 +26,7 @@ import { collectSubSessions, isSubSessionTranscriptName } from "../session/sub-s
 import { type AgentDebugSnapshot, formatAgentSnapshots, rawSseFileName } from "./agents";
 import type { CpuProfile, MemoryStats } from "./profiler";
 import { collectSystemInfo, sanitizeEnv } from "./system-info";
+import { each, eachAsync, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Maximum number of log lines to load into memory at once. */
 const MAX_LOG_LINES = 5000;
@@ -131,12 +132,12 @@ export async function createReportBundle(options: ReportBundleOptions): Promise<
 	if (options.agents && options.agents.length > 0) {
 		data["agents.md"] = formatAgentSnapshots(options.agents);
 		files.push("agents.md");
-		for (const agent of options.agents) {
-			if (agent.rawSse === undefined) continue;
+		each(options.agents, agent => {
+			if (agent.rawSse === undefined) return;
 			const name = `raw-sse/${rawSseFileName(agent.id)}`;
 			data[name] = agent.rawSse;
 			files.push(name);
-		}
+		});
 	}
 
 	// Session file
@@ -218,21 +219,21 @@ async function addDirectoryToArchive(
 		// Directory doesn't exist
 		return;
 	}
-	for (const entry of entries) {
+	await eachAsync(entries, async entry => {
 		const entryPath = path.join(dirPath, entry.name);
 		const archivePath = `${archivePrefix}/${entry.name}`;
 		if (entry.isDirectory()) {
 			await addDirectoryToArchive(data, files, entryPath, archivePath);
-			continue;
+			return;
 		}
-		if (!entry.isFile()) continue;
+		if (!entry.isFile()) return;
 		try {
 			data[archivePath] = await Bun.file(entryPath).text();
 			files.push(archivePath);
 		} catch {
 			// Skip files we can't read
 		}
-	}
+	});
 }
 
 /**
@@ -245,7 +246,9 @@ async function collectSessionIds(sessionFile: string | undefined): Promise<Set<s
 	const ownId = await readSessionHeaderId(sessionFile).catch(() => undefined);
 	if (ownId) ids.add(ownId);
 	const subSessions = await collectSubSessions(sessionFile).catch(() => ({}));
-	for (const sub of Object.values(subSessions)) if (sub.header) ids.add(sub.header.id);
+	each(Object.values(subSessions), sub => {
+		if (sub.header) ids.add(sub.header.id);
+	});
 	return ids;
 }
 
@@ -269,17 +272,17 @@ async function collectSameDayLogs(
 	const sameDay: Array<{ name: string; mtimeMs: number }> = [];
 	try {
 		const entries = await fs.readdir(logsDir, { withFileTypes: true });
-		for (const entry of entries) {
-			if (!entry.isFile()) continue;
+		await eachAsync(entries, async entry => {
+			if (!entry.isFile()) return;
 			const match = LOG_FILE_PATTERN.exec(entry.name);
-			if (!match || match[1] !== today) continue;
+			if (!match || match[1] !== today) return;
 			try {
 				const stat = await fs.stat(path.join(logsDir, entry.name));
 				sameDay.push({ name: entry.name, mtimeMs: stat.mtimeMs });
 			} catch {
 				// File may have rotated away between readdir and stat.
 			}
-		}
+		});
 	} catch {
 		return { tails: "", sessionLines: "" };
 	}
@@ -287,12 +290,12 @@ async function collectSameDayLogs(
 
 	const chunks: string[] = [];
 	const sessionLines: string[] = [];
-	for (const { name } of sameDay) {
+	await eachAsync(sameDay, async ({ name }) => {
 		const filePath = path.join(logsDir, name);
 		if (sessionIds.size === 0) {
 			const text = await readLastLines(filePath, linesPerFile);
 			if (text) chunks.push(`===== ${name} =====\n${text}`);
-			continue;
+			return;
 		}
 		// One read serves both files, so the tail and the session lines agree;
 		// the tail keeps the same byte cap as a tail read.
@@ -300,7 +303,7 @@ async function collectSameDayLogs(
 		try {
 			bytes = await Bun.file(filePath).bytes();
 		} catch (err) {
-			if (isEnoent(err)) continue; // Rotated away since the listing.
+			if (isEnoent(err)) return; // Rotated away since the listing.
 			throw err;
 		}
 		const tailStart = Math.max(0, bytes.length - MAX_LOG_BYTES);
@@ -308,18 +311,18 @@ async function collectSameDayLogs(
 		const text = lastLines(decoder.decode(bytes.subarray(tailStart)), tailStart > 0, linesPerFile);
 		if (text) chunks.push(`===== ${name} =====\n${text}`);
 		const lines = decoder.decode(bytes).split("\n");
-		for (const line of lines) {
-			if (!line.includes('"sessionId":')) continue;
+		each(lines, line => {
+			if (!line.includes('"sessionId":')) return;
 			try {
 				const { sessionId } = JSON.parse(line) as { sessionId?: unknown };
 				if (typeof sessionId === "string" && sessionIds.has(sessionId)) sessionLines.push(line);
 			} catch {
 				// A torn last line of a live file.
 			}
-		}
+		});
 		// Keep only what can reach the archive, file by file.
 		if (sessionLines.length > MAX_LOG_LINES) sessionLines.splice(0, sessionLines.length - MAX_LOG_LINES);
-	}
+	});
 	return { tails: chunks.join("\n\n"), sessionLines: sessionLines.join("\n") };
 }
 
@@ -363,7 +366,7 @@ export async function createDebugLogSource(): Promise<DebugLogSource> {
 		const slice = olderFiles.slice(cursor, cursor + count);
 		cursor += slice.length;
 		const chunks: string[] = [];
-		for (const filename of slice.reverse()) {
+		await eachAsync(slice.reverse(), async filename => {
 			const filePath = path.join(logsDir, filename);
 			try {
 				const content = await readLastLines(filePath, MAX_LOG_LINES);
@@ -375,7 +378,7 @@ export async function createDebugLogSource(): Promise<DebugLogSource> {
 					throw err;
 				}
 			}
-		}
+		});
 		return chunks.filter(chunk => chunk.length > 0).join("\n");
 	};
 
@@ -410,15 +413,15 @@ async function subdirectories(dir: string): Promise<string[]> {
  */
 async function listArtifactDirs(sessionsDir: string): Promise<ArtifactDir[]> {
 	const dirs: ArtifactDir[] = [];
-	for (const project of await subdirectories(sessionsDir)) {
+	await eachAsync(await subdirectories(sessionsDir), async project => {
 		const projectDir = path.join(sessionsDir, project);
-		for (const session of await subdirectories(projectDir)) {
+		await eachAsync(await subdirectories(projectDir), async session => {
 			const dirPath = path.join(projectDir, session);
 			let lastUsed: Date;
 			try {
 				lastUsed = (await fs.stat(dirPath)).mtime;
 			} catch {
-				continue;
+				return;
 			}
 			try {
 				const transcriptMtime = (await fs.stat(`${dirPath}.jsonl`)).mtime;
@@ -427,8 +430,8 @@ async function listArtifactDirs(sessionsDir: string): Promise<ArtifactDir[]> {
 				// Orphaned artifacts: the transcript is gone, so the directory's own mtime decides.
 			}
 			dirs.push({ path: dirPath, lastUsed });
-		}
-	}
+		});
+	});
 	return dirs;
 }
 
@@ -460,13 +463,14 @@ interface SessionWalk {
  * Select regular legacy spills at roots and regular `<N>.log` spills in local directories,
  * including write leftovers for both. Never follow symlinked spill directories.
  */
-async function* sessionSpillDirs(
+async function findSpillDirs(
+	found: SpillDir[],
 	directory: string,
 	pruneBoundary: string,
 	walk: SessionWalk,
 	isSpillRoot: boolean,
 	isSpillLocal = false,
-): AsyncGenerator<SpillDir> {
+): Promise<void> {
 	let entries: Dirent[];
 	try {
 		if (!(await fs.lstat(directory)).isDirectory()) return;
@@ -477,24 +481,24 @@ async function* sessionSpillDirs(
 
 	let transcriptStems: Set<string> | undefined;
 	if (isSpillRoot) {
-		for (const entry of entries) {
-			if (!entry.isFile() || !entry.name.endsWith(JSONL_SUFFIX)) continue;
+		await eachAsync(entries, async entry => {
+			if (!entry.isFile() || !entry.name.endsWith(JSONL_SUFFIX)) return;
 			if (isSubSessionTranscriptName(entry.name)) {
 				(transcriptStems ??= new Set()).add(entry.name.slice(0, -JSONL_SUFFIX.length));
 			}
 			const mtime = (await fs.stat(path.join(directory, entry.name)).catch(() => undefined))?.mtime;
 			if (mtime && mtime > walk.lastUsed) walk.lastUsed = mtime;
-		}
+		});
 	}
 
 	let spills: string[] | undefined;
-	for (const entry of entries) {
+	await eachAsync(entries, async entry => {
 		if (isSpillRoot && entry.isDirectory()) {
 			const name = entry.name;
 			const isLocal = name === LOCAL_ROOT_DIR;
 			const isRoot = name.toLowerCase() !== LOCAL_ROOT_DIR && (transcriptStems?.has(name) ?? false);
 			if (isLocal || isRoot) {
-				yield* sessionSpillDirs(path.join(directory, name), pruneBoundary, walk, isRoot, isLocal);
+				await findSpillDirs(found, path.join(directory, name), pruneBoundary, walk, isRoot, isLocal);
 			}
 		} else if (entry.isFile()) {
 			const name = entry.name.replace(SPILL_LEFTOVER_SUFFIX, "");
@@ -502,8 +506,8 @@ async function* sessionSpillDirs(
 				(spills ??= []).push(path.join(directory, entry.name));
 			}
 		}
-	}
-	if (spills) yield { directory, spills, pruneBoundary };
+	});
+	if (spills) found.push({ directory, spills, pruneBoundary });
 }
 
 /** One session's spill directories in its folder, and its last use. */
@@ -515,26 +519,36 @@ interface SpillGroup {
 /** Walk one session's folder whole: its spill directories, and its last use with every transcript in its spill roots. */
 async function walkSession(dir: ArtifactDir): Promise<SpillGroup> {
 	const walk: SessionWalk = { lastUsed: dir.lastUsed };
-	const spillDirs = await Array.fromAsync(sessionSpillDirs(dir.path, dir.path, walk, true));
+	const spillDirs: SpillDir[] = [];
+	await findSpillDirs(spillDirs, dir.path, dir.path, walk, true);
 	return { spillDirs, lastUsed: walk.lastUsed };
 }
 
 /** Walk the folder of every session in the sessions folder: one group per session, with its spills and its last use. */
 async function collectSpillGroups(sessionsDir: string): Promise<SpillGroup[]> {
 	const groups: SpillGroup[] = [];
-	for (const dir of await listArtifactDirs(sessionsDir)) groups.push(await walkSession(dir));
+	await eachAsync(await listArtifactDirs(sessionsDir), async dir => {
+		groups.push(await walkSession(dir));
+	});
 	return groups;
 }
 
 /** Remove `directory`, then each parent that it leaves empty, up to and including the session folder (`pruneBoundary`). */
 async function pruneEmptySpillDirs(directory: string, pruneBoundary: string): Promise<void> {
-	for (let dir = directory; ; dir = path.dirname(dir)) {
-		try {
-			await fs.rmdir(dir);
-		} catch {
-			return;
-		}
-		if (dir === pruneBoundary) return;
+	{
+		let dir = directory;
+		return (
+			await unfoldAsync(async () => {
+				try {
+					await fs.rmdir(dir);
+				} catch {
+					return returning(undefined);
+				}
+				if (dir === pruneBoundary) return returning(undefined);
+
+				dir = path.dirname(dir);
+			})
+		).value;
 	}
 }
 
@@ -552,22 +566,22 @@ export async function getArtifactCacheStats(
 	let count = 0;
 	let totalSize = 0;
 	let oldestDate: Date | null = null;
-	for (const { spillDirs, lastUsed } of await collectSpillGroups(sessionsDir)) {
+	await eachAsync(await collectSpillGroups(sessionsDir), async ({ spillDirs, lastUsed }) => {
 		const previousCount = count;
-		for (const { spills } of spillDirs) {
-			for (const spill of spills) {
+		await eachAsync(spillDirs, async ({ spills }) => {
+			await eachAsync(spills, async spill => {
 				try {
 					const stat = await fs.lstat(spill);
-					if (!stat.isFile()) continue;
+					if (!stat.isFile()) return;
 					count++;
 					totalSize += stat.size;
 				} catch {
 					// Skip files removed or made inaccessible during the scan.
 				}
-			}
-		}
+			});
+		});
 		if (count > previousCount && (!oldestDate || lastUsed < oldestDate)) oldestDate = lastUsed;
-	}
+	});
 	return { count, totalSize, oldestDate };
 }
 
@@ -583,22 +597,24 @@ export async function clearArtifactCache(sessionsDir: string, daysOld: number = 
 	const cutoff = new Date();
 	cutoff.setDate(cutoff.getDate() - daysOld);
 	let removed = 0;
-	for (const { spillDirs, lastUsed } of await collectSpillGroups(sessionsDir)) {
-		if (lastUsed >= cutoff) continue;
+	await eachAsync(await collectSpillGroups(sessionsDir), async ({ spillDirs, lastUsed }) => {
+		if (lastUsed >= cutoff) return;
 		const changedDirs: Pick<SpillDir, "directory" | "pruneBoundary">[] = [];
-		for (const { directory, spills, pruneBoundary } of spillDirs) {
+		await eachAsync(spillDirs, async ({ directory, spills, pruneBoundary }) => {
 			const previousCount = removed;
-			for (const spill of spills) {
+			await eachAsync(spills, async spill => {
 				try {
 					await fs.unlink(spill);
 					removed++;
 				} catch {
 					// Skip files that cannot be removed.
 				}
-			}
+			});
 			if (removed > previousCount) changedDirs.push({ directory, pruneBoundary });
-		}
-		for (const { directory, pruneBoundary } of changedDirs) await pruneEmptySpillDirs(directory, pruneBoundary);
-	}
+		});
+		await eachAsync(changedDirs, async ({ directory, pruneBoundary }) => {
+			await pruneEmptySpillDirs(directory, pruneBoundary);
+		});
+	});
 	return { removed };
 }

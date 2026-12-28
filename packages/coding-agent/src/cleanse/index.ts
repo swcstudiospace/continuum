@@ -15,6 +15,7 @@ import type { CleanseStatusBoard } from "../modes/view-model/apps/cleanse-board"
 import type { CleanseTargetChoice } from "../modes/view-model/apps/cleanse-picker";
 import { createCleanseStatusBoard } from "./cli-board";
 import { pickCleanseTarget, promptCleanseRequest } from "./picker";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const DEFAULT_MODEL = "@smol";
 const DISPLAY_FILE_LIMIT = 50;
@@ -135,9 +136,9 @@ export async function runCleanse(
 			} finally {
 				board.phase(undefined);
 			}
-			for (const checker of suite.checkers) {
+			each(suite.checkers, checker => {
 				board.log(`[checker] ${checker.label}: ${checker.command}`);
-			}
+			});
 		}
 		if (!suite || suite.checkers.length === 0) {
 			const report: CleanseDiagnosticReport = { checks: [], diagnostics: [], skipped: [...(suite?.skipped ?? [])] };
@@ -252,17 +253,17 @@ export async function runCleanseCommand(options: CleanseCommandOptions = {}): Pr
 }
 
 function printSkippedChecks(ui: CleanseRunUi, report: CleanseDiagnosticReport): void {
-	for (const skipped of report.skipped) {
+	each(report.skipped, skipped => {
 		ui.print(`- ${skipped.label}: skipped (${skipped.reason})`);
-	}
+	});
 }
 
 function printRemaining(ui: CleanseRunUi, report: CleanseDiagnosticReport): void {
 	const groups = groupDiagnosticsByFile(report.diagnostics);
 	ui.printError(`Unresolved: ${report.diagnostics.length} diagnostic${report.diagnostics.length === 1 ? "" : "s"}.`);
-	for (const group of groups.slice(0, DISPLAY_FILE_LIMIT)) {
+	each(groups.slice(0, DISPLAY_FILE_LIMIT), group => {
 		ui.printError(`- ${group.file ?? "<project>"}: ${group.diagnostics.length}`);
-	}
+	});
 	if (groups.length > DISPLAY_FILE_LIMIT) {
 		ui.printError(`- ... ${groups.length - DISPLAY_FILE_LIMIT} more files`);
 	}

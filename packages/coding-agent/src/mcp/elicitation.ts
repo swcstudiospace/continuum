@@ -24,6 +24,7 @@ import type {
 import type { HtmlFormData, HtmlFormValue } from "../tools/html-form/data";
 import type { MCPElicitFieldSchema, MCPElicitRequest, MCPElicitResult, MCPElicitValue } from "./protocol";
 import type { MCPElicitHandler } from "./types";
+import { type Returned, each, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Label of a select's empty choice: no answer yet, or none for an optional field. */
 const NO_ANSWER_LABEL = "—";
@@ -83,24 +84,29 @@ async function elicitFromUser(
 		// The form as the user last submitted it, and what was wrong with it: a reopened form shows both.
 		let draft: HtmlFormData | undefined;
 		let problem: string | undefined;
-		for (;;) {
-			const html = elicitationFormHtml(serverName, request, draft, problem);
-			const answer = await untilAborted(dialogSignal, () => ask(html, { signal: dialogSignal }));
-			if (answer === "decline") return { action: "decline" };
-			// Closed without a choice, or timed out with nobody answering: no answer.
-			if (answer === undefined || answer === "cancel" || answer.timedOut) return { action: "cancel" };
-			draft = answer.data;
-			const content = elicitationContent(request, draft);
-			const errors = schema(content);
-			if (!(errors instanceof type.errors)) return { action: "accept", content };
-			const [issue] = errors;
-			const name = String(issue.path[0] ?? "");
-			const field = Object.hasOwn(request.requestedSchema.properties, name)
-				? request.requestedSchema.properties[name]
-				: undefined;
-			problem = field
-				? `${field.title ?? name}: ${Object.hasOwn(content, name) ? issue.problem : "Required"}`
-				: issue.message;
+		{
+			return (
+				await unfoldAsync(async (): Promise<Returned<MCPElicitResult> | undefined> => {
+					const html = elicitationFormHtml(serverName, request, draft, problem);
+					const answer = await untilAborted(dialogSignal, () => ask(html, { signal: dialogSignal }));
+					if (answer === "decline") return returning({ action: "decline" });
+					// Closed without a choice, or timed out with nobody answering: no answer.
+					if (answer === undefined || answer === "cancel" || answer.timedOut)
+						return returning({ action: "cancel" });
+					draft = answer.data;
+					const content = elicitationContent(request, draft);
+					const errors = schema(content);
+					if (!(errors instanceof type.errors)) return returning({ action: "accept", content });
+					const [issue] = errors;
+					const name = String(issue.path[0] ?? "");
+					const field = Object.hasOwn(request.requestedSchema.properties, name)
+						? request.requestedSchema.properties[name]
+						: undefined;
+					problem = field
+						? `${field.title ?? name}: ${Object.hasOwn(content, name) ? issue.problem : "Required"}`
+						: issue.message;
+				})
+			).value;
 		}
 	} catch (error) {
 		if (signal?.aborted) throw error;
@@ -125,12 +131,12 @@ function elicitationFormHtml(
 	const { properties, required = [] } = request.requestedSchema;
 	const parts = ["<form>", `<p><strong>${esc(serverName)}</strong> asks:</p>`, markdownParagraph(request.message)];
 	if (problem) parts.push(`<p><strong>Please fix:</strong> ${esc(problem)}</p>`);
-	for (const name of Object.keys(properties)) {
+	each(Object.keys(properties), name => {
 		// Once the user submitted, a field missing from the draft was left empty (hosts may omit empty fields):
 		// it stays empty instead of falling back to the schema default.
 		const shown = draft ? (Object.hasOwn(draft, name) ? draft[name] : "") : undefined;
 		parts.push(fieldHtml(name, properties[name], required.includes(name), shown));
-	}
+	});
 	parts.push("</form>");
 	return parts.join("\n");
 }
@@ -144,12 +150,12 @@ function elicitationContent(request: MCPElicitRequest, data: HtmlFormData): Reco
 	const { properties, required = [] } = request.requestedSchema;
 	// No prototype: a property may be named `__proto__`.
 	const content: Record<string, MCPElicitValue> = Object.create(null);
-	for (const name of Object.keys(properties)) {
+	each(Object.keys(properties), name => {
 		const value = typedValue(properties[name], Object.hasOwn(data, name) ? data[name] : undefined);
-		if (value === undefined) continue;
-		if (Array.isArray(value) && value.length === 0 && !required.includes(name)) continue;
+		if (value === undefined) return;
+		if (Array.isArray(value) && value.length === 0 && !required.includes(name)) return;
 		content[name] = value;
-	}
+	});
 	return content;
 }
 

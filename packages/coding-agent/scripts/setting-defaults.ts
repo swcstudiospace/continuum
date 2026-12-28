@@ -11,6 +11,7 @@ import "../src/config/all-settings";
 import { all } from "../src/config/registry";
 import { DEFAULT_CHANGES, type DefaultChange, storedDefault } from "../src/modes/default-changes";
 import released from "./setting-defaults.json" with { type: "json" };
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const SNAPSHOT = `${import.meta.dir}/setting-defaults.json`;
 
@@ -27,11 +28,11 @@ export function findProblems(
 	const bySetting = Map.groupBy(changes, change => change.setting);
 	const defaults = snapshot.defaults;
 	const entryCounts = snapshot.entryCounts ?? {};
-	for (const setting of all()) {
-		if (!setting.ui || !(setting.id in defaults)) continue;
+	each(all(), setting => {
+		if (!setting.ui || !(setting.id in defaults)) return;
 		const before = defaults[setting.id];
 		const now = storedDefault(setting.default);
-		if (Bun.deepEquals(before, now)) continue;
+		if (Bun.deepEquals(before, now)) return;
 		const flip = `${setting.id}: default changed from ${JSON.stringify(before)} to ${JSON.stringify(now)}`;
 		// Entries recorded at the last release describe changes users already passed; the first new
 		// entry since then starts from the released default.
@@ -42,29 +43,29 @@ export function findProblems(
 		} else if (!Bun.deepEquals(storedDefault(added[0]!.previous), before)) {
 			problems.push(`${flip}, but its first new entry says it was ${JSON.stringify(added[0]!.previous)}.`);
 		}
-	}
-	for (const [setting, steps] of bySetting) {
+	});
+	each(bySetting, ([setting, steps]) => {
 		const now = storedDefault(setting.default);
 		let prevStored: unknown;
 		let hasPrev = false;
-		for (const { previous, text } of steps) {
+		each(steps, ({ previous, text }) => {
 			const stored = storedDefault(previous);
 			if (hasPrev && Bun.deepEquals(prevStored, stored)) {
 				problems.push(`${setting.id}: consecutive duplicate \`previous\` value ${JSON.stringify(stored)}.`);
 			}
 			prevStored = stored;
 			hasPrev = true;
-			for (const [field, words] of Object.entries(text)) {
+			each(Object.entries(text), ([field, words]) => {
 				if (words.trim() === "") problems.push(`${setting.id}: \`${field}\` is empty.`);
-			}
-		}
+			});
+		});
 		const latest = steps[steps.length - 1]!;
 		if (Bun.deepEquals(storedDefault(latest.previous), now)) {
 			problems.push(
 				`${setting.id}: latest entry \`previous\` matches current default ${JSON.stringify(now)} (stale or reverted change).`,
 			);
 		}
-	}
+	});
 	return problems;
 }
 

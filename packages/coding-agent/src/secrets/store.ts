@@ -9,6 +9,7 @@ import {
 import { getAgentDbPath, getAgentDir, logger } from "@oh-my-pi/pi-utils";
 import { openSqliteDatabase } from "@oh-my-pi/pi-utils/sqlite";
 import { normalizeSecretId } from "./id";
+import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const SCHEMA = `
 	CREATE TABLE IF NOT EXISTS user_secrets (
@@ -110,8 +111,11 @@ export class UserSecretStore {
 		const rows = this.#db.query<SecretRow & { id: string }, []>(
 			"SELECT id, data, salt FROM user_secrets ORDER BY updated_at DESC, id ASC",
 		);
-		for (const row of rows.iterate()) {
-			if (this.#openRow(row, row.id) === value) return row.id;
+		{
+			const walked = first(rows.iterate(), (row): Returned<string | undefined> | undefined => {
+				if (this.#openRow(row, row.id) === value) return returning(row.id);
+			});
+			if (walked) return walked.value;
 		}
 		return undefined;
 	}

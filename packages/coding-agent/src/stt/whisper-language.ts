@@ -12,6 +12,8 @@
  */
 
 /** Fields of a Whisper `generation_config.json` that define the decoder prompt. */
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 export interface WhisperGenerationConfig {
 	decoder_start_token_id?: number | null;
 	/** Language special token (`<|de|>`) → token id; present on multilingual checkpoints. */
@@ -78,7 +80,7 @@ function transcribableLanguages(
 	buildPrompt: (config: WhisperPromptConfig) => number[],
 ): Map<string, number> {
 	const languages = new Map<string, number>();
-	for (const [token, id] of Object.entries(config?.lang_to_id ?? {})) {
+	each(Object.entries(config?.lang_to_id ?? {}), ([token, id]) => {
 		const code = token.slice(2, -2);
 		try {
 			buildPrompt({
@@ -95,7 +97,7 @@ function transcribableLanguages(
 			// Anything else is a real failure and must not masquerade as "no languages".
 			if (!(error instanceof Error && error.message.startsWith(`Language "${code}" is not supported`))) throw error;
 		}
-	}
+	});
 	return languages;
 }
 
@@ -116,20 +118,38 @@ interface PromptTokens {
 /** Restrict every row of `logits` to `allowed` token ids (the rest become `-Infinity`). */
 function restrict(logits: WhisperLogits, allowed: Iterable<number>): void {
 	const vocab = logits.dims.at(-1)!;
-	for (let offset = 0; offset < logits.data.length; offset += vocab) {
-		const row = logits.data.subarray(offset, offset + vocab);
-		const kept = Array.from(allowed, id => [id, row[id]!] as const);
-		row.fill(Number.NEGATIVE_INFINITY);
-		for (const [id, score] of kept) row[id] = score;
+	{
+		let offset = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(offset < logits.data.length)) return BREAK;
+			const row = logits.data.subarray(offset, offset + vocab);
+			const kept = Array.from(allowed, id => [id, row[id]!] as const);
+			row.fill(Number.NEGATIVE_INFINITY);
+			each(kept, ([id, score]) => {
+				row[id] = score;
+			});
+
+			offset += vocab;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 }
 
 /** Make `id` the only choice in every row (its score is set finite: the config may suppress it). */
 function force(logits: WhisperLogits, id: number): void {
 	const vocab = logits.dims.at(-1)!;
-	for (let offset = 0; offset < logits.data.length; offset += vocab) {
-		logits.data.fill(Number.NEGATIVE_INFINITY, offset, offset + vocab);
-		logits.data[offset + id] = 0;
+	{
+		let offset = 0;
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(offset < logits.data.length)) return BREAK;
+			logits.data.fill(Number.NEGATIVE_INFINITY, offset, offset + vocab);
+			logits.data[offset + id] = 0;
+
+			offset += vocab;
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 }
 
@@ -204,8 +224,18 @@ class LanguageDetectingPrompt implements WhisperPrompt {
 				break;
 			case 4: {
 				const vocab = logits.dims.at(-1)!;
-				for (let offset = 0; offset < logits.data.length; offset += vocab) {
-					for (const id of tokens.beginSuppress) logits.data[offset + id] = Number.NEGATIVE_INFINITY;
+				{
+					let offset = 0;
+					const spin3 = (budget3: number): Break | undefined => {
+						if (!(offset < logits.data.length)) return BREAK;
+						each(tokens.beginSuppress, id => {
+							logits.data[offset + id] = Number.NEGATIVE_INFINITY;
+						});
+
+						offset += vocab;
+						return budget3 === 0 ? undefined : spin3(budget3 - 1);
+					};
+					unfold(() => spin3(64));
 				}
 				break;
 			}

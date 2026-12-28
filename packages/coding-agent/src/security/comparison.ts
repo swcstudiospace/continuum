@@ -1,4 +1,5 @@
 import type { SecurityComparisonReport, SecurityFinding, SecurityFindingMatch, SecurityScanBundle } from "./contracts";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface SecurityDifferentialFindingMatch {
 	referenceFindingId: string;
@@ -74,19 +75,25 @@ function taxonomyLocationMatch(reference: SecurityFinding, candidate: SecurityFi
 	) {
 		return false;
 	}
-	for (const referenceLocation of findingLocations(reference)) {
-		for (const candidateLocation of findingLocations(candidate)) {
-			if (normalizedPath(referenceLocation.path) !== normalizedPath(candidateLocation.path)) continue;
-			const referenceEnd = referenceLocation.endLine ?? referenceLocation.startLine;
-			const candidateEnd = candidateLocation.endLine ?? candidateLocation.startLine;
-			if (
-				Math.max(referenceLocation.startLine, candidateLocation.startLine) <=
-					Math.min(referenceEnd, candidateEnd) ||
-				Math.abs(referenceLocation.startLine - candidateLocation.startLine) <= 3
-			) {
-				return true;
+	{
+		const walked1 = first(findingLocations(reference), (referenceLocation): Returned<boolean> | undefined => {
+			{
+				const walked = first(findingLocations(candidate), (candidateLocation): Returned<boolean> | undefined => {
+					if (normalizedPath(referenceLocation.path) !== normalizedPath(candidateLocation.path)) return;
+					const referenceEnd = referenceLocation.endLine ?? referenceLocation.startLine;
+					const candidateEnd = candidateLocation.endLine ?? candidateLocation.startLine;
+					if (
+						Math.max(referenceLocation.startLine, candidateLocation.startLine) <=
+							Math.min(referenceEnd, candidateEnd) ||
+						Math.abs(referenceLocation.startLine - candidateLocation.startLine) <= 3
+					) {
+						return returning(true);
+					}
+				});
+				if (walked) return walked;
 			}
-		}
+		});
+		if (walked1) return walked1.value;
 	}
 	return false;
 }
@@ -129,13 +136,13 @@ export function compareSecurityProducers(
 ): SecurityDifferentialReport {
 	const candidateByFingerprint = new Map(candidate.findings.map(finding => [finding.fingerprint, finding]));
 	const candidateByFallback = new Map<string, SecurityFinding[]>();
-	for (const finding of candidate.findings) {
+	each(candidate.findings, finding => {
 		const key = fallbackKey(finding);
-		if (!key) continue;
+		if (!key) return;
 		const bucket = candidateByFallback.get(key) ?? [];
 		bucket.push(finding);
 		candidateByFallback.set(key, bucket);
-	}
+	});
 	const usedCandidateIds = new Set<string>();
 	const matchedReferenceIds = new Set<string>();
 	const matches: SecurityDifferentialFindingMatch[] = [];
@@ -152,31 +159,31 @@ export function compareSecurityProducers(
 			basis,
 		});
 	};
-	for (const referenceFinding of reference.findings) {
+	each(reference.findings, referenceFinding => {
 		const exact = candidateByFingerprint.get(referenceFinding.fingerprint);
 		if (exact && !usedCandidateIds.has(exact.id)) addMatch(referenceFinding, exact, "fingerprint");
-	}
-	for (const referenceFinding of reference.findings) {
-		if (matchedReferenceIds.has(referenceFinding.id)) continue;
+	});
+	each(reference.findings, referenceFinding => {
+		if (matchedReferenceIds.has(referenceFinding.id)) return;
 		const key = fallbackKey(referenceFinding);
 		const fallback = key
 			? candidateByFallback.get(key)?.find(finding => !usedCandidateIds.has(finding.id))
 			: undefined;
 		if (fallback) addMatch(referenceFinding, fallback, "rule_location");
-	}
+	});
 	const unmatchedReferences = reference.findings.filter(finding => !matchedReferenceIds.has(finding.id));
-	for (const referenceFinding of unmatchedReferences) {
+	each(unmatchedReferences, referenceFinding => {
 		const compatibleCandidates = candidate.findings.filter(
 			finding => !usedCandidateIds.has(finding.id) && taxonomyLocationMatch(referenceFinding, finding),
 		);
-		if (compatibleCandidates.length !== 1) continue;
+		if (compatibleCandidates.length !== 1) return;
 		const compatibleCandidate = compatibleCandidates[0];
 		const compatibleReferences = unmatchedReferences.filter(
 			finding => !matchedReferenceIds.has(finding.id) && taxonomyLocationMatch(finding, compatibleCandidate),
 		);
-		if (compatibleReferences.length !== 1) continue;
+		if (compatibleReferences.length !== 1) return;
 		addMatch(referenceFinding, compatibleCandidate, "taxonomy_location");
-	}
+	});
 	const referenceOnlyFindingIds = reference.findings
 		.filter(finding => !matchedReferenceIds.has(finding.id))
 		.map(finding => finding.id);
@@ -233,16 +240,16 @@ export function compareSecurityLineage(
 			matchBasis: match.basis,
 		};
 	});
-	for (const findingId of differential.referenceOnlyFindingIds) {
+	each(differential.referenceOnlyFindingIds, findingId => {
 		const finding = beforeById.get(findingId);
-		if (!finding) continue;
+		if (!finding) return;
 		matches.push({ beforeFindingId: finding.id, fingerprint: finding.fingerprint, status: "resolved" });
-	}
-	for (const findingId of differential.candidateOnlyFindingIds) {
+	});
+	each(differential.candidateOnlyFindingIds, findingId => {
 		const finding = afterById.get(findingId);
-		if (!finding) continue;
+		if (!finding) return;
 		matches.push({ afterFindingId: finding.id, fingerprint: finding.fingerprint, status: "new" });
-	}
+	});
 	matches.sort((left, right) => left.fingerprint.localeCompare(right.fingerprint));
 	return {
 		beforeScanId: before.scan.id,

@@ -11,6 +11,7 @@ import delegateToolDescription from "./prompts/voice-delegate-tool.md" with { ty
 import voiceSessionTemplate from "./prompts/voice-session.md" with { type: "text" };
 import type { LiveClientMessage, LiveInitialItem, LiveServerEvent } from "./protocol";
 import { STENCIL_LIVE_LABEL, stencilLiveErrorMessage } from "./public-protocol";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The voice model Stencil Cloud serves on `/v1/realtime`. */
 export const STENCIL_VOICE_MODEL = "xai/grok-voice-3.0" as const;
@@ -331,13 +332,13 @@ export class VoiceCallAdapter {
 	#interrupt(): void {
 		let unheard = this.#host.clear();
 		const cut: LiveServerEvent[] = [];
-		for (const utterance of this.#utterances.toReversed()) {
+		each(this.#utterances.toReversed(), utterance => {
 			const dropped = Math.min(unheard, utterance.ms);
 			unheard -= dropped;
 			const text = utterance.text.trim();
 			if (dropped === 0 && utterance.complete) {
 				cut.push({ type: "turn.done", turn: { role: "assistant", transcript: text } });
-				continue;
+				return;
 			}
 			if (!utterance.complete) this.#cutItem = utterance.itemId;
 			const heardMs = utterance.ms - dropped;
@@ -352,11 +353,13 @@ export class VoiceCallAdapter {
 					audio_end_ms: Math.floor(heardMs),
 				});
 			}
-		}
+		});
 		this.#utterances = [];
 		clearTimeout(this.#playbackTimer);
 		this.#playbackTimer = undefined;
-		for (const event of cut.toReversed()) this.#host.emit(event);
+		each(cut.toReversed(), event => {
+			this.#host.emit(event);
+		});
 	}
 
 	/** Ends the turns of the answers the speaker has played, and looks again while one still plays. */
@@ -365,12 +368,20 @@ export class VoiceCallAdapter {
 		this.#playbackTimer = undefined;
 		const queued = this.#host.queuedMs();
 		let later = this.#utterances.reduce((sum, utterance) => sum + utterance.ms, 0);
-		for (let next = this.#utterances[0]; next?.complete; next = this.#utterances[0]) {
-			later -= next.ms;
-			if (queued > later) break;
-			this.#utterances.shift();
-			const transcript = next.text.trim();
-			if (transcript) this.#host.emit({ type: "turn.done", turn: { role: "assistant", transcript } });
+		{
+			let next = this.#utterances[0];
+			const spin = (budget: number): Break | undefined => {
+				if (!next?.complete) return BREAK;
+				later -= next.ms;
+				if (queued > later) return BREAK;
+				this.#utterances.shift();
+				const transcript = next.text.trim();
+				if (transcript) this.#host.emit({ type: "turn.done", turn: { role: "assistant", transcript } });
+
+				next = this.#utterances[0];
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 		if (this.#utterances[0]?.complete) {
 			this.#playbackTimer = setTimeout(() => this.#watchPlayback(), PLAYBACK_POLL_MS);
@@ -399,7 +410,9 @@ export class VoiceCallAdapter {
 
 	#finishResponse(event: Record<string, unknown>): void {
 		this.#responding = false;
-		for (const utterance of this.#utterances) utterance.complete = true;
+		each(this.#utterances, utterance => {
+			utterance.complete = true;
+		});
 		const usage = event.usage;
 		if (isRecord(usage) && typeof usage.billable_audio_seconds === "number") {
 			this.#host.emit({ type: "session.usage.updated", usage: { seconds: usage.billable_audio_seconds } });

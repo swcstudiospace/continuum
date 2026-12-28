@@ -4,6 +4,7 @@
  * Primary provider for OMP native configs. Supports all capabilities.
  */
 import * as path from "node:path";
+import { emit, end, generateAsync } from "@oh-my-pi/pi-continuum/generate";
 import {
 	configBaseDir,
 	getAgentDir,
@@ -50,6 +51,16 @@ import {
 	SOURCE_PATHS,
 	scanSkillsFromDir,
 } from "./helpers";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	forAwait,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const PROVIDER_ID = "native";
 const DISPLAY_NAME = "OMP";
@@ -96,27 +107,40 @@ export function getAncestorDirs(cwd: string, stopAt?: string | null): Array<{ di
 	let current = path.resolve(cwd);
 	const stop = stopAt ? normalizePathForComparison(stopAt) : null;
 	let depth = 0;
-	while (true) {
-		const normalized = normalizePathForComparison(current);
-		if (ceilings.has(normalized)) break;
-		ancestors.push({ dir: current, depth });
-		if (stop && normalized === stop) break;
-		const parent = path.dirname(current);
-		if (parent === current) break;
-		current = parent;
-		depth++;
+	{
+		const spin = (budget: number): Break | undefined => {
+			const normalized = normalizePathForComparison(current);
+			if (ceilings.has(normalized)) return BREAK;
+			ancestors.push({ dir: current, depth });
+			if (stop && normalized === stop) return BREAK;
+			const parent = path.dirname(current);
+			if (parent === current) return BREAK;
+			current = parent;
+			depth++;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return ancestors;
 }
 
 /** Skip user config roots without stopping the project walk at those directories. */
-export async function* getProjectAncestorDirs(ctx: LoadContext): AsyncGenerator<{ dir: string; depth: number }> {
-	const home = normalizePathForComparison(ctx.home);
-	for (const ancestor of getAncestorDirs(ctx.cwd, ctx.repoRoot ?? ctx.home)) {
-		if (normalizePathForComparison(ancestor.dir) === home || isUserConfigRoot(ancestor.dir)) continue;
-		if (!ctx.repoRoot && (await isForeignUserConfigRoot(ancestor.dir, PATHS.projectDir))) continue;
-		yield ancestor;
-	}
+export function getProjectAncestorDirs(ctx: LoadContext): AsyncGenerator<{ dir: string; depth: number }> {
+	let home = "";
+	let ancestors: Array<{ dir: string; depth: number }> | undefined;
+	let at = 0;
+	return generateAsync(async () => {
+		if (!ancestors) {
+			home = normalizePathForComparison(ctx.home);
+			ancestors = getAncestorDirs(ctx.cwd, ctx.repoRoot ?? ctx.home);
+		}
+		const ancestor = ancestors[at++];
+		if (!ancestor) return end();
+		if (normalizePathForComparison(ancestor.dir) === home || isUserConfigRoot(ancestor.dir)) return undefined;
+		if (!ctx.repoRoot && (await isForeignUserConfigRoot(ancestor.dir, PATHS.projectDir))) return undefined;
+		return emit(ancestor);
+	});
 }
 
 /**
@@ -126,9 +150,15 @@ export async function* getProjectAncestorDirs(ctx: LoadContext): AsyncGenerator<
  * project config — that also bypasses an overridden agent dir or profile.
  */
 async function findNearestProjectConfigDir(ctx: LoadContext): Promise<{ dir: string; depth: number } | null> {
-	for await (const ancestor of getProjectAncestorDirs(ctx)) {
-		const configDir = await ifNonEmptyDir(ancestor.dir, PATHS.projectDir);
-		if (configDir) return { dir: configDir, depth: ancestor.depth };
+	{
+		const walked = await forAwait(
+			getProjectAncestorDirs(ctx),
+			async (ancestor): Promise<Returned<{ dir: string; depth: number } | null> | undefined> => {
+				const configDir = await ifNonEmptyDir(ancestor.dir, PATHS.projectDir);
+				if (configDir) return returning({ dir: configDir, depth: ancestor.depth });
+			},
+		);
+		if (walked) return walked.value;
 	}
 	return null;
 }
@@ -144,7 +174,7 @@ async function loadMCPServers(ctx: LoadContext): Promise<LoadResult<MCPServer>> 
 		if (!data?.mcpServers) return result;
 
 		const expanded = expandEnvVarsDeep(data.mcpServers);
-		for (const [serverName, config] of Object.entries(expanded)) {
+		each(Object.entries(expanded), ([serverName, config]) => {
 			const serverConfig = config as Record<string, unknown>;
 
 			// Validate enabled: coerce string "true"/"false", warn on other types
@@ -247,7 +277,7 @@ async function loadMCPServers(ctx: LoadContext): Promise<LoadResult<MCPServer>> 
 				transport: serverConfig.type as "stdio" | "sse" | "http" | undefined,
 				_source: createSourceMeta(PROVIDER_ID, path, level),
 			});
-		}
+		});
 		return result;
 	};
 
@@ -271,12 +301,12 @@ async function loadMCPServers(ctx: LoadContext): Promise<LoadResult<MCPServer>> 
 		}),
 	);
 
-	for (const result of contents) {
+	each(contents, result => {
 		if (result.status === "fulfilled" && result.value) {
 			const { path, content, level } = result.value;
 			items.push(...parseMcpServers(content, path, level));
 		}
-	}
+	});
 
 	return { items, warnings };
 }
@@ -330,7 +360,7 @@ async function loadSkills(ctx: LoadContext): Promise<LoadResult<Skill>> {
 	// Walk up from cwd finding .omp/skills/ in ancestors (closest first). Home is
 	// the user config root, never a project (see findNearestProjectConfigDir).
 	const projectScans: Promise<LoadResult<Skill>>[] = [];
-	for await (const { dir } of getProjectAncestorDirs(ctx)) {
+	await forAwait(getProjectAncestorDirs(ctx), async ({ dir }) => {
 		projectScans.push(
 			scanSkillsFromDir(ctx, {
 				dir: path.join(dir, PATHS.projectDir, "skills"),
@@ -339,7 +369,7 @@ async function loadSkills(ctx: LoadContext): Promise<LoadResult<Skill>> {
 				requireDescription: true,
 			}),
 		);
-	}
+	});
 
 	// User-level scan from ~/.omp/agent/skills/
 	const userScan = scanSkillsFromDir(ctx, {
@@ -388,7 +418,7 @@ async function loadSlashCommands(ctx: LoadContext): Promise<LoadResult<SlashComm
 	const items: SlashCommand[] = [];
 	const warnings: string[] = [];
 
-	for (const { dir, level } of await getConfigDirs(ctx)) {
+	await eachAsync(await getConfigDirs(ctx), async ({ dir, level }) => {
 		const commandsDir = path.join(dir, "commands");
 		const result = await loadFilesFromDir<SlashCommand>(ctx, commandsDir, PROVIDER_ID, level, {
 			extensions: ["md"],
@@ -402,7 +432,7 @@ async function loadSlashCommands(ctx: LoadContext): Promise<LoadResult<SlashComm
 		});
 		items.push(...result.items);
 		if (result.warnings) warnings.push(...result.warnings);
-	}
+	});
 
 	return { items, warnings };
 }
@@ -420,7 +450,7 @@ async function loadRules(ctx: LoadContext): Promise<LoadResult<Rule>> {
 	const items: Rule[] = [];
 	const warnings: string[] = [];
 
-	for (const { dir, level } of await getConfigDirs(ctx)) {
+	await eachAsync(await getConfigDirs(ctx), async ({ dir, level }) => {
 		const rulesDir = path.join(dir, "rules");
 		const result = await loadFilesFromDir<Rule>(ctx, rulesDir, PROVIDER_ID, level, {
 			extensions: ["md", "mdc"],
@@ -429,7 +459,7 @@ async function loadRules(ctx: LoadContext): Promise<LoadResult<Rule>> {
 		});
 		items.push(...result.items);
 		if (result.warnings) warnings.push(...result.warnings);
-	}
+	});
 
 	// Top-level RULES.md is a sticky always-apply rule. Documented in
 	// https://omp.sh/docs/context-files: its full body is carried on every
@@ -481,7 +511,7 @@ async function loadPrompts(ctx: LoadContext): Promise<LoadResult<Prompt>> {
 	const items: Prompt[] = [];
 	const warnings: string[] = [];
 
-	for (const { dir, level } of await getConfigDirs(ctx)) {
+	await eachAsync(await getConfigDirs(ctx), async ({ dir, level }) => {
 		const promptsDir = path.join(dir, "prompts");
 		const result = await loadFilesFromDir<Prompt>(ctx, promptsDir, PROVIDER_ID, level, {
 			extensions: ["md"],
@@ -494,7 +524,7 @@ async function loadPrompts(ctx: LoadContext): Promise<LoadResult<Prompt>> {
 		});
 		items.push(...result.items);
 		if (result.warnings) warnings.push(...result.warnings);
-	}
+	});
 
 	return { items, warnings };
 }
@@ -534,11 +564,22 @@ async function loadExtensionModules(ctx: LoadContext): Promise<LoadResult<Extens
 		Promise.all(configDirs.map(({ dir }) => readFile(path.join(dir, "settings.json")))),
 	]);
 
-	for (let i = 0; i < configDirs.length; i++) {
-		const { level } = configDirs[i];
-		for (const extPath of discoveredResults[i]) {
-			items.push(createExtensionModule(extPath, level));
-		}
+	{
+		let cursor = 0;
+		const spin2 = (i: number, budget2: number): Break | undefined => {
+			if (!(i < configDirs.length)) return BREAK;
+			const { level } = configDirs[i];
+			each(discoveredResults[i], extPath => {
+				items.push(createExtensionModule(extPath, level));
+			});
+
+			if (budget2 === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor, 64));
 	}
 
 	const settingsExtensions: Array<{
@@ -547,27 +588,50 @@ async function loadExtensionModules(ctx: LoadContext): Promise<LoadResult<Extens
 		level: "user" | "project";
 	}> = [];
 
-	for (let i = 0; i < configDirs.length; i++) {
-		const { dir, level } = configDirs[i];
-		const settingsContent = settingsResults[i];
-		if (!settingsContent) continue;
-
-		const settingsPath = path.join(dir, "settings.json");
-		const settingsData = tryParseJson<{ extensions?: unknown }>(settingsContent);
-		const extensions = settingsData?.extensions;
-		if (!Array.isArray(extensions)) continue;
-
-		for (const entry of extensions) {
-			if (typeof entry !== "string") {
-				warnings.push(`Invalid extension path in ${settingsPath}: ${String(entry)}`);
-				continue;
+	{
+		let cursor2 = 0;
+		const spin3 = (i: number, budget3: number): Break | undefined => {
+			if (!(i < configDirs.length)) return BREAK;
+			const { dir, level } = configDirs[i];
+			const settingsContent = settingsResults[i];
+			if (!settingsContent) {
+				if (budget3 === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin3(i + 1, budget3 - 1);
 			}
-			settingsExtensions.push({
-				resolvedPath: resolveExtensionPath(entry),
-				settingsPath,
-				level,
+
+			const settingsPath = path.join(dir, "settings.json");
+			const settingsData = tryParseJson<{ extensions?: unknown }>(settingsContent);
+			const extensions = settingsData?.extensions;
+			if (!Array.isArray(extensions)) {
+				if (budget3 === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin3(i + 1, budget3 - 1);
+			}
+
+			each(extensions, entry => {
+				if (typeof entry !== "string") {
+					warnings.push(`Invalid extension path in ${settingsPath}: ${String(entry)}`);
+					return;
+				}
+				settingsExtensions.push({
+					resolvedPath: resolveExtensionPath(entry),
+					settingsPath,
+					level,
+				});
 			});
-		}
+
+			if (budget3 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin3(i + 1, budget3 - 1);
+		};
+		unfold(() => spin3(cursor2, 64));
 	}
 
 	const [entriesResults, fileContents] = await Promise.all([
@@ -580,29 +644,51 @@ async function loadExtensionModules(ctx: LoadContext): Promise<LoadResult<Extens
 		level: "user" | "project";
 	}> = [];
 
-	for (let i = 0; i < settingsExtensions.length; i++) {
-		const { resolvedPath, level } = settingsExtensions[i];
-		const entries = entriesResults[i];
-		const content = fileContents[i];
+	{
+		let cursor3 = 0;
+		const spin4 = (i: number, budget4: number): Break | undefined => {
+			if (!(i < settingsExtensions.length)) return BREAK;
+			const { resolvedPath, level } = settingsExtensions[i];
+			const entries = entriesResults[i];
+			const content = fileContents[i];
 
-		if (entries.length > 0) {
-			dirDiscoveryPromises.push({
-				promise: discoverExtensionModulePaths(ctx, resolvedPath),
-				level,
-			});
-		} else if (content !== null) {
-			items.push(createExtensionModule(resolvedPath, level));
-		} else {
-			warnings.push(`Extension path not found: ${resolvedPath}`);
-		}
+			if (entries.length > 0) {
+				dirDiscoveryPromises.push({
+					promise: discoverExtensionModulePaths(ctx, resolvedPath),
+					level,
+				});
+			} else if (content !== null) {
+				items.push(createExtensionModule(resolvedPath, level));
+			} else {
+				warnings.push(`Extension path not found: ${resolvedPath}`);
+			}
+
+			if (budget4 === 0) {
+				cursor3 = i + 1;
+				return;
+			}
+			return spin4(i + 1, budget4 - 1);
+		};
+		unfold(() => spin4(cursor3, 64));
 	}
 
 	const dirDiscoveryResults = await Promise.all(dirDiscoveryPromises.map(d => d.promise));
-	for (let i = 0; i < dirDiscoveryPromises.length; i++) {
-		const { level } = dirDiscoveryPromises[i];
-		for (const extPath of dirDiscoveryResults[i]) {
-			items.push(createExtensionModule(extPath, level));
-		}
+	{
+		let cursor4 = 0;
+		const spin5 = (i: number, budget5: number): Break | undefined => {
+			if (!(i < dirDiscoveryPromises.length)) return BREAK;
+			const { level } = dirDiscoveryPromises[i];
+			each(dirDiscoveryResults[i], extPath => {
+				items.push(createExtensionModule(extPath, level));
+			});
+
+			if (budget5 === 0) {
+				cursor4 = i + 1;
+				return;
+			}
+			return spin5(i + 1, budget5 - 1);
+		};
+		unfold(() => spin5(cursor4, 64));
 	}
 
 	return { items, warnings };
@@ -621,7 +707,7 @@ async function loadInstructions(ctx: LoadContext): Promise<LoadResult<Instructio
 	const items: Instruction[] = [];
 	const warnings: string[] = [];
 
-	for (const { dir, level } of await getConfigDirs(ctx)) {
+	await eachAsync(await getConfigDirs(ctx), async ({ dir, level }) => {
 		const instructionsDir = path.join(dir, "instructions");
 		const result = await loadFilesFromDir<Instruction>(ctx, instructionsDir, PROVIDER_ID, level, {
 			extensions: ["md"],
@@ -638,7 +724,7 @@ async function loadInstructions(ctx: LoadContext): Promise<LoadResult<Instructio
 		});
 		items.push(...result.items);
 		if (result.warnings) warnings.push(...result.warnings);
-	}
+	});
 
 	return { items, warnings };
 }
@@ -656,10 +742,10 @@ async function loadModelInstructionFiles(ctx: LoadContext): Promise<LoadResult<M
 	const items: ModelInstructionFile[] = [];
 	const warnings: string[] = [];
 
-	for (const { dir, level } of await getConfigDirs(ctx)) {
+	await eachAsync(await getConfigDirs(ctx), async ({ dir, level }) => {
 		const instructionsDir = path.join(dir, "model-instructions");
 		// Cached listing: sessions without the folder skip the glob scan on every prompt rebuild.
-		if ((await readDirEntries(instructionsDir)).length === 0) continue;
+		if ((await readDirEntries(instructionsDir)).length === 0) return;
 		const result = await loadFilesFromDir<ModelInstructionFile>(ctx, instructionsDir, PROVIDER_ID, level, {
 			extensions: ["md"],
 			transform: (name, content, filePath, source) => {
@@ -678,7 +764,7 @@ async function loadModelInstructionFiles(ctx: LoadContext): Promise<LoadResult<M
 		});
 		items.push(...result.items);
 		if (result.warnings) warnings.push(...result.warnings);
-	}
+	});
 
 	return { items, warnings };
 }
@@ -704,42 +790,53 @@ async function loadHooks(ctx: LoadContext): Promise<LoadResult<Hook>> {
 		level: "user" | "project";
 	}> = [];
 
-	for (const { dir, level } of configDirs) {
-		for (const hookType of hookTypes) {
+	each(configDirs, ({ dir, level }) => {
+		each(hookTypes, hookType => {
 			typeDirRequests.push({
 				typeDir: path.join(dir, "hooks", hookType),
 				hookType,
 				level,
 			});
-		}
-	}
+		});
+	});
 
 	const typeEntriesResults = await Promise.all(typeDirRequests.map(({ typeDir }) => readDirEntries(typeDir)));
 
-	for (let i = 0; i < typeDirRequests.length; i++) {
-		const { typeDir, hookType, level } = typeDirRequests[i];
-		const typeEntries = typeEntriesResults[i];
+	{
+		let cursor5 = 0;
+		const spin6 = (i: number, budget6: number): Break | undefined => {
+			if (!(i < typeDirRequests.length)) return BREAK;
+			const { typeDir, hookType, level } = typeDirRequests[i];
+			const typeEntries = typeEntriesResults[i];
 
-		for (const entry of typeEntries) {
-			if (entry.name.startsWith(".")) continue;
-			// `readDirEntries` is a plain `readdir(withFileTypes)` and reports a symlink as
-			// a link, not a file, so linking a shared hook into the hooks dir would drop it
-			// silently. Match the extension loader and accept links here.
-			if (!entry.isFile() && !entry.isSymbolicLink()) continue;
+			each(typeEntries, entry => {
+				if (entry.name.startsWith(".")) return;
+				// `readDirEntries` is a plain `readdir(withFileTypes)` and reports a symlink as
+				// a link, not a file, so linking a shared hook into the hooks dir would drop it
+				// silently. Match the extension loader and accept links here.
+				if (!entry.isFile() && !entry.isSymbolicLink()) return;
 
-			const hookPath = path.join(typeDir, entry.name);
-			const baseName = entry.name.includes(".") ? entry.name.slice(0, entry.name.lastIndexOf(".")) : entry.name;
-			const tool = baseName === "*" ? "*" : baseName;
+				const hookPath = path.join(typeDir, entry.name);
+				const baseName = entry.name.includes(".") ? entry.name.slice(0, entry.name.lastIndexOf(".")) : entry.name;
+				const tool = baseName === "*" ? "*" : baseName;
 
-			items.push({
-				name: entry.name,
-				path: hookPath,
-				type: hookType,
-				tool,
-				level,
-				_source: createSourceMeta(PROVIDER_ID, hookPath, level),
+				items.push({
+					name: entry.name,
+					path: hookPath,
+					type: hookType,
+					tool,
+					level,
+					_source: createSourceMeta(PROVIDER_ID, hookPath, level),
+				});
 			});
-		}
+
+			if (budget6 === 0) {
+				cursor5 = i + 1;
+				return;
+			}
+			return spin6(i + 1, budget6 - 1);
+		};
+		unfold(() => spin6(cursor5, 64));
 	}
 
 	return { items, warnings: [] };
@@ -768,32 +865,50 @@ async function loadTools(ctx: LoadContext): Promise<LoadResult<CustomTool>> {
 		level: "user" | "project";
 	}> = [];
 
-	for (let i = 0; i < configDirs.length; i++) {
-		const { dir, level } = configDirs[i];
-		const toolEntries = entriesResults[i];
-		if (toolEntries.length === 0) continue;
+	{
+		let cursor6 = 0;
+		const spin7 = (i: number, budget7: number): Break | undefined => {
+			if (!(i < configDirs.length)) return BREAK;
+			const { dir, level } = configDirs[i];
+			const toolEntries = entriesResults[i];
+			if (toolEntries.length === 0) {
+				if (budget7 === 0) {
+					cursor6 = i + 1;
+					return;
+				}
+				return spin7(i + 1, budget7 - 1);
+			}
 
-		const toolsDir = path.join(dir, "tools");
+			const toolsDir = path.join(dir, "tools");
 
-		fileLoadPromises.push(
-			loadFilesFromDir<CustomTool>(ctx, toolsDir, PROVIDER_ID, level, {
-				extensions: CUSTOM_TOOL_EXTENSIONS,
-				transform: (name, content, filePath, source) => customToolFromFile(name, content, filePath, source, level),
-			}),
-		);
+			fileLoadPromises.push(
+				loadFilesFromDir<CustomTool>(ctx, toolsDir, PROVIDER_ID, level, {
+					extensions: CUSTOM_TOOL_EXTENSIONS,
+					transform: (name, content, filePath, source) =>
+						customToolFromFile(name, content, filePath, source, level),
+				}),
+			);
 
-		for (const entry of toolEntries) {
-			if (entry.name.startsWith(".")) continue;
-			// A linked shared tool package reports as a link, not a directory; the index.ts
-			// probe below narrows it back to a real directory.
-			if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+			each(toolEntries, entry => {
+				if (entry.name.startsWith(".")) return;
+				// A linked shared tool package reports as a link, not a directory; the index.ts
+				// probe below narrows it back to a real directory.
+				if (!entry.isDirectory() && !entry.isSymbolicLink()) return;
 
-			subDirCandidates.push({
-				indexPath: path.join(toolsDir, entry.name, "index.ts"),
-				entryName: entry.name,
-				level,
+				subDirCandidates.push({
+					indexPath: path.join(toolsDir, entry.name, "index.ts"),
+					entryName: entry.name,
+					level,
+				});
 			});
-		}
+
+			if (budget7 === 0) {
+				cursor6 = i + 1;
+				return;
+			}
+			return spin7(i + 1, budget7 - 1);
+		};
+		unfold(() => spin7(cursor6, 64));
 	}
 
 	const [fileResults, indexContents] = await Promise.all([
@@ -801,23 +916,34 @@ async function loadTools(ctx: LoadContext): Promise<LoadResult<CustomTool>> {
 		Promise.all(subDirCandidates.map(({ indexPath }) => readFile(indexPath))),
 	]);
 
-	for (const result of fileResults) {
+	each(fileResults, result => {
 		items.push(...result.items);
 		if (result.warnings) warnings.push(...result.warnings);
-	}
+	});
 
-	for (let i = 0; i < subDirCandidates.length; i++) {
-		const indexContent = indexContents[i];
-		if (indexContent !== null) {
-			const { indexPath, entryName, level } = subDirCandidates[i];
-			items.push({
-				name: entryName,
-				path: indexPath,
-				description: `${entryName} custom tool`,
-				level,
-				_source: createSourceMeta(PROVIDER_ID, indexPath, level),
-			});
-		}
+	{
+		let cursor7 = 0;
+		const spin8 = (i: number, budget8: number): Break | undefined => {
+			if (!(i < subDirCandidates.length)) return BREAK;
+			const indexContent = indexContents[i];
+			if (indexContent !== null) {
+				const { indexPath, entryName, level } = subDirCandidates[i];
+				items.push({
+					name: entryName,
+					path: indexPath,
+					description: `${entryName} custom tool`,
+					level,
+					_source: createSourceMeta(PROVIDER_ID, indexPath, level),
+				});
+			}
+
+			if (budget8 === 0) {
+				cursor7 = i + 1;
+				return;
+			}
+			return spin8(i + 1, budget8 - 1);
+		};
+		unfold(() => spin8(cursor7, 64));
 	}
 
 	return { items, warnings };
@@ -847,7 +973,7 @@ async function loadSettings(ctx: LoadContext): Promise<LoadResult<Settings>> {
 		}
 	};
 
-	for (const { dir, level } of await getConfigDirs(ctx)) {
+	await eachAsync(await getConfigDirs(ctx), async ({ dir, level }) => {
 		const settingsPath = path.join(dir, "settings.json");
 		const settingsContent = await readFile(settingsPath);
 		if (settingsContent) {
@@ -866,10 +992,10 @@ async function loadSettings(ctx: LoadContext): Promise<LoadResult<Settings>> {
 
 		const configPath = path.join(dir, "config.yml");
 		const configContent = await readFile(configPath);
-		if (!configContent) continue;
+		if (!configContent) return;
 
 		const data = parseYamlSettings(configContent, configPath);
-		if (!data) continue;
+		if (!data) return;
 
 		items.push({
 			path: configPath,
@@ -877,7 +1003,7 @@ async function loadSettings(ctx: LoadContext): Promise<LoadResult<Settings>> {
 			level,
 			_source: createSourceMeta(PROVIDER_ID, configPath, level),
 		});
-	}
+	});
 
 	return { items, warnings };
 }
