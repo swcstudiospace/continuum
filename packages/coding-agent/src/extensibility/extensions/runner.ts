@@ -2,6 +2,7 @@
  * Extension runner - executes extensions and manages their lifecycle.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
+import type { ContinuumJournal } from "../../continuum/journal";
 import type { AcpToolApprovals } from "../../session/acp-tool-approvals";
 import {
 	type AgentMessage,
@@ -145,6 +146,18 @@ import {
 	cfgExtensionHandlersToolCallTimeoutMs,
 	cfgExtensionTranscriptPresenters,
 } from "../settings";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first,
+	firstAsync,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Combined result from all before_agent_start handlers */
 interface BeforeAgentStartCombinedResult {
@@ -562,6 +575,50 @@ export type SwitchSessionHandler = (sessionPath: string) => Promise<{ cancelled:
 
 export type ShutdownHandler = () => void;
 
+type SubscribedHandler = NonNullable<ReturnType<Extension["handlers"]["get"]>>[number];
+
+/**
+ * Delivers `eventType` to each subscribed handler in turn: extensions in load order, then registration order, both
+ * read live. `run` calls a handler; `take` folds its result, and returning a value ends the delivery. Recursion
+ * rather than an async walk: dispatch timing is observable (abort and timeout settlement), so a delivery costs only
+ * the awaits of its handlers, and the returned promise can be handed to the caller as is.
+ */
+function deliverToHandlers<T, R, F>(
+	extensions: readonly Extension[],
+	eventType: string,
+	run: (handler: SubscribedHandler, ext: Extension) => Promise<T>,
+	take: (value: T) => Returned<R> | undefined,
+	finish: (returned: Returned<R> | undefined) => F,
+	turn?: {
+		skip?: (ext: Extension) => boolean;
+		/** Waited for before the extension's first handler, when it returns a promise. */
+		enter?: (ext: Extension) => Promise<void> | undefined;
+		/** Called after the extension's last handler. */
+		leave?: (ext: Extension) => void;
+	},
+): Promise<F> {
+	const subscribed = (from: number): number =>
+		extensions.findIndex(
+			(ext, index) => index >= from && !turn?.skip?.(ext) && (ext.handlers.get(eventType)?.length ?? 0) > 0,
+		);
+	const deliver = async (index: number, handlers: SubscribedHandler[], at: number): Promise<F> => {
+		const ext = extensions[index]!;
+		if (at === 0) {
+			const entering = turn?.enter?.(ext);
+			if (entering) await entering;
+		}
+		const returned = take(await run(handlers[at]!, ext));
+		if (returned) return finish(returned);
+		if (at + 1 < handlers.length) return deliver(index, handlers, at + 1);
+		turn?.leave?.(ext);
+		const following = subscribed(index + 1);
+		return following < 0 ? finish(undefined) : deliver(following, extensions[following]!.handlers.get(eventType)!, 0);
+	};
+	const start = subscribed(0);
+	if (start < 0) return Promise.resolve(finish(undefined));
+	return deliver(start, extensions[start]!.handlers.get(eventType)!, 0);
+}
+
 /**
  * Emit `session_shutdown`, dispose file-write-fallback registrations, and clear
  * timers owned by an extension runner.
@@ -582,7 +639,9 @@ export async function emitSessionShutdownEvent(extensionRunner: ExtensionRunner 
 	} finally {
 		extensionRunner.disposeFileFallbacks();
 		extensionRunner.clearManagedTimers();
-		for (const extension of extensionRunner.getLoadedExtensions()) extension.disposeEvents?.();
+		each(extensionRunner.getLoadedExtensions(), extension => {
+			extension.disposeEvents?.();
+		});
 		await extensionRunner.closeExtensionAgents();
 	}
 }
@@ -1052,6 +1111,11 @@ export class ExtensionRunner {
 		return this.sessionManager;
 	}
 
+	/** Where Cosmo keeps this session's transition records. */
+	get continuumJournal(): ContinuumJournal {
+		return this.sessionManager;
+	}
+
 	/**
 	 * Session settings this runner was constructed with. Used when a direct
 	 * `tool.execute()` omits execute-time context so approval still sees the
@@ -1146,7 +1210,9 @@ export class ExtensionRunner {
 		// Reinitialize without duplicating process-wide registrations. Keep
 		// suspended extensions' fallbacks installed so they can resume in place.
 		this.disposeFileFallbacks();
-		for (const extension of this.getLoadedExtensions()) this.#installFileFallbacks(extension);
+		each(this.getLoadedExtensions(), extension => {
+			this.#installFileFallbacks(extension);
+		});
 
 		// Drain events buffered by emitCredentialDisabled() before initialize ran. The
 		// spread adds the `type` discriminator — `event` is the pi-ai shape (no `type`).
@@ -1154,14 +1220,14 @@ export class ExtensionRunner {
 		// synchronously after initialize() see handler errors routed through it.
 		const pending = this.#pendingCredentialDisabled.splice(0);
 		queueMicrotask(() => {
-			for (const event of pending) {
+			each(pending, event => {
 				this.emit({ type: "credential_disabled", ...event }).catch((error: unknown) => {
 					logger.warn("credential_disabled handler threw during initialize flush", {
 						provider: event.provider,
 						error: error instanceof Error ? error.message : String(error),
 					});
 				});
-			}
+			});
 		});
 
 		// Drain events buffered by emitMcpNotification() before initialize ran, using the
@@ -1170,7 +1236,7 @@ export class ExtensionRunner {
 		// handler errors during flush.
 		const pendingMcp = this.#pendingMcpNotifications.splice(0);
 		queueMicrotask(() => {
-			for (const event of pendingMcp) {
+			each(pendingMcp, event => {
 				this.emit({ type: "mcp_notification", ...event }).catch((error: unknown) => {
 					logger.warn("mcp_notification handler threw during initialize flush", {
 						server: event.server,
@@ -1178,7 +1244,7 @@ export class ExtensionRunner {
 						error: error instanceof Error ? error.message : String(error),
 					});
 				});
-			}
+			});
 		});
 	}
 
@@ -1246,11 +1312,11 @@ export class ExtensionRunner {
 	 */
 	async emitCacheWarmingDecision(event: CacheWarmingDecisionEvent): Promise<CacheWarmingAction> {
 		let action = event.action;
-		for (const ext of this.extensions) {
+		await eachAsync(this.extensions, async ext => {
 			const handlers = ext.handlers.get(event.type);
-			if (!handlers || handlers.length === 0) continue;
+			if (!handlers || handlers.length === 0) return;
 			const ctx = this.createContext();
-			for (const handler of handlers) {
+			await eachAsync(handlers, async handler => {
 				const result = (await this.#runHandlerWithTimeout(
 					handler,
 					event,
@@ -1259,8 +1325,8 @@ export class ExtensionRunner {
 					handlerTimeoutForEvent(event.type),
 				)) as CacheWarmingDecisionEventResult | undefined;
 				if (result?.action !== undefined) action = result.action;
-			}
-		}
+			});
+		});
 		return action;
 	}
 	/** Registers the interactive transcript gate that must settle before a tool approval is presented. */
@@ -1356,15 +1422,18 @@ export class ExtensionRunner {
 					if (this.#suspendedExtensions.has(ext)) return false;
 					const ctx = this.createContext();
 					ctx.ui = this.#uiForOwner(this.#uiContext, ext.resolvedPath);
-					for (const handler of ext.fileWriteFallbackHandlers) {
-						try {
-							if (await handler(req, ctx)) return true;
-						} catch (error) {
-							logger.warn("Extension file write fallback handler threw; trying next handler", {
-								extension: ext.path,
-								error: error instanceof Error ? error.message : String(error),
-							});
-						}
+					{
+						const walked = await firstAsync(ext.fileWriteFallbackHandlers, async handler => {
+							try {
+								if (await handler(req, ctx)) return returning(true);
+							} catch (error) {
+								logger.warn("Extension file write fallback handler threw; trying next handler", {
+									extension: ext.path,
+									error: error instanceof Error ? error.message : String(error),
+								});
+							}
+						});
+						if (walked) return walked.value;
 					}
 					return false;
 				}),
@@ -1376,15 +1445,18 @@ export class ExtensionRunner {
 					if (this.#suspendedExtensions.has(ext)) return false;
 					const ctx = this.createContext();
 					ctx.ui = this.#uiForOwner(this.#uiContext, ext.resolvedPath);
-					for (const handler of ext.fileDeleteFallbackHandlers) {
-						try {
-							if (await handler(req, ctx)) return true;
-						} catch (error) {
-							logger.warn("Extension file delete fallback handler threw; trying next handler", {
-								extension: ext.path,
-								error: error instanceof Error ? error.message : String(error),
-							});
-						}
+					{
+						const walked1 = await firstAsync(ext.fileDeleteFallbackHandlers, async handler => {
+							try {
+								if (await handler(req, ctx)) return returning(true);
+							} catch (error) {
+								logger.warn("Extension file delete fallback handler threw; trying next handler", {
+									extension: ext.path,
+									error: error instanceof Error ? error.message : String(error),
+								});
+							}
+						});
+						if (walked1) return walked1.value;
 					}
 					return false;
 				}),
@@ -1410,19 +1482,23 @@ export class ExtensionRunner {
 			notifyTranscriptPresentersChanged();
 		}
 		if (this.#initialized) {
-			for (const extension of added) this.#installFileFallbacks(extension);
+			each(added, extension => {
+				this.#installFileFallbacks(extension);
+			});
 		}
-		for (const extension of added) {
+		await eachAsync(added, async extension => {
 			const scope: ToolRegistrationScope = {
 				pending: new Set(),
 				closed: false,
 				signal: AbortSignal.timeout(extensionHandlerTimeoutMs),
 			};
 			this.#toolRegistrationScope.run(scope, () => {
-				for (const attach of this.#toolRegistrationSubscribers) {
+				each(this.#toolRegistrationSubscribers, attach => {
 					const listener = attach(extension);
-					for (const toolName of extension.tools.keys()) listener(toolName);
-				}
+					each(extension.tools.keys(), toolName => {
+						listener(toolName);
+					});
+				});
 			});
 			scope.closed = true;
 			try {
@@ -1435,7 +1511,7 @@ export class ExtensionRunner {
 					stack: error instanceof Error ? error.stack : undefined,
 				});
 			}
-		}
+		});
 		if (this.#sessionStartEvent) await this.#emitTo(added, this.#sessionStartEvent);
 	}
 
@@ -1467,9 +1543,9 @@ export class ExtensionRunner {
 		this.#loadOrder ??= [...this.extensions];
 		const suspended: Extension[] = [];
 		const resumed: Extension[] = [];
-		for (const extension of this.#loadOrder) {
+		each(this.#loadOrder, extension => {
 			const suspend = shouldSuspend(extension);
-			if (suspend === this.#suspendedExtensions.has(extension)) continue;
+			if (suspend === this.#suspendedExtensions.has(extension)) return;
 			if (suspend) {
 				this.#suspendedExtensions.add(extension);
 				suspended.push(extension);
@@ -1477,11 +1553,13 @@ export class ExtensionRunner {
 				this.#suspendedExtensions.delete(extension);
 				resumed.push(extension);
 			}
-		}
+		});
 		if (suspended.length > 0 || resumed.length > 0) {
 			const active = this.#loadOrder.filter(extension => !this.#suspendedExtensions.has(extension));
 			this.extensions.splice(0, this.extensions.length, ...active);
-			for (const listener of this.#suspensionListeners) listener();
+			each(this.#suspensionListeners, listener => {
+				listener();
+			});
 		}
 		return { suspended, resumed };
 	}
@@ -1517,16 +1595,18 @@ export class ExtensionRunner {
 		} finally {
 			this.clearManagedTimers();
 			this.disposeFileFallbacks();
-			for (const extension of previous) {
+			each(previous, extension => {
 				extension.disposeEvents?.();
 				extension.toolRegistrationListeners?.clear();
-			}
+			});
 			await this.closeExtensionAgents();
 		}
 
 		const previousToolNames = new Set(this.getAllRegisteredTools().map(tool => tool.definition.name));
 		const result = await bind();
-		for (const { path, error } of result.errors) logger.error("Failed to reload extension", { path, error });
+		each(result.errors, ({ path, error }) => {
+			logger.error("Failed to reload extension", { path, error });
+		});
 		this.#loadOrder = undefined;
 		this.#suspendedExtensions.clear();
 		this.extensions.length = 0;
@@ -1536,7 +1616,9 @@ export class ExtensionRunner {
 		if (hadPresenters && !result.extensions.some(extension => extension.transcriptPresenters.length > 0)) {
 			notifyTranscriptPresentersChanged();
 		}
-		for (const listener of this.#suspensionListeners) listener();
+		each(this.#suspensionListeners, listener => {
+			listener();
+		});
 		await this.#removeReloadedTools?.([...previousToolNames].filter(name => !this.getRegisteredTool(name)));
 		return { loaded: result.extensions.length, errors: result.errors };
 	}
@@ -1553,19 +1635,33 @@ export class ExtensionRunner {
 	/** Get all registered tools from all extensions. */
 	getAllRegisteredTools(): RegisteredTool[] {
 		const tools: RegisteredTool[] = [];
-		for (const ext of this.extensions) {
-			for (const tool of ext.tools.values()) {
+		each(this.extensions, ext => {
+			each(ext.tools.values(), tool => {
 				tools.push(tool);
-			}
-		}
+			});
+		});
 		return tools;
 	}
 
 	/** Get the effective registered tool for a name using normal last-extension-wins precedence. */
 	getRegisteredTool(name: string): RegisteredTool | undefined {
-		for (let index = this.extensions.length - 1; index >= 0; index -= 1) {
-			const tool = this.extensions[index]?.tools.get(name);
-			if (tool) return tool;
+		{
+			let cursor = this.extensions.length - 1;
+			const spin = (index: number, budget2: number): Returned<RegisteredTool | undefined> | Break | undefined => {
+				if (!(index >= 0)) return BREAK;
+				const tool = this.extensions[index]?.tools.get(name);
+				if (tool) return returning(tool);
+
+				if (budget2 === 0) {
+					cursor = index - 1;
+					return;
+				}
+				return spin(index - 1, budget2 - 1);
+			};
+			{
+				const walked2 = unfold(() => spin(cursor, 64));
+				if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
+			}
 		}
 		return undefined;
 	}
@@ -1623,37 +1719,55 @@ export class ExtensionRunner {
 			subscriptions.set(extension, wrapped);
 			return wrapped;
 		};
-		for (const extension of this.getLoadedExtensions()) attach(extension);
+		each(this.getLoadedExtensions(), extension => {
+			attach(extension);
+		});
 		this.#toolRegistrationSubscribers.add(attach);
 		return () => {
 			this.#toolRegistrationSubscribers.delete(attach);
-			for (const extension of this.getLoadedExtensions()) {
+			each(this.getLoadedExtensions(), extension => {
 				const subscription = subscriptions.get(extension);
 				if (subscription) extension.toolRegistrationListeners?.delete(subscription);
-			}
+			});
 		};
 	}
 
 	async #flushToolRegistrations(pendingRegistrations: Set<Promise<void>>): Promise<void> {
 		let firstFailure: PromiseRejectedResult | undefined;
-		while (pendingRegistrations.size > 0) {
-			const pending = Array.from(pendingRegistrations);
-			const settled = await Promise.allSettled(pending);
-			for (let index = 0; index < settled.length; index += 1) {
-				pendingRegistrations.delete(pending[index]);
-				const result = settled[index];
-				if (!firstFailure && result?.status === "rejected") firstFailure = result;
-			}
-		}
+		// Guarded: with nothing pending, dispatch must not wait on an extra walk.
+		if (pendingRegistrations.size > 0)
+			await unfoldAsync(async () => {
+				if (!(pendingRegistrations.size > 0)) return BREAK;
+				const pending = Array.from(pendingRegistrations);
+				const settled = await Promise.allSettled(pending);
+				{
+					let cursor2 = 0;
+					const spin2 = (index: number, budget3: number): Break | undefined => {
+						if (!(index < settled.length)) return BREAK;
+						pendingRegistrations.delete(pending[index]);
+						const result = settled[index];
+						if (!firstFailure && result?.status === "rejected") firstFailure = result;
+
+						if (budget3 === 0) {
+							cursor2 = index + 1;
+							return;
+						}
+						return spin2(index + 1, budget3 - 1);
+					};
+					unfold(() => spin2(cursor2, 64));
+				}
+			});
 		if (firstFailure) throw firstFailure.reason;
 	}
 
 	/** Composer shapes registered during extension load, with later extensions winning id collisions. */
 	getComposerShapes(): ComposerShape[] {
 		const shapes = new Map<string, ComposerShape>();
-		for (const extension of this.extensions) {
-			for (const [id, shape] of extension.composerShapes) shapes.set(id, shape);
-		}
+		each(this.extensions, extension => {
+			each(extension.composerShapes, ([id, shape]) => {
+				shapes.set(id, shape);
+			});
+		});
 		return [...shapes.values()];
 	}
 
@@ -1717,7 +1831,12 @@ export class ExtensionRunner {
 		const wanted = canonicalKeyId(shortcut.toLowerCase());
 		if (ExtensionRunner.#RESERVED_SHORTCUTS.has(wanted)) return { kind: "reserved" };
 		const holds = (bound: Iterable<KeyId>): boolean => {
-			for (const key of bound) if (canonicalKeyId(key.toLowerCase()) === wanted) return true;
+			{
+				const walked3 = first(bound, (key): Returned<boolean> | undefined => {
+					if (canonicalKeyId(key.toLowerCase()) === wanted) return returning(true);
+				});
+				if (walked3) return walked3.value;
+			}
 			return false;
 		};
 		const keymap = this.#keybindings ?? (ExtensionRunner.#defaultKeybindings ??= KeybindingsManager.inMemory());
@@ -1742,8 +1861,8 @@ export class ExtensionRunner {
 		// Each chord's event id to the registration holding it: a later registration of the same chord,
 		// in any spelling, replaces the earlier one, so the editor binds exactly one handler per chord.
 		const holders = new Map<string, KeyId>();
-		for (const ext of this.extensions) {
-			for (const [key, shortcut] of ext.shortcuts) {
+		each(this.extensions, ext => {
+			each(ext.shortcuts, ([key, shortcut]) => {
 				const normalizedKey = key.toLowerCase() as KeyId;
 				const id = canonicalKeyId(normalizedKey);
 
@@ -1752,7 +1871,7 @@ export class ExtensionRunner {
 						key,
 						extensionPath: shortcut.extensionPath,
 					});
-					continue;
+					return;
 				}
 
 				const held = holders.get(id);
@@ -1767,8 +1886,8 @@ export class ExtensionRunner {
 				}
 				holders.set(id, normalizedKey);
 				allShortcuts.set(normalizedKey, shortcut);
-			}
-		}
+			});
+		});
 		return allShortcuts;
 	}
 
@@ -1778,27 +1897,33 @@ export class ExtensionRunner {
 	}
 
 	emitError(error: ExtensionError): void {
-		for (const listener of this.#errorListeners) {
+		each(this.#errorListeners, listener => {
 			listener(error);
-		}
+		});
 	}
 
 	hasHandlers(eventType: string): boolean {
-		for (const ext of this.extensions) {
-			const handlers = ext.handlers.get(eventType);
-			if (handlers && handlers.length > 0) {
-				return true;
-			}
+		{
+			const walked4 = first(this.extensions, (ext): Returned<boolean> | undefined => {
+				const handlers = ext.handlers.get(eventType);
+				if (handlers && handlers.length > 0) {
+					return returning(true);
+				}
+			});
+			if (walked4) return walked4.value;
 		}
 		return false;
 	}
 
 	getMessageRenderer(customType: string): MessageRenderer | undefined {
-		for (const ext of this.extensions) {
-			const renderer = ext.messageRenderers.get(customType);
-			if (renderer) {
-				return renderer;
-			}
+		{
+			const walked5 = first(this.extensions, (ext): Returned<MessageRenderer | undefined> | undefined => {
+				const renderer = ext.messageRenderers.get(customType);
+				if (renderer) {
+					return returning(renderer);
+				}
+			});
+			if (walked5) return walked5.value;
 		}
 		return undefined;
 	}
@@ -1819,7 +1944,12 @@ export class ExtensionRunner {
 
 	/** Whether the extension loaded from `resolvedPath` is loaded here and suspended. */
 	isExtensionSuspended(resolvedPath: string): boolean {
-		for (const extension of this.#suspendedExtensions) if (extension.resolvedPath === resolvedPath) return true;
+		{
+			const walked6 = first(this.#suspendedExtensions, (extension): Returned<boolean> | undefined => {
+				if (extension.resolvedPath === resolvedPath) return returning(true);
+			});
+			if (walked6) return walked6.value;
+		}
 		return false;
 	}
 
@@ -1844,8 +1974,8 @@ export class ExtensionRunner {
 	getTranscriptPresenters(): TranscriptPresenter[] {
 		if (!this.settings || !cfgExtensionTranscriptPresenters.get(this.settings)) return [];
 		const presenters: TranscriptPresenter[] = [];
-		for (const ext of this.#drawingExtensions()) {
-			for (const presenter of ext.transcriptPresenters) {
+		each(this.#drawingExtensions(), ext => {
+			each(ext.transcriptPresenters, presenter => {
 				let guarded = this.#guardedPresenters.get(presenter);
 				if (!guarded) {
 					let reported = false;
@@ -1876,8 +2006,8 @@ export class ExtensionRunner {
 					this.#guardedPresenters.set(presenter, guarded);
 				}
 				presenters.push(guarded);
-			}
-		}
+			});
+		});
 		return presenters;
 	}
 
@@ -1885,8 +2015,8 @@ export class ExtensionRunner {
 	getLinkSchemes(): string[] {
 		if (!this.settings || !cfgExtensionAssistantTextRenderers.get(this.settings)) return [];
 		const owners = new Map<string, Extension>();
-		for (const ext of this.#drawingExtensions()) {
-			for (const scheme of ext.linkSchemes) {
+		each(this.#drawingExtensions(), ext => {
+			each(ext.linkSchemes, scheme => {
 				const owner = owners.get(scheme);
 				if (!owner) owners.set(scheme, ext);
 				else if (owner !== ext && !this.#warnedLinkSchemes.has(scheme)) {
@@ -1897,19 +2027,19 @@ export class ExtensionRunner {
 						ignored: ext.path,
 					});
 				}
-			}
-		}
+			});
+		});
 		return [...owners.keys()];
 	}
 
 	/** Todo backends by id. When extensions reuse an id, the first one loaded keeps it. */
 	getTodoBackends(): Map<string, { extension: Extension; definition: TodoBackendDefinition }> {
 		const backends = new Map<string, { extension: Extension; definition: TodoBackendDefinition }>();
-		for (const extension of this.extensions) {
-			for (const [id, definition] of extension.todoBackends ?? []) {
+		each(this.extensions, extension => {
+			each(extension.todoBackends ?? [], ([id, definition]) => {
 				if (!backends.has(id)) backends.set(id, { extension, definition });
-			}
-		}
+			});
+		});
 		return backends;
 	}
 
@@ -1944,7 +2074,9 @@ export class ExtensionRunner {
 		// late write after this can still land, but the shutdown budget allows no longer wait.
 		const resyncs = [...this.#todoResyncs];
 		this.#todoResyncs.clear();
-		for (const resync of resyncs) resync();
+		each(resyncs, resync => {
+			resync();
+		});
 		this.#todoClosed = true;
 		await this.todoBackendSettled();
 		this.#todoPending = undefined;
@@ -2132,13 +2264,13 @@ export class ExtensionRunner {
 		const shadowed = this.extensions.filter(extension => extension !== owner && extension.todoBackends?.has(id));
 		if (shadowed.length === 0) return;
 		this.#shadowedTodoBackends.add(id);
-		for (const extension of shadowed) {
+		each(shadowed, extension => {
 			this.emitError({
 				extensionPath: extension.path,
 				event: "todo_backend",
 				error: `This extension's todo backend "${sanitizeDisplayLine(id)}" is ignored: an extension loaded earlier registers the same id.`,
 			});
-		}
+		});
 	}
 
 	/**
@@ -2166,7 +2298,7 @@ export class ExtensionRunner {
 		const ctx: ExtensionContext =
 			ui && ui !== this.#uiContext ? Object.create(base, { hasUI: { value: true } }) : base;
 		ctx.ui = this.#uiForOwner(ui ?? this.#uiContext, owner.resolvedPath);
-		for (const handler of handlers) {
+		await eachAsync(handlers, async handler => {
 			try {
 				await this.runScoped(() => handler(event, ctx));
 			} catch (error) {
@@ -2179,7 +2311,7 @@ export class ExtensionRunner {
 					stack: error instanceof Error ? error.stack : undefined,
 				});
 			}
-		}
+		});
 		return true;
 	}
 
@@ -2187,20 +2319,20 @@ export class ExtensionRunner {
 		this.#commandDiagnostics = [];
 
 		const commands = new Map<string, RegisteredCommand>();
-		for (const ext of this.extensions) {
-			for (const command of ext.commands.values()) {
+		each(this.extensions, ext => {
+			each(ext.commands.values(), command => {
 				if (reserved?.has(command.name)) {
 					const message = `Extension command '${command.name}' from ${ext.path} conflicts with built-in commands. Skipping.`;
 					this.#commandDiagnostics.push({ type: "warning", message, path: ext.path });
 					if (!this.hasUI()) {
 						logger.warn(message);
 					}
-					continue;
+					return;
 				}
 
 				commands.set(command.name, command);
-			}
-		}
+			});
+		});
 		return [...commands.values()];
 	}
 
@@ -2209,10 +2341,27 @@ export class ExtensionRunner {
 	}
 
 	getCommand(name: string): RegisteredCommand | undefined {
-		for (let index = this.extensions.length - 1; index >= 0; index -= 1) {
-			const command = this.extensions[index]?.commands.get(name);
-			if (command) {
-				return command;
+		{
+			let cursor3 = this.extensions.length - 1;
+			const spin3 = (
+				index: number,
+				budget4: number,
+			): Returned<RegisteredCommand | undefined> | Break | undefined => {
+				if (!(index >= 0)) return BREAK;
+				const command = this.extensions[index]?.commands.get(name);
+				if (command) {
+					return returning(command);
+				}
+
+				if (budget4 === 0) {
+					cursor3 = index - 1;
+					return;
+				}
+				return spin3(index - 1, budget4 - 1);
+			};
+			{
+				const walked7 = unfold(() => spin3(cursor3, 64));
+				if (walked7 !== undefined && walked7 !== BREAK) return walked7.value;
 			}
 		}
 		return undefined;
@@ -2423,7 +2572,9 @@ export class ExtensionRunner {
 	 * context can never fire for another session sharing this process.
 	 */
 	disposeFileFallbacks(): void {
-		for (const dispose of this.#fileFallbackDisposers.splice(0)) dispose();
+		each(this.#fileFallbackDisposers.splice(0), dispose => {
+			dispose();
+		});
 	}
 
 	/** Build the context for a command or shortcut, attributing widgets when it has an extension owner. */
@@ -2574,14 +2725,14 @@ export class ExtensionRunner {
 		if (this.#isSessionShutdownEvent(event)) {
 			const timeoutMs = handlerTimeoutForEvent(event.type);
 			const promises: Promise<unknown>[] = [];
-			for (const ext of extensions) {
+			each(extensions, ext => {
 				const handlers = ext.handlers.get(event.type);
-				if (!handlers || handlers.length === 0) continue;
+				if (!handlers || handlers.length === 0) return;
 				ctx ??= this.createContext();
-				for (const handler of handlers) {
-					promises.push(this.#runHandlerWithTimeout(handler, event, ctx, ext, timeoutMs));
-				}
-			}
+				each(handlers, handler => {
+					promises.push(this.#runHandlerWithTimeout(handler, event, ctx!, ext, timeoutMs));
+				});
+			});
 			if (promises.length > 0) await Promise.all(promises);
 			return result as RunnerEmitResult<TEvent>;
 		}
@@ -2593,36 +2744,20 @@ export class ExtensionRunner {
 				: undefined;
 		const turns = this.#reserveDeliveryTurns(extensions, event.type, timeoutMs);
 		try {
-			for (const ext of extensions) {
-				const handlers = ext.handlers.get(event.type);
-				if (!handlers || handlers.length === 0) continue;
-				const turn = turns?.get(ext);
-				if (turn?.ready && !(await awaitDeliveryTurn(turn.ready, turn.deadline, signal)) && !signal?.aborted) {
-					logger.warn("Extension still handling an earlier event; delivering out of order", {
-						extensionPath: ext.path,
-						event: event.type,
-						timeoutMs,
-					});
-				}
-				ctx ??= this.createContext();
-
-				for (const handler of handlers) {
+			const returned = await deliverToHandlers(
+				extensions,
+				event.type,
+				(handler, ext) => {
+					ctx ??= this.createContext();
 					// `signal` was read before any handler ran: one that deletes or replaces `event.signal`
 					// cannot stop later handlers from releasing on the original.
-					const handlerResult = await this.#runHandlerWithTimeout(
-						handler,
-						event,
-						ctx,
-						ext,
-						timeoutMs,
-						undefined,
-						signal,
-					);
-
+					return this.#runHandlerWithTimeout(handler, event, ctx, ext, timeoutMs, undefined, signal);
+				},
+				(handlerResult): Returned<RunnerEmitResult<TEvent>> | undefined => {
 					if (this.#isSessionBeforeEvent(event) && handlerResult) {
 						result = handlerResult as SessionBeforeEventResult;
 						if (result.cancel) {
-							return result as RunnerEmitResult<TEvent>;
+							return returning(result as RunnerEmitResult<TEvent>);
 						}
 					}
 
@@ -2648,7 +2783,7 @@ export class ExtensionRunner {
 					if (event.type === "session_stop" && handlerResult) {
 						const stopResult = handlerResult as SessionStopEventResult;
 						if (stopResult.decision === "block") {
-							return stopResult as RunnerEmitResult<TEvent>;
+							return returning(stopResult as RunnerEmitResult<TEvent>);
 						}
 						const continuationContext = stopResult.additionalContext || stopResult.reason;
 						if (stopResult.continue === true && continuationContext) {
@@ -2663,11 +2798,31 @@ export class ExtensionRunner {
 							}
 						}
 					}
-				}
-				turn?.release();
-			}
+					return undefined;
+				},
+				ended => ended,
+				{
+					enter: ext => {
+						const turn = turns?.get(ext);
+						if (!turn?.ready) return undefined;
+						return awaitDeliveryTurn(turn.ready, turn.deadline, signal).then(delivered => {
+							if (delivered || signal?.aborted) return;
+							logger.warn("Extension still handling an earlier event; delivering out of order", {
+								extensionPath: ext.path,
+								event: event.type,
+								timeoutMs,
+							});
+						});
+					},
+					leave: ext => turns?.get(ext)?.release(),
+				},
+			);
+			if (returned) return returned.value;
 		} finally {
-			if (turns) for (const turn of turns.values()) turn.release();
+			if (turns)
+				each(turns.values(), turn => {
+					turn.release();
+				});
 		}
 
 		// Handlers for these events export session-scoped environment (a session
@@ -2711,8 +2866,8 @@ export class ExtensionRunner {
 		if (scope && !scope.closed) return undefined;
 		const deadline = performance.now() + timeoutMs;
 		let turns: Map<Extension, DeliveryTurn> | undefined;
-		for (const ext of extensions) {
-			if (!ext.handlers.get(type)?.length) continue;
+		each(extensions, ext => {
+			if (!ext.handlers.get(type)?.length) return;
 			const ready = this.#deliveryTails.get(ext);
 			const { promise, resolve } = Promise.withResolvers<void>();
 			this.#deliveryTails.set(ext, promise);
@@ -2722,7 +2877,7 @@ export class ExtensionRunner {
 			};
 			turns ??= new Map();
 			turns.set(ext, { ready, deadline, release });
-		}
+		});
 		return turns;
 	}
 
@@ -2760,11 +2915,12 @@ export class ExtensionRunner {
 			return metadata;
 		};
 
-		extensions: for (const ext of this.extensions) {
+		// A truthy visit stops every extension: the turn was aborted.
+		await firstAsync(this.extensions, async ext => {
 			const handlers = ext.handlers.get("assistant_message");
-			if (!handlers?.length) continue;
-			for (const handler of handlers) {
-				if (signal?.aborted) break extensions;
+			if (!handlers?.length) return;
+			return firstAsync(handlers, async handler => {
+				if (signal?.aborted) return true;
 				// Detach the whole message, not just `content`: in-place edits to `usage`
 				// or other fields must not leak into the finalized message.
 				const presented = structuredClone({ ...message, content: currentContent() });
@@ -2778,8 +2934,8 @@ export class ExtensionRunner {
 					undefined,
 					signal,
 				)) as AssistantMessageRewriteResult | undefined;
-				if (signal?.aborted) break extensions;
-				if (result?.content === undefined) continue;
+				if (signal?.aborted) return true;
+				if (result?.content === undefined) return;
 				const replacement = result.content;
 				// Compare against a fresh clone: the handler may have mutated `presented`.
 				const expected = structuredClone(currentContent());
@@ -2802,13 +2958,13 @@ export class ExtensionRunner {
 						event: "assistant_message",
 						error: "content replacement may only change text in existing blocks; block positions, non-text blocks, and other metadata must remain unchanged",
 					});
-					continue;
+					return;
 				}
-				for (const [index, block] of replacement.entries()) {
+				each(replacement.entries(), ([index, block]) => {
 					if (block.type === "text") texts[index] = block.text;
-				}
-			}
-		}
+				});
+			});
+		});
 		return original.some((_block, index) => isRewritten(index)) ? currentContent() : undefined;
 	}
 
@@ -2826,11 +2982,11 @@ export class ExtensionRunner {
 		let modified = false;
 		const contexts: string[] = [];
 
-		for (const ext of this.extensions) {
+		await eachAsync(this.extensions, async ext => {
 			const handlers = ext.handlers.get("tool_result");
-			if (!handlers || handlers.length === 0) continue;
+			if (!handlers || handlers.length === 0) return;
 
-			for (const handler of handlers) {
+			await eachAsync(handlers, async handler => {
 				const handlerResult = (await this.#runHandlerWithTimeout(
 					handler,
 					currentEvent,
@@ -2838,7 +2994,7 @@ export class ExtensionRunner {
 					ext,
 					extensionHandlerTimeoutMs,
 				)) as ToolResultEventResult | undefined;
-				if (!handlerResult) continue;
+				if (!handlerResult) return;
 
 				if (handlerResult.content !== undefined) {
 					currentEvent.content = handlerResult.content;
@@ -2855,8 +3011,8 @@ export class ExtensionRunner {
 				if (isNonBlankContext(handlerResult.additionalContext)) {
 					contexts.push(handlerResult.additionalContext);
 				}
-			}
-		}
+			});
+		});
 
 		const additionalContext = joinAdditionalContext(contexts);
 		if (!modified) return additionalContext === undefined ? undefined : { additionalContext };
@@ -2923,12 +3079,30 @@ export class ExtensionRunner {
 	): Promise<ToolCallEventResult | undefined> {
 		const ctx = this.createContext(undefined, undefined, agent);
 		// Copied: a handler that suspends an extension splices the live list.
-		for (const ext of this.extensions.slice()) {
-			if (this.#suspendedExtensions.has(ext)) continue;
-			for (const handler of ext.handlers.get("tool_call_final") ?? []) {
-				const result = await this.#runToolCallHandler(handler, structuredClone(event), ctx, ext, signal);
-				if (result?.block) return result;
-			}
+		{
+			const walked11 = await firstAsync(
+				this.extensions.slice(),
+				async (ext): Promise<Returned<ToolCallEventResult | undefined> | undefined> => {
+					if (this.#suspendedExtensions.has(ext)) return;
+					{
+						const walked10 = await firstAsync(
+							ext.handlers.get("tool_call_final") ?? [],
+							async (handler): Promise<Returned<ToolCallEventResult | undefined> | undefined> => {
+								const result = await this.#runToolCallHandler(
+									handler,
+									structuredClone(event),
+									ctx,
+									ext,
+									signal,
+								);
+								if (result?.block) return returning(result);
+							},
+						);
+						if (walked10) return walked10;
+					}
+				},
+			);
+			if (walked11) return walked11.value;
 		}
 		return undefined;
 	}
@@ -2938,7 +3112,8 @@ export class ExtensionRunner {
 	 *
 	 * `agent` overrides `ctx.agent` when the tool runs for another agent sharing this runner.
 	 */
-	async emitToolCall(
+	/** Not `async`: the delivery's own promise is returned, so a veto reaches the caller without extra ticks. */
+	emitToolCall(
 		event: ToolCallEvent,
 		signal?: AbortSignal,
 		agent?: ExtensionAgentIdentity,
@@ -2947,28 +3122,28 @@ export class ExtensionRunner {
 		let result: ToolCallEventResult | undefined;
 		const aggregated = { input: undefined as ToolCallEventResult["input"], additionalContext: [] as string[] };
 
-		// Copied: a handler that suspends an extension splices the live list.
-		for (const ext of this.extensions.slice()) {
-			if (this.#suspendedExtensions.has(ext)) continue;
-			const handlers = ext.handlers.get("tool_call");
-			if (!handlers || handlers.length === 0) continue;
-
-			for (const handler of handlers) {
-				const handlerResult = await this.#runToolCallHandler(handler, event, ctx, ext, signal);
-				if (!handlerResult) continue;
-				if (handlerResult.block) {
-					return handlerResult;
-				}
+		return deliverToHandlers(
+			// Copied: a handler that suspends an extension splices the live list.
+			this.extensions.slice(),
+			"tool_call",
+			(handler, ext) => this.#runToolCallHandler(handler, event, ctx, ext, signal),
+			(handlerResult): Returned<ToolCallEventResult> | undefined => {
+				if (!handlerResult) return undefined;
+				if (handlerResult.block) return returning(handlerResult);
 				const { additionalContext: _context, input: _input, ...controlResult } = handlerResult;
 				accumulateToolCallResult(aggregated, handlerResult);
 				result = controlResult;
-			}
-		}
-
-		if (signal?.aborted) {
-			return { block: true, reason: `Tool execution was cancelled while an extension handler was pending` };
-		}
-		return buildAggregatedToolCallResult(result, aggregated);
+				return undefined;
+			},
+			ended => {
+				if (ended) return ended.value;
+				if (signal?.aborted) {
+					return { block: true, reason: `Tool execution was cancelled while an extension handler was pending` };
+				}
+				return buildAggregatedToolCallResult(result, aggregated);
+			},
+			{ skip: ext => this.#suspendedExtensions.has(ext) },
+		);
 	}
 
 	async emitUserBash(event: UserBashEvent): Promise<UserBashEventResult | undefined> {
@@ -2985,22 +3160,34 @@ export class ExtensionRunner {
 	): Promise<R | undefined> {
 		const ctx = this.createContext();
 
-		for (const ext of this.extensions) {
-			const handlers = ext.handlers.get(eventName);
-			if (!handlers || handlers.length === 0) continue;
+		{
+			const walked15 = await firstAsync(
+				this.extensions,
+				async (ext): Promise<Returned<R | undefined> | undefined> => {
+					const handlers = ext.handlers.get(eventName);
+					if (!handlers || handlers.length === 0) return;
 
-			for (const handler of handlers) {
-				const handlerResult = await this.#runHandlerWithTimeout(
-					handler,
-					event,
-					ctx,
-					ext,
-					extensionHandlerTimeoutMs,
-				);
-				if (handlerResult) {
-					return handlerResult as R;
-				}
-			}
+					{
+						const walked14 = await firstAsync(
+							handlers,
+							async (handler): Promise<Returned<R | undefined> | undefined> => {
+								const handlerResult = await this.#runHandlerWithTimeout(
+									handler,
+									event,
+									ctx,
+									ext,
+									extensionHandlerTimeoutMs,
+								);
+								if (handlerResult) {
+									return returning(handlerResult as R);
+								}
+							},
+						);
+						if (walked14) return walked14;
+					}
+				},
+			);
+			if (walked15) return walked15.value;
 		}
 
 		return undefined;
@@ -3019,11 +3206,11 @@ export class ExtensionRunner {
 		const promptPaths: Array<{ path: string; extensionPath: string }> = [];
 		const themePaths: Array<{ path: string; extensionPath: string }> = [];
 
-		for (const ext of this.extensions) {
+		await eachAsync(this.extensions, async ext => {
 			const handlers = ext.handlers.get("resources_discover");
-			if (!handlers || handlers.length === 0) continue;
+			if (!handlers || handlers.length === 0) return;
 
-			for (const handler of handlers) {
+			await eachAsync(handlers, async handler => {
 				const event: ResourcesDiscoverEvent = { type: "resources_discover", cwd, reason };
 				const handlerResult = await this.#runHandlerWithTimeout(
 					handler,
@@ -3043,8 +3230,8 @@ export class ExtensionRunner {
 				if (result?.themePaths?.length) {
 					themePaths.push(...result.themePaths.map(path => ({ path, extensionPath: ext.path })));
 				}
-			}
-		}
+			});
+		});
 
 		return { skillPaths, promptPaths, themePaths };
 	}
@@ -3060,16 +3247,32 @@ export class ExtensionRunner {
 		let currentText = text;
 		let currentImages = images;
 
-		for (const ext of this.extensions) {
-			for (const handler of ext.handlers.get("input") ?? []) {
-				const event: InputEvent = { type: "input", text: currentText, images: currentImages, source };
-				const result = (await this.#runHandlerWithTimeout(handler, event, ctx, ext, extensionHandlerTimeoutMs)) as
-					| InputEventResult
-					| undefined;
-				if (result?.handled) return result;
-				if (typeof result?.text === "string") currentText = result.text;
-				if (Array.isArray(result?.images)) currentImages = result.images;
-			}
+		{
+			const walked17 = await firstAsync(
+				this.extensions,
+				async (ext): Promise<Returned<InputEventResult> | undefined> => {
+					{
+						const walked16 = await firstAsync(
+							ext.handlers.get("input") ?? [],
+							async (handler): Promise<Returned<InputEventResult> | undefined> => {
+								const event: InputEvent = { type: "input", text: currentText, images: currentImages, source };
+								const result = (await this.#runHandlerWithTimeout(
+									handler,
+									event,
+									ctx,
+									ext,
+									extensionHandlerTimeoutMs,
+								)) as InputEventResult | undefined;
+								if (result?.handled) return returning(result);
+								if (typeof result?.text === "string") currentText = result.text;
+								if (Array.isArray(result?.images)) currentImages = result.images;
+							},
+						);
+						if (walked16) return walked16;
+					}
+				},
+			);
+			if (walked17) return walked17.value;
 		}
 		const transformed: InputEventResult = {};
 		if (currentText !== text) transformed.text = currentText;
@@ -3102,24 +3305,43 @@ export class ExtensionRunner {
 			// return new message arrays rather than mutating in place.
 			currentMessages = [...messages];
 		}
-		for (let index = 0; index < currentMessages.length; index++) {
-			const message = currentMessages[index];
-			if (!message) continue;
-			// `structuredClone` drops symbol-keyed provenance (per-call context, side-request
-			// boundaries); carry the message-level markers over. Block-level ones stay dropped.
-			const source = messages[index]!;
-			if (message !== source) {
-				for (const key of Object.getOwnPropertySymbols(source)) Reflect.set(message, key, Reflect.get(source, key));
-			}
-			setContextHistoryIndex(message, index);
+		{
+			let cursor4 = 0;
+			const spin4 = (index: number, budget5: number): Break | undefined => {
+				if (!(index < currentMessages.length)) return BREAK;
+				const message = currentMessages[index];
+				if (!message) {
+					if (budget5 === 0) {
+						cursor4 = index + 1;
+						return;
+					}
+					return spin4(index + 1, budget5 - 1);
+				}
+				// `structuredClone` drops symbol-keyed provenance (per-call context, side-request
+				// boundaries); carry the message-level markers over. Block-level ones stay dropped.
+				const source = messages[index]!;
+				if (message !== source) {
+					each(Object.getOwnPropertySymbols(source), key => {
+						Reflect.set(message, key, Reflect.get(source, key));
+					});
+				}
+				setContextHistoryIndex(message, index);
+
+				if (budget5 === 0) {
+					cursor4 = index + 1;
+					return;
+				}
+				return spin4(index + 1, budget5 - 1);
+			};
+			unfold(() => spin4(cursor4, 64));
 		}
 
 		const rewriters: string[] = [];
-		for (const ext of this.extensions) {
+		await eachAsync(this.extensions, async ext => {
 			const handlers = ext.handlers.get("context");
-			if (!handlers || handlers.length === 0) continue;
+			if (!handlers || handlers.length === 0) return;
 
-			for (const handler of handlers) {
+			await eachAsync(handlers, async handler => {
 				const event: ContextEvent = { type: "context", messages: currentMessages };
 				const handlerResult = await this.#runHandlerWithTimeout(
 					handler,
@@ -3134,15 +3356,44 @@ export class ExtensionRunner {
 				if (handlerResult && (handlerResult as ContextEventResult).messages) {
 					const nextMessages = (handlerResult as ContextEventResult).messages!;
 					if (!rewriters.includes(ext.path)) rewriters.push(ext.path);
-					for (let index = 0; index < nextMessages.length; index++) {
-						const message = nextMessages[index];
-						if (!message || getContextHistoryIndex(message) !== undefined) continue;
-						const previousMessage = currentMessages[index];
-						if (!previousMessage) continue;
-						const historyIndex = getContextHistoryIndex(previousMessage);
-						if (historyIndex === undefined) continue;
-						setContextHistoryIndex(message, historyIndex);
-						if (!Bun.deepEquals(message, previousMessage)) clearContextHistoryIndex(message);
+					{
+						let cursor5 = 0;
+						const spin5 = (index: number, budget6: number): Break | undefined => {
+							if (!(index < nextMessages.length)) return BREAK;
+							const message = nextMessages[index];
+							if (!message || getContextHistoryIndex(message) !== undefined) {
+								if (budget6 === 0) {
+									cursor5 = index + 1;
+									return;
+								}
+								return spin5(index + 1, budget6 - 1);
+							}
+							const previousMessage = currentMessages[index];
+							if (!previousMessage) {
+								if (budget6 === 0) {
+									cursor5 = index + 1;
+									return;
+								}
+								return spin5(index + 1, budget6 - 1);
+							}
+							const historyIndex = getContextHistoryIndex(previousMessage);
+							if (historyIndex === undefined) {
+								if (budget6 === 0) {
+									cursor5 = index + 1;
+									return;
+								}
+								return spin5(index + 1, budget6 - 1);
+							}
+							setContextHistoryIndex(message, historyIndex);
+							if (!Bun.deepEquals(message, previousMessage)) clearContextHistoryIndex(message);
+
+							if (budget6 === 0) {
+								cursor5 = index + 1;
+								return;
+							}
+							return spin5(index + 1, budget6 - 1);
+						};
+						unfold(() => spin5(cursor5, 64));
 					}
 					// Dropped after pairing, so a dropped entry does not shift later ones off their history slot.
 					currentMessages = dropMalformedContextMessages(nextMessages, count =>
@@ -3153,31 +3404,50 @@ export class ExtensionRunner {
 						}),
 					);
 				}
-			}
-		}
+			});
+		});
 
 		// An aborted handler is skipped and its input kept unchanged. Never hand that
 		// untransformed (possibly unredacted) context back to a caller as if every hook ran,
 		// nor compare the next pass with it: it is never sent.
 		if (signal?.aborted) {
-			for (const message of messages) clearContextHistoryIndex(message);
+			each(messages, message => {
+				clearContextHistoryIndex(message);
+			});
 			signal.throwIfAborted();
 		}
 
 		const carried = new Set<number>();
-		for (const message of currentMessages) {
+		each(currentMessages, message => {
 			const historyIndex = getContextHistoryIndex(message);
 			if (historyIndex !== undefined) carried.add(historyIndex);
-		}
+		});
 		// History index of the first message the previous pass sent and this one leaves out.
 		let firstDropped = Number.POSITIVE_INFINITY;
-		for (let index = 0; index < messages.length; index++) {
-			if (carried.has(index)) continue;
-			const message = messages[index]!;
-			if (this.#contextProjections.has(message) && !this.#contextWithheld.has(message)) {
-				firstDropped = Math.min(firstDropped, index);
-			}
-			this.#contextWithheld.add(message);
+		{
+			let cursor6 = 0;
+			const spin6 = (index: number, budget7: number): Break | undefined => {
+				if (!(index < messages.length)) return BREAK;
+				if (carried.has(index)) {
+					if (budget7 === 0) {
+						cursor6 = index + 1;
+						return;
+					}
+					return spin6(index + 1, budget7 - 1);
+				}
+				const message = messages[index]!;
+				if (this.#contextProjections.has(message) && !this.#contextWithheld.has(message)) {
+					firstDropped = Math.min(firstDropped, index);
+				}
+				this.#contextWithheld.add(message);
+
+				if (budget7 === 0) {
+					cursor6 = index + 1;
+					return;
+				}
+				return spin6(index + 1, budget7 - 1);
+			};
+			unfold(() => spin6(cursor6, 64));
 		}
 
 		// A changed projection rewrites the cached prefix only when a stable message follows it; a
@@ -3187,37 +3457,51 @@ export class ExtensionRunner {
 		// ahead of messages that were not sent either, it is an append.
 		let restoredBefore = false;
 		let rewrote = false;
-		for (let index = 0; index < currentMessages.length; index++) {
-			const message = currentMessages[index]!;
-			const historyIndex = getContextHistoryIndex(message);
-			const historyMessage = historyIndex === undefined ? undefined : messages[historyIndex];
-			if (historyMessage && historyIndex !== undefined) setContextHistoryIndex(historyMessage, historyIndex);
-			const unchanged = historyMessage !== undefined && Bun.deepEquals(message, historyMessage);
-			clearContextHistoryIndex(message);
-			if (historyMessage) clearContextHistoryIndex(historyMessage);
-			const restored = historyMessage !== undefined && this.#contextWithheld.delete(historyMessage);
-			const sentBefore = historyMessage !== undefined && !restored && this.#contextProjections.has(historyMessage);
-			if (historyIndex !== undefined && historyIndex > firstDropped) changedBefore = true;
-			const moved = changedBefore || (restoredBefore && sentBefore);
-			if (restored) restoredBefore = true;
-			if (unchanged) {
-				// A hook that stops rewriting a message it rewrote before moves the sent bytes back:
-				// a change like any other.
-				const reverted = (this.#contextProjections.get(historyMessage) ?? null) !== null;
-				this.#contextProjections.set(historyMessage, null);
-				// Hand back the original: `structuredClone` drops symbol-keyed provenance (per-call
-				// context, side-turn boundaries), and conversion caches key on message identity.
-				currentMessages[index] = historyMessage;
-				if (moved) rewrote = true;
-				if (reverted && !restored) changedBefore = true;
-				continue;
-			}
-			const projection = historyMessage ? this.#projectionChange(historyMessage, message) : "new";
-			if (projection !== "same") markPerCallContextMessage(message);
-			if (projection === "same" && moved) rewrote = true;
-			if (projection === "changed" && !restored) changedBefore = true;
+		{
+			let index = 0;
+			const spin7 = (budget8: number): Break | undefined => {
+				if (!(index < currentMessages.length)) return BREAK;
+				const message = currentMessages[index]!;
+				const historyIndex = getContextHistoryIndex(message);
+				const historyMessage = historyIndex === undefined ? undefined : messages[historyIndex];
+				if (historyMessage && historyIndex !== undefined) setContextHistoryIndex(historyMessage, historyIndex);
+				const unchanged = historyMessage !== undefined && Bun.deepEquals(message, historyMessage);
+				clearContextHistoryIndex(message);
+				if (historyMessage) clearContextHistoryIndex(historyMessage);
+				const restored = historyMessage !== undefined && this.#contextWithheld.delete(historyMessage);
+				const sentBefore =
+					historyMessage !== undefined && !restored && this.#contextProjections.has(historyMessage);
+				if (historyIndex !== undefined && historyIndex > firstDropped) changedBefore = true;
+				const moved = changedBefore || (restoredBefore && sentBefore);
+				if (restored) restoredBefore = true;
+				if (unchanged) {
+					// A hook that stops rewriting a message it rewrote before moves the sent bytes back:
+					// a change like any other.
+					const reverted = (this.#contextProjections.get(historyMessage) ?? null) !== null;
+					this.#contextProjections.set(historyMessage, null);
+					// Hand back the original: `structuredClone` drops symbol-keyed provenance (per-call
+					// context, side-turn boundaries), and conversion caches key on message identity.
+					currentMessages[index] = historyMessage;
+					if (moved) rewrote = true;
+					if (reverted && !restored) changedBefore = true;
+					{
+						index++;
+						return budget8 === 0 ? undefined : spin7(budget8 - 1);
+					}
+				}
+				const projection = historyMessage ? this.#projectionChange(historyMessage, message) : "new";
+				if (projection !== "same") markPerCallContextMessage(message);
+				if (projection === "same" && moved) rewrote = true;
+				if (projection === "changed" && !restored) changedBefore = true;
+
+				index++;
+				return budget8 === 0 ? undefined : spin7(budget8 - 1);
+			};
+			unfold(() => spin7(64));
 		}
-		for (const message of messages) clearContextHistoryIndex(message);
+		each(messages, message => {
+			clearContextHistoryIndex(message);
+		});
 		if (rewrote) onRewrite?.(rewriters);
 		return currentMessages;
 	}
@@ -3251,11 +3535,11 @@ export class ExtensionRunner {
 		const ctx = this.createContext(model);
 		let currentPayload = payload;
 
-		for (const ext of this.extensions) {
+		await eachAsync(this.extensions, async ext => {
 			const handlers = ext.handlers.get("before_provider_request");
-			if (!handlers || handlers.length === 0) continue;
+			if (!handlers || handlers.length === 0) return;
 
-			for (const handler of handlers) {
+			await eachAsync(handlers, async handler => {
 				const event: BeforeProviderRequestEvent = {
 					type: "before_provider_request",
 					payload: currentPayload,
@@ -3272,8 +3556,8 @@ export class ExtensionRunner {
 				if (handlerResult !== undefined) {
 					currentPayload = handlerResult;
 				}
-			}
-		}
+			});
+		});
 
 		return currentPayload;
 	}
@@ -3287,11 +3571,11 @@ export class ExtensionRunner {
 		if (!this.hasHandlers("after_provider_response")) return;
 		const ctx = this.createContext(model);
 
-		for (const ext of this.extensions) {
+		await eachAsync(this.extensions, async ext => {
 			const handlers = ext.handlers.get("after_provider_response");
-			if (!handlers || handlers.length === 0) continue;
+			if (!handlers || handlers.length === 0) return;
 
-			for (const handler of handlers) {
+			await eachAsync(handlers, async handler => {
 				const event: AfterProviderResponseEvent = {
 					type: "after_provider_response",
 					status: response.status,
@@ -3301,8 +3585,8 @@ export class ExtensionRunner {
 					credentialId: response.credentialId,
 				};
 				await this.#runHandlerWithTimeout(handler, event, ctx, ext, extensionHandlerTimeoutMs, undefined, signal);
-			}
-		}
+			});
+		});
 	}
 
 	async emitBeforeAgentStart(
@@ -3317,11 +3601,11 @@ export class ExtensionRunner {
 		let currentSystemPrompt = systemPrompt;
 		let systemPromptModified = false;
 
-		for (const ext of this.extensions) {
+		await eachAsync(this.extensions, async ext => {
 			const handlers = ext.handlers.get("before_agent_start");
-			if (!handlers || handlers.length === 0) continue;
+			if (!handlers || handlers.length === 0) return;
 
-			for (const handler of handlers) {
+			await eachAsync(handlers, async handler => {
 				const event: BeforeAgentStartEvent = {
 					type: "before_agent_start",
 					reason,
@@ -3348,8 +3632,8 @@ export class ExtensionRunner {
 						systemPromptModified = true;
 					}
 				}
-			}
-		}
+			});
+		});
 
 		if (messages.length > 0 || systemPromptModified) {
 			return {
@@ -3373,25 +3657,37 @@ export class ExtensionRunner {
 		const ctx = this.createContext();
 		let chosen: Pick<BeforeSubagentSpawnEventResult, "model" | "note"> | undefined;
 
-		for (const ext of this.extensions) {
-			const handlers = ext.handlers.get("before_subagent_spawn");
-			if (!handlers || handlers.length === 0) continue;
+		{
+			const walked19 = await firstAsync(
+				this.extensions,
+				async (ext): Promise<Returned<BeforeSubagentSpawnEventResult | undefined> | undefined> => {
+					const handlers = ext.handlers.get("before_subagent_spawn");
+					if (!handlers || handlers.length === 0) return;
 
-			for (const handler of handlers) {
-				const handlerResult = await this.#runHandlerWithTimeout(
-					handler,
-					event,
-					ctx,
-					ext,
-					extensionHandlerTimeoutMs,
-					undefined,
-					signal,
-				);
-				if (!handlerResult) continue;
-				const result = handlerResult as BeforeSubagentSpawnEventResult;
-				if (result.block) return result;
-				if (result.model !== undefined) chosen = { model: result.model, note: result.note };
-			}
+					{
+						const walked18 = await firstAsync(
+							handlers,
+							async (handler): Promise<Returned<BeforeSubagentSpawnEventResult | undefined> | undefined> => {
+								const handlerResult = await this.#runHandlerWithTimeout(
+									handler,
+									event,
+									ctx,
+									ext,
+									extensionHandlerTimeoutMs,
+									undefined,
+									signal,
+								);
+								if (!handlerResult) return;
+								const result = handlerResult as BeforeSubagentSpawnEventResult;
+								if (result.block) return returning(result);
+								if (result.model !== undefined) chosen = { model: result.model, note: result.note };
+							},
+						);
+						if (walked18) return walked18;
+					}
+				},
+			);
+			if (walked19) return walked19.value;
 		}
 
 		return chosen;
