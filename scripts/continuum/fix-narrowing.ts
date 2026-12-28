@@ -35,7 +35,7 @@ function program(files: string[]): ts.Program {
 	const parsed = ts.parseJsonConfigFileContent(config.config, ts.sys, path.join(ROOT, "packages"));
 	const options: ts.CompilerOptions = { ...parsed.options, noEmit: true, skipLibCheck: true };
 	// ts-morph's compiler ships no lib declarations; the workspace's TypeScript does.
-	const libDirectory = path.join(ROOT, "node_modules/@typescript/typescript-linux-x64/lib");
+	const libDirectory = path.join(ROOT, `node_modules/@typescript/typescript-${process.platform}-${process.arch}/lib`);
 	const host = ts.createCompilerHost(options);
 	host.getDefaultLibLocation = () => libDirectory;
 	host.getDefaultLibFileName = settings => path.join(libDirectory, ts.getDefaultLibFileName(settings));

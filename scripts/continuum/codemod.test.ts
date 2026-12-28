@@ -1,5 +1,7 @@
-import { describe, expect, it } from "bun:test";
-import * as kernel from "@oh-my-pi/pi-continuum/unfold";
+import { afterAll, describe, expect, it } from "bun:test";
+import * as fs from "node:fs/promises";
+import * as os from "node:os";
+import * as path from "node:path";
 import { transform } from "./codemod";
 
 /**
@@ -173,19 +175,120 @@ export function bounded(log: string[]): void {
 }
 `;
 
+/** Continues from inside `try`, where a recursive next turn would run within this one. */
+const TRIES = `
+export function finalized(log: string[]): void {
+	let n = 0;
+	while (n < 3) {
+		try {
+			n++;
+			log.push("body " + n);
+			if (n < 3) continue;
+		} finally {
+			log.push("finally " + n);
+		}
+	}
+	for (let i = 0; i < 3; i++) {
+		try {
+			if (i === 1) throw new Error("one");
+			log.push("i " + i);
+			continue;
+		} catch {
+			log.push("caught " + i);
+		} finally {
+			log.push("done " + i);
+		}
+	}
+	for (let step = 0; step < 3; step = step + 1) {
+		try {
+			log.push("step " + step);
+			continue;
+		} finally {
+			log.push("left " + step);
+		}
+	}
+}
+export function escaped(log: string[]): void {
+	for (let i = 0; i < 3; i++) {
+		try {
+			if (i === 0) continue;
+		} catch {
+			log.push("caught by an earlier turn");
+		}
+		if (i === 2) throw new Error("late");
+	}
+}
+export function redeclared(log: string[]): void {
+	let key = "";
+	for (key in { a: 1, b: 2 }) {
+		const walkedItem = "item ";
+		log.push(walkedItem + key);
+	}
+}
+export function big(log: string[], start: bigint): void {
+	for (let i = 0n; i < 3n; i++) log.push("big " + i);
+	for (let i: bigint = start; i > 0; i--) log.push("down " + i);
+}
+`;
+
+const RELAYS = `
+export function* relayed(source: Iterable<number>): Generator<number, void, string> {
+	for (const value of source) yield value;
+}
+export async function* streamed(source: AsyncIterable<number>): AsyncGenerator<number, void, string> {
+	for await (const value of source) yield value;
+}
+`;
+
 type Program = Record<string, (...args: never[]) => unknown>;
 
-/** Compiles a program and binds the kernel names it imports. */
-function load(source: string): Program {
-	const imports = /^import \{ (.*) \} from "@oh-my-pi\/pi-continuum\/unfold";$/m.exec(source);
-	const bindings = imports?.[1]!.split(", ").filter(specifier => !specifier.startsWith("type ")) ?? [];
-	const names = bindings.map(specifier => specifier.split(" as ").at(-1)!);
-	const values = bindings.map(specifier => kernel[specifier.split(" as ")[0] as keyof typeof kernel]);
-	const body = new Bun.Transpiler({ loader: "ts" })
-		.transformSync(source.replace(imports?.[0] ?? "", ""))
-		.replaceAll(/^export /gm, "");
-	const exported = [...source.matchAll(/export (?:async )?function\*? (\w+)/g)].map(match => match[1]!);
-	return new Function(...names, `${body}\nreturn { ${exported.join(", ")} };`)(...values) as Program;
+const modules = await fs.mkdtemp(path.join(os.tmpdir(), "codemod-"));
+afterAll(() => fs.rm(modules, { recursive: true, force: true }));
+const kernelPath = JSON.stringify(Bun.resolveSync("@oh-my-pi/pi-continuum/unfold", import.meta.dir));
+let loaded = 0;
+
+/** Writes a program to a temporary module and imports it. */
+async function load(source: string): Promise<Program> {
+	const file = path.join(modules, `program${loaded++}.ts`);
+	await Bun.write(file, source.replace('"@oh-my-pi/pi-continuum/unfold"', kernelPath));
+	// The module is generated while the test runs, so its path cannot be a static import.
+	return (await import(file)) as Program;
+}
+
+/** What a caller sees driving a relaying generator with `next`, `throw` and `return`, and what its source sees. */
+async function protocol(program: Program): Promise<unknown[]> {
+	const log: unknown[] = [];
+	function* source(): Generator<number, void, unknown> {
+		try {
+			log.push("received", yield 1);
+			yield 2;
+		} catch {
+			log.push("source caught");
+			yield 3;
+		} finally {
+			log.push("closed");
+		}
+	}
+	async function* asyncSource(): AsyncGenerator<number, void, unknown> {
+		yield* source();
+	}
+	type Relay = (items: unknown) => AsyncGenerator<number, void, string>;
+	const drive = async (name: string, items: () => unknown): Promise<void> => {
+		const relay = program[name] as unknown as Relay;
+		const thrown = relay(items());
+		log.push(await thrown.next(), await thrown.next("sent"));
+		try {
+			log.push(await thrown.throw(new Error("from caller")));
+		} catch (error) {
+			log.push((error as Error).message);
+		}
+		log.push(await thrown.next());
+		const returned = relay(items());
+		log.push(await returned.next(), await returned.return());
+	};
+	await drive("relayed", source);
+	await drive("streamed", asyncSource);
+	return log;
 }
 
 async function observe(program: Program): Promise<unknown[]> {
@@ -214,7 +317,7 @@ describe("loop codemod", () => {
 	});
 
 	it("preserves behaviour for every loop shape", async () => {
-		expect(await observe(load(result.output))).toEqual(await observe(load(PROGRAM)));
+		expect(await observe(await load(result.output))).toEqual(await observe(await load(PROGRAM)));
 	});
 
 	it("rewrites bodies that always jump, unread bindings and fixed bounds without dead code", async () => {
@@ -233,10 +336,33 @@ describe("loop codemod", () => {
 		};
 
 		expect(rewritten.manual).toEqual([]);
-		expect(await run(load(rewritten.output))).toEqual(await run(load(LINT_SHAPES)));
+		expect(await run(await load(rewritten.output))).toEqual(await run(await load(LINT_SHAPES)));
 		// No update or recursion after a jump, no unread `turn`, and the bound that never moves is `const`.
 		expect(rewritten.output).not.toMatch(/attempt\+\+|a\+\+|\(turn\)/);
 		expect(rewritten.output).toContain("const end = 3;");
+	});
+
+	it("runs no later turn inside an earlier turn's try, and takes no name or numeric type the body owns", async () => {
+		const rewritten = transform("tries.ts", TRIES);
+		const run = async (program: Program) => {
+			const call = program as unknown as Record<string, (log: string[], start?: bigint) => void>;
+			const log: string[] = [];
+			call.finalized!(log);
+			expect(() => call.escaped!(log)).toThrow("late");
+			call.redeclared!(log);
+			call.big!(log, 2n);
+			return log;
+		};
+
+		expect(rewritten.manual).toEqual([]);
+		expect(await run(await load(rewritten.output))).toEqual(await run(await load(TRIES)));
+	});
+
+	it("delegates yielding loops without handing the source what the caller sends or throws", async () => {
+		const rewritten = transform("relays.ts", RELAYS);
+		expect(rewritten.manual).toEqual([]);
+		expect(rewritten.converted).toBe(2);
+		expect(await protocol(await load(rewritten.output))).toEqual(await protocol(await load(RELAYS)));
 	});
 
 	it("leaves drain loops for drain(), so no wakeup is lost between the last check and the reset", () => {

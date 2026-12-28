@@ -93,6 +93,18 @@ export function last(values: number[]): number {
 		expect(scriptLoops(FILE, merged)).toEqual([]);
 	}, 60_000);
 
+	it("applies a mode-only upstream change to the codemodded file", async () => {
+		const original = upstream("hello", "");
+		const before = await commit(original);
+		await git("update-index", "--chmod=+x", FILE);
+		await git("commit", "-q", "--no-verify", "-m", "upstream mode");
+		const after = await git("rev-parse", "HEAD");
+		await Bun.write(path.join(repo, FILE), await fork(original, text => text));
+
+		expect(await merge(before, after)).toMatchObject({ code: 0 });
+		expect((await fs.stat(path.join(repo, FILE))).mode & 0o111).not.toBe(0);
+	}, 60_000);
+
 	it("reports a conflict, exits non-zero, and writes only without --dry-run", async () => {
 		const original = upstream("hello", "");
 		const before = await commit(original);

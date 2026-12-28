@@ -30,9 +30,9 @@ export class CosmoNode {
 		const from = this.#state.phase;
 		const result = step(this.#state, event, evidence);
 		if (!result.ok) throw new Error(`${this.id}: ${result.reason}`);
-		this.#state = result.node;
+		// Recorded first: a sink that throws leaves the node where the record says it is.
 		this.#sink({
-			id: `${this.#graph}/${this.id}/${event}/${this.#ordinal++}`,
+			id: `${this.#graph}/${this.id}/${event}/${this.#ordinal}`,
 			graph: this.#graph,
 			node: this.id,
 			event,
@@ -41,6 +41,8 @@ export class CosmoNode {
 			at: Date.now(),
 			...(data && { data }),
 		});
+		this.#state = result.node;
+		this.#ordinal++;
 	}
 }
 
