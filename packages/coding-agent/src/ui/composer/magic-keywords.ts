@@ -10,6 +10,7 @@ import { MAGIC_KEYWORDS } from "../../modes/magic-keywords";
 import { cfgMagicKeyword, cfgMagicKeywordsEnabled } from "../../modes/settings";
 import { magicKeywordRanges } from "../../session/magic-keywords";
 import type { ComposerDecoration, ComposerDecorator } from "./composer";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A keyword that glows: its trigger word and gradient. */
 export interface GlowingKeyword {
@@ -94,7 +95,7 @@ export function magicKeywordLetters(text: string, keywords: readonly GlowingKeyw
 	if (keywords.length === 0) return [];
 	const byWord = new Map(keywords.map(keyword => [keyword.word, keyword]));
 	const out: GlowingLetter[] = [];
-	for (const { from, to, word } of magicKeywordRanges(text, [...byWord.keys()])) {
+	each(magicKeywordRanges(text, [...byWord.keys()]), ({ from, to, word }) => {
 		const stops = palette(byWord.get(word)!);
 		const chars = Array.from(text.slice(from, to));
 		let at = from;
@@ -103,6 +104,6 @@ export function magicKeywordLetters(text: string, keywords: readonly GlowingKeyw
 			out.push({ from: at, to: at + char.length, color });
 			at += char.length;
 		});
-	}
+	});
 	return out;
 }

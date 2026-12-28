@@ -102,6 +102,7 @@ import { stableKey } from "./format";
 import { confirmKbd } from "../../keys/hints";
 import { closeAction } from "./select-sheet";
 import { matchesSelectCancel, selectKeyId } from "../../../config/keybindings/matchers";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export type AgentHubSection = "agents" | "activity";
 type ActivityFilter = "all" | "errors" | "responses" | "tools";
@@ -366,12 +367,23 @@ export function AgentHub<T extends AgentRecordLike>(
 		const ids = new Set([selected]);
 		if (activityScope === "agent") return ids;
 		const queue = [selected];
-		for (let index = 0; index < queue.length; index++) {
-			for (const child of childrenByParent.get(queue[index]!) ?? []) {
-				if (ids.has(child.id)) continue;
-				ids.add(child.id);
-				queue.push(child.id);
-			}
+		{
+			let cursor2 = 0;
+			const spin = (index: number, budget: number): Break | undefined => {
+				if (!(index < queue.length)) return BREAK;
+				each(childrenByParent.get(queue[index]!) ?? [], child => {
+					if (ids.has(child.id)) return;
+					ids.add(child.id);
+					queue.push(child.id);
+				});
+
+				if (budget === 0) {
+					cursor2 = index + 1;
+					return;
+				}
+				return spin(index + 1, budget - 1);
+			};
+			unfold(() => spin(cursor2, 64));
 		}
 		return ids;
 	};
@@ -398,23 +410,23 @@ export function AgentHub<T extends AgentRecordLike>(
 
 	const syncActivity = (refs: readonly T[]): void => {
 		if (props.manageActivityLive ?? true) {
-			for (const ref of refs) {
+			each(refs, ref => {
 				const progress = observedById.get(ref.id)?.progress;
 				props.activity.setLive(
 					ref.id,
 					progress ? activityRowsFromProgress(progress, observedById.get(ref.id)!.lastUpdate) : [],
 				);
-			}
+			});
 		}
 		const generation = ++syncGeneration;
 		const pending: Promise<void>[] = [];
-		for (const ref of refs) {
-			if (!props.remote && !ref.sessionFile) continue;
+		each(refs, ref => {
+			if (!props.remote && !ref.sessionFile) return;
 			const stamp = `${ref.sessionFile ?? ""}:${ref.lastActivity}`;
-			if (syncStamps.get(ref.id) === stamp) continue;
+			if (syncStamps.get(ref.id) === stamp) return;
 			syncStamps.set(ref.id, stamp);
 			pending.push(props.activity.sync(ref.id, ref.sessionFile));
-		}
+		});
 		if (pending.length === 0) return;
 		void Promise.all(pending)
 			.then(() => {
@@ -432,10 +444,12 @@ export function AgentHub<T extends AgentRecordLike>(
 		sessionCount = refs.length;
 		observedById = new Map(props.observers.getSessions().map(session => [session.id, session]));
 		const live = new Set(refs);
-		for (const ref of frozenRank.keys()) if (!live.has(ref)) frozenRank.delete(ref);
+		each(frozenRank.keys(), ref => {
+			if (!live.has(ref)) frozenRank.delete(ref);
+		});
 		let spawnBatch: number | undefined;
-		for (const ref of refs) {
-			if (frozenRank.has(ref)) continue;
+		each(refs, ref => {
+			if (frozenRank.has(ref)) return;
 			frozenRank.set(ref, {
 				id: ref.id,
 				status: ref.status,
@@ -443,7 +457,7 @@ export function AgentHub<T extends AgentRecordLike>(
 				batch: opened && !foundOnDisk(ref) ? (spawnBatch ??= --spawnBatches) : 0,
 			});
 			seenIds.add(ref.id);
-		}
+		});
 		opened = true;
 		refs.sort((a, b) => compareFrozenRanks(frozenRank.get(a)!, frozenRank.get(b)!));
 		const query = filter.text.trim();
@@ -468,14 +482,16 @@ export function AgentHub<T extends AgentRecordLike>(
 		const kept = selectedId ? rows.findIndex(ref => ref.id === selectedId) : -1;
 		selectedRow = kept >= 0 ? kept : Math.min(selectedRow, Math.max(0, rows.length - 1));
 		childrenByParent.clear();
-		for (const ref of matched) {
+		each(matched, ref => {
 			const parent = ref.parentId ?? MAIN_AGENT_ID;
 			const siblings = childrenByParent.get(parent);
 			if (siblings) siblings.push(ref);
 			else childrenByParent.set(parent, [ref]);
-		}
+		});
 		statusCounts = { running: 0, idle: 0, parked: 0, aborted: 0 };
-		for (const ref of matched) statusCounts[ref.status]++;
+		each(matched, ref => {
+			statusCounts[ref.status]++;
+		});
 		refreshAggregate(false);
 		syncActivity(matched);
 		if (section === "activity") refreshActivityRows();
@@ -502,7 +518,9 @@ export function AgentHub<T extends AgentRecordLike>(
 	ageTimer.unref?.();
 	onCleanup(() => {
 		disposed = true;
-		for (const unsubscribe of unsubscribers) unsubscribe();
+		each(unsubscribers, unsubscribe => {
+			unsubscribe();
+		});
 		clearInterval(ageTimer);
 		clearTimeout(changeTimer);
 	});
@@ -1042,8 +1060,9 @@ export function AgentHub<T extends AgentRecordLike>(
 				v: [{ t: shortenPath(artifacts.outputPath), s: "path", href: `file://${artifacts.outputPath}` }],
 			});
 		if (artifacts?.patchPath) facts.push({ k: "Patch", v: [span(shortenPath(artifacts.patchPath), "path")] });
-		for (const nested of artifacts?.nestedPatchPaths ?? [])
+		each(artifacts?.nestedPatchPaths ?? [], nested => {
 			facts.push({ k: "Nested patch", v: [span(shortenPath(nested), "path")] });
+		});
 		if (artifacts?.branchName) facts.push({ k: "Worktree branch", v: [span(artifacts.branchName, "code")] });
 		return facts;
 	};

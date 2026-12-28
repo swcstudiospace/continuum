@@ -9,6 +9,7 @@ import { inputLine } from "@oh-my-pi/pi-tui/term/painters/prefs";
 import { wrap } from "@oh-my-pi/pi-tui/text/width";
 import type { LoginPiece } from "../../overlays/panels/login-dialog";
 import { boxRows, termOf } from "./common";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const link = (url: string, text: string) => `\x1b]8;;${url}\x07${text}\x1b]8;;\x07`;
 
@@ -22,7 +23,7 @@ defineRolePainter("col", "omp.login", (node, cx): Block => {
 	let sectionStart = 0;
 	let promptStart = 0;
 	let fieldEnd = 0;
-	for (const piece of term.pieces ?? []) {
+	each(term.pieces ?? [], piece => {
 		switch (piece.kind) {
 			case "spacer":
 				content.push("");
@@ -31,17 +32,14 @@ defineRolePainter("col", "omp.login", (node, cx): Block => {
 			case "url":
 				// Always the URL itself, never a label: a terminal selection copies it
 				// and the block keeps one size under a height cap (#22259).
-				for (const row of wrap(piece.url, cx.width)) {
+				each(wrap(piece.url, cx.width), row => {
 					links.push(theme.fg("accent", link(piece.url, row)));
-				}
+				});
 				break;
 			case "text": {
-				for (const row of wrap(
-					theme.fg(piece.style, piece.href ? link(piece.href, piece.text) : piece.text),
-					inner,
-				)) {
+				each(wrap(theme.fg(piece.style, piece.href ? link(piece.href, piece.text) : piece.text), inner), row => {
 					content.push(row);
-				}
+				});
 				break;
 			}
 			case "field": {
@@ -56,7 +54,7 @@ defineRolePainter("col", "omp.login", (node, cx): Block => {
 				break;
 			}
 		}
-	}
+	});
 	let visible = content;
 	let borders = 2;
 	const max = cx.height;

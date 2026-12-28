@@ -8,6 +8,7 @@ import {
 import type { SecretObfuscator } from "../../secrets/obfuscator";
 import { stripPendingSecretPlaceholderSuffix } from "../../secrets/placeholder";
 import { buildAtomHovercard } from "./atom-hovercard";
+import { type Break, BREAK, each, forInKeys, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A complete `$$…$$` run at the end of streamed text: its closing `$$` is not a token's opening. */
 const CLOSED_RUN_RE = /\$\$(?:[A-Z0-9]+_)?[A-Z0-9]+(?::[ULCM])?\$\$$/;
@@ -85,9 +86,17 @@ export function providerDisplayData<T>(
 	if (typeof value === "string") return providerDisplayText(value, obfuscator, streaming, resolver) as T;
 	if (Array.isArray(value)) {
 		let shown: unknown[] | undefined;
-		for (let i = 0; i < value.length; i++) {
-			const member = providerDisplayData(value[i], obfuscator, streaming, resolver);
-			if (member !== value[i]) (shown ??= value.slice())[i] = member;
+		{
+			let i = 0;
+			const spin = (budget: number): Break | undefined => {
+				if (!(i < value.length)) return BREAK;
+				const member = providerDisplayData(value[i], obfuscator, streaming, resolver);
+				if (member !== value[i]) (shown ??= value.slice())[i] = member;
+
+				i++;
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 		return (shown ?? value) as T;
 	}
@@ -96,19 +105,31 @@ export function providerDisplayData<T>(
 	if (prototype !== Object.prototype && prototype !== null) return value;
 	const record = value as Record<string, unknown>;
 	let shown: Record<string, unknown> | undefined;
-	for (const key in record) {
-		if (!Object.hasOwn(record, key)) continue;
+	each(forInKeys(record), key => {
+		if (!Object.hasOwn(record, key)) return;
 		const displayKey = providerDisplayText(key, obfuscator, false, resolver);
 		const before = record[key];
 		const member = providerDisplayData(before, obfuscator, streaming, resolver);
-		if (displayKey === key && member === before) continue;
+		if (displayKey === key && member === before) return;
 		shown ??= { ...record };
 		let target = displayKey;
 		if (target !== key) {
 			delete shown[key];
-			for (let n = 2; Object.hasOwn(shown, target); n++) target = `${displayKey} (${n})`;
+			{
+				let cursor = 2;
+				const spin2 = (n: number, budget2: number): Break | undefined => {
+					if (!Object.hasOwn(shown!, target)) return BREAK;
+					target = `${displayKey} (${n})`;
+					if (budget2 === 0) {
+						cursor = n + 1;
+						return;
+					}
+					return spin2(n + 1, budget2 - 1);
+				};
+				unfold(() => spin2(cursor, 64));
+			}
 		}
 		shown[target] = member;
-	}
+	});
 	return shown ? (shown as T) : value;
 }

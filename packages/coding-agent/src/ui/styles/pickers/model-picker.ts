@@ -6,6 +6,7 @@ import { padTo, truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
 import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import type { ModelBrowserState } from "../../overlays/pickers/model-browser-state";
 import { MODEL_LIST_TOP, modelBrowserRows } from "./model-browser";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The switcher's term facts. */
 export type ModelPickerLookTerm = PickerTerm & {
@@ -59,7 +60,9 @@ function paintModelPicker(node: UiNode, cx: PaintContext) {
 		status += `${theme.style("muted", " · thinking ")}${theme.fg(term.thinking.color, term.thinking.label)}`;
 	const rows = [frameTop(theme, width, term.heading, term.tone), frameRow(theme, width, status, term.tone)];
 	const body = modelBrowserRows(theme, view, Math.max(1, width - 4));
-	for (const line of body) rows.push(frameRow(theme, width, line, term.tone));
+	each(body, line => {
+		rows.push(frameRow(theme, width, line, term.tone));
+	});
 	rows.push(frameRow(theme, width, theme.style("dim", term.footer), term.tone), frameBottom(theme, width, term.tone));
 	const hits: Hit[] = [sheetHit(node, width, rows.length)];
 	const top = 2 + MODEL_LIST_TOP;

@@ -23,6 +23,7 @@ import {
 } from "./grouped-output";
 import { registerToolPresenter } from "./registry";
 import { countText } from "./search-common";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** ast-grep call args. */
 export interface AstGrepArgs {
@@ -85,12 +86,12 @@ const NOTE_GROUPS = ["Result limit reached", "Parse issues:"];
 /** `AST Grep` then each fact after a space (plain facts muted). */
 function headSpans(...facts: readonly (TspSpan | string | undefined)[]): TspSpan[] {
 	const spans: TspSpan[] = [{ s: "toolTitle strong", t: "AST Grep" }];
-	for (const fact of facts) {
-		if (fact === undefined) continue;
+	each(facts, fact => {
+		if (fact === undefined) return;
 		const span = typeof fact === "string" ? { s: "muted", t: fact } : fact;
-		if (!span.t) continue;
+		if (!span.t) return;
 		spans.push({ t: " " }, span);
-	}
+	});
 	return spans;
 }
 

@@ -25,6 +25,7 @@ import "../../styles/panels/context-viewer";
 import { listKeyId } from "../../../config/keybindings/matchers";
 import { actionKey } from "../../keys/hints";
 import { ActionButton } from "./common";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 // ─── Presentation ───────────────────────────────────────────────────────────
 
@@ -79,12 +80,12 @@ export function entryBodyRuns(entry: ContextViewEntry, limit = Number.POSITIVE_I
 	if (!entry.sourceMarkers?.length) return [{ t: safeContent(body.slice(0, end)) }];
 	const runs: Run[] = [];
 	let cursor = 0;
-	for (const marker of entry.sourceMarkers) {
-		if (marker.start >= end) break;
+	first(entry.sourceMarkers, marker => {
+		if (marker.start >= end) return BREAK;
 		runs.push({ t: safeContent(body.slice(cursor, marker.start)) });
 		cursor = Math.min(marker.end, end);
 		runs.push({ t: safeText(body.slice(marker.start, cursor)), s: CONTEXT_PRESENTATION[marker.category].color });
-	}
+	});
 	runs.push({ t: safeContent(body.slice(cursor, end)) });
 	return runs;
 }
@@ -92,12 +93,12 @@ export function entryBodyRuns(entry: ContextViewEntry, limit = Number.POSITIVE_I
 /** Runs as spans, neighbours of one style merged, empty runs dropped. */
 export function runSpans(runs: readonly Run[]): TspSpan[] {
 	const spans: TspSpan[] = [];
-	for (const run of runs) {
-		if (run.t === "") continue;
+	each(runs, run => {
+		if (run.t === "") return;
 		const last = spans.at(-1);
 		if (last && last.s === run.s) spans[spans.length - 1] = { ...last, t: last.t + run.t };
 		else spans.push(run.s ? { s: run.s, t: run.t } : { t: run.t });
-	}
+	});
 	return spans;
 }
 
@@ -189,26 +190,39 @@ export function entryPreview(
 		{ runs: entryBodyRuns(entry, bodyLength), prefix: "  " },
 	];
 	const lines: PreviewLine[] = [];
-	for (const { runs, prefix } of parts) {
-		if (runs.every(run => run.t === "")) continue;
-		// Paragraph by paragraph; a marker run keeps its style on each of its rows.
-		const paragraphs: Run[][] = [[]];
-		for (const run of runs) {
-			run.t.split("\n").forEach((piece, i) => {
-				if (i > 0) paragraphs.push([]);
-				if (piece) paragraphs.at(-1)!.push({ t: piece, ...(run.s ? { s: run.s } : {}) });
-			});
-		}
-		for (const paragraph of paragraphs) {
-			const remaining = rows - lines.length;
-			if (remaining === 0) return { lines, complete: false };
-			const text = paragraph.map(run => run.t).join("");
-			const style = paragraph.length === 1 ? paragraph[0]!.s : undefined;
-			const wrapped = text ? wrap(text, Math.max(1, width - prefix.length)) : [""];
-			for (const row of wrapped.slice(0, remaining))
-				lines.push([{ t: `${prefix}${row}`, ...(style ? { s: style } : {}) }]);
-			if (wrapped.length > remaining) return { lines, complete: false };
-		}
+	{
+		const walked1 = first(
+			parts,
+			({ runs, prefix }): Returned<{ lines: PreviewLine[]; complete: boolean }> | undefined => {
+				if (runs.every(run => run.t === "")) return;
+				// Paragraph by paragraph; a marker run keeps its style on each of its rows.
+				const paragraphs: Run[][] = [[]];
+				each(runs, run => {
+					run.t.split("\n").forEach((piece, i) => {
+						if (i > 0) paragraphs.push([]);
+						if (piece) paragraphs.at(-1)!.push({ t: piece, ...(run.s ? { s: run.s } : {}) });
+					});
+				});
+				{
+					const walked = first(
+						paragraphs,
+						(paragraph): Returned<{ lines: PreviewLine[]; complete: boolean }> | undefined => {
+							const remaining = rows - lines.length;
+							if (remaining === 0) return returning({ lines, complete: false });
+							const text = paragraph.map(run => run.t).join("");
+							const style = paragraph.length === 1 ? paragraph[0]!.s : undefined;
+							const wrapped = text ? wrap(text, Math.max(1, width - prefix.length)) : [""];
+							each(wrapped.slice(0, remaining), row => {
+								lines.push([{ t: `${prefix}${row}`, ...(style ? { s: style } : {}) }]);
+							});
+							if (wrapped.length > remaining) return returning({ lines, complete: false });
+						},
+					);
+					if (walked) return walked;
+				}
+			},
+		);
+		if (walked1) return walked1.value;
 	}
 	return { lines, complete: metadataLength === metadata.length && bodyLength === body.length };
 }
@@ -238,7 +252,16 @@ function allocateTokens(weights: readonly number[], total: number): number[] | u
 	});
 	const remaining = total - shares.reduce((value, share) => value + share.tokens, 0);
 	const ranked = shares.toSorted((a, b) => b.remainder - a.remainder || a.index - b.index);
-	for (let index = 0; index < remaining; index++) ranked[index]!.tokens++;
+	{
+		let index = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(index < remaining)) return BREAK;
+			ranked[index]!.tokens++;
+			index++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
 	return shares.map(share => share.tokens);
 }
 
@@ -280,7 +303,7 @@ function buildOverviewRows(
 	allocation: ReadonlyMap<ContextViewCategory, number> | undefined,
 ): OverviewRow[] {
 	const rows: Omit<OverviewRow, "tokenColumn" | "shareColumn">[] = [];
-	for (const category of data.categories) {
+	each(data.categories, category => {
 		rows.push({
 			key: category.id,
 			id: category.id,
@@ -288,7 +311,7 @@ function buildOverviewRows(
 			tokens: allocation?.get(category),
 			category: category.entries.length > 0 ? category : undefined,
 		});
-		for (const child of category.children ?? []) {
+		each(category.children ?? [], child => {
 			rows.push({
 				key: child.key!,
 				id: category.id,
@@ -297,8 +320,8 @@ function buildOverviewRows(
 				category: child,
 				child: true,
 			});
-		}
-	}
+		});
+	});
 	rows.push(
 		{ key: "buffer", id: "buffer", label: "Auto-Compact Buffer", tokens: data.breakdown.autoCompactBufferTokens },
 		{ key: "free", id: "free", label: "Free Space", tokens: data.breakdown.freeTokens },
@@ -575,16 +598,16 @@ function Overview(props: { readonly model: ContextViewerModel }): JSXNode {
 	const head: JSXNode[] = [];
 	if (drawable) {
 		const parts: { value: number; token?: string; label?: string; hatch?: boolean }[] = [];
-		for (const category of model.data.categories) {
+		each(model.data.categories, category => {
 			const tokens = drawable.get(category)!;
-			if (tokens <= 0) continue;
+			if (tokens <= 0) return;
 			const label = safeText(OVERVIEW_LABELS[category.id] ?? category.label);
 			parts.push({
 				value: tokens / window,
 				token: CONTEXT_PRESENTATION[category.id].color,
 				label: `${label} · ${formatNumber(tokens)} tokens (${percentString(tokens, window)})`,
 			});
-		}
+		});
 		parts.push({
 			value: breakdown.freeTokens / window,
 			token: "track",
@@ -633,7 +656,9 @@ function Overview(props: { readonly model: ContextViewerModel }): JSXNode {
 			/>,
 		);
 	} else {
-		for (const line of model.summary()) head.push(<text wrap="word" spans={[{ s: "dim", t: line }]} />);
+		each(model.summary(), line => {
+			head.push(<text wrap="word" spans={[{ s: "dim", t: line }]} />);
+		});
 	}
 	return [
 		...head,

@@ -19,6 +19,7 @@ import { fileLink, uriLink } from "./file-common";
 import { standaloneErrorRows } from "./frame";
 import { defineToolLook, toolProps } from "./look";
 import { moreItem, pathText, searchGlyph, searchHeadRows, type TreeItem, treeRows } from "./search";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Cells of a hit's score bar. */
 const BAR_CELLS = 6;
@@ -55,18 +56,29 @@ function hitItem(cx: PaintContext, hit: UiNode, cwd: string | undefined): TreeIt
 	const rows = [
 		`${bar(theme, progress.value ?? 0, tone)} ${theme.style(tone, score)} ${link(pathText(theme, rel))} ${theme.fg("dim", judged)}`,
 	];
-	for (let i = 0; i < ranges.length; i++) {
-		const code = ranges[i]!.props() as {
-			start?: number;
-			title?: string;
-			text?: string;
-			path?: string;
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < ranges.length)) return BREAK;
+			const code = ranges[i]!.props() as {
+				start?: number;
+				title?: string;
+				text?: string;
+				path?: string;
+			};
+			const key = ranges[i]!.key() ?? "";
+			const branch = theme.fg("dim", theme.symbols.symbol(i === ranges.length - 1 ? "tree.last" : "tree.branch"));
+			rows.push(
+				`  ${branch} ${link(theme.fg("muted", `:${key}`), code.start)} ${theme.fg("dim", code.title ?? "")} ${snippet(theme, code.text ?? "", code.path ?? rel)}`,
+			);
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
 		};
-		const key = ranges[i]!.key() ?? "";
-		const branch = theme.fg("dim", theme.symbols.symbol(i === ranges.length - 1 ? "tree.last" : "tree.branch"));
-		rows.push(
-			`  ${branch} ${link(theme.fg("muted", `:${key}`), code.start)} ${theme.fg("dim", code.title ?? "")} ${snippet(theme, code.text ?? "", code.path ?? rel)}`,
-		);
+		unfold(() => spin(cursor, 64));
 	}
 	return rows;
 }
@@ -79,8 +91,12 @@ function paintFind(node: UiNode, cx: PaintContext): Block {
 	const target = term.query ? `"${term.query}"` : undefined;
 	const meta = [...(term.facts ?? [])];
 	if (!term.result) {
-		for (const fact of props.meta ?? [])
-			if (typeof fact !== "string") for (const span of fact) if (span.fx === "shimmer") meta.push(span.t);
+		each(props.meta ?? [], fact => {
+			if (typeof fact !== "string")
+				each(fact, span => {
+					if (span.fx === "shimmer") meta.push(span.t);
+				});
+		});
 		return {
 			rows: searchHeadRows(cx, {
 				glyph: "pending",
@@ -90,7 +106,9 @@ function paintFind(node: UiNode, cx: PaintContext): Block {
 			}),
 		};
 	}
-	for (const warning of term.warnings ?? []) meta.push(theme.fg("warning", warning));
+	each(term.warnings ?? [], warning => {
+		meta.push(theme.fg("warning", warning));
+	});
 	const rows = searchHeadRows(cx, {
 		glyph: props.tone === "warning" ? "warning" : "search",
 		title: props.title,
@@ -101,7 +119,7 @@ function paintFind(node: UiNode, cx: PaintContext): Block {
 	const failures = (term.failures ?? []).map(failure => truncate(theme.fg("warning", failure), cx.width, ""));
 	if (term.empty !== undefined) {
 		rows.push(...wrap(`${searchGlyph(theme, "warning")} ${theme.fg("muted", term.empty)}`, cx.width));
-		for (const match of term.lexical ?? [])
+		each(term.lexical ?? [], match => {
 			rows.push(
 				truncate(
 					`  ${theme.fg("customMessageLabel", match.label)} ${theme.fg("muted", replaceTabs(match.text))}`,
@@ -109,6 +127,7 @@ function paintFind(node: UiNode, cx: PaintContext): Block {
 					"",
 				),
 			);
+		});
 		return { rows: [...rows, ...failures], heading };
 	}
 	const items = node

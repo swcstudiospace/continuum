@@ -32,6 +32,7 @@ import { fileLink, webLink } from "../tools/file-common";
 import { frameInner, hangingWrap, statusIcon } from "../tools/frame";
 import { defineToolLook, toolProps } from "../tools/look";
 import { pathText } from "../tools/search";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 function bold(text: string): string {
 	return `\x1b[1m${text}\x1b[22m`;
@@ -137,7 +138,9 @@ function paintReadGroup(node: UiNode, cx: PaintContext): Block {
 			rows.push(
 				...hangingWrap(prefix, " ".repeat(visibleWidth(prefix)), `${title(cx)} ${readPath(cx, single)}`, width),
 			);
-			for (const usage of single.usage) rows.push(...hangingWrap(indent, indent, theme.fg("dim", usage), width));
+			each(single.usage, usage => {
+				rows.push(...hangingWrap(indent, indent, theme.fg("dim", usage), width));
+			});
 		}
 		return { rows: [...rows, ...previews] };
 	}
@@ -162,7 +165,9 @@ function paintReadGroup(node: UiNode, cx: PaintContext): Block {
 			),
 		);
 		const usagePrefix = theme.fg("dim", `${indent}${continuation} `);
-		for (const usage of row.usage) rows.push(...hangingWrap(usagePrefix, usagePrefix, theme.fg("dim", usage), width));
+		each(row.usage, usage => {
+			rows.push(...hangingWrap(usagePrefix, usagePrefix, theme.fg("dim", usage), width));
+		});
 	});
 	return { rows: [...rows, ...previews] };
 }

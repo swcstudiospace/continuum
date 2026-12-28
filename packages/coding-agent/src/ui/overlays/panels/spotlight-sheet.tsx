@@ -38,6 +38,7 @@ import {
 import "../../styles/panels/spotlight-sheet";
 import { ActionButton } from "./common";
 import { rowsRole } from "../sheet";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface SpotlightSheetProps {
 	readonly spotlight: SpotlightDetails & { original: SpotlightOriginal };
@@ -234,11 +235,22 @@ function Summary(props: {
 	const keys: JSXNode[] = [];
 	if (original.why !== undefined) {
 		const counts: Partial<Record<LineClass, number>> = {};
-		for (let i = 0; i < props.shown; i++) {
-			const cls = classOf(original, i);
-			if (cls) counts[cls] = (counts[cls] ?? 0) + 1;
+		{
+			let cursor = 0;
+			const spin = (i: number, budget: number): Break | undefined => {
+				if (!(i < props.shown)) return BREAK;
+				const cls = classOf(original, i);
+				if (cls) counts[cls] = (counts[cls] ?? 0) + 1;
+
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
-		for (const { cls, tone, label } of LEGEND) {
+		each(LEGEND, ({ cls, tone, label }) => {
 			const n = counts[cls];
 			if (n) {
 				keys.push(
@@ -248,7 +260,7 @@ function Summary(props: {
 					/>,
 				);
 			}
-		}
+		});
 	}
 	const facts: string[] = [];
 	if (props.rank) facts.push(rankFacts(props.rank));
@@ -276,11 +288,29 @@ interface Sheet {
 /** Which of the first `count` original lines reached the model: their reason, else whether `kept` covers them. */
 function shownLines(original: SpotlightOriginal, count: number): boolean[] {
 	const shown = Array.from({ length: count }, () => false);
-	for (const [from, to] of original.kept)
-		for (let i = Math.max(1, from); i <= Math.min(count, to); i++) shown[i - 1] = true;
-	for (let i = 0; i < count; i++) {
-		const reason = reasonOf(original.why, i);
-		if (reason !== undefined && reason !== "-") shown[i] = reasonShows(reason);
+	each(original.kept, ([from, to]) => {
+		{
+			let i = Math.max(1, from);
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(i <= Math.min(count, to))) return BREAK;
+				shown[i - 1] = true;
+				i++;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
+		}
+	});
+	{
+		let i = 0;
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(i < count)) return BREAK;
+			const reason = reasonOf(original.why, i);
+			if (reason !== undefined && reason !== "-") shown[i] = reasonShows(reason);
+
+			i++;
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 	return shown;
 }
@@ -340,14 +370,31 @@ function foldOf(sheet: Sheet, window: SpotlightWindow, from: number, to: number)
 	let peak: number | undefined;
 	let hot = -1;
 	let hotHeat = -1;
-	for (let i = from; i <= to; i++) {
-		const heat = heatOf(original.heat, i);
-		if (heat === undefined) continue;
-		if (peak === undefined || heat > peak) peak = heat;
-		if (heat > hotHeat && toneOf(original, i) === "error") {
-			hot = i;
-			hotHeat = heat;
-		}
+	{
+		let cursor2 = from;
+		const spin4 = (i: number, budget4: number): Break | undefined => {
+			if (!(i <= to)) return BREAK;
+			const heat = heatOf(original.heat, i);
+			if (heat === undefined) {
+				if (budget4 === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin4(i + 1, budget4 - 1);
+			}
+			if (peak === undefined || heat > peak) peak = heat;
+			if (heat > hotHeat && toneOf(original, i) === "error") {
+				hot = i;
+				hotHeat = heat;
+			}
+
+			if (budget4 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin4(i + 1, budget4 - 1);
+		};
+		unfold(() => spin4(cursor2, 64));
 	}
 	const n = to - from + 1;
 	const note: TspSpan[] = [
@@ -391,17 +438,47 @@ function WindowCode(props: { readonly sheet: Sheet; readonly section: Section })
 	const { window, from, end } = section;
 	const lines = sheet.lines.slice(from, end);
 	const marks: TspCodeMark[] = [];
-	for (let i = from; i < end; i++) {
-		const mark = markOf(sheet.original, window, i);
-		if (mark) marks.push(mark);
+	{
+		let cursor3 = from;
+		const spin5 = (i: number, budget5: number): Break | undefined => {
+			if (!(i < end)) return BREAK;
+			const mark = markOf(sheet.original, window, i);
+			if (mark) marks.push(mark);
+
+			if (budget5 === 0) {
+				cursor3 = i + 1;
+				return;
+			}
+			return spin5(i + 1, budget5 - 1);
+		};
+		unfold(() => spin5(cursor3, 64));
 	}
 	const folds: TspCodeFold[] = [];
-	for (let i = from; i < end; i++) {
-		if (sheet.shown[i]) continue;
-		let last = i;
-		while (last + 1 < end && !sheet.shown[last + 1]) last++;
-		folds.push(foldOf(sheet, window, i, last));
-		i = last;
+	{
+		let i = from;
+		const spin7 = (budget6: number): Break | undefined => {
+			if (!(i < end)) return BREAK;
+			{
+				if (sheet.shown[i]) {
+					i++;
+					return budget6 === 0 ? undefined : spin7(budget6 - 1);
+				}
+				let last = i;
+				{
+					const spin6 = (budget7: number): Break | undefined => {
+						if (!(last + 1 < end && !sheet.shown[last + 1])) return BREAK;
+						last++;
+						return budget7 === 0 ? undefined : spin6(budget7 - 1);
+					};
+					unfold(() => spin6(64));
+				}
+				folds.push(foldOf(sheet, window, i, last));
+				i = last;
+			}
+			i++;
+			return budget6 === 0 ? undefined : spin7(budget6 - 1);
+		};
+		unfold(() => spin7(64));
 	}
 	return (
 		<code

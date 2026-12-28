@@ -49,6 +49,7 @@ import { hexFg, paddedText, propsOf, termOf } from "./fill";
 import { paintRichTextChips } from "./user";
 import { imageLink } from "../tools/file-common";
 import type { RequestRow, RequestTerm } from "../../transcript/messages/request-line";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Facets of the hidden-thinking pulse. */
 const PULSE_FRAMES = ["✻", "✼", "❉", "❊", "✺", "✹", "✸", "✶"] as const;
@@ -178,8 +179,9 @@ function markdownRows(child: MarkdownNode, cx: PaintContext, thinking: boolean):
 		const hits: Hit[] = [];
 		const rows = frame.rows.map((line, row) => {
 			const taken = takeExtensionLinks(line);
-			for (const link of taken.links)
+			each(taken.links, link => {
 				hits.push({ row, col: link.start, width: link.end - link.start, height: 1, node: child, item: link.href });
+			});
 			return taken.row;
 		});
 		frame = { rows, stable: frame.stable, ...(hits.length > 0 ? { hits } : {}) };
@@ -210,11 +212,11 @@ function mixHex(from: string, to: string, share: number): string {
 	const a = Number.parseInt(from.slice(1), 16);
 	const b = Number.parseInt(to.slice(1), 16);
 	let out = 0;
-	for (const shift of [16, 8, 0]) {
+	each([16, 8, 0], shift => {
 		const x = (a >> shift) & 255;
 		const y = (b >> shift) & 255;
 		out |= Math.round(x + (y - x) * share) << shift;
-	}
+	});
 	return `#${out.toString(16).padStart(6, "0")}`;
 }
 
@@ -250,7 +252,7 @@ function paintAssistant(node: UiNode, cx: PaintContext): Block {
 		if (streaming) stable = rows.length + frame.stable;
 		rows.push(...frame.rows);
 	};
-	for (const child of node.children()) {
+	each(node.children(), child => {
 		const role = propsOf<{ role: string }>(child).role ?? "";
 		const key = child.key() ?? "";
 		if (role === "omp.assistant.spoken") {
@@ -281,7 +283,9 @@ function paintAssistant(node: UiNode, cx: PaintContext): Block {
 			afterFigure = false;
 			// The streaming source is replaced by its figure, so its rows cannot retire yet.
 			if (termOf<ProseTerm>(child).deferFigures) deferredAt = Math.min(deferredAt, rows.length);
-			for (const hit of frame.hits ?? []) hits.push({ ...hit, row: rows.length + hit.row });
+			each(frame.hits ?? [], hit => {
+				hits.push({ ...hit, row: rows.length + hit.row });
+			});
 			streamed(frame, propsOf<{ stream: boolean }>(child).stream === true);
 			rendered ||= frame.rows.length > 0;
 		} else if (child.kind === "section" && role.startsWith("omp.thinking")) {
@@ -317,18 +321,20 @@ function paintAssistant(node: UiNode, cx: PaintContext): Block {
 		} else if (role === "omp.assistant.request") {
 			pulse();
 			const term = termOf<RequestTerm>(child);
-			if (!term.head?.length) continue;
+			if (!term.head?.length) return;
 			if (rows.length > 0) rows.push("");
 			const line = (row: RequestRow): string => row.map(span => theme.fg(span.s ?? "muted", span.t)).join("");
 			rows.push(...paddedText(`${theme.fg("accent", spinnerFrame(cx, "orbit"))} ${line(term.head)}`, cx.width));
-			for (const row of term.details ?? []) rows.push(...paddedText(line(row), cx.width));
+			each(term.details ?? [], row => {
+				rows.push(...paddedText(line(row), cx.width));
+			});
 		} else if (role === "omp.assistant.recovered") {
 			pulse();
 			rows.push("", ...paddedText(theme.fg("dim", termOf<{ note: string }>(child).note ?? ""), cx.width));
 		} else if (role === "omp.error") {
 			pulse();
 			const term = termOf<ErrorTerm>(child);
-			if (term.hidden) continue;
+			if (term.hidden) return;
 			const message = child.children().find(c => propsOf<{ role: string }>(c).role === "omp.error.message");
 			const lines = message ? propsOf<{ lines: number }>(message).lines : undefined;
 			rows.push("", ...errorRows(theme, term.preview ?? "", cx.width, lines ?? Number.POSITIVE_INFINITY));
@@ -347,7 +353,7 @@ function paintAssistant(node: UiNode, cx: PaintContext): Block {
 			pulse();
 			rows.push(...cx.paint(child, cx.width).rows);
 		}
-	}
+	});
 	pulse();
 	stable = Math.min(stable, deferredAt);
 	return { rows, ...(stable > 0 ? { stable } : {}), ...(hits.length > 0 ? { hits } : {}) };

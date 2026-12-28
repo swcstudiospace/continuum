@@ -1,6 +1,7 @@
 import type { ConversationLeaf, ConversationNode, ConversationSplit } from "../../../session/conversation-tree";
 import { isAutomaticForkTrigger } from "../../../session/session-entries";
 import type { SessionSelectorEntry } from "./session-selector";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * One lane of an unfolded family's commit-style graph on a row: the row's `node`, a `rail` running past it,
@@ -74,25 +75,52 @@ export function layoutForkTree<N>(
 		}
 		const opened: number[] = [];
 		lanes[column] = forks[0] ?? null;
-		for (const fork of forks.slice(1)) {
+		each(forks.slice(1), fork => {
 			let lane = lanes.indexOf(null, column + 1);
 			if (lane < 0) lane = lanes.push(null) - 1;
 			lanes[lane] = fork;
 			opened.push(lane);
-		}
+		});
 		const reach = opened.at(-1) ?? column;
 		const cells: SessionGraphCell[] = [];
-		for (let lane = 0; lane < Math.max(lanes.length, reach + 1); lane++) {
-			const running = lanes[lane] != null;
-			if (lane === column) cells.push("node");
-			else if (opened.includes(lane)) cells.push(lane === reach ? "corner" : "tee");
-			else if (lane > column && lane < reach) cells.push(running ? "cross" : "across");
-			else cells.push(running ? "rail" : "blank");
+		{
+			let cursor = 0;
+			const spin = (lane: number, budget: number): Break | undefined => {
+				if (!(lane < Math.max(lanes.length, reach + 1))) return BREAK;
+				const running = lanes[lane] != null;
+				if (lane === column) cells.push("node");
+				else if (opened.includes(lane)) cells.push(lane === reach ? "corner" : "tee");
+				else if (lane > column && lane < reach) cells.push(running ? "cross" : "across");
+				else cells.push(running ? "rail" : "blank");
+
+				if (budget === 0) {
+					cursor = lane + 1;
+					return;
+				}
+				return spin(lane + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
-		while (lanes.length > 0 && lanes.at(-1) == null) lanes.pop();
-		while (cells.at(-1) === "blank") cells.pop();
+		{
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(lanes.length > 0 && lanes.at(-1) == null)) return BREAK;
+				lanes.pop();
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
+		}
+		{
+			const spin3 = (budget3: number): Break | undefined => {
+				if (!(cells.at(-1) === "blank")) return BREAK;
+				cells.pop();
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			};
+			unfold(() => spin3(64));
+		}
 		shapes.set(node, { depth, top, parent: forks.length > 0, cells, below: lanes.map(lane => lane != null) });
-		for (const fork of forks.slice(1)) walk(fork, depth + 1, true);
+		each(forks.slice(1), fork => {
+			walk(fork, depth + 1, true);
+		});
 		if (forks[0] !== undefined) walk(forks[0], depth, true);
 	};
 	walk(root, 0, false);
@@ -148,45 +176,53 @@ export function foldSessionFamilies<T extends SessionSelectorEntry>(
 ): SessionFamilies<T> {
 	const byPath = new Map<string, T>();
 	const byId = new Map<string, T>();
-	for (const session of sessions) {
+	each(sessions, session => {
 		byPath.set(session.path, session);
 		byId.set(session.id, session);
-	}
+	});
 	const parentOf = new Map<T, T>();
 	const children = new Map<T, T[]>();
-	for (const session of sessions) {
+	each(sessions, session => {
 		const link = session.parentSessionPath;
-		if (!link) continue;
+		if (!link) return;
 		const recorded = session.forkTrigger !== undefined;
-		if (recorded && !isAutomaticForkTrigger(session.forkTrigger)) continue;
+		if (recorded && !isAutomaticForkTrigger(session.forkTrigger)) return;
 		// Nest under the session it branches off in the conversation, else (unrecorded, or not listed) the one it
 		// was made from.
 		const parent =
 			(session.branchOf === undefined ? undefined : byId.get(session.branchOf)) ??
 			byPath.get(link) ??
 			byId.get(link);
-		if (!parent || parent === session || (!recorded && !looksAutomatic(session, parent))) continue;
+		if (!parent || parent === session || (!recorded && !looksAutomatic(session, parent))) return;
 		parentOf.set(session, parent);
 		const siblings = children.get(parent);
 		if (siblings) siblings.push(session);
 		else children.set(parent, [session]);
-	}
+	});
 
 	const familyOf = new Map<string, string>();
 	const members = new Map<T, T[]>();
-	for (const session of sessions) {
-		if (!parentOf.has(session) && !children.has(session)) continue;
+	each(sessions, session => {
+		if (!parentOf.has(session) && !children.has(session)) return;
 		let root = session;
 		const seen = new Set<T>([root]);
-		for (let up = parentOf.get(root); up && !seen.has(up); up = parentOf.get(root)) {
-			root = up;
-			seen.add(root);
+		{
+			let up = parentOf.get(root);
+			const spin4 = (budget4: number): Break | undefined => {
+				if (!(up && !seen.has(up))) return BREAK;
+				root = up;
+				seen.add(root);
+
+				up = parentOf.get(root);
+				return budget4 === 0 ? undefined : spin4(budget4 - 1);
+			};
+			unfold(() => spin4(64));
 		}
 		familyOf.set(session.path, root.path);
 		const family = members.get(root);
 		if (family) family.push(session);
 		else members.set(root, [session]);
-	}
+	});
 
 	const created = (session: T): number => session.created?.getTime() ?? session.modified.getTime();
 	// Sessions at and under each one (a fork cycle in corrupt links counts once).
@@ -196,27 +232,43 @@ export function foldSessionFamilies<T extends SessionSelectorEntry>(
 		if (known !== undefined) return known;
 		sizes.set(session, 0);
 		let size = 1;
-		for (const fork of children.get(session) ?? []) size += sizeOf(fork);
+		each(children.get(session) ?? [], fork => {
+			size += sizeOf(fork);
+		});
 		sizes.set(session, size);
 		return size;
 	};
 	const onCurrent = new Set<T>();
-	for (
+	{
 		let at = current === undefined ? undefined : byPath.get(current);
-		at && !onCurrent.has(at);
-		at = parentOf.get(at)
-	)
-		onCurrent.add(at);
+		const spin5 = (budget5: number): Break | undefined => {
+			if (!(at && !onCurrent.has(at))) return BREAK;
+			onCurrent.add(at);
+			at = parentOf.get(at);
+			return budget5 === 0 ? undefined : spin5(budget5 - 1);
+		};
+		unfold(() => spin5(64));
+	}
 	// Oldest first, but the fork the line goes on along leads (see `layoutForkTree`): the one leading to the current
 	// session, else the largest (the newest of equals), so abandoned forks, not the line past them, take side lanes.
-	for (const forks of children.values()) {
+	each(children.values(), forks => {
 		forks.sort((a, b) => created(a) - created(b));
 		let main = forks.findIndex(fork => onCurrent.has(fork));
-		if (main < 0)
-			for (let at = 0; at < forks.length; at++)
+		if (main < 0) {
+			let cursor2 = 0;
+			const spin6 = (at: number, budget6: number): Break | undefined => {
+				if (!(at < forks.length)) return BREAK;
 				if (main < 0 || sizeOf(forks[at]!) >= sizeOf(forks[main]!)) main = at;
+				if (budget6 === 0) {
+					cursor2 = at + 1;
+					return;
+				}
+				return spin6(at + 1, budget6 - 1);
+			};
+			unfold(() => spin6(cursor2, 64));
+		}
 		if (main > 0) forks.unshift(...forks.splice(main, 1));
-	}
+	});
 
 	const rows: T[] = [];
 	const folded = new Map<string, number>();
@@ -225,34 +277,37 @@ export function foldSessionFamilies<T extends SessionSelectorEntry>(
 	const placed = new Set<T>();
 	const placeSessions = (root: T): void => {
 		const layout = layoutForkTree(root, session => children.get(session) ?? []);
-		for (const session of layout.order) {
-			if (placed.has(session)) continue;
+		each(layout.order, session => {
+			if (placed.has(session)) return;
 			placed.add(session);
 			rows.push(session);
 			shapes.set(session.path, layout.shapes.get(session)!);
-		}
+		});
 	};
 	/** Places a family from its conversation tree; false when the tree misses a member (read before it existed). */
 	const placeTree = (tree: ConversationNode, family: readonly T[]): boolean => {
 		const covered = new Set<string>();
 		const parentOf = new Map<ConversationNode, ConversationSplit>();
 		const visit = (node: ConversationNode): void => {
-			if (node.kind === "leaf") for (const path of node.keys) covered.add(path);
+			if (node.kind === "leaf")
+				each(node.keys, path => {
+					covered.add(path);
+				});
 			else
-				for (const child of node.children) {
+				each(node.children, child => {
 					parentOf.set(child, node);
 					visit(child);
-				}
+				});
 		};
 		visit(tree);
 		if (family.some(member => !covered.has(member.path))) return false;
 		const layout = layoutForkTree(tree, node => (node.kind === "split" ? node.children : []));
 		let pending: FamilyTreeSplitRow[] = [];
-		for (const node of layout.order) {
+		each(layout.order, node => {
 			const shape = layout.shapes.get(node)!;
 			if (node.kind === "split") {
 				pending.push({ split: node, shape });
-				continue;
+				return;
 			}
 			// The current session stands for its copies, else the newest.
 			const rank = (session: T): number => (session.path === current ? Infinity : session.modified.getTime());
@@ -262,56 +317,63 @@ export function foldSessionFamilies<T extends SessionSelectorEntry>(
 				.sort((a, b) => rank(b) - rank(a));
 			// Copies share the leaf's row, except a pinned one: it keeps a row of its own (on the same node).
 			const shown = present.find(session => !keep(session)) ?? present[0];
-			if (!shown) continue;
+			if (!shown) return;
 			const copies = present.filter(session => session === shown || !keep(session));
-			for (const session of present) placed.add(session);
+			each(present, session => {
+				placed.add(session);
+			});
 			const siblings = parentOf.get(node)?.children ?? [node];
 			rows.push(shown);
 			shapes.set(shown.path, shape);
 			treeRows.set(shown.path, { leaf: node, siblings, copies: copies.length, splits: pending });
 			pending = [];
-			for (const pinned of present.filter(session => !copies.includes(session))) {
-				rows.push(pinned);
-				shapes.set(pinned.path, shape);
-				treeRows.set(pinned.path, { leaf: node, siblings, copies: 1, splits: [] });
-			}
-		}
+			each(
+				present.filter(session => !copies.includes(session)),
+				pinned => {
+					rows.push(pinned);
+					shapes.set(pinned.path, shape);
+					treeRows.set(pinned.path, { leaf: node, siblings, copies: 1, splits: [] });
+				},
+			);
+		});
 		return true;
 	};
-	for (const session of sessions) {
-		if (placed.has(session)) continue;
+	each(sessions, session => {
+		if (placed.has(session)) return;
 		const rootPath = familyOf.get(session.path);
 		if (rootPath === undefined) {
 			rows.push(session);
-			continue;
+			return;
 		}
 		const root = byPath.get(rootPath)!;
 		const family = members.get(root)!;
 		if (open.has(rootPath)) {
 			// An unfolded family opens whole where its first unpinned member stands, its pinned members in it.
-			if (keep(session) && !family.every(keep)) continue;
+			if (keep(session) && !family.every(keep)) return;
 			const tree = trees?.get(rootPath);
 			if (!tree || !placeTree(tree, family)) placeSessions(root);
-			continue;
+			return;
 		}
 		if (keep(session)) {
 			placed.add(session);
 			rows.push(session);
-			continue;
+			return;
 		}
 		// Recency order: the first unkept member seen is the newest.
 		const shown = family.find(member => member.path === current && !keep(member)) ?? session;
 		let hidden = 0;
-		for (const member of family) {
-			if (member === shown || keep(member)) continue;
+		each(family, member => {
+			if (member === shown || keep(member)) return;
 			placed.add(member);
 			hidden++;
-		}
+		});
 		placed.add(shown);
 		rows.push(shown);
 		if (hidden > 0) folded.set(shown.path, hidden);
-	}
+	});
 	const parents = new Map<string, string>();
-	for (const [child, parent] of parentOf) parents.set(child.path, parent.path);
+	each(parentOf, ([child, parent]) => {
+		parents.set(child.path, parent.path);
+	});
 	return { rows, familyOf, folded, shapes, parents, treeRows };
 }

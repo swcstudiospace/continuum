@@ -9,6 +9,7 @@ import { styledText } from "@oh-my-pi/pi-tui/term/painters/layout";
 import { replaceTabs, truncate, wrap } from "@oh-my-pi/pi-tui/text/width";
 import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import { fileLink } from "./file-common";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The head's leading glyph. */
 export type SearchGlyph = "pending" | "search" | "warning" | "error";
@@ -32,8 +33,9 @@ export function mutedText(theme: Theme, text: TspText | undefined): string {
 	if (text === undefined) return "";
 	if (typeof text === "string") return theme.fg("muted", replaceTabs(text));
 	let out = "";
-	for (const span of text)
+	each(text, span => {
 		out += span.s ? theme.style(span.s, replaceTabs(span.t)) : theme.fg("muted", replaceTabs(span.t));
+	});
 	return out;
 }
 
@@ -81,13 +83,35 @@ export type TreeItem = readonly string[];
  */
 export function treeRows(theme: Theme, items: readonly TreeItem[], width: number, ellipsis = ""): string[] {
 	const rows: string[] = [];
-	for (let i = 0; i < items.length; i++) {
-		const last = i === items.length - 1;
-		const branch = theme.fg("dim", theme.symbols.symbol(last ? "tree.last" : "tree.branch"));
-		const trunk = last ? "   " : `${theme.fg("dim", theme.symbols.symbol("tree.vertical"))}  `;
-		const item = items[i]!;
-		for (let r = 0; r < item.length; r++)
-			rows.push(truncate(`${r === 0 ? branch : trunk}${r === 0 ? " " : ""}${item[r]}`, width, ellipsis));
+	{
+		let cursor = 0;
+		const spin2 = (i: number, budget: number): Break | undefined => {
+			if (!(i < items.length)) return BREAK;
+			const last = i === items.length - 1;
+			const branch = theme.fg("dim", theme.symbols.symbol(last ? "tree.last" : "tree.branch"));
+			const trunk = last ? "   " : `${theme.fg("dim", theme.symbols.symbol("tree.vertical"))}  `;
+			const item = items[i]!;
+			{
+				let cursor2 = 0;
+				const spin = (r: number, budget2: number): Break | undefined => {
+					if (!(r < item.length)) return BREAK;
+					rows.push(truncate(`${r === 0 ? branch : trunk}${r === 0 ? " " : ""}${item[r]}`, width, ellipsis));
+					if (budget2 === 0) {
+						cursor2 = r + 1;
+						return;
+					}
+					return spin(r + 1, budget2 - 1);
+				};
+				unfold(() => spin(cursor2, 64));
+			}
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget - 1);
+		};
+		unfold(() => spin2(cursor, 64));
 	}
 	return rows;
 }

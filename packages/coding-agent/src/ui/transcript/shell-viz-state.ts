@@ -11,6 +11,7 @@ import { batch, type Signal, signal } from "@oh-my-pi/pi-tui";
 import type { ShellTrace, ShellVizPreferences } from "@oh-my-pi/pi-wire";
 import { defaultShellVizPreferences } from "../../tools/shell-viz";
 import { applyShellVizAction } from "../apps/shell-visualizer/model";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** How often a playing replay advances its cursor. */
 const REPLAY_TICK_MS = 80;
@@ -75,7 +76,14 @@ export class ShellVizState {
 		this.#ns += (now - this.#at) * 1_000_000 * before.speed;
 		this.#at = now;
 		let cursor = before.cursor ?? 0;
-		while (cursor < history.length && history[cursor]!.t_ns <= this.#ns) cursor++;
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(cursor < history.length && history[cursor]!.t_ns <= this.#ns)) return BREAK;
+				cursor++;
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
+		}
 		const ended = cursor === history.length;
 		if (ended) {
 			clearInterval(this.#timer);

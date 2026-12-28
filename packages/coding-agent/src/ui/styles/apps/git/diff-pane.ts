@@ -27,6 +27,14 @@ import {
 import type { WrapSpan } from "../../../apps/git/diff-wrap";
 import type { DiffRow } from "../../../apps/git/document";
 import { bgHex, canvasHex, fgHex, pill, selectionBg, withBg } from "./colors";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	first as firstKernel,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const RESET = "\x1b[0m";
 
@@ -137,13 +145,13 @@ function marked(
 		out += `${withBg(slice.text, bg)}${RESET}`;
 		used += slice.width;
 	};
-	for (const [markStart, markEnd] of marks) {
-		if (markEnd <= at) continue;
-		if (markStart >= end) break;
+	firstKernel(marks, ([markStart, markEnd]) => {
+		if (markEnd <= at) return;
+		if (markStart >= end) return BREAK;
 		emit(at, Math.min(markStart, end), soft);
 		emit(Math.max(markStart, at), Math.min(markEnd, end), strong);
 		at = Math.min(markEnd, end);
-	}
+	});
 	emit(at, end, soft);
 	if (used < textWidth) out += `${soft}${spaces(textWidth - used)}${RESET}`;
 	return out;
@@ -334,12 +342,26 @@ function minimap(model: DiffPaneModel, colors: Palette, visuals: readonly Visual
 		const to = Math.max(from + 1, Math.floor(((band + 1) * total) / (height * 2)));
 		if (from >= total) return null;
 		let best: VisualKind = "context";
-		for (let i = from; i < Math.min(to, total); i++) {
-			const kind = visualKind(visuals[i]!);
-			if (kind === "del") return "del";
-			if (kind === "add") best = "add";
-			else if (kind === "change" && best !== "add") best = "change";
-			else if (kind === "hunk" && best === "context") best = "hunk";
+		{
+			let cursor2 = from;
+			const spin = (i: number, budget: number): Returned<VisualKind> | Break | undefined => {
+				if (!(i < Math.min(to, total))) return BREAK;
+				const kind = visualKind(visuals[i]!);
+				if (kind === "del") return returning("del");
+				if (kind === "add") best = "add";
+				else if (kind === "change" && best !== "add") best = "change";
+				else if (kind === "hunk" && best === "context") best = "hunk";
+
+				if (budget === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			};
+			{
+				const walked = unfold(() => spin(cursor2, 64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
+			}
 		}
 		return best;
 	};
@@ -379,16 +401,33 @@ function documentRows(model: DiffPaneModel, theme: Theme, doc: DiffDocument, wid
 	const band = selectionBg(theme, !model.focused);
 	const start = Math.max(0, Math.min(model.scrollTop, Math.max(0, visuals.length - height)));
 	const rows: string[] = [];
-	for (let i = 0; i < height; i++) {
-		const visual = visuals[start + i];
-		if (!visual) {
-			rows.push(`${spaces(width - 1)}${map[i]}`);
-			continue;
-		}
-		const body = visualText(model, theme, colors, doc, visual, width, i);
-		let padded = `${body}${spaces(width - MINIMAP_COLUMNS - visibleWidth(body))}`;
-		if (start + i >= from && start + i <= to) padded = `${withBg(padded, band)}${RESET}`;
-		rows.push(`${padded} ${map[i]}`);
+	{
+		let cursor3 = 0;
+		const spin2 = (i: number, budget2: number): Break | undefined => {
+			if (!(i < height)) return BREAK;
+			const visual = visuals[start + i];
+			if (!visual) {
+				rows.push(`${spaces(width - 1)}${map[i]}`);
+				{
+					if (budget2 === 0) {
+						cursor3 = i + 1;
+						return;
+					}
+					return spin2(i + 1, budget2 - 1);
+				}
+			}
+			const body = visualText(model, theme, colors, doc, visual, width, i);
+			let padded = `${body}${spaces(width - MINIMAP_COLUMNS - visibleWidth(body))}`;
+			if (start + i >= from && start + i <= to) padded = `${withBg(padded, band)}${RESET}`;
+			rows.push(`${padded} ${map[i]}`);
+
+			if (budget2 === 0) {
+				cursor3 = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor3, 64));
 	}
 	return rows;
 }
@@ -403,26 +442,43 @@ function streamingRows(model: DiffPaneModel, theme: Theme, width: number, height
 	const start = Math.max(0, Math.min(model.scrollTop, Math.max(0, total - height)));
 	const left = model.scrollLeft;
 	const rows: string[] = [];
-	for (let screenRow = 0; screenRow < height; screenRow++) {
-		const index = start + screenRow;
-		if (index >= total) {
-			rows.push("");
-			continue;
-		}
-		const number = theme.fg("dim", String(index + 1).padStart(gutter));
-		let line: string;
-		if (model.mode === "file") {
-			const text = streaming.newLines[index];
-			line = text === undefined ? "" : `${number} ${window(text, left, Math.max(8, width - gutter - 1))}`;
-		} else {
-			const textWidth = Math.max(8, Math.floor((width - 2 * (gutter + 1) - 1) / 2));
-			const side = (text: string | undefined): string =>
-				text === undefined ? spaces(gutter + 1 + textWidth) : `${number} ${window(text, left, textWidth)}`;
-			line = `${side(streaming.oldLines[index])}${theme.fg("borderMuted", "│")}${side(streaming.newLines[index])}`;
-		}
-		line = truncate(line, width, theme.symbols.ellipsis);
-		if (index === model.cursor) line = `${withBg(`${line}${spaces(width - visibleWidth(line))}`, band)}${RESET}`;
-		rows.push(line);
+	{
+		let cursor4 = 0;
+		const spin3 = (screenRow: number, budget3: number): Break | undefined => {
+			if (!(screenRow < height)) return BREAK;
+			const index = start + screenRow;
+			if (index >= total) {
+				rows.push("");
+				{
+					if (budget3 === 0) {
+						cursor4 = screenRow + 1;
+						return;
+					}
+					return spin3(screenRow + 1, budget3 - 1);
+				}
+			}
+			const number = theme.fg("dim", String(index + 1).padStart(gutter));
+			let line: string;
+			if (model.mode === "file") {
+				const text = streaming.newLines[index];
+				line = text === undefined ? "" : `${number} ${window(text, left, Math.max(8, width - gutter - 1))}`;
+			} else {
+				const textWidth = Math.max(8, Math.floor((width - 2 * (gutter + 1) - 1) / 2));
+				const side = (text: string | undefined): string =>
+					text === undefined ? spaces(gutter + 1 + textWidth) : `${number} ${window(text, left, textWidth)}`;
+				line = `${side(streaming.oldLines[index])}${theme.fg("borderMuted", "│")}${side(streaming.newLines[index])}`;
+			}
+			line = truncate(line, width, theme.symbols.ellipsis);
+			if (index === model.cursor) line = `${withBg(`${line}${spaces(width - visibleWidth(line))}`, band)}${RESET}`;
+			rows.push(line);
+
+			if (budget3 === 0) {
+				cursor4 = screenRow + 1;
+				return;
+			}
+			return spin3(screenRow + 1, budget3 - 1);
+		};
+		unfold(() => spin3(cursor4, 64));
 	}
 	return rows;
 }

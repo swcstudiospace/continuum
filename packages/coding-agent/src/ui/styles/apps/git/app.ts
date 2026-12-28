@@ -19,6 +19,7 @@ import { keyLabel } from "../../../keys/hints";
 import { pill, softPill, tintChip } from "./colors";
 import { paintDiffPane } from "./diff-pane";
 import { paintSidebar } from "./sidebar";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 type Glyph = "close" | "hunk" | "inline" | "split" | "file" | "ws" | "wrap" | "up" | "down";
 
@@ -162,7 +163,9 @@ function toolbar(
 	row.add(spaces(groupStart - row.width));
 	row.button(up, "prev-hunk").button(down, "next-hunk").add("  ");
 	const mode = app.pane.mode;
-	for (const [label, view] of segments) row.button(softPill(theme, label, mode === view), `view:${view}`);
+	each(segments, ([label, view]) => {
+		row.button(softPill(theme, label, mode === view), `view:${view}`);
+	});
 
 	const whitespace = app.whitespace();
 	const right = new ChromeRow();
@@ -197,9 +200,20 @@ export function paintGitApp(
 	);
 	const divider = app.focus() === "sidebar" ? theme.fg("accent", "│") : theme.fg("borderMuted", "│");
 	const rows = [top.text, tools.text];
-	for (let i = 0; i < layout.contentHeight; i++) {
-		const pane = truncate(left[i] ?? "", layout.centerWidth, theme.symbols.ellipsis);
-		rows.push(`${padTo(pane, layout.centerWidth)}${divider}${right[i] ?? ""}`);
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < layout.contentHeight)) return BREAK;
+			const pane = truncate(left[i] ?? "", layout.centerWidth, theme.symbols.ellipsis);
+			rows.push(`${padTo(pane, layout.centerWidth)}${divider}${right[i] ?? ""}`);
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return rows;
 }

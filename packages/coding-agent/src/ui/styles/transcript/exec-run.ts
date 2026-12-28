@@ -22,6 +22,7 @@ import { expandKeyLabel, keyLabel } from "../../keys/hints";
 import type { ExecRunTerm } from "../../transcript/exec-run";
 import { imageLink } from "../tools/file-common";
 import { toolProps } from "../tools/look";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Output rows a collapsed run shows. */
 const PREVIEW_ROWS = 20;
@@ -78,7 +79,9 @@ function paintExecRun(node: UiNode, cx: PaintContext): Block {
 		const parts: string[] = [];
 		const hidden = expanded ? 0 : Math.max(0, term.lines.length - PREVIEW_ROWS);
 		if (hidden > 0) parts.push(theme.fg("dim", `… ${hidden} more lines (${expandKeyLabel(theme)} to expand)`));
-		for (const notice of term.notices) parts.push(theme.fg(notice.color, notice.text));
+		each(term.notices, notice => {
+			parts.push(theme.fg(notice.color, notice.text));
+		});
 		if (parts.length > 0) rows.push(...padded(`\n${parts.join("\n")}`));
 	}
 	let label: string | undefined;

@@ -10,6 +10,7 @@ import { signal } from "@oh-my-pi/pi-tui";
 import type { MacOSSpellingFeatures, MacOSSpellingProvider } from "../../modes/view-model/prompt/macos-spelling";
 import type { TypingWord } from "../../modes/view-model/prompt/typing-word";
 import type { Composer, ComposerDecoration } from "./composer";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** What the composer needs of the spelling service. */
 export type SpellingService = Pick<
@@ -37,7 +38,19 @@ function position(text: string, cursor: number): { lines: string[]; line: number
 /** Offset of `line`:`col` in `lines` joined by newlines. */
 function offsetOf(lines: readonly string[], line: number, col: number): number {
 	let offset = col;
-	for (let i = 0; i < line; i++) offset += lines[i]!.length + 1;
+	{
+		let cursor2 = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < line)) return BREAK;
+			offset += lines[i]!.length + 1;
+			if (budget === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor2, 64));
+	}
 	return offset;
 }
 
@@ -45,9 +58,23 @@ function offsetOf(lines: readonly string[], line: number, col: number): number {
 function typingWord(lines: readonly string[], line: number, col: number): TypingWord | undefined {
 	const text = lines[line] ?? "";
 	let start = col;
-	while (start > 0 && WORD_CHAR.test(text[start - 1]!)) start--;
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(start > 0 && WORD_CHAR.test(text[start - 1]!))) return BREAK;
+			start--;
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
+	}
 	let end = col;
-	while (end < text.length && WORD_CHAR.test(text[end]!)) end++;
+	{
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(end < text.length && WORD_CHAR.test(text[end]!))) return BREAK;
+			end++;
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
+	}
 	return start < end ? { line, start, end } : undefined;
 }
 
@@ -76,17 +103,20 @@ export function attachSpelling(
 		lines.forEach((content, index) => {
 			if (content === "") return;
 			const offset = offsetOf(lines, index, 0);
-			for (const range of service.typoRanges(content, {
-				editorText: text,
-				lines,
-				line: index,
-				startCol: 0,
-				typing,
-			})) {
-				const from = offset + range.start;
-				const to = from + range.length;
-				if (!inChip(chips, from, to)) out.push({ from, to, s: "typo" });
-			}
+			each(
+				service.typoRanges(content, {
+					editorText: text,
+					lines,
+					line: index,
+					startCol: 0,
+					typing,
+				}),
+				range => {
+					const from = offset + range.start;
+					const to = from + range.length;
+					if (!inChip(chips, from, to)) out.push({ from, to, s: "typo" });
+				},
+			);
 		});
 		return out;
 	};
@@ -131,7 +161,9 @@ export function attachSpelling(
 		composer.addKeyHandler(suggest),
 	];
 	return () => {
-		for (const remove of removals) remove();
+		each(removals, remove => {
+			remove();
+		});
 		service.onUpdate = undefined;
 	};
 }

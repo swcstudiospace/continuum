@@ -22,6 +22,7 @@ import type { ModelBrowserState } from "../../overlays/pickers/model-browser-sta
 import { keyGlyph } from "../panels/common";
 import { hubChipRow, hubFrameRows, hubGeometry, type HubSidebarEntry, hubSidebarRows } from "./hub-frame";
 import { modelBrowserRows } from "./model-browser";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A sidebar entry: the all-agents scope, a source, a separator or the New agent action. */
 export interface AgentsSidebarEntry extends HubSidebarEntry {
@@ -109,7 +110,9 @@ const LIST_TOP = 2;
 
 function styled(theme: Theme, spans: readonly TspSpan[]): string {
 	let out = "";
-	for (const span of spans) out += theme.style(span.s, span.t);
+	each(spans, span => {
+		out += theme.style(span.s, span.t);
+	});
 	return out;
 }
 
@@ -143,38 +146,65 @@ function listRows(
 	const visible = Math.max(3, rows - LIST_TOP - DETAIL_ROWS);
 	const scroll = Math.max(0, Math.min(body.scroll, Math.max(0, body.rows.length - visible)));
 	let nameWidth = 0;
-	for (const row of body.rows) if (row.name !== undefined) nameWidth = Math.max(nameWidth, visibleWidth(row.name));
+	each(body.rows, row => {
+		if (row.name !== undefined) nameWidth = Math.max(nameWidth, visibleWidth(row.name));
+	});
 	const cursorGlyph = theme.style("accent", theme.symbols.symbol("nav.cursor"));
-	for (let i = scroll; i < Math.min(body.rows.length, scroll + visible); i++) {
-		const row = body.rows[i]!;
-		const selected = i === body.selected;
-		const cursor = selected && body.focused ? cursorGlyph : " ";
-		if (row.name === undefined) {
-			let line = ` ${cursor} ${theme.style(selected ? "accent" : "dim", "+ New agent…")}`;
-			if (row.id === hover) line = theme.bg("selectedBg", line);
-			lines.push(truncate(line, width));
-			continue;
-		}
-		const dot = row.disabled
-			? theme.style("dim", theme.symbols.symbol("status.disabled"))
-			: theme.style("success", theme.symbols.symbol("status.enabled"));
-		const name = replaceTabs(row.name).padEnd(nameWidth);
-		const label = row.disabled ? theme.style("dim", name) : selected ? theme.style("strong accent", name) : name;
-		const badges: string[] = [];
-		if (row.override) badges.push(theme.style("warning", row.override));
-		if (row.prewalk) badges.push(theme.style("dim", `pre:${row.prewalk}`));
-		if (row.advisor) badges.push(theme.style("dim", `adv:${row.advisor}`));
-		let line = ` ${cursor} ${dot} ${label}  ${theme.style("dim", row.source ?? "")}`;
-		const right = badges.join("  ");
-		const rightWidth = visibleWidth(right);
-		const lineWidth = visibleWidth(line);
-		if (rightWidth > 0 && lineWidth + rightWidth + 2 <= width)
-			line = `${line}${" ".repeat(width - lineWidth - rightWidth - 1)}${right}`;
-		line = truncate(line, width);
-		if (row.id === hover) line = theme.bg("selectedBg", line + " ".repeat(Math.max(0, width - visibleWidth(line))));
-		lines.push(line);
+	{
+		let cursor2 = scroll;
+		const spin = (i: number, budget2: number): Break | undefined => {
+			if (!(i < Math.min(body.rows.length, scroll + visible))) return BREAK;
+			const row = body.rows[i]!;
+			const selected = i === body.selected;
+			const cursor = selected && body.focused ? cursorGlyph : " ";
+			if (row.name === undefined) {
+				let line = ` ${cursor} ${theme.style(selected ? "accent" : "dim", "+ New agent…")}`;
+				if (row.id === hover) line = theme.bg("selectedBg", line);
+				lines.push(truncate(line, width));
+				{
+					if (budget2 === 0) {
+						cursor2 = i + 1;
+						return;
+					}
+					return spin(i + 1, budget2 - 1);
+				}
+			}
+			const dot = row.disabled
+				? theme.style("dim", theme.symbols.symbol("status.disabled"))
+				: theme.style("success", theme.symbols.symbol("status.enabled"));
+			const name = replaceTabs(row.name).padEnd(nameWidth);
+			const label = row.disabled ? theme.style("dim", name) : selected ? theme.style("strong accent", name) : name;
+			const badges: string[] = [];
+			if (row.override) badges.push(theme.style("warning", row.override));
+			if (row.prewalk) badges.push(theme.style("dim", `pre:${row.prewalk}`));
+			if (row.advisor) badges.push(theme.style("dim", `adv:${row.advisor}`));
+			let line = ` ${cursor} ${dot} ${label}  ${theme.style("dim", row.source ?? "")}`;
+			const right = badges.join("  ");
+			const rightWidth = visibleWidth(right);
+			const lineWidth = visibleWidth(line);
+			if (rightWidth > 0 && lineWidth + rightWidth + 2 <= width)
+				line = `${line}${" ".repeat(width - lineWidth - rightWidth - 1)}${right}`;
+			line = truncate(line, width);
+			if (row.id === hover)
+				line = theme.bg("selectedBg", line + " ".repeat(Math.max(0, width - visibleWidth(line))));
+			lines.push(line);
+
+			if (budget2 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin(i + 1, budget2 - 1);
+		};
+		unfold(() => spin(cursor2, 64));
 	}
-	while (lines.length < rows - DETAIL_ROWS) lines.push("");
+	{
+		const spin2 = (budget3: number): Break | undefined => {
+			if (!(lines.length < rows - DETAIL_ROWS)) return BREAK;
+			lines.push("");
+			return budget3 === 0 ? undefined : spin2(budget3 - 1);
+		};
+		unfold(() => spin2(64));
+	}
 	lines.push(theme.style("border", "─".repeat(Math.max(1, width))));
 	const detail = body.detail;
 	if (!detail) lines.push(theme.style("dim", " Select an agent to inspect"), "", "");
@@ -220,13 +250,18 @@ function createRows(
 		lines.push(truncate(theme.style("muted", ` Identifier: ${spec.identifier}`), width));
 		lines.push(truncate(theme.style("muted", ` Scope: ${body.scope}`), width), "");
 		lines.push(theme.style("muted", " whenToUse:"));
-		for (const line of wrap(replaceTabs(spec.whenToUse), Math.max(20, width - 2)).slice(0, 6))
+		each(wrap(replaceTabs(spec.whenToUse), Math.max(20, width - 2)).slice(0, 6), line => {
 			lines.push(truncate(` ${line}`, width));
+		});
 		lines.push("", theme.style("muted", " systemPrompt preview:"));
 		const wrapped: string[] = [];
-		for (const raw of spec.systemPrompt.split("\n")) wrapped.push(...wrap(replaceTabs(raw), Math.max(20, width - 4)));
+		each(spec.systemPrompt.split("\n"), raw => {
+			wrapped.push(...wrap(replaceTabs(raw), Math.max(20, width - 4)));
+		});
 		const budget = Math.max(3, rows - lines.length - 3);
-		for (const line of wrapped.slice(0, budget)) lines.push(truncate(`   ${theme.style("dim", line)}`, width));
+		each(wrapped.slice(0, budget), line => {
+			lines.push(truncate(`   ${theme.style("dim", line)}`, width));
+		});
 		if (wrapped.length > budget) lines.push(theme.style("dim", `   … ${wrapped.length - budget} more lines`));
 	} else {
 		lines.push(truncate(theme.style("strong accent", " Create new agent"), width), "");
@@ -238,18 +273,30 @@ function createRows(
 			"",
 		);
 		if (body.input)
-			for (const line of editorRows(theme, body.input.text, body.input.cursor, Math.max(20, width - 2)))
+			each(editorRows(theme, body.input.text, body.input.cursor, Math.max(20, width - 2)), line => {
 				lines.push(truncate(line, width));
+			});
 		if (body.generating) {
 			lines.push(theme.style("muted", " Generating…"), "");
 			const wrapped: string[] = [];
-			for (const raw of body.streamed.split("\n")) wrapped.push(...wrap(replaceTabs(raw), Math.max(20, width - 4)));
+			each(body.streamed.split("\n"), raw => {
+				wrapped.push(...wrap(replaceTabs(raw), Math.max(20, width - 4)));
+			});
 			const budget = Math.max(3, rows - lines.length - 2);
-			for (const line of wrapped.slice(-budget)) lines.push(truncate(`  ${theme.style("dim", line)}`, width));
+			each(wrapped.slice(-budget), line => {
+				lines.push(truncate(`  ${theme.style("dim", line)}`, width));
+			});
 		}
 	}
 	if (body.error) lines.push("", truncate(theme.style("error", ` ${replaceTabs(body.error)}`), width));
-	while (lines.length < rows) lines.push("");
+	{
+		const spin3 = (budget4: number): Break | undefined => {
+			if (!(lines.length < rows)) return BREAK;
+			lines.push("");
+			return budget4 === 0 ? undefined : spin3(budget4 - 1);
+		};
+		unfold(() => spin3(64));
+	}
 	return lines.slice(0, rows);
 }
 
@@ -331,15 +378,26 @@ function paintAgentsHub(node: UiNode, cx: PaintContext): Block {
 		body.push(...listRows(theme, view, hover, bodyWidth, bodyRows));
 		const visible = Math.max(3, bodyRows - LIST_TOP - DETAIL_ROWS);
 		const scrollTop = Math.max(0, Math.min(view.scroll, Math.max(0, view.rows.length - visible)));
-		for (let i = scrollTop; i < Math.min(view.rows.length, scrollTop + visible); i++)
-			hits.push({
-				row: 2 + LIST_TOP + i - scrollTop,
-				col: bodyCol,
-				width: bodyWidth,
-				height: 1,
-				node,
-				item: `row:${view.rows[i]!.id}`,
-			});
+		{
+			let cursor3 = scrollTop;
+			const spin4 = (i: number, budget5: number): Break | undefined => {
+				if (!(i < Math.min(view.rows.length, scrollTop + visible))) return BREAK;
+				hits.push({
+					row: 2 + LIST_TOP + i - scrollTop,
+					col: bodyCol,
+					width: bodyWidth,
+					height: 1,
+					node,
+					item: `row:${view.rows[i]!.id}`,
+				});
+				if (budget5 === 0) {
+					cursor3 = i + 1;
+					return;
+				}
+				return spin4(i + 1, budget5 - 1);
+			};
+			unfold(() => spin4(cursor3, 64));
+		}
 	} else if (view.kind === "browser") {
 		body.push(
 			...modelBrowserRows(
@@ -349,14 +407,23 @@ function paintAgentsHub(node: UiNode, cx: PaintContext): Block {
 			),
 		);
 	} else body.push(...createRows(theme, view, bodyWidth, bodyRows));
-	while (body.length < contentRows) body.push("");
+	{
+		const spin5 = (budget6: number): Break | undefined => {
+			if (!(body.length < contentRows)) return BREAK;
+			body.push("");
+			return budget6 === 0 ? undefined : spin5(budget6 - 1);
+		};
+		unfold(() => spin5(64));
+	}
 	term.sidebar.forEach((entry, index) => {
 		const row = index - scroll;
 		if (entry.kind !== "separator" && row >= 0 && row < contentRows)
 			hits.push({ row: 1 + row, col: 2, width: geometry.sidebar, height: 1, node, item: `scope:${entry.id}` });
 	});
 	const footer = footerRow(theme, term.footer, width - 4);
-	for (const chip of footer.chips) hits.push({ ...chip, row: contentRows + 2, node });
+	each(footer.chips, chip => {
+		hits.push({ ...chip, row: contentRows + 2, node });
+	});
 	const rows = hubFrameRows(theme, width, "Agents", sidebar, body.slice(0, contentRows), footer.row, geometry.sidebar);
 	return { rows, hits: [{ row: 0, col: 0, width, height: rows.length, node }, ...hits] };
 }

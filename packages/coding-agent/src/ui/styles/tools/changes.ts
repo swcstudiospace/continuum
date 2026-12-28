@@ -13,6 +13,7 @@ import { fileLink } from "./file-common";
 import { defineToolLook, isExpanded, toolProps } from "./look";
 import { pathText } from "./search";
 import { toolCommandBlock } from "./tool-command";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Rows of files a folded block lists before `… N more files`. */
 const FOLDED_ROWS = 8;
@@ -46,23 +47,50 @@ function cell(cx: PaintContext, file: ChangedFile): string {
  */
 export function columnRows(cells: readonly string[], width: number): string[] {
 	const widths = cells.map(visibleWidth);
-	for (let wanted = cells.length; wanted > 1; wanted--) {
-		const rows = Math.ceil(cells.length / wanted);
-		const cols = Math.ceil(cells.length / rows);
-		const colWidths = Array.from({ length: cols }, (_, col) =>
-			Math.max(...widths.slice(col * rows, (col + 1) * rows)),
-		);
-		if (colWidths.reduce((sum, w) => sum + w, 0) + GUTTER * (cols - 1) > width) continue;
-		return Array.from({ length: rows }, (_, row) => {
-			let line = "";
-			for (let col = 0; col < cols; col++) {
-				const index = col * rows + row;
-				if (index >= cells.length) break;
-				const next = index + rows < cells.length && col < cols - 1;
-				line += next ? cells[index] + " ".repeat(colWidths[col]! - widths[index]! + GUTTER) : cells[index];
+	{
+		let cursor = cells.length;
+		const spin2 = (wanted: number, budget: number): Returned<string[]> | Break | undefined => {
+			if (!(wanted > 1)) return BREAK;
+			const rows = Math.ceil(cells.length / wanted);
+			const cols = Math.ceil(cells.length / rows);
+			const colWidths = Array.from({ length: cols }, (_, col) =>
+				Math.max(...widths.slice(col * rows, (col + 1) * rows)),
+			);
+			if (colWidths.reduce((sum, w) => sum + w, 0) + GUTTER * (cols - 1) > width) {
+				if (budget === 0) {
+					cursor = wanted - 1;
+					return;
+				}
+				return spin2(wanted - 1, budget - 1);
 			}
-			return line;
-		});
+			return returning(
+				Array.from({ length: rows }, (_, row) => {
+					let line = "";
+					{
+						let cursor2 = 0;
+						const spin = (col: number, budget2: number): Break | undefined => {
+							if (!(col < cols)) return BREAK;
+							const index = col * rows + row;
+							if (index >= cells.length) return BREAK;
+							const next = index + rows < cells.length && col < cols - 1;
+							line += next ? cells[index] + " ".repeat(colWidths[col]! - widths[index]! + GUTTER) : cells[index];
+
+							if (budget2 === 0) {
+								cursor2 = col + 1;
+								return;
+							}
+							return spin(col + 1, budget2 - 1);
+						};
+						unfold(() => spin(cursor2, 64));
+					}
+					return line;
+				}),
+			);
+		};
+		{
+			const walked = unfold(() => spin2(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return cells.map(text => truncate(text, width));
 }
@@ -91,13 +119,22 @@ function paintChanges(node: UiNode, cx: PaintContext): Block {
 	if (grid.length > FOLDED_ROWS) {
 		// The most files the folded rows hold: fewer files can take more columns.
 		let shown = cells.length - 1;
-		while (shown > FOLDED_ROWS && columnRows(cells.slice(0, shown), inner).length > FOLDED_ROWS) shown--;
+		{
+			const spin3 = (budget3: number): Break | undefined => {
+				if (!(shown > FOLDED_ROWS && columnRows(cells.slice(0, shown), inner).length > FOLDED_ROWS)) return BREAK;
+				shown--;
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			};
+			unfold(() => spin3(64));
+		}
 		grid = [
 			...columnRows(cells.slice(0, shown), inner),
 			theme.fg("muted", `${theme.symbols.ellipsis} ${cells.length - shown} more files`),
 		];
 	}
-	for (const row of grid) rows.push(pad + row);
+	each(grid, row => {
+		rows.push(pad + row);
+	});
 	return { rows };
 }
 

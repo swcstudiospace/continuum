@@ -17,6 +17,17 @@ import { AUTO_THINKING, automaticThinkingLevel, parseConfiguredThinkingLevel } f
 import { type FuzzyFilterResult, type FuzzyMatch, FuzzyQuery, FuzzyText, fuzzyRank } from "../../../utils/fuzzy";
 import { type ConfiguredThinkingLevel } from "../../../utils/render-utils";
 import { drainWork } from "../../../utils/sliced-work";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
+import { flatMapLazy } from "@oh-my-pi/pi-continuum/generate";
 
 /** Canonical display ordering of built-in model roles. */
 export type ModelRole =
@@ -213,7 +224,9 @@ export function buildSearchAffinity(
 		providers.push(key);
 	};
 
-	for (const provider of providerOrder) addProvider(provider);
+	each(providerOrder, provider => {
+		addProvider(provider);
+	});
 
 	const roleStats = new Map<string, RoleProviderStats>();
 	const seenRoles = new Set<string>();
@@ -234,19 +247,27 @@ export function buildSearchAffinity(
 		}
 		roleIndex++;
 	};
-	for (const role of MODEL_ROLE_IDS) recordRole(role);
-	for (const role in roles) recordRole(role);
-	for (const selector of mruOrder) addModel(selector);
+	each(MODEL_ROLE_IDS, role => {
+		recordRole(role);
+	});
+	each(forInKeys(roles), role => {
+		recordRole(role);
+	});
+	each(mruOrder, selector => {
+		addModel(selector);
+	});
 
 	const preferredByRole = [...roleStats.entries()].sort(
 		([, a], [, b]) => b.count - a.count || a.firstRole - b.firstRole,
 	);
-	for (const [provider] of preferredByRole) addProvider(provider);
+	each(preferredByRole, ([provider]) => {
+		addProvider(provider);
+	});
 
-	for (const selector of mruOrder) {
+	each(mruOrder, selector => {
 		const slash = selector.indexOf("/");
 		if (slash > 0) addProvider(selector.slice(0, slash));
-	}
+	});
 
 	return {
 		models: new Map(models.map((selector, index) => [selector, index])),
@@ -302,26 +323,27 @@ function* roleAssignmentsWork(
 
 	const roles: RoleAssignments = {};
 	const configured = new Set<string>();
-	for (const role of settings.knownRoleIds) {
+	// Lazy: each `yield*` pause follows one resolved role.
+	yield* flatMapLazy(settings.knownRoleIds, (role): [undefined] | [] => {
 		const value = settings.getModelRole(role);
-		if (!value) continue;
+		if (!value) return [];
 		configured.add(role);
 		const resolved = settings.resolveRoleValue(value, eligible(allModels, settings.getRoleInfo(role).accepts));
 		if (resolved.model)
 			roles[role] = { model: resolved.model, thinkingLevel: levelOf(role, resolved), autoSelected: false };
-		yield;
-	}
+		return [undefined];
+	});
 	if (autoCandidates.length > 0) {
-		for (const role of settings.knownRoleIds) {
-			if (configured.has(role)) continue;
+		yield* flatMapLazy(settings.knownRoleIds, (role): [undefined] | [] => {
+			if (configured.has(role)) return [];
 			const resolved = settings.resolveRoleValue(
 				`pi/${role}`,
 				eligible(autoCandidates, settings.getRoleInfo(role).accepts),
 			);
 			if (resolved.model)
 				roles[role] = { model: resolved.model, thinkingLevel: levelOf(role, resolved), autoSelected: true };
-			yield;
-		}
+			return [undefined];
+		});
 	}
 	return roles;
 }
@@ -332,10 +354,10 @@ function* roleAssignmentsWork(
  */
 export function scopedRolePool(scoped: ReadonlyArray<Model>, registry: ModelBrowserRegistry): Model[] {
 	const pool = [...scoped];
-	for (const model of registry.getAvailable("all")) {
-		if (modelKind(model) === "chat" || scoped.some(entry => modelsAreEqual(entry, model))) continue;
+	each(registry.getAvailable("all"), model => {
+		if (modelKind(model) === "chat" || scoped.some(entry => modelsAreEqual(entry, model))) return;
 		pool.push(model);
-	}
+	});
 	return pool;
 }
 
@@ -406,15 +428,22 @@ function eachAssignedRole(roles: RoleAssignments, visit: (role: string, assignme
 		const assignment = roles[role];
 		if (assignment) visit(role, assignment);
 	};
-	for (const role of MODEL_ROLE_IDS) push(role);
-	for (const role in roles) push(role);
+	each(MODEL_ROLE_IDS, role => {
+		push(role);
+	});
+	each(forInKeys(roles), role => {
+		push(role);
+	});
 }
 
 function isRecentOrRole(item: ModelBrowserItem, roles: RoleAssignments, mruOrder: ReadonlyArray<string>): boolean {
 	if (mruOrder.includes(item.selector)) return true;
-	for (const role in roles) {
-		const assignment = roles[role];
-		if (assignment && modelsAreEqual(assignment.model, item.model)) return true;
+	{
+		const walked = first(forInKeys(roles), (role): Returned<boolean> | undefined => {
+			const assignment = roles[role];
+			if (assignment && modelsAreEqual(assignment.model, item.model)) return returning(true);
+		});
+		if (walked) return walked.value;
 	}
 	return false;
 }
@@ -454,9 +483,20 @@ const SESSION_ROLE_IDS: readonly ModelRole[] = ["default", "smol", "slow", "plan
 /** The first session role each assigned model holds (lower = earlier), keyed by {@link modelIdentityKey}. */
 function roleRanks(roles: RoleAssignments): Map<string, number> {
 	const ranks = new Map<string, number>();
-	for (let i = SESSION_ROLE_IDS.length - 1; i >= 0; i--) {
-		const assigned = roles[SESSION_ROLE_IDS[i]!];
-		if (assigned) ranks.set(modelIdentityKey(assigned.model), i);
+	{
+		let cursor = SESSION_ROLE_IDS.length - 1;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			const assigned = roles[SESSION_ROLE_IDS[i]!];
+			if (assigned) ranks.set(modelIdentityKey(assigned.model), i);
+
+			if (budget === 0) {
+				cursor = i - 1;
+				return;
+			}
+			return spin(i - 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return ranks;
 }
@@ -502,12 +542,23 @@ function modelItemComparator(
 	const providers = [...new Set(items.map(item => item.provider))].sort((a, b) => a.localeCompare(b));
 	const providerRank = new Map<string, number>();
 	let rank = 0;
-	for (let i = 0; i < providers.length; i++) {
-		if (i > 0 && providers[i - 1]!.localeCompare(providers[i]!) !== 0) rank++;
-		providerRank.set(providers[i]!, rank);
+	{
+		let cursor2 = 0;
+		const spin2 = (i: number, budget2: number): Break | undefined => {
+			if (!(i < providers.length)) return BREAK;
+			if (i > 0 && providers[i - 1]!.localeCompare(providers[i]!) !== 0) rank++;
+			providerRank.set(providers[i]!, rank);
+
+			if (budget2 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
 	}
 	const keys = new Map<ModelBrowserItem, OrderKeys>();
-	for (const item of items) {
+	each(items, item => {
 		keys.set(item, {
 			roleRank: ranks?.get(modelIdentityKey(item.model)) ?? SESSION_ROLE_IDS.length,
 			mru: mru.get(item.selector) ?? Number.MAX_SAFE_INTEGER,
@@ -517,7 +568,7 @@ function modelItemComparator(
 			latest: LATEST_ID.test(item.id),
 			date: item.id.match(DATED_ID)?.[1] ?? "",
 		});
-	}
+	});
 	return (a, b) => {
 		const ka = keys.get(a)!;
 		const kb = keys.get(b)!;
@@ -616,7 +667,22 @@ function* scopeFromInputs(
 /** Whether two lists hold the same elements (by identity), in order. */
 export function sameItems<T>(a: readonly T[], b: readonly T[]): boolean {
 	if (a.length !== b.length) return false;
-	for (let i = 0; i < a.length; i++) if (!Object.is(a[i], b[i])) return false;
+	{
+		let cursor3 = 0;
+		const spin3 = (i: number, budget3: number): Returned<boolean> | Break | undefined => {
+			if (!(i < a.length)) return BREAK;
+			if (!Object.is(a[i], b[i])) return returning(false);
+			if (budget3 === 0) {
+				cursor3 = i + 1;
+				return;
+			}
+			return spin3(i + 1, budget3 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin3(cursor3, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
+	}
 	return true;
 }
 
@@ -829,10 +895,10 @@ export class ModelSearchIndex {
 	rank(items: readonly ModelBrowserItem[], raw: string): FuzzyFilterResult<ModelBrowserItem>[] {
 		const query = this.prepare(raw);
 		const results: FuzzyFilterResult<ModelBrowserItem>[] = [];
-		for (const item of items) {
+		each(items, item => {
 			const match = this.match(item, query);
 			if (match.matches) results.push({ item, score: match.score });
-		}
+		});
 		return results.sort((a, b) => a.score - b.score);
 	}
 }
@@ -885,17 +951,28 @@ export class ModelItemRanker {
 		});
 		const ordered = [...items].sort(compare);
 		let group = 0;
-		for (let i = 0; i < ordered.length; i++) {
-			const item = ordered[i]!;
-			if (i > 0 && compare(ordered[i - 1]!, item) !== 0) group++;
-			this.#keys.set(item, {
-				compactId: compactModelSearchText(item.id),
-				compactSelector: compactModelSearchText(item.selector),
-				compactProvider: compactModelSearchText(item.provider),
-				modelAffinity: options.affinity.models.get(item.selector.toLowerCase()) ?? Number.MAX_SAFE_INTEGER,
-				providerAffinity: options.affinity.providers.get(item.provider.toLowerCase()) ?? Number.MAX_SAFE_INTEGER,
-				orderGroup: group,
-			});
+		{
+			let cursor4 = 0;
+			const spin4 = (i: number, budget4: number): Break | undefined => {
+				if (!(i < ordered.length)) return BREAK;
+				const item = ordered[i]!;
+				if (i > 0 && compare(ordered[i - 1]!, item) !== 0) group++;
+				this.#keys.set(item, {
+					compactId: compactModelSearchText(item.id),
+					compactSelector: compactModelSearchText(item.selector),
+					compactProvider: compactModelSearchText(item.provider),
+					modelAffinity: options.affinity.models.get(item.selector.toLowerCase()) ?? Number.MAX_SAFE_INTEGER,
+					providerAffinity: options.affinity.providers.get(item.provider.toLowerCase()) ?? Number.MAX_SAFE_INTEGER,
+					orderGroup: group,
+				});
+
+				if (budget4 === 0) {
+					cursor4 = i + 1;
+					return;
+				}
+				return spin4(i + 1, budget4 - 1);
+			};
+			unfold(() => spin4(cursor4, 64));
 		}
 	}
 
@@ -910,8 +987,8 @@ export class ModelItemRanker {
 		const scoped = parseProviderScopedQuery(query);
 		if (scoped) this.#rankScoped(scoped, rows);
 		const queryKey = compactModelSearchText(query);
-		for (const { item, score } of index?.rank(this.items, query) ?? fuzzyRank(this.items, query, modelSearchText)) {
-			if (rows.has(item)) continue;
+		each(index?.rank(this.items, query) ?? fuzzyRank(this.items, query, modelSearchText), ({ item, score }) => {
+			if (rows.has(item)) return;
 			const keys = this.#keys.get(item)!;
 			rows.set(item, {
 				item,
@@ -920,7 +997,7 @@ export class ModelItemRanker {
 				tier: searchTier(queryKey, keys.compactId, keys.compactSelector),
 				score,
 			});
-		}
+		});
 		return [...rows.values()]
 			.sort(
 				(a, b) =>
@@ -938,10 +1015,10 @@ export class ModelItemRanker {
 	#rankScoped(scoped: ProviderScopedQuery, rows: Map<ModelBrowserItem, RankRow>): void {
 		const modelKey = compactModelSearchText(scoped.model);
 		const modelQuery = modelKey ? new FuzzyQuery(scoped.model) : undefined;
-		for (const item of this.items) {
+		each(this.items, item => {
 			const keys = this.#keys.get(item)!;
 			const scope = providerScope(scoped.providerKey, keys.compactProvider);
-			if (scope === SCOPE_NONE) continue;
+			if (scope === SCOPE_NONE) return;
 			let score = 0;
 			if (modelQuery) {
 				let text = this.#modelTexts.get(item);
@@ -950,11 +1027,11 @@ export class ModelItemRanker {
 					this.#modelTexts.set(item, text);
 				}
 				const match = text.match(modelQuery);
-				if (!match.matches) continue;
+				if (!match.matches) return;
 				score = match.score;
 			}
 			rows.set(item, { item, keys, scope, tier: searchTier(modelKey, keys.compactId, keys.compactId), score });
-		}
+		});
 	}
 }
 
@@ -1051,7 +1128,9 @@ export function nextPriceChange(model: Model): number {
 	if (!rates?.length) return Number.POSITIVE_INFINITY;
 	const now = Date.now();
 	let next = Number.POSITIVE_INFINITY;
-	for (const card of rates) if (card.effectiveFrom > now && card.effectiveFrom < next) next = card.effectiveFrom;
+	each(rates, card => {
+		if (card.effectiveFrom > now && card.effectiveFrom < next) next = card.effectiveFrom;
+	});
 	return next;
 }
 
@@ -1162,13 +1241,21 @@ export function tieredPerf(perf: ReadonlyMap<string, ModelBrowserPerf>): TieredP
 	const indexed = tagged[kTierIndex];
 	if (indexed && indexed.size === perf.size) return indexed.best;
 	const best = new Map<string, { perf: ModelBrowserPerf; tier: string }>();
-	for (const [key, entry] of perf) {
-		for (let at = key.indexOf("@"); at >= 0; at = key.indexOf("@", at + 1)) {
-			const selector = key.slice(0, at);
-			const current = best.get(selector);
-			if (!current || entry.tps > current.perf.tps) best.set(selector, { perf: entry, tier: key.slice(at + 1) });
+	each(perf, ([key, entry]) => {
+		{
+			let at = key.indexOf("@");
+			const spin5 = (budget5: number): Break | undefined => {
+				if (!(at >= 0)) return BREAK;
+				const selector = key.slice(0, at);
+				const current = best.get(selector);
+				if (!current || entry.tps > current.perf.tps) best.set(selector, { perf: entry, tier: key.slice(at + 1) });
+
+				at = key.indexOf("@", at + 1);
+				return budget5 === 0 ? undefined : spin5(budget5 - 1);
+			};
+			unfold(() => spin5(64));
 		}
-	}
+	});
 	tagged[kTierIndex] = { size: perf.size, best };
 	return best;
 }

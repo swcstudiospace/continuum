@@ -39,6 +39,7 @@ import { resultText } from "./default";
 import { type JobTile, JobTiles, type TileClick, tileTitle } from "./jobs/widget";
 import { registerToolPresenter } from "./registry";
 import { NoteText, RunBox, RunFoot, RunOutput, RunSource, type RunState, runSourceLabel } from "./run";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Tiles a wait card shows before it counts the rest. */
 const TILES_SHOWN = 9;
@@ -312,7 +313,9 @@ function jobsView(result: ToolResult<CoordinationDetails>, state: ToolViewState)
 		};
 	}
 	const counts = { completed: 0, failed: 0, cancelled: 0, running: 0 };
-	for (const job of jobs) counts[job.status]++;
+	each(jobs, job => {
+		counts[job.status]++;
+	});
 	const tone: TspTone = counts.failed > 0 ? "warning" : counts.running > 0 || agents.length > 0 ? "info" : "success";
 	const context = (state.renderContext ?? {}) as WaitContext;
 	const term = { look: "wait", spinning, wait: jobsTerm(result) };

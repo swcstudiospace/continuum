@@ -15,6 +15,7 @@ import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import type { GithubState, GithubTerm, GithubTermFailedLog, GithubTermJob } from "../../tools/github";
 import { expandHint, type FrameSection, frameInner, frameRows, isActive, moreLinesHint, spinnerGlyph } from "./frame";
 import { defineToolLook, toolProps } from "./look";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Subject characters a call shows. */
 const SUBJECT_CHARS = 80;
@@ -59,14 +60,14 @@ function jobLines(theme: Theme, job: GithubTermJob, inner: number, expanded: boo
 		lines.push(truncate(`${lead}${theme.fg(tone, truncate(job.summary, room))}${hint}`, inner));
 		return lines;
 	}
-	for (const step of job.steps) {
+	each(job.steps, step => {
 		const stepTone = STATE_TEXT[step.state];
 		const lead = `    ${stateGlyph(theme, step.state)} #${step.number} `;
 		let tail = `  ${theme.fg(stepTone, step.status)}`;
 		if (step.duration) tail += `  ${theme.fg("muted", step.duration)}`;
 		const room = Math.max(0, inner - visibleWidth(lead) - visibleWidth(tail));
 		lines.push(truncate(`${lead}${theme.fg(stepTone, truncate(step.name, room))}${tail}`, inner));
-	}
+	});
 	return lines;
 }
 
@@ -78,18 +79,19 @@ function failedLogLines(
 ): string[] {
 	const lines: string[] = [];
 	const glyph = theme.fg("error", theme.symbols.symbol("status.error"));
-	for (const log of logs) {
+	each(logs, log => {
 		lines.push(truncate(`${glyph} ${theme.fg("error", log.jobName)}  ${theme.fg("muted", log.context)}`, inner));
 		if (!log.tail) {
 			lines.push(theme.fg("dim", truncate(`  ${log.unavailable ?? ""}`, Math.max(8, inner))));
-			continue;
+			return;
 		}
 		const shown = expanded ? log.tail.length : Math.min(COLLAPSED_LINES, log.tail.length);
-		for (const line of log.tail.slice(-shown))
+		each(log.tail.slice(-shown), line => {
 			lines.push(theme.fg("dim", `  ${truncate(line, Math.max(8, inner - 2))}`));
+		});
 		const hidden = log.tail.length - shown;
 		if (hidden > 0) lines.push(`  ${theme.fg("dim", `… ${hidden} more log lines `)}${expandHint(theme)}`);
-	}
+	});
 	return lines;
 }
 
@@ -126,10 +128,12 @@ function paintGithub(node: UiNode, cx: PaintContext): Block {
 	const head = `${glyph} ${title}${term.subject ? ` ${theme.fg("dim", replaceTabs(term.subject))}` : ""}`;
 	if (term.runs) {
 		const lines: string[] = [];
-		for (const run of term.runs) {
+		each(term.runs, run => {
 			lines.push(truncate(`${theme.fg("accent", run.name)}  ${theme.fg("muted", `#${run.id}`)}`, inner));
-			for (const job of run.jobs) lines.push(...jobLines(theme, job, inner, expanded));
-		}
+			each(run.jobs, job => {
+				lines.push(...jobLines(theme, job, inner, expanded));
+			});
+		});
 		const sections: FrameSection[] = [{ lines }];
 		if (term.failedLogs?.length)
 			sections.push({ label: "failed logs", lines: failedLogLines(theme, term.failedLogs, inner, expanded) });

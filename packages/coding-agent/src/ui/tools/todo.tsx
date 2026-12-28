@@ -19,6 +19,7 @@ import type { ToolPresenter, ToolView } from "./contract";
 import { cleanText, countText, ErrorText, NoteText } from "./agent-common";
 import { resultText } from "./default";
 import { registerToolPresenter } from "./registry";
+import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
 
 export type TodoStatus = "pending" | "in_progress" | "completed" | "abandoned";
 
@@ -98,20 +99,26 @@ function touchedPhases(
 	details: TodoDetails,
 ): string[] | undefined {
 	const touched = new Set<string>();
-	for (const phase of phases) if (phase.tasks.some(task => task.status === "in_progress")) touched.add(phase.name);
-	for (const done of details.completedTasks ?? []) touched.add(done.phase);
-	for (const op of todoOps(args)) {
+	each(phases, phase => {
+		if (phase.tasks.some(task => task.status === "in_progress")) touched.add(phase.name);
+	});
+	each(details.completedTasks ?? [], done => {
+		touched.add(done.phase);
+	});
+	first(todoOps(args), op => {
 		if (op.op === "init") {
-			for (const phase of phases) touched.add(phase.name);
-			break;
+			each(phases, phase => {
+				touched.add(phase.name);
+			});
+			return BREAK;
 		}
 		if (typeof op.phase === "string" && op.phase && phases.some(phase => phase.name === op.phase))
 			touched.add(op.phase);
-		for (const content of todoTaskTargets(phases, opTasks(op))) {
+		each(todoTaskTargets(phases, opTasks(op)), content => {
 			const phase = phases.find(entry => entry.tasks.some(task => task.content === content));
 			if (phase) touched.add(phase.name);
-		}
-	}
+		});
+	});
 	if (touched.size === 0) return undefined;
 	return phases.flatMap((phase, index) => (touched.has(phase.name) ? [`p${index}`] : []));
 }
@@ -172,14 +179,14 @@ export const todoPresenter: ToolPresenter<TodoArgs, TodoDetails> = {
 			};
 		const closed = phases.reduce((sum, phase) => sum + phase.tasks.filter(isClosed).length, 0);
 		const struck: string[] = [];
-		for (const done of details.completedTasks ?? []) {
+		each(details.completedTasks ?? [], done => {
 			phases.forEach((phase, p) => {
 				if (phase.name !== done.phase) return;
 				phase.tasks.forEach((task, t) => {
 					if (task.content === done.content) struck.push(`p${p}.${t}`);
 				});
 			});
-		}
+		});
 		return {
 			head: { title: "Todo", target: `${closed}/${total}`, targetKind: "text" },
 			body: (

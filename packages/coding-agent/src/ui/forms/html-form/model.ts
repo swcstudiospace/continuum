@@ -38,6 +38,7 @@ import { editLine, type LineState } from "../../overlays/settings/line-edit";
 import type { AskPill } from "../../overlays/panels/ask-dialog";
 import { type FormLayout, formLayout } from "./layout";
 import { listKeyId, matchesSelectCancel } from "../../../config/keybindings/matchers";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The free-text answer row of a choice field. */
 export const OTHER_ROW = -1;
@@ -160,13 +161,13 @@ function submissionText(text: string, document?: AtomDocument): string {
 	if (!document?.atoms.length) return text;
 	let wire = "";
 	let offset = 0;
-	for (const { from, to, data } of document.atoms) {
-		if (data.type !== "image") continue;
+	each(document.atoms, ({ from, to, data }) => {
+		if (data.type !== "image") return;
 		wire +=
 			text.slice(offset, from) +
 			formatVisionMarker("image", data.n, data.dims && { width: data.dims.w, height: data.dims.h });
 		offset = to;
-	}
+	});
 	return wire + text.slice(offset);
 }
 
@@ -475,9 +476,18 @@ export class HtmlFormModel {
 		const typed = flattenLine(answer.other.text);
 		if (field.other && answer.otherChosen && typed !== "")
 			pills.push({ label: `Other: ${typed}`, chosen: true, act: `open:${index}` });
-		for (const option of [...answer.checked, ...answer.notes.keys()]) {
-			const note = answer.notes.get(option)?.trim();
-			if (note) return { pills, note: flattenLine(note), noteDocument: answer.noteDocuments.get(option) };
+		{
+			const walked = first(
+				[...answer.checked, ...answer.notes.keys()],
+				(
+					option,
+				): Returned<{ pills: AskPill[]; note: string | undefined; noteDocument?: AtomDocument }> | undefined => {
+					const note = answer.notes.get(option)?.trim();
+					if (note)
+						return returning({ pills, note: flattenLine(note), noteDocument: answer.noteDocuments.get(option) });
+				},
+			);
+			if (walked) return walked.value;
 		}
 		return { pills, note: undefined };
 	}
@@ -551,8 +561,19 @@ export class HtmlFormModel {
 
 	/** The reachable field after (`1`) or before (`-1`) field `from`; undefined past either end. */
 	#fieldFrom(from: number, delta: 1 | -1): number | undefined {
-		for (let index = from + delta; index >= 0 && index < this.fields.length; index += delta)
-			if (this.reachable(index)) return index;
+		{
+			let index = from + delta;
+			const spin = (budget: number): Returned<number | undefined> | Break | undefined => {
+				if (!(index >= 0 && index < this.fields.length)) return BREAK;
+				if (this.reachable(index)) return returning(index);
+				index += delta;
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			{
+				const walked1 = unfold(() => spin(64));
+				if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+			}
+		}
 		return undefined;
 	}
 
@@ -708,7 +729,9 @@ export class HtmlFormModel {
 	/** Data the form submits now. */
 	data(): HtmlFormData {
 		const data: HtmlFormData = Object.create(null);
-		for (const [name, value] of this.form.hidden) data[name] = value;
+		each(this.form.hidden, ([name, value]) => {
+			data[name] = value;
+		});
 		this.fields.forEach((field, index) => {
 			if (!field.name) return;
 			const value = untrack(() => this.value(index));
@@ -723,19 +746,22 @@ export class HtmlFormModel {
 		this.fields.forEach((field, index) => {
 			if (field.kind !== "choice") return;
 			const answer = untrack(() => this.answer(index));
-			for (const option of [...answer.notes.keys()].sort((a, b) => a - b)) {
-				const text = answer.notes.get(option)!;
-				const chosen = answer.checked.has(option);
-				const document = answer.noteDocuments.get(option);
-				out.push({
-					name: field.name,
-					question: untrack(() => this.question(index)),
-					option: spansText(field.options[option]!.label),
-					...(chosen ? { value: field.options[option]!.value } : { unchosen: true }),
-					text: submissionText(text, document),
-					...(document?.atoms.length ? { images: document.atoms.map(atom => atom.image!) } : {}),
-				});
-			}
+			each(
+				[...answer.notes.keys()].sort((a, b) => a - b),
+				option => {
+					const text = answer.notes.get(option)!;
+					const chosen = answer.checked.has(option);
+					const document = answer.noteDocuments.get(option);
+					out.push({
+						name: field.name,
+						question: untrack(() => this.question(index)),
+						option: spansText(field.options[option]!.label),
+						...(chosen ? { value: field.options[option]!.value } : { unchosen: true }),
+						text: submissionText(text, document),
+						...(document?.atoms.length ? { images: document.atoms.map(atom => atom.image!) } : {}),
+					});
+				},
+			);
 		});
 		return out;
 	}
@@ -1238,7 +1264,9 @@ export class HtmlFormModel {
 			if (text === "") return this.#callbacks.onPasteImage?.();
 			const paths = extractImagePastePathsFromText(text);
 			if (paths && this.#callbacks.onPasteImagePath) {
-				for (const path of paths) this.#callbacks.onPasteImagePath(path);
+				each(paths, path => {
+					this.#callbacks.onPasteImagePath!(path);
+				});
 				return;
 			}
 		}

@@ -1,6 +1,7 @@
 import { maskNonProse } from "./markdown-prose";
 import { isLocalExecutionDraft } from "../../../extensibility/skill-tokens";
 import type { TypingWord } from "./typing-word";
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Client-side gates shared by the prose assistants (macOS typo/autocorrect and
@@ -30,9 +31,23 @@ export interface SpellingDecorationContext {
 
 function tokenAt(text: string, start: number, end: number): string {
 	let tokenStart = start;
-	while (tokenStart > 0 && !/\s/.test(text[tokenStart - 1] ?? "")) tokenStart--;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(tokenStart > 0 && !/\s/.test(text[tokenStart - 1] ?? ""))) return BREAK;
+			tokenStart--;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
 	let tokenEnd = end;
-	while (tokenEnd < text.length && !/\s/.test(text[tokenEnd] ?? "")) tokenEnd++;
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(tokenEnd < text.length && !/\s/.test(text[tokenEnd] ?? ""))) return BREAK;
+			tokenEnd++;
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
+	}
 	return text.slice(tokenStart, tokenEnd);
 }
 
@@ -45,8 +60,11 @@ export function isProseWord(text: string, masked: string, start: number, end: nu
 	if (start < 0 || end <= start || end > text.length) return false;
 	if (masked.slice(start, end).trim().length === 0) return false;
 	const token = tokenAt(text, start, end);
-	for (const char of token) {
-		if (CODEISH_CHARACTERS.includes(char)) return false;
+	{
+		const walked = first(token, (char): Returned<boolean> | undefined => {
+			if (CODEISH_CHARACTERS.includes(char)) return returning(false);
+		});
+		if (walked) return walked.value;
 	}
 	if (CAMEL_CASE.test(token) || /\d/.test(token)) return false;
 	return !text.trimStart().startsWith("/") && !text.startsWith("->") && !text.startsWith("=>");
@@ -90,9 +108,17 @@ export class ProseSource {
 		// oxlint-disable-next-line unicorn/no-new-array -- length preallocation
 		this.#lineOffsets = new Array<number>(context.lines.length);
 		let offset = 0;
-		for (let line = 0; line < context.lines.length; line++) {
-			this.#lineOffsets[line] = offset;
-			offset += (context.lines[line]?.length ?? 0) + 1;
+		{
+			let line = 0;
+			const spin3 = (budget3: number): Break | undefined => {
+				if (!(line < context.lines.length)) return BREAK;
+				this.#lineOffsets[line] = offset;
+				offset += (context.lines[line]?.length ?? 0) + 1;
+
+				line++;
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			};
+			unfold(() => spin3(64));
 		}
 	}
 }

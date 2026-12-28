@@ -31,6 +31,7 @@ import { STANDALONE_LOOK } from "../styles/apps/viewer/standalone-picker";
 import { withStandaloneShell } from "./fullscreen";
 import { closeAction, pickerAction } from "../overlays/pickers/select-sheet";
 import { confirmKbd } from "../keys/hints";
+import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One choice of a standalone select prompt. */
 export interface StandaloneItem {
@@ -193,9 +194,12 @@ export function StandaloneText(props: { readonly model: FormModel }): JSXNode {
 /** The first node under `root` (itself included) that `match` accepts, depth first. */
 function findNode(root: UiNode, match: (node: UiNode) => boolean): UiNode | undefined {
 	if (match(root)) return root;
-	for (const child of root.children()) {
-		const found = findNode(child, match);
-		if (found) return found;
+	{
+		const walked = first(root.children(), (child): Returned<UiNode | undefined> | undefined => {
+			const found = findNode(child, match);
+			if (found) return returning(found);
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }

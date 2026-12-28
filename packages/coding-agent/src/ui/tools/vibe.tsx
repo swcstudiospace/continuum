@@ -17,6 +17,7 @@ import type { ToolPresenter, ToolResult, ToolView, ToolViewState } from "./contr
 import { cleanText, ErrorText, NoteText, oneLine } from "./agent-common";
 import { resultText } from "./default";
 import { registerToolPresenter } from "./registry";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 type SettledStatus = "completed" | "failed" | "cancelled";
 
@@ -161,8 +162,9 @@ function ScreenCard(props: {
 				),
 			);
 		if (screen.stage) body.push(line([{ s: "muted", t: cleanText(screen.stage) }], "stage"));
-		for (const entry of screen.trace.slice(-TRACE_LINES))
+		each(screen.trace.slice(-TRACE_LINES), entry => {
 			body.push(line([{ s: "dim", t: cleanText(entry) }], "trace"));
+		});
 		const detail = intent ?? screen.currentToolArgs;
 		if (screen.currentTool) {
 			const spans: TspSpan[] = [
@@ -179,9 +181,9 @@ function ScreenCard(props: {
 				),
 			);
 		} else if (intent) body.push(line([{ s: "muted", t: cleanText(intent) }], "intent"));
-		for (const entry of screen.outputTail.slice(-OUTPUT_LINES)) {
+		each(screen.outputTail.slice(-OUTPUT_LINES), entry => {
 			if (entry.trim()) body.push(line([{ s: "muted", t: cleanText(entry) }], "output"));
-		}
+		});
 	} else if (screen.lastActivity) body.push(line([{ s: "muted", t: cleanText(screen.lastActivity) }], "activity"));
 	if (settled) {
 		body.push(

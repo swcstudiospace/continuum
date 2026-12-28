@@ -12,6 +12,7 @@ import { sanitizeText } from "@oh-my-pi/pi-utils";
 import { parseArchivePathCandidates } from "@oh-my-pi/pi-utils/ar";
 import { tryFileUri } from "../../utils/file-links";
 import { cleanText } from "./agent-common";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** LSP diagnostics a write or edit reports for one file. */
 export interface FileDiagnostics {
@@ -100,23 +101,41 @@ export function fileNames(paths: readonly string[]): string {
 	});
 	const depth = files.map(() => 1);
 	const label = (i: number): string => files[i]!.slice(-depth[i]!).join("/");
-	for (let grew = true; grew;) {
-		grew = false;
-		const byLabel = new Map<string, number[]>();
-		for (let i = 0; i < files.length; i++) {
-			const key = label(i);
-			const same = byLabel.get(key);
-			if (same) same.push(i);
-			else byLabel.set(key, [i]);
-		}
-		for (const same of byLabel.values()) {
-			if (same.length < 2) continue;
-			for (const i of same) {
-				if (depth[i]! >= files[i]!.length) continue;
-				depth[i]!++;
-				grew = true;
+	{
+		let grew = true;
+		const spin2 = (budget: number): Break | undefined => {
+			if (!grew) return BREAK;
+			grew = false;
+			const byLabel = new Map<string, number[]>();
+			{
+				let cursor = 0;
+				const spin = (i: number, budget2: number): Break | undefined => {
+					if (!(i < files.length)) return BREAK;
+					const key = label(i);
+					const same = byLabel.get(key);
+					if (same) same.push(i);
+					else byLabel.set(key, [i]);
+
+					if (budget2 === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin(i + 1, budget2 - 1);
+				};
+				unfold(() => spin(cursor, 64));
 			}
-		}
+			each(byLabel.values(), same => {
+				if (same.length < 2) return;
+				each(same, i => {
+					if (depth[i]! >= files[i]!.length) return;
+					depth[i]!++;
+					grew = true;
+				});
+			});
+
+			return budget === 0 ? undefined : spin2(budget - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	const names = [...new Set(files.map((_, i) => label(i)))];
 	if (names.length <= LISTED_FILES + 1) return names.join(", ");
@@ -194,11 +213,11 @@ export function DiagnosticsSection(props: {
 	if (!diagnostics || diagnostics.messages.length === 0) return undefined;
 	const parsed: ParsedDiagnostic[] = [];
 	const unparsed: string[] = [];
-	for (const message of diagnostics.messages) {
+	each(diagnostics.messages, message => {
 		const diagnostic = parseDiagnostic(cleanText(message).trim());
 		if (diagnostic) parsed.push(diagnostic);
 		else if (message.trim()) unparsed.push(cleanText(message).trim());
-	}
+	});
 	parsed.sort(diagnosticOrder);
 	const withPath = props.withPath === true || new Set(parsed.map(d => d.filePath)).size > 1;
 	const rows: JSXNode[] = [
@@ -249,11 +268,11 @@ export function diagnosticsBadge(
 ): { text: string; tone: TspTone } | undefined {
 	let count = 0;
 	let errored = false;
-	for (const file of files) {
-		if (!file) continue;
+	each(files, file => {
+		if (!file) return;
 		count += file.messages.length;
 		errored ||= file.errored;
-	}
+	});
 	if (count === 0) return undefined;
 	return {
 		text: count === 1 ? "1 diagnostic" : `${count} diagnostics`,

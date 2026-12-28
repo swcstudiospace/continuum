@@ -160,6 +160,17 @@ import {
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import { bold } from "@oh-my-pi/pi-tui/theme/theme";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** How long `/fork` waits for Tern to open the fork's pane. */
 const TERN_FORK_TIMEOUT_MS = 10_000;
@@ -215,18 +226,29 @@ const FORK_LAUNCH_OVERRIDES: Readonly<Record<string, true>> = {
 function forkScopeEnvCommand(scope: Readonly<Record<string, string | undefined>>): string[] {
 	const unset: string[] = [];
 	const assignments: string[] = [];
-	for (const [name, value] of Object.entries(scope)) {
+	each(Object.entries(scope), ([name, value]) => {
 		if (value) assignments.push(`${name}=${value}`);
 		else unset.push("-u", name);
-	}
+	});
 	return ["env", ...unset, ...assignments];
 }
 
 function hasForkApiKeyOverride(argv: string[]): boolean {
-	for (let i = 0; i < argv.length; i++) {
-		const arg = argv[i]!;
-		if (arg === "--api-key" || arg.startsWith("--api-key=")) return true;
-		if (flagConsumesValue(arg, argv[i + 1])) i++;
+	{
+		let i = 0;
+		const spin = (budget: number): Returned<boolean> | Break | undefined => {
+			if (!(i < argv.length)) return BREAK;
+			const arg = argv[i]!;
+			if (arg === "--api-key" || arg.startsWith("--api-key=")) return returning(true);
+			if (flagConsumesValue(arg, argv[i + 1])) i++;
+
+			i++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return false;
 }
@@ -556,12 +578,13 @@ export class CommandController {
 			const width = Math.max(1, this.ctx.shell.size().columns);
 			const env = staticEnvironment(currentTheme());
 			const renderedLines: string[] = [];
-			for (const block of this.ctx.shell.transcript.blocks()) {
+			each(this.ctx.shell.transcript.blocks(), block => {
 				// The terminal draws a blank row between blocks unless both pack as compact rows.
 				if (renderedLines.length > 0 && !block.compact()) renderedLines.push("");
-				for (const row of renderBlock(block.node, width, { env }).rows)
+				each(renderBlock(block.node, width, { env }).rows, row => {
 					renderedLines.push(replaceTabs(Bun.stripANSI(row)));
-			}
+				});
+			});
 			const rendered = renderedLines.join("\n").trimEnd();
 			if (!rendered) {
 				this.ctx.showError("No messages to dump yet.");
@@ -675,21 +698,21 @@ export class CommandController {
 		// many builds: keep the first and the latest few. Every row is keyed so the overlay never
 		// mistakes a colourless continuation row for a section heading.
 		const hidden = builds.length > MAX_LISTED_BUILDS ? builds.length - MAX_LISTED_BUILDS + 1 : 0;
-		for (const [index, build] of builds.entries()) {
+		each(builds.entries(), ([index, build]) => {
 			if (hidden > 0 && index > 0 && index <= hidden) {
 				if (index === 1) info += `${currentTheme().fg("dim", `Builds 2–${hidden + 1}:`)} ${hidden} more\n`;
-				continue;
+				return;
 			}
 			const key = builds.length === 1 ? "Build:" : `Build ${index + 1}:`;
 			info += `${currentTheme().fg("dim", key)} ${replaceTabs(sanitizeText(formatRuntimeIdentity(build)))}\n`;
-		}
+		});
 		if (!sameRuntimeIdentity(builds[builds.length - 1], running)) {
 			info += `${currentTheme().fg("dim", "Running:")} ${replaceTabs(sanitizeText(formatRuntimeIdentity(running)))}\n`;
 		}
 		info += `\n${bold("Modes")}\n`;
-		for (const [label, value] of sessionModeRows(session)) {
+		each(sessionModeRows(session), ([label, value]) => {
 			info += `${currentTheme().fg("dim", `${label}:`)} ${replaceTabs(sanitizeText(value))}\n`;
-		}
+		});
 		info += `\n${bold("Provider")}\n`;
 		const model = session.model;
 		if (!model) {
@@ -750,10 +773,10 @@ export class CommandController {
 		const cacheStatus = session.getPromptCacheStatus();
 		if (cacheStatus) {
 			info += `\n${bold("Prompt Cache")}\n`;
-			for (const row of promptCacheDetails(cacheStatus, Date.now())) {
+			each(promptCacheDetails(cacheStatus, Date.now()), row => {
 				const value = row.tone === "warning" ? currentTheme().fg("warning", row.value) : row.value;
 				info += `${currentTheme().fg("dim", `${row.label}:`)} ${value}\n`;
-			}
+			});
 		}
 
 		if (stats.cost > 0 || normalizedPremiumRequests > 0 || stats.credits !== undefined || stats.aiu !== undefined) {
@@ -779,7 +802,7 @@ export class CommandController {
 
 		if (this.ctx.lspServers && this.ctx.lspServers.length > 0) {
 			info += `\n${bold("LSP Servers")}\n`;
-			for (const server of this.ctx.lspServers) {
+			each(this.ctx.lspServers, server => {
 				const statusColor =
 					server.status === "ready"
 						? "success"
@@ -791,7 +814,7 @@ export class CommandController {
 				const statusText =
 					server.status === "error" && server.error ? `${server.status}: ${server.error}` : server.status;
 				info += `${currentTheme().fg("dim", `${server.name}:`)} ${currentTheme().fg(statusColor, statusText)} ${currentTheme().fg("dim", `(${server.fileTypes.join(", ")})`)}\n`;
-			}
+			});
 		}
 
 		if (this.ctx.mcpManager) {
@@ -800,11 +823,11 @@ export class CommandController {
 			if (mcpServers.length === 0) {
 				info += `${currentTheme().fg("dim", "None connected")}\n`;
 			} else {
-				for (const name of mcpServers) {
-					const conn = this.ctx.mcpManager.getConnection(name);
+				each(mcpServers, name => {
+					const conn = this.ctx.mcpManager!.getConnection(name);
 					const toolCount = conn?.tools?.length ?? 0;
 					info += `${currentTheme().fg("dim", `${name}:`)} ${currentTheme().fg("success", "connected")} ${currentTheme().fg("dim", `(${toolCount} tools)`)}\n`;
-				}
+				});
 			}
 		}
 
@@ -858,7 +881,7 @@ export class CommandController {
 		// message that hid the per-advisor state the user needs to act on.
 		if (stats.advisors.length > 1 || (stats.configured && !stats.active)) {
 			let info = "";
-			for (const a of stats.advisors) {
+			each(stats.advisors, a => {
 				const glyph = CommandController.#advisorStatusGlyph[a.status] ?? "?";
 				const label = CommandController.#advisorStatusLabel[a.status] ?? a.status;
 				const color =
@@ -897,7 +920,7 @@ export class CommandController {
 					if (a.cost > 0) info += `, $${a.cost.toFixed(4)}`;
 					info += "\n";
 				}
-			}
+			});
 			if (stats.active) {
 				info += `\n${bold("Totals")}\n`;
 				info += `${currentTheme().fg("dim", "Tokens:")} ${stats.tokens.total.toLocaleString()}\n`;
@@ -994,11 +1017,11 @@ export class CommandController {
 		// every line, including heredoc lines and wrap continuations, keeps that
 		// indent inside the report box.
 		info += "\n";
-		for (const row of buildJobTree([...tree.running, ...tree.recent], tree.agents, tree.rootId)) {
+		each(buildJobTree([...tree.running, ...tree.recent], tree.agents, tree.rootId), row => {
 			const guide = currentTheme().fg("dim", jobTreeGuide(row, currentTheme().symbols));
 			if (row.kind === "agent") {
 				info += `${guide}${bold(row.agent.id)}\n`;
-				continue;
+				return;
 			}
 			const { job } = row;
 			// A spawned subagent's task job takes the agent's id as its id and label: name it once.
@@ -1006,21 +1029,26 @@ export class CommandController {
 			info += `${guide}${renderJobLine(job, now)}${agent}\n`;
 			// What the job is for leads; full mode follows it with what the command does and the whole command.
 			const text = full ? (job.command ?? job.label) : jobDisplayLabel(job);
-			if (text === job.id) continue;
+			if (text === job.id) return;
 			const indent = jobTreeIndent(row, currentTheme().symbols);
 			const prefix = currentTheme().fg("dim", indent);
 			if (!full) {
 				const label = truncateJobLabel(text, Math.max(24, columns - 22 - visibleWidth(indent)));
 				info += `${prefix}${currentTheme().fg("dim", label)}\n`;
-				continue;
+				return;
 			}
-			for (const line of wrapTextWithAnsi(
-				shortenEmbeddedPaths(replaceTabs(sanitizeText([job.intent, job.caption, text].filter(Boolean).join("\n")))),
-				Math.max(1, columns - 4 - visibleWidth(indent)),
-			)) {
-				info += `${prefix}${currentTheme().fg("dim", line)}\n`;
-			}
-		}
+			each(
+				wrapTextWithAnsi(
+					shortenEmbeddedPaths(
+						replaceTabs(sanitizeText([job.intent, job.caption, text].filter(Boolean).join("\n"))),
+					),
+					Math.max(1, columns - 4 - visibleWidth(indent)),
+				),
+				line => {
+					info += `${prefix}${currentTheme().fg("dim", line)}\n`;
+				},
+			);
+		});
 
 		this.showCommandReport({
 			title: "Background Jobs",
@@ -1367,7 +1395,7 @@ export class CommandController {
 					return;
 				}
 				let queued = 0;
-				for (const item of targets) {
+				await eachAsync(targets, async item => {
 					try {
 						await state.client.refreshMentalModel(state.bankId, item.id);
 						queued++;
@@ -1376,7 +1404,7 @@ export class CommandController {
 							`Refresh failed for ${item.id}: ${error instanceof Error ? error.message : String(error)}`,
 						);
 					}
-				}
+				});
 				const skippedSuffix = skipped > 0 ? `; skipped ${skipped} curated model(s)` : "";
 				this.ctx.showStatus(
 					`Refresh queued for ${queued}/${targets.length} auto-refresh model(s)${skippedSuffix}.`,
@@ -1412,11 +1440,22 @@ export class CommandController {
 			// the next change). For the most recent change, compare against the
 			// model's CURRENT content.
 			const sections: string[] = [];
-			for (let i = 0; i < history.length; i++) {
-				const before = history[i].previous_content ?? "";
-				const after = i === 0 ? (model.content ?? "") : (history[i - 1].previous_content ?? "");
-				const diff = diffMentalModelContent(before, after);
-				sections.push(`### ${history[i].changed_at}\n\n\`\`\`diff\n${diff}\n\`\`\``);
+			{
+				let cursor = 0;
+				const spin2 = (i: number, budget2: number): Break | undefined => {
+					if (!(i < history.length)) return BREAK;
+					const before = history[i].previous_content ?? "";
+					const after = i === 0 ? (model.content ?? "") : (history[i - 1].previous_content ?? "");
+					const diff = diffMentalModelContent(before, after);
+					sections.push(`### ${history[i].changed_at}\n\n\`\`\`diff\n${diff}\n\`\`\``);
+
+					if (budget2 === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin2(i + 1, budget2 - 1);
+				};
+				unfold(() => spin2(cursor, 64));
 			}
 			this.#showMarkdownPanel(`History — ${model.name}`, sections.join("\n\n"));
 		} catch (error) {
@@ -1447,10 +1486,10 @@ export class CommandController {
 			const existing = list.items ?? [];
 			let created = 0;
 			let skipped = 0;
-			for (const seed of seeds) {
+			await eachAsync(seeds, async seed => {
 				if (seedAlreadyExists(seed, existing)) {
 					skipped++;
-					continue;
+					return;
 				}
 				try {
 					await state.client.createMentalModel(state.bankId, seed.name, seed.sourceQuery, {
@@ -1465,7 +1504,7 @@ export class CommandController {
 						`Seed failed for ${seed.id}: ${error instanceof Error ? error.message : String(error)}`,
 					);
 				}
-			}
+			});
 			this.ctx.showStatus(`Seeded ${created} new mental model(s); ${skipped} already present.`);
 		} catch (error) {
 			this.ctx.showError(`mm seed failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -1500,9 +1539,10 @@ export class CommandController {
 	async #runNewSessionFlow(options?: NewSessionOptions, label?: string): Promise<void> {
 		if (this.ctx.session.isCompacting) {
 			this.ctx.session.abortCompaction();
-			while (this.ctx.session.isCompacting) {
+			await unfoldAsync(async () => {
+				if (!this.ctx.session.isCompacting) return BREAK;
 				await Bun.sleep(10);
-			}
+			});
 		}
 		if (!(await this.ctx.session.newSession(options))) return;
 		// Unfocus any subagent before resetting the transcript so the new session starts on main.
@@ -1541,9 +1581,10 @@ export class CommandController {
 	async handleResetContextCommand(): Promise<void> {
 		if (this.ctx.session.isCompacting) {
 			this.ctx.session.abortCompaction();
-			while (this.ctx.session.isCompacting) {
+			await unfoldAsync(async () => {
+				if (!this.ctx.session.isCompacting) return BREAK;
 				await Bun.sleep(10);
-			}
+			});
 		}
 		const result = await this.ctx.session.resetSessionContext();
 		if (!result) {
@@ -1994,7 +2035,9 @@ export class CommandController {
 		} finally {
 			if (shown) this.ctx.clearWorking("maintenance");
 		}
-		for (const warning of warnings) this.ctx.showWarning(warning);
+		each(warnings, warning => {
+			this.ctx.showWarning(warning);
+		});
 	}
 
 	/** Save source settings before acquiring the gate for a complete relocation operation. */
@@ -2304,35 +2347,38 @@ export class CommandController {
 		let request = this.ctx.yieldCompaction;
 		if (!request) return;
 		const session = this.ctx.session;
-		while (true) {
-			await session.waitForIdle();
-			// Input sent before the request reaches the session first, also while it is still dispatching.
-			await this.ctx.waitForSubmissionDispatches();
-			await session.waitForAdmittedSubmissions();
-			// Let a session switch commit or roll back before judging which conversation is live.
-			if (session.isSessionTransitioning) await session.waitForSessionTransition();
-			await session.waitForRunEnd();
-			if (this.ctx.session !== session) return;
-			if (this.ctx.yieldCompaction !== request) {
-				// Dequeued (and maybe queued again): serve whatever request is pending now.
-				if (!this.ctx.yieldCompaction) return;
-				request = this.ctx.yieldCompaction;
-				continue;
-			}
-			// The run yielded only once nothing can continue it: no open run, retry, queued input, pending
-			// submission, or transition. Otherwise something is mid-flight; look again.
-			if (
-				!session.isStreaming &&
-				!session.isRetrying &&
-				!session.isSessionTransitioning &&
-				!session.hasAdmittedSubmission &&
-				!session.isRunActive &&
-				session.queuedMessageCount === 0 &&
-				!this.ctx.hasPendingSubmission()
-			) {
-				break;
-			}
-			await Bun.sleep(10);
+		{
+			const walked1 = await unfoldAsync(async () => {
+				await session.waitForIdle();
+				// Input sent before the request reaches the session first, also while it is still dispatching.
+				await this.ctx.waitForSubmissionDispatches();
+				await session.waitForAdmittedSubmissions();
+				// Let a session switch commit or roll back before judging which conversation is live.
+				if (session.isSessionTransitioning) await session.waitForSessionTransition();
+				await session.waitForRunEnd();
+				if (this.ctx.session !== session) return returning(undefined);
+				if (this.ctx.yieldCompaction !== request) {
+					// Dequeued (and maybe queued again): serve whatever request is pending now.
+					if (!this.ctx.yieldCompaction) return returning(undefined);
+					request = this.ctx.yieldCompaction;
+					return;
+				}
+				// The run yielded only once nothing can continue it: no open run, retry, queued input, pending
+				// submission, or transition. Otherwise something is mid-flight; look again.
+				if (
+					!session.isStreaming &&
+					!session.isRetrying &&
+					!session.isSessionTransitioning &&
+					!session.hasAdmittedSubmission &&
+					!session.isRunActive &&
+					session.queuedMessageCount === 0 &&
+					!this.ctx.hasPendingSubmission()
+				) {
+					return BREAK;
+				}
+				await Bun.sleep(10);
+			});
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
 		if (!continuesConversation(this.ctx.sessionManager, request)) {
 			// Switched sessions or navigated the tree (both may reuse this `AgentSession`): nothing queued
@@ -2351,9 +2397,10 @@ export class CommandController {
 			// Another pass (auto, or an extension's `ctx.compact()`) already compacts.
 			const label = compactionLabel(request.mode, "pending", currentTheme().symbols);
 			this.ctx.showStatus(`${label} skipped: context is already compacting`);
-			while (session.isCompacting) {
+			await unfoldAsync(async () => {
+				if (!session.isCompacting) return BREAK;
 				await Bun.sleep(10);
-			}
+			});
 			await this.ctx.flushCompactionQueue({ willRetry: false });
 			return;
 		}
@@ -2529,11 +2576,11 @@ function truncateJobLabel(label: string, maxWidth: number): string {
 	if (maxWidth <= 1) return "…";
 
 	let out = "";
-	for (const char of label) {
+	first(label, char => {
 		const next = `${out}${char}`;
-		if (visibleWidth(`${next}…`) > maxWidth) break;
+		if (visibleWidth(`${next}…`) > maxWidth) return BREAK;
 		out = next;
-	}
+	});
 
 	return `${out}…`;
 }
@@ -2563,9 +2610,9 @@ function resolveProviderAuthMode(authStorage: AuthStorage, provider: string): st
 export function renderProviderSection(details: ProviderDetails, uiTheme: Pick<Theme, "fg">): string {
 	const lines: string[] = [];
 	lines.push(`${uiTheme.fg("dim", "Name:")} ${details.provider}`);
-	for (const field of details.fields) {
+	each(details.fields, field => {
 		lines.push(`${uiTheme.fg("dim", `${field.label}:`)} ${field.value}`);
-	}
+	});
 	return `${lines.join("\n")}\n`;
 }
 
@@ -2844,14 +2891,14 @@ export function renderUsageReports(
 	const headerSuffix = latestFetchedAt ? ` (${formatDuration(nowMs - latestFetchedAt)} ago)` : "";
 	lines.push(bold(uiTheme.fg("accent", `Usage${headerSuffix}`)));
 	const grouped = new Map<string, UsageReport[]>();
-	for (const report of displayReports) {
+	each(displayReports, report => {
 		const list = grouped.get(report.provider) ?? [];
 		list.push(report);
 		grouped.set(report.provider, list);
-	}
-	for (const account of unavailableAccounts) {
+	});
+	each(unavailableAccounts, account => {
 		if (!grouped.has(account.provider)) grouped.set(account.provider, []);
-	}
+	});
 	const providerEntries = Array.from(grouped.entries())
 		.map(([provider, providerReports]) => ({
 			provider,
@@ -2863,7 +2910,7 @@ export function renderUsageReports(
 			return a.provider.localeCompare(b.provider);
 		});
 
-	for (const { provider, providerReports } of providerEntries) {
+	each(providerEntries, ({ provider, providerReports }) => {
 		lines.push("");
 		const providerName = providerDisplayName(provider);
 		const activeAccount = resolveActiveAccount?.(provider);
@@ -2877,8 +2924,8 @@ export function renderUsageReports(
 				reports: UsageReport[];
 			}
 		>();
-		for (const report of providerReports) {
-			for (const limit of report.limits) {
+		each(providerReports, report => {
+			each(report.limits, limit => {
 				const windowId = limit.window?.id ?? limit.scope.windowId ?? "default";
 				// Distinct buckets can share a label and window (e.g. two weekly
 				// buckets both labelled "Gemini") and must stay separate rows instead of
@@ -2898,8 +2945,8 @@ export function renderUsageReports(
 				entry.limits.push(limit);
 				entry.reports.push(report);
 				limitGroups.set(key, entry);
-			}
-		}
+			});
+		});
 
 		lines.push(bold(uiTheme.fg("accent", providerName)));
 		const activeReport =
@@ -2935,17 +2982,17 @@ export function renderUsageReports(
 		const reportingModels = usageModelSelectors.filter(selector => selector.startsWith(`${provider}/`));
 		if (reportingModels.length > 0) {
 			lines.push(`  ${uiTheme.fg("accent", "Models with usage data")}`);
-			for (const selector of reportingModels) {
+			each(reportingModels, selector => {
 				lines.push(`    ${replaceTabs(truncateToWidth(sanitizeText(selector), availableWidth - 4))}`);
-			}
+			});
 		}
-		for (const account of unavailableAccounts) {
-			if (account.provider !== provider) continue;
+		each(unavailableAccounts, account => {
+			if (account.provider !== provider) return;
 			const label = replaceTabs(sanitizeText(account.label.replace(/[\r\n]+/g, " ")));
 			const status = ` — ${provider === "google-ai-ultra" ? usageUnavailable(provider) : "usage unavailable"}`;
 			const boundedLabel = truncateToWidth(label, Math.max(0, availableWidth - 2 - visibleWidth(status)));
 			lines.push(`  ${uiTheme.fg("dim", truncateToWidth(`${boundedLabel}${status}`, availableWidth - 2))}`);
-		}
+		});
 
 		// Provider-wide disclaimers (e.g. "OMP-observed spend only") render once
 		// above the per-account sections instead of duplicating onto every limit.
@@ -2958,11 +3005,11 @@ export function renderUsageReports(
 
 		const creditAccountLines: string[] = [];
 		const resetAccountLines: string[] = [];
-		for (const report of providerReports) {
+		each(providerReports, report => {
 			const credits = summarizeUsageCredits(report);
 			const resets = summarizeUsageResetCredits(report.resetCredits, nowMs);
 			const hasResets = resets !== undefined && resets.bankedCount > 0;
-			if (!credits && !hasResets) continue;
+			if (!credits && !hasResets) return;
 			const identityLabel =
 				typeof report.metadata?.email === "string" && report.metadata.email
 					? report.metadata.email
@@ -2994,7 +3041,7 @@ export function renderUsageReports(
 				const line = `    • ${label}: ${credits.text}${isActive ? " (active)" : ""}`;
 				creditAccountLines.push(uiTheme.fg(credits.tone ?? "dim", line));
 			}
-			if (!hasResets) continue;
+			if (!hasResets) return;
 			const availability =
 				resets.redeemableCount === resets.bankedCount ? "" : ` · ${resets.redeemableCount} usable now`;
 			resetAccountLines.push(
@@ -3014,7 +3061,7 @@ export function renderUsageReports(
 				const reason = sanitizeText(resets.unavailableReason.replace(/[\r\n\t]+/g, " "));
 				resetAccountLines.push(`        unavailable: ${reason}`);
 			}
-		}
+		});
 		if (creditAccountLines.length > 0) {
 			lines.push(`  ${uiTheme.fg("accent", "Purchased credits")}`, ...creditAccountLines);
 		}
@@ -3022,7 +3069,9 @@ export function renderUsageReports(
 			lines.push(
 				`  ${uiTheme.fg("accent", "Saved rate-limit resets")} ${uiTheme.fg("dim", "(/usage reset to spend)")}`,
 			);
-			for (const line of resetAccountLines) lines.push(uiTheme.fg("dim", line));
+			each(resetAccountLines, line => {
+				lines.push(uiTheme.fg("dim", line));
+			});
 		}
 
 		// Order account columns ONCE per provider (worst-first), then apply that
@@ -3072,14 +3121,14 @@ export function renderUsageReports(
 		const sectionColumnWidth = resolveColumnWidth(sectionCount, availableWidth, sectionTrailing);
 		const sectionBarWidth = Math.min(sectionColumnWidth, BAR_WIDTH_MAX);
 
-		for (const { group, sortedLimits, sortedReports, amountText } of renderableGroups) {
+		each(renderableGroups, ({ group, sortedLimits, sortedReports, amountText }) => {
 			const status = resolveAggregateStatus(sortedLimits);
 			const statusIcon = resolveStatusIcon(status, uiTheme);
 
 			const windowSuffix = formatWindowSuffix(group.label, group.windowLabel, uiTheme);
 			lines.push(`${statusIcon} ${bold(group.label)} ${windowSuffix}`.trim());
 			if (provider === "google-ai-ultra") {
-				for (const [index, limit] of sortedLimits.entries()) {
+				each(sortedLimits.entries(), ([index, limit]) => {
 					const report = sortedReports[index]!;
 					const label = sanitizeText(
 						formatAccountLabel(limit, report, providerReports, index).replace(/[\r\n\t]+/g, " "),
@@ -3096,10 +3145,11 @@ export function renderUsageReports(
 					lines.push(`  ${bar}${stacked ? "\n  " : " "}${uiTheme.fg(color, allowance)}`);
 					const reset = resolveResetRange([limit], nowMs);
 					if (reset) lines.push(`  ${uiTheme.fg("dim", reset)}`);
-					for (const line of formatModelShares(limit))
+					each(formatModelShares(limit), line => {
 						lines.push(`  ${truncateToWidth(line, availableWidth - 2)}`);
-				}
-				continue;
+					});
+				});
+				return;
 			}
 			const accountLabels = formatAccountHeaderRow(
 				sortedLimits,
@@ -3125,11 +3175,11 @@ export function renderUsageReports(
 					`  ${uiTheme.fg("dim", replaceTabs(truncateToWidth(sanitizeText(notes.map(n => n.replace(/[\r\n]+/g, " ")).join(" • ")), 110)))}`.trimEnd(),
 				);
 			}
-		}
+		});
 
 		// Render accounts with no rate limits (e.g. business/enterprise plans).
 		const unlimitedReports = providerReports.filter(report => report.limits.length === 0);
-		for (const report of unlimitedReports) {
+		each(unlimitedReports, report => {
 			const label = formatUnlimitedReportLabel(report, providerReports, 0);
 			const tier = report.provider === "openai-codex" ? undefined : report.metadata?.planType;
 			const tierSuffix = typeof tier === "string" && tier ? ` ${uiTheme.fg("dim", `(${tier})`)}` : "";
@@ -3137,9 +3187,9 @@ export function renderUsageReports(
 			lines.push(
 				`${uiTheme.fg("success", uiTheme.symbols.symbol("status.success"))} ${label}${daybreakSuffix}${tierSuffix} ${uiTheme.fg("dim", "-- no limits")}`,
 			);
-		}
+		});
 		// No per-provider footer; global header shows last check.
-	}
+	});
 
 	return lines.join("\n");
 }

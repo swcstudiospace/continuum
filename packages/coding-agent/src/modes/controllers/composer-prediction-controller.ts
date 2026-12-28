@@ -23,6 +23,7 @@ import {
 	recordPredictionResolved,
 	recordPredictionShown,
 } from "./composer-prediction-telemetry";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * The message a prediction is keyed on: the last one that reaches the model and is not an advisor
@@ -32,10 +33,24 @@ import {
  */
 function predictionAnchor(session: AgentViewSession): AgentMessage | undefined {
 	const messages = session.messages;
-	for (let i = messages.length - 1; i >= 0; i--) {
-		const message = messages[i];
-		if (isAdvisorCard(message) || isExcludedFromContext(message) || isEvalStateContext(message)) continue;
-		return message;
+	{
+		let cursor = messages.length - 1;
+		const spin = (i: number, budget: number): Returned<AgentMessage | undefined> | Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			const message = messages[i];
+			if (isAdvisorCard(message) || isExcludedFromContext(message) || isEvalStateContext(message)) {
+				if (budget === 0) {
+					cursor = i - 1;
+					return;
+				}
+				return spin(i - 1, budget - 1);
+			}
+			return returning(message);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return undefined;
 }
@@ -105,63 +120,76 @@ export class ComposerPredictionController {
 		const session = this.#ctx.viewSession;
 		if (session.isStreaming || session.isCompacting || this.#ctx.composer.text()) return;
 		const branch = session.sessionManager.getBranch();
-		for (let index = branch.length - 1; index >= 0; index--) {
-			const entry = branch[index]!;
-			// The same rows `predictionAnchor` looks past, in either persisted form.
-			if (entry.type === "message") {
-				if (
-					!isAdvisorCard(entry.message) &&
-					!isExcludedFromContext(entry.message) &&
-					!isEvalStateContext(entry.message)
-				) {
-					return;
-				}
-			} else if (entry.type === "custom_message") {
-				if (
-					entry.customType !== "advisor" &&
-					entry.customType !== EVAL_STATE_CONTEXT_TYPE &&
-					!entry.excludeFromContext
-				) {
-					return;
-				}
-			} else if (entry.type === "compaction" || entry.type === "branch_summary" || entry.type === "reset_boundary") {
-				return;
-			} else if (entry.type === "model_usage" && entry.purpose === COMPOSER_PREDICTION_USAGE_PURPOSE) {
-				// A missing, failed, declined or never-offered latest reply must not revive an older prediction.
-				// Records written before `offered` existed are taken at their reply.
-				if (
-					entry.stopReason !== "stop" ||
-					entry.activeLeafId !== undefined ||
-					entry.completion?.offered === false ||
-					!entry.completion?.reply
-				) {
-					return;
-				}
-				const alternatives = cfgComposerPredictionAlternatives.get(this.#ctx.settings);
-				// Legacy records do not say whether newlines separated alternatives or wrapped one reply.
-				if (!alternatives && /[\r\n]/.test(entry.completion.reply.trim())) return;
-				const choices = parseComposerPredictionReply(entry.completion.reply, alternatives);
-				if (!choices) return;
-				// Set before the signal: the composer re-reads `choices`, which checks this branch.
-				this.#restoredBranch = {
-					entryId: entry.id,
-					leafId: session.sessionManager.getLeafId(),
-					current: true,
-				};
-				this.#prediction.set({
-					choices,
-					source: {
-						session,
-						lastMessage: predictionAnchor(session),
-						sessionId: session.sessionManager.getSessionId(),
-						leafId: entry.parentId,
-						model: `${entry.provider}/${entry.model}`,
-					},
-					shownAt: undefined,
-					acceptDelayMs: undefined,
-					rank: undefined,
+		{
+			let index = branch.length - 1;
+			{
+				const walked1 = unfold(() => {
+					if (!(index >= 0)) return BREAK;
+					const entry = branch[index]!;
+					// The same rows `predictionAnchor` looks past, in either persisted form.
+					if (entry.type === "message") {
+						if (
+							!isAdvisorCard(entry.message) &&
+							!isExcludedFromContext(entry.message) &&
+							!isEvalStateContext(entry.message)
+						) {
+							return returning(undefined);
+						}
+					} else if (entry.type === "custom_message") {
+						if (
+							entry.customType !== "advisor" &&
+							entry.customType !== EVAL_STATE_CONTEXT_TYPE &&
+							!entry.excludeFromContext
+						) {
+							return returning(undefined);
+						}
+					} else if (
+						entry.type === "compaction" ||
+						entry.type === "branch_summary" ||
+						entry.type === "reset_boundary"
+					) {
+						return returning(undefined);
+					} else if (entry.type === "model_usage" && entry.purpose === COMPOSER_PREDICTION_USAGE_PURPOSE) {
+						// A missing, failed, declined or never-offered latest reply must not revive an older prediction.
+						// Records written before `offered` existed are taken at their reply.
+						if (
+							entry.stopReason !== "stop" ||
+							entry.activeLeafId !== undefined ||
+							entry.completion?.offered === false ||
+							!entry.completion?.reply
+						) {
+							return returning(undefined);
+						}
+						const alternatives = cfgComposerPredictionAlternatives.get(this.#ctx.settings);
+						// Legacy records do not say whether newlines separated alternatives or wrapped one reply.
+						if (!alternatives && /[\r\n]/.test(entry.completion.reply.trim())) return returning(undefined);
+						const choices = parseComposerPredictionReply(entry.completion.reply, alternatives);
+						if (!choices) return returning(undefined);
+						// Set before the signal: the composer re-reads `choices`, which checks this branch.
+						this.#restoredBranch = {
+							entryId: entry.id,
+							leafId: session.sessionManager.getLeafId(),
+							current: true,
+						};
+						this.#prediction.set({
+							choices,
+							source: {
+								session,
+								lastMessage: predictionAnchor(session),
+								sessionId: session.sessionManager.getSessionId(),
+								leafId: entry.parentId,
+								model: `${entry.provider}/${entry.model}`,
+							},
+							shownAt: undefined,
+							acceptDelayMs: undefined,
+							rank: undefined,
+						});
+						return returning(undefined);
+					}
+
+					index--;
 				});
-				return;
+				if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 			}
 		}
 	}

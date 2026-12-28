@@ -46,6 +46,7 @@ import { stableKey } from "./format";
 import type { SheetAttributes } from "../sheet";
 import { matchesSelectCancel, selectKeyId } from "../../../config/keybindings/matchers";
 import { QuietButton } from "../panels/common";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One async job as the session snapshots it. */
 export interface JobsPanelJob {
@@ -219,7 +220,9 @@ export function JobsPanel(props: JobsPanelProps): JSXNode {
 		}
 		const rows = buildJobTree(listed, jobs.agents ?? [], jobs.rootId);
 		const selectable: JobsPanelJob[] = [];
-		for (const row of rows) if (row.kind === "job") selectable.push(row.job);
+		each(rows, row => {
+			if (row.kind === "job") selectable.push(row.job);
+		});
 		return { rows, jobs: selectable, running };
 	});
 

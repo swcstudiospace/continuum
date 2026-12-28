@@ -13,6 +13,7 @@ import { bindingGlyph, boxRows, keyLabels, plainText, propsOf, selectNavGlyphs, 
 import { findNode } from "../../node-tree";
 import { appApproveKeys } from "../../../config/keybindings/matchers";
 import { expandKeyLabel } from "../../keys/hints";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const DETAIL_ROWS = 8;
 
@@ -45,7 +46,9 @@ defineRolePainter("col", "omp.approval", (node, cx): Block => {
 	const content: string[] = [];
 	if (lines.length === 0) content.push("");
 	else if (lines.length <= DETAIL_ROWS)
-		for (const line of lines) content.push(truncate(line, inner, theme.symbols.ellipsis));
+		each(lines, line => {
+			content.push(truncate(line, inner, theme.symbols.ellipsis));
+		});
 	else {
 		const start = Math.max(0, Math.min(term.offset ?? 0, lines.length - DETAIL_ROWS));
 		const thumb = Math.max(1, Math.floor((DETAIL_ROWS * DETAIL_ROWS) / lines.length));
@@ -57,7 +60,7 @@ defineRolePainter("col", "omp.approval", (node, cx): Block => {
 	}
 	const choices = findNode(node, child => child.key() === "choices");
 	const selected = choices ? propsOf<TspListProps>(choices).selected : undefined;
-	for (const choice of choices?.children() ?? []) {
+	each(choices?.children() ?? [], choice => {
 		const props = propsOf<TspItemProps & { tone?: string }>(choice);
 		let label = plainText(props.label);
 		const id = choice.key();
@@ -70,7 +73,7 @@ defineRolePainter("col", "omp.approval", (node, cx): Block => {
 				),
 			);
 		else content.push(`  ${label}`);
-	}
+	});
 	const approve = `${keyLabels(theme, appApproveKeys())} approve`;
 	const deny = `${bindingGlyph("tui.select.cancel", "escape", theme)} deny`;
 	// Strict: Enter and the arrows answer nothing, so only the approve and deny keys are hinted.

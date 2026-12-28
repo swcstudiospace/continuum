@@ -22,6 +22,7 @@ import { idleCountdown } from "./countdown";
 import { Block, tspSpans } from "./html-form";
 import { type MediaState, pictureRowLimit } from "./media";
 import { GO_ACT, type SwipeDeckModel, type Verdict } from "./swipe-model";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface SwipeDeckProps {
 	readonly model: SwipeDeckModel;
@@ -126,12 +127,12 @@ function verdictSpans(model: SwipeDeckModel, index: number, verdict: Verdict): T
 function tallySpans(model: SwipeDeckModel): TspSpan[] {
 	const tally = model.tally();
 	const spans: TspSpan[] = [];
-	for (const verdict of ["yes", "no", "skip"] as const) {
-		if (tally[verdict] === 0) continue;
+	each(["yes", "no", "skip"] as const, verdict => {
+		if (tally[verdict] === 0) return;
 		if (spans.length > 0) spans.push({ s: "muted", t: " · " });
 		const label = verdict === "skip" ? "skipped" : model.label(verdict);
 		spans.push({ s: TONE[verdict], t: `${tally[verdict]} ${label}` });
-	}
+	});
 	return spans;
 }
 

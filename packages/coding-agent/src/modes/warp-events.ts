@@ -6,6 +6,7 @@ import { writeTerminalSequence } from "@oh-my-pi/pi-tui/driver/session";
 import { VERSION } from "@oh-my-pi/pi-utils/dirs";
 import type { ExtensionContext, ExtensionFactory } from "../extensibility/extensions/types";
 import { isSilentAbort, isUserInterruptAbort, SKILL_PROMPT_MESSAGE_TYPE } from "../session/messages";
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const WARP_CLI_AGENT_PROTOCOL_VERSION = 1;
 const WARP_CLI_AGENT_SENTINEL = "warp://cli-agent";
@@ -90,42 +91,56 @@ type LastAssistantStop = {
 };
 
 function lastAssistantStop(messages: readonly AgentMessage[]): LastAssistantStop {
-	for (let index = messages.length - 1; index >= 0; index--) {
-		const message = messages[index];
-		if (message.role !== "assistant") continue;
+	{
+		let cursor = messages.length - 1;
+		const spin = (index: number, budget: number): Returned<LastAssistantStop> | Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const message = messages[index];
+			if (message.role !== "assistant") {
+				if (budget === 0) {
+					cursor = index - 1;
+					return;
+				}
+				return spin(index - 1, budget - 1);
+			}
 
-		const text = message.content
-			.filter(content => content.type === "text")
-			.map(content => content.text)
-			.join("");
+			const text = message.content
+				.filter(content => content.type === "text")
+				.map(content => content.text)
+				.join("");
 
-		let response = "";
-		if (text.length > 0) {
-			response = text;
-		} else {
-			const errorMessage = message.errorMessage;
-			if (typeof errorMessage === "string" && errorMessage.length > 0 && !isSilentAbort(message)) {
-				if (message.stopReason === "error") {
-					response = errorMessage;
-				} else if (message.stopReason === "aborted" && !isUserInterruptAbort(message)) {
-					response = errorMessage;
+			let response = "";
+			if (text.length > 0) {
+				response = text;
+			} else {
+				const errorMessage = message.errorMessage;
+				if (typeof errorMessage === "string" && errorMessage.length > 0 && !isSilentAbort(message)) {
+					if (message.stopReason === "error") {
+						response = errorMessage;
+					} else if (message.stopReason === "aborted" && !isUserInterruptAbort(message)) {
+						response = errorMessage;
+					}
 				}
 			}
-		}
 
-		if (message.stopReason === "error") {
-			return { response, event: "stop_failure", error_type: "error" };
+			if (message.stopReason === "error") {
+				return returning({ response, event: "stop_failure", error_type: "error" });
+			}
+			if (
+				message.stopReason === "aborted" &&
+				!isSilentAbort(message) &&
+				!isUserInterruptAbort(message) &&
+				typeof message.errorMessage === "string" &&
+				message.errorMessage.length > 0
+			) {
+				return returning({ response, event: "stop_failure", error_type: "aborted" });
+			}
+			return returning({ response, event: "stop" });
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
-		if (
-			message.stopReason === "aborted" &&
-			!isSilentAbort(message) &&
-			!isUserInterruptAbort(message) &&
-			typeof message.errorMessage === "string" &&
-			message.errorMessage.length > 0
-		) {
-			return { response, event: "stop_failure", error_type: "aborted" };
-		}
-		return { response, event: "stop" };
 	}
 	return { response: "", event: "stop" };
 }
@@ -133,11 +148,11 @@ function lastAssistantStop(messages: readonly AgentMessage[]): LastAssistantStop
 function truncateEventText(text: string): string {
 	let end = 0;
 	let count = 0;
-	for (const codePoint of text) {
-		if (count === 200) break;
+	first(text, codePoint => {
+		if (count === 200) return BREAK;
 		end += codePoint.length;
 		count++;
-	}
+	});
 	return text.slice(0, end);
 }
 

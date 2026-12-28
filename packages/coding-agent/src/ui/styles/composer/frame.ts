@@ -16,6 +16,7 @@ import { sgrPair } from "@oh-my-pi/pi-tui/text/ansi";
 import { visibleWidth } from "@oh-my-pi/pi-tui/text/width";
 import { fgSgr } from "@oh-my-pi/pi-tui/theme/color";
 import { type ComposerChromeContext, type ComposerStatus, caretOverflow, composerShape } from "./shapes";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Terminal-only facts of the composer node (its `term` prop). */
 export type ComposerTerm = {
@@ -96,27 +97,38 @@ function paintComposer(node: UiNode, cx: PaintContext): Block {
 	let cursor: Cell | undefined;
 	const fieldRows = block.rows.length > 0 ? block.rows : [""];
 	const imeSafeCursorTail = term.imeSafeCursor === true && shape.sideBorders;
-	for (let i = 0; i < fieldRows.length; i++) {
-		const text = fieldRows[i]!;
-		const width = visibleWidth(text);
-		const rendered = shape.row({
-			...chrome,
-			text,
-			pad: " ".repeat(Math.max(0, contentWidth - width)),
-			gutter: i === 0 ? gutter : " ".repeat(gutterWidth),
-			first: i === 0,
-			last: i === fieldRows.length - 1,
-			imeSafeCursorTail: i === fieldRows.length - 1 && imeSafeCursorTail,
-			overflow: Math.max(0, width - contentWidth),
-		});
-		const textFirst = Array.isArray(rendered);
-		if (block.cursor?.row === i) {
-			cursor = {
-				row: rows.length + (textFirst ? 0 : rendered.textRow),
-				col: side + gutterWidth + block.cursor.col,
-			};
-		}
-		rows.push(...(textFirst ? rendered : rendered.rows));
+	{
+		let cursor2 = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < fieldRows.length)) return BREAK;
+			const text = fieldRows[i]!;
+			const width = visibleWidth(text);
+			const rendered = shape.row({
+				...chrome,
+				text,
+				pad: " ".repeat(Math.max(0, contentWidth - width)),
+				gutter: i === 0 ? gutter : " ".repeat(gutterWidth),
+				first: i === 0,
+				last: i === fieldRows.length - 1,
+				imeSafeCursorTail: i === fieldRows.length - 1 && imeSafeCursorTail,
+				overflow: Math.max(0, width - contentWidth),
+			});
+			const textFirst = Array.isArray(rendered);
+			if (block.cursor?.row === i) {
+				cursor = {
+					row: rows.length + (textFirst ? 0 : rendered.textRow),
+					col: side + gutterWidth + block.cursor.col,
+				};
+			}
+			rows.push(...(textFirst ? rendered : rendered.rows));
+
+			if (budget === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor2, 64));
 	}
 	const bottom = shape.bottom?.(chrome);
 	if (bottom !== undefined) rows.push(bottom);

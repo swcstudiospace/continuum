@@ -19,6 +19,7 @@ import { displayPath } from "./file-common";
 import { type GroupedLinks, groupedLinks, keptGroupedLines, ParseIssues, walkGroupedOutput } from "./grouped-output";
 import { registerToolPresenter } from "./registry";
 import { countText } from "./search-common";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** ast-edit call args, as the model sent them: the presenter checks `ops`/`paths` are arrays before use. */
 export interface AstEditArgs {
@@ -125,22 +126,22 @@ interface FileChanges {
 function parseChanges(lines: readonly string[]): FileChanges[] {
 	const files: FileChanges[] = [];
 	let file: FileChanges | undefined;
-	for (const event of walkGroupedOutput(lines)) {
+	each(walkGroupedOutput(lines), event => {
 		if (event.kind !== "line") {
 			if (file && file.lines.length > 0) files.push(file);
 			file = event.kind === "file" ? { path: event.path, lines: [], added: 0, removed: 0 } : undefined;
-			continue;
+			return;
 		}
-		if (!file) continue;
+		if (!file) return;
 		const change = CHANGE_ROW.exec(event.text);
-		if (!change) continue;
+		if (!change) return;
 		const n = Number.parseInt(change[2]!, 10);
 		if (file.lastOld === undefined || n > file.lastOld + 1 || n < file.lastOld) file.lines.push(`@@ -${n} +${n} @@`);
 		file.lastOld = n;
 		if (change[1] === "+") file.added++;
 		else if (change[1] === "-") file.removed++;
 		file.lines.push(`${change[1]}${change[3]}`);
-	}
+	});
 	if (file && file.lines.length > 0) files.push(file);
 	return files;
 }
@@ -254,10 +255,10 @@ export const astEditPresenter: ToolPresenter<AstEditArgs, AstEditDetails> = {
 		const fileCount = Math.max(details?.filesTouched ?? 0, files.length);
 		let added = 0;
 		let removed = 0;
-		for (const file of files) {
+		each(files, file => {
 			added += file.added;
 			removed += file.removed;
-		}
+		});
 		const single = fileCount === 1 && files.length === 1 ? files[0] : undefined;
 		// A partial result grows only its last file.
 		const growing = state.isPartial && !state.cancelled ? files.at(-1) : undefined;

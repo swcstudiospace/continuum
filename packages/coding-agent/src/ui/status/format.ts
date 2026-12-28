@@ -11,6 +11,7 @@ import { shortenPath } from "../../utils/render-utils";
 import { type AiuTotals, formatAiuCredits } from "../../session/aiu-billing";
 import type { SessionSpend } from "../../session/session-entries";
 import type { StatusContext } from "./facts";
+import { type Returned, BREAK, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** How full the context window reads. */
 export type ContextLevel = "normal" | "warning" | "purple" | "error";
@@ -24,9 +25,16 @@ const CONTEXT_LEVELS: readonly { level: ContextLevel; percent: number; tokens: n
 
 export function contextLevel(percent: number, window: number): ContextLevel {
 	if (!Number.isFinite(percent) || percent <= 0) return "normal";
-	for (const { level, percent: atPercent, tokens } of CONTEXT_LEVELS) {
-		const start = Number.isFinite(window) && window > 0 ? Math.min(atPercent, (tokens / window) * 100) : atPercent;
-		if (percent >= start) return level;
+	{
+		const walked = first(
+			CONTEXT_LEVELS,
+			({ level, percent: atPercent, tokens }): Returned<ContextLevel> | undefined => {
+				const start =
+					Number.isFinite(window) && window > 0 ? Math.min(atPercent, (tokens / window) * 100) : atPercent;
+				if (percent >= start) return returning(level);
+			},
+		);
+		if (walked) return walked.value;
 	}
 	return "normal";
 }
@@ -163,22 +171,22 @@ export function displayCwd(
 	let text = cwd;
 	let scratch = false;
 	if (options.strip) {
-		for (const root of scratchRoots(home)) {
+		first(scratchRoots(home), root => {
 			const relative = within(root, dir);
 			if (relative !== null) {
 				scratch = true;
 				text = relative || cwd;
-				break;
+				return BREAK;
 			}
-		}
+		});
 		if (!scratch) {
-			for (const root of [path.join(home, "Projects"), path.join(home, "repos"), "/work"]) {
+			first([path.join(home, "Projects"), path.join(home, "repos"), "/work"], root => {
 				const relative = within(path.resolve(root), dir);
 				if (relative) {
 					text = relative;
-					break;
+					return BREAK;
 				}
-			}
+			});
 		}
 	}
 	return { text: options.abbreviate ? shortenPath(text, home) : text, scratch };

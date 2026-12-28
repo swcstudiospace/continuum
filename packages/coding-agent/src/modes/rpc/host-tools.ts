@@ -12,6 +12,7 @@ import type {
 	RpcHostToolUpdate,
 } from "./rpc-types";
 import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 type RpcHostToolOutput = (frame: RpcHostToolCallRequest | RpcHostToolCancelRequest) => void;
 
@@ -154,8 +155,8 @@ export class RpcHostToolBridge {
 		if (!this.#closedError) this.#closedError = new Error(message);
 		const pendingCalls = Array.from(this.#pendingCalls.values());
 		this.#pendingCalls.clear();
-		for (const pending of pendingCalls) {
-			pending.reject(this.#closedError);
-		}
+		each(pendingCalls, pending => {
+			pending.reject(this.#closedError!);
+		});
 	}
 }

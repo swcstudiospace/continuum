@@ -30,6 +30,7 @@ import * as postmortem from "@oh-my-pi/pi-utils/postmortem";
 import { openSqliteDatabaseSync } from "@oh-my-pi/pi-utils/sqlite";
 import type { ComposerThemePreferences } from "../view-model/prompt/composer-cache";
 import { parseStatusPrediction, type StatusPrediction } from "./status-prediction";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Bump whenever a payload format changes; older stores are cleared on open. */
 const FORMAT_VERSION = 3;
@@ -202,10 +203,10 @@ export class StartupCache {
 		const own = new Map<string, string>();
 		const anyProject = new Map<string, string>();
 		try {
-			for (const row of this.#select.all(project, ANY_PROJECT)) {
+			each(this.#select.all(project, ANY_PROJECT), row => {
 				(row.project === project ? own : anyProject).set(row.kind, row.value);
 				this.#known.set(knownKey(row.kind, row.project), row.value);
-			}
+			});
 		} catch (error) {
 			logger.debug("startup cache read failed", { error: String(error) });
 		}
@@ -239,9 +240,13 @@ export class StartupCache {
 		if (projects.every(project => this.#known.get(knownKey(kind, project)) === json)) return;
 		try {
 			this.#db.transaction(() => {
-				for (const project of projects) this.#upsert.run(project, kind, json);
+				each(projects, project => {
+					this.#upsert.run(project, kind, json);
+				});
 			})();
-			for (const project of projects) this.#known.set(knownKey(kind, project), json);
+			each(projects, project => {
+				this.#known.set(knownKey(kind, project), json);
+			});
 		} catch (error) {
 			logger.debug("startup cache write failed", { error: String(error) });
 		}

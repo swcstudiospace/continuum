@@ -8,15 +8,16 @@ import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@
 import { visibleWidth } from "@oh-my-pi/pi-tui/text/width";
 import { appendPictures } from "../panels/btw-pictures";
 import { propsOf, roleOf } from "../panels/common";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 function paintWithoutImages(child: UiNode, cx: PaintContext, width: number): readonly string[] {
 	if (roleOf(child) === "omp.user.images") return [];
 	if (roleOf(child) !== "omp.btw.aside.turn") return cx.paint(child, width).rows;
 	const rows: string[] = [];
-	for (const part of child.children()) {
-		if (roleOf(part) === "omp.user.images") continue;
+	each(child.children(), part => {
+		if (roleOf(part) === "omp.user.images") return;
 		rows.push(...cx.paint(part, width).rows);
-	}
+	});
 	return rows;
 }
 
@@ -28,9 +29,11 @@ defineRolePainter("col", "omp.btw.aside", (node, cx): Block => {
 	const rail = theme.fg(propsOf<{ tone?: string }>(node).tone === "success" ? "success" : "accent", glyph);
 	const inner = Math.max(1, cx.width - visibleWidth(glyph));
 	const rows: string[] = [];
-	for (const child of node.children()) {
-		for (const row of paintWithoutImages(child, cx, inner)) rows.push(`${rail}${row}`);
-	}
+	each(node.children(), child => {
+		each(paintWithoutImages(child, cx, inner), row => {
+			rows.push(`${rail}${row}`);
+		});
+	});
 	if (rows.length === 0) return EMPTY_BLOCK;
 	return appendPictures(node, cx, rows) ? { rows, fittable: true } : { rows };
 });

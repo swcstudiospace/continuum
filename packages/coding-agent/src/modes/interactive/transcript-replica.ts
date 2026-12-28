@@ -22,6 +22,7 @@ import { type Shell, showsAnything, Transcript, type TranscriptBlock, ViewList }
 import type { ReplayContext, ReplayTarget } from "../utils/ui-helpers";
 import type { MessageFaceEnv } from "./messages";
 import { type DisplayFlags, TranscriptPresenter } from "./transcript";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One selectable item of a replica: an entry and the blocks that draw it. */
 export interface ReplicaTurn {
@@ -125,34 +126,36 @@ export class TranscriptReplica {
 		};
 
 		const replayed: { readonly entry: TranscriptEntryLike; readonly message: AgentMessage }[] = [];
-		for (const entry of entries) {
+		each(entries, entry => {
 			const message = transcriptEntryMessage(entry);
 			if (message) replayed.push({ entry, message });
-		}
+		});
 		const steps = host.replaySteps(target, { messages: replayed.map(item => item.message), clipped });
 		const turns: MutableTurn[] = [];
 		const seen = new Set<TranscriptBlock>();
-		for (const { entry, message } of replayed) {
+		each(replayed, ({ entry, message }) => {
 			head = [];
 			own = false;
 			// One step replays one message; the last also closes the replay (trailing usage row, open groups).
 			steps.next();
 			const blocks = transcript.blocks();
 			const added = blocks.filter(block => !seen.has(block));
-			for (const block of added) seen.add(block);
+			each(added, block => {
+				seen.add(block);
+			});
 			const previous = turns.at(-1);
 			if (message.role === "toolResult" && previous) {
 				previous.entryId = entry.id;
 				previous.entries.push(entry);
 				previous.blocks.push(...added);
-				continue;
+				return;
 			}
 			const above = new Set(head);
 			if (previous && head.length > 0 && blocks[blocks.indexOf(head[0]!) - 1] === previous.blocks.at(-1)) {
 				previous.blocks.push(...head);
 			}
 			const mine = added.filter(block => !above.has(block));
-			if (mine.length === 0) continue;
+			if (mine.length === 0) return;
 			turns.push({
 				entryId: entry.id,
 				turnId: entry.id,
@@ -160,10 +163,12 @@ export class TranscriptReplica {
 				entries: [entry],
 				blocks: mine,
 			});
-		}
+		});
 		// A block a later call displaced (a superseded `wait` poll) is gone from its turn too.
 		const kept = new Set(transcript.blocks());
-		for (const turn of turns) turn.blocks = turn.blocks.filter(block => kept.has(block));
+		each(turns, turn => {
+			turn.blocks = turn.blocks.filter(block => kept.has(block));
+		});
 		this.turns = turns;
 	}
 

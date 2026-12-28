@@ -19,6 +19,7 @@ import { hyperlink } from "@oh-my-pi/pi-tui/text/osc";
 import { replaceTabs } from "@oh-my-pi/pi-tui/text/width";
 import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import { termOf } from "./fill";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The narrowest URL chunk: below it the terminal is unusable, but every character still shows. */
 const MIN_WRAP_WIDTH = 16;
@@ -43,8 +44,16 @@ function urlRows(theme: Theme, label: string, url: string, width: number, hyperl
 	if (1 + label.length + 1 + sanitized.length <= effective)
 		return [` ${theme.fg("muted", `${label} ${link(sanitized)}`)}`];
 	const rows = [` ${theme.fg("muted", label)}`];
-	for (let i = 0; i < sanitized.length; i += effective)
-		rows.push(theme.fg("muted", link(sanitized.slice(i, i + effective))));
+	{
+		let i = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(i < sanitized.length)) return BREAK;
+			rows.push(theme.fg("muted", link(sanitized.slice(i, i + effective))));
+			i += effective;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
 	return rows;
 }
 

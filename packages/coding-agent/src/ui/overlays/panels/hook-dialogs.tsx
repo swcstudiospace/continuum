@@ -47,6 +47,7 @@ import {
 import { kbdOf } from "../../keys/hints";
 import { type DialogVim, UndoHistory, VimEditor } from "../../composer/vim-editor";
 import { keyTitle } from "../../styles/panels/common";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A title split into its heading line and the detail under it. */
 function splitTitle(title: string): { head: string; detail?: string } {
@@ -89,7 +90,9 @@ export interface HookInputProps {
 /** Mask of a secret value, one bullet per character. */
 const mask = (text: string) => {
 	let length = 0;
-	for (const _ of text) length++;
+	each(text, _ => {
+		length++;
+	});
 	return "•".repeat(length);
 };
 
@@ -238,12 +241,12 @@ const DEFAULT_MAX_LINES = 18;
 function widenOverMarkers(edit: TextEdit, text: string, images: number): TextEdit {
 	if (edit.text !== "" || edit.from >= edit.to) return edit;
 	let { from, to } = edit;
-	for (const range of visionMarkerRanges(text, images)) {
+	each(visionMarkerRanges(text, images), range => {
 		if (range.from < to && range.to > from) {
 			from = Math.min(from, range.from);
 			to = Math.max(to, range.to);
 		}
-	}
+	});
 	return from === edit.from && to === edit.to ? edit : { ...edit, from, to, cursor: from };
 }
 
@@ -343,7 +346,9 @@ export function HookEditor(props: HookEditorProps & { readonly ref?: (handle: Ho
 		}
 		const paths = extractImagePastePathsFromText(text);
 		if (!paths || !options.onPasteImagePath) return false;
-		for (const path of paths) void options.onPasteImagePath(path);
+		each(paths, path => {
+			void options.onPasteImagePath!(path);
+		});
 		return true;
 	};
 	// `@` paths, from the composer's completion source: a popup under the caret, the selected path's rest as ghost text.
@@ -395,7 +400,19 @@ export function HookEditor(props: HookEditorProps & { readonly ref?: (handle: Ho
 		const { lines, line: row, col } = position(open.at);
 		const result = provider.applyCompletion(lines, row, col, item, open.prefix);
 		let cursor = result.cursorCol;
-		for (let i = 0; i < result.cursorLine; i++) cursor += result.lines[i]!.length + 1;
+		{
+			let cursor2 = 0;
+			const spin = (i: number, budget: number): Break | undefined => {
+				if (!(i < result.cursorLine)) return BREAK;
+				cursor += result.lines[i]!.length + 1;
+				if (budget === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			};
+			unfold(() => spin(cursor2, 64));
+		}
 		edit({ text: result.lines.join("\n"), cursor });
 		result.onApplied?.();
 		// A directory keeps completing into itself; a file's trailing space ends the token and closes it.

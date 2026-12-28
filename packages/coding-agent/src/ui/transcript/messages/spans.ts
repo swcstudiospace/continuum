@@ -5,6 +5,7 @@
  */
 import { sgrParams, tokens } from "@oh-my-pi/pi-tui/text/ansi";
 import type { TspSpan } from "@oh-my-pi/pi-wire";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const ATTRIBUTE_TOKENS: Readonly<Record<number, string>> = {
 	1: "strong",
@@ -41,23 +42,34 @@ export function ansiSpans(styled: string): TspSpan[] {
 		}
 		spans.push(style ? { t: text, s: style } : { t: text });
 	};
-	for (const token of tokens(styled)) {
+	each(tokens(styled), token => {
 		if (!token.escape) {
 			push(token.text);
-			continue;
+			return;
 		}
 		const params = sgrParams(token.text);
-		if (params === undefined) continue;
+		if (params === undefined) return;
 		const parts = params.split(";");
-		for (let i = 0; i < parts.length; i++) {
-			const raw = parts[i]!;
-			const code = raw === "" ? 0 : Number(raw);
-			// Extended colors carry their own parameters (`38;5;n`, `38;2;r;g;b`).
-			if (code === 38 || code === 48 || code === 58) i += parts[i + 1] === "5" ? 2 : parts[i + 1] === "2" ? 4 : 0;
-			else if (code === 0) active.clear();
-			else if (ATTRIBUTE_TOKENS[code] !== undefined) active.add(code);
-			else for (const off of ATTRIBUTE_OFF[code] ?? []) active.delete(off);
+		{
+			let i = 0;
+			const spin = (budget: number): Break | undefined => {
+				if (!(i < parts.length)) return BREAK;
+				const raw = parts[i]!;
+				const code = raw === "" ? 0 : Number(raw);
+				// Extended colors carry their own parameters (`38;5;n`, `38;2;r;g;b`).
+				if (code === 38 || code === 48 || code === 58) i += parts[i + 1] === "5" ? 2 : parts[i + 1] === "2" ? 4 : 0;
+				else if (code === 0) active.clear();
+				else if (ATTRIBUTE_TOKENS[code] !== undefined) active.add(code);
+				else
+					each(ATTRIBUTE_OFF[code] ?? [], off => {
+						active.delete(off);
+					});
+
+				i++;
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
-	}
+	});
 	return spans;
 }

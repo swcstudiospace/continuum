@@ -29,6 +29,7 @@ import {
 	scrolledBody,
 	windowStart,
 } from "./review-frame";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The face at one width. */
 export interface AnnotationFrame {
@@ -84,10 +85,10 @@ function sourceBody(model: AnnotationReviewModel, width: number, cursor: number,
 	const notes: readonly { readonly sourceIndex: number; readonly annotation: { scope: string; note: string } }[] = text
 		? model.textNotes
 		: model.notes.filter(entry => entry.fileIndex === model.fileIndex);
-	for (const entry of notes) {
+	each(notes, entry => {
 		if (entry.annotation.scope === (text ? "text" : "file"))
 			lines.push(...callout(theme, entry.annotation.note, width, text ? "text note" : "file note"));
-	}
+	});
 	const syntax = model.sourceSyntax();
 	const nav = theme.symbols.symbol("nav.cursor");
 	/** Source line `sourceIndex` wrapped `room` wide, each row drawn by `draw`. */
@@ -97,10 +98,10 @@ function sourceBody(model: AnnotationReviewModel, width: number, cursor: number,
 		room: number,
 		draw: (piece: string, first: boolean, gutter: string, selected: boolean) => string,
 	) => {
-		for (const entry of notes) {
+		each(notes, entry => {
 			if (entry.sourceIndex === sourceIndex && entry.annotation.scope === "line")
 				lines.push(...callout(theme, entry.annotation.note, width));
-		}
+		});
 		rowBySource[sourceIndex] = lines.length;
 		const selected = model.focus === "diff" && sourceIndex === cursor;
 		const pieces = wrapChars(source, Math.max(1, room));
@@ -141,12 +142,12 @@ function sourceBody(model: AnnotationReviewModel, width: number, cursor: number,
 		return background;
 	};
 	let sourceIndex = 0;
-	for (const row of file.rows) {
+	each(file.rows, row => {
 		if (!isSourceRow(row)) {
 			lines.push(
 				truncate(theme.fg(row.kind === "hunk" ? "accent" : "dim", replaceTabs(sanitizeText(row.raw))), width, "…"),
 			);
-			continue;
+			return;
 		}
 		const kind = row.kind;
 		const number = kind === "removed" ? row.oldLine : (row.newLine ?? row.oldLine);
@@ -168,7 +169,7 @@ function sourceBody(model: AnnotationReviewModel, width: number, cursor: number,
 			return truncate(selected ? theme.bg("selectedBg", fit(line, width)) : line, width, "…");
 		});
 		sourceIndex++;
-	}
+	});
 	return { lines, rowBySource };
 }
 
@@ -183,11 +184,22 @@ export function viewportSource(
 	const bottom = top + Math.max(0, rows - 1);
 	let topSource = 0;
 	let lastVisible = 0;
-	for (let index = 1; index < rowBySource.length; index++) {
-		const row = rowBySource[index];
-		if (row === undefined || row > bottom) break;
-		lastVisible = index;
-		if (row <= top) topSource = index;
+	{
+		let cursor2 = 1;
+		const spin = (index: number, budget: number): Break | undefined => {
+			if (!(index < rowBySource.length)) return BREAK;
+			const row = rowBySource[index];
+			if (row === undefined || row > bottom) return BREAK;
+			lastVisible = index;
+			if (row <= top) topSource = index;
+
+			if (budget === 0) {
+				cursor2 = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		unfold(() => spin(cursor2, 64));
 	}
 	return toEnd && top >= max ? lastVisible : topSource;
 }
@@ -431,15 +443,43 @@ export function annotationFrame(
 	if (rail) {
 		const files = railRows(model, bodyRows + 1, sidebar, theme);
 		rows.push(frame.split(files[0] ?? "", header(model, bodyWidth, theme)));
-		for (let i = 0; i < bodyRows; i++) rows.push(frame.split(files[i + 1] ?? "", bodyLine(i)));
+		{
+			let cursor3 = 0;
+			const spin2 = (i: number, budget2: number): Break | undefined => {
+				if (!(i < bodyRows)) return BREAK;
+				rows.push(frame.split(files[i + 1] ?? "", bodyLine(i)));
+				if (budget2 === 0) {
+					cursor3 = i + 1;
+					return;
+				}
+				return spin2(i + 1, budget2 - 1);
+			};
+			unfold(() => spin2(cursor3, 64));
+		}
 	} else {
 		rows.push(frame.row(header(model, inner, theme)));
-		for (let i = 0; i < bodyRows; i++) rows.push(frame.row(bodyLine(i)));
+		{
+			let cursor4 = 0;
+			const spin3 = (i: number, budget3: number): Break | undefined => {
+				if (!(i < bodyRows)) return BREAK;
+				rows.push(frame.row(bodyLine(i)));
+				if (budget3 === 0) {
+					cursor4 = i + 1;
+					return;
+				}
+				return spin3(i + 1, budget3 - 1);
+			};
+			unfold(() => spin3(cursor4, 64));
+		}
 	}
 	rows.push(frame.close, frame.row(theme.style("strong", theme.fg("accent", statusText(model.mode)))));
-	for (const action of actionRows(model, theme)) rows.push(frame.row(action));
+	each(actionRows(model, theme), action => {
+		rows.push(frame.row(action));
+	});
 	rows.push(frame.divider);
-	for (const line of footer) rows.push(frame.row(line));
+	each(footer, line => {
+		rows.push(frame.row(line));
+	});
 	rows.push(frame.bottom);
 	if (rail) revealPath(model, rows, width, sidebar, bodyRows, theme);
 	return { rows, bodyRows, maxOffset, offset, rowBySource: body.rowBySource };

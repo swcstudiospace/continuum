@@ -547,6 +547,19 @@ import { composerBorderColor } from "./interactive/border-color";
 import { sharedStartupCache } from "./interactive/startup-cache";
 import { statusLineHost } from "./status-line-host";
 import { statusModel } from "../ui/status/facts";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	firstAsync,
+	forInKeys,
+	iterateAsync,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Settings with live UI side effects; one coalesced listener applies them so a bulk reload rebuilds once. */
 const cfgLiveUiSettings = combine({
@@ -787,17 +800,17 @@ function recoveredPrompt(
 	const images = [...(input.images ?? [])];
 	const links = images.map((_, i) => input.imageLinks?.[i]);
 	const messages: RichText[] = [richText];
-	for (const entry of input.followUps) {
+	each(input.followUps, entry => {
 		if (typeof entry === "string") {
 			messages.push(legacyTextToRichText(entry));
-			continue;
+			return;
 		}
 		messages.push(shiftImageAtoms(entry.richText, images.length, entry.images?.length ?? 0));
-		for (const image of entry.images ?? []) {
+		each(entry.images ?? [], image => {
 			images.push(image);
 			links.push(undefined);
-		}
-	}
+		});
+	});
 	return { richText: formatQueuedRichText(messages), images, links };
 }
 type PlanPreModelState = {
@@ -1023,9 +1036,9 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#syncJobWidgetsListener();
 		const running = this.session.getAsyncJobSnapshot()?.running ?? [];
 		const background = new Set<string>();
-		for (const job of running) {
+		each(running, job => {
 			if (job.agentId === undefined) background.add(job.id);
-		}
+		});
 		pills.jobsRunning.set(background.size);
 		pills.jobWidgets.set(this.session.getRunningJobWidgets().filter(entry => background.has(entry.id)));
 		this.statusLine.refreshJobs();
@@ -1046,10 +1059,10 @@ export class InteractiveMode implements InteractiveModeContext {
 	#syncJobLines(running: readonly AsyncJobSnapshotItem[]): void {
 		const manager = this.session.asyncJobManager;
 		const jobs: AsyncJob[] = [];
-		for (const entry of running) {
+		each(running, entry => {
 			const job = entry.agentId === undefined ? manager?.getJob(entry.id) : undefined;
 			if (job && !job.foreground) jobs.push(job);
-		}
+		});
 		const lines = jobLines(jobs, job => manager?.widgets?.view(job));
 		if (!sameJobLines(this.hud.jobs.lines.peek(), lines)) this.hud.jobs.lines.set(lines);
 	}
@@ -1221,7 +1234,9 @@ export class InteractiveMode implements InteractiveModeContext {
 	#releaseTray(): void {
 		this.#trayJobsListener?.unsubscribe();
 		this.#trayJobsListener = undefined;
-		for (const unsubscribe of this.#traySessionWatches.values()) unsubscribe();
+		each(this.#traySessionWatches.values(), unsubscribe => {
+			unsubscribe();
+		});
 		this.#traySessionWatches.clear();
 		if (this.#traySyncTimer) {
 			clearTimeout(this.#traySyncTimer);
@@ -1234,21 +1249,23 @@ export class InteractiveMode implements InteractiveModeContext {
 	/** Follow the registered live agents' sessions: a model or thinking switch rebuilds their cards. */
 	#watchTraySessions(): void {
 		const live = new Set<AgentSessionHandle>();
-		for (const ref of AgentRegistry.global().list()) if (ref.session) live.add(ref.session);
-		for (const [session, unsubscribe] of this.#traySessionWatches) {
-			if (live.has(session)) continue;
+		each(AgentRegistry.global().list(), ref => {
+			if (ref.session) live.add(ref.session);
+		});
+		each(this.#traySessionWatches, ([session, unsubscribe]) => {
+			if (live.has(session)) return;
 			unsubscribe();
 			this.#traySessionWatches.delete(session);
-		}
-		for (const session of live) {
-			if (this.#traySessionWatches.has(session)) continue;
+		});
+		each(live, session => {
+			if (this.#traySessionWatches.has(session)) return;
 			this.#traySessionWatches.set(
 				session,
 				session.subscribe(event => {
 					if (event.type === "model_changed" || event.type === "thinking_level_changed") this.#scheduleTraySync();
 				}),
 			);
-		}
+		});
 	}
 	/** Follow the main session's turn and calls for the tray's `main` prop. */
 	#followTrayMain(event: AgentSessionEvent): void {
@@ -2375,14 +2392,14 @@ export class InteractiveMode implements InteractiveModeContext {
 			const fields = /^\x1b\]7501;\?((?::[^\x07\x1b]*)?)(?:\x07|\x1b\\)$/u.exec(event.raw)?.[1];
 			if (fields === undefined) return true;
 			let states: string[] | undefined;
-			for (const pair of fields.split(":")) {
+			each(fields.split(":"), pair => {
 				const eq = pair.indexOf("=");
 				if (eq !== -1 && pair.slice(0, eq).trim() === "states")
 					states = pair
 						.slice(eq + 1)
 						.split(",")
 						.map(state => state.trim());
-			}
+			});
 			setProgramStatusSupported(states === undefined || (states.includes("working") && states.includes("blocked")));
 			return true;
 		});
@@ -2476,7 +2493,9 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	#clearJudgmentBatchProgress(): void {
-		for (const timer of this.#judgmentBatchProgressClearTimers.values()) clearTimeout(timer);
+		each(this.#judgmentBatchProgressClearTimers.values(), timer => {
+			clearTimeout(timer);
+		});
 		this.#judgmentBatchProgressClearTimers.clear();
 		this.hud.progress.judgments.clear();
 	}
@@ -2486,7 +2505,9 @@ export class InteractiveMode implements InteractiveModeContext {
 		const status = this.#mcpStatus;
 		if (event.type === "connecting") {
 			status.clear();
-			for (const serverName of event.serverNames) status.set(serverName, "pending");
+			each(event.serverNames, serverName => {
+				status.set(serverName, "pending");
+			});
 		} else if (event.type === "failed") {
 			status.set(event.serverName, {
 				serverName: event.serverName,
@@ -2832,9 +2853,9 @@ export class InteractiveMode implements InteractiveModeContext {
 			queueMicrotask(() => {
 				void this.session.runToolRegistryMutation(async () => {}).then(() => this.statusLine.refresh());
 			});
-		for (const cfg of [cfgComputerEnabled, cfgRatchetEnabled, cfgArchiveEnabled, cfgCommitEnabled]) {
+		each([cfgComputerEnabled, cfgRatchetEnabled, cfgArchiveEnabled, cfgCommitEnabled], cfg => {
 			this.#eventBusUnsubscribers.push(cfg.listen(this.settings, repaintAfterPromptRebuild));
-		}
+		});
 		// The startup theme loaded before this listener existed.
 		this.#warnThemeLoadError();
 		// Config warnings and the symbol preset may have changed before their listeners existed.
@@ -2927,11 +2948,11 @@ export class InteractiveMode implements InteractiveModeContext {
 		const skillCommandList: SlashCommand[] = [];
 		if (this.session.skillsSettings?.enableSkillCommands !== false) {
 			const icon = slashIconFields("skill");
-			for (const skill of this.session.skills) {
+			each(this.session.skills, skill => {
 				const name = `skill:${skill.name}`;
 				this.skillCommands.set(name, skill);
 				skillCommandList.push({ name, description: skill.description, ...icon });
-			}
+			});
 		}
 		return [...builtinCommands, ...hookCommands, ...customCommands, ...skillCommandList];
 	}
@@ -2987,7 +3008,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		const base = this.#baseAutocompleteProvider;
 		if (!base) return;
 		let provider = base;
-		for (const factory of this.#autocompleteProviderFactories) {
+		each(this.#autocompleteProviderFactories, factory => {
 			try {
 				const wrapped = factory(provider);
 				if (
@@ -3002,7 +3023,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			} catch (error) {
 				logger.warn("Extension autocomplete provider factory threw; skipping it", { error: String(error) });
 			}
-		}
+		});
 		this.composer.setAutocomplete(provider);
 	}
 
@@ -3616,7 +3637,9 @@ export class InteractiveMode implements InteractiveModeContext {
 		message: AgentMessage,
 		options?: { imageLinks?: readonly (string | undefined)[] },
 	): void {
-		for (const block of this.#optimisticUserMessageBlocks) this.shell.transcript.remove(block);
+		each(this.#optimisticUserMessageBlocks, block => {
+			this.shell.transcript.remove(block);
+		});
 		this.clearOptimisticUserMessage();
 		this.addMessageToChat(message, options);
 	}
@@ -3644,14 +3667,18 @@ export class InteractiveMode implements InteractiveModeContext {
 		const transcript = this.shell.transcript;
 		const present = blocks.filter(block => transcript.blocks().includes(block));
 		if (present.length > 0 && present.every(block => transcript.retired(block))) {
-			for (const block of present) transcript.settle(block);
+			each(present, block => {
+				transcript.settle(block);
+			});
 			// The adopted card now stands for the canonical message (rewind, presenters, link lookups).
 			const card = present.at(-1)!;
 			this.transcriptBlocks.set(message, card);
 			this.#presenter.register(card, { kind: "message", message });
 			return;
 		}
-		for (const block of blocks) transcript.remove(block);
+		each(blocks, block => {
+			transcript.remove(block);
+		});
 		this.addMessageToChat(message);
 	}
 
@@ -3661,7 +3688,9 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.optimisticSkillMessagePending = false;
 		if (wasPending && !hasOpenRun(this.viewSession)) this.clearWorking("turn");
 		if (this.#optimisticSkillMessageBlocks.length === 0) return;
-		for (const block of this.#optimisticSkillMessageBlocks) this.shell.transcript.remove(block);
+		each(this.#optimisticSkillMessageBlocks, block => {
+			this.shell.transcript.remove(block);
+		});
 		this.#optimisticSkillMessageBlocks = [];
 	}
 
@@ -3802,10 +3831,24 @@ export class InteractiveMode implements InteractiveModeContext {
 		) {
 			return false;
 		}
-		for (let i = messages.length - 1; i >= 0; i--) {
-			const message = messages[i]!;
-			if (message.role === "assistant" || message.role === "toolResult") return false;
-			if (isUserAuthoredMessage(message)) return true;
+		{
+			let cursor = messages.length - 1;
+			const spin = (i: number, budget2: number): Returned<boolean> | Break | undefined => {
+				if (!(i >= 0)) return BREAK;
+				const message = messages[i]!;
+				if (message.role === "assistant" || message.role === "toolResult") return returning(false);
+				if (isUserAuthoredMessage(message)) return returning(true);
+
+				if (budget2 === 0) {
+					cursor = i - 1;
+					return;
+				}
+				return spin(i - 1, budget2 - 1);
+			};
+			{
+				const walked = unfold(() => spin(cursor, 64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
+			}
 		}
 		return false;
 	}
@@ -3904,7 +3947,12 @@ export class InteractiveMode implements InteractiveModeContext {
 	#applyUiSettingChanges(next: LiveUiSettings, previous: LiveUiSettings): void {
 		const any = (...ids: (keyof LiveUiSettings)[]) => ids.some(id => !Bun.deepEquals(next[id], previous[id]));
 		const anyPrefixed = (prefix: string): boolean => {
-			for (const id in next) if (id.startsWith(prefix) && any(id as keyof LiveUiSettings)) return true;
+			{
+				const walked1 = first(forInKeys(next), (id): Returned<boolean> | undefined => {
+					if (id.startsWith(prefix) && any(id as keyof LiveUiSettings)) return returning(true);
+				});
+				if (walked1) return walked1.value;
+			}
 			return false;
 		};
 		let rebuildChat = false;
@@ -3983,12 +4031,12 @@ export class InteractiveMode implements InteractiveModeContext {
 			resetDisplay = true;
 		}
 		// Thinking flags named as their settings; prose-only changes the built rows, so it rebuilds.
-		for (const id of ["hideThinkingBlock", "proseOnlyThinking", "expandThinkingBlocks"] as const) {
-			if (!any(id) || next[id] === this[id]) continue;
+		each(["hideThinkingBlock", "proseOnlyThinking", "expandThinkingBlocks"] as const, id => {
+			if (!any(id) || next[id] === this[id]) return;
 			this[id] = next[id];
 			if (id === "proseOnlyThinking") rebuildChat = true;
 			else resetDisplay = true;
-		}
+		});
 
 		// These are baked in at build time: rebuild, then retire rows already in native scrollback.
 		if (
@@ -4156,11 +4204,11 @@ export class InteractiveMode implements InteractiveModeContext {
 			});
 			return text.trim();
 		};
-		for (const entry of view.sessionManager.getBranch()) {
-			if (entry.type !== "message" || entry.message.role !== "assistant") continue;
+		each(view.sessionManager.getBranch(), entry => {
+			if (entry.type !== "message" || entry.message.role !== "assistant") return;
 			const text = drawn(entry.message, false);
 			if (text) replies.push({ id: entry.id, text });
-		}
+		});
 		const streaming = view.isStreaming ? this.streamingMessage : undefined;
 		if (streaming) replies.push({ id: "omp:link-browser-streaming-reply", text: drawn(streaming, true) });
 		return replies;
@@ -4296,12 +4344,17 @@ export class InteractiveMode implements InteractiveModeContext {
 		if (!id) return undefined;
 		const registry = AgentRegistry.global();
 		const lineage = [id];
-		for (
+		{
 			let parent = registry.get(id)?.parentId;
-			parent && parent !== MAIN_AGENT_ID && !lineage.includes(parent) && registry.get(parent);
-			parent = registry.get(parent)?.parentId
-		) {
-			lineage.unshift(parent);
+			const spin2 = (budget3: number): Break | undefined => {
+				if (!(parent && parent !== MAIN_AGENT_ID && !lineage.includes(parent) && registry.get(parent)))
+					return BREAK;
+				lineage.unshift(parent);
+
+				parent = registry.get(parent)?.parentId;
+				return budget3 === 0 ? undefined : spin2(budget3 - 1);
+			};
+			unfold(() => spin2(64));
 		}
 		return lineage;
 	}
@@ -4385,15 +4438,17 @@ export class InteractiveMode implements InteractiveModeContext {
 		const livePendingTools = new Map<string, PendingTool>();
 		if (this.viewSession?.isStreaming) {
 			if (this.streaming) live.add(this.streaming.block);
-			for (const segment of this.#eventController.liveAssistantSegments()) live.add(segment.block);
-			for (const [id, tool] of this.pendingTools) {
+			each(this.#eventController.liveAssistantSegments(), segment => {
+				live.add(segment.block);
+			});
+			each(this.pendingTools, ([id, tool]) => {
 				livePendingTools.set(id, tool);
 				live.add(tool.block);
-			}
+			});
 		}
-		for (const tool of this.#eventController.takeDisplaceableComponents()) {
+		each(this.#eventController.takeDisplaceableComponents(), tool => {
 			tool.seal();
-		}
+		});
 		const collapseCompactedHistory = cfgDisplayCollapseCompacted.get(settings);
 		const context = this.viewSession.buildTranscriptSessionContext({
 			collapseCompactedHistory,
@@ -4404,22 +4459,22 @@ export class InteractiveMode implements InteractiveModeContext {
 		// background job's (later frames still fill its block, unless it follows the viewport only) and a read
 		// group another pending read still shares.
 		const native = this.shell.native();
-		for (const message of context.messages) {
-			if (message.role !== "toolResult") continue;
+		each(context.messages, message => {
+			if (message.role !== "toolResult") return;
 			const resolved = livePendingTools.get(message.toolCallId);
-			if (!resolved) continue;
+			if (!resolved) return;
 			const details = message.details as { async?: { state?: string } } | undefined;
 			if (details?.async?.state === "running" && !followsViewportOnly(message.toolName, native)) {
 				preservedLiveToolCallIds.add(message.toolCallId);
-				continue;
+				return;
 			}
 			livePendingTools.delete(message.toolCallId);
 			if ([...livePendingTools.values()].includes(resolved)) {
 				preservedLiveToolCallIds.add(message.toolCallId);
-				continue;
+				return;
 			}
 			live.delete(resolved.block);
-		}
+		});
 		this.transcriptBlocks = new WeakMap();
 		const replayHistory = () => {
 			try {
@@ -4428,7 +4483,9 @@ export class InteractiveMode implements InteractiveModeContext {
 				transcript.setInsertionPoint(undefined);
 			}
 			// `renderSessionContext` clears `pendingTools`: restore the in-flight entries so deltas route into them.
-			for (const [id, tool] of livePendingTools) this.pendingTools.set(id, tool);
+			each(livePendingTools, ([id, tool]) => {
+				this.pendingTools.set(id, tool);
+			});
 		};
 		const placeUnsaved = () => {
 			void this.#btwController.placeNotes();
@@ -5207,9 +5264,12 @@ export class InteractiveMode implements InteractiveModeContext {
 
 	async #hasPlanModeDraftContent(planFilePath: string): Promise<boolean> {
 		const candidates = new Set<string>([planFilePath, ...(await listPlanFiles(this.#planFileOptions()))]);
-		for (const candidate of candidates) {
-			const content = await this.#readPlanFile(candidate);
-			if (content !== null && content.trim().length > 0) return true;
+		{
+			const walked2 = await firstAsync(candidates, async (candidate): Promise<Returned<boolean> | undefined> => {
+				const content = await this.#readPlanFile(candidate);
+				if (content !== null && content.trim().length > 0) return returning(true);
+			});
+			if (walked2) return walked2.value;
 		}
 		return false;
 	}
@@ -5905,17 +5965,25 @@ export class InteractiveMode implements InteractiveModeContext {
 	 * order. `ignoreSkills` waits for plain submissions only: concurrent skills order through the tail chain.
 	 */
 	async #waitForInFlightSubmission(ignoreSkills = false): Promise<void> {
-		for (let index = 0; index < 200; index++) {
-			const skillBlocked = !ignoreSkills && this.#vibeSkillInFlight > 0;
-			const awaited = this.#pendingSubmittedInput;
-			const pendingBlocked =
-				awaited !== undefined &&
-				!awaited.cancelled &&
-				!this.session.isStreaming &&
-				this.session.queuedMessageCount === 0 &&
-				!this.onInputCallback;
-			if (!skillBlocked && !pendingBlocked) return;
-			await Bun.sleep(10);
+		{
+			const walked3 = await iterateAsync(
+				0 as number,
+				index => index < 200,
+				index => index + 1,
+				async () => {
+					const skillBlocked = !ignoreSkills && this.#vibeSkillInFlight > 0;
+					const awaited = this.#pendingSubmittedInput;
+					const pendingBlocked =
+						awaited !== undefined &&
+						!awaited.cancelled &&
+						!this.session.isStreaming &&
+						this.session.queuedMessageCount === 0 &&
+						!this.onInputCallback;
+					if (!skillBlocked && !pendingBlocked) return returning(undefined);
+					await Bun.sleep(10);
+				},
+			);
+			if (walked3) return walked3.value;
 		}
 	}
 
@@ -6729,20 +6797,24 @@ export class InteractiveMode implements InteractiveModeContext {
 		const pool = InteractiveMode.#AUTOQA_CONSENT_PROMPTS;
 		const [headline, body] = pool[Math.floor(Math.random() * pool.length)];
 		let preview = autoQaReportPreview(grievance.report);
-		for (;;) {
-			const payload = [
-				`Tool: ${grievance.tool} (${grievance.source})`,
-				preview ?? grievance.report,
-				`Model: ${grievance.model} · omp ${grievance.version}`,
-			].join("\n");
-			const choice = await this.#extensionUiController.showCollabAwareSelector(
-				`${headline}\n${body}\n\n${payload}\n\nYes also sends later reports without asking; review them with \`omp grievances\`.`,
-				preview === undefined ? ["Yes", "No"] : ["Yes", "No", AUTOQA_SHOW_FULL_REPORT],
-				undefined,
-				{ kind: "permission" },
-			);
-			if (choice !== AUTOQA_SHOW_FULL_REPORT) return choice === "Yes";
-			preview = undefined;
+		{
+			return (
+				await unfoldAsync(async (): Promise<Returned<boolean | null> | undefined> => {
+					const payload = [
+						`Tool: ${grievance.tool} (${grievance.source})`,
+						preview ?? grievance.report,
+						`Model: ${grievance.model} · omp ${grievance.version}`,
+					].join("\n");
+					const choice = await this.#extensionUiController.showCollabAwareSelector(
+						`${headline}\n${body}\n\n${payload}\n\nYes also sends later reports without asking; review them with \`omp grievances\`.`,
+						preview === undefined ? ["Yes", "No"] : ["Yes", "No", AUTOQA_SHOW_FULL_REPORT],
+						undefined,
+						{ kind: "permission" },
+					);
+					if (choice !== AUTOQA_SHOW_FULL_REPORT) return returning(choice === "Yes");
+					preview = undefined;
+				})
+			).value;
 		}
 	}
 
@@ -6826,7 +6898,9 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#extensionUiController.clearExtensionTerminalInputListeners();
 		this.#extensionUiController.clearHookWidgets();
 		this.#extensionUiController.disposeComposerShapes();
-		for (const unsubscribe of this.#eventBusUnsubscribers) unsubscribe();
+		each(this.#eventBusUnsubscribers, unsubscribe => {
+			unsubscribe();
+		});
 		this.#eventBusUnsubscribers = [];
 		this.#observerRegistry.dispose();
 		this.#agentRegistryUnsubscribe?.();
@@ -6897,9 +6971,9 @@ export class InteractiveMode implements InteractiveModeContext {
 			this.#handleTeardownError("close", error);
 			return;
 		}
-		for (const message of await removeExitWorktrees(worktreePlan)) {
+		each(await removeExitWorktrees(worktreePlan), message => {
 			process.stderr.write(`${chalk.yellow(message)}\n`);
-		}
+		});
 
 		const sessionId = this.#resumableSessionId();
 		if (sessionId) {
@@ -6927,13 +7001,13 @@ export class InteractiveMode implements InteractiveModeContext {
 		const policy = cfgWorktreeOnExit.get(this.settings);
 		if (policy === "keep") return [];
 		const owned: SessionWorktree[] = [];
-		for (const worktree of this.#ownedWorktrees) {
+		each(this.#ownedWorktrees, worktree => {
 			if (this.#worktreesInHook.has(worktree)) {
 				this.showWarning(`Kept worktree ${shortenPath(worktree.path)}: its post-checkout hook is still running.`);
 			} else {
 				owned.push(worktree);
 			}
-		}
+		});
 		if (owned.length === 0) return [];
 		this.#abortLoopCondition();
 		this.#cancelLoopAutoSubmit();
@@ -7000,10 +7074,10 @@ export class InteractiveMode implements InteractiveModeContext {
 		if (process.platform !== "win32") {
 			try {
 				const env: Record<string, string> = {};
-				for (const key in process.env) {
+				each(forInKeys(process.env), key => {
 					const value = process.env[key];
 					if (value !== undefined) env[key] = value;
-				}
+				});
 				// Restore the captured OSC 7577 token only for the replacement omp on this PTY.
 				if (resumeToken) env[OSC_7577_TOKEN_ENV] = resumeToken;
 				execReplace(cmd[0], cmd, env, []); // never returns on success
@@ -7112,10 +7186,12 @@ export class InteractiveMode implements InteractiveModeContext {
 	async checkShutdownRequested(): Promise<void> {
 		if (!this.shutdownRequested || this.isShuttingDown) return;
 		// A settling admitted submission may start a turn whose work waitForIdle() must observe again.
-		for (;;) {
-			await this.session.waitForIdle();
-			if (!this.session.hasAdmittedSubmission) break;
-			await this.session.waitForAdmittedSubmissions();
+		{
+			await unfoldAsync(async () => {
+				await this.session.waitForIdle();
+				if (!this.session.hasAdmittedSubmission) return BREAK;
+				await this.session.waitForAdmittedSubmissions();
+			});
 		}
 		// No await between this check and shutdown(): nothing can be admitted in between.
 		if (
@@ -7345,7 +7421,9 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#resetPendingCommandOutput();
 		this.#syncDeferredCommandPreview();
 		if (pendingSessionId !== this.sessionManager.getSessionId()) return;
-		for (const item of pending) this.present(item.factory, item.options);
+		each(pending, item => {
+			this.present(item.factory, item.options);
+		});
 	}
 
 	/** The Spotlight sheet of a shaped tool result: the original beside the text the model saw (or would have). */
@@ -7551,7 +7629,9 @@ export class InteractiveMode implements InteractiveModeContext {
 	 */
 	#syncHeaderExtras(): void {
 		const transcript = this.shell.transcript;
-		for (const block of this.#headerBlocks) transcript.remove(block);
+		each(this.#headerBlocks, block => {
+			transcript.remove(block);
+		});
 		this.#headerBlocks = [];
 		const factories: (() => JSXNode)[] = this.session.configWarnings.map(
 			warning => () => jsx(NoticeLine, { tone: "warning", message: warning }),
@@ -7561,13 +7641,13 @@ export class InteractiveMode implements InteractiveModeContext {
 		const blocks = transcript.blocks();
 		const welcome = this.#frame.welcomeBlock;
 		const anchor = welcome ? blocks[blocks.indexOf(welcome) + 1] : blocks[0];
-		for (const factory of factories) {
+		each(factories, factory => {
 			const block = anchor
 				? transcript.insertBefore(anchor, factory, { head: true })
 				: transcript.append(factory, { head: true });
 			transcript.settle(block);
 			this.#headerBlocks.push(block);
-		}
+		});
 	}
 
 	/** Set the working row's label (a function is re-read every frame); no argument restores the default. */
@@ -7602,7 +7682,9 @@ export class InteractiveMode implements InteractiveModeContext {
 		const notices = claimLoginExpiryNotices(collectStoredAccounts(authStorage), Date.now(), (key, expiresAtMs) =>
 			storage.claimNotice(key, expiresAtMs),
 		);
-		for (const notice of notices) this.showWarning(notice);
+		each(notices, notice => {
+			this.showWarning(notice);
+		});
 	}
 
 	showNewVersionNotification(newVersion: string): void {
@@ -7671,7 +7753,9 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	renderSessionContext(sessionContext: SessionContext, options?: RenderSessionContextOptions): void {
-		for (const message of sessionContext.messages) this.noteDisplayableThinkingContent(message);
+		each(sessionContext.messages, message => {
+			this.noteDisplayableThinkingContent(message);
+		});
 		this.#uiHelpers.renderSessionContext(sessionContext, options);
 	}
 
@@ -7681,7 +7765,9 @@ export class InteractiveMode implements InteractiveModeContext {
 		options: RenderSessionContextOptions,
 		renderChunk?: () => void,
 	): Promise<void> {
-		for (const message of sessionContext.messages) this.noteDisplayableThinkingContent(message);
+		each(sessionContext.messages, message => {
+			this.noteDisplayableThinkingContent(message);
+		});
 		await this.#uiHelpers.renderSessionContextIncrementally(sessionContext, options, renderChunk);
 	}
 

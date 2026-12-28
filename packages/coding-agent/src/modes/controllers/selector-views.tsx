@@ -3,6 +3,7 @@
 import type { JSXNode, KeyEvent, PageProps, UiNode } from "@oh-my-pi/pi-tui";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 import "../../ui/styles/apps/screen/look";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A page Tern styles as the session it belongs to. */
 export const SESSION_PAGE: PageProps = {};
@@ -58,11 +59,11 @@ export function bottomSheetView(key: string, content: JSXNode): JSXNode {
 export function outcomeLinesView(lines: readonly (readonly [color: string, text: string])[]): JSXNode {
 	// Runs of `warning` lines form their own paragraph, so they never read as part of the routine lines around them.
 	const groups: (readonly [color: string, text: string])[][] = [];
-	for (const line of lines) {
+	each(lines, line => {
 		const group = groups.at(-1);
 		if (group && (group[0]![0] === "warning") === (line[0] === "warning")) group.push(line);
 		else groups.push([line]);
-	}
+	});
 	return (
 		<col gap="sm">
 			{groups.map((group, at) => (
@@ -84,10 +85,19 @@ export function successText(message: string): string {
 /** The first node under `root` (itself included) of `kind`, else `root`. */
 export function firstOfKind(root: UiNode, ...kinds: string[]): UiNode {
 	const stack = [root];
-	while (stack.length > 0) {
-		const node = stack.shift()!;
-		if (kinds.includes(node.kind)) return node;
-		stack.unshift(...node.children());
+	{
+		const spin = (budget: number): Returned<UiNode> | Break | undefined => {
+			if (!(stack.length > 0)) return BREAK;
+			const node = stack.shift()!;
+			if (kinds.includes(node.kind)) return returning(node);
+			stack.unshift(...node.children());
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return root;
 }

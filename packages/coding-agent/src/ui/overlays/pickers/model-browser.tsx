@@ -43,12 +43,13 @@ import {
 	thinkingGlyph,
 	tokenCount,
 } from "./model-browser-state";
+import { each as eachKernel } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Detail chips as spans: the current mark, then each held role (auto-selected ones hollow and dim). */
 export function roleChipSpans(current: boolean, roles: readonly RoleChip[]): TspSpan[] {
 	const spans: TspSpan[] = [];
 	if (current) spans.push({ s: "success", t: `${glyph("status.enabled")} current` });
-	for (const role of roles) {
+	eachKernel(roles, role => {
 		if (spans.length > 0) spans.push({ s: "dim", t: " · " });
 		spans.push(
 			role.auto
@@ -57,7 +58,7 @@ export function roleChipSpans(current: boolean, roles: readonly RoleChip[]): Tsp
 		);
 		const level = thinkingGlyph(role.level);
 		if (level) spans.push({ s: "dim", t: ` ${level}` });
-	}
+	});
 	return spans;
 }
 
@@ -232,7 +233,9 @@ export function modelPreview(
 		facts.push({ k: "reasoning", v: model.reasoning ? "yes" : "no" });
 		const chips: JSXNode[] = [];
 		if (item.selector === current) chips.push(<badge text="current" tone="success" />);
-		for (const { role, assignment } of held) chips.push(roleBadge(browser, role, assignment));
+		eachKernel(held, ({ role, assignment }) => {
+			chips.push(roleBadge(browser, role, assignment));
+		});
 		return [
 			<kv items={facts} layout="inline" />,
 			chips.length > 0 ? (
@@ -286,11 +289,11 @@ export function modelPreview(
 	fact("Reasoning", model.reasoning ? "yes" : "no");
 	const heldBy = new Map(held.map(entry => [entry.role, entry.assignment]));
 	const roles: JSXNode[] = [];
-	for (const role of browser.source.knownRoleIds) {
+	eachKernel(browser.source.knownRoleIds, role => {
 		const info = browser.source.getRoleInfo(role);
-		if (info.hidden || !info.accepts(model)) continue;
+		if (info.hidden || !info.accepts(model)) return;
 		roles.push(roleBadge(browser, role, heldBy.get(role)));
-	}
+	});
 	const description = model.description ? sanitizeText(model.description).trim() : "";
 	const children: (JSXNode | null)[] = [
 		<text role="omp.picker.title" text={model.name} />,

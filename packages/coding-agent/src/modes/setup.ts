@@ -49,6 +49,7 @@ import {
 	type SetupSceneSelectionOptions,
 	setupWizardAllowed,
 } from "./view-model/setup/wizard";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 export type { SetupScene } from "../ui/setup/types";
 export * from "./default-changes";
@@ -179,10 +180,10 @@ export async function selectSetupScenes(
 ): Promise<SetupScene[]> {
 	if (!setupWizardAllowed(options)) return [];
 	const selected: SetupScene[] = [];
-	for (const scene of scenes) {
-		if (!options.force && scene.minVersion <= storedVersion) continue;
+	await eachAsync(scenes, async scene => {
+		if (!options.force && scene.minVersion <= storedVersion) return;
 		if (await (SCENE_APPLIES[scene.id]?.() ?? true)) selected.push(scene);
-	}
+	});
 	return selected;
 }
 

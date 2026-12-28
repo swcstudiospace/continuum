@@ -1,3 +1,5 @@
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 const VISION_MARKER_REGEX = /\[(Image|Video) #([1-9]\d*)((?:,[^\]\n]*)?)\](?: attachment:\/\/(\2))?/g;
 
 /** Marker for the Nth attached image or video preview: `[Image #N, WxH]`, or `[Image #N]` without dims. */
@@ -23,11 +25,22 @@ export function visionMarkerRanges(text: string, count: number): VisionMarkerRan
 	const ranges: VisionMarkerRange[] = [];
 	if (count === 0) return ranges;
 	const scanner = new RegExp(VISION_MARKER_REGEX.source, "g");
-	for (let match = scanner.exec(text); match !== null; match = scanner.exec(text)) {
-		const n = Number(match[2]);
-		if (n > count) continue;
-		const kind = match[1] === "Video" ? "video" : "image";
-		ranges.push({ from: match.index, to: match.index + match[0].length, kind, n });
+	{
+		let match = scanner.exec(text);
+		const spin = (budget: number): Break | undefined => {
+			if (!(match !== null)) return BREAK;
+			const n = Number(match[2]);
+			if (n > count) {
+				match = scanner.exec(text);
+				return budget === 0 ? undefined : spin(budget - 1);
+			}
+			const kind = match[1] === "Video" ? "video" : "image";
+			ranges.push({ from: match.index, to: match.index + match[0].length, kind, n });
+
+			match = scanner.exec(text);
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return ranges;
 }
@@ -62,11 +75,16 @@ export function compactImageMarkers(
 	if (imageCount === 0) return null;
 	const referenced = new Set<number>();
 	const scanner = new RegExp(VISION_MARKER_REGEX.source, "g");
-	for (;;) {
-		const match = scanner.exec(text);
-		if (match === null) break;
-		const n = Number(match[2]);
-		if (n <= imageCount) referenced.add(n);
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			const match = scanner.exec(text);
+			if (match === null) return BREAK;
+			const n = Number(match[2]);
+			if (n <= imageCount) referenced.add(n);
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	const keep = options?.byAppearance ? [...referenced] : [...referenced].sort((a, b) => a - b);
 	if (keep.length === imageCount && keep.every((n, i) => n === i + 1)) return null;

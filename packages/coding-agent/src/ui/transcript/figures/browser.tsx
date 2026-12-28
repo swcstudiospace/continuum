@@ -23,6 +23,7 @@ import { type JSXNode, type Reactive, read, type Signal, signal, untrack } from 
 import type { KeyEvent } from "@oh-my-pi/pi-tui/events";
 import { padTo, replaceTabs, truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
 import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Widths the caller lays the frame out at. */
 export interface BrowserFrameContext {
@@ -159,14 +160,31 @@ export class TranscriptBrowserModel {
 		const scrollbar = lines.length > bodyHeight && frameWidth > 0;
 		const contentWidth = Math.max(0, frameWidth - (scrollbar ? 1 : 0));
 		const thumb = scrollbar ? thumbRange(bodyHeight, lines.length, offset) : undefined;
-		for (let row = 0; row < bodyHeight; row++) {
-			const text = truncate(replaceTabs(lines[offset + row] ?? ""), contentWidth);
-			if (!thumb) {
-				rows.push(text);
-				continue;
-			}
-			const bar = row >= thumb.start && row < thumb.end ? theme.fg("accent", "█") : theme.fg("dim", "│");
-			rows.push(`${visibleWidth(text) < contentWidth ? padTo(text, contentWidth) : text}${bar}`);
+		{
+			let cursor = 0;
+			const spin = (row: number, budget: number): Break | undefined => {
+				if (!(row < bodyHeight)) return BREAK;
+				const text = truncate(replaceTabs(lines[offset + row] ?? ""), contentWidth);
+				if (!thumb) {
+					rows.push(text);
+					{
+						if (budget === 0) {
+							cursor = row + 1;
+							return;
+						}
+						return spin(row + 1, budget - 1);
+					}
+				}
+				const bar = row >= thumb.start && row < thumb.end ? theme.fg("accent", "█") : theme.fg("dim", "│");
+				rows.push(`${visibleWidth(text) < contentWidth ? padTo(text, contentWidth) : text}${bar}`);
+
+				if (budget === 0) {
+					cursor = row + 1;
+					return;
+				}
+				return spin(row + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 		rows.push(...frame.footer.map(chromeLine), ...border);
 		return rows;

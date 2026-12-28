@@ -33,6 +33,7 @@ import { keyTitle } from "../../styles/panels/common";
 import { FoldSummaryNode } from "../../overlays/panels/ask-dialog";
 import { ActionButton } from "../../overlays/panels/common";
 import { fenced } from "../../transcript/figures/svg-figure";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface HtmlFormProps {
 	readonly model: HtmlFormModel;
@@ -68,15 +69,15 @@ function editorDecor(document: AtomDocument | undefined) {
 function chipSpans(document: AtomDocument | undefined, plainStyle?: string, flatten = false): TspSpan[] | undefined {
 	if (!document?.atoms.length) return undefined;
 	const spans = richTextToSpans(document.toRichText());
-	for (const [i, span] of spans.entries()) {
-		if (span.s) continue;
+	each(spans.entries(), ([i, span]) => {
+		if (span.s) return;
 		if (plainStyle) span.s = plainStyle;
 		if (flatten) {
 			span.t = span.t.replace(/\s+/g, " ");
 			if (i === 0) span.t = span.t.trimStart();
 			if (i === spans.length - 1) span.t = span.t.trimEnd();
 		}
-	}
+	});
 	return spans;
 }
 
@@ -245,7 +246,7 @@ function choiceControls(model: HtmlFormModel, index: number, field: ChoiceField)
 	const note = model.note();
 	const noting = note && note.field === index ? note : undefined;
 	const items: JSXNode[] = [];
-	for (const [i, option] of field.options.entries()) {
+	each(field.options.entries(), ([i, option]) => {
 		const checked = answer.checked.has(i);
 		const editing = noting?.option === i;
 		const saved = editing ? undefined : answer.notes.get(i);
@@ -282,7 +283,7 @@ function choiceControls(model: HtmlFormModel, index: number, field: ChoiceField)
 				</col>,
 			);
 		}
-	}
+	});
 	if (field.other && !dropdown) {
 		// Vim can split the answer (`o`, a linewise put); its row stays one line.
 		const typed = answer.other.text.trim().replaceAll("\n", " ");
@@ -427,19 +428,30 @@ function Parts(props: PartsProps & { readonly parts: readonly FormPart[] }): JSX
 					spans={tspSpans(section.title)}
 				/>,
 			);
-		for (let at = start; at < end; at++) {
-			const block = section.blocks[at]!;
-			if (block.kind === "field") {
-				const index = model.form.fields.indexOf(block.field);
-				children.push(
-					block.field === focused
-						? OpenField({ model, index, nodeKey: `q${index}` })
-						: Fold({ model, index, nodeKey: `q${index}` }),
-				);
-			} else if (!isFoldCaption(section.blocks, at, focused, field => model.questions.get(field))) {
-				const key = `c${s}.${at}`;
-				children.push(Block({ nodeKey: key, block, media: props.media?.get(key), maxLines: props.pictureRows }));
-			}
+		{
+			let cursor2 = start;
+			const spin = (at: number, budget: number): Break | undefined => {
+				if (!(at < end)) return BREAK;
+				const block = section.blocks[at]!;
+				if (block.kind === "field") {
+					const index = model.form.fields.indexOf(block.field);
+					children.push(
+						block.field === focused
+							? OpenField({ model, index, nodeKey: `q${index}` })
+							: Fold({ model, index, nodeKey: `q${index}` }),
+					);
+				} else if (!isFoldCaption(section.blocks, at, focused, field => model.questions.get(field))) {
+					const key = `c${s}.${at}`;
+					children.push(Block({ nodeKey: key, block, media: props.media?.get(key), maxLines: props.pictureRows }));
+				}
+
+				if (budget === 0) {
+					cursor2 = at + 1;
+					return;
+				}
+				return spin(at + 1, budget - 1);
+			};
+			unfold(() => spin(cursor2, 64));
 		}
 		return children;
 	});

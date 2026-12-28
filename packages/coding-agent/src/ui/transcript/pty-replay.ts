@@ -6,6 +6,7 @@
  */
 import { sanitizeText } from "@oh-my-pi/pi-utils";
 import type { BufferCell, Terminal } from "@oh-my-pi/pi-utils/vterm";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const RESET = "\x1b[0m";
 const SGR = /\x1b\[([0-9;]*)m/g;
@@ -50,20 +51,44 @@ function cellSgr(cell: BufferCell): string {
 /** Whether SGR parameters only set attributes and colors (nothing a row could misuse). */
 function safeSgr(codes: readonly number[]): boolean {
 	let i = 0;
-	while (i < codes.length) {
-		const code = codes[i++];
-		if (code === 1 || code === 2 || code === 3 || code === 4 || code === 7 || code === 9 || code === 53) continue;
-		if (code !== 38 && code !== 48) return false;
-		const mode = codes[i++];
-		if (mode === 5) {
-			const color = codes[i++];
-			if (color === undefined || color < 0 || color > 255) return false;
-			continue;
-		}
-		if (mode !== 2) return false;
-		for (let channel = 0; channel < 3; channel++) {
-			const color = codes[i++];
-			if (color === undefined || color < 0 || color > 255) return false;
+	{
+		const spin2 = (budget: number): Returned<boolean> | Break | undefined => {
+			if (!(i < codes.length)) return BREAK;
+			const code = codes[i++];
+			if (code === 1 || code === 2 || code === 3 || code === 4 || code === 7 || code === 9 || code === 53)
+				return budget === 0 ? undefined : spin2(budget - 1);
+			if (code !== 38 && code !== 48) return returning(false);
+			const mode = codes[i++];
+			if (mode === 5) {
+				const color = codes[i++];
+				if (color === undefined || color < 0 || color > 255) return returning(false);
+				return budget === 0 ? undefined : spin2(budget - 1);
+			}
+			if (mode !== 2) return returning(false);
+			{
+				let cursor = 0;
+				const spin = (channel: number, budget2: number): Returned<boolean> | Break | undefined => {
+					if (!(channel < 3)) return BREAK;
+					const color = codes[i++];
+					if (color === undefined || color < 0 || color > 255) return returning(false);
+
+					if (budget2 === 0) {
+						cursor = channel + 1;
+						return;
+					}
+					return spin(channel + 1, budget2 - 1);
+				};
+				{
+					const walked = unfold(() => spin(cursor, 64));
+					if (walked !== undefined && walked !== BREAK) return walked;
+				}
+			}
+
+			return budget === 0 ? undefined : spin2(budget - 1);
+		};
+		{
+			const walked1 = unfold(() => spin2(64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
 	}
 	return true;
@@ -74,7 +99,7 @@ export function styleReplayedRow(row: string, base: string): string {
 	let out = base;
 	let offset = 0;
 	let hasText = false;
-	for (const match of row.matchAll(SGR)) {
+	each(row.matchAll(SGR), match => {
 		const at = match.index ?? 0;
 		const text = sanitizeText(row.slice(offset, at));
 		out += text;
@@ -83,7 +108,7 @@ export function styleReplayedRow(row: string, base: string): string {
 		if (match[1] === "0") out += `${RESET}${base}`;
 		else if (codes.length > 0 && codes.every(Number.isInteger) && safeSgr(codes)) out += match[0];
 		offset = at + match[0].length;
-	}
+	});
 	const text = sanitizeText(row.slice(offset));
 	out += text;
 	hasText ||= text.length > 0;
@@ -95,33 +120,68 @@ function readRows(terminal: Terminal, start: number, end: number): string[] {
 	const buffer = terminal.buffer.active;
 	const cell = buffer.getNullCell();
 	const rows: string[] = [];
-	for (let index = start; index < end; index++) {
-		const line = buffer.getLine(index);
-		if (!line) {
-			rows.push("");
-			continue;
-		}
-		const cells: { chars: string; sgr: string }[] = [];
-		let last = -1;
-		for (let column = 0; column < line.length;) {
-			const at = line.getCell(column, cell);
-			if (!at) break;
-			const chars = at.getChars();
-			cells.push({ chars: chars || " ", sgr: cellSgr(at) });
-			if (chars && chars !== " ") last = cells.length - 1;
-			column += Math.max(1, at.getWidth());
-		}
-		let rendered = "";
-		let style: string | undefined;
-		for (let i = 0; i <= last; i++) {
-			const entry = cells[i]!;
-			if (entry.sgr !== style) {
-				rendered += `${RESET}${entry.sgr}`;
-				style = entry.sgr;
+	{
+		let cursor2 = start;
+		const spin5 = (index: number, budget3: number): Break | undefined => {
+			if (!(index < end)) return BREAK;
+			const line = buffer.getLine(index);
+			if (!line) {
+				rows.push("");
+				{
+					if (budget3 === 0) {
+						cursor2 = index + 1;
+						return;
+					}
+					return spin5(index + 1, budget3 - 1);
+				}
 			}
-			rendered += entry.chars;
-		}
-		rows.push(rendered);
+			const cells: { chars: string; sgr: string }[] = [];
+			let last = -1;
+			{
+				let column = 0;
+				const spin3 = (budget4: number): Break | undefined => {
+					if (!(column < line.length)) return BREAK;
+					const at = line.getCell(column, cell);
+					if (!at) return BREAK;
+					const chars = at.getChars();
+					cells.push({ chars: chars || " ", sgr: cellSgr(at) });
+					if (chars && chars !== " ") last = cells.length - 1;
+					column += Math.max(1, at.getWidth());
+
+					return budget4 === 0 ? undefined : spin3(budget4 - 1);
+				};
+				unfold(() => spin3(64));
+			}
+			let rendered = "";
+			let style: string | undefined;
+			{
+				let cursor3 = 0;
+				const spin4 = (i: number, budget5: number): Break | undefined => {
+					if (!(i <= last)) return BREAK;
+					const entry = cells[i]!;
+					if (entry.sgr !== style) {
+						rendered += `${RESET}${entry.sgr}`;
+						style = entry.sgr;
+					}
+					rendered += entry.chars;
+
+					if (budget5 === 0) {
+						cursor3 = i + 1;
+						return;
+					}
+					return spin4(i + 1, budget5 - 1);
+				};
+				unfold(() => spin4(cursor3, 64));
+			}
+			rows.push(rendered);
+
+			if (budget3 === 0) {
+				cursor2 = index + 1;
+				return;
+			}
+			return spin5(index + 1, budget3 - 1);
+		};
+		unfold(() => spin5(cursor2, 64));
 	}
 	return rows;
 }
@@ -168,7 +228,14 @@ export class PtyReplay {
 		if (!terminal) return [];
 		const buffer = terminal.buffer.active;
 		const rows = readRows(terminal, full ? 0 : Math.max(0, buffer.length - STREAMING_ROWS), buffer.length);
-		while (rows.length > 0 && rows[rows.length - 1] === "") rows.pop();
+		{
+			const spin6 = (budget6: number): Break | undefined => {
+				if (!(rows.length > 0 && rows[rows.length - 1] === "")) return BREAK;
+				rows.pop();
+				return budget6 === 0 ? undefined : spin6(budget6 - 1);
+			};
+			unfold(() => spin6(64));
+		}
 		return rows;
 	}
 

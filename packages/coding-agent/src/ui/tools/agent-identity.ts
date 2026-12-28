@@ -24,6 +24,7 @@ import { fgSgr } from "@oh-my-pi/pi-tui/theme/color";
 import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import { type AgentHubRegistry, MAIN_AGENT_ID } from "../../registry/agent-hub-types";
 import { accentAtHue, DARK_MAX_LIGHTNESS, isHueClear, majorThemeHues } from "../theme/accent-hue";
+import { type Break, BREAK, each, first, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Palette slots per theme; the seventh subagent reuses the first colour. */
 const SLOTS = 6;
@@ -70,9 +71,20 @@ function derivedHex(
 	const clear = (hue: number): boolean => isHueClear(hue, taken);
 	const position = Math.floor(fraction * HUE_ARC.length);
 	let hue = at(position);
-	for (let step = 1; !clear(hue) && step < HUE_ARC.length; step++) {
-		if (clear(at(position + step))) hue = at(position + step);
-		else if (clear(at(position - step))) hue = at(position - step);
+	{
+		let cursor = 1;
+		const spin = (step: number, budget: number): Break | undefined => {
+			if (!(!clear(hue) && step < HUE_ARC.length)) return BREAK;
+			if (clear(at(position + step))) hue = at(position + step);
+			else if (clear(at(position - step))) hue = at(position - step);
+
+			if (budget === 0) {
+				cursor = step + 1;
+				return;
+			}
+			return spin(step + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	if (!clear(hue)) hue = at(position);
 	return accentAtHue(hue, accentHex, surface);
@@ -115,7 +127,9 @@ function resolvePalette(theme: Theme): AgentPalette {
 	const accent = theme.hex("accent");
 	const error = theme.hex("error");
 	const surfaces = [luminance(surfaceHex(theme))];
-	for (const key of CARD_TINTS) if (theme.has(key)) surfaces.push(luminance(theme.hex(key)));
+	each(CARD_TINTS, key => {
+		if (theme.has(key)) surfaces.push(luminance(theme.hex(key)));
+	});
 	const readable = (hex: string): boolean => {
 		const l = luminance(hex);
 		return surfaces.every(s => (Math.max(l, s) + 0.05) / (Math.min(l, s) + 0.05) >= MIN_CONTRAST);
@@ -124,14 +138,16 @@ function resolvePalette(theme: Theme): AgentPalette {
 	const distinct = (hex: string): boolean =>
 		[accent, error, ...picked].every(taken => oklabDistance(hex, taken) >= MIN_DISTANCE);
 	const declared = SUBAGENT_KEYS.map(key => (theme.has(key) ? theme.hex(key) : undefined));
-	for (const hex of declared) if (hex) picked.push(hex);
+	each(declared, hex => {
+		if (hex) picked.push(hex);
+	});
 	const generatedFrom = picked.length;
 	const ansi = (theme as ThemeSurfaces).paletteHex;
-	for (const slot of ANSI_CANDIDATES) {
-		if (picked.length >= SLOTS) break;
+	first(ANSI_CANDIDATES, slot => {
+		if (picked.length >= SLOTS) return BREAK;
 		const hex = ansi?.call(theme, slot);
 		if (hex && hexToOklch(hex).c >= MIN_CHROMA && readable(hex) && distinct(hex)) picked.push(hex);
-	}
+	});
 	if (picked.length < SLOTS) {
 		const takenHues = majorThemeHues(theme);
 		const surface = theme.dark ? undefined : Math.min(...surfaces);
@@ -140,33 +156,50 @@ function resolvePalette(theme: Theme): AgentPalette {
 		);
 		// A ring of hues that runs out steps the same hues further from the surface.
 		const step = theme.dark ? RING_STEP : -RING_STEP;
-		for (let ring = 0; ring < RINGS && picked.length < SLOTS; ring++) {
-			const candidates = hues
-				.map(({ l, c, h }) => oklchToHex({ l: l + ring * step, c, h }))
-				.filter(hex => {
-					const { l, c } = hexToOklch(hex);
-					return l >= DERIVED_LIGHTNESS.min && l <= DERIVED_LIGHTNESS.max && c >= MIN_CHROMA && readable(hex);
-				});
-			// Farthest first: each pick is the candidate least like every colour taken.
-			while (picked.length < SLOTS) {
-				let best: string | undefined;
-				let bestDistance = MIN_DISTANCE;
-				for (const hex of candidates) {
-					const d = Math.min(...[accent, error, ...picked].map(taken => oklabDistance(hex, taken)));
-					if (d >= bestDistance) {
-						best = hex;
-						bestDistance = d;
-					}
+		{
+			let cursor2 = 0;
+			const spin3 = (ring: number, budget2: number): Break | undefined => {
+				if (!(ring < RINGS && picked.length < SLOTS)) return BREAK;
+				const candidates = hues
+					.map(({ l, c, h }) => oklchToHex({ l: l + ring * step, c, h }))
+					.filter(hex => {
+						const { l, c } = hexToOklch(hex);
+						return l >= DERIVED_LIGHTNESS.min && l <= DERIVED_LIGHTNESS.max && c >= MIN_CHROMA && readable(hex);
+					});
+				// Farthest first: each pick is the candidate least like every colour taken.
+				{
+					const spin2 = (budget3: number): Break | undefined => {
+						if (!(picked.length < SLOTS)) return BREAK;
+						let best: string | undefined;
+						let bestDistance = MIN_DISTANCE;
+						each(candidates, hex => {
+							const d = Math.min(...[accent, error, ...picked].map(taken => oklabDistance(hex, taken)));
+							if (d >= bestDistance) {
+								best = hex;
+								bestDistance = d;
+							}
+						});
+						if (!best) return BREAK;
+						picked.push(best);
+
+						return budget3 === 0 ? undefined : spin2(budget3 - 1);
+					};
+					unfold(() => spin2(64));
 				}
-				if (!best) break;
-				picked.push(best);
-			}
+
+				if (budget2 === 0) {
+					cursor2 = ring + 1;
+					return;
+				}
+				return spin3(ring + 1, budget2 - 1);
+			};
+			unfold(() => spin3(cursor2, 64));
 		}
 	}
-	for (const hex of FALLBACK_HEXES) {
-		if (picked.length >= SLOTS) break;
+	first(FALLBACK_HEXES, hex => {
+		if (picked.length >= SLOTS) return BREAK;
 		if (readable(hex) && distinct(hex)) picked.push(hex);
-	}
+	});
 	// No colour clears contrast: names still need telling apart.
 	if (picked.length === 0) return { main: accent, subagents: FALLBACK_HEXES.slice(1) };
 	const generated = picked.slice(generatedFrom);
@@ -190,13 +223,18 @@ export function agentSlot(agentId: string): number {
 	if (slot !== undefined) return slot;
 	if (pending.size > 0) {
 		const arrived = new Map<string, number>();
-		for (const registry of pending) {
-			for (const ref of registry.list()) {
+		each(pending, registry => {
+			each(registry.list(), ref => {
 				if (ref.kind === "sub" && !slots.has(ref.id)) arrived.set(ref.id, ref.createdAt);
-			}
-		}
+			});
+		});
 		pending.clear();
-		for (const [id] of [...arrived].sort((a, b) => a[1] - b[1])) slots.set(id, slots.size);
+		each(
+			[...arrived].sort((a, b) => a[1] - b[1]),
+			([id]) => {
+				slots.set(id, slots.size);
+			},
+		);
 		slot = slots.get(agentId);
 		if (slot !== undefined) return slot;
 	}

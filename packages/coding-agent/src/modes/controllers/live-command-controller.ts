@@ -36,6 +36,7 @@ import { LiveModelPicker } from "../../ui/apps/live-visualizer/model-picker";
 import type { LiveCallDevices } from "../../ui/apps/live-visualizer";
 import { bottomSheetView, firstOfKind } from "./selector-views";
 import { type PowerAssertionHandle, startPowerAssertion } from "../../session/power-assertion-backend";
+import { BREAK, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const ANIMATION_INTERVAL_MS = 80;
 type LiveSessionFactory = (options: LiveSessionControllerOptions) => LiveSessionController;
@@ -95,7 +96,10 @@ export class LiveCommandController {
 			await this.stop();
 			return;
 		}
-		while (this.#settling) await this.#settling;
+		await unfoldAsync(async () => {
+			if (!this.#settling) return BREAK;
+			await this.#settling;
+		});
 		// Another start may have claimed the slot while the previous session finished closing.
 		if (this.#session) return;
 		// A connect failure was already shown; anything else (factory, mounting) propagates.
@@ -111,7 +115,10 @@ export class LiveCommandController {
 		if (typeof options.sdpOffer !== "string" || !options.sdpOffer.trim()) {
 			throw new Error("startLive requires a non-empty sdpOffer");
 		}
-		while (this.#settling) await this.#settling;
+		await unfoldAsync(async () => {
+			if (!this.#settling) return BREAK;
+			await this.#settling;
+		});
 		const voice = resolveLiveVoice(this.#ctx.settings, options.voice);
 		const outcome = await this.#start(voice, options);
 		if ("error" in outcome) throw outcome.error;

@@ -14,6 +14,7 @@ import { formatDuration } from "@oh-my-pi/pi-utils";
 import type { ShellVizPresentation } from "@oh-my-pi/pi-wire";
 import { SHELL_VIZ_LAYERS, type ShellVisualizerModel } from "../../../apps/shell-visualizer/model";
 import { shellVizRows, shellVizText } from "../../tools/shell-viz";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Terminal role of the inspector node. */
 export const INSPECTOR_ROLE = "omp.app.shell";
@@ -30,14 +31,14 @@ function detailLines(presentation: ShellVizPresentation): string[] {
 	if (!selected) return [];
 	const lines: string[] = [];
 	if (selected.detail) lines.push(shellVizText(selected.detail));
-	for (const segment of selected.segments) {
+	each(selected.segments, segment => {
 		if (segment.tip) lines.push(shellVizText(segment.tip));
 		const node = segment.node ?? selected.node;
 		if (segment.expanded && node !== undefined && prefs.expandedNodes.includes(node)) {
 			lines.push(...segment.expanded.split("\n").map(shellVizText));
 		}
-	}
-	for (const variable of selected.annotations ?? []) {
+	});
+	each(selected.annotations ?? [], variable => {
 		const truncated =
 			variable.fullLength !== undefined && variable.fullLength > Buffer.byteLength(variable.value, "utf8")
 				? ` [${variable.fullLength} bytes; retained value truncated]`
@@ -45,8 +46,10 @@ function detailLines(presentation: ShellVizPresentation): string[] {
 		lines.push(
 			`${shellVizText(variable.name)} = ${shellVizText(JSON.stringify(variable.value))}${variable.scope ? ` (${shellVizText(variable.scope)})` : ""}${truncated}`,
 		);
-	}
-	for (const effect of selected.effects) lines.push(`${shellVizText(effect.label)}: ${shellVizText(effect.why)}`);
+	});
+	each(selected.effects, effect => {
+		lines.push(`${shellVizText(effect.label)}: ${shellVizText(effect.why)}`);
+	});
 	return lines;
 }
 

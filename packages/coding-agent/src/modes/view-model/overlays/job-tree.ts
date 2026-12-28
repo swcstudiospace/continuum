@@ -1,4 +1,5 @@
 import type { SymbolSet } from "@oh-my-pi/pi-tui/theme/contract";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** What the tree reads off a job. */
 export interface JobTreeJob {
@@ -56,27 +57,27 @@ export function buildJobTree<J extends JobTreeJob>(
 ): JobTreeRow<J>[] {
 	const top: TreeNode<J>[] = [];
 	const agentNodes = new Map<string, TreeNode<J>>();
-	for (const agent of agents) {
-		if (agent.id === rootId) continue;
+	each(agents, agent => {
+		if (agent.id === rootId) return;
 		agentNodes.set(agent.id, { agent, children: [], size: 0, running: false, startTime: Infinity });
-	}
+	});
 	// A task job heads its subagent; with several, the running then newest one.
-	for (const job of jobs) {
+	each(jobs, job => {
 		const node = job.agentId === undefined ? undefined : agentNodes.get(job.agentId);
-		if (!node) continue;
+		if (!node) return;
 		const held = node.job;
 		if (!held || (held.status !== "running" && (job.status === "running" || job.startTime > held.startTime))) {
 			node.job = job;
 		}
-	}
-	for (const node of agentNodes.values()) {
+	});
+	each(agentNodes.values(), node => {
 		(parentNode(agentNodes, node.agent!)?.children ?? top).push(node);
-	}
-	for (const job of jobs) {
-		if (job.agentId !== undefined && agentNodes.get(job.agentId)?.job === job) continue;
+	});
+	each(jobs, job => {
+		if (job.agentId !== undefined && agentNodes.get(job.agentId)?.job === job) return;
 		const owner = job.ownerId === undefined || job.ownerId === rootId ? undefined : agentNodes.get(job.ownerId);
 		(owner?.children ?? top).push({ job, children: [], size: 0, running: false, startTime: Infinity });
-	}
+	});
 	settle(top);
 	return flatten(top);
 }
@@ -86,10 +87,20 @@ function parentNode<J>(agentNodes: ReadonlyMap<string, TreeNode<J>>, agent: JobT
 	const parent = agent.parentId === undefined ? undefined : agentNodes.get(agent.parentId);
 	if (!parent) return undefined;
 	const seen = new Set<string>();
-	for (let cursor = agent.parentId; cursor !== undefined && !seen.has(cursor);) {
-		if (cursor === agent.id) return undefined;
-		seen.add(cursor);
-		cursor = agentNodes.get(cursor)?.agent?.parentId;
+	{
+		let cursor = agent.parentId;
+		const spin = (budget: number): Returned<TreeNode<J> | undefined> | Break | undefined => {
+			if (!(cursor !== undefined && !seen.has(cursor))) return BREAK;
+			if (cursor === agent.id) return returning(undefined);
+			seen.add(cursor);
+			cursor = agentNodes.get(cursor)?.agent?.parentId;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return parent;
 }
@@ -99,27 +110,44 @@ function settle<J extends JobTreeJob>(top: TreeNode<J>[]): void {
 	// Post-order without recursion: lineage depth is not ours to bound.
 	const order: TreeNode<J>[] = [];
 	const stack = [...top];
-	while (stack.length > 0) {
-		const node = stack.pop()!;
-		order.push(node);
-		stack.push(...node.children);
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(stack.length > 0)) return BREAK;
+			const node = stack.pop()!;
+			order.push(node);
+			stack.push(...node.children);
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	const prune = (nodes: TreeNode<J>[]): void => {
 		const kept = nodes.filter(node => node.job !== undefined || node.children.length > 0);
 		nodes.splice(0, nodes.length, ...kept);
 		nodes.sort(compareNodes);
 	};
-	for (let i = order.length - 1; i >= 0; i--) {
-		const node = order[i];
-		prune(node.children);
-		node.size = 0;
-		node.running = node.job?.status === "running";
-		node.startTime = node.job?.startTime ?? Infinity;
-		for (const child of node.children) {
-			node.size += 1 + child.size;
-			node.running ||= child.running;
-			node.startTime = Math.min(node.startTime, child.startTime);
-		}
+	{
+		let cursor2 = order.length - 1;
+		const spin3 = (i: number, budget3: number): Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			const node = order[i];
+			prune(node.children);
+			node.size = 0;
+			node.running = node.job?.status === "running";
+			node.startTime = node.job?.startTime ?? Infinity;
+			each(node.children, child => {
+				node.size += 1 + child.size;
+				node.running ||= child.running;
+				node.startTime = Math.min(node.startTime, child.startTime);
+			});
+
+			if (budget3 === 0) {
+				cursor2 = i - 1;
+				return;
+			}
+			return spin3(i - 1, budget3 - 1);
+		};
+		unfold(() => spin3(cursor2, 64));
 	}
 	prune(top);
 }
@@ -134,18 +162,35 @@ function flatten<J extends JobTreeJob>(top: readonly TreeNode<J>[]): JobTreeRow<
 	const out: JobTreeRow<J>[] = [];
 	const stack: { node: TreeNode<J>; depth: number; rails: readonly boolean[]; last: boolean }[] = [];
 	const push = (level: readonly TreeNode<J>[], depth: number, rails: readonly boolean[]): void => {
-		for (let i = level.length - 1; i >= 0; i--) {
-			stack.push({ node: level[i], depth, rails, last: i === level.length - 1 });
+		{
+			let cursor3 = level.length - 1;
+			const spin4 = (i: number, budget4: number): Break | undefined => {
+				if (!(i >= 0)) return BREAK;
+				stack.push({ node: level[i], depth, rails, last: i === level.length - 1 });
+
+				if (budget4 === 0) {
+					cursor3 = i - 1;
+					return;
+				}
+				return spin4(i - 1, budget4 - 1);
+			};
+			unfold(() => spin4(cursor3, 64));
 		}
 	};
 	push(top, 0, []);
-	while (stack.length > 0) {
-		const { node, depth, rails, last } = stack.pop()!;
-		const place = { depth, rails, last, parent: node.children.length > 0 };
-		if (node.job) out.push({ ...place, kind: "job", job: node.job, agent: node.agent });
-		else if (node.agent) out.push({ ...place, kind: "agent", agent: node.agent });
-		// The top level draws no rail, so its children's rails start empty.
-		push(node.children, depth + 1, depth === 0 ? [] : [...rails, !last]);
+	{
+		const spin5 = (budget5: number): Break | undefined => {
+			if (!(stack.length > 0)) return BREAK;
+			const { node, depth, rails, last } = stack.pop()!;
+			const place = { depth, rails, last, parent: node.children.length > 0 };
+			if (node.job) out.push({ ...place, kind: "job", job: node.job, agent: node.agent });
+			else if (node.agent) out.push({ ...place, kind: "agent", agent: node.agent });
+			// The top level draws no rail, so its children's rails start empty.
+			push(node.children, depth + 1, depth === 0 ? [] : [...rails, !last]);
+
+			return budget5 === 0 ? undefined : spin5(budget5 - 1);
+		};
+		unfold(() => spin5(64));
 	}
 	return out;
 }

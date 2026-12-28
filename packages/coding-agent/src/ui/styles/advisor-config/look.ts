@@ -22,6 +22,7 @@ import { segmentGraphemes } from "@oh-my-pi/pi-utils/graphemes";
 import { bindingGlyph, keyGlyph } from "../panels/common";
 import { appExternalEditorKeys, appFollowUpKeys } from "../../../config/keybindings/matchers";
 import { canonicalKeyId } from "../../../config/keybindings/key-id";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export const ADVISOR_CONFIG_ROLE = "omp.advisor-config";
 
@@ -186,16 +187,18 @@ function previewLines(theme: Theme, lines: readonly AdvisorPreviewLine[], width:
 	const out: string[] = [];
 	const style = (line: AdvisorPreviewLine, text: string): string =>
 		line.style ? theme.style(line.style, text) : text;
-	for (const line of lines) {
+	each(lines, line => {
 		if (line.wrap) {
 			const wrapped = line.text ? Bun.wrapAnsi(line.text, Math.max(1, width), { trim: false }).split("\n") : [""];
-			for (const part of wrapped) out.push(truncate(style(line, part), width));
-			continue;
+			each(wrapped, part => {
+				out.push(truncate(style(line, part), width));
+			});
+			return;
 		}
 		const text =
 			line.label === undefined ? style(line, line.text) : `${theme.fg("dim", line.label)} ${style(line, line.text)}`;
 		out.push(truncate(text, width));
-	}
+	});
 	return out;
 }
 
@@ -234,18 +237,18 @@ function modelRows(
 	const shown = screen.rows.slice(Math.max(0, start), Math.max(0, start) + MODEL_ROWS);
 	let ctxWidth = 0;
 	let priceWidth = 0;
-	for (const row of screen.rows) {
-		if (row.sep) continue;
+	each(screen.rows, row => {
+		if (row.sep) return;
 		ctxWidth = Math.max(ctxWidth, visibleWidth(row.ctx));
 		priceWidth = Math.max(priceWidth, visibleWidth(row.price));
-	}
+	});
 	const factsWidth = ctxWidth + 2 + 2 + priceWidth + 1;
 	const labelWidth = Math.max(1, width - 2 - 1 - factsWidth);
-	for (const row of shown) {
+	each(shown, row => {
 		if (row.sep) {
 			rows.push(`  ${theme.fg("muted", theme.symbols.box.horizontal.repeat(Math.max(0, width - 5)))}   `);
 			ids.push(undefined);
-			continue;
+			return;
 		}
 		const selected = row.id === screen.selected;
 		const prefix = selected ? `${theme.fg("accent", cursor)} ` : "  ";
@@ -253,10 +256,16 @@ function modelRows(
 		const facts = `${theme.fg("dim", `${row.ctx.padStart(ctxWidth)} ◫`)}  ${theme.fg("dim", row.price.padEnd(priceWidth))} `;
 		rows.push(`${prefix}${padTo(truncate(label, labelWidth), labelWidth)} ${facts}`);
 		ids.push(row.id);
-	}
-	while (rows.length < MODEL_LIST_TOP + MODEL_ROWS) {
-		rows.push("");
-		ids.push(undefined);
+	});
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(rows.length < MODEL_LIST_TOP + MODEL_ROWS)) return BREAK;
+			rows.push("");
+			ids.push(undefined);
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	rows.push("", truncate(theme.fg("muted", `  ${screen.detail}`), width));
 	return { rows, ids };
@@ -281,63 +290,74 @@ function layoutEditorText(text: string, width: number): TextRow[] {
 	const rows: TextRow[] = [];
 	let offset = 0;
 	const lines = text.split("\n");
-	for (let l = 0; l < lines.length; l++) {
-		const line = lines[l]!;
-		// Runs of blanks, runs of narrow non-blanks, and each wide grapheme alone.
-		const tokens: { start: number; end: number; width: number; blank: boolean; wide: boolean }[] = [];
-		for (const { segment, index } of segmentGraphemes(line)) {
-			const cells = Bun.stringWidth(segment);
-			const blank = /^\s+$/.test(segment);
-			const wide = !blank && cells >= 2;
-			const previous = tokens[tokens.length - 1];
-			if (previous && !wide && !previous.wide && previous.blank === blank) {
-				previous.end = index + segment.length;
-				previous.width += cells;
-			} else {
-				tokens.push({ start: index, end: index + segment.length, width: cells, blank, wide });
-			}
-		}
-		let start = 0;
-		let rowWidth = 0;
-		let textEnd = 0;
-		const close = (end: number, next: number): void => {
-			rows.push({ start: offset + start, textEnd: offset + end, end: offset + next, last: false });
-			start = next;
-			rowWidth = 0;
-			textEnd = next;
-		};
-		for (const token of tokens) {
-			if (token.blank) {
-				if (rowWidth + token.width <= width) rowWidth += token.width;
-				else close(textEnd, token.end);
-				continue;
-			}
-			if (rowWidth + token.width <= width) {
-				rowWidth += token.width;
-				textEnd = token.end;
-				continue;
-			}
-			if (token.width <= width) {
-				if (rowWidth > 0) close(textEnd, token.start);
-				rowWidth = token.width;
-				textEnd = token.end;
-				continue;
-			}
-			for (const { segment, index } of segmentGraphemes(line.slice(token.start, token.end))) {
+	{
+		let cursor2 = 0;
+		const spin2 = (l: number, budget2: number): Break | undefined => {
+			if (!(l < lines.length)) return BREAK;
+			const line = lines[l]!;
+			// Runs of blanks, runs of narrow non-blanks, and each wide grapheme alone.
+			const tokens: { start: number; end: number; width: number; blank: boolean; wide: boolean }[] = [];
+			each(segmentGraphemes(line), ({ segment, index }) => {
 				const cells = Bun.stringWidth(segment);
-				const at = token.start + index;
-				if (rowWidth + cells > width && rowWidth > 0) close(at === token.start ? textEnd : at, at);
-				rowWidth += cells;
-				textEnd = at + segment.length;
+				const blank = /^\s+$/.test(segment);
+				const wide = !blank && cells >= 2;
+				const previous = tokens[tokens.length - 1];
+				if (previous && !wide && !previous.wide && previous.blank === blank) {
+					previous.end = index + segment.length;
+					previous.width += cells;
+				} else {
+					tokens.push({ start: index, end: index + segment.length, width: cells, blank, wide });
+				}
+			});
+			let start = 0;
+			let rowWidth = 0;
+			let textEnd = 0;
+			const close = (end: number, next: number): void => {
+				rows.push({ start: offset + start, textEnd: offset + end, end: offset + next, last: false });
+				start = next;
+				rowWidth = 0;
+				textEnd = next;
+			};
+			each(tokens, token => {
+				if (token.blank) {
+					if (rowWidth + token.width <= width) rowWidth += token.width;
+					else close(textEnd, token.end);
+					return;
+				}
+				if (rowWidth + token.width <= width) {
+					rowWidth += token.width;
+					textEnd = token.end;
+					return;
+				}
+				if (token.width <= width) {
+					if (rowWidth > 0) close(textEnd, token.start);
+					rowWidth = token.width;
+					textEnd = token.end;
+					return;
+				}
+				each(segmentGraphemes(line.slice(token.start, token.end)), ({ segment, index }) => {
+					const cells = Bun.stringWidth(segment);
+					const at = token.start + index;
+					if (rowWidth + cells > width && rowWidth > 0) close(at === token.start ? textEnd : at, at);
+					rowWidth += cells;
+					textEnd = at + segment.length;
+				});
+			});
+			rows.push({
+				start: offset + start,
+				textEnd: offset + Math.max(textEnd, start),
+				end: offset + line.length,
+				last: true,
+			});
+			offset += line.length + 1;
+
+			if (budget2 === 0) {
+				cursor2 = l + 1;
+				return;
 			}
-		}
-		rows.push({
-			start: offset + start,
-			textEnd: offset + Math.max(textEnd, start),
-			end: offset + line.length,
-			last: true,
-		});
-		offset += line.length + 1;
+			return spin2(l + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
 	}
 	return rows;
 }
@@ -360,28 +380,41 @@ function editorRows(theme: Theme, screen: Extract<AdvisorScreenLook, { k: "edito
 	const rows = layoutEditorText(screen.text, textWidth);
 	const frame = (text: string): string => theme.fg("borderMuted", text);
 	out.push(boxed(frame(`${box.topLeft}──${box.horizontal.repeat(Math.max(0, inner - 6))}──${box.topRight}`)));
-	for (let r = 0; r < rows.length; r++) {
-		const row = rows[r]!;
-		let text = screen.text.slice(row.start, row.textEnd);
-		const caretHere =
-			screen.cursor >= row.start && (screen.cursor < row.end || (screen.cursor === row.end && row.last));
-		if (caretHere) {
-			const at = Math.min(screen.cursor, row.textEnd) - row.start;
-			text = `${text.slice(0, at)}▏${text.slice(at)}`;
-		}
-		const shown = theme.fgResolved("text", text);
-		const fill = " ".repeat(Math.max(0, textWidth - visibleWidth(text)));
-		const last = r === rows.length - 1;
-		out.push(
-			boxed(
-				last
-					? `${frame(`${box.bottomLeft}─ `)}${shown}${fill}${frame(` ─${box.bottomRight}`)}`
-					: `${frame(`${box.vertical}  `)}${shown}${fill}${frame(`  ${box.vertical}`)}`,
-			),
-		);
+	{
+		let cursor3 = 0;
+		const spin3 = (r: number, budget3: number): Break | undefined => {
+			if (!(r < rows.length)) return BREAK;
+			const row = rows[r]!;
+			let text = screen.text.slice(row.start, row.textEnd);
+			const caretHere =
+				screen.cursor >= row.start && (screen.cursor < row.end || (screen.cursor === row.end && row.last));
+			if (caretHere) {
+				const at = Math.min(screen.cursor, row.textEnd) - row.start;
+				text = `${text.slice(0, at)}▏${text.slice(at)}`;
+			}
+			const shown = theme.fgResolved("text", text);
+			const fill = " ".repeat(Math.max(0, textWidth - visibleWidth(text)));
+			const last = r === rows.length - 1;
+			out.push(
+				boxed(
+					last
+						? `${frame(`${box.bottomLeft}─ `)}${shown}${fill}${frame(` ─${box.bottomRight}`)}`
+						: `${frame(`${box.vertical}  `)}${shown}${fill}${frame(`  ${box.vertical}`)}`,
+				),
+			);
+
+			if (budget3 === 0) {
+				cursor3 = r + 1;
+				return;
+			}
+			return spin3(r + 1, budget3 - 1);
+		};
+		unfold(() => spin3(cursor3, 64));
 	}
 	out.push(boxed(""));
-	for (const line of Bun.wrapAnsi(editorHint(), inner).split("\n")) out.push(boxed(theme.fg("dim", line)));
+	each(Bun.wrapAnsi(editorHint(), inner).split("\n"), line => {
+		out.push(boxed(theme.fg("dim", line)));
+	});
 	out.push(boxed(""));
 	out.push(border(theme, box.bottomLeft + box.horizontal.repeat(Math.max(0, width - 2)) + box.bottomRight));
 	return out;
@@ -405,8 +438,19 @@ function paintAdvisorConfig(node: UiNode, cx: PaintContext): Block {
 		case "roster":
 		case "list": {
 			left = selectList(theme, screen.options, screen.cursor, pane, Math.max(1, screen.options.length)).rows;
-			for (let i = 0; i < screen.options.length && i < body; i++)
-				hits.push({ row: 1 + i, col: 2, width: pane, height: 1, node, item: `row:${i}` });
+			{
+				let cursor4 = 0;
+				const spin4 = (i: number, budget4: number): Break | undefined => {
+					if (!(i < screen.options.length && i < body)) return BREAK;
+					hits.push({ row: 1 + i, col: 2, width: pane, height: 1, node, item: `row:${i}` });
+					if (budget4 === 0) {
+						cursor4 = i + 1;
+						return;
+					}
+					return spin4(i + 1, budget4 - 1);
+				};
+				unfold(() => spin4(cursor4, 64));
+			}
 			break;
 		}
 		case "input":
@@ -415,9 +459,21 @@ function paintAdvisorConfig(node: UiNode, cx: PaintContext): Block {
 		case "models": {
 			const models = modelRows(theme, screen, pane);
 			left = models.rows;
-			for (let i = 0; i < models.ids.length && i < body; i++) {
-				const id = models.ids[i];
-				if (id !== undefined) hits.push({ row: 1 + i, col: 2, width: pane, height: 1, node, item: `model:${id}` });
+			{
+				let cursor5 = 0;
+				const spin5 = (i: number, budget5: number): Break | undefined => {
+					if (!(i < models.ids.length && i < body)) return BREAK;
+					const id = models.ids[i];
+					if (id !== undefined)
+						hits.push({ row: 1 + i, col: 2, width: pane, height: 1, node, item: `model:${id}` });
+
+					if (budget5 === 0) {
+						cursor5 = i + 1;
+						return;
+					}
+					return spin5(i + 1, budget5 - 1);
+				};
+				unfold(() => spin5(cursor5, 64));
 			}
 			break;
 		}
@@ -428,7 +484,19 @@ function paintAdvisorConfig(node: UiNode, cx: PaintContext): Block {
 
 	const rows: string[] = [topRule(theme, width, term.title, split)];
 	if (split === undefined) {
-		for (let r = 0; r < body; r++) rows.push(frameRow(theme, left[r] ?? "", width));
+		{
+			let cursor6 = 0;
+			const spin6 = (r: number, budget6: number): Break | undefined => {
+				if (!(r < body)) return BREAK;
+				rows.push(frameRow(theme, left[r] ?? "", width));
+				if (budget6 === 0) {
+					cursor6 = r + 1;
+					return;
+				}
+				return spin6(r + 1, budget6 - 1);
+			};
+			unfold(() => spin6(cursor6, 64));
+		}
 	} else {
 		const right = Math.max(0, width - split - 7);
 		const scroll = previewScroll(node)();
@@ -436,8 +504,19 @@ function paintAdvisorConfig(node: UiNode, cx: PaintContext): Block {
 		const preview =
 			screen.k === "roster" ? previewWindow(theme, previewLines(theme, screen.preview, right), body, offset) : [];
 		const bar = border(theme, theme.symbols.box.vertical);
-		for (let r = 0; r < body; r++)
-			rows.push(`${bar} ${padTo(left[r] ?? "", split)} ${bar} ${padTo(preview[r] ?? "", right)} ${bar}`);
+		{
+			let cursor7 = 0;
+			const spin7 = (r: number, budget7: number): Break | undefined => {
+				if (!(r < body)) return BREAK;
+				rows.push(`${bar} ${padTo(left[r] ?? "", split)} ${bar} ${padTo(preview[r] ?? "", right)} ${bar}`);
+				if (budget7 === 0) {
+					cursor7 = r + 1;
+					return;
+				}
+				return spin7(r + 1, budget7 - 1);
+			};
+			unfold(() => spin7(cursor7, 64));
+		}
 		hits.push({ row: 1, col: split + 5, width: right, height: body, node, item: "preview" });
 	}
 	rows.push(midRule(theme, width, split));

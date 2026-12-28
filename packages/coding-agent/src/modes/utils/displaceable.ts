@@ -32,6 +32,7 @@ import { type CoordinationDetails, isOpenWaitDetails, isWaitingPollDetails } fro
 import type { Transcript } from "../../ui/shell/transcript";
 import type { WaitRun } from "../../ui/tools/wait";
 import type { PendingTool } from "../types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Output lines a wait run keeps per job or service; older ones only count. */
 const RUN_MAX_LINES = 200;
@@ -114,7 +115,7 @@ export function closeOpenWait(tool: PendingTool): boolean {
 /** `earlier` with `later`'s lines added per source, keeping each source's latest {@link RUN_MAX_LINES}. */
 function mergeReports(earlier: readonly AsyncNotifyReport[], later: readonly AsyncNotifyReport[]): AsyncNotifyReport[] {
 	const merged = new Map(earlier.map(report => [`${report.type}:${report.id}`, report]));
-	for (const report of later) {
+	each(later, report => {
 		const key = `${report.type}:${report.id}`;
 		const known = merged.get(key);
 		const lines = known ? [...known.lines, ...report.lines] : [...report.lines];
@@ -125,6 +126,6 @@ function mergeReports(earlier: readonly AsyncNotifyReport[], later: readonly Asy
 			omitted: (known?.omitted ?? 0) + report.omitted + dropped,
 			stopped: known?.stopped === true || report.stopped,
 		});
-	}
+	});
 	return [...merged.values()];
 }

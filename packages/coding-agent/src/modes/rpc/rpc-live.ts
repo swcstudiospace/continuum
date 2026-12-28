@@ -10,6 +10,7 @@ import { resolveLiveVoice } from "../../live/settings";
 import type { AgentSession } from "../../session/agent-session";
 import { RPC_LEVELS_INTERVAL_MS, RpcLevelsThrottle } from "./rpc-levels-throttle";
 import type { RpcLiveFrame } from "./rpc-types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The controller surface the RPC bridge drives. */
 export type RpcLiveSession = Pick<LiveSessionController, "start" | "stop" | "toggleMute" | "muted" | "sdpAnswer">;
@@ -34,9 +35,9 @@ export interface RpcLiveStartResult {
 /** Visible assistant text: text blocks only, no thinking or tool calls. Shared with interactive mode. */
 export function extractVisibleAssistantText(message: AssistantMessage): string {
 	let text = "";
-	for (const content of message.content) {
+	each(message.content, content => {
 		if (content.type === "text") text += content.text;
-	}
+	});
 	return text.trim();
 }
 

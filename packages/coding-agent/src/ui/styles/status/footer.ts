@@ -4,6 +4,7 @@ import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@
 import { stack } from "@oh-my-pi/pi-tui/term/painters/layout";
 import { spaces, truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
 import type { TspSegProps } from "@oh-my-pi/pi-wire";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Columns kept between the stats and the model. */
 const MODEL_GAP = 2;
@@ -30,14 +31,14 @@ function paintFooterBar(node: UiNode, cx: PaintContext): Block {
 
 	const parts: string[] = [];
 	let plainLeft = "";
-	for (const [key, seg] of segs) {
+	each(segs, ([key, seg]) => {
 		const props = seg.props() as TspSegProps;
-		if (key === "path" || props.side === "right") continue;
+		if (key === "path" || props.side === "right") return;
 		const text = spansText(seg);
 		plainLeft += plainLeft ? ` ${text}` : text;
 		const color = props.spans?.[0]?.s;
 		parts.push(key === "context" && color && color !== "statusLineContext" ? theme.style(color, text) : text);
-	}
+	});
 	let left = parts.join(" ");
 	let leftWidth = visibleWidth(left);
 	if (leftWidth > width) {

@@ -17,6 +17,7 @@ import type { AnySetting, Setting } from "../config/registry";
 import type { Settings } from "../config/settings";
 import { cfgCompactionMethodOrder } from "../session/context-settings";
 import { cfgSteeringTarget } from "./settings";
+import { type Break, BREAK, eachAsync, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * What the question tells the user, beyond the setting's name and values. Each is a sentence or two
@@ -207,15 +208,37 @@ interface AnnouncedStep {
 /** The announced steps strictly after the last `unannounced` change for a setting. */
 function announcedTail(steps: readonly DefaultChange[]): AnnouncedStep[] {
 	let start = 0;
-	for (let i = 0; i < steps.length; i++) {
-		if ("unannounced" in steps[i]!.text) start = i + 1;
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < steps.length)) return BREAK;
+			if ("unannounced" in steps[i]!.text) start = i + 1;
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	const active: AnnouncedStep[] = [];
-	for (let i = start; i < steps.length; i++) {
-		const step = steps[i]!;
-		if (!("unannounced" in step.text)) {
-			active.push({ previous: step.previous, text: step.text, audience: step.audience });
-		}
+	{
+		let cursor2 = start;
+		const spin2 = (i: number, budget2: number): Break | undefined => {
+			if (!(i < steps.length)) return BREAK;
+			const step = steps[i]!;
+			if (!("unannounced" in step.text)) {
+				active.push({ previous: step.previous, text: step.text, audience: step.audience });
+			}
+
+			if (budget2 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
 	}
 	return active;
 }
@@ -233,21 +256,43 @@ function resolveQuestion(
 	const latest = active[active.length - 1]!;
 	// 1. If the user's configured value matches an active prior default, compare against it directly.
 	let origin: AnnouncedStep | undefined;
-	for (let i = active.length - 1; i >= 0; i--) {
-		if (Bun.deepEquals(active[i]!.previous, current)) {
-			origin = active[i];
-			break;
-		}
+	{
+		let cursor3 = active.length - 1;
+		const spin3 = (i: number, budget3: number): Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			if (Bun.deepEquals(active[i]!.previous, current)) {
+				origin = active[i];
+				return BREAK;
+			}
+
+			if (budget3 === 0) {
+				cursor3 = i - 1;
+				return;
+			}
+			return spin3(i - 1, budget3 - 1);
+		};
+		unfold(() => spin3(cursor3, 64));
 	}
 	// Under `"previous"` audience (default for multi-value/freeform settings), leave custom values alone.
 	if (!origin && effectiveAudience(setting, latest.audience) === "previous") return undefined;
 	// 2. Under `"any"`, if they already acknowledged an intermediate default, compare from there.
 	if (!origin && hasSeen) {
-		for (let i = active.length - 1; i >= 0; i--) {
-			if (Bun.deepEquals(storedDefault(active[i]!.previous), seenValue)) {
-				origin = active[i];
-				break;
-			}
+		{
+			let cursor4 = active.length - 1;
+			const spin4 = (i: number, budget4: number): Break | undefined => {
+				if (!(i >= 0)) return BREAK;
+				if (Bun.deepEquals(storedDefault(active[i]!.previous), seenValue)) {
+					origin = active[i];
+					return BREAK;
+				}
+
+				if (budget4 === 0) {
+					cursor4 = i - 1;
+					return;
+				}
+				return spin4(i - 1, budget4 - 1);
+			};
+			unfold(() => spin4(cursor4, 64));
 		}
 	}
 	// 3. Otherwise compare from the oldest active change.
@@ -273,19 +318,19 @@ export async function pendingDefaultChanges(
 	const grouped = Map.groupBy(changes, change => change.setting);
 	let seen: Readonly<Record<string, unknown>> | undefined;
 	const pending: PendingDefaultChange[] = [];
-	for (const [setting, steps] of grouped) {
+	await eachAsync(grouped, async ([setting, steps]) => {
 		const current = normalizedGlobalValue(settings, setting);
-		if (current === undefined || Bun.deepEquals(current, setting.default)) continue;
+		if (current === undefined || Bun.deepEquals(current, setting.default)) return;
 		// Defer while a higher layer (project, overlay, runtime, env) shadows global in this session.
-		if (setting.provenance(settings) !== "global") continue;
+		if (setting.provenance(settings) !== "global") return;
 		seen ??= await readSeenDefaults(settings);
 		const token = storedDefault(setting.default);
 		const hasSeen = Object.hasOwn(seen, setting.id);
-		if (hasSeen && Bun.deepEquals(seen[setting.id], token)) continue;
+		if (hasSeen && Bun.deepEquals(seen[setting.id], token)) return;
 		const question = resolveQuestion(setting, steps, current, hasSeen, seen[setting.id], setting.default);
-		if (!question) continue;
+		if (!question) return;
 		pending.push({ setting, current, ...question });
-	}
+	});
 	return pending;
 }
 

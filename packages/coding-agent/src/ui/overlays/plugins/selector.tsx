@@ -12,6 +12,7 @@ import { fuzzyFilter } from "../../../utils/fuzzy";
 import "../../styles/settings/plugin-selector";
 import { SelectSheet } from "../pickers/select-sheet";
 import { editSearchLine, type LineState } from "../settings/line-edit";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A plugin a marketplace offers. */
 export interface PluginItem {
@@ -39,7 +40,7 @@ export function PluginSelector(props: {
 	const items: TspPickerItem[] = [];
 	const labels: Record<string, { label: string; detail?: string }> = {};
 	const searchText = new Map<string, string>();
-	for (const entry of props.plugins) {
+	each(props.plugins, entry => {
 		const { plugin, marketplace, scope } = entry;
 		const id = scope ? `${plugin.name}@${marketplace}#${scope}` : `${plugin.name}@${marketplace}`;
 		const installed = props.installedIds.has(`${plugin.name}@${marketplace}`);
@@ -60,7 +61,7 @@ export function PluginSelector(props: {
 			detail: plugin.description,
 		};
 		searchText.set(id, `${plugin.name} ${marketplace} ${plugin.description ?? ""}`);
-	}
+	});
 	if (items.length === 0) {
 		const detail =
 			props.marketplaceCount === 0

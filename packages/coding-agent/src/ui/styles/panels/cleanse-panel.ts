@@ -12,6 +12,7 @@ import { replaceTabs, wrap } from "@oh-my-pi/pi-tui/text/width";
 import type { TspAgentProps, TspMeterProps, TspSpan, TspSpinnerProps, TspTextProps } from "@oh-my-pi/pi-wire";
 import { paintSheet } from "./btw";
 import { activityFrame, plainText, propsOf, roleOf } from "./common";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Cells of the repair bar. */
 const BAR_CELLS = 16;
@@ -19,16 +20,16 @@ const BAR_CELLS = 16;
 /** Spans as the terminal log draws them: spaces around a styled word stay plain, paths plain. */
 function logLine(theme: Theme, spans: readonly TspSpan[]): string {
 	let out = "";
-	for (const span of spans) {
+	each(spans, span => {
 		if (!span.s || span.s === "path") {
 			out += span.t;
-			continue;
+			return;
 		}
 		const lead = span.t.match(/^ */)![0];
 		const trail = span.t.slice(lead.length).match(/ *$/)![0];
 		const body = span.t.slice(lead.length, span.t.length - trail.length);
 		out += `${lead}${body && theme.style(span.s, body)}${trail}`;
-	}
+	});
 	return out;
 }
 
@@ -48,10 +49,10 @@ defineRolePainter("col", "omp.cleanse.live", (node, cx): Block => {
 	const frame = activityFrame(cx);
 	const dim = (text: string) => theme.fg("dim", text);
 	const rows: string[] = [];
-	for (const child of node.children()) {
+	each(node.children(), child => {
 		if (child.kind === "spinner") {
 			rows.push(`${theme.fg("warning", frame)} ${replaceTabs(plainText(propsOf<TspSpinnerProps>(child).label))}`);
-			continue;
+			return;
 		}
 		if (roleOf(child) === "omp.cleanse.head") {
 			const [, meter, ...rest] = child.children();
@@ -68,24 +69,24 @@ defineRolePainter("col", "omp.cleanse.live", (node, cx): Block => {
 			];
 			const bar = `[${theme.fg("accent", "█".repeat(filled))}${dim("░".repeat(BAR_CELLS - filled))}]`;
 			rows.push(`${theme.fg("accent", frame)} Repairing ${bar} ${parts.join(dim(" · "))}`);
-			continue;
+			return;
 		}
 		if (roleOf(child) === "omp.cleanse.lanes") {
-			for (const lane of child.children()) {
+			each(child.children(), lane => {
 				const props = propsOf<TspAgentProps>(lane);
 				const task = plainText(props.task);
 				const age = formatDuration(props.stats?.age ?? 0, "short");
 				rows.push(
 					`${theme.fg("warning", frame)} ${theme.style("strong", props.name)} ${task} ${dim("·")} ${dim("starting")} ${dim(`· ${age}`)}`,
 				);
-			}
-			continue;
+			});
+			return;
 		}
 		// A running checker: its spinner label and elapsed time.
 		const [spinner, elapsed] = child.children();
 		const label = spinner ? replaceTabs(plainText(propsOf<TspSpinnerProps>(spinner).label)) : "";
 		rows.push(`${theme.fg("warning", frame)} ${label} ${dim(`· ${elapsedText(elapsed)}`)}`);
-	}
+	});
 	return { rows: rows.flatMap(row => wrap(row, cx.width)) };
 });
 

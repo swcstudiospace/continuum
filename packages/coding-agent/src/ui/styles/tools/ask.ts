@@ -29,6 +29,7 @@ import {
 	statusLine,
 } from "./frame";
 import { defineToolLook, isExpanded, toolProps } from "./look";
+import { BREAK, each, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Answer and note rows shown collapsed / expanded. */
 const COLLAPSED_ROWS = 3;
@@ -49,7 +50,9 @@ function answerRows(theme: Theme, answer: AskTermAnswer, width: number, expanded
 		rows.push(...capMoreLines(theme, lines, limit, indent));
 	}
 	const notes: string[] = [];
-	for (const note of answer.notes) notes.push(...hangingWrap("   ", "   ", theme.style("muted em", note), width));
+	each(answer.notes, note => {
+		notes.push(...hangingWrap("   ", "   ", theme.style("muted em", note), width));
+	});
 	rows.push(...capMoreLines(theme, notes, limit, "   "));
 	return rows;
 }
@@ -70,13 +73,13 @@ function draftFieldLines(theme: Theme, field: FormField, width: number): string[
 	}
 	const glyph = (on: boolean): string =>
 		theme.fg(on ? "success" : "dim", field.multi ? (on ? "☑" : "☐") : on ? "◉" : "○");
-	for (const option of field.options) {
+	each(field.options, option => {
 		const flat = option.label.map(span => ({ ...span, text: span.text.replaceAll("\n", " ") }));
 		const color = option.disabled ? "dim" : option.checked ? "muted" : "text";
 		wrap(styled(theme, flat, color), Math.max(1, width - 4)).forEach((part, i) => {
 			rows.push(`${i === 0 ? `  ${glyph(option.checked)} ` : "    "}${part}`);
 		});
-	}
+	});
 	if (field.other) rows.push(`  ${glyph(false)} ${theme.fg("text", "Other: ")}${theme.fg("dim", "type your own")}`);
 	return rows;
 }
@@ -129,7 +132,8 @@ class DraftRaster {
 	async #draw(): Promise<void> {
 		this.#drawing = true;
 		try {
-			while (this.#wanted !== this.#drawn) {
+			await unfoldAsync(async () => {
+				if (!(this.#wanted !== this.#drawn)) return BREAK;
 				const wait = this.#drawnAt + REDRAW_MS - Date.now();
 				if (wait > 0) await Bun.sleep(wait);
 				const draw = this.#wanted;
@@ -147,7 +151,7 @@ class DraftRaster {
 				} catch {
 					// A prefix that does not draw yet keeps the last raster.
 				}
-			}
+			});
 		} finally {
 			this.#drawing = false;
 		}

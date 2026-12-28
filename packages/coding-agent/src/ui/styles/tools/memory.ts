@@ -5,6 +5,7 @@ import { truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
 import type { MemoryTerm } from "../../tools/memory";
 import { expandHint, standaloneErrorRows } from "./frame";
 import { defineToolLook, toolProps } from "./look";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Retained memories listed while collapsed. */
 const COLLAPSED_ITEMS = 8;
@@ -35,14 +36,18 @@ function paintMemory(node: UiNode, cx: PaintContext): Block {
 		const shown = expanded ? items : items.slice(0, COLLAPSED_ITEMS);
 		const prefix = `  ${theme.fg("muted", theme.symbols.symbol("format.bullet"))} `;
 		const contentWidth = Math.max(1, cx.width - visibleWidth(prefix));
-		for (const item of shown) rows.push(`${prefix}${theme.fg("muted", truncate(item, contentWidth))}`);
+		each(shown, item => {
+			rows.push(`${prefix}${theme.fg("muted", truncate(item, contentWidth))}`);
+		});
 		if (shown.length < items.length) more(`${theme.symbols.ellipsis} ${items.length - shown.length} more`);
 	}
 	if (term.lines && term.lines.length > 0) {
 		const lines = term.lines;
 		const limit = expanded ? (term.expandedLines ?? lines.length) : (term.collapsedLines ?? lines.length);
 		const shown = lines.slice(0, limit);
-		for (const line of shown) rows.push(truncate(`  ${theme.fg("muted", line)}`, cx.width, ""));
+		each(shown, line => {
+			rows.push(truncate(`  ${theme.fg("muted", line)}`, cx.width, ""));
+		});
 		const hidden = lines.length - shown.length;
 		if (hidden > 0) {
 			const count = shown.length > 0 ? `${theme.symbols.ellipsis} ${hidden} more lines` : undefined;

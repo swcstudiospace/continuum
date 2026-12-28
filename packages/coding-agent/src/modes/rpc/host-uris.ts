@@ -16,6 +16,7 @@ import type {
 	RpcHostUriResult,
 	RpcHostUriSchemeDefinition,
 } from "./rpc-types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 type RpcHostUriOutput = (frame: RpcHostUriRequest | RpcHostUriCancelRequest) => void;
 
@@ -116,7 +117,7 @@ export class RpcHostUriBridge {
 	 */
 	setSchemes(schemes: RpcHostUriSchemeDefinition[]): string[] {
 		const normalized = new Map<string, RpcHostUriSchemeDefinition>();
-		for (const raw of schemes) {
+		each(schemes, raw => {
 			const scheme = typeof raw?.scheme === "string" ? raw.scheme.trim().toLowerCase() : "";
 			if (!scheme) {
 				throw new Error("Host URI scheme must be a non-empty string");
@@ -135,16 +136,16 @@ export class RpcHostUriBridge {
 				writable: raw.writable === true,
 				immutable: raw.immutable === true,
 			});
-		}
+		});
 
-		for (const previous of this.#definitions.keys()) {
+		each(this.#definitions.keys(), previous => {
 			if (!normalized.has(previous)) {
 				this.#router.unregister(previous);
 			}
-		}
-		for (const definition of normalized.values()) {
+		});
+		each(normalized.values(), definition => {
 			this.#router.register(new RpcHostUriProtocolHandler(definition, this));
-		}
+		});
 		this.#definitions = normalized;
 		return Array.from(normalized.keys());
 	}
@@ -155,9 +156,9 @@ export class RpcHostUriBridge {
 	 * subsequent sessions in the same process (used by tests).
 	 */
 	clear(message: string = "Host URI bridge shut down"): void {
-		for (const scheme of this.#definitions.keys()) {
+		each(this.#definitions.keys(), scheme => {
 			this.#router.unregister(scheme);
-		}
+		});
 		this.#definitions.clear();
 		this.rejectAllPending(message);
 	}
@@ -175,9 +176,9 @@ export class RpcHostUriBridge {
 		const error = new Error(message);
 		const pending = Array.from(this.#pending.values());
 		this.#pending.clear();
-		for (const entry of pending) {
+		each(pending, entry => {
 			entry.reject(error);
-		}
+		});
 	}
 
 	async requestRead(scheme: string, url: InternalUrl, context?: ResolveContext): Promise<InternalResource> {

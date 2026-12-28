@@ -16,6 +16,7 @@ import type { SampleImage } from "../../../modes/view-model/apps/debug/protocol-
 import "../../styles/apps/protocol-probe/look";
 import { imageLinkTarget } from "../../transcript/image-links";
 import { openableImage } from "../../transcript/messages/image";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Cells of the truecolor sweep in the styling sample. */
 export const TRUECOLOR_CELLS = 32;
@@ -52,10 +53,22 @@ const support = (on: boolean): TspSpan => (on ? { s: "success", t: "supported" }
 function sizedSamples(): string {
 	const theme = currentTheme();
 	const lines: string[] = [];
-	for (const scale of [2, 3] as const) {
+	each([2, 3] as const, scale => {
 		lines.push(`  ${theme.fg("accent", textSized(`${SIZED_SAMPLE} (${scale}x)`, { scale }))}`);
-		for (let blank = 1; blank < scale; blank++) lines.push("");
-	}
+		{
+			let cursor = 1;
+			const spin = (blank: number, budget: number): Break | undefined => {
+				if (!(blank < scale)) return BREAK;
+				lines.push("");
+				if (budget === 0) {
+					cursor = blank + 1;
+					return;
+				}
+				return spin(blank + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
+		}
+	});
 	return lines.join("\n");
 }
 

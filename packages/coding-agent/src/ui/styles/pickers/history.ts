@@ -25,6 +25,7 @@ import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import { keyLabel } from "../../keys/hints";
 import { bindingGlyph, selectNavGlyphs } from "../panels/common";
 import { caretField, highlightRanges, keyHintRows, tokenHits } from "./common";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The look's term facts. */
 export type HistoryLookTerm = PickerTerm & {
@@ -73,31 +74,60 @@ function paintHistory(node: UiNode, cx: PaintContext): Block {
 		const rowWidth = overflow ? inner - 1 : inner;
 		const bar = overflow ? scrollbar(theme, entries.length, start, end - start) : undefined;
 		const gutter = 2;
-		for (let i = start; i < end; i++) {
-			const entry = entries[i]!;
-			if (entry.kind !== "item") continue;
-			const item = entry.item;
-			const selected = item.id === props.selected;
-			const time = String(item.facts?.when ?? "");
-			const timeWidth = visibleWidth(time);
-			const showTime = rowWidth >= gutter + 12 + timeWidth;
-			const budget = Math.max(4, rowWidth - gutter - (showTime ? timeWidth + 1 : 0));
-			const prompt = truncate(term.prompts[item.id] ?? "", budget, theme.symbols.ellipsis);
-			const marked = highlightRanges(theme, prompt, tokenHits(prompt, term.tokens));
-			const lead = selected ? theme.style("accent", pointer(theme, true)) : pointer(theme, false);
-			let line = lead + (selected ? theme.style("strong", marked) : marked);
-			if (showTime) {
-				line = `${truncate(line, rowWidth - timeWidth - 1, theme.symbols.ellipsis, true)} ${theme.style("dim", time)}`;
-			}
-			line = selected ? theme.style("selectedBg", truncate(line, rowWidth, "", true)) : truncate(line, rowWidth);
-			hits.push({ row: body.length + 1, col: 2, width: inner, height: 1, node, item: item.id });
-			body.push(bar ? `${padTo(line, rowWidth)}${bar[i - start]}` : line);
+		{
+			let cursor2 = start;
+			const spin = (i: number, budget2: number): Break | undefined => {
+				if (!(i < end)) return BREAK;
+				const entry = entries[i]!;
+				if (entry.kind !== "item") {
+					if (budget2 === 0) {
+						cursor2 = i + 1;
+						return;
+					}
+					return spin(i + 1, budget2 - 1);
+				}
+				const item = entry.item;
+				const selected = item.id === props.selected;
+				const time = String(item.facts?.when ?? "");
+				const timeWidth = visibleWidth(time);
+				const showTime = rowWidth >= gutter + 12 + timeWidth;
+				const budget = Math.max(4, rowWidth - gutter - (showTime ? timeWidth + 1 : 0));
+				const prompt = truncate(term.prompts[item.id] ?? "", budget, theme.symbols.ellipsis);
+				const marked = highlightRanges(theme, prompt, tokenHits(prompt, term.tokens));
+				const lead = selected ? theme.style("accent", pointer(theme, true)) : pointer(theme, false);
+				let line = lead + (selected ? theme.style("strong", marked) : marked);
+				if (showTime) {
+					line = `${truncate(line, rowWidth - timeWidth - 1, theme.symbols.ellipsis, true)} ${theme.style("dim", time)}`;
+				}
+				line = selected ? theme.style("selectedBg", truncate(line, rowWidth, "", true)) : truncate(line, rowWidth);
+				hits.push({ row: body.length + 1, col: 2, width: inner, height: 1, node, item: item.id });
+				body.push(bar ? `${padTo(line, rowWidth)}${bar[i - start]}` : line);
+
+				if (budget2 === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin(i + 1, budget2 - 1);
+			};
+			unfold(() => spin(cursor2, 64));
 		}
 	}
 	const tallest = nodeState(node, TALLEST, () => 0);
 	const drawn = body.length - listTop;
 	if (drawn > tallest.peek()) tallest.set(drawn);
-	for (let row = drawn; row < tallest.peek(); row++) body.push("");
+	{
+		let cursor3 = drawn;
+		const spin2 = (row: number, budget3: number): Break | undefined => {
+			if (!(row < tallest.peek())) return BREAK;
+			body.push("");
+			if (budget3 === 0) {
+				cursor3 = row + 1;
+				return;
+			}
+			return spin2(row + 1, budget3 - 1);
+		};
+		unfold(() => spin2(cursor3, 64));
+	}
 	body.push("", ...keyHintRows(theme, hints(theme), inner), "");
 	return boxedSheet(node, theme, width, term.title, body, hits);
 }

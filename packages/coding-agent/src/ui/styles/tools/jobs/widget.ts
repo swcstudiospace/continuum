@@ -25,6 +25,7 @@ import {
 	tileTitle,
 	toneColor,
 } from "../../../tools/jobs/widget";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Widgets stop growing here so wide terminals keep bars and labels together. */
 const MAX_WIDTH = 80;
@@ -45,12 +46,35 @@ function fitSpark(values: readonly number[], cells: number): readonly number[] {
 	const count = Math.max(0, Math.floor(cells));
 	if (values.length <= count) return values;
 	const out: number[] = [];
-	for (let bucket = 0; bucket < count; bucket++) {
-		const from = Math.floor((bucket * values.length) / count);
-		const to = Math.max(from + 1, Math.floor(((bucket + 1) * values.length) / count));
-		let sum = 0;
-		for (let i = from; i < to; i++) sum += values[i]!;
-		out.push(sum / (to - from));
+	{
+		let cursor = 0;
+		const spin2 = (bucket: number, budget: number): Break | undefined => {
+			if (!(bucket < count)) return BREAK;
+			const from = Math.floor((bucket * values.length) / count);
+			const to = Math.max(from + 1, Math.floor(((bucket + 1) * values.length) / count));
+			let sum = 0;
+			{
+				let cursor2 = from;
+				const spin = (i: number, budget2: number): Break | undefined => {
+					if (!(i < to)) return BREAK;
+					sum += values[i]!;
+					if (budget2 === 0) {
+						cursor2 = i + 1;
+						return;
+					}
+					return spin(i + 1, budget2 - 1);
+				};
+				unfold(() => spin(cursor2, 64));
+			}
+			out.push(sum / (to - from));
+
+			if (budget === 0) {
+				cursor = bucket + 1;
+				return;
+			}
+			return spin2(bucket + 1, budget - 1);
+		};
+		unfold(() => spin2(cursor, 64));
 	}
 	return out;
 }
@@ -59,11 +83,11 @@ function sparkline(theme: Theme, block: JobWidgetSparkBlock, values: readonly nu
 	const color = toneColor(block.tone ?? DEFAULT_TONE);
 	const span = block.max - block.min;
 	let out = "";
-	for (const value of values) {
+	each(values, value => {
 		const level = span > 0 ? (value - block.min) / span : value > block.min ? 1 : 0;
 		const clamped = Number.isFinite(level) ? Math.min(Math.max(level, 0), 1) : 0;
 		out += SPARK_LEVELS[Math.min(SPARK_LEVELS.length - 1, Math.floor(clamped * SPARK_LEVELS.length))];
-	}
+	});
 	return theme.fg(color, out);
 }
 
@@ -78,12 +102,14 @@ function bar(theme: Theme, value: number, room: number, tone: TspTone | undefine
 /** One label column for every block: the widest label within 4–16 cells and a third of the width. */
 function labelWidth(blocks: readonly JobWidgetBlock[], width: number): number {
 	let widest = 0;
-	for (const block of blocks) {
+	each(blocks, block => {
 		if (block.kind === "spark" || block.kind === "meter" || block.kind === "grid")
 			widest = Math.max(widest, visibleWidth(plainLine(block.label)));
 		else if (block.kind === "bars")
-			for (const item of block.items) widest = Math.max(widest, visibleWidth(plainLine(item.label)));
-	}
+			each(block.items, item => {
+				widest = Math.max(widest, visibleWidth(plainLine(item.label)));
+			});
+	});
 	if (widest === 0) return 0;
 	const cap = Math.min(LABEL_MAX, Math.floor((width - INDENT.length) / 3));
 	return Math.max(0, Math.min(Math.max(widest, LABEL_MIN), cap));
@@ -136,7 +162,7 @@ function gridRows(theme: Theme, block: JobWidgetGridBlock, width: number, labels
 		theme.fg(toneColor(tone), tone === "pending" || tone === "muted" || tone === "neutral" ? "◌" : "●");
 	const rows: string[][] = [[]];
 	let used = 0;
-	for (const item of block.items) {
+	each(block.items, item => {
 		const name = plainLine(item.label);
 		const cell = 2 + visibleWidth(name);
 		const current = rows[rows.length - 1]!;
@@ -146,7 +172,7 @@ function gridRows(theme: Theme, block: JobWidgetGridBlock, width: number, labels
 			used = cell;
 		} else used = needed;
 		rows[rows.length - 1]!.push(`${glyph(item.tone)} ${theme.fg("toolOutput", name)}`);
-	}
+	});
 	if (rows.length <= GRID_LINES && rows.every(cells => visibleWidth(cells.join(GAP)) <= room)) {
 		const pad = " ".repeat(leadWidth);
 		return rows.map((cells, index) => `${index === 0 ? opening : pad}${cells.join(GAP)}`);
@@ -221,7 +247,9 @@ export function jobWidgetRows(theme: Theme, view: JobWidgetView, width: number):
 	const rows = [
 		headRow(stage ? `${title}${GAP}${theme.fg("muted", stage)}` : title, glance && glanceText(theme, glance), w),
 	];
-	for (const block of view.blocks) rows.push(...blockRows(theme, block, w, labels));
+	each(view.blocks, block => {
+		rows.push(...blockRows(theme, block, w, labels));
+	});
 	return rows.map(row => truncate(row, w));
 }
 
@@ -253,11 +281,14 @@ export function jobTileRows(theme: Theme, tile: JobTile, width: number, options:
 	const shown = (options.full ? view?.blocks : view?.blocks.slice(0, 1)) ?? [];
 	const blocks = shown.filter(block => block.kind !== "stat" && block.kind !== "text");
 	const labels = labelWidth(blocks, w);
-	for (const block of blocks) rows.push(...blockRows(theme, block, w, labels));
+	each(blocks, block => {
+		rows.push(...blockRows(theme, block, w, labels));
+	});
 	const stage = plainLine(tile.widget?.stage ?? tile.stage ?? "");
-	for (const block of view?.blocks ?? [])
+	each(view?.blocks ?? [], block => {
 		if (block.kind === "stat" || (block.kind === "text" && plainLine(block.text) !== stage))
 			rows.push(...blockRows(theme, block, w, 0));
+	});
 	if (stage) rows.push(`${INDENT}${theme.fg("muted", stage)}`);
 	return rows.map(row => truncate(row, w));
 }

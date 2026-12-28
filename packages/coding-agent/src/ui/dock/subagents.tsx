@@ -25,6 +25,7 @@ import type { ObservableSession } from "../../task/session-observer-registry";
 import { isWaitingOnOwnWork, labelEchoesHandle } from "../../task/task-details";
 import { HomeTextMemo, shortenEmbeddedPaths, shortenToolArgumentPaths } from "../../utils/render-utils";
 import "../styles/dock";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The tool call a live-preview row shows. */
 export interface SubagentCall {
@@ -147,8 +148,8 @@ function previewCall(session: ObservableSession): SubagentCall | undefined {
 /** The HUD's entries: every active subagent in registry order (detached spawns and sync calls alike). */
 export function subagentEntries(sessions: readonly ObservableSession[], modelBadge = false): SubagentEntry[] {
 	const out: SubagentEntry[] = [];
-	for (const session of sessions) {
-		if (session.kind !== "subagent" || session.status !== "active") continue;
+	each(sessions, session => {
+		if (session.kind !== "subagent" || session.status !== "active") return;
 		const progress = session.progress;
 		const description = session.description?.trim() || progress?.description?.trim();
 		const distinct = description && !labelEchoesHandle(session.id, description) ? oneLine(description) : undefined;
@@ -175,7 +176,7 @@ export function subagentEntries(sessions: readonly ObservableSession[], modelBad
 			...(call ? { call } : {}),
 			...(isWaitingOnOwnWork(progress) ? { waiting: true } : {}),
 		});
-	}
+	});
 	return out;
 }
 

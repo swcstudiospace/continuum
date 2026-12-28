@@ -113,6 +113,18 @@ import {
 import { boundPromptTitle, type HookEditorOptions } from "../view-model/overlays/hook-editor";
 import type { HookSelectorSlider } from "../view-model/overlays/hook-selector";
 import { extensionOverlay } from "./extension-ui-blocks";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first as firstKernel,
+	firstAsync,
+	forInKeys,
+	returning,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Footer hint for a guest-rendered ask selector: the host can't know the guest's bindings, so the defaults. */
 function guestAskHelpText(enterAction: string, extra = ""): string {
@@ -168,9 +180,12 @@ function ownKeys(node: UiNode): UiNode {
 function focusKind(...kinds: string[]): OverlayOptions {
 	return {
 		focus: root => {
-			for (const kind of kinds) {
-				const node = findNode(root, candidate => candidate.kind === kind);
-				if (node) return node;
+			{
+				const walked = firstKernel(kinds, kind => {
+					const node = findNode(root, candidate => candidate.kind === kind);
+					if (node) return returning(node);
+				});
+				if (walked) return walked.value;
 			}
 			return root;
 		},
@@ -195,11 +210,11 @@ function givenFormAnswers(form: HtmlForm, given: HtmlFormResult): ExtensionFormD
 	const defaults = defaultFormData(form);
 	const data: HtmlFormData = {};
 	let changed = (given.notes?.length ?? 0) > 0 || (given.images?.size ?? 0) > 0;
-	for (const name in given.data) {
-		if (Bun.deepEquals(given.data[name], defaults[name])) continue;
+	each(forInKeys(given.data), name => {
+		if (Bun.deepEquals(given.data[name], defaults[name])) return;
 		data[name] = given.data[name]!;
 		changed = true;
-	}
+	});
 	return changed ? { ...given, data } : undefined;
 }
 
@@ -233,16 +248,18 @@ export class ExtensionUiController {
 
 	#syncExtensionComposerShapes(): void {
 		this.disposeComposerShapes();
-		for (const definition of this.ctx.session.extensionRunner?.getComposerShapes() ?? []) {
+		each(this.ctx.session.extensionRunner?.getComposerShapes() ?? [], definition => {
 			this.#composerShapeDisposers.push(registerComposerShape(definition));
-		}
+		});
 		this.ctx.syncComposerShape();
 		this.ctx.syncExtensionLinks();
 	}
 
 	/** Remove extension-owned composer styles from the process registries. */
 	disposeComposerShapes(): void {
-		for (const dispose of this.#composerShapeDisposers.splice(0)) dispose();
+		each(this.#composerShapeDisposers.splice(0), dispose => {
+			dispose();
+		});
 	}
 
 	/**
@@ -576,8 +593,8 @@ export class ExtensionUiController {
 		const runner = this.ctx.session.extensionRunner;
 		const ui = runner?.getUIContext();
 		if (!runner || !ui) return;
-		for (const { definition } of runner.getAllRegisteredTools()) {
-			if (!definition.onSession) continue;
+		await eachAsync(runner.getAllRegisteredTools(), async ({ definition }) => {
+			if (!definition.onSession) return;
 			try {
 				await definition.onSession(
 					{ reason, previousSessionFile },
@@ -591,7 +608,7 @@ export class ExtensionUiController {
 			} catch (err) {
 				this.showToolError(definition.name, errorMessage(err));
 			}
-		}
+		});
 	}
 
 	/** Show a tool error in the chat. */
@@ -1121,21 +1138,33 @@ export class ExtensionUiController {
 	): Promise<GuestResult<ExtensionFormDialogResult>> {
 		const questions = fieldQuestions(form);
 		const data: HtmlFormData = Object.fromEntries(form.hidden);
-		for (const field of form.fields) {
-			if (!field.name) continue;
-			const question = sanitizeCarriageReturns(questions.get(field) ?? field.name);
-			const result =
-				field.kind === "choice"
-					? await this.#runGuestFormChoice(host, field, question, signal)
-					: await this.#runGuestFormText(host, field, question, signal);
-			if (result.kind !== "answered") return result;
-			if (result.value !== undefined) data[field.name] = result.value;
+		{
+			const walked1 = await firstAsync(
+				form.fields,
+				async (field): Promise<Returned<GuestResult<ExtensionFormDialogResult>> | undefined> => {
+					if (!field.name) return;
+					const question = sanitizeCarriageReturns(questions.get(field) ?? field.name);
+					const result =
+						field.kind === "choice"
+							? await this.#runGuestFormChoice(host, field, question, signal)
+							: await this.#runGuestFormText(host, field, question, signal);
+					if (result.kind !== "answered") return returning(result);
+					if (result.value !== undefined) data[field.name] = result.value;
+				},
+			);
+			if (walked1) return walked1.value;
 		}
-		for (const card of form.cards) {
-			if (!card.name) continue;
-			const result = await this.#runGuestCard(host, card, sanitizeCarriageReturns(cardQuestion(card)), signal);
-			if (result.kind !== "answered") return result;
-			if (result.value !== undefined) data[card.name] = result.value;
+		{
+			const walked2 = await firstAsync(
+				form.cards,
+				async (card): Promise<Returned<GuestResult<ExtensionFormDialogResult>> | undefined> => {
+					if (!card.name) return;
+					const result = await this.#runGuestCard(host, card, sanitizeCarriageReturns(cardQuestion(card)), signal);
+					if (result.kind !== "answered") return returning(result);
+					if (result.value !== undefined) data[card.name] = result.value;
+				},
+			);
+			if (walked2) return walked2.value;
 		}
 		return { kind: "answered", value: { data } };
 	}
@@ -1192,61 +1221,63 @@ export class ExtensionUiController {
 		// Several checked radios: the last wins, as in the local form.
 		const preselected = enabled.findLastIndex(index => checked.has(index));
 		let other: string | undefined;
-		while (true) {
-			const checkedIndices = enabled.flatMap((index, row) => (checked.has(index) ? [row] : []));
-			if (other !== undefined) checkedIndices.push(labels.length);
-			const request: CollabUiRequestDraft = field.multi
-				? {
-						kind: "select",
-						title: question,
-						options: [...rows, ASK_NEXT_OPTION],
-						selectionMarker: "checkbox",
-						checkedIndices,
-						markableCount: rows.length,
-						helpText: guestToggleHelpText(),
+		return (
+			await unfoldAsync(async (): Promise<Returned<GuestResult<HtmlFormValue | undefined>> | undefined> => {
+				const checkedIndices = enabled.flatMap((index, row) => (checked.has(index) ? [row] : []));
+				if (other !== undefined) checkedIndices.push(labels.length);
+				const request: CollabUiRequestDraft = field.multi
+					? {
+							kind: "select",
+							title: question,
+							options: [...rows, ASK_NEXT_OPTION],
+							selectionMarker: "checkbox",
+							checkedIndices,
+							markableCount: rows.length,
+							helpText: guestToggleHelpText(),
+						}
+					: {
+							kind: "select",
+							title: question,
+							options: rows,
+							initialIndex: Math.max(0, preselected),
+							selectionMarker: "radio",
+							helpText: guestAskHelpText("select"),
+						};
+				const choice = await this.#requestGuestAsk(host, request, signal);
+				if (choice.kind !== "answered") return returning(choice);
+				if (field.multi && choice.value === ASK_NEXT_OPTION) {
+					return returning({ kind: "answered", value: choiceValue(field, checked, other) });
+				}
+				if (field.other && choice.value === ASK_OTHER_OPTION) {
+					if (other !== undefined) {
+						other = undefined;
+						return;
 					}
-				: {
-						kind: "select",
-						title: question,
-						options: rows,
-						initialIndex: Math.max(0, preselected),
-						selectionMarker: "radio",
-						helpText: guestAskHelpText("select"),
-					};
-			const choice = await this.#requestGuestAsk(host, request, signal);
-			if (choice.kind !== "answered") return choice;
-			if (field.multi && choice.value === ASK_NEXT_OPTION) {
-				return { kind: "answered", value: choiceValue(field, checked, other) };
-			}
-			if (field.other && choice.value === ASK_OTHER_OPTION) {
-				if (other !== undefined) {
-					other = undefined;
-					continue;
+					// A free-text answer on one line.
+					const typed = await this.#requestGuestAsk(host, { kind: "editor", title: question }, signal);
+					if (typed.kind === "unavailable") return returning(typed);
+					const text = typed.kind === "answered" ? typed.value.replace(/[\r\n]+/g, " ") : undefined;
+					// A cancelled or blank Other answer re-shows a radio group's options, leaves a checkbox's Other unchecked.
+					const given = text?.trim() ? text : undefined;
+					if (field.multi || given === undefined) {
+						other = given;
+						return;
+					}
+					return returning({
+						kind: "answered",
+						value: choiceValue(field, new Set(), given),
+					});
 				}
-				// A free-text answer on one line.
-				const typed = await this.#requestGuestAsk(host, { kind: "editor", title: question }, signal);
-				if (typed.kind === "unavailable") return typed;
-				const text = typed.kind === "answered" ? typed.value.replace(/[\r\n]+/g, " ") : undefined;
-				// A cancelled or blank Other answer re-shows a radio group's options, leaves a checkbox's Other unchecked.
-				const given = text?.trim() ? text : undefined;
-				if (field.multi || given === undefined) {
-					other = given;
-					continue;
+				const picked = enabled[labels.indexOf(choice.value)];
+				if (!field.multi) {
+					return returning({
+						kind: "answered",
+						value: choiceValue(field, new Set(picked === undefined ? [] : [picked])),
+					});
 				}
-				return {
-					kind: "answered",
-					value: choiceValue(field, new Set(), given),
-				};
-			}
-			const picked = enabled[labels.indexOf(choice.value)];
-			if (!field.multi) {
-				return {
-					kind: "answered",
-					value: choiceValue(field, new Set(picked === undefined ? [] : [picked])),
-				};
-			}
-			if (picked !== undefined && !checked.delete(picked)) checked.add(picked);
-		}
+				if (picked !== undefined && !checked.delete(picked)) checked.add(picked);
+			})
+		).value;
 	}
 
 	async #runGuestFormText(
@@ -1257,26 +1288,28 @@ export class ExtensionUiController {
 	): Promise<GuestResult<HtmlFormValue>> {
 		let text = field.value;
 		let error: string | undefined;
-		while (true) {
-			const input = await this.#requestGuestAsk(
-				host,
-				{
-					kind: "editor",
-					title: error ? `${question} (${error})` : question,
-					prefill: text,
-				},
-				signal,
-			);
-			if (input.kind !== "answered") return input;
-			// A single-line input cannot hold line breaks.
-			const next = field.multiline ? input.value : input.value.replace(/[\r\n]+/g, " ");
-			const value = textValue(field, next);
-			// The reason is shown once; the same text sent back over it stands.
-			if (error !== undefined && next === text) return { kind: "answered", value };
-			text = next;
-			error = fieldError(field, value);
-			if (!error) return { kind: "answered", value };
-		}
+		return (
+			await unfoldAsync(async (): Promise<Returned<GuestResult<HtmlFormValue>> | undefined> => {
+				const input = await this.#requestGuestAsk(
+					host,
+					{
+						kind: "editor",
+						title: error ? `${question} (${error})` : question,
+						prefill: text,
+					},
+					signal,
+				);
+				if (input.kind !== "answered") return returning(input);
+				// A single-line input cannot hold line breaks.
+				const next = field.multiline ? input.value : input.value.replace(/[\r\n]+/g, " ");
+				const value = textValue(field, next);
+				// The reason is shown once; the same text sent back over it stands.
+				if (error !== undefined && next === text) return returning({ kind: "answered", value });
+				text = next;
+				error = fieldError(field, value);
+				if (!error) return returning({ kind: "answered", value });
+			})
+		).value;
 	}
 
 	#showLocalAskDialog(
@@ -1416,11 +1449,17 @@ export class ExtensionUiController {
 		signal: AbortSignal,
 	): Promise<GuestResult<ExtensionAskDialogResult>> {
 		const results: ExtensionAskDialogResultItem[] = [];
-		for (const question of questions) {
-			const result = await this.#runGuestAskQuestion(host, question, signal);
-			if (result.kind !== "answered") return result;
-			if (result.value === "chat") return { kind: "answered", value: { kind: "chat" } };
-			results.push(result.value);
+		{
+			const walked3 = await firstAsync(
+				questions,
+				async (question): Promise<Returned<GuestResult<ExtensionAskDialogResult>> | undefined> => {
+					const result = await this.#runGuestAskQuestion(host, question, signal);
+					if (result.kind !== "answered") return returning(result);
+					if (result.value === "chat") return returning({ kind: "answered", value: { kind: "chat" } });
+					results.push(result.value);
+				},
+			);
+			if (walked3) return walked3.value;
 		}
 		return { kind: "answered", value: { kind: "submit", results } };
 	}
@@ -1452,54 +1491,59 @@ export class ExtensionUiController {
 		const recommended =
 			typeof question.recommended === "number" && Number.isInteger(question.recommended) ? question.recommended : 0;
 		const initialIndex = Math.max(0, Math.min(recommended, Math.max(0, markableCount - 1)));
-		while (true) {
-			const request: CollabUiRequestDraft = question.multi
-				? {
-						kind: "select",
-						title: displayQuestion,
-						// Next is always offered: an empty answer is the guest's to give, as in the local dialog.
-						options: [...baseOptions, ASK_OTHER_OPTION, ASK_NEXT_OPTION, ASK_CHAT_OPTION],
-						selectionMarker: "checkbox",
-						checkedIndices: question.options.flatMap((option, index) =>
-							selected.has(option.label) ? [index] : [],
-						),
-						markableCount,
-						helpText: guestToggleHelpText(),
+		{
+			const walked4 = await unfoldAsync(
+				async (): Promise<Returned<GuestResult<ExtensionAskDialogResultItem | "chat">> | Break | undefined> => {
+					const request: CollabUiRequestDraft = question.multi
+						? {
+								kind: "select",
+								title: displayQuestion,
+								// Next is always offered: an empty answer is the guest's to give, as in the local dialog.
+								options: [...baseOptions, ASK_OTHER_OPTION, ASK_NEXT_OPTION, ASK_CHAT_OPTION],
+								selectionMarker: "checkbox",
+								checkedIndices: question.options.flatMap((option, index) =>
+									selected.has(option.label) ? [index] : [],
+								),
+								markableCount,
+								helpText: guestToggleHelpText(),
+							}
+						: {
+								kind: "select",
+								title: displayQuestion,
+								options: [...baseOptions, ASK_OTHER_OPTION, ASK_CHAT_OPTION],
+								initialIndex,
+								selectionMarker: "radio",
+								markableCount,
+								helpText: guestAskHelpText("select"),
+							};
+					const choice = await this.#requestGuestAsk(host, request, signal);
+					if (choice.kind !== "answered") return returning(choice);
+					if (choice.value === ASK_CHAT_OPTION) return returning({ kind: "answered", value: "chat" });
+					if (question.multi && choice.value === ASK_NEXT_OPTION) return BREAK;
+					if (choice.value === ASK_OTHER_OPTION) {
+						const input = await this.#requestGuestAsk(
+							host,
+							{
+								kind: "editor",
+								title: boundPromptTitle("Custom answer: ", displayQuestion, this.ctx.shell.size().columns),
+							},
+							signal,
+						);
+						if (input.kind === "unavailable") return returning(input);
+						// Guest cancelled the Other editor: return to the option list instead of cancelling the whole ask.
+						if (input.kind === "cancelled") return;
+						customInput = input.value;
+						return BREAK;
 					}
-				: {
-						kind: "select",
-						title: displayQuestion,
-						options: [...baseOptions, ASK_OTHER_OPTION, ASK_CHAT_OPTION],
-						initialIndex,
-						selectionMarker: "radio",
-						markableCount,
-						helpText: guestAskHelpText("select"),
-					};
-			const choice = await this.#requestGuestAsk(host, request, signal);
-			if (choice.kind !== "answered") return choice;
-			if (choice.value === ASK_CHAT_OPTION) return { kind: "answered", value: "chat" };
-			if (question.multi && choice.value === ASK_NEXT_OPTION) break;
-			if (choice.value === ASK_OTHER_OPTION) {
-				const input = await this.#requestGuestAsk(
-					host,
-					{
-						kind: "editor",
-						title: boundPromptTitle("Custom answer: ", displayQuestion, this.ctx.shell.size().columns),
-					},
-					signal,
-				);
-				if (input.kind === "unavailable") return input;
-				// Guest cancelled the Other editor: return to the option list instead of cancelling the whole ask.
-				if (input.kind === "cancelled") continue;
-				customInput = input.value;
-				break;
-			}
-			const picked = originalByDisplay.get(choice.value) ?? choice.value;
-			if (!question.multi) {
-				selected.add(picked);
-				break;
-			}
-			if (!selected.delete(picked)) selected.add(picked);
+					const picked = originalByDisplay.get(choice.value) ?? choice.value;
+					if (!question.multi) {
+						selected.add(picked);
+						return BREAK;
+					}
+					if (!selected.delete(picked)) selected.add(picked);
+				},
+			);
+			if (walked4 !== undefined && walked4 !== BREAK) return walked4.value;
 		}
 		const labels = question.options.map(option => option.label);
 		return {
@@ -1846,42 +1890,42 @@ export class ExtensionUiController {
 	/** Park the outgoing conversation's hook widgets and terminal input listeners; see `onBeforeSessionSwitchHooks`. */
 	#stageSessionSwitchTeardown(): SessionUiTeardown {
 		const outgoingListeners = new Set(this.#extensionTerminalInputEntries);
-		for (const entry of outgoingListeners) {
+		each(outgoingListeners, entry => {
 			entry.active = false;
-		}
+		});
 		const outgoingWidgets = this.ctx.hud.widgets.snapshot();
 		this.ctx.hud.widgets.clear();
 		return {
 			commit: () => {
-				for (const entry of outgoingListeners) {
+				each(outgoingListeners, entry => {
 					if (this.#extensionTerminalInputEntries.delete(entry)) {
 						entry.unsubscribe();
 					}
-				}
+				});
 			},
 			rollback: () => {
-				for (const entry of Array.from(this.#extensionTerminalInputEntries)) {
+				each(Array.from(this.#extensionTerminalInputEntries), entry => {
 					if (!outgoingListeners.has(entry)) {
 						entry.active = false;
 						this.#extensionTerminalInputEntries.delete(entry);
 						entry.unsubscribe();
 					}
-				}
-				for (const entry of outgoingListeners) {
+				});
+				each(outgoingListeners, entry => {
 					if (this.#extensionTerminalInputEntries.has(entry)) {
 						entry.active = true;
 					}
-				}
+				});
 				this.ctx.hud.widgets.restore(outgoingWidgets);
 			},
 		};
 	}
 
 	clearExtensionTerminalInputListeners(): void {
-		for (const entry of this.#extensionTerminalInputEntries) {
+		each(this.#extensionTerminalInputEntries, entry => {
 			entry.active = false;
 			entry.unsubscribe();
-		}
+		});
 		this.#extensionTerminalInputEntries.clear();
 	}
 

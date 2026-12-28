@@ -29,6 +29,7 @@ import { assignmentSource, contextSource, flatAgentLabel, noticeLines, runTally 
 import { agentLines, callLines, type Line, nestedResultLines, type RowContext } from "../../tools/task/rows";
 import { type FrameSection, frameInner, frameRows, outcomeBg, statusLine } from "./frame";
 import { defineToolLook, isExpanded, toolProps } from "./look";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Markdown sections render this many cells narrower than the card. */
 const MARKDOWN_INSET = 3;
@@ -38,10 +39,10 @@ const SUBAGENT_FOCUS_ACT = "subagents.focus=";
 /** A row drawn: theme tokens, agent names in their identity colour. */
 function ink(theme: Theme, line: Line): string {
 	let out = "";
-	for (const part of line) {
+	each(line, part => {
 		const styled = part.s ? theme.style(part.s, part.t) : part.t;
 		out += part.agent ? agentColored(theme, part.agent, styled) : styled;
-	}
+	});
 	return out;
 }
 
@@ -129,7 +130,9 @@ function paintTask(node: UiNode, cx: PaintContext): Block {
 			const text = facts.text?.trim() ? facts.text : "No results";
 			sections.push({ separator: true, lines: [theme.fg("dim", truncate(text, width))] });
 		} else {
-			for (const line of noticeLines(facts.text ?? "")) lines.push(theme.fg("dim", line));
+			each(noticeLines(facts.text ?? ""), line => {
+				lines.push(theme.fg("dim", line));
+			});
 			sections.push({ separator: true, lines, tags: owners });
 		}
 		if (owners.some(id => id !== undefined)) {
@@ -145,13 +148,27 @@ function paintTask(node: UiNode, cx: PaintContext): Block {
 /** One hit per run of rows a running agent draws, naming it (`item`) and focusing it on click. */
 function agentHits(node: UiNode, rowTags: readonly (string | undefined)[], width: number): Hit[] {
 	const hits: Hit[] = [];
-	for (let row = 0; row < rowTags.length;) {
-		const id = rowTags[row];
-		let end = row + 1;
-		while (end < rowTags.length && rowTags[end] === id) end++;
-		if (id !== undefined)
-			hits.push({ row, col: 0, width, height: end - row, node, item: id, act: `${SUBAGENT_FOCUS_ACT}${id}` });
-		row = end;
+	{
+		let row = 0;
+		const spin2 = (budget: number): Break | undefined => {
+			if (!(row < rowTags.length)) return BREAK;
+			const id = rowTags[row];
+			let end = row + 1;
+			{
+				const spin = (budget2: number): Break | undefined => {
+					if (!(end < rowTags.length && rowTags[end] === id)) return BREAK;
+					end++;
+					return budget2 === 0 ? undefined : spin(budget2 - 1);
+				};
+				unfold(() => spin(64));
+			}
+			if (id !== undefined)
+				hits.push({ row, col: 0, width, height: end - row, node, item: id, act: `${SUBAGENT_FOCUS_ACT}${id}` });
+			row = end;
+
+			return budget === 0 ? undefined : spin2(budget - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	return hits;
 }
@@ -169,8 +186,9 @@ function paintNested(node: UiNode, cx: PaintContext): Block {
 	if (!facts) return EMPTY_BLOCK;
 	const rows = rowContext(cx, facts.expanded, { nowMs: cx.now(), frozen: false });
 	const out: string[] = [];
-	for (const line of nestedResultLines(rows, facts.snapshots, Number.POSITIVE_INFINITY))
+	each(nestedResultLines(rows, facts.snapshots, Number.POSITIVE_INFINITY), line => {
 		out.push(...wrap(ink(cx.theme, line), cx.width));
+	});
 	return { rows: out };
 }
 

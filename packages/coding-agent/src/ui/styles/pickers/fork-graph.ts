@@ -9,6 +9,7 @@ import {
 	type SessionFamilyShape,
 	type SessionGraphCell,
 } from "../../../modes/view-model/overlays/session-families";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Lane colors of an unfolded family's graph, cycled left to right as a git graph colors its branches. */
 const LANE_TONES = ["accent", "success", "warning"] as const;
@@ -34,8 +35,22 @@ export function termLaneWindow(lanes: number, focus: number, room: number): Lane
 
 /** The `…` column of lanes a window leaves off: lit where the row draws anything there. */
 function elided(theme: Theme, cells: readonly (SessionGraphCell | boolean)[], from: number, to: number): string {
-	for (let lane = from; lane < Math.min(to, cells.length); lane++)
-		if (cells[lane] && cells[lane] !== "blank") return `${theme.style("dim", theme.symbols.ellipsis)} `;
+	{
+		let cursor = from;
+		const spin = (lane: number, budget: number): Returned<string> | Break | undefined => {
+			if (!(lane < Math.min(to, cells.length))) return BREAK;
+			if (cells[lane] && cells[lane] !== "blank") return returning(`${theme.style("dim", theme.symbols.ellipsis)} `);
+			if (budget === 0) {
+				cursor = lane + 1;
+				return;
+			}
+			return spin(lane + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
+	}
 	return "  ";
 }
 
@@ -58,26 +73,44 @@ export function graphRow(
 	const first = window?.start ?? 0;
 	const last = Math.min(cells.length, window?.end ?? cells.length);
 	let out = first > 0 ? elided(theme, cells, 0, first) : "";
-	for (let lane = first; lane < last; lane++) {
-		const cell = cells[lane]!;
-		// The branch-out right of the node takes the color of the next lane it opens.
-		let opens = lane + 1;
-		while (opens < cells.length && cells[opens] !== "tee" && cells[opens] !== "corner") opens++;
-		const spanTone = laneTone(opens < cells.length ? opens : lane);
-		let glyph: string;
-		if (cell === "node") {
-			// A split is drawn hollow: it is context, not a session to resume.
-			const bullet = symbols.symbol(split ? "status.shadowed" : "format.bullet");
-			glyph = theme.style(current ? "accent strong" : laneTone(lane), bullet);
-		} else if (cell === "rail") glyph = theme.style(laneTone(lane), symbols.symbol("boxRound.vertical"));
-		else if (cell === "blank") glyph = " ";
-		else
-			glyph = theme.style(
-				cell === "tee" || cell === "corner" ? laneTone(lane) : spanTone,
-				symbols.symbol(GRAPH_GLYPHS[cell]),
-			);
-		const joined = lane >= node && opens < cells.length;
-		out += `${glyph}${joined ? theme.style(spanTone, horizontal) : " "}`;
+	{
+		let cursor2 = first;
+		const spin3 = (lane: number, budget2: number): Break | undefined => {
+			if (!(lane < last)) return BREAK;
+			const cell = cells[lane]!;
+			// The branch-out right of the node takes the color of the next lane it opens.
+			let opens = lane + 1;
+			{
+				const spin2 = (budget3: number): Break | undefined => {
+					if (!(opens < cells.length && cells[opens] !== "tee" && cells[opens] !== "corner")) return BREAK;
+					opens++;
+					return budget3 === 0 ? undefined : spin2(budget3 - 1);
+				};
+				unfold(() => spin2(64));
+			}
+			const spanTone = laneTone(opens < cells.length ? opens : lane);
+			let glyph: string;
+			if (cell === "node") {
+				// A split is drawn hollow: it is context, not a session to resume.
+				const bullet = symbols.symbol(split ? "status.shadowed" : "format.bullet");
+				glyph = theme.style(current ? "accent strong" : laneTone(lane), bullet);
+			} else if (cell === "rail") glyph = theme.style(laneTone(lane), symbols.symbol("boxRound.vertical"));
+			else if (cell === "blank") glyph = " ";
+			else
+				glyph = theme.style(
+					cell === "tee" || cell === "corner" ? laneTone(lane) : spanTone,
+					symbols.symbol(GRAPH_GLYPHS[cell]),
+				);
+			const joined = lane >= node && opens < cells.length;
+			out += `${glyph}${joined ? theme.style(spanTone, horizontal) : " "}`;
+
+			if (budget2 === 0) {
+				cursor2 = lane + 1;
+				return;
+			}
+			return spin3(lane + 1, budget2 - 1);
+		};
+		unfold(() => spin3(cursor2, 64));
 	}
 	if (window && cells.length > window.end) out += elided(theme, cells, window.end, cells.length);
 	return out;
@@ -89,8 +122,19 @@ export function laneGuide(theme: Theme, shape: SessionFamilyShape, window?: Lane
 	const first = window?.start ?? 0;
 	const last = Math.min(width, window?.end ?? width);
 	let out = first > 0 ? elided(theme, shape.below, 0, first) : "";
-	for (let lane = first; lane < last; lane++) {
-		out += shape.below[lane] ? `${theme.style(laneTone(lane), theme.symbols.symbol("boxRound.vertical"))} ` : "  ";
+	{
+		let cursor3 = first;
+		const spin4 = (lane: number, budget4: number): Break | undefined => {
+			if (!(lane < last)) return BREAK;
+			out += shape.below[lane] ? `${theme.style(laneTone(lane), theme.symbols.symbol("boxRound.vertical"))} ` : "  ";
+
+			if (budget4 === 0) {
+				cursor3 = lane + 1;
+				return;
+			}
+			return spin4(lane + 1, budget4 - 1);
+		};
+		unfold(() => spin4(cursor3, 64));
 	}
 	if (window && width > window.end) out += elided(theme, shape.below, window.end, width);
 	return out;

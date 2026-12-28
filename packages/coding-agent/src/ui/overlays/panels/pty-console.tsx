@@ -20,6 +20,7 @@ import { ActionButton } from "./common";
 import { consoleStateLabel, type PtyConsoleTerm } from "../../styles/panels/pty-console";
 import { PtyReplay, styleReplayedRow } from "../../transcript/pty-replay";
 import { rowsRole, type SheetAttributes } from "../sheet";
+import { BREAK, each, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The run's state: running, then how it ended. */
 export type PtyConsoleState = "running" | "complete" | "timed_out" | "killed";
@@ -167,14 +168,17 @@ export class PtyConsoleModel {
 	async #drain(): Promise<void> {
 		if (this.#writing) return;
 		this.#writing = true;
-		while (this.#queue.length > 0) {
+		await unfoldAsync(async () => {
+			if (!(this.#queue.length > 0)) return BREAK;
 			await this.#replay.write(this.#queue.shift()!);
 			this.screen.set(this.#replay.screen());
-		}
+		});
 		this.#writing = false;
 		const waiters = this.#flushed;
 		this.#flushed = [];
-		for (const resolve of waiters) resolve();
+		each(waiters, resolve => {
+			resolve();
+		});
 	}
 
 	/** Resolves once the screen has applied every queued chunk. */

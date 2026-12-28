@@ -56,6 +56,15 @@ import { getKeybindings } from "../../../config/keybindings/keybindings";
 import type { ShapeTarget } from "@oh-my-pi/snapcompact";
 import { ComposerShapePreview, type PreviewStatusSource, previewStatusChrome } from "../composer-shape-preview";
 import { SnapcompactSamples, SnapcompactShapePreview } from "../panels/snapcompact-shape-preview";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** The plugins page id. */
 const PLUGINS_PAGE = "plugins";
@@ -196,10 +205,13 @@ function isChanged(def: SettingDef, value: unknown): boolean {
 function numberSteps(def: SettingDef): Record<string, string> | undefined {
 	if (def.schemaType !== "number" || def.type !== "submenu" || def.options.length < 2) return undefined;
 	const labels: Record<string, string> = {};
-	for (const option of def.options) {
-		const n = numericOption(option.value);
-		if (n === undefined) return undefined;
-		labels[String(n)] = option.label;
+	{
+		const walked = firstKernel(def.options, (option): Returned<Record<string, string> | undefined> | undefined => {
+			const n = numericOption(option.value);
+			if (n === undefined) return returning(undefined);
+			labels[String(n)] = option.label;
+		});
+		if (walked) return walked.value;
 	}
 	return labels;
 }
@@ -241,9 +253,11 @@ function searchText(item: Item): string {
 /** Width of the split layout's section sidebar, stable across pages. */
 function sidebarWidth(settings: SettingsHost): number {
 	let widest = 0;
-	for (const tab of SETTING_TABS)
-		for (const def of getSettingsForTab(settings.entries, tab))
+	each(SETTING_TABS, tab => {
+		each(getSettingsForTab(settings.entries, tab), def => {
 			if (def.group) widest = Math.max(widest, Bun.stringWidth(def.group));
+		});
+	});
 	return Math.min(22, widest) + 4;
 }
 
@@ -433,15 +447,15 @@ export function SettingsWindow(props: {
 	const tabItems = (id: SettingTab): Item[] => {
 		const items: Item[] = [];
 		let group: string | undefined;
-		for (const def of getSettingsForTab(entries, id)) {
+		each(getSettingsForTab(entries, id), def => {
 			const item = toItem(def);
-			if (!item) continue;
+			if (!item) return;
 			if (def.group && def.group !== group) {
 				items.push({ id: `__heading:${def.group}`, label: def.group, heading: true, shown: "" });
 				group = def.group;
 			}
 			items.push(item);
-		}
+		});
 		return items;
 	};
 
@@ -451,10 +465,10 @@ export function SettingsWindow(props: {
 		const counts = new Map<SettingTab, number>();
 		SETTING_TABS.forEach((id, order) => {
 			const candidates: Item[] = [];
-			for (const def of getSettingsForTab(entries, id)) {
+			each(getSettingsForTab(entries, id), def => {
 				const item = toItem(def);
 				if (item) candidates.push({ ...item, page: id });
-			}
+			});
 			const ranked = fuzzyRank(candidates, text, searchText);
 			counts.set(id, ranked.length);
 			if (ranked.length > 0)
@@ -462,11 +476,11 @@ export function SettingsWindow(props: {
 		});
 		results.sort((a, b) => a.best - b.best || a.order - b.order);
 		const items: Item[] = [];
-		for (const result of results) {
+		each(results, result => {
 			const page = SETTINGS_PAGES[result.tab];
 			items.push({ id: `__tab:${result.tab}`, label: page.label, heading: true, shown: "" });
 			items.push(...result.items);
-		}
+		});
 		return { items, counts };
 	};
 
@@ -513,8 +527,38 @@ export function SettingsWindow(props: {
 	const coerceRowIndex = (list: Item[], index: number): number => {
 		if (list.length === 0) return -1;
 		const start = Math.max(0, Math.min(index, list.length - 1));
-		for (let i = start; i < list.length; i++) if (!list[i]!.heading) return i;
-		for (let i = start - 1; i >= 0; i--) if (!list[i]!.heading) return i;
+		{
+			let cursor2 = start;
+			const spin = (i: number, budget: number): Returned<number> | Break | undefined => {
+				if (!(i < list.length)) return BREAK;
+				if (!list[i]!.heading) return returning(i);
+				if (budget === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			};
+			{
+				const walked1 = unfold(() => spin(cursor2, 64));
+				if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+			}
+		}
+		{
+			let cursor3 = start - 1;
+			const spin2 = (i: number, budget2: number): Returned<number> | Break | undefined => {
+				if (!(i >= 0)) return BREAK;
+				if (!list[i]!.heading) return returning(i);
+				if (budget2 === 0) {
+					cursor3 = i - 1;
+					return;
+				}
+				return spin2(i - 1, budget2 - 1);
+			};
+			{
+				const walked2 = unfold(() => spin2(cursor3, 64));
+				if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
+			}
+		}
 		return -1;
 	};
 
@@ -543,7 +587,22 @@ export function SettingsWindow(props: {
 	const activeRun = (): number => {
 		const list = runs();
 		const index = selectedIndex();
-		for (let i = list.length - 1; i >= 0; i--) if (list[i]!.first <= index) return i;
+		{
+			let cursor4 = list.length - 1;
+			const spin3 = (i: number, budget3: number): Returned<number> | Break | undefined => {
+				if (!(i >= 0)) return BREAK;
+				if (list[i]!.first <= index) return returning(i);
+				if (budget3 === 0) {
+					cursor4 = i - 1;
+					return;
+				}
+				return spin3(i - 1, budget3 - 1);
+			};
+			{
+				const walked3 = unfold(() => spin3(cursor4, 64));
+				if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
+			}
+		}
 		return 0;
 	};
 
@@ -1125,10 +1184,10 @@ export function SettingsWindow(props: {
 	const changedCount = (id: SettingTab): number => {
 		version();
 		let count = 0;
-		for (const def of getSettingsForTab(entries, id)) {
-			if (def.condition && !def.condition()) continue;
+		each(getSettingsForTab(entries, id), def => {
+			if (def.condition && !def.condition()) return;
 			if (isChanged(def, settings.get(def.path))) count++;
-		}
+		});
 		return count;
 	};
 
@@ -1211,10 +1270,10 @@ export function SettingsWindow(props: {
 	const sections = computed((): TspPrefsSection[] => {
 		live();
 		const out: { id: string; title: string; page?: string; rows: TspPrefsRow[] }[] = [];
-		for (const item of items()) {
-			if (item.heading) continue;
+		each(items(), item => {
+			if (item.heading) return;
 			const row = prefsRow(item);
-			if (!row) continue;
+			if (!row) return;
 			const group = item.def!.group ?? "General";
 			const slug = slugify(group);
 			const ref = item.page
@@ -1223,7 +1282,7 @@ export function SettingsWindow(props: {
 			const section = out.find(candidate => candidate.id === ref.id);
 			if (section) section.rows.push(row);
 			else out.push({ ...ref, rows: [row] });
-		}
+		});
 		return out;
 	});
 
@@ -1262,20 +1321,20 @@ export function SettingsWindow(props: {
 	const term = (): PrefsTerm => {
 		const values: Record<string, string> = {};
 		const hints: Record<string, string> = {};
-		for (const item of rows()) {
+		each(rows(), item => {
 			values[item.id] = item.shown;
 			if (item.description && item.description !== prefsLine(item.description)) hints[item.id] = item.description;
-		}
+		});
 		const headless: string[] = [];
 		let leading = true;
-		for (const item of items()) {
+		firstKernel(items(), item => {
 			if (item.heading) {
 				leading = false;
-				continue;
+				return;
 			}
 			if (leading && !item.def!.group) headless.push(slugify("General"));
-			break;
-		}
+			return BREAK;
+		});
 		const open = editing();
 		const page = pluginsPage();
 		return {

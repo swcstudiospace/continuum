@@ -143,6 +143,17 @@ import {
 import { cfgPlanEnabled } from "../../plan-mode/settings";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 import { extensionTheme } from "../../ui/extensions/render-output";
+import {
+	type Break,
+	BREAK,
+	each,
+	eachAsync,
+	firstAsync,
+	iterateAsync,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const ACP_DEFAULT_MODE_ID = "default";
 const ACP_PLAN_MODE_ID = "plan";
@@ -284,7 +295,7 @@ function toSteeringPromptBlocks(prompt: unknown): PromptRequest["prompt"] {
 	if (!Array.isArray(prompt)) {
 		throw RequestError.invalidParams({ method: SESSION_STEERING_METHOD }, "prompt must be content blocks");
 	}
-	for (const block of prompt) {
+	each(prompt, block => {
 		if (typeof block !== "object" || block === null || Array.isArray(block)) {
 			throw RequestError.invalidParams({ method: SESSION_STEERING_METHOD }, "prompt blocks must be objects");
 		}
@@ -302,14 +313,14 @@ function toSteeringPromptBlocks(prompt: unknown): PromptRequest["prompt"] {
 			);
 		}
 		const required = STEERING_BLOCK_STRING_FIELDS[record.type];
-		for (const field of required) {
+		each(required, field => {
 			if (typeof record[field] !== "string") {
 				throw RequestError.invalidParams(
 					{ method: SESSION_STEERING_METHOD },
 					`prompt block ${record.type} requires string ${field}`,
 				);
 			}
-		}
+		});
 		if (record.type === "resource") {
 			const resource = record.resource;
 			if (
@@ -361,7 +372,7 @@ function toSteeringPromptBlocks(prompt: unknown): PromptRequest["prompt"] {
 			}
 		}
 		if (record.type === "resource_link") {
-			for (const field of ["title", "name", "mimeType", "description"] as const) {
+			each(["title", "name", "mimeType", "description"] as const, field => {
 				// `null` is a legal value (the ACP schema types these
 				// `string | null`): treat it exactly like an absent field —
 				// the converter's `title ?? name ?? uri` fallback already
@@ -372,7 +383,7 @@ function toSteeringPromptBlocks(prompt: unknown): PromptRequest["prompt"] {
 						`resource_link ${field} must be a string or null when present`,
 					);
 				}
-			}
+			});
 			if (record.size !== undefined && record.size !== null && typeof record.size !== "number") {
 				throw RequestError.invalidParams(
 					{ method: SESSION_STEERING_METHOD },
@@ -380,7 +391,7 @@ function toSteeringPromptBlocks(prompt: unknown): PromptRequest["prompt"] {
 				);
 			}
 		}
-	}
+	});
 	return prompt as PromptRequest["prompt"];
 }
 
@@ -706,13 +717,20 @@ async function elicitFromAcpClient(
 function otherProperties(form: HtmlForm): Map<ChoiceField, string> {
 	const taken = new Set([...form.fields.map(field => field.name), ...form.hidden.map(([name]) => name)]);
 	const properties = new Map<ChoiceField, string>();
-	for (const field of form.fields) {
-		if (field.kind !== "choice" || !field.other || !field.name) continue;
+	each(form.fields, field => {
+		if (field.kind !== "choice" || !field.other || !field.name) return;
 		let property = `${field.name}${OTHER_SUFFIX}`;
-		while (taken.has(property)) property += "_";
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!taken.has(property)) return BREAK;
+				property += "_";
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
+		}
 		taken.add(property);
 		properties.set(field, property);
-	}
+	});
 	return properties;
 }
 
@@ -733,8 +751,8 @@ function formElicitationSchema(form: HtmlForm): {
 	const others = otherProperties(form);
 	const properties: Record<string, ElicitationPropertySchema> = {};
 	const required: string[] = [];
-	for (const field of form.fields) {
-		if (!field.name) continue;
+	each(form.fields, field => {
+		if (!field.name) return;
 		const title = questions.get(field) ?? field.name;
 		if (field.required) required.push(field.name);
 		if (field.kind === "choice") {
@@ -771,7 +789,7 @@ function formElicitationSchema(form: HtmlForm): {
 					description: field.multi ? "Another answer, added to those checked" : "Your own answer instead",
 				};
 			}
-			continue;
+			return;
 		}
 		const description = field.placeholder.trim() ? { description: field.placeholder } : {};
 		if (field.type === "number" || field.type === "range") {
@@ -784,7 +802,7 @@ function formElicitationSchema(form: HtmlForm): {
 				...(field.max !== undefined ? { maximum: field.max } : {}),
 				...(typeof value === "number" ? { default: value } : {}),
 			};
-			continue;
+			return;
 		}
 		properties[field.name] = {
 			type: "string",
@@ -794,16 +812,16 @@ function formElicitationSchema(form: HtmlForm): {
 			...(field.maxLength !== undefined ? { maxLength: field.maxLength } : {}),
 			...(field.value ? { default: field.value } : {}),
 		};
-	}
-	for (const card of form.cards) {
-		if (!card.name) continue;
+	});
+	each(form.cards, card => {
+		if (!card.name) return;
 		const context = cardContext(card);
 		properties[card.name] = {
 			type: "boolean",
 			title: cardQuestion(card),
 			...(context ? { description: context } : {}),
 		};
-	}
+	});
 	return { properties, required };
 }
 
@@ -811,9 +829,11 @@ function formElicitationSchema(form: HtmlForm): {
 function formDataFromElicitation(form: HtmlForm, content: Record<string, ElicitationContentValue>): HtmlFormData {
 	const others = otherProperties(form);
 	const data: HtmlFormData = {};
-	for (const [name, value] of form.hidden) data[name] = value;
-	for (const field of form.fields) {
-		if (!field.name) continue;
+	each(form.hidden, ([name, value]) => {
+		data[name] = value;
+	});
+	each(form.fields, field => {
+		if (!field.name) return;
 		const value = content[field.name];
 		let formValue: HtmlFormValue | undefined;
 		if (field.kind === "choice") {
@@ -834,11 +854,11 @@ function formDataFromElicitation(form: HtmlForm, content: Record<string, Elicita
 			formValue = textValue(field, value === undefined || Array.isArray(value) ? "" : String(value));
 		}
 		if (formValue !== undefined) data[field.name] = formValue;
-	}
-	for (const card of form.cards) {
+	});
+	each(form.cards, card => {
 		const value = card.name ? content[card.name] : undefined;
 		if (typeof value === "boolean") data[card.name] = value;
-	}
+	});
 	return data;
 }
 
@@ -941,7 +961,7 @@ export function createAcpExtensionUiContext(
 		askDialog: async (questions, dialogOptions) => {
 			if (!supportsForm) return undefined;
 			const properties: Record<string, ElicitationPropertySchema> = {};
-			for (const [index, question] of questions.entries()) {
+			each(questions.entries(), ([index, question]) => {
 				const key = `q${index}`;
 				const entries = question.options.map(option => ({
 					const: option.label,
@@ -971,7 +991,7 @@ export function createAcpExtensionUiContext(
 					}
 				}
 				properties[`${key}${OTHER_SUFFIX}`] = { type: "string", title: OTHER_OPTION };
-			}
+			});
 
 			let timedOut = false;
 			const content = await elicitFormFromAcpClient(
@@ -1188,9 +1208,9 @@ export class AcpAgent implements Agent {
 		if (params.cwd) {
 			this.#assertAbsoluteCwd(params.cwd);
 		}
-		for (const record of this.#sessions.values()) {
+		await eachAsync(this.#sessions.values(), async record => {
 			await record.session.sessionManager.flush();
-		}
+		});
 		// An unprompted session/new stub is not history; load by id still finds it.
 		const sessions = (await this.#listStoredSessions(params.cwd ?? undefined)).filter(
 			session => !isEmptySession(session),
@@ -1471,11 +1491,17 @@ export class AcpAgent implements Agent {
 	}
 
 	async #waitForPromptEventHandlers(turn: PromptTurnState, exclude?: Promise<void>): Promise<void> {
-		for (;;) {
-			const pending: Promise<void>[] = [];
-			for (const handler of turn.promptEventHandlers) if (handler !== exclude) pending.push(handler);
-			if (pending.length === 0) return;
-			await Promise.allSettled(pending);
+		{
+			return (
+				await unfoldAsync(async () => {
+					const pending: Promise<void>[] = [];
+					each(turn.promptEventHandlers, handler => {
+						if (handler !== exclude) pending.push(handler);
+					});
+					if (pending.length === 0) return returning(undefined);
+					await Promise.allSettled(pending);
+				})
+			).value;
 		}
 	}
 
@@ -1493,13 +1519,15 @@ export class AcpAgent implements Agent {
 		record: ManagedSessionRecord,
 		baseline: ReadonlySet<Promise<void>>,
 	): Promise<void> {
-		while (true) {
-			const pending = Array.from(record.extensionUserMessageTasks).filter(task => !baseline.has(task));
-			if (pending.length === 0) {
-				return;
-			}
-			await Promise.allSettled(pending);
-		}
+		return (
+			await unfoldAsync(async () => {
+				const pending = Array.from(record.extensionUserMessageTasks).filter(task => !baseline.has(task));
+				if (pending.length === 0) {
+					return returning(undefined);
+				}
+				await Promise.allSettled(pending);
+			})
+		).value;
 	}
 
 	async #runPromptOrCommand(record: ManagedSessionRecord, text: string, images: AgentImageContent[]): Promise<void> {
@@ -1646,9 +1674,9 @@ export class AcpAgent implements Agent {
 		// Stop means stop everything accepted on this session: prompts still
 		// inside the dispatch window or queued behind the running turn must not
 		// stream after the client believes it stopped the session.
-		for (const cancellation of record.pendingPromptDispatches) {
+		each(record.pendingPromptDispatches, cancellation => {
 			cancellation.cancelled = true;
-		}
+		});
 		const promptTurn = record.promptTurn;
 		// A turn whose cancel cleanup is still unwinding counts as in
 		// flight: a repeated cancel notification must reuse that barrier
@@ -1730,11 +1758,11 @@ export class AcpAgent implements Agent {
 				}),
 			),
 		).then(results => {
-			for (const result of results) {
+			each(results, result => {
 				if (result.status === "rejected") {
 					logger.warn("ACP cancel tool_call_update failed", { error: result.reason });
 				}
-			}
+			});
 		});
 		record.displayTerminals?.closeAll();
 		const cleanup = this.#runCancelCleanup(record, promptTurn, reason, notifyOpenTools);
@@ -1807,8 +1835,8 @@ export class AcpAgent implements Agent {
 					string,
 					{ cwd: string; sessionCount: number; lastActivityAt: number; lastTitle: string }
 				>();
-				for (const s of sessions) {
-					if (!s.cwd) continue;
+				each(sessions, s => {
+					if (!s.cwd) return;
 					const ts = s.modified.getTime();
 					const existing = buckets.get(s.cwd);
 					if (existing) {
@@ -1825,7 +1853,7 @@ export class AcpAgent implements Agent {
 							lastTitle: s.title ?? "",
 						});
 					}
-				}
+				});
 				const projects = Array.from(buckets.values()).sort((a, b) => b.lastActivityAt - a.lastActivityAt);
 				return { projects, totalSessions: sessions.length };
 			}
@@ -2242,7 +2270,9 @@ export class AcpAgent implements Agent {
 		record.lifetimeUpdatesReady = true;
 		const pending = record.pendingLifetimeNotifications;
 		record.pendingLifetimeNotifications = undefined;
-		for (const notification of pending ?? []) this.#deliverLifetimeNotification(record, notification);
+		each(pending ?? [], notification => {
+			this.#deliverLifetimeNotification(record, notification);
+		});
 	}
 
 	#trackLifetimeDelivery(record: ManagedSessionRecord, eventType: string, delivery: Promise<void>): void {
@@ -2334,43 +2364,51 @@ export class AcpAgent implements Agent {
 			event.type === "message_update" &&
 			event.message.role === "assistant" &&
 			event.assistantMessageEvent.type === "error";
-		for (const notification of mapAgentSessionEventToAcpSessionUpdates(event, record.protocolSessionId, {
-			getMessageId: message => this.#getLiveMessageId(record, message),
-			getMessageProgress: message => this.#getLiveMessageProgress(record, message),
-			getToolArgs: toolCallId => record.toolArgsById.get(toolCallId),
-			cwd: record.session.sessionManager.getCwd(),
-			resolveImageData: resolveImageDataForAcp,
-		})) {
-			if (!this.#canDeliver(record, promptTurn)) return;
-			if (notification.update.sessionUpdate === "tool_call") {
-				record.openToolCallIds.add(notification.update.toolCallId);
-			} else if (
-				notification.update.sessionUpdate === "tool_call_update" &&
-				(notification.update.status === "completed" || notification.update.status === "failed")
-			) {
-				record.openToolCallIds.delete(notification.update.toolCallId);
-			}
-			record.displayTerminals?.apply(event, notification.update, record.session.sessionManager.getCwd());
-			const delivery = this.#connection.sessionUpdate(notification);
-			if (notification.update.sessionUpdate === "tool_call" && event.type === "tool_execution_start") {
-				record.displayTerminals?.announced(event.toolCallId);
-				// Bounded by in-flight calls: every start/end above removes its entry.
-				promptTurn.publishedToolCalls.set(event.toolCallId, {
-					name: event.toolName,
-					delivered: delivery,
-				});
-			}
-			if (streamedAssistantError) {
-				// Resolves true only once the error chunk actually reached the
-				// client — a failed delivery keeps the agent_end fallback armed.
-				const outcome = delivery.then(
-					() => true,
-					() => false,
-				);
-				const prior = promptTurn.errorTextDelivery;
-				promptTurn.errorTextDelivery = prior ? Promise.all([prior, outcome]).then(([a, b]) => a || b) : outcome;
-			}
-			await delivery;
+		{
+			const walked = await firstAsync(
+				mapAgentSessionEventToAcpSessionUpdates(event, record.protocolSessionId, {
+					getMessageId: message => this.#getLiveMessageId(record, message),
+					getMessageProgress: message => this.#getLiveMessageProgress(record, message),
+					getToolArgs: toolCallId => record.toolArgsById.get(toolCallId),
+					cwd: record.session.sessionManager.getCwd(),
+					resolveImageData: resolveImageDataForAcp,
+				}),
+				async notification => {
+					if (!this.#canDeliver(record, promptTurn)) return returning(undefined);
+					if (notification.update.sessionUpdate === "tool_call") {
+						record.openToolCallIds.add(notification.update.toolCallId);
+					} else if (
+						notification.update.sessionUpdate === "tool_call_update" &&
+						(notification.update.status === "completed" || notification.update.status === "failed")
+					) {
+						record.openToolCallIds.delete(notification.update.toolCallId);
+					}
+					record.displayTerminals?.apply(event, notification.update, record.session.sessionManager.getCwd());
+					const delivery = this.#connection.sessionUpdate(notification);
+					if (notification.update.sessionUpdate === "tool_call" && event.type === "tool_execution_start") {
+						record.displayTerminals?.announced(event.toolCallId);
+						// Bounded by in-flight calls: every start/end above removes its entry.
+						promptTurn.publishedToolCalls.set(event.toolCallId, {
+							name: event.toolName,
+							delivered: delivery,
+						});
+					}
+					if (streamedAssistantError) {
+						// Resolves true only once the error chunk actually reached the
+						// client — a failed delivery keeps the agent_end fallback armed.
+						const outcome = delivery.then(
+							() => true,
+							() => false,
+						);
+						const prior = promptTurn.errorTextDelivery;
+						promptTurn.errorTextDelivery = prior
+							? Promise.all([prior, outcome]).then(([a, b]) => a || b)
+							: outcome;
+					}
+					await delivery;
+				},
+			);
+			if (walked) return walked.value;
 		}
 		if (!this.#canDeliver(record, promptTurn)) return;
 		if (event.type === "tool_execution_end") {
@@ -2490,16 +2528,24 @@ export class AcpAgent implements Agent {
 	}
 
 	async #waitForAcpPromptIdle(record: ManagedSessionRecord, promptTurn: PromptTurnState): Promise<void> {
-		for (let pass = 0; pass < ACP_ASYNC_DELIVERY_DRAIN_MAX_PASSES; pass++) {
-			if (promptTurn.settled || promptTurn.cancelRequested) return;
-			await record.session.waitForIdle();
-			if (promptTurn.settled || promptTurn.cancelRequested) return;
-			const delivered = await record.session.drainAsyncJobDeliveriesForAcp({
-				timeoutMs: ACP_ASYNC_DELIVERY_DRAIN_TIMEOUT_MS,
-			});
-			if (!delivered) {
-				return;
-			}
+		{
+			const walked1 = await iterateAsync(
+				0 as number,
+				pass => pass < ACP_ASYNC_DELIVERY_DRAIN_MAX_PASSES,
+				pass => pass + 1,
+				async () => {
+					if (promptTurn.settled || promptTurn.cancelRequested) return returning(undefined);
+					await record.session.waitForIdle();
+					if (promptTurn.settled || promptTurn.cancelRequested) return returning(undefined);
+					const delivered = await record.session.drainAsyncJobDeliveriesForAcp({
+						timeoutMs: ACP_ASYNC_DELIVERY_DRAIN_TIMEOUT_MS,
+					});
+					if (!delivered) {
+						return returning(undefined);
+					}
+				},
+			);
+			if (walked1) return walked1.value;
 		}
 
 		if (!promptTurn.settled && !promptTurn.cancelRequested) await record.session.waitForIdle();
@@ -2655,7 +2701,7 @@ export class AcpAgent implements Agent {
 	#convertPromptBlocks(blocks: PromptRequest["prompt"]): { text: string; images: AgentImageContent[] } {
 		const textParts: string[] = [];
 		const images: AgentImageContent[] = [];
-		for (const block of blocks) {
+		each(blocks, block => {
 			switch (block.type) {
 				case "text":
 					textParts.push(block.text);
@@ -2695,7 +2741,7 @@ export class AcpAgent implements Agent {
 					textParts.push("[audio omitted]");
 					break;
 			}
-		}
+		});
 		return {
 			text: textParts.join("\n\n").trim(),
 			images,
@@ -3172,7 +3218,7 @@ export class AcpAgent implements Agent {
 		// MCP startup failures queued by `#configureMcpServers` flush here,
 		// behind the bootstrap race guard, so the client can finally attribute
 		// them to a session it knows.
-		for (const { name, message, oauthCapable } of record.pendingMcpStartupChunks.splice(0)) {
+		await eachAsync(record.pendingMcpStartupChunks.splice(0), async ({ name, message, oauthCapable }) => {
 			const recovery = oauthCapable
 				? `until it is reauthorized (/mcp reauth ${name}) or the client restarts the session`
 				: "until the client restarts the session";
@@ -3186,7 +3232,7 @@ export class AcpAgent implements Agent {
 					},
 				},
 			});
-		}
+		});
 		await this.#connection.sessionUpdate({
 			sessionId,
 			update: {
@@ -3338,17 +3384,23 @@ export class AcpAgent implements Agent {
 		const cwd = record.session.sessionManager.getCwd();
 		const replayedToolCallIds = new Set<string>();
 		const replayedToolCallArgs = new Map<string, unknown>();
-		for (const message of record.session.sessionManager.buildSessionContext().messages as ReplayableMessage[]) {
-			for (const notification of this.#messageToReplayNotifications(
-				record.protocolSessionId,
-				message,
-				cwd,
-				replayedToolCallIds,
-				replayedToolCallArgs,
-			)) {
-				await this.#connection.sessionUpdate(notification);
-			}
-		}
+		await eachAsync(
+			record.session.sessionManager.buildSessionContext().messages as ReplayableMessage[],
+			async message => {
+				await eachAsync(
+					this.#messageToReplayNotifications(
+						record.protocolSessionId,
+						message,
+						cwd,
+						replayedToolCallIds,
+						replayedToolCallArgs,
+					),
+					async notification => {
+						await this.#connection.sessionUpdate(notification);
+					},
+				);
+			},
+		);
 	}
 
 	#messageToReplayNotifications(
@@ -3405,9 +3457,9 @@ export class AcpAgent implements Agent {
 		const notifications: SessionNotification[] = [];
 		const messageId = crypto.randomUUID();
 		if (Array.isArray(message.content)) {
-			for (const item of message.content) {
+			each(message.content, item => {
 				if (typeof item !== "object" || item === null || !("type" in item)) {
-					continue;
+					return;
 				}
 				if (item.type === "text" && "text" in item && typeof item.text === "string" && item.text.length > 0) {
 					notifications.push({
@@ -3418,7 +3470,7 @@ export class AcpAgent implements Agent {
 							messageId,
 						},
 					});
-					continue;
+					return;
 				}
 				if (
 					item.type === "image" &&
@@ -3435,11 +3487,11 @@ export class AcpAgent implements Agent {
 							messageId,
 						},
 					});
-					continue;
+					return;
 				}
 				if (item.type === "thinking" && "thinking" in item && typeof item.thinking === "string") {
 					const thinking = canonicalizeMessage(item.thinking);
-					if (thinking.length === 0) continue;
+					if (thinking.length === 0) return;
 					notifications.push({
 						sessionId,
 						update: {
@@ -3448,7 +3500,7 @@ export class AcpAgent implements Agent {
 							messageId,
 						},
 					});
-					continue;
+					return;
 				}
 				const toolItem = item as ReplayableToolItem;
 				if (
@@ -3473,7 +3525,7 @@ export class AcpAgent implements Agent {
 					replayedToolCallIds.add(toolItem.id);
 					replayedToolCallArgs.set(toolItem.id, args);
 				}
-			}
+			});
 		}
 		if (notifications.length === 0 && message.errorMessage && !isSilentAbort(message)) {
 			notifications.push({
@@ -3693,7 +3745,7 @@ export class AcpAgent implements Agent {
 			Object.assign(configs, discovered.configs);
 			Object.assign(sources, discovered.sources);
 		}
-		for (const server of servers) {
+		each(servers, server => {
 			configs[server.name] = this.#toMcpConfig(server);
 			sources[server.name] = {
 				provider: "acp",
@@ -3701,7 +3753,7 @@ export class AcpAgent implements Agent {
 				path: `acp://${server.name}`,
 				level: "project",
 			};
-		}
+		});
 		if (Object.keys(configs).length === 0) {
 			record.mcpManager = undefined;
 			record.session.setHostMcpManager(undefined);
@@ -3763,10 +3815,10 @@ export class AcpAgent implements Agent {
 		// would be dropped as "unknown session" by clients like Zed (the same
 		// race `#scheduleBootstrapUpdates` guards). `#emitBootstrapUpdates`
 		// drains the queue behind that guard.
-		for (const [name, message] of result.errors) {
+		each(result.errors, ([name, message]) => {
 			const type = configs[name]?.type;
 			record.pendingMcpStartupChunks.push({ name, message, oauthCapable: type === "http" || type === "sse" });
-		}
+		});
 	}
 
 	#toMcpConfig(server: McpServer): MCPServerConfig {
@@ -3799,9 +3851,9 @@ export class AcpAgent implements Agent {
 
 	#toNameValueMap(values: Array<{ name: string; value: string }>): { [name: string]: string } {
 		const mapped: { [name: string]: string } = {};
-		for (const value of values) {
+		each(values, value => {
 			mapped[value.name] = value.value;
-		}
+		});
 		return mapped;
 	}
 

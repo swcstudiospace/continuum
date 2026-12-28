@@ -33,6 +33,7 @@ import { bodySpans, paintPresenterRows } from "../figures/presented";
 import { type HubRecentLine, recentActivityRow } from "../pickers/agent-hub";
 import { isActive } from "./frame";
 import { lookFor, type ToolProps, toolProps } from "./look";
+import { type Break, BREAK, each, forInKeys, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** `cx` with some fields replaced (its getters keep reading the paint environment). */
 function withContext(
@@ -45,11 +46,12 @@ function withContext(
 	},
 ): PaintContext {
 	const descriptors: PropertyDescriptorMap = {};
-	for (const key in fields)
+	each(forInKeys(fields), key => {
 		descriptors[key] = {
 			value: fields[key as keyof typeof fields],
 			enumerable: true,
 		};
+	});
 	return Object.create(cx, descriptors) as PaintContext;
 }
 
@@ -159,33 +161,78 @@ function headAndTail(block: Block, rows: number): Block | undefined {
 	// Newest first, one row or one whole image at a time.
 	const tail: number[] = [];
 	let room = rows - head;
-	for (let end = total; end > head && room > 0;) {
-		const row = block.rows[end - 1]!;
-		const start = end - 1 - anchoredRise(row);
-		const drawsNothing =
-			!hasGraphics(row) && Bun.stripANSI(row).trim().length === 0 && coveredCells(block.rows, end - 1) === 0;
-		if (!drawsNothing && start >= head && end - start <= room) {
-			for (let source = end - 1; source >= start; source--) tail.push(source);
-			room -= end - start;
-		}
-		end = start;
+	{
+		let end = total;
+		const spin2 = (budget: number): Break | undefined => {
+			if (!(end > head && room > 0)) return BREAK;
+			const row = block.rows[end - 1]!;
+			const start = end - 1 - anchoredRise(row);
+			const drawsNothing =
+				!hasGraphics(row) && Bun.stripANSI(row).trim().length === 0 && coveredCells(block.rows, end - 1) === 0;
+			if (!drawsNothing && start >= head && end - start <= room) {
+				{
+					let cursor = end - 1;
+					const spin = (source: number, budget2: number): Break | undefined => {
+						if (!(source >= start)) return BREAK;
+						tail.push(source);
+						if (budget2 === 0) {
+							cursor = source - 1;
+							return;
+						}
+						return spin(source - 1, budget2 - 1);
+					};
+					unfold(() => spin(cursor, 64));
+				}
+				room -= end - start;
+			}
+			end = start;
+
+			return budget === 0 ? undefined : spin2(budget - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	if (tail.length === 0) return undefined;
 	tail.reverse();
 	// Where each source row lands; -1 when dropped.
 	const to = new Int32Array(total).fill(-1);
-	for (let source = 0; source < head; source++) to[source] = source;
+	{
+		let source = 0;
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(source < head)) return BREAK;
+			to[source] = source;
+			source++;
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
+	}
 	tail.forEach((source, at) => {
 		to[source] = head + at;
 	});
 	const hits = block.hits?.flatMap(hit => {
 		const kept: Hit[] = [];
-		for (let source = hit.row; source < hit.row + hit.height; source++) {
-			const row = to[source] ?? -1;
-			if (row < 0) continue;
-			const last = kept.at(-1);
-			if (last && last.row + last.height === row) kept[kept.length - 1] = { ...last, height: last.height + 1 };
-			else kept.push({ ...hit, row, height: 1 });
+		{
+			let cursor2 = hit.row;
+			const spin4 = (source: number, budget4: number): Break | undefined => {
+				if (!(source < hit.row + hit.height)) return BREAK;
+				const row = to[source] ?? -1;
+				if (row < 0) {
+					if (budget4 === 0) {
+						cursor2 = source + 1;
+						return;
+					}
+					return spin4(source + 1, budget4 - 1);
+				}
+				const last = kept.at(-1);
+				if (last && last.row + last.height === row) kept[kept.length - 1] = { ...last, height: last.height + 1 };
+				else kept.push({ ...hit, row, height: 1 });
+
+				if (budget4 === 0) {
+					cursor2 = source + 1;
+					return;
+				}
+				return spin4(source + 1, budget4 - 1);
+			};
+			unfold(() => spin4(cursor2, 64));
 		}
 		return kept;
 	});
@@ -238,17 +285,25 @@ function linkImagePlaceholders(node: UiNode, cx: PaintContext, block: Block): Bl
 	if (!cx.hyperlinks || !links || links.length === 0) return block;
 	const rows = [...block.rows];
 	let row = 0;
-	for (const link of links) {
-		for (let index = row; index < rows.length; index++) {
-			const at = rows[index]!.indexOf(link.text);
-			if (at < 0) continue;
-			const text = rows[index]!;
-			rows[index] =
-				text.slice(0, at) + imageLink(cx, link.text, link.blob, link.source) + text.slice(at + link.text.length);
-			row = index + 1;
-			break;
+	each(links, link => {
+		{
+			let index = row;
+			const spin5 = (budget5: number): Break | undefined => {
+				if (!(index < rows.length)) return BREAK;
+				const at = rows[index]!.indexOf(link.text);
+				if (at < 0) {
+					index++;
+					return budget5 === 0 ? undefined : spin5(budget5 - 1);
+				}
+				const text = rows[index]!;
+				rows[index] =
+					text.slice(0, at) + imageLink(cx, link.text, link.blob, link.source) + text.slice(at + link.text.length);
+				row = index + 1;
+				return BREAK;
+			};
+			unfold(() => spin5(64));
 		}
-	}
+	});
 	return { ...block, rows };
 }
 

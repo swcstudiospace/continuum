@@ -1,4 +1,5 @@
 import { type AgentHubRegistry, MAIN_AGENT_ID } from "../../../registry/agent-hub-types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface RunningSubagentRegistrySource<T extends AgentHubRegistry = AgentHubRegistry> {
 	agentRegistry: T;
@@ -25,6 +26,8 @@ export function getRunningSubagentBadgeAgentIds(registry: AgentHubRegistry): str
  */
 export function getInspectableSubagentCount(registry: AgentHubRegistry): number {
 	let count = 0;
-	for (const ref of registry.list()) if (ref.id !== MAIN_AGENT_ID) count++;
+	each(registry.list(), ref => {
+		if (ref.id !== MAIN_AGENT_ID) count++;
+	});
 	return count;
 }

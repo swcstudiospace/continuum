@@ -18,6 +18,7 @@ import { feedNoteEditor, type KeycapHint, KeycapHints } from "./common";
 import { annotationWhere } from "./plan-review-frame";
 import type { PlanReviewModel } from "./plan-review-model";
 import type { SheetAttributes } from "../sheet";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const UP_DOWN = [["up"], ["down"]];
 
@@ -67,8 +68,19 @@ export function PlanReview(props: { readonly model: PlanReviewModel }): JSXNode 
 					const jump = model.currentJump();
 					if (!jump) return undefined;
 					let heading = 0;
-					for (let i = 0; i < Math.min(jump.section, model.sections.length); i++) {
-						if (model.sections[i]!.level >= 1 && i !== model.titleIndex) heading++;
+					{
+						let cursor2 = 0;
+						const spin = (i: number, budget: number): Break | undefined => {
+							if (!(i < Math.min(jump.section, model.sections.length))) return BREAK;
+							if (model.sections[i]!.level >= 1 && i !== model.titleIndex) heading++;
+
+							if (budget === 0) {
+								cursor2 = i + 1;
+								return;
+							}
+							return spin(i + 1, budget - 1);
+						};
+						unfold(() => spin(cursor2, 64));
 					}
 					return { heading, n: jump.n };
 				}}

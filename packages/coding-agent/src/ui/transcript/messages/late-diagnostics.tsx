@@ -14,6 +14,7 @@ import type { TspSpan } from "@oh-my-pi/pi-wire";
 import type { LateDiagnosticsFile } from "../../../session/transcript/late-diagnostics-message";
 import type { FileDiagnostics } from "../../tools/file-common";
 import { cardExpansion } from "../expansion";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Diagnostics the collapsed card shows. */
 const COLLAPSED_DIAGNOSTICS = 5;
@@ -23,11 +24,11 @@ export function lateDiagnostics(files: readonly LateDiagnosticsFile[]): FileDiag
 	const messages: string[] = [];
 	const summaries: string[] = [];
 	let errored = false;
-	for (const file of files) {
+	each(files, file => {
 		if (file.messages?.length) messages.push(...file.messages);
 		if (file.summary) summaries.push(file.summary);
 		if (file.errored) errored = true;
-	}
+	});
 	return messages.length === 0 ? undefined : { errored, summary: summaries.join(", "), messages };
 }
 

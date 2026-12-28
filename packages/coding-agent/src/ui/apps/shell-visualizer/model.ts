@@ -8,6 +8,7 @@ import { signal } from "@oh-my-pi/pi-tui";
 import type { UiEvent } from "@oh-my-pi/pi-tui";
 import type { ShellVizLayer, ShellVizPreferences, ShellVizPresentation, ShellVizView } from "@oh-my-pi/pi-wire";
 import { isShellVizNode } from "../../../tools/shell-viz";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Views in key order (`1`, `2`). */
 export const SHELL_VIZ_VIEWS: readonly ShellVizView[] = ["raw", "pseudo"];
@@ -128,10 +129,12 @@ export function applyShellVizAction(
 /** Nodes a selection steps through: each row's node, then its segments', first occurrence only. */
 function selectableNodes(presentation: ShellVizPresentation): string[] {
 	const nodes = new Set<string>();
-	for (const row of presentation.rows) {
+	each(presentation.rows, row => {
 		if (row.node !== undefined) nodes.add(row.node);
-		for (const segment of row.segments) if (segment.node !== undefined) nodes.add(segment.node);
-	}
+		each(row.segments, segment => {
+			if (segment.node !== undefined) nodes.add(segment.node);
+		});
+	});
 	return [...nodes];
 }
 

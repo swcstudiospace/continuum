@@ -7,6 +7,7 @@ import { formatAge } from "@oh-my-pi/pi-utils";
 import type { TspElapsedProps, TspSpan } from "@oh-my-pi/pi-wire";
 import { type IrcMessage, ircTitle } from "../../tools/irc";
 import { expandHint } from "./frame";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Body lines a collapsed card shows. */
 const COLLAPSED_LINES = 3;
@@ -24,15 +25,17 @@ function bodyRows(cx: PaintContext, body: string, expanded: boolean): string[] {
 	const cap = Math.min(LINE_WIDTH, content);
 	let cut = false;
 	const rows: string[] = [];
-	for (const line of shown) {
+	each(shown, line => {
 		const text = replaceTabs(line.trim());
 		if (expanded) {
-			for (const row of wrap(text, content)) rows.push(`${prefix}${theme.fg("toolOutput", row)}`);
-			continue;
+			each(wrap(text, content), row => {
+				rows.push(`${prefix}${theme.fg("toolOutput", row)}`);
+			});
+			return;
 		}
 		cut ||= visibleWidth(text) > cap;
 		rows.push(`${prefix}${theme.fg("toolOutput", truncate(text, cap))}`);
-	}
+	});
 	if (hidden > 0 || cut) {
 		const marker = hidden > 0 ? `… +${hidden} more ${hidden === 1 ? "line" : "lines"}` : "…";
 		rows.push(`${prefix}${theme.fg("dim", `${marker} ${expanded ? "" : expandHint(theme)}`.trimEnd())}`);

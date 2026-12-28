@@ -36,6 +36,7 @@ import {
 	facePalette,
 	stampedFace,
 } from "./swipe-faces";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Terminal facts of the deck card. */
 export type SwipeDeckLook = {
@@ -353,8 +354,19 @@ function deckRows(
 	const top = returning ? arriving.over : index;
 	// The cards still undecided under the top one, deepest first.
 	const left = verdicts.filter((verdict, at) => verdict === undefined && at !== top).length;
-	for (let depth = Math.min(STACK_DEPTH, left); depth >= 1; depth--)
-		canvas.draw(blank, sway(under(stage, depth), depth * 2.1), underSurface);
+	{
+		let cursor = Math.min(STACK_DEPTH, left);
+		const spin = (depth: number, budget: number): Break | undefined => {
+			if (!(depth >= 1)) return BREAK;
+			canvas.draw(blank, sway(under(stage, depth), depth * 2.1), underSurface);
+			if (budget === 0) {
+				cursor = depth - 1;
+				return;
+			}
+			return spin(depth - 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
+	}
 	canvas.draw(face(top), returning ? rest : between(sway(under(stage, 1), 2.1), rest, settle(rise)), topSurface);
 	const flying =
 		leaving && leave < 1

@@ -25,6 +25,7 @@ import {
 } from "../../overlays/panels/btw-history-panel-model";
 import { bindingGlyph, keyGlyph, roleOf, selectNavGlyphs, termOf } from "./common";
 import { findNode } from "../../node-tree";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const SPLIT_AT = 96;
 const LIST_RATIO = 0.42;
@@ -88,25 +89,43 @@ function listRows(theme: Theme, model: BtwHistoryModel, width: number, height: n
 	const now = model.now();
 	const lines: string[] = [];
 	const end = Math.min(records.length, model.listScroll + model.listHeight);
-	for (let index = model.listScroll; index < end; index++) {
-		const record = records[index]!;
-		const picked = index === selected;
-		const status = BTW_STATUS[getBtwLatestTurn(record).status];
-		const cursor = picked
-			? theme.fg(model.focus === "list" ? "accent" : "muted", theme.symbols.symbol("nav.cursor"))
-			: " ";
-		const prefix = `${cursor} ${theme.fg("dim", listStamp(record.createdAt, now))} ${theme.fg(status.color, status.label)} `;
-		const snippet = truncate(
-			topicLabel(record, model.options.obfuscator),
-			Math.max(0, content - (span === 2 ? 2 : visibleWidth(prefix))),
-		);
-		const question = picked ? theme.style("strong", snippet) : snippet;
-		const fill = (text: string) => theme.bg("selectedBg", content > 0 ? padTo(text, content) : "");
-		const first = span === 2 ? prefix : `${prefix}${question}`;
-		lines.push(picked ? fill(first) : truncate(first, content));
-		if (span === 2) lines.push(picked ? fill(`  ${question}`) : `  ${question}`);
+	{
+		let cursor2 = model.listScroll;
+		const spin = (index: number, budget: number): Break | undefined => {
+			if (!(index < end)) return BREAK;
+			const record = records[index]!;
+			const picked = index === selected;
+			const status = BTW_STATUS[getBtwLatestTurn(record).status];
+			const cursor = picked
+				? theme.fg(model.focus === "list" ? "accent" : "muted", theme.symbols.symbol("nav.cursor"))
+				: " ";
+			const prefix = `${cursor} ${theme.fg("dim", listStamp(record.createdAt, now))} ${theme.fg(status.color, status.label)} `;
+			const snippet = truncate(
+				topicLabel(record, model.options.obfuscator),
+				Math.max(0, content - (span === 2 ? 2 : visibleWidth(prefix))),
+			);
+			const question = picked ? theme.style("strong", snippet) : snippet;
+			const fill = (text: string) => theme.bg("selectedBg", content > 0 ? padTo(text, content) : "");
+			const first = span === 2 ? prefix : `${prefix}${question}`;
+			lines.push(picked ? fill(first) : truncate(first, content));
+			if (span === 2) lines.push(picked ? fill(`  ${question}`) : `  ${question}`);
+
+			if (budget === 0) {
+				cursor2 = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		unfold(() => spin(cursor2, 64));
 	}
-	while (lines.length < height) lines.push("");
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(lines.length < height)) return BREAK;
+			lines.push("");
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
+	}
 	return scrollbarWindow(theme, lines, width, total, model.listScroll * span, "muted");
 }
 
@@ -155,7 +174,19 @@ function readerWindow(theme: Theme, model: BtwHistoryModel, lines: readonly stri
 	model.detailHeight = height;
 	model.detailScroll = Math.max(0, Math.min(model.detailScroll, max));
 	const rows: string[] = [];
-	for (let row = 0; row < height; row++) rows.push(lines[model.detailScroll + row] ?? "");
+	{
+		let cursor3 = 0;
+		const spin3 = (row: number, budget3: number): Break | undefined => {
+			if (!(row < height)) return BREAK;
+			rows.push(lines[model.detailScroll + row] ?? "");
+			if (budget3 === 0) {
+				cursor3 = row + 1;
+				return;
+			}
+			return spin3(row + 1, budget3 - 1);
+		};
+		unfold(() => spin3(cursor3, 64));
+	}
 	return scrollbarWindow(theme, rows, width, lines.length, model.detailScroll, "muted");
 }
 
@@ -276,9 +307,20 @@ defineRolePainter("col", "omp.btw.sheet", (node, cx): Block => {
 				: frameRow(focusLabel(theme, model, model.focus)),
 		);
 		const list = wide || model.focus === "list" ? listRows(theme, model, listWidth, bodyHeight) : [];
-		for (let row = 0; row < bodyHeight; row++) {
-			if (wide) lines.push(splitRow(list[row] ?? "", detail?.[row] ?? ""));
-			else lines.push(frameRow((model.focus === "list" ? list[row] : detail?.[row]) ?? ""));
+		{
+			let cursor4 = 0;
+			const spin4 = (row: number, budget4: number): Break | undefined => {
+				if (!(row < bodyHeight)) return BREAK;
+				if (wide) lines.push(splitRow(list[row] ?? "", detail?.[row] ?? ""));
+				else lines.push(frameRow((model.focus === "list" ? list[row] : detail?.[row]) ?? ""));
+
+				if (budget4 === 0) {
+					cursor4 = row + 1;
+					return;
+				}
+				return spin4(row + 1, budget4 - 1);
+			};
+			unfold(() => spin4(cursor4, 64));
 		}
 		if (wide) {
 			hits.push({ row: bodyTop, col: 0, width: listWidth + 3, height: bodyHeight, node, item: "list" });
@@ -294,14 +336,30 @@ defineRolePainter("col", "omp.btw.sheet", (node, cx): Block => {
 	} else {
 		if (height >= 3) lines.push(truncate(focusLabel(theme, model, model.focus), width));
 		const body = model.focus === "list" ? listRows(theme, model, inner, bodyHeight) : (detail ?? []);
-		for (let row = 0; row < bodyHeight; row++) lines.push(body[row] ?? "");
+		{
+			let cursor5 = 0;
+			const spin5 = (row: number, budget5: number): Break | undefined => {
+				if (!(row < bodyHeight)) return BREAK;
+				lines.push(body[row] ?? "");
+				if (budget5 === 0) {
+					cursor5 = row + 1;
+					return;
+				}
+				return spin5(row + 1, budget5 - 1);
+			};
+			unfold(() => spin5(cursor5, 64));
+		}
 		hits.push({ row: bodyTop, col: 0, width, height: bodyHeight, node, item: model.focus });
 	}
-	for (const line of composerLines) lines.push(framed ? frameRow(line) : line);
+	each(composerLines, line => {
+		lines.push(framed ? frameRow(line) : line);
+	});
 	if (framed) {
 		if (showNavigation)
 			lines.push(frameRow(keyHint(theme, selectNavGlyphs(), model.focus === "list" ? "select" : "scroll")));
-		for (const line of actionLines) lines.push(frameRow(line));
+		each(actionLines, line => {
+			lines.push(frameRow(line));
+		});
 		lines.push(border(`${box.bottomLeft}${box.horizontal.repeat(Math.max(0, width - 2))}${box.bottomRight}`));
 	} else if (height >= 3) lines.push(actionLines[0] ?? "");
 	return { rows: lines.slice(0, height).map(line => truncate(line, width)), hits };

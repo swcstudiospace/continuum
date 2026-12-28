@@ -5,6 +5,7 @@ import { styledText } from "@oh-my-pi/pi-tui/term/painters/layout";
 import { truncate } from "@oh-my-pi/pi-tui/text/width";
 import type { TspSpan, TspToolProps } from "@oh-my-pi/pi-wire";
 import { PRESENTED_ROLES, type PresentedTerm } from "../../transcript/figures/presented-block";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 function isText(node: UiNode | undefined): node is UiNode<"text"> {
 	return node?.kind === "text";
@@ -28,10 +29,10 @@ export function paintPresenterRows(spans: readonly TspSpan[], cx: PaintContext):
 		rows.push(truncate(`  ${styledText(cx.theme, line)}`, cx.width));
 		line = [];
 	};
-	for (const span of spans) {
+	each(spans, span => {
 		if (span.t === "\n") flush();
 		else line.push(span);
-	}
+	});
 	flush();
 	return rows;
 }
@@ -45,4 +46,6 @@ function paintPresented(node: UiNode, cx: PaintContext): Block {
 	return { rows: cx.height === undefined ? rows : rows.slice(0, Math.max(0, cx.height)) };
 }
 
-for (const role of PRESENTED_ROLES) defineRolePainter("tool", role, paintPresented);
+each(PRESENTED_ROLES, role => {
+	defineRolePainter("tool", role, paintPresented);
+});

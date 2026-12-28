@@ -28,6 +28,7 @@ import {
 } from "../../tools/details/todo";
 import { formatMoreItems } from "../../utils/render-utils";
 import "../styles/dock";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Stages shown after the active one while collapsed. */
 const FOLLOWING_STAGES = 4;
@@ -106,31 +107,42 @@ export function todoWindow(
 	const base = expanded ? 0 : active;
 	const end = expanded ? phases.length : Math.min(phases.length, base + 1 + FOLLOWING_STAGES);
 	const stages: TodoStageView[] = [];
-	for (let index = base; index < end; index++) {
-		const phase = phases[index]!;
-		const isActive = index === active;
-		const open = expanded || isActive;
-		stages.push({
-			phase,
-			index,
-			name: multi ? formatPhaseDisplayName(phase.name, index + 1) : phase.name,
-			active: isActive,
-			closed: phase.tasks.filter(isClosedTodo).length,
-			...(open
-				? {
-						tasks: expanded
-							? { items: phase.tasks, summary: "" }
-							: selectCollapsedTodos(phase.tasks, matched, ACTIVE_TASKS),
-					}
-				: {}),
-		});
+	{
+		let cursor = base;
+		const spin = (index: number, budget: number): Break | undefined => {
+			if (!(index < end)) return BREAK;
+			const phase = phases[index]!;
+			const isActive = index === active;
+			const open = expanded || isActive;
+			stages.push({
+				phase,
+				index,
+				name: multi ? formatPhaseDisplayName(phase.name, index + 1) : phase.name,
+				active: isActive,
+				closed: phase.tasks.filter(isClosedTodo).length,
+				...(open
+					? {
+							tasks: expanded
+								? { items: phase.tasks, summary: "" }
+								: selectCollapsedTodos(phase.tasks, matched, ACTIVE_TASKS),
+						}
+					: {}),
+			});
+
+			if (budget === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	let closed = 0;
 	let total = 0;
-	for (const phase of phases) {
+	each(phases, phase => {
 		total += phase.tasks.length;
 		closed += phase.tasks.filter(isClosedTodo).length;
-	}
+	});
 	return {
 		phases,
 		multi,
@@ -145,11 +157,17 @@ export function todoWindow(
 /** The task the plan is on: the one in progress, else the first pending. */
 export function nextTodo(phases: readonly TodoPhase[]): TodoItem | undefined {
 	let pending: TodoItem | undefined;
-	for (const phase of phases) {
-		for (const task of phase.tasks) {
-			if (task.status === "in_progress") return task;
-			if (!pending && task.status === "pending") pending = task;
-		}
+	{
+		const walked1 = first(phases, (phase): Returned<TodoItem | undefined> | undefined => {
+			{
+				const walked = first(phase.tasks, (task): Returned<TodoItem | undefined> | undefined => {
+					if (task.status === "in_progress") return returning(task);
+					if (!pending && task.status === "pending") pending = task;
+				});
+				if (walked) return walked;
+			}
+		});
+		if (walked1) return walked1.value;
 	}
 	return pending;
 }

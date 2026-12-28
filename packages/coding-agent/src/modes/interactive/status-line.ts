@@ -48,6 +48,7 @@ import {
 	detectCodexResetFireworks,
 } from "../view-model/overlays/codex-reset-fireworks";
 import { codexResetSnapshot, quotaFromReports } from "./status-quota";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Least time between the starts of two git/jj reads asked for by run starts, turn ends and user commands. */
 const VCS_READ_INTERVAL_MS = 5_000;
@@ -227,9 +228,9 @@ export class SessionStatusLine implements StatusLineModel {
 		this.#toolRevision();
 		const subagents = this.#subagents();
 		let jobs = 0;
-		for (const job of this.#session.getAsyncJobSnapshot({ recentLimit: 0 })?.running ?? []) {
+		each(this.#session.getAsyncJobSnapshot({ recentLimit: 0 })?.running ?? [], job => {
 			if (job.type !== "task" || job.agentId === undefined || !subagents.has(job.agentId)) jobs++;
-		}
+		});
 		const jobGlance = jobs > 0 ? latestJobWidget(this.#session.getRunningJobWidgets?.() ?? [])?.view : undefined;
 		return previous?.jobs === jobs && previous.jobGlance === jobGlance
 			? previous
@@ -557,9 +558,9 @@ export class SessionStatusLine implements StatusLineModel {
 		this.#disposed = true;
 		this.#unsubscribe?.();
 		this.#unsubscribe = undefined;
-		for (const unsubscribe of this.#openMeterWatchers.values()) {
+		each(this.#openMeterWatchers.values(), unsubscribe => {
 			unsubscribe();
-		}
+		});
 		this.#openMeterWatchers.clear();
 		clearTimeout(this.#streamBump);
 		clearInterval(this.#clockTimer);

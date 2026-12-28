@@ -9,6 +9,16 @@ import { isRecord, sanitizeText } from "@oh-my-pi/pi-utils";
 import { formatIdleCompactionLabel } from "../../../session/compaction/labels";
 import { compactionEntryLabel, shakeDeltaMarker } from "../../../session/compaction/transcript-label";
 import { shortenPath, toPathList } from "../../../utils/render-utils";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Per-message cap on text folded into a row or the search index. */
 export const SEARCH_TEXT_LIMIT = 200;
@@ -29,20 +39,28 @@ interface TreeNodeLike {
 export function collectToolCalls(roots: readonly TreeNodeLike[]): Map<string, TreeToolCall> {
 	const calls = new Map<string, TreeToolCall>();
 	const stack = [...roots];
-	for (let node = stack.pop(); node; node = stack.pop()) {
-		const entry = node.entry as { type: string; message?: unknown };
-		const message = entry.type === "message" && isRecord(entry.message) ? entry.message : undefined;
-		if (message?.role === "assistant" && Array.isArray(message.content)) {
-			for (const block of message.content) {
-				if (isRecord(block) && block.type === "toolCall" && typeof block.id === "string") {
-					calls.set(block.id, {
-						name: String(block.name),
-						arguments: isRecord(block.arguments) ? block.arguments : {},
-					});
-				}
+	{
+		let node = stack.pop();
+		const spin = (budget: number): Break | undefined => {
+			if (!node) return BREAK;
+			const entry = node.entry as { type: string; message?: unknown };
+			const message = entry.type === "message" && isRecord(entry.message) ? entry.message : undefined;
+			if (message?.role === "assistant" && Array.isArray(message.content)) {
+				each(message.content, block => {
+					if (isRecord(block) && block.type === "toolCall" && typeof block.id === "string") {
+						calls.set(block.id, {
+							name: String(block.name),
+							arguments: isRecord(block.arguments) ? block.arguments : {},
+						});
+					}
+				});
 			}
-		}
-		stack.push(...node.children);
+			stack.push(...node.children);
+
+			node = stack.pop();
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return calls;
 }
@@ -52,11 +70,14 @@ export function joinTextContent(content: unknown, limit = Number.POSITIVE_INFINI
 	if (typeof content === "string") return content.length > limit ? content.slice(0, limit) : content;
 	if (!Array.isArray(content)) return "";
 	let result = "";
-	for (const block of content) {
-		if (isRecord(block) && block.type === "text" && typeof block.text === "string") {
-			result += block.text;
-			if (result.length >= limit) return result.slice(0, limit);
-		}
+	{
+		const walked = first(content, (block): Returned<string> | undefined => {
+			if (isRecord(block) && block.type === "text" && typeof block.text === "string") {
+				result += block.text;
+				if (result.length >= limit) return returning(result.slice(0, limit));
+			}
+		});
+		if (walked) return walked.value;
 	}
 	return result;
 }
@@ -90,8 +111,8 @@ export function advisorTreeDisplay(details: unknown): AdvisorTreeDisplay {
 	const notes: string[] = [];
 	const advisors: string[] = [];
 	const severities: string[] = [];
-	for (const note of details.notes) {
-		if (!isRecord(note)) continue;
+	each(details.notes, note => {
+		if (!isRecord(note)) return;
 		if (typeof note.note === "string") notes.push(note.note);
 		if (typeof note.advisor === "string") {
 			const name = sanitizeTreeField(note.advisor);
@@ -101,7 +122,7 @@ export function advisorTreeDisplay(details: unknown): AdvisorTreeDisplay {
 			const severity = sanitizeTreeField(note.severity);
 			if (severity && !severities.includes(severity)) severities.push(severity);
 		}
-	}
+	});
 	return { qualifier: [...advisors, ...severities].join(", "), text: notes.join(" ") };
 }
 
@@ -125,17 +146,31 @@ export function stripSystemWrapperTags(content: string): string {
 
 	let quote: '"' | "'" | undefined;
 	let openingEnd = -1;
-	for (let index = attributeStart; index < trimmed.length; index++) {
-		const character = trimmed[index];
-		if (quote) {
-			if (character === quote) quote = undefined;
-		} else if (character === '"' || character === "'") {
-			quote = character;
-		} else if (character === "<") {
-			return content;
-		} else if (character === ">") {
-			openingEnd = index;
-			break;
+	{
+		let cursor = attributeStart;
+		const spin2 = (index: number, budget2: number): Returned<string> | Break | undefined => {
+			if (!(index < trimmed.length)) return BREAK;
+			const character = trimmed[index];
+			if (quote) {
+				if (character === quote) quote = undefined;
+			} else if (character === '"' || character === "'") {
+				quote = character;
+			} else if (character === "<") {
+				return returning(content);
+			} else if (character === ">") {
+				openingEnd = index;
+				return BREAK;
+			}
+
+			if (budget2 === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin2(index + 1, budget2 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin2(cursor, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
 	}
 	if (openingEnd === -1 || quote) return content;
@@ -295,10 +330,10 @@ export function entrySearchText(entry: { readonly type: string }, label: string 
 			parts.push("service tier");
 			if (isRecord(record.serviceTier)) {
 				const serviceTier = record.serviceTier;
-				for (const family in serviceTier) {
+				each(forInKeys(serviceTier), family => {
 					const tier = serviceTier[family];
 					if (tier) parts.push(family, String(tier));
-				}
+				});
 			}
 			break;
 		case "title_change":

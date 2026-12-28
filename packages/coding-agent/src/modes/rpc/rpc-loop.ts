@@ -23,6 +23,7 @@ import {
 } from "../loop-limit";
 import { cfgLoopConditionTimeoutMs, cfgLoopMode } from "../settings";
 import type { LoopConditionConfig, LoopLimitRuntime } from "../view-model/status-line/loop";
+import { BREAK, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Loop mode as hosts see it; the prompt text stays out of it. */
 export interface RpcLoopState {
@@ -351,40 +352,50 @@ export class RpcLoopController {
 		// Wait, budget, gate. A turn that ran or started while the gate ran may have changed what it checks, so the
 		// whole step runs again, as the TUI defers and re-runs its iteration. It ends in this frame with nothing
 		// running, so nothing can run between it and the count or compaction below.
-		for (;;) {
-			do {
-				await this.#settle();
-				if (stale()) return this.#drop(generation);
-			} while (this.#busy());
+		{
+			{
+				const walked1 = await unfoldAsync(async () => {
+					{
+						const walked = await unfoldAsync(async () => {
+							await this.#settle();
+							if (stale()) return returning(this.#drop(generation));
 
-			// An exhausted budget ends the loop before the condition runs one last time for nothing.
-			if (isLoopLimitExhausted(this.#limit)) {
-				this.#disable({ level: "info", message: LIMIT_REACHED });
-				return this.#drop(generation);
-			}
+							if (!this.#busy()) return BREAK;
+						});
+						if (walked !== undefined && walked !== BREAK) return walked;
+					}
 
-			// The `--while`/`--until` gate; a halt never burns an iteration.
-			if (!this.#condition) break;
-			const yields = this.#yields;
-			const controller = new AbortController();
-			this.#conditionAbort = controller;
-			const sessionId = manager.getSessionId();
-			const verdict = await evaluateLoopCondition(this.#condition, {
-				cwd: manager.getCwd(),
-				timeoutMs: cfgLoopConditionTimeoutMs.get(session.settings),
-				signal: controller.signal,
-				sessionId,
-				sessionFile: manager.getSessionFile(),
-				isSessionCurrent: () => manager.getSessionId() === sessionId,
-			}).finally(() => {
-				if (this.#conditionAbort === controller) this.#conditionAbort = undefined;
-			});
-			if (stale() || verdict.kind === "aborted") return this.#drop(generation);
-			if (verdict.kind === "halt" || verdict.kind === "error") {
-				this.#disable({ level: verdict.kind === "halt" ? "info" : "warning", message: verdict.message });
-				return this.#drop(generation);
+					// An exhausted budget ends the loop before the condition runs one last time for nothing.
+					if (isLoopLimitExhausted(this.#limit)) {
+						this.#disable({ level: "info", message: LIMIT_REACHED });
+						return returning(this.#drop(generation));
+					}
+
+					// The `--while`/`--until` gate; a halt never burns an iteration.
+					if (!this.#condition) return BREAK;
+					const yields = this.#yields;
+					const controller = new AbortController();
+					this.#conditionAbort = controller;
+					const sessionId = manager.getSessionId();
+					const verdict = await evaluateLoopCondition(this.#condition, {
+						cwd: manager.getCwd(),
+						timeoutMs: cfgLoopConditionTimeoutMs.get(session.settings),
+						signal: controller.signal,
+						sessionId,
+						sessionFile: manager.getSessionFile(),
+						isSessionCurrent: () => manager.getSessionId() === sessionId,
+					}).finally(() => {
+						if (this.#conditionAbort === controller) this.#conditionAbort = undefined;
+					});
+					if (stale() || verdict.kind === "aborted") return returning(this.#drop(generation));
+					if (verdict.kind === "halt" || verdict.kind === "error") {
+						this.#disable({ level: verdict.kind === "halt" ? "info" : "warning", message: verdict.message });
+						return returning(this.#drop(generation));
+					}
+					if (!this.#busy() && yields === this.#yields) return BREAK;
+				});
+				if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 			}
-			if (!this.#busy() && yields === this.#yields) break;
 		}
 
 		// Count the iteration.
@@ -426,10 +437,15 @@ export class RpcLoopController {
 		}
 		if (!send) return this.#drop(generation);
 		// Checked in this frame, so nothing can run between the check and the send.
-		do {
-			await this.#settle();
-			if (stale()) return this.#drop(generation);
-		} while (this.#busy());
+		{
+			const walked2 = await unfoldAsync(async () => {
+				await this.#settle();
+				if (stale()) return returning(this.#drop(generation));
+
+				if (!this.#busy()) return BREAK;
+			});
+			if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
+		}
 		if (isLoopDurationExpired(this.#limit)) {
 			this.#disable({ level: "info", message: "Loop time limit reached. Loop mode disabled." });
 			return this.#drop(generation);

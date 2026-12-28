@@ -1,6 +1,17 @@
 import { escapeJsonLineBreakers, stringifyJsonLine } from "@oh-my-pi/pi-utils/json";
 import { isRecord } from "@oh-my-pi/pi-utils/type-guards";
 import type { RpcChunkFrame } from "./rpc-types";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
+import { emit, end, generate } from "@oh-my-pi/pi-continuum/generate";
 
 /** Maximum UTF-8 size of one newline-delimited RPC frame, including the newline. */
 export const MAX_RPC_FRAME_BYTES = 1024 * 1024;
@@ -30,20 +41,23 @@ function isStructureHeavy(content: unknown): boolean {
 	if (!Array.isArray(content) || content.length < SHARED_MESSAGE_MIN_BLOCKS) return false;
 	const budget = content.length * SHARED_MESSAGE_MAX_STRING_CHARS_PER_BLOCK;
 	let chars = 0;
-	for (const block of content) {
-		if (!isRecord(block)) continue;
-		for (const key in block) {
-			const value = block[key];
-			if (typeof value === "string") {
-				chars += value.length;
-			} else if (isRecord(value)) {
-				for (const nestedKey in value) {
-					const nested = value[nestedKey];
-					if (typeof nested === "string") chars += nested.length;
+	{
+		const walked = first(content, (block): Returned<boolean> | undefined => {
+			if (!isRecord(block)) return;
+			each(forInKeys(block), key => {
+				const value = block[key];
+				if (typeof value === "string") {
+					chars += value.length;
+				} else if (isRecord(value)) {
+					each(forInKeys(value), nestedKey => {
+						const nested = value[nestedKey];
+						if (typeof nested === "string") chars += nested.length;
+					});
 				}
-			}
-		}
-		if (chars >= budget) return false;
+			});
+			if (chars >= budget) return returning(false);
+		});
+		if (walked) return walked.value;
 	}
 	return true;
 }
@@ -114,7 +128,16 @@ function shrinkValue(value: unknown, pass: ShrinkPass): unknown {
 		const keep = Math.min(value.length, pass.arrayLimit);
 		// oxlint-disable-next-line unicorn/no-new-array -- length preallocation
 		const output: unknown[] = new Array(keep + (keep < value.length ? 1 : 0));
-		for (let index = 0; index < keep; index++) output[index] = shrinkValue(value[index], pass);
+		{
+			let index = 0;
+			const spin = (budget2: number): Break | undefined => {
+				if (!(index < keep)) return BREAK;
+				output[index] = shrinkValue(value[index], pass);
+				index++;
+				return budget2 === 0 ? undefined : spin(budget2 - 1);
+			};
+			unfold(() => spin(64));
+		}
 		if (keep < value.length) output[keep] = `…[${value.length - keep} items elided for RPC frame]`;
 		return output;
 	}
@@ -122,9 +145,20 @@ function shrinkValue(value: unknown, pass: ShrinkPass): unknown {
 		const entries = Object.entries(value);
 		const keep = Math.min(entries.length, pass.objectLimit);
 		const output: Record<string, unknown> = {};
-		for (let index = 0; index < keep; index++) {
-			const [key, item] = entries[index];
-			output[key] = shrinkValue(item, pass);
+		{
+			let cursor = 0;
+			const spin2 = (index: number, budget3: number): Break | undefined => {
+				if (!(index < keep)) return BREAK;
+				const [key, item] = entries[index];
+				output[key] = shrinkValue(item, pass);
+
+				if (budget3 === 0) {
+					cursor = index + 1;
+					return;
+				}
+				return spin2(index + 1, budget3 - 1);
+			};
+			unfold(() => spin2(cursor, 64));
 		}
 		if (keep < entries.length) output.rpcFrameElidedKeys = entries.length - keep;
 		return output;
@@ -158,7 +192,10 @@ function* encodeChunkedRpcFrames(frame: object, json: string, chunkId: string): 
 	}
 	const bytes = Buffer.from(json, "utf8");
 	const count = Math.ceil(byteLength / RPC_CHUNK_PAYLOAD_BYTES);
-	for (let index = 0; index < count; index++) {
+	let next = 0;
+	yield* generate<string>(() => {
+		if (next >= count) return end();
+		const index = next++;
 		const chunk: RpcChunkFrame = {
 			type: "rpc_chunk",
 			chunkId,
@@ -172,8 +209,8 @@ function* encodeChunkedRpcFrames(frame: object, json: string, chunkId: string): 
 		const line = `${JSON.stringify(chunk)}\n`;
 		if (serializedFrameBytes(line.slice(0, -1)) > MAX_RPC_FRAME_BYTES)
 			throw new Error("RPC chunk exceeded the transport limit");
-		yield line;
-	}
+		return emit(line);
+	});
 }
 
 function isRpcChunkFrame(value: unknown): value is RpcChunkFrame {
@@ -254,23 +291,30 @@ function compactTerminalFrame(
 	streamedMessages?: readonly unknown[],
 ): object {
 	if (!isRecord(frame) || frame.type !== "agent_end" || !Array.isArray(frame.messages)) return frame;
+	const messages = frame.messages;
 	let streamed = Number.isSafeInteger(streamedMessageCount)
-		? Math.min(Math.max(0, streamedMessageCount), frame.messages.length)
+		? Math.min(Math.max(0, streamedMessageCount), messages.length)
 		: 0;
 	if (streamedMessages) {
 		streamed = 0;
-		const limit = Math.min(streamedMessages.length, frame.messages.length);
-		while (
-			streamed < limit &&
-			Bun.deepEquals(streamedMessages[streamed], jsonSnapshot(frame.messages[streamed]), true)
-		) {
-			streamed++;
+		const limit = Math.min(streamedMessages.length, messages.length);
+		{
+			const spin3 = (budget4: number): Break | undefined => {
+				if (
+					!(streamed < limit && Bun.deepEquals(streamedMessages[streamed], jsonSnapshot(messages[streamed]), true))
+				)
+					return BREAK;
+				streamed++;
+
+				return budget4 === 0 ? undefined : spin3(budget4 - 1);
+			};
+			unfold(() => spin3(64));
 		}
 	}
 	return {
 		...frame,
-		messages: frame.messages.slice(streamed),
-		messageCount: frame.messages.length,
+		messages: messages.slice(streamed),
+		messageCount: messages.length,
 	};
 }
 
@@ -314,9 +358,12 @@ function encodeRpcFrameFromJson(
 	json = stringifyJsonLine(compacted);
 	if (serializedFrameBytes(json) <= MAX_RPC_FRAME_BYTES) return `${json}\n`;
 
-	for (const pass of SHRINK_PASSES) {
-		json = stringifyJsonLine(shrinkValue(compacted, pass));
-		if (serializedFrameBytes(json) <= MAX_RPC_FRAME_BYTES) return `${json}\n`;
+	{
+		const walked1 = first(SHRINK_PASSES, (pass): Returned<string> | undefined => {
+			json = stringifyJsonLine(shrinkValue(compacted, pass));
+			if (serializedFrameBytes(json) <= MAX_RPC_FRAME_BYTES) return returning(`${json}\n`);
+		});
+		if (walked1) return walked1.value;
 	}
 
 	return `${stringifyJsonLine(overflowFrame(compacted))}\n`;
@@ -386,7 +433,9 @@ export class RpcFrameEncoder {
 
 	encode(frame: object): string {
 		let encoded = "";
-		for (const line of this.encodeFrames(frame)) encoded += line;
+		each(this.encodeFrames(frame), line => {
+			encoded += line;
+		});
 		return encoded;
 	}
 }

@@ -38,6 +38,7 @@ import { listKeyId } from "../../../config/keybindings/matchers";
 import { getKeybindings } from "../../../config/keybindings/keybindings";
 import { formatKeyHint } from "../../keys/hints";
 import { bindingGlyph } from "../../styles/panels/common";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 const ROLE = "omp.overlay.plugin-settings";
 const FIELD_ROLE = `${ROLE}.field`;
@@ -176,7 +177,7 @@ async function configItems(plugin: InstalledPlugin, host: PluginSettingsHost): P
 	if (!schemas) return [];
 	const values = await host.manager.getPluginSettings(plugin.name);
 	const items: DetailItem[] = [];
-	for (const key in schemas) {
+	each(forInKeys(schemas), key => {
 		const schema = schemas[key]!;
 		const current = values[key] ?? schema.default;
 		const base = {
@@ -195,7 +196,7 @@ async function configItems(plugin: InstalledPlugin, host: PluginSettingsHost): P
 				value: schema.secret && current ? "••••••••" : String(current ?? "(not set)"),
 				toggle: false,
 			});
-	}
+	});
 	return items;
 }
 
@@ -422,7 +423,9 @@ function DetailPanel(props: { detail: Detail; visible: readonly DetailItem[] }):
 			query: detail.query,
 		});
 	blocks.push({ k: "gap" });
-	for (const fact of detail.summary ?? []) blocks.push({ k: "text", spans: [{ s: "dim", t: fact }] });
+	each(detail.summary ?? [], fact => {
+		blocks.push({ k: "text", spans: [{ s: "dim", t: fact }] });
+	});
 	if (detail.summary) blocks.push({ k: "gap" });
 	blocks.push({ k: "text", spans: [{ s: "dim", t: detailHint() }] });
 	return (
@@ -506,7 +509,7 @@ export function createPluginSettings(
 		const names = Object.keys(features);
 		if (names.length > 0) {
 			const enabled = new Set(plugin.enabledFeatures ?? names.filter(name => features[name]?.default));
-			for (const name of names)
+			each(names, name => {
 				items.push({
 					id: `feature:${name}`,
 					label: `  ${name}`,
@@ -514,6 +517,7 @@ export function createPluginSettings(
 					value: enabled.has(name) ? "true" : "false",
 					toggle: true,
 				});
+			});
 		}
 		view.set({
 			view: "detail",

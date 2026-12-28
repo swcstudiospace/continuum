@@ -13,6 +13,7 @@ import type {
 	AdvisorSyncBacklog,
 	WatchdogConfigDoc,
 } from "../../../advisor/advisor-config-types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One live advisor's usage, as the session reports it. */
 export interface AdvisorConfigStat {
@@ -129,7 +130,7 @@ export interface ModelEntry {
 /** The catalogue in display order: recently used models (MRU order), then the rest by selector. */
 export function modelCatalogue(models: readonly Model[], mruOrder: readonly string[]): ModelEntry[] {
 	const entries = new Map<string, ModelEntry>();
-	for (const model of models) {
+	each(models, model => {
 		const selector = `${model.provider}/${model.id}`;
 		if (!entries.has(selector))
 			entries.set(selector, {
@@ -140,7 +141,7 @@ export function modelCatalogue(models: readonly Model[], mruOrder: readonly stri
 				model,
 				recent: mruOrder.includes(selector),
 			});
-	}
+	});
 	const recent = mruOrder.flatMap(selector => entries.get(selector) ?? []);
 	const rest = [...entries.values()]
 		.filter(entry => !entry.recent)

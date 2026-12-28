@@ -23,6 +23,7 @@ import { nodePlain, nodeStyle } from "./agent-common";
 import { diagnosticsRows, fileLink, sectionDiagnostics, wrapGutterRow } from "./file-common";
 import { bracketed, expandHint, frameInner, frameRows, isActive, spinnerGlyph, statusIcon } from "./frame";
 import { defineToolLook, type ToolProps, toolProps } from "./look";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Lines a collapsed result shows. */
 const PREVIEW_ROWS = 6;
@@ -142,7 +143,14 @@ function paintWrite(node: UiNode, cx: PaintContext): Block {
 			lines.push(
 				...diagnosticsRows(theme, diagnostics, expanded, file => theme.symbols.langIcon(languageFromPath(file))),
 			);
-		while (lines.length > 0 && lines[0]!.trim() === "") lines.shift();
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(lines.length > 0 && lines[0]!.trim() === "")) return BREAK;
+				lines.shift();
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
+		}
 	}
 	const bg = failed
 		? "toolErrorBg"
@@ -201,10 +209,10 @@ function cardIcon(theme: Theme, icon: NonNullable<CardTerm["card"]>["icon"]): st
 /** Spans with each run's surrounding spaces left unstyled. */
 function looseSpans(theme: Theme, spans: readonly TspSpan[]): string {
 	let out = "";
-	for (const span of spans) {
+	each(spans, span => {
 		const match = /^(\s*)(.*?)(\s*)$/s.exec(span.t)!;
 		out += `${match[1]}${match[2] ? theme.style(span.s, match[2]) : ""}${match[3]}`;
-	}
+	});
 	return out;
 }
 
@@ -226,15 +234,17 @@ function quoteRows(theme: Theme, body: string, spine: boolean, expanded: boolean
 	const cap = Math.min(LINE_MAX, content);
 	let cut = false;
 	const rows: string[] = [];
-	for (const line of shown) {
+	each(shown, line => {
 		const text = replaceTabs(line.trim());
 		if (whole) {
-			for (const row of wrap(text, content)) rows.push(`${prefix}${theme.fg("dim", row)}`);
-			continue;
+			each(wrap(text, content), row => {
+				rows.push(`${prefix}${theme.fg("dim", row)}`);
+			});
+			return;
 		}
 		cut ||= visibleWidth(text) > cap;
 		rows.push(`${prefix}${theme.fg("dim", truncate(text, cap))}`);
-	}
+	});
 	if (hidden > 0 || cut) {
 		const marker = hidden > 0 ? `… +${hidden} more lines` : "…";
 		rows.push(`${prefix}${theme.fg("dim", `${marker}${expanded ? "" : ` ${expandHint(theme)}`}`)}`);
@@ -315,12 +325,14 @@ function paintCard(node: UiNode, cx: PaintContext): Block {
 	if (card.description) head += `: ${theme.fg("muted", card.description)}`;
 	const meta = (card.meta ?? []).map(span => theme.style(span.s, span.t));
 	if (meta.length > 0) head += ` ${theme.fg("dim", meta.join(theme.fg("dim", " · ")))}`;
-	for (const badge of card.badges ?? []) head += ` ${theme.fg(badge.color, bracketed(theme, badge.label))}`;
+	each(card.badges ?? [], badge => {
+		head += ` ${theme.fg(badge.color, bracketed(theme, badge.label))}`;
+	});
 	const rows = [head];
 	// The transcript's expand state: a live call stays unfolded natively while its body streams.
 	const expanded = props.term?.expanded === true;
 	const spine = node.children().some(child => child.kind === "list");
-	for (const child of node.children()) {
+	each(node.children(), child => {
 		const childProps = child.props() as {
 			role?: string;
 			spans?: readonly TspSpan[];
@@ -334,7 +346,7 @@ function paintCard(node: UiNode, cx: PaintContext): Block {
 		else if (nodeStyle(child) === "muted" && childProps.spans?.length === 1)
 			rows.push(`  ${theme.fg("muted", nodePlain(child))}`);
 		else rows.push(`  ${looseSpans(theme, childProps.spans ?? [])}`);
-	}
+	});
 	return { rows: rows.map(row => truncate(row, cx.width)) };
 }
 

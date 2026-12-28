@@ -4,6 +4,7 @@ import type { Block, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
 import { replaceTabs, truncate, wrap } from "@oh-my-pi/pi-tui/text/width";
 import type { AutoresearchTerm } from "../../tools/autoresearch";
 import { defineToolLook, toolProps } from "./look";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Characters of a header argument shown. */
 const ARG_CHARS = 100;
@@ -53,11 +54,15 @@ function paintAutoresearch(node: UiNode, cx: PaintContext): Block {
 		rows.push(...wrap(text, cx.width));
 		return { rows };
 	}
-	for (const child of node.children()) rows.push(...cx.paint(child, cx.width).rows);
+	each(node.children(), child => {
+		rows.push(...cx.paint(child, cx.width).rows);
+	});
 	return { rows };
 }
 
 const look = { paint: paintAutoresearch, margin: true };
 defineToolLook("autoresearch", look);
 // Results without a view (an empty init) still paint through this look.
-for (const tool of ["init_experiment", "log_experiment", "run_experiment", "update_notes"]) defineToolLook(tool, look);
+each(["init_experiment", "log_experiment", "run_experiment", "update_notes"], tool => {
+	defineToolLook(tool, look);
+});

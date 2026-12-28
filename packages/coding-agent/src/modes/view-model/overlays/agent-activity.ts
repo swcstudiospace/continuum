@@ -1,6 +1,7 @@
 import { isRecord } from "@oh-my-pi/pi-utils";
 import type { AgentProgress } from "../../../task/task-details";
 import { shortenPath } from "../../../utils/render-utils";
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export type AgentActivityKind = "response" | "tool" | "irc" | "lifecycle";
 
@@ -42,9 +43,12 @@ export function activityOneLine(value: string): string {
 }
 
 function firstString(value: Record<string, unknown>, ...keys: string[]): string | undefined {
-	for (const key of keys) {
-		const candidate = value[key];
-		if (typeof candidate === "string" && candidate.trim()) return activityOneLine(candidate);
+	{
+		const walked = first(keys, (key): Returned<string | undefined> | undefined => {
+			const candidate = value[key];
+			if (typeof candidate === "string" && candidate.trim()) return returning(activityOneLine(candidate));
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -111,19 +115,30 @@ export function compareActivityRows(a: AgentActivityRow, b: AgentActivityRow): n
 export function activityRowsFromProgress(progress: AgentProgress, lastUpdate = Date.now()): AgentActivityRow[] {
 	const rows: AgentActivityRow[] = [];
 	const recentTools = progress.recentTools ?? [];
-	for (let index = recentTools.length - 1; index >= 0; index--) {
-		const tool = recentTools[index]!;
-		rows.push({
-			id: `live:${progress.id}:tool:${tool.endMs}:${index}`,
-			agentId: progress.id,
-			timestamp: tool.endMs,
-			kind: "tool",
-			title: tool.tool,
-			summary: tool.args || tool.tool,
-			status: "success",
-			toolName: tool.tool,
-			source: "live",
-		});
+	{
+		let cursor = recentTools.length - 1;
+		const spin = (index: number, budget: number): Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const tool = recentTools[index]!;
+			rows.push({
+				id: `live:${progress.id}:tool:${tool.endMs}:${index}`,
+				agentId: progress.id,
+				timestamp: tool.endMs,
+				kind: "tool",
+				title: tool.tool,
+				summary: tool.args || tool.tool,
+				status: "success",
+				toolName: tool.tool,
+				source: "live",
+			});
+
+			if (budget === 0) {
+				cursor = index - 1;
+				return;
+			}
+			return spin(index - 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	if (progress.currentTool) {
 		rows.push({

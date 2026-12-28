@@ -33,6 +33,7 @@ import {
 } from "../../../../cli/ps-model";
 import type { UnitScope, UnitSnapshot } from "../../../../daemon/daemon-types";
 import type { PsStatusTone, PsTopModel } from "../../../apps/ps-top/model";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Terminal palette slots of the status tones. */
 const GREEN = 2;
@@ -79,15 +80,38 @@ function window(lines: readonly string[], top: number, height: number, width: nu
 	const out: string[] = [];
 	const total = lines.length;
 	if (total <= height) {
-		for (let i = 0; i < height; i++) out.push(truncate(lines[i] ?? "", width));
+		{
+			let cursor = 0;
+			const spin = (i: number, budget: number): Break | undefined => {
+				if (!(i < height)) return BREAK;
+				out.push(truncate(lines[i] ?? "", width));
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
+		}
 		return out;
 	}
 	const size = Math.max(1, Math.min(Math.floor((height * height) / total), height));
 	const max = total - height;
 	const start = Math.round((top / max) * (height - size));
-	for (let i = 0; i < height; i++) {
-		const bar = i >= start && i < start + size ? "█" : "│";
-		out.push(`${padTo(truncate(lines[top + i] ?? "", width - 1), width - 1)}${bar}`);
+	{
+		let cursor2 = 0;
+		const spin2 = (i: number, budget2: number): Break | undefined => {
+			if (!(i < height)) return BREAK;
+			const bar = i >= start && i < start + size ? "█" : "│";
+			out.push(`${padTo(truncate(lines[top + i] ?? "", width - 1), width - 1)}${bar}`);
+
+			if (budget2 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
 	}
 	return out;
 }
@@ -141,7 +165,9 @@ defineRolePainter("col", "omp.app.ps", (node, cx): Block => {
 			fields.push(["restarts:", `${unit.restartCount} (policy: ${unit.policy.restart})`]);
 			fields.push(["leases:", `${unit.leases}  idle: ${idleCell(unit)}`]);
 			fields.push(["owner:", unit.owner ?? "-"]);
-			for (const [label, value] of fields) body.push(`   ${padTo(label, 9)} ${value}`);
+			each(fields, ([label, value]) => {
+				body.push(`   ${padTo(label, 9)} ${value}`);
+			});
 			body.push(`   pty: ${proc?.pty ?? false}  hold: ${unit.policy.hold}  survive: ${unit.policy.survive}`);
 		} else {
 			body.push(pen.dim(" loading…"));
@@ -203,19 +229,19 @@ defineRolePainter("col", "omp.app.ps", (node, cx): Block => {
 		{ text: "" },
 	];
 	let index = 0;
-	for (const report of reports) {
+	each(reports, report => {
 		body.push({ text: ` ${scopeHeader(pen, report.scope)}` });
 		if (report.units.length === 0) body.push({ text: pen.dim("   no units") });
 		else {
 			body.push({ text: pen.dim(tableRow(TABLE_HEADER)) });
-			for (const unit of report.units) {
+			each(report.units, unit => {
 				const line = tableRow(cells[index]!);
 				body.push({ text: TERMINAL_STATES[unit.state] ? pen.dim(line) : line, unit: index });
 				index++;
-			}
+			});
 		}
 		body.push({ text: "" });
-	}
+	});
 	if (reports.length === 0) body.push({ text: pen.dim(" No units.") });
 	const selected = model.selected();
 	const lines = body.map(entry =>

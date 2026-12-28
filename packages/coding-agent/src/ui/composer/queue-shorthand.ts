@@ -9,6 +9,7 @@
 import { nativeRendering } from "@oh-my-pi/pi-tui";
 import { isBareQueuePrefix, queueShorthandMarks } from "../../modes/view-model/prompt/queue-input";
 import type { Composer, ComposerDecoration } from "./composer";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Show `composer`'s queue shorthand, `icon` closing the header (`nav.selected`); returns the detach. */
 export function attachQueueShorthand(composer: Composer, icon: () => string): () => void {
@@ -29,6 +30,8 @@ export function attachQueueShorthand(composer: Composer, icon: () => string): ()
 		}),
 	];
 	return () => {
-		for (const remove of removals) remove();
+		each(removals, remove => {
+			remove();
+		});
 	};
 }

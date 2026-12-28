@@ -30,6 +30,7 @@ import {
 	scopedHead,
 } from "./grouped-output";
 import { defineToolLook, isExpanded, toolProps } from "./look";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 function head(cx: PaintContext, term: AstEditTerm, glyph: HeadGlyph, meta?: readonly string[]): string {
 	return scopedHead(cx, {
@@ -100,17 +101,26 @@ function paintAstEdit(node: UiNode, cx: PaintContext): Block {
 		gap: 1,
 	});
 	const body: string[] = [];
-	for (const group of fitted.shown) {
+	each(fitted.shown, group => {
 		if (body.length > 0) body.push("");
-		for (const index of group) body.push(style(index));
-	}
+		each(group, index => {
+			body.push(style(index));
+		});
+	});
 	if (fitted.summary) body.push(theme.fg("muted", fitted.summary));
 	if (term.limitReached) body.push(theme.fg("warning", "limit reached; narrow path"));
 	if (term.parseErrors?.length)
 		body.push(theme.fg("warning", parseIssuesLabel(term.parseErrors, term.parseErrorsTotal)));
 	const inner = frameInner(width);
 	const content = body.map(line => truncate(line, inner, ""));
-	while (content.length > 0 && content[0]!.trim() === "") content.shift();
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(content.length > 0 && content[0]!.trim() === "")) return BREAK;
+			content.shift();
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
 	return {
 		rows: frameRows(theme, width, {
 			head: head(cx, term, term.limitReached ? "warning" : "success"),

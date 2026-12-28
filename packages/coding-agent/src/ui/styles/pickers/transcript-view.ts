@@ -20,6 +20,7 @@ import { padTo, sliceCells, truncate, visibleWidth } from "@oh-my-pi/pi-tui/text
 import "../messages";
 import "../tools";
 import "../transcript/read-group";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One turn (or a piece of one) in a lane. */
 export type LaneItem = {
@@ -53,26 +54,51 @@ export function laneRows(cx: PaintContext, items: readonly LaneItem[], width: nu
 	const inner = Math.max(1, width - 4);
 	const rows: string[] = [];
 	let outline: [number, number] | undefined;
-	for (const item of items) {
-		for (const row of item.lead ?? []) rows.push(padTo(`  ${row}`, width - 2));
+	each(items, item => {
+		each(item.lead ?? [], row => {
+			rows.push(padTo(`  ${row}`, width - 2));
+		});
 		const blocks = item.blocks.flatMap(block => cx.paint(block, inner).rows);
 		if (!item.outlined) {
-			for (const row of blocks) rows.push(padTo(`  ${row}`, width - 2));
-			continue;
+			each(blocks, row => {
+				rows.push(padTo(`  ${row}`, width - 2));
+			});
+			return;
 		}
 		let end = blocks.length;
-		while (end > 0 && blocks[end - 1]!.trim() === "") end--;
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(end > 0 && blocks[end - 1]!.trim() === "")) return BREAK;
+				end--;
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
+		}
 		const label = item.label ?? "";
 		const edge = (corner: string, text: string) =>
 			`${theme.style(color, `${corner}${"┄".repeat(Math.max(0, width - 2 - visibleWidth(text)))}`)}${theme.style(`strong ${color}`, text)}`;
 		const side = theme.style(color, "┆");
 		const start = rows.length;
 		rows.push(`${edge("╭", label)}${theme.style(color, "╮")}`);
-		for (const row of blocks.slice(0, end)) rows.push(`${side} ${padTo(row, inner)} ${side}`);
+		each(blocks.slice(0, end), row => {
+			rows.push(`${side} ${padTo(row, inner)} ${side}`);
+		});
 		rows.push(`${edge("╰", "")}${theme.style(color, "╯")}`);
 		outline = [start, rows.length];
-		for (let blank = end; blank < blocks.length; blank++) rows.push("");
-	}
+		{
+			let cursor = end;
+			const spin2 = (blank: number, budget2: number): Break | undefined => {
+				if (!(blank < blocks.length)) return BREAK;
+				rows.push("");
+				if (budget2 === 0) {
+					cursor = blank + 1;
+					return;
+				}
+				return spin2(blank + 1, budget2 - 1);
+			};
+			unfold(() => spin2(cursor, 64));
+		}
+	});
 	return { rows, outline };
 }
 
@@ -93,7 +119,14 @@ function bodyWindow(node: UiNode, cx: PaintContext, body: Lane, width: number, h
 	const wheel = nodeState<number>(node, "transcript.wheel", () => 0)();
 	if (rows.length <= height) {
 		const out = rows.map(row => truncate(row, width, ""));
-		while (out.length < height) out.push("");
+		{
+			const spin3 = (budget3: number): Break | undefined => {
+				if (!(out.length < height)) return BREAK;
+				out.push("");
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			};
+			unfold(() => spin3(64));
+		}
 		return out;
 	}
 	// Where the view was last drawn from, at whatever width (the painter's own output, so untracked).
@@ -126,13 +159,24 @@ function bodyWindow(node: UiNode, cx: PaintContext, body: Lane, width: number, h
 	const thumbTop = Math.round((start / max) * (height - thumb));
 	const inner = Math.max(0, width - 1);
 	const out: string[] = [];
-	for (let row = 0; row < height; row++) {
-		const line = rows[start + row]!;
-		const bar = row >= thumbTop && row < thumbTop + thumb ? theme.style("accent", "█") : theme.style("dim", "│");
-		// A row cut short (a wide fork) runs its fill on under the scrollbar.
-		const fill =
-			visibleWidth(line) > inner ? new SgrState().feed(sliceCells(line, 0, inner).text).background : undefined;
-		out.push(`${truncate(line, inner, "", true)}${fill === undefined ? bar : `${fill}${bar}\x1b[49m`}`);
+	{
+		let cursor2 = 0;
+		const spin4 = (row: number, budget4: number): Break | undefined => {
+			if (!(row < height)) return BREAK;
+			const line = rows[start + row]!;
+			const bar = row >= thumbTop && row < thumbTop + thumb ? theme.style("accent", "█") : theme.style("dim", "│");
+			// A row cut short (a wide fork) runs its fill on under the scrollbar.
+			const fill =
+				visibleWidth(line) > inner ? new SgrState().feed(sliceCells(line, 0, inner).text).background : undefined;
+			out.push(`${truncate(line, inner, "", true)}${fill === undefined ? bar : `${fill}${bar}\x1b[49m`}`);
+
+			if (budget4 === 0) {
+				cursor2 = row + 1;
+				return;
+			}
+			return spin4(row + 1, budget4 - 1);
+		};
+		unfold(() => spin4(cursor2, 64));
 	}
 	return out;
 }

@@ -6,6 +6,7 @@
  */
 import { padTo, truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
 import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A sidebar entry as the frame measures and draws it. */
 export interface HubSidebarEntry {
@@ -45,8 +46,9 @@ export function hubGeometry(
 	bodyMin = 28,
 ): { sidebar: number; body: number } {
 	let longest = 0;
-	for (const entry of entries)
+	each(entries, entry => {
 		longest = Math.max(longest, visibleWidth(entry.label) + visibleWidth(entry.annotation ?? "") + 5);
+	});
 	const desired = Math.max(bounds.min, Math.min(bounds.max, longest));
 	const available = Math.max(0, width - 7);
 	const floor = Math.max(0, Math.min(bodyMin, available - bounds.min));
@@ -64,30 +66,54 @@ export function hubSidebarRows<E extends HubSidebarEntry>(
 	style: (entry: E, index: number) => HubSidebarStyle,
 ): string[] {
 	const out: string[] = [];
-	for (let i = selection.scroll; i < Math.min(entries.length, selection.scroll + rows); i++) {
-		const entry = entries[i]!;
-		if (entry.kind === "separator") {
-			out.push(theme.style("border", "─".repeat(width)));
-			continue;
-		}
-		const active = entry.id === selection.activeId;
-		const cursor = active && selection.focused ? theme.style("accent", theme.symbols.symbol("nav.cursor")) : " ";
-		const decoration = style(entry, i);
-		const label = decoration.muted
-			? theme.style("dim", entry.label)
-			: active
-				? theme.style("strong accent", entry.label)
-				: entry.label;
-		const left = `${cursor} ${decoration.icon} ${label}`;
-		const leftWidth = visibleWidth(left);
-		const annotationWidth = visibleWidth(decoration.annotation);
-		const line =
-			leftWidth + annotationWidth + 1 <= width
-				? `${left}${" ".repeat(width - leftWidth - annotationWidth)}${decoration.annotation}`
-				: padTo(truncate(left, width, theme.symbols.ellipsis), width);
-		out.push(decoration.hovered ? theme.bg("selectedBg", line) : line);
+	{
+		let cursor2 = selection.scroll;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < Math.min(entries.length, selection.scroll + rows))) return BREAK;
+			const entry = entries[i]!;
+			if (entry.kind === "separator") {
+				out.push(theme.style("border", "─".repeat(width)));
+				{
+					if (budget === 0) {
+						cursor2 = i + 1;
+						return;
+					}
+					return spin(i + 1, budget - 1);
+				}
+			}
+			const active = entry.id === selection.activeId;
+			const cursor = active && selection.focused ? theme.style("accent", theme.symbols.symbol("nav.cursor")) : " ";
+			const decoration = style(entry, i);
+			const label = decoration.muted
+				? theme.style("dim", entry.label)
+				: active
+					? theme.style("strong accent", entry.label)
+					: entry.label;
+			const left = `${cursor} ${decoration.icon} ${label}`;
+			const leftWidth = visibleWidth(left);
+			const annotationWidth = visibleWidth(decoration.annotation);
+			const line =
+				leftWidth + annotationWidth + 1 <= width
+					? `${left}${" ".repeat(width - leftWidth - annotationWidth)}${decoration.annotation}`
+					: padTo(truncate(left, width, theme.symbols.ellipsis), width);
+			out.push(decoration.hovered ? theme.bg("selectedBg", line) : line);
+
+			if (budget === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor2, 64));
 	}
-	while (out.length < rows) out.push("");
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(out.length < rows)) return BREAK;
+			out.push("");
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
+	}
 	return out;
 }
 
@@ -114,10 +140,21 @@ export function hubFrameRows(
 		`${border(`${box.topLeft}${box.horizontal}`)}${theme.style("strong accent", shown)}${border(`${box.horizontal.repeat(fill)}${box.teeDown}${box.horizontal.repeat(rightLen)}${box.topRight}`)}`,
 	];
 	const rows = Math.max(sidebarRows.length, bodyRows.length);
-	for (let i = 0; i < rows; i++) {
-		const side = padTo(truncate(sidebarRows[i] ?? "", sidebarWidth, theme.symbols.ellipsis), sidebarWidth);
-		const body = padTo(truncate(bodyRows[i] ?? "", bodyWidth, theme.symbols.ellipsis), bodyWidth);
-		out.push(`${v} ${side} ${v} ${body} ${v}`);
+	{
+		let cursor3 = 0;
+		const spin3 = (i: number, budget3: number): Break | undefined => {
+			if (!(i < rows)) return BREAK;
+			const side = padTo(truncate(sidebarRows[i] ?? "", sidebarWidth, theme.symbols.ellipsis), sidebarWidth);
+			const body = padTo(truncate(bodyRows[i] ?? "", bodyWidth, theme.symbols.ellipsis), bodyWidth);
+			out.push(`${v} ${side} ${v} ${body} ${v}`);
+
+			if (budget3 === 0) {
+				cursor3 = i + 1;
+				return;
+			}
+			return spin3(i + 1, budget3 - 1);
+		};
+		unfold(() => spin3(cursor3, 64));
 	}
 	out.push(
 		border(
@@ -139,11 +176,29 @@ export function hubChipWindowStart(widths: readonly number[], selected: number, 
 	const cell = (i: number): number => (widths[i] ?? 0) + (i === selected ? 2 : 0) + 1;
 	const startFor = (target: number): number => {
 		let start = 0;
-		while (start < target) {
-			let sum = start > 0 ? 2 : 0;
-			for (let i = start; i <= target; i++) sum += cell(i);
-			if (sum <= available) break;
-			start++;
+		{
+			const spin5 = (budget4: number): Break | undefined => {
+				if (!(start < target)) return BREAK;
+				let sum = start > 0 ? 2 : 0;
+				{
+					let cursor4 = start;
+					const spin4 = (i: number, budget5: number): Break | undefined => {
+						if (!(i <= target)) return BREAK;
+						sum += cell(i);
+						if (budget5 === 0) {
+							cursor4 = i + 1;
+							return;
+						}
+						return spin4(i + 1, budget5 - 1);
+					};
+					unfold(() => spin4(cursor4, 64));
+				}
+				if (sum <= available) return BREAK;
+				start++;
+
+				return budget4 === 0 ? undefined : spin5(budget4 - 1);
+			};
+			unfold(() => spin5(64));
 		}
 		return start;
 	};
@@ -172,16 +227,27 @@ export function hubChipRow(
 		col += 2;
 	}
 	const ranges: HubChipRange[] = [];
-	for (let i = start; i < chips.length; i++) {
-		const body = ` ${chips[i]} `;
-		const isSelected = i === selected;
-		const cells = visibleWidth(body) + (isSelected ? 2 : 0);
-		ranges.push({ start: col, end: col + cells, index: i });
-		line += isSelected
-			? theme.bg("selectedBg", `${theme.style("accent", "[")}${body}${theme.style("accent", "]")}`)
-			: body;
-		line += " ";
-		col += cells + 1;
+	{
+		let cursor5 = start;
+		const spin6 = (i: number, budget6: number): Break | undefined => {
+			if (!(i < chips.length)) return BREAK;
+			const body = ` ${chips[i]} `;
+			const isSelected = i === selected;
+			const cells = visibleWidth(body) + (isSelected ? 2 : 0);
+			ranges.push({ start: col, end: col + cells, index: i });
+			line += isSelected
+				? theme.bg("selectedBg", `${theme.style("accent", "[")}${body}${theme.style("accent", "]")}`)
+				: body;
+			line += " ";
+			col += cells + 1;
+
+			if (budget6 === 0) {
+				cursor5 = i + 1;
+				return;
+			}
+			return spin6(i + 1, budget6 - 1);
+		};
+		unfold(() => spin6(cursor5, 64));
 	}
 	return { row: truncate(line, width, theme.symbols.ellipsis), ranges };
 }

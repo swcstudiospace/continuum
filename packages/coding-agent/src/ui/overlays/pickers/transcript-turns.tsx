@@ -25,6 +25,7 @@ import { ReadGroup, ReadGroupBlock } from "../../transcript/read-group";
 import { fileChangeCalls } from "../../../session/transcript/file-change-calls";
 import { jobFrameResult, type JobResultData } from "../../../session/transcript/tool-execution";
 import { fileChangeToolCall, ToolBlock, ToolCall } from "../../transcript/tool-block";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** What ^O expands. */
 interface Expandable {
@@ -51,8 +52,8 @@ function TurnBlocks(props: {
 		<AssistantMessageBlock model={{ message, finalized: true, expandThinking: props.expanded }} />,
 	];
 	let reads: ReadGroup | undefined;
-	for (const part of message.content) {
-		if (part.type !== "toolCall") continue;
+	each(message.content, part => {
+		if (part.type !== "toolCall") return;
 		const result = results.find(
 			(entry): entry is Extract<AgentMessage, { role: "toolResult" }> =>
 				entry.role === "toolResult" && entry.toolCallId === part.id,
@@ -67,7 +68,7 @@ function TurnBlocks(props: {
 			}
 			reads.updateArgs(part.arguments, part.id);
 			if (result) reads.updateResult(result, false, part.id);
-			continue;
+			return;
 		}
 		reads?.seal();
 		reads = undefined;
@@ -86,13 +87,13 @@ function TurnBlocks(props: {
 		props.onExpandable(call);
 		blocks.push(<ToolBlock call={call} />);
 		const changes = result ? fileChangeCalls(part.id, part.name, frame?.details ?? result.details) : [];
-		for (const change of changes) {
+		each(changes, change => {
 			const card = fileChangeToolCall(change);
 			card.setExpanded(expanded);
 			props.onExpandable(card);
 			blocks.push(<ToolBlock call={card} />);
-		}
-	}
+		});
+	});
 	reads?.seal();
 	return blocks;
 }
@@ -136,6 +137,8 @@ export class TurnViews {
 	toggleExpanded(): void {
 		const expanded = !this.#expanded.peek();
 		this.#expanded.set(expanded);
-		for (const item of this.#expandables) item.setExpanded(expanded);
+		each(this.#expandables, item => {
+			item.setExpanded(expanded);
+		});
 	}
 }

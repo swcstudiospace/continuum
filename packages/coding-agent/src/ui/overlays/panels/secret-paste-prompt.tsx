@@ -22,6 +22,7 @@ import { bindingGlyph, keyTitle, selectNavGlyphs } from "../../styles/panels/com
 import "../../styles/pickers/hook";
 import type { HookLookTerm } from "../../styles/pickers/hook";
 import { ActionButton, applyEdit, type LineValue } from "./common";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** What to do with a pasted secret: protect it (saved as `name` when given, else for this session only), or paste it as text. */
 export type SecretPasteAnswer = { readonly kind: "protect"; readonly name?: string } | { readonly kind: "plain" };
@@ -62,7 +63,19 @@ const NOISE = "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 /** `count` random glyphs for Tern to blur over the body's place. */
 function noise(count: number): string {
 	let text = "";
-	for (let i = 0; i < count; i++) text += NOISE[Math.floor(Math.random() * NOISE.length)];
+	{
+		let cursor2 = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < count)) return BREAK;
+			text += NOISE[Math.floor(Math.random() * NOISE.length)];
+			if (budget === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor2, 64));
+	}
 	return text;
 }
 

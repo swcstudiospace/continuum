@@ -8,6 +8,7 @@ import { truncate } from "@oh-my-pi/pi-tui/text/width";
 import { boxTint, liveMark, nodePlain, nodeStyle, styledLines, tintBox } from "./agent-common";
 import { bracketed, COLLAPSED_JSON, EXPANDED_JSON, expandHint, moreLinesHint } from "./frame";
 import { defineToolLook, isExpanded, type ToolProps, toolProps } from "./look";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Markdown source lines a collapsed box shows. */
 const TEXT_ROWS_COLLAPSED = 4;
@@ -17,7 +18,9 @@ export function statusHead(cx: PaintContext, props: ToolProps, mark = liveMark(c
 	const theme = cx.theme;
 	let head = `${mark} ${theme.fg("accent", styledText(theme, props.title))}`;
 	if (props.target !== undefined) head += `: ${theme.fg("muted", styledText(theme, props.target))}`;
-	for (const badge of props.badges ?? []) head += ` ${theme.fg(badge.tone ?? "muted", bracketed(theme, badge.text))}`;
+	each(props.badges ?? [], badge => {
+		head += ` ${theme.fg(badge.tone ?? "muted", bracketed(theme, badge.text))}`;
+	});
 	if (props.meta && props.meta.length > 0)
 		head += ` ${theme.fg("dim", props.meta.map(fact => styledText(theme, fact)).join(" "))}`;
 	return head;
@@ -28,7 +31,7 @@ export function statusBodyLines(node: UiNode, cx: PaintContext, expanded: boolea
 	const theme = cx.theme;
 	const content = Math.max(1, cx.width - 2);
 	const lines: string[] = [];
-	for (const child of node.children()) {
+	each(node.children(), child => {
 		const props = child.props() as { value?: unknown; text?: string };
 		switch (child.kind) {
 			case "json": {
@@ -40,10 +43,10 @@ export function statusBodyLines(node: UiNode, cx: PaintContext, expanded: boolea
 			case "md": {
 				const source = displayLines((props.text ?? "").trimEnd());
 				const shown = expanded ? source : source.slice(0, TEXT_ROWS_COLLAPSED);
-				for (const line of shown) {
+				each(shown, line => {
 					const styled = theme.fg("muted", line);
 					lines.push(expanded ? styled : truncate(styled, content));
-				}
+				});
 				if (!expanded && source.length > TEXT_ROWS_COLLAPSED)
 					lines.push(moreLinesHint(theme, source.length - TEXT_ROWS_COLLAPSED));
 				break;
@@ -54,7 +57,7 @@ export function statusBodyLines(node: UiNode, cx: PaintContext, expanded: boolea
 			default:
 				lines.push(...styledLines(theme, nodeStyle(child), nodePlain(child)));
 		}
-	}
+	});
 	return lines;
 }
 

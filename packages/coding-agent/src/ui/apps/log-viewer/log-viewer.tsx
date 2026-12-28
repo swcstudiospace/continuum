@@ -14,6 +14,7 @@ import type { TspPickerGroup, TspPickerItem, TspPickerProps, TspTone } from "@oh
 import { isRecord } from "@oh-my-pi/pi-utils";
 import "../../styles/apps/log-viewer/look";
 import { displayLine, type LogViewerModel } from "./model";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const OLDER_ITEM = "older";
 
@@ -59,8 +60,16 @@ function logItem(id: string, rawLine: string): TspPickerItem {
 function hitRanges(label: string, needle: string): [number, number][] {
 	const lower = label.toLowerCase();
 	const ranges: [number, number][] = [];
-	for (let at = lower.indexOf(needle); at !== -1; at = lower.indexOf(needle, at + needle.length)) {
-		ranges.push([at, at + needle.length]);
+	{
+		let at = lower.indexOf(needle);
+		const spin = (budget: number): Break | undefined => {
+			if (!(at !== -1)) return BREAK;
+			ranges.push([at, at + needle.length]);
+
+			at = lower.indexOf(needle, at + needle.length);
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return ranges;
 }
@@ -75,15 +84,15 @@ function pickerProps(model: LogViewerModel): TspPickerProps {
 	const items: TspPickerItem[] = [];
 	const order: (string | TspPickerGroup)[] = [];
 	const hits: Record<string, [number, number][]> = {};
-	for (const row of entries.rows) {
+	each(entries.rows, row => {
 		if (row.kind === "warning") {
 			order.push({ group: "session", label: "This session" });
-			continue;
+			return;
 		}
 		if (row.kind === "load-older") {
 			items.push({ id: OLDER_ITEM, label: "Load older entries", tone: "muted" });
 			order.push(OLDER_ITEM);
-			continue;
+			return;
 		}
 		const item = logItem(`l${row.logIndex}`, entries.rawLine(row.logIndex));
 		items.push(item);
@@ -92,7 +101,7 @@ function pickerProps(model: LogViewerModel): TspPickerProps {
 			const found = hitRanges(item.label, needle);
 			if (found.length > 0) hits[item.id] = found;
 		}
-	}
+	});
 	const cursorLog = entries.cursorLogIndex;
 	const subtitle = [
 		`${entries.visibleCount}/${entries.count} entries`,

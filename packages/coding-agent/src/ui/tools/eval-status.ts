@@ -18,6 +18,7 @@ import {
 import { replaceTabs, truncate } from "@oh-my-pi/pi-tui/text/width";
 import type { EvalStatusEvent } from "../../tools/details/eval";
 import { shortenPath } from "../../utils/render-utils";
+import { type Break, type Returned, BREAK, each, forInKeys, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Look of a run of a status line: `code` is plain monospace, `chip` a short
@@ -209,25 +210,52 @@ export function callRuns(call: string): StatusRun[] {
 	const runs: StatusRun[] = [];
 	const source = oneLine(call);
 	let i = 0;
-	while (i < source.length) {
-		const ch = source[i]!;
-		if (ch === '"' || ch === "'") {
-			let end = i + 1;
-			while (end < source.length && source[end] !== ch) end += source[end] === "\\" ? 2 : 1;
-			runs.push({ t: source.slice(i, end + 1), ink: "string" });
-			i = end + 1;
-		} else if (/[\s(),→]/.test(ch)) {
-			let end = i + 1;
-			while (end < source.length && /[\s(),→]/.test(source[end]!)) end++;
-			const gap = source.slice(i, end);
-			runs.push({ t: gap, ink: gap.trim() ? "punct" : "text" });
-			i = end;
-		} else {
-			let end = i + 1;
-			while (end < source.length && !/[\s(),"'→]/.test(source[end]!)) end++;
-			runs.push(...wordRuns(source.slice(i, end), source[end] === "("));
-			i = end;
-		}
+	{
+		const spin4 = (budget: number): Break | undefined => {
+			if (!(i < source.length)) return BREAK;
+			const ch = source[i]!;
+			if (ch === '"' || ch === "'") {
+				let end = i + 1;
+				{
+					const spin = (budget2: number): Break | undefined => {
+						if (!(end < source.length && source[end] !== ch)) return BREAK;
+						end += source[end] === "\\" ? 2 : 1;
+						return budget2 === 0 ? undefined : spin(budget2 - 1);
+					};
+					unfold(() => spin(64));
+				}
+				runs.push({ t: source.slice(i, end + 1), ink: "string" });
+				i = end + 1;
+			} else if (/[\s(),→]/.test(ch)) {
+				let end = i + 1;
+				{
+					const spin2 = (budget3: number): Break | undefined => {
+						if (!(end < source.length && /[\s(),→]/.test(source[end]!))) return BREAK;
+						end++;
+						return budget3 === 0 ? undefined : spin2(budget3 - 1);
+					};
+					unfold(() => spin2(64));
+				}
+				const gap = source.slice(i, end);
+				runs.push({ t: gap, ink: gap.trim() ? "punct" : "text" });
+				i = end;
+			} else {
+				let end = i + 1;
+				{
+					const spin3 = (budget4: number): Break | undefined => {
+						if (!(end < source.length && !/[\s(),"'→]/.test(source[end]!))) return BREAK;
+						end++;
+						return budget4 === 0 ? undefined : spin3(budget4 - 1);
+					};
+					unfold(() => spin3(64));
+				}
+				runs.push(...wordRuns(source.slice(i, end), source[end] === "("));
+				i = end;
+			}
+
+			return budget === 0 ? undefined : spin4(budget - 1);
+		};
+		unfold(() => spin4(64));
 	}
 	return runs;
 }
@@ -261,15 +289,35 @@ function splitCall(detail: string): { callee: string; rest: string } | undefined
 	const callee = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*(?=\()/.exec(detail)?.[0];
 	if (!callee) return undefined;
 	let depth = 0;
-	for (let i = callee.length; i < detail.length; i++) {
-		const ch = detail[i]!;
-		if (ch === '"' || ch === "'") {
-			for (i++; i < detail.length && detail[i] !== ch; i++) if (detail[i] === "\\") i++;
-		} else if (ch === "(") depth++;
-		else if (ch === ")" && --depth === 0) {
-			const after = detail.slice(i + 1);
-			if (after && !after.startsWith(" → ")) return undefined;
-			return { callee, rest: `${detail.slice(callee.length + 1, i)}${after}` };
+	{
+		let i = callee.length;
+		const spin6 = (budget5: number): Returned<{ callee: string; rest: string } | undefined> | Break | undefined => {
+			if (!(i < detail.length)) return BREAK;
+			const ch = detail[i]!;
+			if (ch === '"' || ch === "'") {
+				{
+					i++;
+					const spin5 = (budget6: number): Break | undefined => {
+						if (!(i < detail.length && detail[i] !== ch)) return BREAK;
+						if (detail[i] === "\\") i++;
+						i++;
+						return budget6 === 0 ? undefined : spin5(budget6 - 1);
+					};
+					unfold(() => spin5(64));
+				}
+			} else if (ch === "(") depth++;
+			else if (ch === ")" && --depth === 0) {
+				const after = detail.slice(i + 1);
+				if (after && !after.startsWith(" → ")) return returning(undefined);
+				return returning({ callee, rest: `${detail.slice(callee.length + 1, i)}${after}` });
+			}
+
+			i++;
+			return budget5 === 0 ? undefined : spin6(budget5 - 1);
+		};
+		{
+			const walked = unfold(() => spin6(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 	}
 	return undefined;
@@ -521,11 +569,11 @@ function opFace(op: string, event: EvalStatusEvent, face: StatusFace): Partial<S
 	const facts: StatusFact[] = [];
 	if (count !== undefined) facts.push({ t: formatNumber(count) });
 	if (chars !== undefined) facts.push(counted(chars, "char"));
-	for (const key in event) {
-		if (CONSUMED[key]) continue;
+	each(forInKeys(event), key => {
+		if (CONSUMED[key]) return;
 		const value = event[key];
 		if (typeof value === "string" || typeof value === "number" || typeof value === "boolean")
 			facts.push({ t: `${key} ${oneLine(String(value), 60)}` });
-	}
+	});
 	return { target, facts };
 }

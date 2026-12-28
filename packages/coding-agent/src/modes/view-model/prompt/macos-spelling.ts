@@ -3,6 +3,7 @@ import { logger, withTimeout } from "@oh-my-pi/pi-utils";
 import { isMagicKeyword } from "../../../session/magic-keywords";
 import { maskNonProse } from "./markdown-prose";
 import { isProseWord, lineContext, ProseSource, type SpellingDecorationContext } from "./prose-gate";
+import { type Break, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Apple's spelling service for the composer: misspelled prose ranges (typo
@@ -137,21 +138,21 @@ export class MacOSSpellingProvider {
 		const kept: native.SpellingRange[] = [];
 		const typing = context.typing?.line === context.line ? context.typing : undefined;
 		let cursor = 0;
-		for (const range of ranges) {
+		each(ranges, range => {
 			const end = range.start + range.length;
-			if (typing && range.start <= typing.end && typing.start <= end) continue;
+			if (typing && range.start <= typing.end && typing.start <= end) return;
 			// Overlapping or out-of-bounds ranges (stale native data, edit projection)
 			// must never re-emit already-rendered text: that doubles it on screen and
 			// desyncs the rendered width from the measured width (cursor drift).
-			if (range.start < cursor || end > line.length) continue;
-			if (!this.#prose.isProse(context, range.start, end)) continue;
+			if (range.start < cursor || end > line.length) return;
+			if (!this.#prose.isProse(context, range.start, end)) return;
 			const start = Math.max(range.start, context.startCol);
 			const clippedEnd = Math.min(end, segmentEnd);
 			if (start < clippedEnd) {
 				kept.push({ start: start - context.startCol, length: clippedEnd - start });
 			}
 			cursor = end;
-		}
+		});
 		return kept;
 	}
 
@@ -206,16 +207,19 @@ export class MacOSSpellingProvider {
 		try {
 			const seen = new Set<string>();
 			const items: string[] = [];
-			for (const guess of await withTimeout(
-				this.backend.spellingGuesses(line, range.start, range.length),
-				BACKEND_TIMEOUT_MS,
-				`macOS spelling service did not respond within ${BACKEND_TIMEOUT_MS}ms`,
-			)) {
-				if (!guess || seen.has(guess)) continue;
-				seen.add(guess);
-				items.push(guess);
-				if (items.length === 10) break;
-			}
+			first(
+				await withTimeout(
+					this.backend.spellingGuesses(line, range.start, range.length),
+					BACKEND_TIMEOUT_MS,
+					`macOS spelling service did not respond within ${BACKEND_TIMEOUT_MS}ms`,
+				),
+				guess => {
+					if (!guess || seen.has(guess)) return;
+					seen.add(guess);
+					items.push(guess);
+					if (items.length === 10) return BREAK;
+				},
+			);
 			if (items.length === 0) return null;
 			return {
 				line: cursorLine,
@@ -252,23 +256,39 @@ export class MacOSSpellingProvider {
 		if (this.#projectionMemo.has(text)) return this.#projectionMemo.get(text);
 		let projected: native.SpellingRange[] | undefined;
 		let matchLength = -1;
-		for (const [previous, ranges] of this.#typoCache) {
+		each(this.#typoCache, ([previous, ranges]) => {
 			// The shared prefix and suffix together never exceed the shorter text, so skip unread a line
 			// that cannot beat the current match, or that is longer than `text` by more than the one
 			// character a projection may replace.
 			const bound = Math.min(previous.length, text.length);
-			if (bound <= matchLength || previous.length - 1 > bound) continue;
+			if (bound <= matchLength || previous.length - 1 > bound) return;
 			let prefix = 0;
 			if (text.startsWith(previous)) prefix = previous.length;
-			else while (prefix < bound && previous.charCodeAt(prefix) === text.charCodeAt(prefix)) prefix++;
-			let suffix = 0;
-			while (
-				suffix < bound - prefix &&
-				previous.charCodeAt(previous.length - suffix - 1) === text.charCodeAt(text.length - suffix - 1)
-			) {
-				suffix++;
+			else {
+				const spin = (budget: number): Break | undefined => {
+					if (!(prefix < bound && previous.charCodeAt(prefix) === text.charCodeAt(prefix))) return BREAK;
+					prefix++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				};
+				unfold(() => spin(64));
 			}
-			if (prefix + suffix < previous.length - 1 || prefix + suffix <= matchLength) continue;
+			let suffix = 0;
+			{
+				const spin2 = (budget2: number): Break | undefined => {
+					if (
+						!(
+							suffix < bound - prefix &&
+							previous.charCodeAt(previous.length - suffix - 1) === text.charCodeAt(text.length - suffix - 1)
+						)
+					)
+						return BREAK;
+					suffix++;
+
+					return budget2 === 0 ? undefined : spin2(budget2 - 1);
+				};
+				unfold(() => spin2(64));
+			}
+			if (prefix + suffix < previous.length - 1 || prefix + suffix <= matchLength) return;
 			const oldChangeEnd = previous.length - suffix;
 			const newChangeEnd = text.length - suffix;
 			const delta = text.length - previous.length;
@@ -282,7 +302,7 @@ export class MacOSSpellingProvider {
 				};
 			});
 			matchLength = prefix + suffix;
-		}
+		});
 		if (this.#projectionMemo.size >= CACHE_LIMIT) this.#projectionMemo.clear();
 		this.#projectionMemo.set(text, projected);
 		return projected;
@@ -309,11 +329,14 @@ export class MacOSSpellingProvider {
 
 	#drainTypoRanges(): void {
 		if (this.#automaticTypoActive) return;
-		for (const [lane, text] of this.#automaticTypoQueue) {
-			this.#automaticTypoQueue.delete(lane);
-			if (this.#typoCache.has(text) || this.#typoInFlight.has(text)) continue;
-			this.#startTypoRanges(text);
-			return;
+		{
+			const walked = first(this.#automaticTypoQueue, ([lane, text]) => {
+				this.#automaticTypoQueue.delete(lane);
+				if (this.#typoCache.has(text) || this.#typoInFlight.has(text)) return;
+				this.#startTypoRanges(text);
+				return returning(undefined);
+			});
+			if (walked) return walked.value;
 		}
 	}
 

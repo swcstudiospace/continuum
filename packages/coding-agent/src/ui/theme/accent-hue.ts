@@ -5,6 +5,7 @@
  */
 import { hexToOklch, hueDistance, oklchCusp, oklchToHex, relativeLuminance } from "@oh-my-pi/pi-utils";
 import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Theme colors a derived hue must not collide with. */
 const MAJOR_COLORS = [
@@ -42,11 +43,11 @@ const LIGHT_CONTRAST = 3;
 /** Hues of the theme's major colors, grays left out: what a derived hue keeps clear of. */
 export function majorThemeHues(theme: Theme): number[] {
 	const hues: number[] = [];
-	for (const key of MAJOR_COLORS) {
-		if (!theme.has(key)) continue;
+	each(MAJOR_COLORS, key => {
+		if (!theme.has(key)) return;
 		const { c, h } = hexToOklch(theme.hex(key));
 		if (Number.isFinite(h) && c >= GRAY_CHROMA) hues.push(h);
-	}
+	});
 	return hues;
 }
 
@@ -80,10 +81,21 @@ export function accentAtHue(hue: number, accentHex: string, surface: number | un
 	if (luminance(lightness) <= cap) return oklchToHex({ l: lightness, c, h: hue });
 	let lo = 0;
 	let hi = lightness;
-	for (let i = 0; i < 20; i++) {
-		const mid = (lo + hi) / 2;
-		if (luminance(mid) > cap) hi = mid;
-		else lo = mid;
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < 20)) return BREAK;
+			const mid = (lo + hi) / 2;
+			if (luminance(mid) > cap) hi = mid;
+			else lo = mid;
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return oklchToHex({ l: lo, c, h: hue });
 }

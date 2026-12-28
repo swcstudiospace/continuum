@@ -18,6 +18,7 @@ import {
 import type { HtmlForm, SwipeCard } from "../../../tools/html-form/parse";
 import { applyEdit } from "../../overlays/panels/common";
 import { editLine, type LineState } from "../../overlays/settings/line-edit";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** What the user did with a card: swiped it right, left, or skipped it. */
 export type Verdict = "yes" | "no" | "skip";
@@ -125,9 +126,23 @@ export class SwipeDeckModel {
 	/** The first undecided card after `card`, wrapping around; `cards.length` when there is none. */
 	#after(verdicts: readonly (Verdict | undefined)[], card: number): number {
 		const count = this.cards.length;
-		for (let step = 1; step < count; step++) {
-			const at = (card + step) % count;
-			if (verdicts[at] === undefined) return at;
+		{
+			let cursor2 = 1;
+			const spin = (step: number, budget: number): Returned<number> | Break | undefined => {
+				if (!(step < count)) return BREAK;
+				const at = (card + step) % count;
+				if (verdicts[at] === undefined) return returning(at);
+
+				if (budget === 0) {
+					cursor2 = step + 1;
+					return;
+				}
+				return spin(step + 1, budget - 1);
+			};
+			{
+				const walked = unfold(() => spin(cursor2, 64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
+			}
 		}
 		return count;
 	}
@@ -151,7 +166,9 @@ export class SwipeDeckModel {
 	/** How many cards got each verdict. */
 	tally(): Record<Verdict, number> {
 		const counts: Record<Verdict, number> = { yes: 0, no: 0, skip: 0 };
-		for (const verdict of this.verdicts()) if (verdict) counts[verdict]++;
+		each(this.verdicts(), verdict => {
+			if (verdict) counts[verdict]++;
+		});
 		return counts;
 	}
 

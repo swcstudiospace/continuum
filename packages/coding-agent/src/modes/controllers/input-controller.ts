@@ -127,6 +127,18 @@ import {
 	splitQueuedRichText,
 	stripDraftPrefix,
 } from "../view-model/prompt/queue-input";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first as firstKernel,
+	firstAsync,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Bare words that quit (as `/<word>`) when typed alone into a session with no messages. */
 const BARE_EXIT_WORDS: Record<string, true> = { exit: true, quit: true, q: true };
@@ -288,12 +300,15 @@ function parsePythonCommandInput(text: string): { code: string; isExcluded: bool
  */
 function opensWithPaste(richText: RichText | undefined): boolean {
 	if (richText === undefined) return false;
-	for (const part of flattenRichText(richText)) {
-		if (typeof part === "string" || part.type === "md") {
-			if ((typeof part === "string" ? part : part.data).trim()) return false;
-			continue;
-		}
-		return part.type === "paste";
+	{
+		const walked = firstKernel(flattenRichText(richText), (part): Returned<boolean> | undefined => {
+			if (typeof part === "string" || part.type === "md") {
+				if ((typeof part === "string" ? part : part.data).trim()) return returning(false);
+				return;
+			}
+			return returning(part.type === "paste");
+		});
+		if (walked) return walked.value;
 	}
 	return false;
 }
@@ -331,7 +346,12 @@ const DIRECT_DOUBLE_ENTER_MS = 400;
 /** Whether `node` is `root` or lies below it. */
 function containsNode(root: UiNode, node: UiNode): boolean {
 	if (root === node) return true;
-	for (const child of root.children()) if (containsNode(child, node)) return true;
+	{
+		const walked1 = firstKernel(root.children(), (child): Returned<boolean> | undefined => {
+			if (containsNode(child, node)) return returning(true);
+		});
+		if (walked1) return walked1.value;
+	}
 	return false;
 }
 
@@ -565,72 +585,86 @@ export class InputController {
 		const total = new Set(spans.map(span => span.value)).size;
 		const parts: RichTextPart[] = [];
 		let end = 0;
-		for (const span of spans) {
-			if (session.sessionId !== sessionId) return [];
-			let atom = decided.get(span.value);
-			if (!decided.has(span.value)) {
-				const activeId = session.obfuscator?.findNamedSecretIdByValue(span.value);
-				const existingId = activeId ?? store?.findIdByValue(span.value);
-				if (existingId) {
-					const info = session.obfuscator?.describeNamedSecret(existingId);
-					if (!info) await session.registerNamedSecret(existingId, span.value);
-					atom = { type: "secret", id: existingId, n: info?.n, ephemeral: info?.ephemeral };
-					this.ctx.showStatus(
-						`Reused secret ${numberedChipLabel(lock, info?.ephemeral ? (info.n ?? 1) : existingId)}`,
-					);
-				} else {
-					const progress = total > 1 ? ` (${decided.size + 1}/${total})` : "";
-					const answer = await this.ctx.showSecretPastePrompt({
-						title: `Secret detected${progress}`,
-						secret: { kind: span.label, length: span.value.length, ...secretEnds(span.value) },
-						validate: name => {
-							if (!store) return "Can't save here; clear the name";
-							if (!normalizeSecretId(name)) return "Letters, digits, . - _";
-							if (isUnsafeSecretName(name, span.value)) return "Name gives the secret away";
-							return undefined;
-						},
-					});
-					if (session.sessionId !== sessionId) return [];
-					if (answer?.kind === "plain") {
-						decided.set(span.value, undefined);
-						continue;
-					}
-					let id = answer?.name ? normalizeSecretId(answer.name) : undefined;
-					if (id && store?.has(id) && store.get(id) !== span.value) {
-						const overwrite = await this.ctx.showHookConfirm(
-							"Overwrite secret?",
-							`Secret "@s:${id}" already exists. Replace its stored value?`,
-							undefined,
-							{ kind: "user" },
-						);
-						if (session.sessionId !== sessionId) return [];
-						if (!overwrite) id = undefined;
-					}
-					if (id && store) {
-						store.set(id, span.value);
-						await session.registerNamedSecret(id, span.value);
-						this.invalidateSecretsAutocomplete();
-						atom = { type: "secret", id };
-						this.ctx.showStatus(`Saved secret @s:${id}`);
-					} else {
-						let ephemeralId = generateEphemeralSecretId(activeIds);
-						while (store?.has(ephemeralId)) {
-							activeIds.add(ephemeralId);
-							ephemeralId = generateEphemeralSecretId(activeIds);
+		{
+			const walked2 = await firstAsync(
+				spans,
+				async (span): Promise<Returned<readonly RichTextPart[]> | undefined> => {
+					if (session.sessionId !== sessionId) return returning([]);
+					let atom = decided.get(span.value);
+					if (!decided.has(span.value)) {
+						const activeId = session.obfuscator?.findNamedSecretIdByValue(span.value);
+						const existingId = activeId ?? store?.findIdByValue(span.value);
+						if (existingId) {
+							const info = session.obfuscator?.describeNamedSecret(existingId);
+							if (!info) await session.registerNamedSecret(existingId, span.value);
+							atom = { type: "secret", id: existingId, n: info?.n, ephemeral: info?.ephemeral };
+							this.ctx.showStatus(
+								`Reused secret ${numberedChipLabel(lock, info?.ephemeral ? (info.n ?? 1) : existingId)}`,
+							);
+						} else {
+							const progress = total > 1 ? ` (${decided.size + 1}/${total})` : "";
+							const answer = await this.ctx.showSecretPastePrompt({
+								title: `Secret detected${progress}`,
+								secret: { kind: span.label, length: span.value.length, ...secretEnds(span.value) },
+								validate: name => {
+									if (!store) return "Can't save here; clear the name";
+									if (!normalizeSecretId(name)) return "Letters, digits, . - _";
+									if (isUnsafeSecretName(name, span.value)) return "Name gives the secret away";
+									return undefined;
+								},
+							});
+							if (session.sessionId !== sessionId) return returning([]);
+							if (answer?.kind === "plain") {
+								decided.set(span.value, undefined);
+								return;
+							}
+							let id = answer?.name ? normalizeSecretId(answer.name) : undefined;
+							if (id && store?.has(id) && store.get(id) !== span.value) {
+								const overwrite = await this.ctx.showHookConfirm(
+									"Overwrite secret?",
+									`Secret "@s:${id}" already exists. Replace its stored value?`,
+									undefined,
+									{ kind: "user" },
+								);
+								if (session.sessionId !== sessionId) return returning([]);
+								if (!overwrite) id = undefined;
+							}
+							if (id && store) {
+								store.set(id, span.value);
+								await session.registerNamedSecret(id, span.value);
+								this.invalidateSecretsAutocomplete();
+								atom = { type: "secret", id };
+								this.ctx.showStatus(`Saved secret @s:${id}`);
+							} else {
+								let ephemeralId = generateEphemeralSecretId(activeIds);
+								{
+									const spin = (budget: number): Break | undefined => {
+										if (!store?.has(ephemeralId)) return BREAK;
+										activeIds.add(ephemeralId);
+										ephemeralId = generateEphemeralSecretId(activeIds);
+
+										return budget === 0 ? undefined : spin(budget - 1);
+									};
+									unfold(() => spin(64));
+								}
+								const { n } = await session.registerNamedSecret(ephemeralId, span.value, { ephemeral: true });
+								activeIds.add(ephemeralId);
+								atom = { type: "secret", id: ephemeralId, n, ephemeral: true };
+								this.ctx.showStatus(
+									`Protected as ephemeral ${numberedChipLabel(lock, n ?? 1)} (this session only)`,
+								);
+							}
 						}
-						const { n } = await session.registerNamedSecret(ephemeralId, span.value, { ephemeral: true });
-						activeIds.add(ephemeralId);
-						atom = { type: "secret", id: ephemeralId, n, ephemeral: true };
-						this.ctx.showStatus(`Protected as ephemeral ${numberedChipLabel(lock, n ?? 1)} (this session only)`);
+						decided.set(span.value, atom);
 					}
-				}
-				decided.set(span.value, atom);
-			}
-			// Not a secret: the value stays in the plain text sliced before the next span.
-			if (!atom) continue;
-			if (span.start > end) parts.push(text.slice(end, span.start));
-			parts.push(atom);
-			end = span.end;
+					// Not a secret: the value stays in the plain text sliced before the next span.
+					if (!atom) return;
+					if (span.start > end) parts.push(text.slice(end, span.start));
+					parts.push(atom);
+					end = span.end;
+				},
+			);
+			if (walked2) return walked2.value;
 		}
 		if (end < text.length) parts.push(text.slice(end));
 		return parts;
@@ -715,7 +749,9 @@ export class InputController {
 	 * earlier wiring.
 	 */
 	setupKeyHandlers(): void {
-		for (const remove of this.#keyHooks.splice(0)) remove();
+		each(this.#keyHooks.splice(0), remove => {
+			remove();
+		});
 		const composer = this.ctx.composer;
 		this.#draftText ??= composer.text();
 		this.#keyHooks.push(
@@ -905,7 +941,12 @@ export class InputController {
 			["app.agents.hub", () => this.ctx.showAgentHub({ trayFirst: true })],
 			["app.session.observe", () => this.ctx.showAgentHub()],
 		];
-		for (const [action, handler] of actions) if (km.matches(key, action)) return handler;
+		{
+			const walked3 = firstKernel(actions, ([action, handler]): Returned<(() => void) | undefined> | undefined => {
+				if (km.matches(key, action)) return returning(handler);
+			});
+			if (walked3) return walked3.value;
+		}
 		return key.kind === "release" ? undefined : this.#extensionShortcuts.get(key.id);
 	}
 
@@ -1093,7 +1134,9 @@ export class InputController {
 			if (id === "escape" || id === "ctrl+c") {
 				// Cancels the pastes that hold input: unloaded paths land as text, and held input
 				// (keys, bracketed and enhanced pastes alike) resumes.
-				for (const abort of this.#imagePasteAborts) abort.abort();
+				each(this.#imagePasteAborts, abort => {
+					abort.abort();
+				});
 				return true;
 			}
 		}
@@ -1175,23 +1218,27 @@ export class InputController {
 	 */
 	#replayHeldInput(): void {
 		const composer = this.ctx.composer;
-		while (this.#secretPastes === 0 && this.#imagePastes === 0 && this.#heldInput.length > 0) {
-			// A handover that holds the submission was queued before it, and so was everything ahead of it: that
-			// prefix goes first, as the submission waits for the handover. Later input waits for the submission.
-			const aheadOfSubmit = this.#handoverReservations.size > 0;
-			if (!aheadOfSubmit && composer.waitingForAttachments()) {
-				void composer.whenAttached().then(() => this.#replayHeldInput());
-				return;
-			}
-			const held = this.#heldInput.shift()!;
-			if (typeof held === "function") {
-				held();
-				// A large paste opens its menu in a microtask: the input after it goes to that menu.
-				if (this.#pendingLargePaste) {
-					queueMicrotask(() => this.#replayHeldInput());
-					return;
+		{
+			const walked4 = unfold(() => {
+				if (!(this.#secretPastes === 0 && this.#imagePastes === 0 && this.#heldInput.length > 0)) return BREAK;
+				// A handover that holds the submission was queued before it, and so was everything ahead of it: that
+				// prefix goes first, as the submission waits for the handover. Later input waits for the submission.
+				const aheadOfSubmit = this.#handoverReservations.size > 0;
+				if (!aheadOfSubmit && composer.waitingForAttachments()) {
+					void composer.whenAttached().then(() => this.#replayHeldInput());
+					return returning(undefined);
 				}
-			} else this.ctx.shell.input(held, { after: this.#holdInput });
+				const held = this.#heldInput.shift()!;
+				if (typeof held === "function") {
+					held();
+					// A large paste opens its menu in a microtask: the input after it goes to that menu.
+					if (this.#pendingLargePaste) {
+						queueMicrotask(() => this.#replayHeldInput());
+						return returning(undefined);
+					}
+				} else this.ctx.shell.input(held, { after: this.#holdInput });
+			});
+			if (walked4 !== undefined && walked4 !== BREAK) return walked4.value;
 		}
 	}
 
@@ -1220,14 +1267,16 @@ export class InputController {
 	}
 
 	#returnUnsent(id: string, session: AgentViewSession, unsent: RestoredQueuedMessage[]): void {
-		for (const { text, images } of unsent) {
+		each(unsent, ({ text, images }) => {
 			this.ctx.locallySubmittedUserSignatures.delete(`${text}\u0000${images?.length ?? 0}`);
-		}
+		});
 		if (this.ctx.viewSession === session) {
 			this.#restoreEntriesToEditor(unsent);
 		} else if (unsent.length > 0) {
 			// Not every one was typed in this composer: a collab guest's was not.
-			for (const { text, richText } of unsent) this.ctx.composer.addToHistory(text, richText);
+			each(unsent, ({ text, richText }) => {
+				this.ctx.composer.addToHistory(text, richText);
+			});
 			this.#warnUnsent(id);
 		}
 	}
@@ -1248,7 +1297,9 @@ export class InputController {
 			// by a stale registration or grace timer.
 			const handlers = [...this.ctx.mcpTestEscapeHandlers];
 			this.ctx.mcpTestEscapeHandlers.clear();
-			for (const handler of handlers) handler();
+			each(handlers, handler => {
+				handler();
+			});
 			return;
 		}
 
@@ -1752,12 +1803,12 @@ export class InputController {
 				);
 				const failed: string[] = [];
 				const errors: string[] = [];
-				for (const [index, result] of deliveries.entries()) {
-					if (result.status !== "rejected") continue;
+				each(deliveries.entries(), ([index, result]) => {
+					if (result.status !== "rejected") return;
 					const id = address.ids[index]!;
 					failed.push(id);
 					errors.push(`${id}: ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`);
-				}
+				});
 				if (failed.length) {
 					restoreDetachedDraft(
 						this.ctx.composer,
@@ -2243,13 +2294,19 @@ export class InputController {
 			return { command: `/${folded}`, confirm: false };
 		}
 		if (!isSettingsInitialized() || !cfgBareSlashCommands.get(settings)) return undefined;
-		for (const token of folded === text ? [text] : [text, folded]) {
-			if (lookupBuiltinSlashCommand(token) || this.#isKnownNonBuiltinSlashCommandToken(token)) {
-				return {
-					command: `/${token}`,
-					confirm: !emptySession && armed !== text,
-				};
-			}
+		{
+			const walked5 = firstKernel(
+				folded === text ? [text] : [text, folded],
+				(token): Returned<{ command: string; confirm: boolean } | undefined> | undefined => {
+					if (lookupBuiltinSlashCommand(token) || this.#isKnownNonBuiltinSlashCommandToken(token)) {
+						return returning({
+							command: `/${token}`,
+							confirm: !emptySession && armed !== text,
+						});
+					}
+				},
+			);
+			if (walked5) return walked5.value;
 		}
 		return undefined;
 	}
@@ -2848,7 +2905,7 @@ export class InputController {
 		const messages: { text: string; richText?: readonly RichTextPart[]; images?: ImageContent[] }[] = [];
 		const hasAtoms = options.richText?.some(part => typeof part !== "string");
 		if (hasAtoms && options.richText) {
-			for (const rich of splitQueuedRichText(options.richText)) {
+			each(splitQueuedRichText(options.richText), rich => {
 				const compacted = options.images ? compactImageAtoms(rich, options.images) : undefined;
 				const richText = compacted?.richText ?? rich;
 				const imageList = compacted?.keep.map(index => options.images![index]!) ?? options.images;
@@ -2857,12 +2914,13 @@ export class InputController {
 					richText,
 					images: imageList?.length ? imageList : undefined,
 				});
-			}
+			});
 		} else {
 			const split = splitQueuedMessages(text);
 			if (split.length === 0 && options.images?.length) split.push("");
-			for (const [index, item] of split.entries())
+			each(split.entries(), ([index, item]) => {
 				messages.push({ text: item, images: index === 0 ? options.images : undefined });
+			});
 		}
 		if (messages.length === 0) {
 			if (!options.original) this.#clearDraft();
@@ -2876,7 +2934,9 @@ export class InputController {
 
 		this.releaseStaleYieldCompaction();
 		if (this.ctx.session.isCompacting || this.ctx.yieldCompaction) {
-			for (const message of messages) this.ctx.compactionQueuedMessages.push({ ...message, mode: "followUp" });
+			each(messages, message => {
+				this.ctx.compactionQueuedMessages.push({ ...message, mode: "followUp" });
+			});
 			this.ctx.updatePendingMessagesDisplay();
 			this.ctx.showStatus(
 				messages.length === 1
@@ -2924,7 +2984,9 @@ export class InputController {
 							{ imageCount: first!.images?.length ?? 0, richText: first!.richText },
 						);
 					} catch (error) {
-						for (const dispose of disposeRest) dispose();
+						each(disposeRest, dispose => {
+							dispose();
+						});
 						if (!followUps) throw error;
 						this.ctx.showError(error instanceof Error ? error.message : String(error));
 						return;
@@ -2932,7 +2994,8 @@ export class InputController {
 				}
 				queuedCount = messages.length;
 			}
-			while (queuedCount < messages.length) {
+			await unfoldAsync(async () => {
+				if (!(queuedCount < messages.length)) return BREAK;
 				const item = messages[queuedCount]!;
 				await this.ctx.withLocalSubmission(
 					item.text,
@@ -2943,7 +3006,7 @@ export class InputController {
 					},
 				);
 				queuedCount++;
-			}
+			});
 		} catch (error) {
 			if (queuedCount === 0) {
 				restoreDetachedDraft(composer, original.richText ?? original.text, options.images, options.imageLinks);
@@ -3224,7 +3287,10 @@ export class InputController {
 	 * custom-message admission, or the pending-submission hand-off) or finished dispatching locally.
 	 */
 	async waitForSubmissionDispatches(): Promise<void> {
-		while (this.#submissionDispatches.size > 0) await Promise.all(this.#submissionDispatches);
+		await unfoldAsync(async () => {
+			if (!(this.#submissionDispatches.size > 0)) return BREAK;
+			await Promise.all(this.#submissionDispatches);
+		});
 	}
 
 	/** Track an Enter submission from the moment it is taken until its dispatch ends. */
@@ -3268,14 +3334,14 @@ export class InputController {
 		const images = [...composer.pendingImages];
 		const links = [...composer.pendingImageLinks];
 		const restored: RichText[] = [];
-		for (const entry of entries) {
+		each(entries, entry => {
 			const rich = entry.richText ?? legacyTextToRichText(entry.text);
 			restored.push(shiftImageAtoms(rich, images.length, entry.images?.length ?? 0));
 			if (entry.images) {
 				images.push(...entry.images);
 				links.push(...entry.images.map(() => undefined));
 			}
-		}
+		});
 		const current = options?.currentText;
 		const draft =
 			current === undefined || current === composer.text() ? composer.richText() : legacyTextToRichText(current);
@@ -3660,10 +3726,10 @@ export class InputController {
 				sink => {
 					// Every part takes its place at once (an image as its loading chip), in order.
 					const attached: Promise<boolean>[] = [];
-					for (const part of parts) {
+					each(parts, part => {
 						if (typeof part === "string") sink.pasteText(part);
 						else attached.push(sink.attach(part, `Unsupported pasted image format: ${part.mimeType}`));
-					}
+					});
 					return Promise.all(attached);
 				},
 				hold,
@@ -3812,13 +3878,16 @@ export class InputController {
 		clipboard: ClipboardReads = this.clipboard,
 	): Promise<void> {
 		// The fallback for one path (a clipboard image or literal text) must land before the next path.
-		for (const [index, path] of paths.entries()) {
-			if (sink.signal?.aborted) {
-				// A cancelled paste keeps the paths it has not loaded, as text.
-				sink.pasteText(paths.slice(index).join(" "));
-				return;
-			}
-			await this.#pasteImagePath(path, sink, clipboard);
+		{
+			const walked6 = await firstAsync(paths.entries(), async ([index, path]) => {
+				if (sink.signal?.aborted) {
+					// A cancelled paste keeps the paths it has not loaded, as text.
+					sink.pasteText(paths.slice(index).join(" "));
+					return returning(undefined);
+				}
+				await this.#pasteImagePath(path, sink, clipboard);
+			});
+			if (walked6) return walked6.value;
 		}
 	}
 
@@ -3916,7 +3985,9 @@ export class InputController {
 		const text = this.clipboard.readText();
 		const fileUrls = this.clipboard.readMacFileUrls?.();
 		// The paste may skip a read (a text-only prompt skips the image): none surfaces as an unhandled rejection.
-		for (const read of [image, text, fileUrls]) read?.catch(() => {});
+		each([image, text, fileUrls], read => {
+			read?.catch(() => {});
+		});
 		return {
 			readImage: () => image,
 			readText: () => text,
@@ -3945,10 +4016,10 @@ export class InputController {
 			// Attach the actual files in selection order, never their icons (#8769, #3506).
 			const paths: string[] = [];
 			if (!textOnlyFocus) {
-				for (const url of (await clipboard.readMacFileUrls?.()) ?? []) {
+				each((await clipboard.readMacFileUrls?.()) ?? [], url => {
 					const candidate = extractImagePathFromText(url);
 					if (candidate) paths.push(candidate);
-				}
+				});
 			}
 			const sink = promptPaste?.sink ?? this.#editorImageSink(paths.length > 1 ? holdUntilSettled(hold) : hold);
 			if (paths.length > 0) {
@@ -4152,13 +4223,15 @@ export class InputController {
 				getArtifactsDir: () => this.ctx.sessionManager.getArtifactsDir(),
 				getSessionId: () => this.ctx.sessionManager.getSessionId(),
 			});
-			let name: string;
-			let filePath: string;
-			do {
+			let name!: string;
+			let filePath!: string;
+			await unfoldAsync(async () => {
 				this.#pasteCounter++;
 				name = `paste-${this.#pasteCounter}.md`;
 				filePath = path.join(localRoot, name);
-			} while (await Bun.file(filePath).exists());
+
+				if (!(await Bun.file(filePath).exists())) return BREAK;
+			});
 			await Bun.write(filePath, text);
 			this.ctx.composer.insertText(`local://${name} `);
 			this.ctx.showStatus(`Saved ${lineCount} pasted lines to local://${name}`);
@@ -4250,7 +4323,7 @@ export class InputController {
 		const parts: RichTextPart[] = [];
 		const session = this.ctx.session;
 		const enabled = isSecretsPasteEnabled(cfgSecretsEnabled.get(this.ctx.settings));
-		for (const part of flattenRichText(rich)) {
+		await eachAsync(flattenRichText(rich), async part => {
 			if (typeof part === "string" || part.type === "md") {
 				const text = typeof part === "string" ? part : part.data;
 				const spans = enabled ? detectPastedSecrets(text) : [];
@@ -4276,7 +4349,7 @@ export class InputController {
 			} else {
 				parts.push(part);
 			}
-		}
+		});
 		return session.obfuscator?.obfuscates() ? obfuscateRichText(parts, session.obfuscator) : parts;
 	}
 
@@ -4473,10 +4546,10 @@ export class InputController {
 		const runner = this.ctx.session.extensionRunner;
 		if (!runner) return;
 
-		for (const [keyId, shortcut] of runner.getShortcuts()) {
+		each(runner.getShortcuts(), ([keyId, shortcut]) => {
 			const id = canonicalKeyId(keyId);
 			// The first registration of a chord wins.
-			if (this.#extensionShortcuts.has(id)) continue;
+			if (this.#extensionShortcuts.has(id)) return;
 			this.#extensionShortcuts.set(id, () => {
 				// A live `disabledExtensions` edit may have suspended the owner since.
 				if (!runner.isExtensionActive(shortcut.extensionPath)) return;
@@ -4490,6 +4563,6 @@ export class InputController {
 					});
 				});
 			});
-		}
+		});
 	}
 }

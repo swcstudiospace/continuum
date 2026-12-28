@@ -1,6 +1,8 @@
 import type { SessionForkTrigger } from "../../../session/session-entries";
 import type { ConversationNode } from "../../../session/conversation-tree";
 import { FuzzyQuery, FuzzyText } from "../../../utils/fuzzy";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { flatMapLazy } from "@oh-my-pi/pi-continuum/generate";
 
 /** Session lifecycle status presented by the picker. */
 export type SessionSelectorStatus = "complete" | "interrupted" | "aborted" | "error" | "pending" | "unknown";
@@ -128,8 +130,11 @@ interface RankedSessionMatch<T extends SessionSelectorEntry = SessionSelectorEnt
  * literal token also fuzzy-matches.
  */
 function isLiteralMatch(textLower: string, tokens: string[]): boolean {
-	for (const token of tokens) {
-		if (!textLower.includes(token)) return false;
+	{
+		const walked = first(tokens, (token): Returned<boolean> | undefined => {
+			if (!textLower.includes(token)) return returning(false);
+		});
+		if (walked) return walked.value;
 	}
 	return true;
 }
@@ -148,11 +153,14 @@ function scoreFuzzySession<T extends SessionSelectorEntry>(
 ): RankedSessionMatch<T> | undefined {
 	let score = 0;
 	let worstTokenScore = Number.NEGATIVE_INFINITY;
-	for (const query of queries) {
-		const match = query.match(fuzzy);
-		if (!match.matches) return undefined;
-		score += match.score;
-		worstTokenScore = Math.max(worstTokenScore, match.score);
+	{
+		const walked1 = first(queries, (query): Returned<RankedSessionMatch<T> | undefined> | undefined => {
+			const match = query.match(fuzzy);
+			if (!match.matches) return returning(undefined);
+			score += match.score;
+			worstTokenScore = Math.max(worstTokenScore, match.score);
+		});
+		if (walked1) return walked1.value;
 	}
 	if (worstTokenScore >= MIN_PURE_FUZZY_TOKEN_SCORE) return undefined;
 	return { session, score, index };
@@ -173,16 +181,33 @@ export class SessionSearch<T extends SessionSelectorEntry> {
 		this.tokens = tokenizeSessionQuery(query);
 		if (!this.tokens.length) return;
 		const phrase = this.tokens.join(" ");
-		for (let i = 0; i < sessions.length; i++) {
-			const session = sessions[i]!;
-			if (!isLiteralMatch(sessionTextLower(session), this.tokens)) {
-				this.#misses.push(i);
-				continue;
-			}
-			const title = session.title?.trim().toLowerCase().replace(/\s+/g, " ");
-			if (title === phrase) this.#exact.push(session);
-			else if (title && isLiteralMatch(title, this.tokens)) this.#titles.push(session);
-			else this.#literal.push(session);
+		{
+			let cursor = 0;
+			const spin = (i: number, budget: number): Break | undefined => {
+				if (!(i < sessions.length)) return BREAK;
+				const session = sessions[i]!;
+				if (!isLiteralMatch(sessionTextLower(session), this.tokens)) {
+					this.#misses.push(i);
+					{
+						if (budget === 0) {
+							cursor = i + 1;
+							return;
+						}
+						return spin(i + 1, budget - 1);
+					}
+				}
+				const title = session.title?.trim().toLowerCase().replace(/\s+/g, " ");
+				if (title === phrase) this.#exact.push(session);
+				else if (title && isLiteralMatch(title, this.tokens)) this.#titles.push(session);
+				else this.#literal.push(session);
+
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 		this.#exact.sort(compareSessionRecency);
 		this.#titles.sort(compareSessionRecency);
@@ -198,15 +223,15 @@ export class SessionSearch<T extends SessionSelectorEntry> {
 	*fuzzyMatches(): Generator<void, T[]> {
 		const ranked: RankedSessionMatch<T>[] = [];
 		const queries = this.tokens.map(token => new FuzzyQuery(token));
-		for (const index of this.#misses) {
+		yield* flatMapLazy(this.#misses, (index): [undefined] => {
 			const session = this.sessions[index]!;
 			const haystack = sessionFuzzyTextLower(session);
 			if (haystack) {
 				const match = scoreFuzzySession(session, index, queries, new FuzzyText(haystack));
 				if (match) ranked.push(match);
 			}
-			yield;
-		}
+			return [undefined];
+		});
 		return ranked
 			.sort((a, b) => a.score - b.score || compareSessionRecency(a.session, b.session) || a.index - b.index)
 			.map(hit => hit.session);
@@ -227,13 +252,13 @@ export class SessionSearch<T extends SessionSelectorEntry> {
 		// History IDs outside this listing (deleted or out of scope) cannot be resumed here, so they drop out.
 		const prompts = this.sessions.filter(session => matched.has(session.id) && !placed.has(session.path));
 		prompts.sort(compareSessionRecency);
-		for (const group of [prompts, this.#literal, fuzzy]) {
-			for (const session of group) {
-				if (placed.has(session.path)) continue;
+		each([prompts, this.#literal, fuzzy], group => {
+			each(group, session => {
+				if (placed.has(session.path)) return;
 				placed.add(session.path);
 				result.push(session);
-			}
-		}
+			});
+		});
 		return result;
 	}
 }

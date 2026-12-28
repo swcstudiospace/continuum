@@ -22,6 +22,7 @@ import {
 	replacesCompleteResult,
 	type YieldSectionShapes,
 } from "../../../task/yield-sections";
+import { BREAK, each, first as firstKernel } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Agent rows a collapsed list shows; the rest fold into one `… N more agents` row. */
 export const COLLAPSED_AGENT_LIMIT = 4;
@@ -142,7 +143,9 @@ export function orderResults(results: readonly SingleResult[]): SingleResult[] {
 export function orderProgress(progress: readonly AgentProgress[]): AgentProgress[] {
 	const finished: AgentProgress[] = [];
 	const live: AgentProgress[] = [];
-	for (const p of progress) (p.status === "pending" || p.status === "running" ? live : finished).push(p);
+	each(progress, p => {
+		(p.status === "pending" || p.status === "running" ? live : finished).push(p);
+	});
 	finished.sort((a, b) => a.durationMs - b.durationMs || a.index - b.index);
 	return finished.concat(live);
 }
@@ -151,14 +154,14 @@ export function orderProgress(progress: readonly AgentProgress[]): AgentProgress
 export function pickCollapsedResults(ordered: readonly SingleResult[]): readonly SingleResult[] {
 	if (ordered.length <= COLLAPSED_AGENT_LIMIT) return ordered;
 	const picked = new Set<SingleResult>();
-	for (const result of ordered) {
-		if (picked.size >= COLLAPSED_AGENT_LIMIT) break;
+	firstKernel(ordered, result => {
+		if (picked.size >= COLLAPSED_AGENT_LIMIT) return BREAK;
 		if (result.aborted || result.exitCode !== 0 || result.error) picked.add(result);
-	}
-	for (const result of ordered) {
-		if (picked.size >= COLLAPSED_AGENT_LIMIT) break;
+	});
+	firstKernel(ordered, result => {
+		if (picked.size >= COLLAPSED_AGENT_LIMIT) return BREAK;
 		picked.add(result);
-	}
+	});
 	return ordered.filter(result => picked.has(result));
 }
 
@@ -210,13 +213,13 @@ export function runTally(results: readonly SingleResult[]): RunTally {
 	let mergeFailed = 0;
 	let succeeded = 0;
 	let requests = 0;
-	for (const r of results) {
+	each(results, r => {
 		requests += r.requests ?? 0;
 		if (r.aborted) aborted++;
 		else if (r.exitCode !== 0) failed++;
 		else if (r.error) mergeFailed++;
 		else succeeded++;
-	}
+	});
 	return { aborted, failed, mergeFailed, succeeded, requests };
 }
 
@@ -250,15 +253,15 @@ export interface YieldRecord {
 export function yieldRecords(value: unknown): YieldRecord[] {
 	const items = Array.isArray(value) ? value : value !== null && typeof value === "object" ? [value] : [];
 	const out: YieldRecord[] = [];
-	for (const item of items) {
-		if (item === null || typeof item !== "object") continue;
+	each(items, item => {
+		if (item === null || typeof item !== "object") return;
 		const record = item as Record<string, unknown>;
 		let type: YieldRecord["type"];
 		if (typeof record.type === "string") type = record.type;
 		else if (Array.isArray(record.type) && record.type.every(label => typeof label === "string"))
 			type = record.type as string[];
 		out.push({ data: record.data, type, status: typeof record.status === "string" ? record.status : undefined });
-	}
+	});
 	return out;
 }
 
@@ -303,10 +306,10 @@ export function reviewVerdict(records: readonly YieldRecord[]): ReviewVerdict | 
 		) {
 			const findings: FindingDetails[] = [];
 			if (Array.isArray(record.findings)) {
-				for (const item of record.findings) {
+				each(record.findings, item => {
 					const finding = parseFindingDetails(item);
 					if (finding) findings.push(finding);
-				}
+				});
 			}
 			return {
 				summary: { overall_correctness: verdict, explanation: record.explanation, confidence: record.confidence },

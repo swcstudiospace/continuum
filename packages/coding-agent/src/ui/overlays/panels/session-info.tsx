@@ -19,6 +19,7 @@ import { actionKeyId, cancelKbd } from "../../keys/hints";
 import { keyTitle } from "../../styles/panels/common";
 import { ActionButton } from "./common";
 import { rowsRole, type SheetAttributes } from "../sheet";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 type TspKvItem = TspKvProps["items"][number];
 
@@ -46,10 +47,10 @@ const COLOR_TOKENS = ["success", "error", "warning", "accent", "muted", "dim"] a
 /** Styled text as spans: theme colors in `tokens` are read back as their names. */
 function spansOf(styled: string, theme: Theme): TspSpan[] {
 	const opens = new Map<string, string>();
-	for (const token of COLOR_TOKENS) {
+	each(COLOR_TOKENS, token => {
 		const open = theme.fg(token, "\u0000").split("\u0000")[0];
 		if (open) opens.set(open, token);
-	}
+	});
 	const spans: TspSpan[] = [];
 	let style: string | undefined;
 	let at = 0;
@@ -59,13 +60,13 @@ function spansOf(styled: string, theme: Theme): TspSpan[] {
 		if (last && last.s === style) spans[spans.length - 1] = { ...last, t: last.t + text };
 		else spans.push(style ? { s: style, t: text } : { t: text });
 	};
-	for (const match of styled.matchAll(/\x1b\[[0-9;]*m/g)) {
+	each(styled.matchAll(/\x1b\[[0-9;]*m/g), match => {
 		push(styled.slice(at, match.index));
 		at = match.index + match[0].length;
 		const token = opens.get(match[0]);
 		if (token) style = token;
 		else if (match[0] === "\x1b[39m" || match[0] === "\x1b[0m") style = undefined;
-	}
+	});
 	push(styled.slice(at));
 	return spans;
 }
@@ -95,12 +96,12 @@ const NUMERIC = /^[$€£]?\d[\d,]*(?:\.\d+)?%?$/;
 /** Read a styled report back into its blocks (see the module docs); blank lines only separate. */
 export function parseSessionReport(report: string, theme: Theme): ReportSection[] {
 	const sections: ReportSection[] = [{ entries: [] }];
-	for (const raw of report.split("\n")) {
-		if (!stripEscapes(raw).trim()) continue;
+	each(report.split("\n"), raw => {
+		if (!stripEscapes(raw).trim()) return;
 		const head = HEAD_LINE.exec(raw);
 		if (head) {
 			sections.push({ head: head[1]!.trim(), entries: [] });
-			continue;
+			return;
 		}
 		const pair = KV_LINE.exec(raw);
 		sections
@@ -110,7 +111,7 @@ export function parseSessionReport(report: string, theme: Theme): ReportSection[
 					? { key: pair[1]!, value: spansOf(pair[2]!, theme), text: stripEscapes(pair[2]!) }
 					: { line: spansOf(raw, theme) },
 			);
-	}
+	});
 	return sections.filter(section => section.head !== undefined || section.entries.length > 0);
 }
 
@@ -194,15 +195,15 @@ function entryRows(entries: readonly ReportEntry[], mono: boolean): JSXNode[] {
 		out.push(<kv role={mono ? "omp.info.kv" : "omp.info.names"} layout="grid" items={items} />);
 		items = [];
 	};
-	for (const entry of entries) {
+	each(entries, entry => {
 		if (!("key" in entry)) {
 			flush();
 			out.push(<text role="omp.info.note" wrap="word" spans={entry.line} />);
-			continue;
+			return;
 		}
 		const v = mono ? entry.value.map(part => ({ ...part, s: part.s ? `${part.s} mono` : "mono" })) : entry.value;
 		items.push({ k: mono ? sentenceCase(entry.key) : entry.key, v });
-	}
+	});
 	flush();
 	return out;
 }
@@ -223,7 +224,7 @@ function StatColumns(props: { readonly groups: readonly StatGroup[] }): JSXNode 
 		{ lines: 0, children: [] },
 		{ lines: 0, children: [] },
 	];
-	for (const group of props.groups) {
+	each(props.groups, group => {
 		const total = group.items.length > 1 ? group.items.find(entry => entry.k === "Total") : undefined;
 		const items = total ? group.items.filter(entry => entry !== total) : group.items;
 		// Ties go right, so the stacked order (left, then right) stays the report's.
@@ -235,7 +236,7 @@ function StatColumns(props: { readonly groups: readonly StatGroup[] }): JSXNode 
 				{total && <kv role="omp.info.total" layout="grid" items={[total]} />}
 			</section>,
 		);
-	}
+	});
 	return (
 		<row key="stats" role="omp.info.stats" align="start" wrap>
 			{columns
@@ -267,7 +268,7 @@ function reportGroups(parsed: readonly ReportSection[], context: SessionContextU
 		if (head === undefined) {
 			const identity: JSXNode[] = [];
 			const rest: JSXNode[] = [];
-			for (const entry of entries) {
+			each(entries, entry => {
 				if (!("key" in entry)) rest.push(<text role="omp.info.note" wrap="word" spans={entry.line} />);
 				else if (entry.key === "ID")
 					identity.unshift(<IdentityField label="ID" text={entry.text} style="mono" copy="Copy session ID" />);
@@ -284,7 +285,7 @@ function reportGroups(parsed: readonly ReportSection[], context: SessionContextU
 						<IdentityField label="Local" text={entry.text} style="path" copy={`Copy ${entry.text}`} />,
 					);
 				else rest.push(<kv role="omp.info.kv" items={[{ k: entry.key, v: entry.value }]} />);
-			}
+			});
 			if (identity.length > 0) {
 				out.push(
 					<col key="identity" role="omp.info.identity">

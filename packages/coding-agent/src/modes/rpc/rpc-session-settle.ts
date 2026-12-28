@@ -7,6 +7,7 @@ import { logger } from "@oh-my-pi/pi-utils";
 import type { AgentSession, AgentSessionEvent } from "../../session/agent-session";
 import { isSessionSettled, type SessionSettleState } from "../../session/session-settle";
 import type { RpcSessionSettledFrame } from "./rpc-types";
+import { BREAK, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Reports a turn the host side has decided to start but not yet admitted (for
@@ -184,13 +185,15 @@ export class RpcSessionSettleWatcher {
 		}
 		this.#checking = true;
 		try {
-			do {
+			await unfoldAsync(async () => {
 				this.#recheck = false;
 				// Two hops: prompt_result frames for this yield are written one macrotask
 				// after it, and session_settled must follow them.
 				await nextMacrotask();
 				await nextMacrotask();
-			} while (this.#recheck);
+
+				if (!this.#recheck) return BREAK;
+			});
 			// No await from here to the frame, so no hold can open in between.
 			if (this.#holds > 0 || !this.#active) return;
 			if (this.#session.isSessionTransitioning || !isSessionSettled(this.#session, this.#scheduledTurn)) {
