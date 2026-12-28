@@ -174,7 +174,7 @@ export class AgentRunCollector {
 	/** Record the tool names exposed on a single chat step. */
 	noteAvailableTools(tools: readonly { readonly name: string }[] | undefined): void {
 		if (!tools) return;
-		for (const tool of tools) this.#availableTools.add(tool.name);
+		tools.forEach(tool => this.#availableTools.add(tool.name));
 	}
 
 	beginChat(
@@ -325,7 +325,7 @@ export class AgentRunCollector {
 		const unavailableReasons = new Set<string>();
 		const errorsByType: Record<string, number> = {};
 
-		for (const chat of this.#chats) {
+		this.#chats.forEach(chat => {
 			chatLatency += chat.latencyMs;
 			inputTokens += chat.inputTokens;
 			outputTokens += chat.outputTokens;
@@ -337,7 +337,7 @@ export class AgentRunCollector {
 			if (chat.costUsd != null) estimatedUsd += chat.costUsd;
 			if (chat.costUnavailableReason) unavailableReasons.add(chat.costUnavailableReason);
 			if (chat.errorType) errorsByType[chat.errorType] = (errorsByType[chat.errorType] ?? 0) + 1;
-		}
+		});
 
 		const byName: Record<string, ToolCounters> = {};
 		const counts: Record<ToolStatus, number> = {
@@ -349,7 +349,7 @@ export class AgentRunCollector {
 			aborted: 0,
 		};
 		let toolLatency = 0;
-		for (const tool of this.#tools) {
+		this.#tools.forEach(tool => {
 			counts[tool.status] += 1;
 			toolLatency += tool.latencyMs;
 			const existing = byName[tool.toolName] ?? {
@@ -373,10 +373,12 @@ export class AgentRunCollector {
 				totalLatencyMs: existing.totalLatencyMs + tool.latencyMs,
 			};
 			if (tool.errorType) errorsByType[tool.errorType] = (errorsByType[tool.errorType] ?? 0) + 1;
-		}
+		});
 
 		let errorTotal = 0;
-		for (const v of Object.values(errorsByType)) errorTotal += v;
+		Object.values(errorsByType).forEach(v => {
+			errorTotal += v;
+		});
 
 		return {
 			chats: {
@@ -474,12 +476,12 @@ export function aggregateAgentRunSummaries(summaries: readonly AgentRunSummary[]
 	let errorsTotal = 0;
 	let stepCount = 0;
 
-	for (const s of summaries) {
+	summaries.forEach(s => {
 		chatTotal += s.chats.total;
 		chatLatency += s.chats.totalLatencyMs;
-		for (const [reason, count] of Object.entries(s.chats.byStopReason)) {
+		Object.entries(s.chats.byStopReason).forEach(([reason, count]) => {
 			byStopReason[reason] = (byStopReason[reason] ?? 0) + count;
-		}
+		});
 
 		toolTotal += s.tools.total;
 		toolOk += s.tools.ok;
@@ -489,7 +491,7 @@ export function aggregateAgentRunSummaries(summaries: readonly AgentRunSummary[]
 		toolTimeout += s.tools.timeout;
 		toolAborted += s.tools.aborted;
 		toolLatency += s.tools.totalLatencyMs;
-		for (const [name, counters] of Object.entries(s.tools.byName)) {
+		Object.entries(s.tools.byName).forEach(([name, counters]) => {
 			const existing = byName[name];
 			byName[name] = existing
 				? {
@@ -503,7 +505,7 @@ export function aggregateAgentRunSummaries(summaries: readonly AgentRunSummary[]
 						totalLatencyMs: existing.totalLatencyMs + counters.totalLatencyMs,
 					}
 				: counters;
-		}
+		});
 
 		inputTokens += s.usage.inputTokens;
 		outputTokens += s.usage.outputTokens;
@@ -513,14 +515,14 @@ export function aggregateAgentRunSummaries(summaries: readonly AgentRunSummary[]
 		totalTokens += s.usage.totalTokens;
 
 		estimatedUsd += s.cost.estimatedUsd;
-		for (const r of s.cost.unavailableReasons) unavailableReasons.add(r);
+		s.cost.unavailableReasons.forEach(r => unavailableReasons.add(r));
 
-		for (const [type, count] of Object.entries(s.errors.byType)) {
+		Object.entries(s.errors.byType).forEach(([type, count]) => {
 			errorsByType[type] = (errorsByType[type] ?? 0) + count;
-		}
+		});
 		errorsTotal += s.errors.total;
 		stepCount += s.stepCount;
-	}
+	});
 
 	return {
 		chats: { total: chatTotal, byStopReason: sortedRecord(byStopReason), totalLatencyMs: chatLatency },
@@ -550,12 +552,12 @@ export function aggregateAgentRunCoverage(coverages: readonly AgentRunCoverage[]
 	const invoked = new Set<string>();
 	const models = new Set<string>();
 	const providers = new Set<string>();
-	for (const c of coverages) {
-		for (const t of c.toolsAvailable) available.add(t);
-		for (const t of c.toolsInvoked) invoked.add(t);
-		for (const m of c.modelsUsed) models.add(m);
-		for (const p of c.providersUsed) providers.add(p);
-	}
+	coverages.forEach(c => {
+		c.toolsAvailable.forEach(t => available.add(t));
+		c.toolsInvoked.forEach(t => invoked.add(t));
+		c.modelsUsed.forEach(m => models.add(m));
+		c.providersUsed.forEach(p => providers.add(p));
+	});
 	const toolsAvailable = [...available].sort();
 	return {
 		toolsAvailable,
@@ -626,6 +628,10 @@ export class ToolCallBlockedError extends Error {
 /** Return a new object whose own keys are listed in ascending order. */
 function sortedRecord<V>(record: Record<string, V>): Record<string, V> {
 	const out: Record<string, V> = {};
-	for (const key of Object.keys(record).sort()) out[key] = record[key];
+	Object.keys(record)
+		.sort()
+		.forEach(key => {
+			out[key] = record[key];
+		});
 	return out;
 }

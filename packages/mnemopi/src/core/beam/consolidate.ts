@@ -10,6 +10,7 @@ import { clipHead } from "../text-window";
 import { clampVeracity, VERACITY_WEIGHTS, type Veracity, VeracityConsolidator } from "../veracity-consolidation";
 import { authorFilter, scheduleEmbedding } from "./helpers";
 import type { BeamMemoryState, BeamStats, JsonValue, MemoriaRetrieveResult, Metadata, SleepResult } from "./types";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 type Row = Record<string, unknown>;
 
@@ -118,7 +119,7 @@ function splitSleepItems(beam: BeamMemoryState, source: string, items: readonly 
 	let current: Row[] = [];
 	let currentChars = 0;
 
-	for (const item of items) {
+	each(items, item => {
 		const contentChars = (rowValue(item, "content") ?? "").length;
 		const separatorChars = current.length === 0 ? 0 : SLEEP_SUMMARY_SEPARATOR.length;
 		if (current.length > 0 && currentChars + separatorChars + contentChars > joinedLimit) {
@@ -128,7 +129,7 @@ function splitSleepItems(beam: BeamMemoryState, source: string, items: readonly 
 		}
 		current.push(item);
 		currentChars += (current.length === 1 ? 0 : SLEEP_SUMMARY_SEPARATOR.length) + contentChars;
-	}
+	});
 	if (current.length > 0) chunks.push({ items: current, originalChars: currentChars });
 	return chunks;
 }
@@ -191,9 +192,9 @@ function aggregateEpisodicVeracity(sourceVeracities: readonly string[]): Episodi
 	let winner: EpisodicVeracity | null = null;
 	let maxCount = 0;
 	const counts = new Map<EpisodicVeracity, number>();
-	for (const raw of sourceVeracities) {
+	each(sourceVeracities, raw => {
 		const value = clampEpisodicVeracity(raw);
-		if (value === "unknown") continue;
+		if (value === "unknown") return;
 		const count = (counts.get(value) ?? 0) + 1;
 		counts.set(value, count);
 		if (
@@ -203,10 +204,13 @@ function aggregateEpisodicVeracity(sourceVeracities: readonly string[]): Episodi
 			winner = value;
 			maxCount = count;
 		}
-	}
+	});
 	if (winner !== null) return winner;
-	for (const raw of sourceVeracities) {
-		if (clampEpisodicVeracity(raw) === "unknown") return "unknown";
+	{
+		const walked = first(sourceVeracities, (raw): Returned<EpisodicVeracity> | undefined => {
+			if (clampEpisodicVeracity(raw) === "unknown") return returning("unknown");
+		});
+		if (walked) return walked.value;
 	}
 	return "unknown";
 }
@@ -444,7 +448,7 @@ export function backfillConsolidatedFacts(beam: BeamMemoryState, consolidator: V
 		.all() as { subject: string; predicate: string; object: string; source: string }[];
 	if (rows.length === 0) return 0;
 	consolidator.serializedWrite(() => {
-		for (const row of rows) {
+		each(rows, row => {
 			consolidator.consolidateFact(
 				row.subject,
 				row.predicate,
@@ -452,7 +456,7 @@ export function backfillConsolidatedFacts(beam: BeamMemoryState, consolidator: V
 				sourceMemoryVeracity(beam, row.source),
 				row.source,
 			);
-		}
+		});
 	});
 	return rows.length;
 }
@@ -570,54 +574,29 @@ export function detectLanguage(_beam: BeamMemoryState, text: string): string {
 	if (russianChars >= 2) {
 		const markers = new Set(["я", "ты", "он", "она", "мы", "вы", "они", "не", "на", "что", "как", "это"]);
 		let hits = 0;
-		for (const word of lower.split(/\s+/)) if (markers.has(word)) hits++;
+		each(lower.split(/\s+/), word => {
+			if (markers.has(word)) hits++;
+		});
 		if (hits >= 2) return "ru";
 	}
 	if (/[äöüß]/.test(lower)) return "de";
 	const words = new Set(lower.match(/[\p{L}\p{N}_]+/gu) ?? []);
 	let german = 0;
-	for (const marker of [
-		"ich",
-		"du",
-		"wir",
-		"ist",
-		"nicht",
-		"für",
-		"und",
-		"der",
-		"die",
-		"das",
-		"ein",
-		"eine",
-		"habe",
-		"bin",
-		"sind",
-	]) {
-		if (words.has(marker)) german++;
-	}
+	each(
+		["ich", "du", "wir", "ist", "nicht", "für", "und", "der", "die", "das", "ein", "eine", "habe", "bin", "sind"],
+		marker => {
+			if (words.has(marker)) german++;
+		},
+	);
 	if (german >= 2) return "de";
 	if (/[ñáéíóúü¿¡]/.test(lower)) return "es";
 	let spanish = 0;
-	for (const marker of [
-		"y",
-		"de",
-		"por",
-		"con",
-		"para",
-		"que",
-		"qué",
-		"como",
-		"el",
-		"la",
-		"un",
-		"una",
-		"mi",
-		"tu",
-		"soy",
-		"estoy",
-	]) {
-		if (words.has(marker)) spanish++;
-	}
+	each(
+		["y", "de", "por", "con", "para", "que", "qué", "como", "el", "la", "un", "una", "mi", "tu", "soy", "estoy"],
+		marker => {
+			if (words.has(marker)) spanish++;
+		},
+	);
 	return spanish >= 3 ? "es" : "en";
 }
 type StoreFactStringOptions = {
@@ -634,10 +613,10 @@ export function storeFactStrings(
 ): number {
 	const routeHeuristicCategories = options.routeHeuristicCategories ?? true;
 	let stored = 0;
-	for (const fact of facts) {
+	each(facts, fact => {
 		insertFactRows(beam, messageIdx, "entity", "fact", fact, fact, importance, sourceMemoryId);
 		stored++;
-		if (!routeHeuristicCategories) continue;
+		if (!routeHeuristicCategories) return;
 		const pref = /^The user (prefers|dislikes) (.+)$/i.exec(fact);
 		if (pref?.[2]) {
 			insertPreference(beam, messageIdx, fact, pref[2], sourceMemoryId);
@@ -646,7 +625,7 @@ export function storeFactStrings(
 		if (instruction?.[1]) {
 			insertInstruction(beam, messageIdx, instruction[1], fact, sourceMemoryId);
 		}
-	}
+	});
 	return stored;
 }
 
@@ -668,18 +647,18 @@ export function storeExtractedFactCategories(
 	stored += storeFactStrings(beam, extracted.timelines, messageIdx, sourceMemoryId, importance, {
 		routeHeuristicCategories: false,
 	});
-	for (const instruction of extracted.instructions) {
+	each(extracted.instructions, instruction => {
 		insertInstruction(beam, messageIdx, instruction, instruction, sourceMemoryId);
-	}
-	for (const preference of extracted.preferences) {
+	});
+	each(extracted.preferences, preference => {
 		insertPreference(beam, messageIdx, preference, null, sourceMemoryId);
-	}
-	for (const timeline of extracted.timelines) {
+	});
+	each(extracted.timelines, timeline => {
 		insertTimeline(beam, messageIdx, timelineDate(timeline), timeline, sourceMemoryId);
-	}
-	for (const triple of extracted.kg) {
+	});
+	each(extracted.kg, triple => {
 		insertKg(beam, messageIdx, triple.subject, triple.predicate, triple.object, sourceMemoryId);
-	}
+	});
 	return stored;
 }
 export function extractAndStoreFacts(
@@ -700,61 +679,73 @@ export function extractAndStoreFacts(
 	};
 	const text = String(content ?? "");
 	if (text.length > PATTERN_FACT_EXTRACTION_MAX_INPUT_CHARS) return counts;
-	for (const match of text.matchAll(
-		/(\d+(?:[.,]\d+)?)\s*(ms|sec|seconds?|minutes?|hours?|days?|weeks?|months?|%|KB|MB|GB|TB|rows?|columns?|roles?|features?|bugs?|commits?|cards?|users?|items?|tests?|APIs?|endpoints?|sprints?|tickets?)\b/gi,
-	)) {
-		const rawUnit = match[2] ?? "";
-		let unit = rawUnit.toLowerCase();
-		if (unit.endsWith("s") && !unit.endsWith("ms")) unit = unit.slice(0, -1);
-		// The naive fixed 50-char lookbehind can cross a markdown table cell, a code fence, or
-		// a sentence boundary and glue unrelated words into one underscore-joined key (e.g.
-		// "iam-role_smrx/sm-secrets_ssm-parameters_api" -> "2api" from a table row, or
-		// "cadence_90/60/5_30-_second" from a run-on list). Clamping the window to start after
-		// the nearest preceding structural boundary -- newline, table pipe, sentence-ending
-		// punctuation, or a backtick -- keeps the phrase within one cell/sentence/line, matching
-		// what a human would read as "the words right before this number" rather than 50 raw
-		// characters regardless of what they cross.
-		//
-		// A bare `.` is NOT always a sentence boundary: "v1.2", "3.14", "18.0.8" all contain
-		// dots that are part of a version/decimal number, not sentence punctuation. Only count
-		// `.`/`!`/`?` as a boundary when followed by whitespace or the end of the window -- i.e.
-		// it actually ends a sentence.
-		const windowStart = Math.max(0, (match.index ?? 0) - 50);
-		let window = text.slice(windowStart, match.index ?? 0);
-		const boundaryMatch = /\n|\||`|[.!?](?=\s|$)|;/g;
-		let lastBoundary = -1;
-		for (let m = boundaryMatch.exec(window); m; m = boundaryMatch.exec(window)) lastBoundary = m.index;
-		if (lastBoundary !== -1) window = window.slice(lastBoundary + 1);
-		const prefixWords = window
-			.replace(/`[^`]*`/g, " ")
-			.split(/\s+/)
-			.map(w => w.replace(/[^\p{L}\p{N}-]/gu, ""))
-			.filter(
-				w =>
-					w.length > 2 &&
-					/\p{L}/u.test(w) &&
-					!/^(the|and|for|was|of|to|an?|in|on|at|by|is|are|has|had|not|but|or)$/i.test(w),
-			)
-			.slice(-3)
-			.join("_")
-			.toLowerCase();
-		let key = prefixWords === "" ? unit : `${prefixWords}_${unit}`;
-		if (unit === "%") key = prefixWords === "" ? "pct" : `${prefixWords}_pct`;
-		insertFactRows(
-			beam,
-			messageIdx,
-			"metric",
-			key,
-			`${match[1]}${rawUnit}`,
-			contextSnippet(text, match.index ?? 0),
-			0.65,
-			sourceMemoryId,
-		);
-		counts.metric++;
-		if (counts.metric >= 10) break;
-	}
+	first(
+		text.matchAll(
+			/(\d+(?:[.,]\d+)?)\s*(ms|sec|seconds?|minutes?|hours?|days?|weeks?|months?|%|KB|MB|GB|TB|rows?|columns?|roles?|features?|bugs?|commits?|cards?|users?|items?|tests?|APIs?|endpoints?|sprints?|tickets?)\b/gi,
+		),
+		match => {
+			const rawUnit = match[2] ?? "";
+			let unit = rawUnit.toLowerCase();
+			if (unit.endsWith("s") && !unit.endsWith("ms")) unit = unit.slice(0, -1);
+			// The naive fixed 50-char lookbehind can cross a markdown table cell, a code fence, or
+			// a sentence boundary and glue unrelated words into one underscore-joined key (e.g.
+			// "iam-role_smrx/sm-secrets_ssm-parameters_api" -> "2api" from a table row, or
+			// "cadence_90/60/5_30-_second" from a run-on list). Clamping the window to start after
+			// the nearest preceding structural boundary -- newline, table pipe, sentence-ending
+			// punctuation, or a backtick -- keeps the phrase within one cell/sentence/line, matching
+			// what a human would read as "the words right before this number" rather than 50 raw
+			// characters regardless of what they cross.
+			//
+			// A bare `.` is NOT always a sentence boundary: "v1.2", "3.14", "18.0.8" all contain
+			// dots that are part of a version/decimal number, not sentence punctuation. Only count
+			// `.`/`!`/`?` as a boundary when followed by whitespace or the end of the window -- i.e.
+			// it actually ends a sentence.
+			const windowStart = Math.max(0, (match.index ?? 0) - 50);
+			let window = text.slice(windowStart, match.index ?? 0);
+			const boundaryMatch = /\n|\||`|[.!?](?=\s|$)|;/g;
+			let lastBoundary = -1;
+			{
+				let m = boundaryMatch.exec(window);
+				const spin = (budget: number): Break | undefined => {
+					if (!m) return BREAK;
+					lastBoundary = m.index;
+					m = boundaryMatch.exec(window);
+					return budget === 0 ? undefined : spin(budget - 1);
+				};
+				unfold(() => spin(64));
+			}
+			if (lastBoundary !== -1) window = window.slice(lastBoundary + 1);
+			const prefixWords = window
+				.replace(/`[^`]*`/g, " ")
+				.split(/\s+/)
+				.map(w => w.replace(/[^\p{L}\p{N}-]/gu, ""))
+				.filter(
+					w =>
+						w.length > 2 &&
+						/\p{L}/u.test(w) &&
+						!/^(the|and|for|was|of|to|an?|in|on|at|by|is|are|has|had|not|but|or)$/i.test(w),
+				)
+				.slice(-3)
+				.join("_")
+				.toLowerCase();
+			let key = prefixWords === "" ? unit : `${prefixWords}_${unit}`;
+			if (unit === "%") key = prefixWords === "" ? "pct" : `${prefixWords}_pct`;
+			insertFactRows(
+				beam,
+				messageIdx,
+				"metric",
+				key,
+				`${match[1]}${rawUnit}`,
+				contextSnippet(text, match.index ?? 0),
+				0.65,
+				sourceMemoryId,
+			);
+			counts.metric++;
+			if (counts.metric >= 10) return BREAK;
+		},
+	);
 
-	for (const match of text.matchAll(/\b(\d{4}-\d{2}-\d{2})\b/g)) {
+	each(text.matchAll(/\b(\d{4}-\d{2}-\d{2})\b/g), match => {
 		const date = match[1] ?? "";
 		const ctx = contextSnippet(text, match.index ?? 0, 100);
 		insertFactRows(beam, messageIdx, "date", "iso_date", date, ctx, 0.5, sourceMemoryId);
@@ -763,11 +754,11 @@ export function extractAndStoreFacts(
 			insertTimeline(beam, messageIdx, date, ctx, sourceMemoryId);
 			counts.timeline++;
 		}
-	}
+	});
 
-	for (const match of text.matchAll(VERSION_CANDIDATE)) {
+	each(text.matchAll(VERSION_CANDIDATE), match => {
 		const value = match[1] ?? "";
-		if (!isVersionMention(text, value, match.index ?? 0)) continue;
+		if (!isVersionMention(text, value, match.index ?? 0)) return;
 		insertFactRows(
 			beam,
 			messageIdx,
@@ -779,15 +770,13 @@ export function extractAndStoreFacts(
 			sourceMemoryId,
 		);
 		counts.version++;
-	}
+	});
 
 	counts.entity += storeFactStrings(beam, heuristicExtractFacts(text), messageIdx, sourceMemoryId);
 
-	for (const match of text.matchAll(
-		/\b([A-Z][A-Za-z0-9_-]{2,})\s+(?:is|uses|runs|owns|depends on)\s+([^.!?;]{2,80})/g,
-	)) {
+	each(text.matchAll(/\b([A-Z][A-Za-z0-9_-]{2,})\s+(?:is|uses|runs|owns|depends on)\s+([^.!?;]{2,80})/g), match => {
 		insertKg(beam, messageIdx, match[1] ?? "", "related_to", compactWhitespace(match[2] ?? ""), sourceMemoryId);
-	}
+	});
 	if (/\b(no longer|not|never|don't|do not|isn't|wasn't)\b/i.test(text)) counts.negation++;
 	if (/\b(decided|decision|choose|chose|approved|rejected)\b/i.test(text)) counts.decision++;
 	return counts;
@@ -866,11 +855,23 @@ function searchMemoria(
 	const clause = `(${search.columns.map(column => `${column} LIKE ? ESCAPE '\\'`).join(" OR ")})`;
 	const clauses: string[] = [];
 	const params: SQLQueryBindings[] = [sourceSession(beam)];
-	for (const token of makeQuestionTokens(query)) {
+	each(makeQuestionTokens(query), token => {
 		clauses.push(clause);
 		const like = `%${escapeLike(token)}%`;
-		for (let i = 0; i < search.columns.length; i++) params.push(like);
-	}
+		{
+			let cursor = 0;
+			const spin2 = (i: number, budget2: number): Break | undefined => {
+				if (!(i < search.columns.length)) return BREAK;
+				params.push(like);
+				if (budget2 === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin2(i + 1, budget2 - 1);
+			};
+			unfold(() => spin2(cursor, 64));
+		}
+	});
 	const where = clauses.length === 0 ? "1=1" : clauses.join(" OR ");
 	params.push(topK);
 	const results = asRows(
@@ -914,17 +915,14 @@ export function getEpisodicStats(
 export function getMemoriaStats(beam: BeamMemoryState): BeamStats {
 	const stats: Record<string, number> = Object.create(null);
 	let total = 0;
-	for (const table of [
-		"memoria_facts",
-		"memoria_timelines",
-		"memoria_kg",
-		"memoria_instructions",
-		"memoria_preferences",
-	] as const) {
-		const count = (beam.db.query(`SELECT COUNT(*) AS count FROM ${table}`).get() as { count: number }).count;
-		stats[table] = count;
-		total += count;
-	}
+	each(
+		["memoria_facts", "memoria_timelines", "memoria_kg", "memoria_instructions", "memoria_preferences"] as const,
+		table => {
+			const count = (beam.db.query(`SELECT COUNT(*) AS count FROM ${table}`).get() as { count: number }).count;
+			stats[table] = count;
+			total += count;
+		},
+	);
 	return { count: total, ...stats };
 }
 function extractKeySignal(content: string, maxChars: number): string {
@@ -940,13 +938,13 @@ function extractKeySignal(content: string, maxChars: number): string {
 	scored.sort((a, b) => b.score - a.score || a.idx - b.idx);
 	const selected: typeof scored = [];
 	let used = 0;
-	for (const item of scored) {
+	first(scored, item => {
 		const next = item.sentence.trim();
-		if (used + next.length + 1 > maxChars && selected.length > 0) continue;
+		if (used + next.length + 1 > maxChars && selected.length > 0) return;
 		selected.push(item);
 		used += next.length + 1;
-		if (used >= maxChars) break;
-	}
+		if (used >= maxChars) return BREAK;
+	});
 	selected.sort((a, b) => a.idx - b.idx);
 	const text = selected.map(s => s.sentence.trim()).join(" ");
 	return text.length <= maxChars ? text : `${text.slice(0, Math.max(0, maxChars - 6)).trim()} [...]`;
@@ -966,10 +964,10 @@ function demoteEpisodicRows(
 	compress: (content: string) => string,
 ): number {
 	let failed = 0;
-	for (const row of rows) {
+	each(rows, row => {
 		const id = rowValue(row, "id");
 		const content = rowValue(row, "content") ?? "";
-		if (!id) continue;
+		if (!id) return;
 		const compressed = compress(content);
 		beam.db.run("SAVEPOINT degrade_episodic");
 		try {
@@ -986,7 +984,7 @@ function demoteEpisodicRows(
 			beam.db.run("RELEASE degrade_episodic");
 			failed++;
 		}
-	}
+	});
 	return failed;
 }
 
@@ -1120,26 +1118,26 @@ export function sleep(beam: BeamMemoryState, dryRun = false): SleepResult {
 	}
 
 	const grouped = new Map<string, Row[]>();
-	for (const row of rows) {
+	each(rows, row => {
 		const source = rowValue(row, "source") ?? "unknown";
 		const group = grouped.get(source);
 		if (group) group.push(row);
 		else grouped.set(source, [row]);
-	}
+	});
 
 	const consolidatedIds: string[] = [];
 	let summariesCreated = 0;
 	let encodedItems = 0;
-	for (const [source, items] of grouped) {
-		for (const chunk of splitSleepItems(beam, source, items)) {
+	each(grouped, ([source, items]) => {
+		each(splitSleepItems(beam, source, items), chunk => {
 			const ids = chunk.items.map(item => rowValue(item, "id")).filter((id): id is string => id !== null);
 			let scope = "session";
 			let validUntil: string | null = null;
-			for (const item of chunk.items) {
+			each(chunk.items, item => {
 				if (rowValue(item, "scope") === "global") scope = "global";
 				const itemValidUntil = rowValue(item, "valid_until");
 				if (itemValidUntil && (validUntil === null || itemValidUntil < validUntil)) validUntil = itemValidUntil;
-			}
+			});
 			const sleepSummary = buildSleepSummary(beam, source, chunk);
 			encodedItems += sleepSummary.encodedItems;
 			const metadata: Metadata = { original_count: chunk.items.length, source, llm_used: false };
@@ -1159,8 +1157,8 @@ export function sleep(beam: BeamMemoryState, dryRun = false): SleepResult {
 			}
 			consolidatedIds.push(...ids);
 			summariesCreated++;
-		}
-	}
+		});
+	});
 	const method = encodedItems === 0 ? "verbatim" : encodedItems === consolidatedIds.length ? "aaak" : "mixed";
 	if (!dryRun) {
 		beam.db.run(
@@ -1217,7 +1215,7 @@ export function sleepAllSessions(beam: BeamMemoryState, dryRun = false): SleepRe
 	let items = 0;
 	let summaries = 0;
 	let consolidated = 0;
-	for (const row of sessions) {
+	each(sessions, row => {
 		const sessionId = rowValue(row, "session_id") ?? "default";
 		const scoped = Object.create(Object.getPrototypeOf(beam)) as BeamMemoryState;
 		Object.assign(scoped, beam, { sessionId, channelId: sessionId });
@@ -1228,7 +1226,7 @@ export function sleepAllSessions(beam: BeamMemoryState, dryRun = false): SleepRe
 		if (result.status === "consolidated" || result.status === "dry_run") consolidated++;
 		items += Number(result.items_consolidated ?? 0);
 		summaries += Number(result.summaries_created ?? 0);
-	}
+	});
 	const degradation = degradeEpisodic(beam, dryRun);
 	return {
 		dry_run: dryRun,

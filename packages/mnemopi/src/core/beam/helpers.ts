@@ -4,6 +4,7 @@ import { sha256Hex16 } from "../../util/ids";
 import { currentEmbeddingModel, embed } from "../embeddings";
 import { getMnemopiRuntimeOptions, mnemopiDebugEnabled, withMnemopiRuntimeOptions } from "../runtime-options";
 import type { BeamMemoryState } from "./types";
+import { type Break, BREAK, each, returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 function tableExists(db: Database, table: string): boolean {
 	try {
@@ -107,7 +108,7 @@ const INSERT_LIVE_EMBEDDING_SQL = `
 export function insertLiveEmbeddings(db: Database, rows: readonly StagedEmbedding[], model: string): number {
 	using insertEmbedding = db.prepare(INSERT_LIVE_EMBEDDING_SQL);
 	let committed = 0;
-	for (const row of rows) {
+	each(rows, row => {
 		const result = insertEmbedding.run(
 			row.memoryId,
 			row.json,
@@ -118,7 +119,7 @@ export function insertLiveEmbeddings(db: Database, rows: readonly StagedEmbeddin
 			row.content,
 		);
 		committed += result.changes;
-	}
+	});
 	return committed;
 }
 
@@ -137,7 +138,9 @@ export function recordRefusedEmbeddings(db: Database, items: readonly EmbedItem[
 	using statement = db.prepare(
 		"INSERT OR REPLACE INTO embedding_refusals(memory_id, model, content_digest) VALUES (?, ?, ?)",
 	);
-	for (const item of items) statement.run(item.memoryId, model, embeddedTextDigest(item.content));
+	each(items, item => {
+		statement.run(item.memoryId, model, embeddedTextDigest(item.content));
+	});
 }
 
 async function runEmbedding(beam: BeamMemoryState, items: readonly EmbedItem[]): Promise<void> {
@@ -149,19 +152,42 @@ async function runEmbedding(beam: BeamMemoryState, items: readonly EmbedItem[]):
 		const model = currentEmbeddingModel();
 		const staged: StagedEmbedding[] = [];
 		const refused: EmbedItem[] = [];
-		for (let i = 0; i < items.length; i += 1) {
-			const vector = matrix[i];
-			const item = items[i];
-			if (vector === undefined || item === undefined) continue;
-			if (vector === null) {
-				refused.push(item);
-				continue;
-			}
-			staged.push({
-				memoryId: item.memoryId,
-				content: item.content,
-				json: JSON.stringify(Array.from(vector)),
-			});
+		{
+			let cursor = 0;
+			const spin = (i: number, budget: number): Break | undefined => {
+				if (!(i < items.length)) return BREAK;
+				const vector = matrix[i];
+				const item = items[i];
+				if (vector === undefined || item === undefined) {
+					if (budget === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin(i + 1, budget - 1);
+				}
+				if (vector === null) {
+					refused.push(item);
+					{
+						if (budget === 0) {
+							cursor = i + 1;
+							return;
+						}
+						return spin(i + 1, budget - 1);
+					}
+				}
+				staged.push({
+					memoryId: item.memoryId,
+					content: item.content,
+					json: JSON.stringify(Array.from(vector)),
+				});
+
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 		const committed = beam.db.transaction(() => {
 			recordRefusedEmbeddings(beam.db, refused, model);
@@ -185,17 +211,27 @@ export function scheduleEmbedding(
 	const cleaned = items.filter(item => item.content.trim() !== "");
 	if (cleaned.length === 0) return;
 	const task = withMnemopiRuntimeOptions(getMnemopiRuntimeOptions(), async () => {
-		for (let offset = 0; offset < cleaned.length; offset += commitBatchSize) {
-			const batch = cleaned.length <= commitBatchSize ? cleaned : cleaned.slice(offset, offset + commitBatchSize);
-			try {
-				await runEmbedding(beam, batch);
-			} catch (error) {
-				// Stop if persistence fails (e.g. the store closed). The next open finds the missing rows.
-				logger[mnemopiDebugEnabled() ? "warn" : "debug"]("mnemopi: background embedding failed", {
-					itemCount: batch.length,
-					error: String(error),
+		{
+			let offset = 0;
+			{
+				const walked = await unfoldAsync(async () => {
+					if (!(offset < cleaned.length)) return BREAK;
+					const batch =
+						cleaned.length <= commitBatchSize ? cleaned : cleaned.slice(offset, offset + commitBatchSize);
+					try {
+						await runEmbedding(beam, batch);
+					} catch (error) {
+						// Stop if persistence fails (e.g. the store closed). The next open finds the missing rows.
+						logger[mnemopiDebugEnabled() ? "warn" : "debug"]("mnemopi: background embedding failed", {
+							itemCount: batch.length,
+							error: String(error),
+						});
+						return returning(undefined);
+					}
+
+					offset += commitBatchSize;
 				});
-				return;
+				if (walked !== undefined && walked !== BREAK) return walked.value;
 			}
 		}
 	});

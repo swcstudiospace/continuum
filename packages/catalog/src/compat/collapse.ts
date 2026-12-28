@@ -39,6 +39,16 @@ import { resolveModelPolicy } from "./resolve";
 import { parseRevision, parseRevisionConstraint, type RevisionTerm, revisionSatisfies } from "./revision";
 import { collapseVariantId, collapseVocabulary, stripThinkingVariantSuffix } from "./taxonomy";
 import { type CompiledVariantFamily, REVISION_PLACEHOLDER } from "./types";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const VARIANT_ROUTING_KEYS: readonly (Effort | "off")[] = ["off", ...STANDARD_EFFORTS];
 const DEFAULT_PAIR_EFFORTS: readonly Effort[] = [Effort.Minimal, Effort.Low, Effort.Medium, Effort.High];
@@ -158,7 +168,7 @@ function tierFamily(
 ): EffortVariantFamily {
 	const routing: Partial<Record<Effort | "off", string>> = {};
 	if (routes.off) routing.off = routes.off;
-	for (const effort of efforts) {
+	each(efforts, effort => {
 		switch (effort) {
 			case Effort.Minimal:
 				if (routes.minimal) routing[effort] = routes.minimal;
@@ -179,7 +189,7 @@ function tierFamily(
 				if (routes.max) routing[effort] = routes.max;
 				break;
 		}
-	}
+	});
 	const members = [
 		routes.off,
 		routes.minimal,
@@ -261,10 +271,10 @@ function instantiateTemplate(template: VariantFamilyTemplate, rev: string): Effo
 	const fill = (id: string): string => id.replaceAll(REVISION_PLACEHOLDER, rev);
 	const source = template.family;
 	const routing: Partial<Record<Effort | "off", string>> = {};
-	for (const effort of VARIANT_ROUTING_KEYS) {
+	each(VARIANT_ROUTING_KEYS, effort => {
 		const target = source.routing[effort];
 		if (target !== undefined) routing[effort] = fill(target);
-	}
+	});
 	const family: EffortVariantFamily = {
 		...source,
 		id: fill(source.id),
@@ -283,14 +293,29 @@ function instantiateTemplate(template: VariantFamilyTemplate, rev: string): Effo
  * undefined when no template matches or the revision is out of range.
  */
 function templateFamilyFor(templates: readonly VariantFamilyTemplate[], id: string): EffortVariantFamily | undefined {
-	for (const template of templates) {
-		const match = template.pattern.exec(id);
-		if (match === null) continue;
-		let rev: string | undefined;
-		for (let group = 1; group < match.length && rev === undefined; group++) rev = match[group];
-		if (rev === undefined) continue;
-		const family = instantiateTemplate(template, rev);
-		if (family !== undefined) return family;
+	{
+		const walked = firstKernel(templates, (template): Returned<EffortVariantFamily | undefined> | undefined => {
+			const match = template.pattern.exec(id);
+			if (match === null) return;
+			let rev: string | undefined;
+			{
+				let cursor = 1;
+				const spin = (group: number, budget: number): Break | undefined => {
+					if (!(group < match.length && rev === undefined)) return BREAK;
+					rev = match[group];
+					if (budget === 0) {
+						cursor = group + 1;
+						return;
+					}
+					return spin(group + 1, budget - 1);
+				};
+				unfold(() => spin(cursor, 64));
+			}
+			if (rev === undefined) return;
+			const family = instantiateTemplate(template, rev);
+			if (family !== undefined) return returning(family);
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -303,14 +328,16 @@ function instantiateTemplates(table: VariantCollapseTable, ids: Iterable<string>
 	const templates = table.templates;
 	if (templates === undefined || templates.length === 0) return [];
 	const seen = new Set<string>();
-	for (const family of table.families) seen.add(family.id);
+	each(table.families, family => {
+		seen.add(family.id);
+	});
 	const out: EffortVariantFamily[] = [];
-	for (const id of ids) {
+	each(ids, id => {
 		const family = templateFamilyFor(templates, id);
-		if (family === undefined || seen.has(family.id)) continue;
+		if (family === undefined || seen.has(family.id)) return;
 		seen.add(family.id);
 		out.push(family);
-	}
+	});
 	return out;
 }
 
@@ -321,18 +348,18 @@ function buildCompiledTables(): Readonly<Record<string, VariantCollapseTable>> {
 		string,
 		{ families: EffortVariantFamily[]; templates?: VariantFamilyTemplate[]; providerAliases?: Record<string, string> }
 	> = {};
-	for (const compiled of variantFamilies) {
+	each(variantFamilies, compiled => {
 		const table = (tables[compiled.provider] ??= { families: [] });
 		if (compiled.id.includes(REVISION_PLACEHOLDER)) {
 			(table.templates ??= []).push(compiledTemplate(compiled));
 		} else {
 			table.families.push(compiledFamily(compiled));
 		}
-	}
-	for (const [provider, aliases] of Object.entries(providerAliases)) {
+	});
+	each(Object.entries(providerAliases), ([provider, aliases]) => {
 		tables[provider] ??= { families: [] };
 		tables[provider].providerAliases = aliases;
-	}
+	});
 	return tables;
 }
 
@@ -366,16 +393,19 @@ function collapsedCursorLogicalMatches<TSpec extends VariantSpecLike>(
 ): boolean {
 	const routing = spec.thinking?.effortRouting;
 	if (!routing) return false;
-	for (const member of members) {
-		if (spec.requestModelId === member.spec.id) continue;
-		let matched = false;
-		for (const effort of VARIANT_ROUTING_KEYS) {
-			if (routing[effort] === member.spec.id) {
-				matched = true;
-				break;
-			}
-		}
-		if (!matched) return false;
+	{
+		const walked1 = firstKernel(members, (member): Returned<boolean> | undefined => {
+			if (spec.requestModelId === member.spec.id) return;
+			let matched = false;
+			firstKernel(VARIANT_ROUTING_KEYS, effort => {
+				if (routing[effort] === member.spec.id) {
+					matched = true;
+					return BREAK;
+				}
+			});
+			if (!matched) return returning(false);
+		});
+		if (walked1) return walked1.value;
 	}
 	return true;
 }
@@ -391,14 +421,14 @@ function deriveCursorEffortFamilies<TSpec extends VariantSpecLike>(specs: readon
 	const groups = new Map<string, CursorTierMember<TSpec>[]>();
 	const candidateBases = new Set<string>();
 
-	for (const spec of specs) {
+	each(specs, spec => {
 		if (!byId.has(spec.id)) byId.set(spec.id, spec);
 		const match = CURSOR_TIER_ID_PATTERN.exec(spec.id);
-		if (!match) continue;
+		if (!match) return;
 		const baseId = match[1];
 		const tier = CURSOR_TIER_BY_TOKEN[match[2] ?? ""];
 		const fast = match[3] !== undefined;
-		if (!baseId || !tier) continue;
+		if (!baseId || !tier) return;
 		const member = { baseId, fast, spec, tier };
 		const key = `${baseId}\0${fast ? "fast" : "standard"}`;
 		const group = groups.get(key);
@@ -408,12 +438,12 @@ function deriveCursorEffortFamilies<TSpec extends VariantSpecLike>(specs: readon
 			groups.set(key, [member]);
 		}
 		candidateBases.add(baseId);
-	}
+	});
 
 	const unsafeBases = new Set<string>();
-	for (const group of groups.values()) {
+	each(groups.values(), group => {
 		const first = group[0];
-		if (!first) continue;
+		if (!first) return;
 		const { baseId } = first;
 		const standardGroup = groups.get(`${baseId}\0standard`) ?? [];
 		const standardBase = byId.get(baseId);
@@ -436,12 +466,12 @@ function deriveCursorEffortFamilies<TSpec extends VariantSpecLike>(specs: readon
 		) {
 			unsafeBases.add(baseId);
 		}
-	}
+	});
 
 	const families: EffortVariantFamily[] = [];
-	for (const group of groups.values()) {
+	each(groups.values(), group => {
 		const first = group[0];
-		if (!first || group.length < 2 || unsafeBases.has(first.baseId)) continue;
+		if (!first || group.length < 2 || unsafeBases.has(first.baseId)) return;
 		if (
 			group.some(
 				member =>
@@ -454,26 +484,26 @@ function deriveCursorEffortFamilies<TSpec extends VariantSpecLike>(specs: readon
 					!Bun.deepEquals(member.spec.compat, first.spec.compat),
 			)
 		) {
-			continue;
+			return;
 		}
 
 		const routes: TierRoutes = {};
-		for (const member of group) {
+		each(group, member => {
 			if (member.tier === "none") {
 				routes.off = member.spec.id;
 			} else {
 				routes[member.tier] = member.spec.id;
 			}
-		}
+		});
 		const efforts = STANDARD_EFFORTS.filter(effort => routes[effort] !== undefined);
-		if (efforts.length === 0) continue;
+		if (efforts.length === 0) return;
 		const strippedName = first.spec.name
 			.replace(/\s+(extra-high|none|minimal|low|medium|high|xhigh|max)(\s+fast)?$/i, "")
 			.trim();
 		const baseName = strippedName === first.spec.id ? first.baseId : strippedName || first.baseId;
 		const suffix = first.fast ? "-fast" : "";
 		families.push(tierFamily(`${first.baseId}${suffix}`, `${baseName}${first.fast ? " Fast" : ""}`, routes, efforts));
-	}
+	});
 	return families;
 }
 
@@ -519,17 +549,17 @@ export function deriveThinkingPairFamilies<TSpec extends VariantSpecLike>(
 	provider?: string,
 ): EffortVariantFamily[] {
 	const byId = new Map<string, TSpec>();
-	for (const spec of specs) {
+	each(specs, spec => {
 		if (!byId.has(spec.id)) byId.set(spec.id, spec);
-	}
+	});
 	const claimed = table ? getAliasIndex(table) : undefined;
 	const families: EffortVariantFamily[] = [];
-	for (const spec of specs) {
+	each(specs, spec => {
 		const collapsed = provider === undefined ? undefined : collapseVariantId(provider, spec.id);
 		const baseId = collapsed?.thinkingVariant ? collapsed.logicalId : stripThinkingVariantSuffix(spec.id);
-		if (baseId === undefined || baseId === spec.id) continue;
+		if (baseId === undefined || baseId === spec.id) return;
 		const base = byId.get(baseId);
-		if (!base) continue;
+		if (!base) return;
 		if (
 			claimed &&
 			(claimed.resolve(spec.id) !== undefined ||
@@ -537,9 +567,9 @@ export function deriveThinkingPairFamilies<TSpec extends VariantSpecLike>(
 				claimed.isFamily(spec.id) ||
 				claimed.isFamily(baseId))
 		) {
-			continue;
+			return;
 		}
-		if (spec.api !== base.api) continue;
+		if (spec.api !== base.api) return;
 		const specPriced = spec.cost.input !== 0 || spec.cost.output !== 0;
 		const basePriced = base.cost.input !== 0 || base.cost.output !== 0;
 		if (
@@ -550,13 +580,13 @@ export function deriveThinkingPairFamilies<TSpec extends VariantSpecLike>(
 				spec.cost.cacheRead !== base.cost.cacheRead ||
 				spec.cost.cacheWrite !== base.cost.cacheWrite)
 		) {
-			continue;
+			return;
 		}
 		const surface = derivePairThinkingSurface(spec, base);
 		const routing: Partial<Record<Effort | "off", string>> = { off: base.id };
-		for (const effort of surface.efforts) {
+		each(surface.efforts, effort => {
 			routing[effort] = spec.id;
-		}
+		});
 		families.push({
 			id: base.id,
 			name: base.name,
@@ -564,7 +594,7 @@ export function deriveThinkingPairFamilies<TSpec extends VariantSpecLike>(
 			routing,
 			thinking: surface,
 		});
-	}
+	});
 	return families;
 }
 
@@ -628,13 +658,13 @@ function reconcileRetiredRouting<TSpec extends VariantSpecLike>(
 	const requestRetired = spec.requestModelId !== undefined && retired.has(spec.requestModelId);
 	let routingRetired = false;
 	if (routing !== undefined) {
-		for (const key of VARIANT_ROUTING_KEYS) {
+		firstKernel(VARIANT_ROUTING_KEYS, key => {
 			const target = routing[key];
 			if (target !== undefined && retired.has(target)) {
 				routingRetired = true;
-				break;
+				return BREAK;
 			}
-		}
+		});
 	}
 	if (!requestRetired && !routingRetired) return spec;
 
@@ -644,12 +674,12 @@ function reconcileRetiredRouting<TSpec extends VariantSpecLike>(
 	const next: TSpec = { ...spec };
 	if (routingRetired && routing !== undefined && currentThinking !== undefined) {
 		const nextRouting: Partial<Record<Effort | "off", string>> = {};
-		for (const effortKey of VARIANT_ROUTING_KEYS) {
+		each(VARIANT_ROUTING_KEYS, effortKey => {
 			const target = routing[effortKey];
-			if (target === undefined) continue;
+			if (target === undefined) return;
 			if (!retired.has(target)) {
 				nextRouting[effortKey] = target;
-				continue;
+				return;
 			}
 			const tableTarget = family.routing[effortKey];
 			if (tableTarget !== undefined && !retired.has(tableTarget)) {
@@ -657,7 +687,7 @@ function reconcileRetiredRouting<TSpec extends VariantSpecLike>(
 			} else if (fallbackWireId !== undefined) {
 				nextRouting[effortKey] = fallbackWireId;
 			}
-		}
+		});
 		next.thinking = { ...currentThinking, effortRouting: nextRouting };
 	}
 	if (requestRetired) {
@@ -693,13 +723,13 @@ function refreshCollapsedThinking<TSpec extends VariantSpecLike>(
 	if (!spec.reasoning || familyThinking?.effortBudgets === undefined) return spec;
 	const routing: Partial<Record<Effort | "off", string>> = {};
 	let hasRouting = false;
-	for (const effortKey of VARIANT_ROUTING_KEYS) {
+	each(VARIANT_ROUTING_KEYS, effortKey => {
 		const target = family.routing[effortKey];
 		if (target !== undefined && !retired?.has(target)) {
 			routing[effortKey] = target;
 			hasRouting = true;
 		}
-	}
+	});
 	const thinking: ThinkingConfig = { ...familyThinking };
 	if (hasRouting) thinking.effortRouting = routing;
 	if (family.suppressWhenOff) thinking.suppressWhenOff = true;
@@ -737,8 +767,11 @@ function reconcileDefaultMember<TSpec extends VariantSpecLike>(
 	if (target === undefined || spec.requestModelId === target) return spec;
 	const routing = spec.thinking?.effortRouting;
 	if (routing === undefined) return spec;
-	for (const key of VARIANT_ROUTING_KEYS) {
-		if (routing[key] === target) return { ...spec, requestModelId: target };
+	{
+		const walked2 = firstKernel(VARIANT_ROUTING_KEYS, (key): Returned<TSpec> | undefined => {
+			if (routing[key] === target) return returning({ ...spec, requestModelId: target });
+		});
+		if (walked2) return walked2.value;
 	}
 	return spec;
 }
@@ -773,10 +806,10 @@ export function isReviewedTierVariantWireId(provider: string, wireModelId: strin
 		(table.templates === undefined ? undefined : templateFamilyFor(table.templates, id));
 	if (family === undefined) return false;
 	const tiers = new Set<string>();
-	for (const key of VARIANT_ROUTING_KEYS) {
+	each(VARIANT_ROUTING_KEYS, key => {
 		const target = family.routing[key];
 		if (key !== "off" && target !== undefined) tiers.add(target);
-	}
+	});
 	return tiers.size > 1 && tiers.has(id);
 }
 
@@ -810,11 +843,11 @@ function cursorMaxModeRoutesOf<TSpec extends VariantSpecLike>(
 ): Record<string, boolean> | undefined {
 	if (provider !== "cursor") return undefined;
 	let routes: Record<string, boolean> | undefined;
-	for (const member of memberSpecs) {
-		if (member.cursorMaxMode === undefined) continue;
+	each(memberSpecs, member => {
+		if (member.cursorMaxMode === undefined) return;
 		routes ??= {};
 		routes[member.id] = member.cursorMaxMode;
-	}
+	});
 	return routes;
 }
 
@@ -852,9 +885,9 @@ function collapseWithTable<TSpec extends VariantSpecLike>(
 	table: VariantCollapseTable,
 ): TSpec[] {
 	const byId = new Map<string, TSpec>();
-	for (const spec of specs) {
+	each(specs, spec => {
 		if (!byId.has(spec.id)) byId.set(spec.id, spec);
-	}
+	});
 
 	/** family id → spec to emit at the family's first occurrence. */
 	const replacement = new Map<string, TSpec>();
@@ -863,7 +896,7 @@ function collapseWithTable<TSpec extends VariantSpecLike>(
 
 	const instantiated = instantiateTemplates(table, byId.keys());
 	const families = instantiated.length === 0 ? table.families : [...table.families, ...instantiated];
-	for (const family of families) {
+	each(families, family => {
 		const retired =
 			family.retiredMembers !== undefined && family.retiredMembers.length > 0
 				? new Set(family.retiredMembers)
@@ -892,17 +925,19 @@ function collapseWithTable<TSpec extends VariantSpecLike>(
 				familyIdBySpecId.set(family.id, family.id);
 				replacement.set(family.id, refreshed);
 			}
-			continue;
+			return;
 		}
 
-		for (const id of rawPresent) familyIdBySpecId.set(id, family.id);
+		each(rawPresent, id => {
+			familyIdBySpecId.set(id, family.id);
+		});
 		if (existing) familyIdBySpecId.set(family.id, family.id);
 
 		const memberSpecs: TSpec[] = [];
-		for (const id of rawPresent) {
+		each(rawPresent, id => {
 			const member = byId.get(id);
 			if (member !== undefined) memberSpecs.push(member);
-		}
+		});
 
 		if (existingCollapsed && reconciled !== undefined) {
 			// Mixed input: the collapsed entry wins; stale raw members are deduped
@@ -915,17 +950,17 @@ function collapseWithTable<TSpec extends VariantSpecLike>(
 				family.id,
 				reconcileCursorMaxMode(reconcileDefaultMember(reconciled, family, new Set(rawPresent)), memberSpecs),
 			);
-			continue;
+			return;
 		}
 
 		const firstMember = memberSpecs[0];
-		if (firstMember === undefined) continue;
+		if (firstMember === undefined) return;
 		const presentSet = new Set(rawPresent);
 		const routing: Partial<Record<Effort | "off", string>> = {};
 		let hasRouting = false;
 		let hasEffortRoute = false;
 		let usedAbsentEffortRoute = false;
-		for (const effort of VARIANT_ROUTING_KEYS) {
+		each(VARIANT_ROUTING_KEYS, effort => {
 			const target = family.routing[effort];
 			const targetPresent = target !== undefined && presentSet.has(target);
 			const preserveAbsentEffort =
@@ -936,7 +971,7 @@ function collapseWithTable<TSpec extends VariantSpecLike>(
 				if (effort !== "off") hasEffortRoute = true;
 				if (!targetPresent && effort !== "off") usedAbsentEffortRoute = true;
 			}
-		}
+		});
 
 		// A family that routes efforts to a live thinking backing id reasons
 		// even when upstream metadata forgot to mark the members.
@@ -949,9 +984,9 @@ function collapseWithTable<TSpec extends VariantSpecLike>(
 		}
 
 		const input: ModelSpec["input"] = [];
-		for (const modality of INPUT_MODALITIES) {
+		each(INPUT_MODALITIES, modality => {
 			if (memberSpecs.some(spec => spec.input.includes(modality))) input.push(modality);
-		}
+		});
 
 		// `cursorMaxMode` gates the `max_mode` request flag. The collapsed row
 		// otherwise inherits `memberSpecs[0]`, so a family whose max-mode member
@@ -986,7 +1021,7 @@ function collapseWithTable<TSpec extends VariantSpecLike>(
 				? family.defaultMember
 				: undefined;
 		const defaultWireId = preferredDefault ?? rawPresent.find(id => !retired?.has(id)) ?? rawPresent[0];
-		if (defaultWireId === undefined) continue;
+		if (defaultWireId === undefined) return;
 		if (defaultWireId === family.id) {
 			if (usedAbsentEffortRoute) {
 				collapsed.requestModelId = defaultWireId;
@@ -1005,44 +1040,44 @@ function collapseWithTable<TSpec extends VariantSpecLike>(
 			delete collapsed.thinking;
 		}
 		replacement.set(family.id, collapsed);
-	}
+	});
 
 	// Refresh stale alias-keyed snapshots in place (recycled bare ids). Runs even
 	// when the canonical family.id row is also present, since the exact-id merge
 	// keeps the stale alias row alongside the discovered canonical one.
-	for (const family of table.families) {
-		if (family.extraAliases === undefined) continue;
+	each(table.families, family => {
+		if (family.extraAliases === undefined) return;
 		const retired =
 			family.retiredMembers !== undefined && family.retiredMembers.length > 0
 				? new Set(family.retiredMembers)
 				: undefined;
-		for (const alias of family.extraAliases) {
-			if (alias === family.id || familyIdBySpecId.has(alias)) continue;
+		each(family.extraAliases, alias => {
+			if (alias === family.id || familyIdBySpecId.has(alias)) return;
 			const aliasSpec = byId.get(alias);
-			if (aliasSpec === undefined) continue;
+			if (aliasSpec === undefined) return;
 			const refreshed = refreshCollapsedThinking(aliasSpec, family, retired);
 			if (refreshed !== aliasSpec) {
 				familyIdBySpecId.set(alias, alias);
 				replacement.set(alias, refreshed);
 			}
-		}
-	}
+		});
+	});
 
 	if (replacement.size === 0) return [...specs];
 
 	const emitted = new Set<string>();
 	const out: TSpec[] = [];
-	for (const spec of specs) {
+	each(specs, spec => {
 		const familyId = familyIdBySpecId.get(spec.id);
 		if (familyId === undefined) {
 			out.push(spec);
-			continue;
+			return;
 		}
-		if (emitted.has(familyId)) continue;
+		if (emitted.has(familyId)) return;
 		emitted.add(familyId);
 		const familySpec = replacement.get(familyId);
 		if (familySpec !== undefined) out.push(familySpec);
-	}
+	});
 	return out;
 }
 
@@ -1052,7 +1087,7 @@ function collapseWithTable<TSpec extends VariantSpecLike>(
  */
 function retargetCollapsedModelReferences<TSpec extends VariantSpecLike>(specs: TSpec[]): void {
 	const liveIdsByProvider = new Map<string, Set<string>>();
-	for (const spec of specs) {
+	each(specs, spec => {
 		const provider = spec.provider.toLowerCase();
 		let liveIds = liveIdsByProvider.get(provider);
 		if (!liveIds) {
@@ -1060,28 +1095,42 @@ function retargetCollapsedModelReferences<TSpec extends VariantSpecLike>(specs: 
 			liveIdsByProvider.set(provider, liveIds);
 		}
 		liveIds.add(spec.id.toLowerCase());
-	}
+	});
 
-	for (let index = 0; index < specs.length; index++) {
-		const spec = specs[index];
-		if (!spec) continue;
-		const contextPromotionTarget = resolveCollapsedModelReference(
-			spec.contextPromotionTarget,
-			spec.provider,
-			liveIdsByProvider,
-		);
-		const compactionModel = resolveCollapsedModelReference(spec.compactionModel, spec.provider, liveIdsByProvider);
-		const webSearchModel = resolveCollapsedModelReference(spec.webSearchModel, spec.provider, liveIdsByProvider);
-		const imageModel = resolveCollapsedModelReference(spec.imageModel, spec.provider, liveIdsByProvider);
-		if (
-			contextPromotionTarget === spec.contextPromotionTarget &&
-			compactionModel === spec.compactionModel &&
-			webSearchModel === spec.webSearchModel &&
-			imageModel === spec.imageModel
-		) {
-			continue;
-		}
-		specs[index] = { ...spec, contextPromotionTarget, compactionModel, webSearchModel, imageModel };
+	{
+		let index = 0;
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(index < specs.length)) return BREAK;
+			const spec = specs[index];
+			if (!spec) {
+				index++;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			}
+			const contextPromotionTarget = resolveCollapsedModelReference(
+				spec.contextPromotionTarget,
+				spec.provider,
+				liveIdsByProvider,
+			);
+			const compactionModel = resolveCollapsedModelReference(spec.compactionModel, spec.provider, liveIdsByProvider);
+			const webSearchModel = resolveCollapsedModelReference(spec.webSearchModel, spec.provider, liveIdsByProvider);
+			const imageModel = resolveCollapsedModelReference(spec.imageModel, spec.provider, liveIdsByProvider);
+			if (
+				contextPromotionTarget === spec.contextPromotionTarget &&
+				compactionModel === spec.compactionModel &&
+				webSearchModel === spec.webSearchModel &&
+				imageModel === spec.imageModel
+			) {
+				{
+					index++;
+					return budget2 === 0 ? undefined : spin2(budget2 - 1);
+				}
+			}
+			specs[index] = { ...spec, contextPromotionTarget, compactionModel, webSearchModel, imageModel };
+
+			index++;
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 }
 
@@ -1116,16 +1165,16 @@ export function collapseVariants<TSpec extends VariantSpecLike>(
 ): TSpec[] {
 	if (opts?.table !== undefined) return collapseWithTable(specs, opts.table);
 	const byProvider = new Map<string, TSpec[]>();
-	for (const spec of specs) {
+	each(specs, spec => {
 		const slice = byProvider.get(spec.provider);
 		if (slice) {
 			slice.push(spec);
 		} else {
 			byProvider.set(spec.provider, [spec]);
 		}
-	}
+	});
 	const out: TSpec[] = [];
-	for (const [provider, slice] of byProvider) {
+	each(byProvider, ([provider, slice]) => {
 		const table = reviewedCollapseTable(provider);
 		let result = table ? collapseWithTable(slice, table) : slice;
 		if (provider === "cursor") {
@@ -1140,7 +1189,7 @@ export function collapseVariants<TSpec extends VariantSpecLike>(
 		}
 		registerCollapsedVariantAliases(provider, result);
 		out.push(...result);
-	}
+	});
 	retargetCollapsedModelReferences(out);
 	return out;
 }
@@ -1209,8 +1258,12 @@ class VariantAliasIndex {
 	/** Register a family: its logical id plus every member and extra alias. */
 	addFamily(family: EffortVariantFamily): void {
 		this.#familyIds.add(family.id);
-		for (const member of family.members) this.add(member, family.id);
-		for (const alias of family.extraAliases ?? []) this.add(alias, family.id);
+		each(family.members, member => {
+			this.add(member, family.id);
+		});
+		each(family.extraAliases ?? [], alias => {
+			this.add(alias, family.id);
+		});
 	}
 
 	markFamily(id: string): void {
@@ -1261,16 +1314,16 @@ const kAliasIndex = Symbol("compat-collapse.aliasIndex");
 function registerCollapsedVariantAliases(provider: Provider, specs: readonly VariantSpecLike[]): void {
 	const providerId = provider.toLowerCase();
 	let index = dynamicAliasIndexes.get(providerId);
-	for (const spec of specs) {
+	each(specs, spec => {
 		const routing = spec.thinking?.effortRouting;
-		if (!routing) continue;
+		if (!routing) return;
 		let registered = false;
-		for (const effort of VARIANT_ROUTING_KEYS) {
+		each(VARIANT_ROUTING_KEYS, effort => {
 			const source = routing[effort];
-			if (!source || source === spec.id) continue;
+			if (!source || source === spec.id) return;
 			index ??= new VariantAliasIndex();
 			registered = index.add(source, spec.id) || registered;
-		}
+		});
 		if (spec.requestModelId && spec.requestModelId !== spec.id) {
 			index ??= new VariantAliasIndex();
 			registered = index.add(spec.requestModelId, spec.id) || registered;
@@ -1279,7 +1332,7 @@ function registerCollapsedVariantAliases(provider: Provider, specs: readonly Var
 			index?.markFamily(spec.id);
 			dynamicAliasRevision++;
 		}
-	}
+	});
 	if (index) dynamicAliasIndexes.set(providerId, index);
 }
 
@@ -1296,11 +1349,13 @@ function getAliasIndex(table: VariantCollapseTable): VariantAliasIndex {
 	const cached: unknown = Reflect.get(table, kAliasIndex);
 	if (cached instanceof VariantAliasIndex) return cached;
 	const index = new VariantAliasIndex(table.templates);
-	for (const family of table.families) index.addFamily(family);
-	for (const alias in table.providerAliases) {
-		const target = table.providerAliases[alias];
+	each(table.families, family => {
+		index.addFamily(family);
+	});
+	each(forInKeys(table.providerAliases), alias => {
+		const target = table.providerAliases![alias];
 		if (target !== undefined && alias !== target) index.providerScoped.set(alias.toLowerCase(), target);
-	}
+	});
 	Reflect.set(table, kAliasIndex, index);
 	return index;
 }
@@ -1335,18 +1390,25 @@ export interface BareVariantAliasHit {
 export function resolveBareVariantSelector(modelId: string): BareVariantAliasHit | undefined {
 	const normalized = modelId.trim().toLowerCase();
 	const providerIds = new Set<string>();
-	for (const provider in REVIEWED_COLLAPSE_TABLES) providerIds.add(provider);
-	for (const provider of dynamicAliasIndexes.keys()) providerIds.add(provider);
-	for (const provider of providerIds) {
-		const hit = resolveRegisteredVariantAlias(provider, normalized);
-		if (hit === undefined) continue;
-		const providers: Provider[] = [];
-		for (const candidate of providerIds) {
-			if (resolveRegisteredVariantAlias(candidate, normalized) === hit) {
-				providers.push(candidate);
-			}
-		}
-		return { id: hit, providers };
+	each(forInKeys(REVIEWED_COLLAPSE_TABLES), provider => {
+		providerIds.add(provider);
+	});
+	each(dynamicAliasIndexes.keys(), provider => {
+		providerIds.add(provider);
+	});
+	{
+		const walked3 = firstKernel(providerIds, (provider): Returned<BareVariantAliasHit | undefined> | undefined => {
+			const hit = resolveRegisteredVariantAlias(provider, normalized);
+			if (hit === undefined) return;
+			const providers: Provider[] = [];
+			each(providerIds, candidate => {
+				if (resolveRegisteredVariantAlias(candidate, normalized) === hit) {
+					providers.push(candidate);
+				}
+			});
+			return returning({ id: hit, providers });
+		});
+		if (walked3) return walked3.value;
 	}
 	return undefined;
 }

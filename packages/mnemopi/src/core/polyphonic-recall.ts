@@ -8,6 +8,16 @@ import { EpisodicGraph, extractProperNouns } from "./episodic-graph";
 import { currentEmbeddingModel, effectiveDenseMinCosine } from "./embeddings";
 import { STOP_WORDS } from "./synonyms";
 import { VeracityConsolidator } from "./veracity-consolidation";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 export type PolyphonicVoice = "hybrid" | "vector" | "graph" | "fact" | "temporal";
 
@@ -157,9 +167,9 @@ function metadataValue(value: unknown): JsonValue {
 	if (typeof value === "object") {
 		const out: Record<string, JsonValue> = {};
 		const record = value as Record<string, unknown>;
-		for (const key in record) {
+		each(forInKeys(record), key => {
 			out[key] = metadataValue(record[key]);
-		}
+		});
 		return out;
 	}
 	return String(value);
@@ -181,15 +191,38 @@ function parseMetadata(raw: string | null): Metadata {
 function normalizeVector(vector: readonly number[] | Float32Array): Float32Array | null {
 	if (vector.length === 0) return null;
 	let normSq = 0;
-	for (let i = 0; i < vector.length; i++) {
-		const value = vector[i];
-		if (value === undefined || !Number.isFinite(value)) return null;
-		normSq += value * value;
+	{
+		let cursor = 0;
+		const spin = (i: number, budget2: number): Returned<Float32Array | null> | Break | undefined => {
+			if (!(i < vector.length)) return BREAK;
+			const value = vector[i];
+			if (value === undefined || !Number.isFinite(value)) return returning(null);
+			normSq += value * value;
+
+			if (budget2 === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget2 - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	if (normSq === 0) return null;
 	const norm = Math.sqrt(normSq);
 	const out = new Float32Array(vector.length);
-	for (let i = 0; i < vector.length; i++) out[i] = (vector[i] as number) / norm;
+	{
+		let i = 0;
+		const spin2 = (budget3: number): Break | undefined => {
+			if (!(i < vector.length)) return BREAK;
+			out[i] = (vector[i] as number) / norm;
+			i++;
+			return budget3 === 0 ? undefined : spin2(budget3 - 1);
+		};
+		unfold(() => spin2(64));
+	}
 	return out;
 }
 
@@ -197,13 +230,27 @@ function cosineAgainstUnit(unit: Float32Array, raw: unknown): number | null {
 	if (!Array.isArray(raw) || raw.length !== unit.length) return null;
 	let normSq = 0;
 	let dot = 0;
-	for (let i = 0; i < raw.length; i++) {
-		const value = raw[i];
-		if (typeof value !== "number" || !Number.isFinite(value)) return null;
-		normSq += value * value;
-		const unitValue = unit[i];
-		if (unitValue === undefined) return null;
-		dot += unitValue * value;
+	{
+		let cursor2 = 0;
+		const spin3 = (i: number, budget4: number): Returned<number | null> | Break | undefined => {
+			if (!(i < raw.length)) return BREAK;
+			const value = raw[i];
+			if (typeof value !== "number" || !Number.isFinite(value)) return returning(null);
+			normSq += value * value;
+			const unitValue = unit[i];
+			if (unitValue === undefined) return returning(null);
+			dot += unitValue * value;
+
+			if (budget4 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin3(i + 1, budget4 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin3(cursor2, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
 	}
 	if (normSq === 0) return null;
 	return dot / Math.sqrt(normSq);
@@ -211,7 +258,9 @@ function cosineAgainstUnit(unit: Float32Array, raw: unknown): number | null {
 
 function queryTokens(query: string): string[] {
 	const tokens: string[] = [];
-	for (const match of query.toLowerCase().matchAll(/[\p{L}\p{N}_-]+/gu)) tokens.push(match[0]);
+	each(query.toLowerCase().matchAll(/[\p{L}\p{N}_-]+/gu), match => {
+		tokens.push(match[0]);
+	});
 	return tokens;
 }
 
@@ -223,26 +272,41 @@ function queryTokens(query: string): string[] {
 function factSubjectCandidates(query: string): string[] {
 	const tokens = queryTokens(query);
 	const seen = new Set<string>();
-	for (let i = 0; i < tokens.length; i++) {
-		const word = tokens[i] as string;
-		const isContent = !STOP_WORDS.has(word);
-		if (isContent && word.length >= 3) seen.add(word);
-		const next = tokens[i + 1];
-		if (next !== undefined && (isContent || !STOP_WORDS.has(next))) seen.add(`${word} ${next}`);
+	{
+		let cursor3 = 0;
+		const spin4 = (i: number, budget5: number): Break | undefined => {
+			if (!(i < tokens.length)) return BREAK;
+			const word = tokens[i] as string;
+			const isContent = !STOP_WORDS.has(word);
+			if (isContent && word.length >= 3) seen.add(word);
+			const next = tokens[i + 1];
+			if (next !== undefined && (isContent || !STOP_WORDS.has(next))) seen.add(`${word} ${next}`);
+
+			if (budget5 === 0) {
+				cursor3 = i + 1;
+				return;
+			}
+			return spin4(i + 1, budget5 - 1);
+		};
+		unfold(() => spin4(cursor3, 64));
 	}
 	return [...seen];
 }
 
 function contentTokens(text: string): Set<string> {
 	const out = new Set<string>();
-	for (const token of queryTokens(text)) if (token.length >= 2) out.add(token);
+	each(queryTokens(text), token => {
+		if (token.length >= 2) out.add(token);
+	});
 	return out;
 }
 
 function tokenJaccard(left: ReadonlySet<string>, right: ReadonlySet<string>): number {
 	if (left.size === 0 || right.size === 0) return 0;
 	let intersection = 0;
-	for (const token of left) if (right.has(token)) intersection++;
+	each(left, token => {
+		if (right.has(token)) intersection++;
+	});
 	return intersection / (left.size + right.size - intersection);
 }
 
@@ -302,7 +366,9 @@ export class PolyphonicRecallEngine {
 			this.temporalVoice(query, options),
 		);
 		const baselineById = new Map<string, RecallResult>();
-		for (const result of baseline) if (!baselineById.has(result.id)) baselineById.set(result.id, result);
+		each(baseline, result => {
+			if (!baselineById.has(result.id)) baselineById.set(result.id, result);
+		});
 		const reranked = this.diversityRerank(combined, topK, candidate =>
 			this.#hydrate(candidate, baselineById, options),
 		);
@@ -314,9 +380,9 @@ export class PolyphonicRecallEngine {
 		if (envDisabled("MNEMOPI_VOICE_HYBRID")) return [];
 		const results: VoiceRecallResult[] = [];
 		const seen = new Set<string>();
-		for (const result of baseline) {
-			if (options.includeFacts !== true && result.tier_label === "fact") continue;
-			if (result.id.length === 0 || seen.has(result.id)) continue;
+		each(baseline, result => {
+			if (options.includeFacts !== true && result.tier_label === "fact") return;
+			if (result.id.length === 0 || seen.has(result.id)) return;
 			seen.add(result.id);
 			// RRF only reads ranks; a rank-derived score keeps the baseline's own order.
 			results.push({
@@ -325,7 +391,7 @@ export class PolyphonicRecallEngine {
 				voice: "hybrid",
 				metadata: { hybrid_rank: results.length + 1, hybrid_score: result.score ?? 0 },
 			});
-		}
+		});
 		return results;
 	}
 
@@ -368,15 +434,15 @@ export class PolyphonicRecallEngine {
 		}
 
 		const byId = new Map<string, VoiceRecallResult>();
-		for (const row of rows) {
+		each(rows, row => {
 			let parsed: unknown;
 			try {
 				parsed = JSON.parse(row.embedding_json) as unknown;
 			} catch {
-				continue;
+				return;
 			}
 			const cosine = cosineAgainstUnit(queryUnit, parsed);
-			if (cosine === null || cosine < minCosine) continue;
+			if (cosine === null || cosine < minCosine) return;
 			const similarity = (cosine + 1) / 2;
 			const existing = byId.get(row.memory_id);
 			if (existing === undefined || similarity > existing.score) {
@@ -392,7 +458,7 @@ export class PolyphonicRecallEngine {
 					},
 				});
 			}
-		}
+		});
 		return [...byId.values()].sort((a, b) => b.score - a.score || a.memoryId.localeCompare(b.memoryId)).slice(0, 20);
 	}
 	/**
@@ -409,68 +475,77 @@ export class PolyphonicRecallEngine {
 			const existing = seeds.get(hit.memoryId);
 			if (existing === undefined || hit.score > existing.score) seeds.set(hit.memoryId, hit);
 		};
-		for (const entity of extractProperNouns(query)) {
-			for (const gist of this.graph.findGistsByParticipant(entity)) {
+		each(extractProperNouns(query), entity => {
+			each(this.graph.findGistsByParticipant(entity), gist => {
 				const memoryId = gist.id.startsWith("gist_") ? gist.id.slice(5) : gist.id;
 				addSeed({ memoryId, score: 0.6, voice: "graph", metadata: { entity, gist: gist.text } });
-			}
-			for (const fact of this.graph.findFactsBySubject(entity)) {
+			});
+			each(this.graph.findFactsBySubject(entity), fact => {
 				// Facts are graph nodes of their own; the memory they came from is what recall returns.
 				const memoryId = fact.memoryId ?? null;
-				if (memoryId === null || memoryId.length === 0) continue;
+				if (memoryId === null || memoryId.length === 0) return;
 				addSeed({
 					memoryId,
 					score: fact.confidence * 0.5,
 					voice: "graph",
 					metadata: { entity, fact: `${fact.subject} ${fact.predicate} ${fact.object}` },
 				});
-			}
-		}
+			});
+		});
 		// Stable sort: equal scores keep lookup order (gists newest first).
 		const direct = [...seeds.values()].sort((a, b) => b.score - a.score).slice(0, GRAPH_VOICE_MAX_DIRECT);
 		const results: VoiceRecallResult[] = [...direct];
 		const seen = new Set(seeds.keys());
 		let frontier = direct.slice(0, GRAPH_VOICE_MAX_SEEDS).map(seed => seed.memoryId);
 		const seedOf = new Map(frontier.map(id => [id, id]));
-		for (let depth = 1; depth <= GRAPH_VOICE_MAX_DEPTH && frontier.length > 0; depth++) {
-			if (results.length >= GRAPH_VOICE_MAX_RESULTS) break;
-			const expanding = new Set(frontier);
-			const next: string[] = [];
-			for (const edge of this.graph.findEdgesTouching(
-				frontier,
-				"ctx",
-				GRAPH_VOICE_MIN_EDGE_WEIGHT,
-				GRAPH_VOICE_MAX_EDGE_ROWS,
-			)) {
-				const from = expanding.has(edge.source) ? edge.source : edge.target;
-				const neighbor = from === edge.source ? edge.target : edge.source;
-				// A `gist_<memoryId>` node only links back to its own memory, already seen.
-				if (neighbor.startsWith("gist_") || seen.has(neighbor)) continue;
-				seen.add(neighbor);
-				const seed = seedOf.get(from) ?? from;
-				seedOf.set(neighbor, seed);
-				if (next.length < GRAPH_VOICE_MAX_FRONTIER) next.push(neighbor);
-				results.push({
-					memoryId: neighbor,
-					score: 0.4 / depth,
-					voice: "graph",
-					metadata: { seed, edge_type: edge.edgeType, depth, weight: edge.weight },
-				});
-				if (results.length >= GRAPH_VOICE_MAX_RESULTS) break;
-			}
-			frontier = next;
+		{
+			let cursor4 = 1;
+			const spin5 = (depth: number, budget6: number): Break | undefined => {
+				if (!(depth <= GRAPH_VOICE_MAX_DEPTH && frontier.length > 0)) return BREAK;
+				if (results.length >= GRAPH_VOICE_MAX_RESULTS) return BREAK;
+				const expanding = new Set(frontier);
+				const next: string[] = [];
+				first(
+					this.graph.findEdgesTouching(frontier, "ctx", GRAPH_VOICE_MIN_EDGE_WEIGHT, GRAPH_VOICE_MAX_EDGE_ROWS),
+					edge => {
+						const from = expanding.has(edge.source) ? edge.source : edge.target;
+						const neighbor = from === edge.source ? edge.target : edge.source;
+						// A `gist_<memoryId>` node only links back to its own memory, already seen.
+						if (neighbor.startsWith("gist_") || seen.has(neighbor)) return;
+						seen.add(neighbor);
+						const seed = seedOf.get(from) ?? from;
+						seedOf.set(neighbor, seed);
+						if (next.length < GRAPH_VOICE_MAX_FRONTIER) next.push(neighbor);
+						results.push({
+							memoryId: neighbor,
+							score: 0.4 / depth,
+							voice: "graph",
+							metadata: { seed, edge_type: edge.edgeType, depth, weight: edge.weight },
+						});
+						if (results.length >= GRAPH_VOICE_MAX_RESULTS) return BREAK;
+					},
+				);
+				frontier = next;
+
+				if (budget6 === 0) {
+					cursor4 = depth + 1;
+					return;
+				}
+				return spin5(depth + 1, budget6 - 1);
+			};
+			unfold(() => spin5(cursor4, 64));
 		}
 		return results;
 	}
 	factVoice(query: string): VoiceRecallResult[] {
 		if (envDisabled("MNEMOPI_VOICE_FACT")) return [];
 		const byId = new Map<string, VoiceRecallResult>();
-		for (const fact of this.consolidator.getConsolidatedFactsBySubjects(factSubjectCandidates(query), 0.5)) {
-			for (const source of fact.sources) {
+		each(this.consolidator.getConsolidatedFactsBySubjects(factSubjectCandidates(query), 0.5), fact => {
+			each(fact.sources, source => {
 				const memoryId = source.trim();
-				if (memoryId.length === 0) continue;
+				if (memoryId.length === 0) return;
 				const existing = byId.get(memoryId);
-				if (existing !== undefined && existing.score >= fact.confidence) continue;
+				if (existing !== undefined && existing.score >= fact.confidence) return;
 				byId.set(memoryId, {
 					memoryId,
 					score: fact.confidence,
@@ -483,8 +558,8 @@ export class PolyphonicRecallEngine {
 						mentions: fact.mention_count,
 					},
 				});
-			}
-		}
+			});
+		});
 		return [...byId.values()].sort((a, b) => b.score - a.score || a.memoryId.localeCompare(b.memoryId));
 	}
 	temporalVoice(query: string, options: PolyphonicCallOptions = {}): VoiceRecallResult[] {
@@ -515,10 +590,10 @@ export class PolyphonicRecallEngine {
 			return [];
 		}
 		const results: VoiceRecallResult[] = [];
-		for (const row of rows) {
-			if (row.timestamp === null) continue;
+		each(rows, row => {
+			if (row.timestamp === null) return;
 			const then = Date.parse(row.timestamp);
-			if (!Number.isFinite(then)) continue;
+			if (!Number.isFinite(then)) return;
 			const ageDays = Math.max(0, (anchorMs - then) / 86_400_000);
 			const temporalScore = Math.exp(-ageDays / 7) * row.importance;
 			results.push({
@@ -527,7 +602,7 @@ export class PolyphonicRecallEngine {
 				voice: "temporal",
 				metadata: { age_days: ageDays, importance: row.importance },
 			});
-		}
+		});
 		return results;
 	}
 	/**
@@ -538,12 +613,12 @@ export class PolyphonicRecallEngine {
 	 */
 	combineVoices(...voiceResults: readonly VoiceRecallResult[][]): Map<string, PolyphonicResult> {
 		const combined = new Map<string, PolyphonicResult>();
-		for (const results of voiceResults) {
-			if (results.length === 0) continue;
+		each(voiceResults, results => {
+			if (results.length === 0) return;
 			const sorted = [...results].sort((a, b) => b.score - a.score || a.memoryId.localeCompare(b.memoryId));
 			const ranked = new Set<string>();
-			for (const result of sorted) {
-				if (ranked.has(result.memoryId)) continue;
+			each(sorted, result => {
+				if (ranked.has(result.memoryId)) return;
 				ranked.add(result.memoryId);
 				let existing = combined.get(result.memoryId);
 				if (existing === undefined) {
@@ -554,8 +629,8 @@ export class PolyphonicRecallEngine {
 				existing.voiceScores[result.voice] = contribution;
 				existing.combinedScore += contribution;
 				Object.assign(existing.metadata, result.metadata);
-			}
-		}
+			});
+		});
 		return combined;
 	}
 	/**
@@ -574,27 +649,27 @@ export class PolyphonicRecallEngine {
 		const selected: PolyphonicMemoryResult[] = [];
 		const selectedTokens: Set<string>[] = [];
 		const limit = Math.max(0, Math.trunc(topK));
-		for (const candidate of sorted) {
-			if (selected.length >= limit) break;
+		first(sorted, candidate => {
+			if (selected.length >= limit) return BREAK;
 			const hydrated = hydrate(candidate);
-			if (hydrated === null) continue;
+			if (hydrated === null) return;
 			const tokens = contentTokens(hydrated.content);
-			if (selectedTokens.some(prior => tokenJaccard(tokens, prior) > NEAR_DUPLICATE_JACCARD)) continue;
+			if (selectedTokens.some(prior => tokenJaccard(tokens, prior) > NEAR_DUPLICATE_JACCARD)) return;
 			selected.push(hydrated);
 			selectedTokens.push(tokens);
-		}
+		});
 		return selected;
 	}
 	assembleContext(results: readonly PolyphonicMemoryResult[], budget: number): PolyphonicMemoryResult[] {
 		const maxChars = Math.max(0, Math.trunc(budget)) * 4;
 		let chars = 0;
 		const selected: PolyphonicMemoryResult[] = [];
-		for (const result of results) {
+		first(results, result => {
 			const size = JSON.stringify(result.metadata.polyphonic ?? {}).length + 100;
-			if (chars + size > maxChars) break;
+			if (chars + size > maxChars) return BREAK;
 			selected.push(result);
 			chars += size;
-		}
+		});
 		return selected;
 	}
 	getStats(): Record<string, JsonValue> {
@@ -703,10 +778,10 @@ export class PolyphonicRecallEngine {
 
 function sortedVoiceScores(scores: Partial<Record<PolyphonicVoice, number>>): Partial<Record<PolyphonicVoice, number>> {
 	const out: Partial<Record<PolyphonicVoice, number>> = {};
-	for (const voice of POLYPHONIC_VOICES) {
+	each(POLYPHONIC_VOICES, voice => {
 		const score = scores[voice];
 		if (score !== undefined && Number.isFinite(score)) out[voice] = score;
-	}
+	});
 	return out;
 }
 

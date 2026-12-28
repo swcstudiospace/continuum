@@ -1,3 +1,5 @@
+import { each } from "@oh-my-pi/pi-continuum/unfold";
+
 export interface RichTextPixelSize {
 	readonly w: number;
 	readonly h: number;
@@ -79,7 +81,9 @@ export function flattenRichText(input: RichText): readonly RichTextPart[] {
 	const parts: RichTextPart[] = [];
 	function append(value: RichText): void {
 		if (isList(value)) {
-			for (const part of value) append(part);
+			each(value, part => {
+				append(part);
+			});
 		} else if (typeof value !== "string") {
 			parts.push(value);
 		} else if (value) {

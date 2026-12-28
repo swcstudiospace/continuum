@@ -11,6 +11,8 @@
  * `undefined` and stays a `RegExp`.
  */
 
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 type Range = readonly [number, number];
 
 interface Segment {
@@ -55,24 +57,33 @@ function parseClass(body: string, start: number): { ranges: Range[]; end: number
 		index++;
 		return code;
 	};
-	while (index < body.length && body.charCodeAt(index) !== 93) {
-		if (body.charCodeAt(index) === 92) {
-			const named = body.charCodeAt(index + 1);
-			if (named === 100 || named === 119) {
-				ranges.push(...escapeRanges(named)!);
-				index += 2;
-				continue;
+	{
+		const spin = (budget: number): Returned<{ ranges: Range[]; end: number } | undefined> | Break | undefined => {
+			if (!(index < body.length && body.charCodeAt(index) !== 93)) return BREAK;
+			if (body.charCodeAt(index) === 92) {
+				const named = body.charCodeAt(index + 1);
+				if (named === 100 || named === 119) {
+					ranges.push(...escapeRanges(named)!);
+					index += 2;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
 			}
-		}
-		const low = single();
-		if (low === undefined) return undefined;
-		if (body.charCodeAt(index) === 45 && index + 1 < body.length && body.charCodeAt(index + 1) !== 93) {
-			index++;
-			const high = single();
-			if (high === undefined || high < low) return undefined;
-			ranges.push([low, high]);
-		} else {
-			ranges.push([low, low]);
+			const low = single();
+			if (low === undefined) return returning(undefined);
+			if (body.charCodeAt(index) === 45 && index + 1 < body.length && body.charCodeAt(index + 1) !== 93) {
+				index++;
+				const high = single();
+				if (high === undefined || high < low) return returning(undefined);
+				ranges.push([low, high]);
+			} else {
+				ranges.push([low, low]);
+			}
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 	}
 	if (index >= body.length || ranges.length === 0) return undefined;
@@ -106,44 +117,67 @@ function parse(source: string): Segment[] | undefined {
 	const body = source.slice(1, -1);
 	// `\$` at the end is a literal dollar followed by no anchor.
 	let slashes = 0;
-	for (let index = body.length - 1; index >= 0 && body.charCodeAt(index) === 92; index--) slashes++;
+	{
+		let cursor = body.length - 1;
+		const spin2 = (index: number, budget2: number): Break | undefined => {
+			if (!(index >= 0 && body.charCodeAt(index) === 92)) return BREAK;
+			slashes++;
+			if (budget2 === 0) {
+				cursor = index - 1;
+				return;
+			}
+			return spin2(index - 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor, 64));
+	}
 	if (slashes % 2 === 1) return undefined;
 	const segments: Segment[] = [];
 	let index = 0;
-	while (index < body.length) {
-		const code = body.charCodeAt(index);
-		let ranges: Range[] | undefined;
-		if (code === 91) {
-			const parsed = parseClass(body, index + 1);
-			if (parsed === undefined) return undefined;
-			ranges = parsed.ranges;
-			index = parsed.end;
-		} else if (code === 92) {
-			ranges = escapeRanges(body.charCodeAt(index + 1));
-			index += 2;
-		} else if (code < 128 && !"()|.*+?{}^$]".includes(body[index])) {
-			ranges = [[code, code]];
-			index++;
+	{
+		const spin3 = (budget3: number): Returned<Segment[] | undefined> | Break | undefined => {
+			if (!(index < body.length)) return BREAK;
+			const code = body.charCodeAt(index);
+			let ranges: Range[] | undefined;
+			if (code === 91) {
+				const parsed = parseClass(body, index + 1);
+				if (parsed === undefined) return returning(undefined);
+				ranges = parsed.ranges;
+				index = parsed.end;
+			} else if (code === 92) {
+				ranges = escapeRanges(body.charCodeAt(index + 1));
+				index += 2;
+			} else if (code < 128 && !"()|.*+?{}^$]".includes(body[index])) {
+				ranges = [[code, code]];
+				index++;
+			}
+			if (ranges === undefined) return returning(undefined);
+			const quantifier = parseQuantifier(body, index);
+			if (quantifier === undefined) return returning(undefined);
+			index = quantifier.end;
+			segments.push({ ranges, min: quantifier.min, max: quantifier.max });
+
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin3(64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
-		if (ranges === undefined) return undefined;
-		const quantifier = parseQuantifier(body, index);
-		if (quantifier === undefined) return undefined;
-		index = quantifier.end;
-		segments.push({ ranges, min: quantifier.min, max: quantifier.max });
 	}
 	let variable = 0;
-	for (const segment of segments) if (segment.min !== segment.max) variable++;
+	each(segments, segment => {
+		if (segment.min !== segment.max) variable++;
+	});
 	return variable <= 1 ? segments : undefined;
 }
 
 function rangeTest(ranges: readonly Range[]): string {
 	const sorted = [...ranges].sort((a, b) => a[0] - b[0]);
 	const merged: [number, number][] = [];
-	for (const [low, high] of sorted) {
+	each(sorted, ([low, high]) => {
 		const last = merged[merged.length - 1];
 		if (last !== undefined && low <= last[1] + 1) last[1] = Math.max(last[1], high);
 		else merged.push([low, high]);
-	}
+	});
 	return merged.map(([low, high]) => (low === high ? `c===${low}` : `(c>=${low}&&c<=${high})`)).join("||");
 }
 
@@ -152,8 +186,19 @@ function positions(ranges: readonly Range[], from: string, to: string, count: nu
 	const test = rangeTest(ranges);
 	if (count !== undefined && count <= 4) {
 		let out = "";
-		for (let offset = 0; offset < count; offset++) {
-			out += `c=s.charCodeAt(${from}+${offset});if(!(${test}))return false;`;
+		{
+			let cursor2 = 0;
+			const spin4 = (offset: number, budget4: number): Break | undefined => {
+				if (!(offset < count)) return BREAK;
+				out += `c=s.charCodeAt(${from}+${offset});if(!(${test}))return false;`;
+
+				if (budget4 === 0) {
+					cursor2 = offset + 1;
+					return;
+				}
+				return spin4(offset + 1, budget4 - 1);
+			};
+			unfold(() => spin4(cursor2, 64));
 		}
 		return out;
 	}
@@ -169,10 +214,10 @@ export function compileSimplePattern(source: string, name: string): string | und
 	if (segments === undefined) return undefined;
 	let fixed = 0;
 	let variable: Segment | undefined;
-	for (const segment of segments) {
+	each(segments, segment => {
 		if (segment.min === segment.max) fixed += segment.min;
 		else variable = segment;
-	}
+	});
 	let body = "const n=s.length;let c;";
 	if (variable === undefined) body += `if(n!==${fixed})return false;`;
 	else {
@@ -184,19 +229,31 @@ export function compileSimplePattern(source: string, name: string): string | und
 	let fromEnd = false;
 	let suffix = 0;
 	if (variable !== undefined) {
-		for (let index = segments.length - 1; segments[index] !== variable; index--) suffix += segments[index].min;
+		{
+			let cursor3 = segments.length - 1;
+			const spin5 = (index: number, budget5: number): Break | undefined => {
+				if (!(segments[index] !== variable)) return BREAK;
+				suffix += segments[index].min;
+				if (budget5 === 0) {
+					cursor3 = index - 1;
+					return;
+				}
+				return spin5(index - 1, budget5 - 1);
+			};
+			unfold(() => spin5(cursor3, 64));
+		}
 	}
-	for (const segment of segments) {
+	each(segments, segment => {
 		if (segment === variable) {
 			body += positions(segment.ranges, String(position), `n-${suffix}`, undefined);
 			fromEnd = true;
-			continue;
+			return;
 		}
-		if (segment.min === 0) continue;
+		if (segment.min === 0) return;
 		const start = fromEnd ? `n-${suffix}` : String(position);
 		body += positions(segment.ranges, start, `${start}+${segment.min}`, segment.min);
 		if (fromEnd) suffix -= segment.min;
 		else position += segment.min;
-	}
+	});
 	return `function ${name}(s){${body}return true}`;
 }

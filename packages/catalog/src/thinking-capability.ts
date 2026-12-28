@@ -9,6 +9,7 @@ import {
 import { GOOGLE_THINKING_BUDGETS } from "./model-thinking";
 import { toModelSpec } from "./provider-models/bundled-references";
 import type { AnthropicCompat, Api, Model, OpenAICompat, OpenAIReasoningDisableMode, ThinkingConfig } from "./types";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Request parameter dialect exercised by an out-of-band reasoning probe. */
 export type ThinkingProbeFormat =
@@ -164,10 +165,13 @@ function isEnableCapability(value: unknown): value is ThinkingEnableCapability {
 	if (!("observed" in value) || typeof value.observed !== "boolean") return false;
 	if (!("efforts" in value) || !Array.isArray(value.efforts) || !value.efforts.every(isEffort)) return false;
 	let previous = -1;
-	for (const effort of value.efforts) {
-		const index = STANDARD_EFFORTS.indexOf(effort);
-		if (index <= previous) return false;
-		previous = index;
+	{
+		const walked = first(value.efforts, (effort): Returned<boolean> | undefined => {
+			const index = STANDARD_EFFORTS.indexOf(effort);
+			if (index <= previous) return returning(false);
+			previous = index;
+		});
+		if (walked) return walked.value;
 	}
 	if (value.format === "none" ? value.efforts.length !== 0 : value.efforts.length === 0) return false;
 	return "attempts" in value && Array.isArray(value.attempts) && value.attempts.every(isAttempt);
@@ -268,19 +272,33 @@ export function writeThinkingCapability(
 	const key = cacheKey(model);
 	if (!key || !isCapability(capability)) return capability;
 	let merged = capability;
-	for (let attempt = 0; attempt < MERGE_WRITE_ATTEMPTS; attempt++) {
-		const serialized = readCachedThinkingCapability(key, dbPath);
-		const stored = serialized === undefined ? undefined : freshCapability(serialized);
-		merged = merge(stored, capability);
-		if (merged.enable === stored?.enable && merged.disable === stored?.disable) return merged;
-		let raced = false;
-		writeCachedThinkingCapability(key, JSON.stringify(merged), dbPath, {
-			keep: current => {
-				raced = current !== serialized;
-				return raced;
-			},
-		});
-		if (!raced) return merged;
+	{
+		let cursor = 0;
+		const spin = (attempt: number, budget: number): Returned<ThinkingCapability> | Break | undefined => {
+			if (!(attempt < MERGE_WRITE_ATTEMPTS)) return BREAK;
+			const serialized = readCachedThinkingCapability(key, dbPath);
+			const stored = serialized === undefined ? undefined : freshCapability(serialized);
+			merged = merge(stored, capability);
+			if (merged.enable === stored?.enable && merged.disable === stored?.disable) return returning(merged);
+			let raced = false;
+			writeCachedThinkingCapability(key, JSON.stringify(merged), dbPath, {
+				keep: current => {
+					raced = current !== serialized;
+					return raced;
+				},
+			});
+			if (!raced) return returning(merged);
+
+			if (budget === 0) {
+				cursor = attempt + 1;
+				return;
+			}
+			return spin(attempt + 1, budget - 1);
+		};
+		{
+			const walked1 = unfold(() => spin(cursor, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
 	}
 	return merged;
 }
@@ -308,7 +326,9 @@ function openAIOverrides(
 	let reasoningEffortMap: Partial<Record<Effort, string>> | undefined;
 	if (!ladderKnown) {
 		reasoningEffortMap = {};
-		for (const effort of enable.efforts) reasoningEffortMap[effort] = effort;
+		each(enable.efforts, effort => {
+			reasoningEffortMap![effort] = effort;
+		});
 	}
 	if (format === "responses") {
 		return {
@@ -391,7 +411,9 @@ function learnedThinking(enable: ThinkingEnableCapability): ThinkingConfig | und
 					? "budget"
 					: "effort";
 	const effortMap: Partial<Record<Effort, string>> = {};
-	for (const effort of enable.efforts) effortMap[effort] = effort;
+	each(enable.efforts, effort => {
+		effortMap[effort] = effort;
+	});
 	return {
 		mode,
 		efforts: enable.efforts,

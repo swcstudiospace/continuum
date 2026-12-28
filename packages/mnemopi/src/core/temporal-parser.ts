@@ -1,4 +1,5 @@
 import { parseQueryTime, type QueryTime } from "../util/datetime";
+import { BREAK, first } from "@oh-my-pi/pi-continuum/unfold";
 
 export type DatePrecision = "day" | "week" | "month" | "year" | "relative" | "unknown";
 export type ParsedNaturalDate = [eventDate: Date, precision: Exclude<DatePrecision, "unknown">, temporalTags: string[]];
@@ -321,12 +322,12 @@ export function extractTemporal(text: string, reference?: QueryTime): TemporalIn
 	const result = parseNlDate(text, reference);
 	const tags: string[] = [];
 	const textLower = text.toLowerCase();
-	for (const timeName of NAMED_TIME_KEYS) {
+	first(NAMED_TIME_KEYS, timeName => {
 		if (textLower.includes(timeName)) {
 			tags.push(timeName);
-			break;
+			return BREAK;
 		}
-	}
+	});
 
 	if (result === null) {
 		return {

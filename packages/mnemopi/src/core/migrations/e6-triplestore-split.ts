@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { existsSync, writeFileSync } from "node:fs";
 import { closeQuietly, type DatabasePath, openDatabase } from "../../db";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export const ANNOTATION_KINDS = ["mentions", "fact", "occurred_on", "has_source"] as const;
 export type AnnotationKind = (typeof ANNOTATION_KINDS)[number];
@@ -112,7 +113,9 @@ function classifyRows(db: Database): Classification {
 
 function kindCounts(rows: readonly TripleCandidateRow[]): Record<string, number> {
 	const counts: Record<string, number> = {};
-	for (const row of rows) counts[row.predicate] = (counts[row.predicate] ?? 0) + 1;
+	each(rows, row => {
+		counts[row.predicate] = (counts[row.predicate] ?? 0) + 1;
+	});
 	return counts;
 }
 
@@ -123,7 +126,7 @@ function migrateRows(db: Database, rows: readonly TripleCandidateRow[]): number 
 		VALUES (?, ?, ?, ?, ?, ?)
 	`);
 	let written = 0;
-	for (const row of rows) {
+	each(rows, row => {
 		const result = insert.run(
 			row.subject,
 			row.predicate,
@@ -135,7 +138,7 @@ function migrateRows(db: Database, rows: readonly TripleCandidateRow[]): number 
 			readonly changes: number;
 		};
 		written += result.changes;
-	}
+	});
 	return written;
 }
 
@@ -169,7 +172,9 @@ export function migrate(
 	effectiveLog(`  rows-to-migrate (this run):  ${classified.rows.length}`);
 	if (classified.rows.length > 0) {
 		const counts = kindCounts(classified.rows);
-		for (const kind of Object.keys(counts).sort()) effectiveLog(`    ${kind.padEnd(14, " ")} ${counts[kind]}`);
+		each(Object.keys(counts).sort(), kind => {
+			effectiveLog(`    ${kind.padEnd(14, " ")} ${counts[kind]}`);
+		});
 	}
 	if (classified.rows.length === 0) {
 		effectiveLog("Nothing to migrate. Schema is already split or no annotation rows exist.");

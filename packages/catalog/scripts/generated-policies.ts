@@ -18,6 +18,7 @@ import { isOllamaCloudOutputCapped, OLLAMA_CLOUD_MAX_OUTPUT_TOKENS } from "../sr
 import { providerEntry } from "../src/compat/providers";
 import type { Api, Model, ModelSpec } from "../src/types";
 import { buildCanonicalModelIndex, buildCanonicalReferenceData } from "./equivalence";
+import { BREAK, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 function revisionsEqual(left: string | undefined, right: string): boolean {
 	if (left === undefined) return false;
@@ -40,20 +41,26 @@ export function hasBillableCost(cost: ModelSpec["cost"]): boolean {
  */
 export function applyPricingPeerFallback(models: readonly ModelSpec[]): ModelSpec[] {
 	const billable = new Map<string, ModelSpec["cost"]>();
-	for (const model of models) {
-		if (!hasBillableCost(model.cost)) continue;
+	each(models, model => {
+		if (!hasBillableCost(model.cost)) return;
 		const key = `${model.provider}\0${model.id}`;
 		if (!billable.has(key)) billable.set(key, model.cost);
-	}
+	});
 	return models.map(model => {
 		if (hasBillableCost(model.cost)) return model;
 		const peer = pricingPeerFor(model.provider, model.id);
 		if (!peer) return model;
-		for (const candidateId of peer.peerId !== model.id ? [peer.peerId, model.id] : [model.id]) {
-			for (const provider of peer.peers) {
-				const cost = billable.get(`${provider}\0${candidateId}`);
-				if (cost) return { ...model, cost: { ...cost } };
-			}
+		{
+			const walked1 = first(peer.peerId !== model.id ? [peer.peerId, model.id] : [model.id], candidateId => {
+				{
+					const walked = first(peer.peers, provider => {
+						const cost = billable.get(`${provider}\0${candidateId}`);
+						if (cost) return returning({ ...model, cost: { ...cost } });
+					});
+					if (walked) return walked;
+				}
+			});
+			if (walked1) return walked1.value;
 		}
 		return model;
 	});
@@ -65,10 +72,10 @@ export function applyPricingPeerFallback(models: readonly ModelSpec[]): ModelSpe
  * deriver's output for the post-policy spec.
  */
 export function applyGeneratedModelPolicies(models: ModelSpec<Api>[]): void {
-	for (const model of models) {
+	each(models, model => {
 		applyGeneratedModelPolicy(model);
 		rebakeModelThinking(model);
-	}
+	});
 }
 
 /**
@@ -132,35 +139,35 @@ export function rebakeModelThinking(model: ModelSpec<Api>): void {
  * no-op rather than a counterproductive switch.
  */
 export function linkOpenAIPromotionTargets(models: ModelSpec<Api>[]): void {
-	for (const candidate of models) {
+	each(models, candidate => {
 		const candidateIdentity = classifyModel(candidate.provider, candidate.id, { lenient: true });
-		if (candidateIdentity.class !== "openai") continue;
+		if (candidateIdentity.class !== "openai") return;
 		let targetVersion: string | undefined;
 		if (candidateIdentity.family === "codex-spark") {
 			targetVersion = "5.5";
 		} else if (revisionsEqual(candidateIdentity.revision, "5.5")) {
 			targetVersion = "5.4";
 		} else {
-			continue;
+			return;
 		}
 		// Prefer the plainest sibling id (shortest bare segment) so the base model
 		// wins over `-pro`/`-mini`/`-nano` siblings that parse to the same version.
 		let fallback: ModelSpec<Api> | undefined;
 		let fallbackBareLength = Number.POSITIVE_INFINITY;
-		for (const model of models) {
-			if (model === candidate) continue;
-			if (model.provider !== candidate.provider || model.api !== candidate.api) continue;
+		each(models, model => {
+			if (model === candidate) return;
+			if (model.provider !== candidate.provider || model.api !== candidate.api) return;
 			const identity = classifyModel(model.provider, model.id, { lenient: true });
-			if (identity.class !== "openai" || !revisionsEqual(identity.revision, targetVersion)) continue;
+			if (identity.class !== "openai" || !revisionsEqual(identity.revision, targetVersion)) return;
 			const bareLength = bareModelId(model.id).length;
 			if (bareLength < fallbackBareLength) {
 				fallback = model;
 				fallbackBareLength = bareLength;
 			}
-		}
-		if (!fallback) continue;
+		});
+		if (!fallback) return;
 		candidate.contextPromotionTarget = `${fallback.provider}/${fallback.id}`;
-	}
+	});
 }
 
 /**
@@ -197,13 +204,13 @@ export function applyCanonicalLimitFallback(models: ModelSpec<Api>[]): void {
 	const canonicalIndex = buildCanonicalModelIndex(catalog, referenceData);
 	const referenceIndex = buildModelReferenceIndex(catalog);
 
-	for (const model of models) {
+	each(models, model => {
 		// Providers whose discovery is the deployment truth opt out of
 		// cross-provider fills (see the descriptor fact): an omitted
 		// upstream limit stays unknown, with KDL owning corrections.
-		if (providerEntry(model.provider)?.skipCrossProviderReferenceFills === true) continue;
+		if (providerEntry(model.provider)?.skipCrossProviderReferenceFills === true) return;
 		if (model.contextWindow !== null && model.maxTokens !== null) {
-			continue;
+			return;
 		}
 		const canonicalId = canonicalIndex.bySelector.get(`${model.provider}/${model.id}`.toLowerCase());
 		const segment = getLongestModelLikeIdSegment(model.id);
@@ -211,9 +218,9 @@ export function applyCanonicalLimitFallback(models: ModelSpec<Api>[]): void {
 			canonicalId ? resolveModelReference(canonicalId, referenceIndex) : undefined,
 			segment ? referenceIndex.suffixAlias.get(segment) : undefined,
 		];
-		for (const reference of references) {
+		first(references, reference => {
 			if (!reference || (reference.provider === model.provider && reference.id === model.id)) {
-				continue;
+				return;
 			}
 			if (model.contextWindow === null && reference.contextWindow !== null) {
 				model.contextWindow = reference.contextWindow;
@@ -223,10 +230,10 @@ export function applyCanonicalLimitFallback(models: ModelSpec<Api>[]): void {
 					model.contextWindow !== null ? Math.min(model.contextWindow, reference.maxTokens) : reference.maxTokens;
 			}
 			if (model.contextWindow !== null && model.maxTokens !== null) {
-				break;
+				return BREAK;
 			}
-		}
-	}
+		});
+	});
 }
 
 /**
@@ -242,11 +249,11 @@ export function applyCanonicalLimitFallback(models: ModelSpec<Api>[]): void {
  * accepts (#7266). Other cloud models keep their discovered limits.
  */
 export function applyOllamaCloudOutputCap(models: ModelSpec<Api>[]): void {
-	for (const model of models) {
-		if (model.provider !== "ollama-cloud" || model.contextWindow === null) continue;
-		if (!isOllamaCloudOutputCapped(model.id)) continue;
+	each(models, model => {
+		if (model.provider !== "ollama-cloud" || model.contextWindow === null) return;
+		if (!isOllamaCloudOutputCapped(model.id)) return;
 		model.maxTokens = Math.min(model.contextWindow, OLLAMA_CLOUD_MAX_OUTPUT_TOKENS);
-	}
+	});
 }
 
 /**
@@ -257,13 +264,13 @@ export function applyOllamaCloudOutputCap(models: ModelSpec<Api>[]): void {
  */
 export function applyCatalogScores(models: readonly Model<Api>[], catalog: readonly Model<Api>[]): void {
 	const index = new CatalogMetricsIndex(catalog);
-	for (const model of models) {
+	each(models, model => {
 		const scores = index.resolve(model);
 		if (scores?.int === undefined) delete model.int;
 		else model.int = scores.int;
 		if (scores?.tps === undefined) delete model.tps;
 		else model.tps = scores.tps;
-	}
+	});
 }
 
 function applyGeneratedModelPolicy(model: ModelSpec<Api>): void {

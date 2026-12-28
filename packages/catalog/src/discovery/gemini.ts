@@ -11,6 +11,7 @@ import {
 	STANDARD_SAMPLING_PARAMETERS,
 } from "../types";
 import { discoveryFetch } from "../utils";
+import { type Break, type Returned, BREAK, each, iterateAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const GOOGLE_GENERATIVE_AI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
 const DEFAULT_PAGE_SIZE = 100;
@@ -47,12 +48,12 @@ type GeminiModelListItem = typeof geminiModelListItemSchema.infer;
 const modelsSchema = type("unknown[]")
 	.pipe(items => {
 		const parsedItems: GeminiModelListItem[] = [];
-		for (const item of items) {
+		each(items, item => {
 			const parsed = geminiModelListItemSchema(item);
 			if (!(parsed instanceof type.errors)) {
 				parsedItems.push(parsed);
 			}
-		}
+		});
 		return parsedItems;
 	})
 	.default(() => []);
@@ -104,50 +105,58 @@ export async function fetchGeminiModels(
 	const seenTokens = new Set<string>();
 	let nextPageToken: string | undefined;
 
-	for (let page = 0; page < maxPages; page += 1) {
-		const requestUrl = buildModelsUrl(baseUrl, options.apiKey, pageSize, nextPageToken);
-		let response: Response;
-		try {
-			response = await fetchImpl(requestUrl, {
-				method: "GET",
-				signal: options.signal,
-			});
-		} catch {
-			return null;
-		}
+	{
+		const walked = await iterateAsync(
+			0 as number,
+			page => page < maxPages,
+			page => page + 1,
+			async (): Promise<Returned<ModelSpec<"google-generative-ai">[] | null> | Break | undefined> => {
+				const requestUrl = buildModelsUrl(baseUrl, options.apiKey, pageSize, nextPageToken);
+				let response: Response;
+				try {
+					response = await fetchImpl(requestUrl, {
+						method: "GET",
+						signal: options.signal,
+					});
+				} catch {
+					return returning(null);
+				}
 
-		if (!response.ok) {
-			return null;
-		}
+				if (!response.ok) {
+					return returning(null);
+				}
 
-		let payload: unknown;
-		try {
-			payload = await response.json();
-		} catch {
-			return null;
-		}
+				let payload: unknown;
+				try {
+					payload = await response.json();
+				} catch {
+					return returning(null);
+				}
 
-		const parsed = geminiModelListResponseSchema(payload);
-		if (parsed instanceof type.errors) {
-			return null;
-		}
+				const parsed = geminiModelListResponseSchema(payload);
+				if (parsed instanceof type.errors) {
+					return returning(null);
+				}
 
-		for (const item of parsed.models) {
-			const model = normalizeModel(item, baseUrl, bundledById);
-			if (model) {
-				modelsById.set(model.id, model);
-			}
-		}
+				each(parsed.models, item => {
+					const model = normalizeModel(item, baseUrl, bundledById);
+					if (model) {
+						modelsById.set(model.id, model);
+					}
+				});
 
-		const token = normalizePageToken(parsed.nextPageToken);
-		if (!token) {
-			break;
-		}
-		if (seenTokens.has(token)) {
-			break;
-		}
-		seenTokens.add(token);
-		nextPageToken = token;
+				const token = normalizePageToken(parsed.nextPageToken);
+				if (!token) {
+					return BREAK;
+				}
+				if (seenTokens.has(token)) {
+					return BREAK;
+				}
+				seenTokens.add(token);
+				nextPageToken = token;
+			},
+		);
+		if (walked !== undefined && walked !== BREAK) return walked.value;
 	}
 
 	return Array.from(modelsById.values()).sort((left, right) => left.id.localeCompare(right.id));

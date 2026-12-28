@@ -1,5 +1,6 @@
 import { type FetchImpl, wrapFetchForExtraCa } from "@oh-my-pi/pi-utils";
 import rules from "./compat/rules.json";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export { isRecord } from "@oh-my-pi/pi-utils";
 
@@ -59,11 +60,11 @@ export function utcInstant(text: string): number | undefined {
 export function parseServiceTierIds(value: unknown): string[] | undefined {
 	if (!Array.isArray(value)) return undefined;
 	const ids: string[] = [];
-	for (const tier of value) {
+	each(value, tier => {
 		const raw = tier !== null && typeof tier === "object" && "id" in tier ? tier.id : tier;
 		const id = typeof raw === "string" ? raw.trim() : "";
 		if (id && !ids.includes(id)) ids.push(id);
-	}
+	});
 	return ids;
 }
 

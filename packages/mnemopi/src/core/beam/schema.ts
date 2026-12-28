@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { initializeSqliteSchema } from "@oh-my-pi/pi-utils";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 type PragmaTableInfoRow = {
 	name: string;
@@ -7,19 +8,22 @@ type PragmaTableInfoRow = {
 
 function addColumnIfMissing(db: Database, table: string, column: string, definition: string): boolean {
 	const rows = db.query(`PRAGMA table_info(${table})`).all() as PragmaTableInfoRow[];
-	for (const row of rows) {
-		if (row.name === column) {
-			return false;
-		}
+	{
+		const walked = first(rows, (row): Returned<boolean> | undefined => {
+			if (row.name === column) {
+				return returning(false);
+			}
+		});
+		if (walked) return walked.value;
 	}
 	db.run(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
 	return true;
 }
 
 function runAll(db: Database, statements: readonly string[]): void {
-	for (const statement of statements) {
+	each(statements, statement => {
 		db.run(statement);
-	}
+	});
 }
 
 /**
@@ -284,9 +288,9 @@ function applyBeamSchema(db: Database): void {
 		"CREATE INDEX IF NOT EXISTS idx_kg_predicate ON memoria_kg(predicate)",
 		"CREATE INDEX IF NOT EXISTS idx_kg_session ON memoria_kg(session_id)",
 	]);
-	for (const table of ["memoria_timelines", "memoria_instructions", "memoria_preferences", "memoria_kg"] as const) {
+	each(["memoria_timelines", "memoria_instructions", "memoria_preferences", "memoria_kg"] as const, table => {
 		addColumnIfMissing(db, table, "source_memory_id", "TEXT");
-	}
+	});
 
 	db.run(`
 		CREATE TABLE IF NOT EXISTS consolidation_log (
@@ -333,7 +337,7 @@ function applyBeamSchema(db: Database): void {
 		"CREATE INDEX IF NOT EXISTS idx_mem_emb_type ON memory_embeddings(memory_id, model)",
 	]);
 
-	for (const table of ["working_memory", "episodic_memory"] as const) {
+	each(["working_memory", "episodic_memory"] as const, table => {
 		addColumnIfMissing(db, table, "author_id", "TEXT DEFAULT NULL");
 		addColumnIfMissing(db, table, "author_type", "TEXT DEFAULT NULL");
 		addColumnIfMissing(db, table, "channel_id", "TEXT DEFAULT NULL");
@@ -341,7 +345,7 @@ function applyBeamSchema(db: Database): void {
 		addColumnIfMissing(db, table, "validator", "TEXT DEFAULT NULL");
 		addColumnIfMissing(db, table, "validated_at", "TIMESTAMP DEFAULT NULL");
 		addColumnIfMissing(db, table, "validation_count", "INTEGER DEFAULT 0");
-	}
+	});
 	runAll(db, [
 		"CREATE INDEX IF NOT EXISTS idx_wm_author ON working_memory(author_id)",
 		"CREATE INDEX IF NOT EXISTS idx_wm_channel ON working_memory(channel_id)",
@@ -413,12 +417,12 @@ function applyBeamSchema(db: Database): void {
 		END`,
 	]);
 
-	for (const table of ["working_memory", "episodic_memory"] as const) {
+	each(["working_memory", "episodic_memory"] as const, table => {
 		addColumnIfMissing(db, table, "event_date", "TEXT DEFAULT NULL");
 		addColumnIfMissing(db, table, "event_date_precision", "TEXT DEFAULT 'unknown'");
 		addColumnIfMissing(db, table, "temporal_tags", "TEXT DEFAULT '[]'");
 		addColumnIfMissing(db, table, "corrected_by", "INTEGER DEFAULT NULL");
-	}
+	});
 	runAll(db, [
 		"CREATE INDEX IF NOT EXISTS idx_wm_event_date ON working_memory(event_date)",
 		"CREATE INDEX IF NOT EXISTS idx_em_event_date ON episodic_memory(event_date)",

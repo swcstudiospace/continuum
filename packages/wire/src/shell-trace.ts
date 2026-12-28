@@ -11,6 +11,8 @@
  * a string when they are UTF-8, else the raw byte values. Nothing is replaced,
  * so values and byte offsets stay exactly what the engine recorded.
  */
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 export type ShellTraceBytes = string | number[];
 
 /** NodeKind of the engine's AST, snake_case. `assign` and `word` are not statements. */
@@ -250,7 +252,22 @@ function finite(value: unknown): value is number {
 
 function every(value: unknown, check: (item: unknown) => boolean): boolean {
 	if (!Array.isArray(value)) return false;
-	for (let index = 0; index < value.length; index++) if (!check(value[index])) return false;
+	{
+		let cursor = 0;
+		const spin = (index: number, budget: number): Returned<boolean> | Break | undefined => {
+			if (!(index < value.length)) return BREAK;
+			if (!check(value[index])) return returning(false);
+			if (budget === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
+	}
 	return true;
 }
 

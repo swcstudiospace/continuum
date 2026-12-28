@@ -1,5 +1,6 @@
 import type { FetchImpl, ModelSpec } from "../types";
 import { discoveryFetch, isRecord } from "../utils";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Public TypeSafe API root shared by discovery and judgment requests. */
 export const TYPESAFE_DEFAULT_BASE_URL = "https://api.typesafe.ai";
@@ -50,12 +51,15 @@ export function parseTypeSafeModelCards(payload: unknown): TypeSafeModelCard[] |
 	if (!isRecord(payload) || !Array.isArray(payload.models)) return null;
 	const cards: TypeSafeModelCard[] = [];
 	const seen = new Set<string>();
-	for (const raw of payload.models) {
-		const card = parseModelCard(raw);
-		if (card === null) return null;
-		if (seen.has(card.name)) continue;
-		seen.add(card.name);
-		cards.push(card);
+	{
+		const walked = first(payload.models, (raw): Returned<TypeSafeModelCard[] | null> | undefined => {
+			const card = parseModelCard(raw);
+			if (card === null) return returning(null);
+			if (seen.has(card.name)) return;
+			seen.add(card.name);
+			cards.push(card);
+		});
+		if (walked) return walked.value;
 	}
 	return cards;
 }
@@ -98,7 +102,7 @@ export async function fetchTypeSafeModels(
 	if (cards === null) return null;
 
 	const models: ModelSpec<"typesafe">[] = [];
-	for (const card of cards) {
+	each(cards, card => {
 		models.push({
 			id: card.name,
 			name: card.description || card.name,
@@ -113,6 +117,6 @@ export async function fetchTypeSafeModels(
 			contextWindow: null,
 			maxTokens: null,
 		});
-	}
+	});
 	return models;
 }

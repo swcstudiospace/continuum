@@ -31,6 +31,7 @@ import type {
 	TrustTier,
 	Veracity,
 } from "./types";
+import { BREAK, each, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 type Row = Record<string, unknown>;
 type EventPayload = Omit<BeamEvent, "type" | "sessionId" | "timestamp">;
@@ -199,21 +200,25 @@ function purgeWorkingMemoryArtifacts(db: BeamMemoryState["db"], ids: readonly st
 	const placeholders = ids.map(() => "?").join(", ");
 
 	const graphRefs = new Set<string>(ids);
-	for (const id of ids) graphRefs.add(`gist_${id}`);
+	each(ids, id => {
+		graphRefs.add(`gist_${id}`);
+	});
 	if (tableExists(db, "facts")) {
 		using factStatement = db.prepare(`SELECT fact_id FROM facts WHERE source_msg_id IN (${placeholders})`);
 		const factRows = factStatement.all(...ids) as {
 			fact_id: string;
 		}[];
-		for (const row of factRows) graphRefs.add(row.fact_id);
+		each(factRows, row => {
+			graphRefs.add(row.fact_id);
+		});
 		db.run(`DELETE FROM facts WHERE source_msg_id IN (${placeholders})`, [...ids]);
 	}
 
 	db.run(`DELETE FROM annotations WHERE memory_id IN (${placeholders})`, [...ids]);
 	db.run(`DELETE FROM memory_embeddings WHERE memory_id IN (${placeholders})`, [...ids]);
-	for (const table of MEMORIA_SOURCE_TABLES) {
+	each(MEMORIA_SOURCE_TABLES, table => {
 		db.run(`DELETE FROM ${table} WHERE source_memory_id IN (${placeholders})`, [...ids]);
-	}
+	});
 
 	if (tableExists(db, "gists")) {
 		db.run(`DELETE FROM gists WHERE memory_id IN (${placeholders})`, [...ids]);
@@ -285,7 +290,9 @@ function trimWorkingMemory(beam: BeamMemoryState): void {
 			using searchStatement = beam.db.prepare(
 				"DELETE FROM fts_working WHERE rowid = (SELECT rowid FROM fts_working WHERE id IS NULL AND content = ? LIMIT 1)",
 			);
-			for (const row of unkeyed) searchStatement.run(row.unkeyed_text);
+			each(unkeyed, row => {
+				searchStatement.run(row.unkeyed_text);
+			});
 		}
 		purgeWorkingMemoryArtifacts(
 			beam.db,
@@ -425,13 +432,13 @@ const SKIPPED_ROWS_LOGGED = 10;
 function embeddableRows(rows: readonly LiveMemoryRow[]): EmbedItem[] {
 	const items: EmbedItem[] = [];
 	let skipped = 0;
-	for (const { tableName, rowid, memoryId, content } of rows) {
+	each(rows, ({ tableName, rowid, memoryId, content }) => {
 		if (typeof memoryId === "string" && typeof content === "string") {
 			items.push({ memoryId, content });
-			continue;
+			return;
 		}
 		skipped += 1;
-		if (skipped > SKIPPED_ROWS_LOGGED) continue;
+		if (skipped > SKIPPED_ROWS_LOGGED) return;
 		logger.warn("mnemopi: embedding rebuild skipped a memory row that has no text id or no text", {
 			table: tableName,
 			rowid,
@@ -439,7 +446,7 @@ function embeddableRows(rows: readonly LiveMemoryRow[]): EmbedItem[] {
 			idType: sqliteStorageClass(memoryId),
 			contentType: sqliteStorageClass(content),
 		});
-	}
+	});
 	if (skipped > SKIPPED_ROWS_LOGGED) {
 		logger.warn("mnemopi: embedding rebuild skipped more memory rows that have no text id or no text", {
 			skipped,
@@ -520,29 +527,38 @@ export function reconcileEmbeddingModel(beam: BeamMemoryState): void {
 				const toEmbed = live.filter(item => item.content.trim() !== "");
 				const staged: StagedEmbedding[] = [];
 				const refused: EmbedItem[] = [];
-				for (let offset = 0; offset < toEmbed.length; offset += EMBED_REBUILD_BATCH) {
-					const chunk = toEmbed.slice(offset, offset + EMBED_REBUILD_BATCH);
-					const vectors = await embed(chunk.map(item => item.content));
-					if (vectors === null || vectors.length !== chunk.length) {
-						logger.warn("mnemopi: embedding rebuild incomplete; keeping stored embeddings", {
-							to: active,
-							embedded: staged.length,
-							total: toEmbed.length,
-						});
-						return;
-					}
-					chunk.forEach((item, index) => {
-						const vector = vectors[index];
-						if (vector === null) {
-							refused.push(item);
-						} else if (vector !== undefined) {
-							staged.push({
-								memoryId: item.memoryId,
-								content: item.content,
-								json: JSON.stringify(Array.from(vector)),
+				{
+					let offset = 0;
+					{
+						const walked = await unfoldAsync(async () => {
+							if (!(offset < toEmbed.length)) return BREAK;
+							const chunk = toEmbed.slice(offset, offset + EMBED_REBUILD_BATCH);
+							const vectors = await embed(chunk.map(item => item.content));
+							if (vectors === null || vectors.length !== chunk.length) {
+								logger.warn("mnemopi: embedding rebuild incomplete; keeping stored embeddings", {
+									to: active,
+									embedded: staged.length,
+									total: toEmbed.length,
+								});
+								return returning(undefined);
+							}
+							chunk.forEach((item, index) => {
+								const vector = vectors[index];
+								if (vector === null) {
+									refused.push(item);
+								} else if (vector !== undefined) {
+									staged.push({
+										memoryId: item.memoryId,
+										content: item.content,
+										json: JSON.stringify(Array.from(vector)),
+									});
+								}
 							});
-						}
-					});
+
+							offset += EMBED_REBUILD_BATCH;
+						});
+						if (walked !== undefined && walked !== BREAK) return walked.value;
+					}
 				}
 
 				transaction(beam.db, () => {
@@ -774,7 +790,7 @@ export function rememberBatch(
 			 author_id, author_type, channel_id, memory_type, veracity, trust_tier, scope)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`);
-		for (const item of items) {
+		each(items, item => {
 			const itemTimestamp = item.timestamp ?? timestamp;
 			const memoryId = generateId(item.content, new Date(itemTimestamp));
 			ids.push(memoryId);
@@ -811,7 +827,7 @@ export function rememberBatch(
 				importance: item.importance ?? 0.5,
 				metadata: item.metadata ?? undefined,
 			});
-		}
+		});
 		trimWorkingMemory(beam);
 	});
 	invalidateCaches(beam);
@@ -1113,14 +1129,14 @@ export function importFromDict(beam: BeamMemoryState, data: Record<string, unkno
 	const scratchExists = db.query("SELECT 1 FROM scratchpad WHERE id = ?");
 	const vecEpisodesAvailable = vecAvailable(db);
 	transaction(db, () => {
-		for (const raw of Array.isArray(data.working_memory) ? data.working_memory : []) {
+		each(Array.isArray(data.working_memory) ? data.working_memory : [], raw => {
 			const item = jsonObject(raw);
 			const id = String(item.id ?? "");
-			if (id.length === 0) continue;
+			if (id.length === 0) return;
 			const exists = workingExists.get(id) !== null;
 			if (exists && !force) {
 				stats.working_memory.skipped++;
-				continue;
+				return;
 			}
 			if (exists) {
 				db.run("DELETE FROM working_memory WHERE id = ?", [id]);
@@ -1165,16 +1181,16 @@ export function importFromDict(beam: BeamMemoryState, data: Record<string, unkno
 					sqlBinding(item.temporal_tags, "[]"),
 				],
 			);
-		}
+		});
 
-		for (const raw of Array.isArray(data.episodic_memory) ? data.episodic_memory : []) {
+		each(Array.isArray(data.episodic_memory) ? data.episodic_memory : [], raw => {
 			const item = jsonObject(raw);
 			const id = String(item.id ?? "");
-			if (id.length === 0) continue;
+			if (id.length === 0) return;
 			const exists = episodicExists.get(id) !== null;
 			if (exists && !force) {
 				stats.episodic_memory.skipped++;
-				continue;
+				return;
 			}
 			if (exists) {
 				const existingRow = episodicRowid.get(id) as {
@@ -1232,29 +1248,29 @@ export function importFromDict(beam: BeamMemoryState, data: Record<string, unkno
 				rowid: number;
 			} | null;
 			if (Number.isFinite(oldRowid) && newRow !== null) oldToNewRowid.set(oldRowid, newRow.rowid);
-		}
+		});
 
-		for (const raw of Array.isArray(data.episodic_embeddings) ? data.episodic_embeddings : []) {
+		each(Array.isArray(data.episodic_embeddings) ? data.episodic_embeddings : [], raw => {
 			const item = jsonObject(raw);
 			const oldRowid = Number(item.rowid);
 			const mappedRowid = oldToNewRowid.get(oldRowid);
 			const embedding = Array.isArray(item.embedding) ? item.embedding.map(value => Number(value)) : null;
 			if (mappedRowid === undefined || embedding === null || embedding.some(v => !Number.isFinite(v))) {
-				continue;
+				return;
 			}
-			if (!vecEpisodesAvailable) continue;
+			if (!vecEpisodesAvailable) return;
 			try {
 				vecInsert(db, mappedRowid, embedding);
 				stats.episodic_memory.embeddings_inserted++;
 			} catch {
 				// Embedding import is best-effort when sqlite-vec is unavailable or degraded.
 			}
-		}
+		});
 
-		for (const raw of Array.isArray(data.scratchpad) ? data.scratchpad : []) {
+		each(Array.isArray(data.scratchpad) ? data.scratchpad : [], raw => {
 			const item = jsonObject(raw);
 			const id = String(item.id ?? "");
-			if (id.length === 0) continue;
+			if (id.length === 0) return;
 			const exists = scratchExists.get(id) !== null;
 			if (exists) {
 				db.run("UPDATE scratchpad SET content = ?, session_id = ?, created_at = ?, updated_at = ? WHERE id = ?", [
@@ -1275,9 +1291,9 @@ export function importFromDict(beam: BeamMemoryState, data: Record<string, unkno
 				]);
 				stats.scratchpad.inserted++;
 			}
-		}
+		});
 
-		for (const raw of Array.isArray(data.consolidation_log) ? data.consolidation_log : []) {
+		each(Array.isArray(data.consolidation_log) ? data.consolidation_log : [], raw => {
 			const item = jsonObject(raw);
 			db.run(
 				"INSERT INTO consolidation_log (session_id, items_consolidated, summary_preview, created_at) VALUES (?, ?, ?, ?)",
@@ -1289,7 +1305,7 @@ export function importFromDict(beam: BeamMemoryState, data: Record<string, unkno
 				],
 			);
 			stats.consolidation_log.inserted++;
-		}
+		});
 	});
 	invalidateCaches(beam);
 	return stats;

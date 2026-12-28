@@ -14,6 +14,15 @@ import { globMatch } from "./cascade";
 import { formatRevision, parseRevisionPrefix } from "./revision";
 import rules from "./rules.json";
 import type { CompiledClass, CompiledIdentityOverride, CompiledMatcher, ModelIdentity } from "./types";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Two classes, families, or reviewed override patterns tie for one model id. */
 export class AmbiguousIdentityError extends Error {
@@ -76,9 +85,12 @@ function matcherMatches(matcher: CompiledMatcher, lower: string, bare: string): 
 			// Most ids don't mention this namespace. Split only plausible matches.
 			if (!lower.includes(matcher.token)) return false;
 			const parts = matcher.bounded ? lower.split(/[/.:]/) : lower.split("/");
-			for (const part of parts) {
-				if (!part) continue;
-				if (matcher.bounded ? boundedMatch(part, matcher.token) : part === matcher.token) return true;
+			{
+				const walked = firstKernel(parts, (part): Returned<boolean> | undefined => {
+					if (!part) return;
+					if (matcher.bounded ? boundedMatch(part, matcher.token) : part === matcher.token) return returning(true);
+				});
+				if (walked) return walked.value;
 			}
 			return false;
 		}
@@ -91,8 +103,19 @@ function matcherMatches(matcher: CompiledMatcher, lower: string, bare: string): 
 
 function nonWildcardBytes(glob: string): number {
 	let count = 0;
-	for (let i = 0; i < glob.length; i++) {
-		if (glob[i] !== "*") count++;
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < glob.length)) return BREAK;
+			if (glob[i] !== "*") count++;
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return count;
 }
@@ -105,8 +128,8 @@ interface FamilyRanking {
 function rankFamilies(cls: CompiledClass, subject: string): FamilyRanking {
 	let winner: { rank: readonly [number, number]; id: string } | undefined;
 	let tied: readonly [string, string] | undefined;
-	for (const family of cls.families) {
-		if (!globMatch(family.glob, subject)) continue;
+	each(cls.families, family => {
+		if (!globMatch(family.glob, subject)) return;
 		const rank = [family.priority, nonWildcardBytes(family.glob)] as const;
 		if (winner && winner.rank[0] === rank[0] && winner.rank[1] === rank[1] && winner.id !== family.id) {
 			tied = [winner.id, family.id];
@@ -114,7 +137,7 @@ function rankFamilies(cls: CompiledClass, subject: string): FamilyRanking {
 			winner = { rank, id: family.id };
 			tied = undefined;
 		}
-	}
+	});
 	return { winner, tied };
 }
 
@@ -144,23 +167,26 @@ function classifyFamily(cls: CompiledClass, bare: string, model: string, lenient
 
 function extractRevision(cls: CompiledClass, bare: string): string | undefined {
 	if (cls.skipBare.includes(bare)) return undefined;
-	for (const rule of cls.revisionPrefixes) {
-		let tail: string | undefined;
-		if (rule.anywhere) {
-			const start = bare.indexOf(rule.prefix);
-			if (start !== -1) tail = bare.slice(start + rule.prefix.length);
-		} else if (bare.startsWith(rule.prefix)) {
-			tail = bare.slice(rule.prefix.length);
-		}
-		if (tail === undefined) continue;
-		const digit = tail.search(/[0-9]/);
-		if (digit === -1) return undefined;
-		let value = tail.slice(digit);
-		// `gpt-52-codex` and `claude-opus-45` drop the dot: two lone digits are major and minor.
-		// A real two-digit major (`gpt-10`) would misread as 1.0: revisit the prefix before one ships.
-		if (rule.collapsed && /^[0-9]{2}(?![0-9a-z.])/.test(value)) value = `${value[0]}.${value.slice(1)}`;
-		const revision = parseRevisionPrefix(value);
-		return revision ? formatRevision(revision) : undefined;
+	{
+		const walked1 = firstKernel(cls.revisionPrefixes, (rule): Returned<string | undefined> | undefined => {
+			let tail: string | undefined;
+			if (rule.anywhere) {
+				const start = bare.indexOf(rule.prefix);
+				if (start !== -1) tail = bare.slice(start + rule.prefix.length);
+			} else if (bare.startsWith(rule.prefix)) {
+				tail = bare.slice(rule.prefix.length);
+			}
+			if (tail === undefined) return;
+			const digit = tail.search(/[0-9]/);
+			if (digit === -1) return returning(undefined);
+			let value = tail.slice(digit);
+			// `gpt-52-codex` and `claude-opus-45` drop the dot: two lone digits are major and minor.
+			// A real two-digit major (`gpt-10`) would misread as 1.0: revisit the prefix before one ships.
+			if (rule.collapsed && /^[0-9]{2}(?![0-9a-z.])/.test(value)) value = `${value[0]}.${value.slice(1)}`;
+			const revision = parseRevisionPrefix(value);
+			return returning(revision ? formatRevision(revision) : undefined);
+		});
+		if (walked1) return walked1.value;
 	}
 	return undefined;
 }
@@ -176,17 +202,17 @@ function classifyRanks(model: string, lenient: boolean): ClassRanks {
 	const bare = bareOf(lower);
 	let winner: (typeof classMatchers)[number] | undefined;
 	let tiedClass: string | undefined;
-	for (const candidate of classMatchers) {
+	firstKernel(classMatchers, candidate => {
 		if (
 			winner &&
 			(candidate.priority !== winner.priority || candidate.matcher.token.length !== winner.matcher.token.length)
 		) {
-			break;
+			return BREAK;
 		}
-		if (!matcherMatches(candidate.matcher, lower, bare)) continue;
+		if (!matcherMatches(candidate.matcher, lower, bare)) return;
 		if (!winner) winner = candidate;
 		else if (winner.cls.id !== candidate.cls.id) tiedClass = candidate.cls.id;
-	}
+	});
 	if (!winner) return { class: "unknown" };
 	if (tiedClass !== undefined) {
 		if (lenient) return { class: "unknown" };
@@ -239,8 +265,8 @@ function getOverrideIndexes(): OverrideIndexes {
 	const exact = new Map<string, OverrideBucket>();
 	const patterns: IndexedPatternOverride[] = [];
 	const classes: readonly CompiledClass[] = rules.taxonomy.classes;
-	for (const cls of classes) {
-		for (const override of cls.overrides) {
+	each(classes, cls => {
+		each(cls.overrides, override => {
 			if (override.model === undefined) {
 				if (override.glob !== undefined) {
 					patterns.push({
@@ -250,7 +276,7 @@ function getOverrideIndexes(): OverrideIndexes {
 						specificity: nonWildcardBytes(override.glob),
 					});
 				}
-				continue;
+				return;
 			}
 			const key = override.model.toLowerCase();
 			let bucket = exact.get(key);
@@ -264,8 +290,8 @@ function getOverrideIndexes(): OverrideIndexes {
 			} else {
 				bucket.agnostic ??= override;
 			}
-		}
-	}
+		});
+	});
 	overrideIndexes = { exact, patterns };
 	return overrideIndexes;
 }
@@ -287,17 +313,17 @@ function rankPatternOverrides(
 ): PatternOverrideRanking {
 	let winner: { specificity: number; override: CompiledIdentityOverride } | undefined;
 	let tied: readonly [CompiledIdentityOverride, CompiledIdentityOverride] | undefined;
-	for (const pattern of patterns) {
+	each(patterns, pattern => {
 		const { override, specificity } = pattern;
-		if (pattern.provider !== provider || !overrideIsActive(override, observedAtMs)) continue;
-		if (!globMatch(pattern.glob, bareModel)) continue;
+		if (pattern.provider !== provider || !overrideIsActive(override, observedAtMs)) return;
+		if (!globMatch(pattern.glob, bareModel)) return;
 		if (winner?.specificity === specificity) {
 			tied = [winner.override, override];
 		} else if (winner === undefined || winner.specificity < specificity) {
 			winner = { specificity, override };
 			tied = undefined;
 		}
-	}
+	});
 	return { winner, tied };
 }
 
@@ -349,18 +375,21 @@ export interface CollapsedVariant {
 export function collapseVariantId(provider: string, model: string): CollapsedVariant {
 	const { collapse } = rules.taxonomy;
 	const lower = model.toLowerCase();
-	for (const family of collapse.effortFamilies) {
-		if (family.provider === provider.toLowerCase() && family.aliases.includes(lower)) {
-			return { logicalId: family.logical, thinkingVariant: false };
-		}
+	{
+		const walked2 = firstKernel(collapse.effortFamilies, (family): Returned<CollapsedVariant> | undefined => {
+			if (family.provider === provider.toLowerCase() && family.aliases.includes(lower)) {
+				return returning({ logicalId: family.logical, thinkingVariant: false });
+			}
+		});
+		if (walked2) return walked2.value;
 	}
 	const bare = bareOf(lower);
 	let winner: (typeof collapse.suffixes)[number] | undefined;
-	for (const rule of collapse.suffixes) {
-		if (!lower.endsWith(rule.suffix)) continue;
-		if (rule.exceptBarePrefix !== undefined && bare.startsWith(rule.exceptBarePrefix)) continue;
+	each(collapse.suffixes, rule => {
+		if (!lower.endsWith(rule.suffix)) return;
+		if (rule.exceptBarePrefix !== undefined && bare.startsWith(rule.exceptBarePrefix)) return;
 		if (!winner || rule.suffix.length > winner.suffix.length) winner = rule;
-	}
+	});
 	if (winner) {
 		const collapsed: CollapsedVariant = {
 			logicalId: model.slice(0, model.length - winner.suffix.length),
@@ -369,29 +398,32 @@ export function collapseVariantId(provider: string, model: string): CollapsedVar
 		if (winner.effort !== undefined) collapsed.effort = winner.effort;
 		return collapsed;
 	}
-	for (const lane of collapse.lanes) {
-		if (!lane.providers.some(candidate => candidate === provider.toLowerCase()) || !lower.endsWith(lane.suffix)) {
-			continue;
-		}
-		const trimmed = lower.slice(0, lower.length - lane.suffix.length);
-		const trimmedBare = bareOf(trimmed);
-		if (lane.barePrefix !== undefined && !trimmedBare.startsWith(lane.barePrefix)) continue;
-		// The lane wraps effort tiers only; thinking variants never lane.
-		let effortRule: (typeof collapse.suffixes)[number] | undefined;
-		for (const rule of collapse.suffixes) {
-			if (rule.effort === undefined || !trimmed.endsWith(rule.suffix)) continue;
-			if (rule.exceptBarePrefix !== undefined && trimmedBare.startsWith(rule.exceptBarePrefix)) continue;
-			if (!effortRule || rule.suffix.length > effortRule.suffix.length) effortRule = rule;
-		}
-		if (!effortRule) continue;
-		const base = model.slice(0, trimmed.length - effortRule.suffix.length);
-		if (!base || base.endsWith("/")) continue;
-		// Preserve the caller's original lane bytes on the logical id.
-		return {
-			logicalId: `${base}${model.slice(trimmed.length)}`,
-			effort: effortRule.effort,
-			thinkingVariant: false,
-		};
+	{
+		const walked3 = firstKernel(collapse.lanes, (lane): Returned<CollapsedVariant> | undefined => {
+			if (!lane.providers.some(candidate => candidate === provider.toLowerCase()) || !lower.endsWith(lane.suffix)) {
+				return;
+			}
+			const trimmed = lower.slice(0, lower.length - lane.suffix.length);
+			const trimmedBare = bareOf(trimmed);
+			if (lane.barePrefix !== undefined && !trimmedBare.startsWith(lane.barePrefix)) return;
+			// The lane wraps effort tiers only; thinking variants never lane.
+			let effortRule: (typeof collapse.suffixes)[number] | undefined;
+			each(collapse.suffixes, rule => {
+				if (rule.effort === undefined || !trimmed.endsWith(rule.suffix)) return;
+				if (rule.exceptBarePrefix !== undefined && trimmedBare.startsWith(rule.exceptBarePrefix)) return;
+				if (!effortRule || rule.suffix.length > effortRule.suffix.length) effortRule = rule;
+			});
+			if (!effortRule) return;
+			const base = model.slice(0, trimmed.length - effortRule.suffix.length);
+			if (!base || base.endsWith("/")) return;
+			// Preserve the caller's original lane bytes on the logical id.
+			return returning({
+				logicalId: `${base}${model.slice(trimmed.length)}`,
+				effort: effortRule.effort,
+				thinkingVariant: false,
+			});
+		});
+		if (walked3) return walked3.value;
 	}
 	return { logicalId: model, thinkingVariant: false };
 }
@@ -405,28 +437,49 @@ export function collapseVariantId(provider: string, model: string): CollapsedVar
  */
 export function stripThinkingVariantSuffix(model: string): string | undefined {
 	const lower = model.toLowerCase();
-	for (const token of rules.taxonomy.collapse.pairTokens) {
-		const needle = `-${token}`;
-		let searchFrom = 0;
-		while (searchFrom < lower.length) {
-			const index = lower.indexOf(needle, searchFrom);
-			if (index === -1) break;
-			const end = index + needle.length;
-			const next = lower.charCodeAt(end);
-			const followedByTokenCharacter = (next >= 48 && next <= 57) || (next >= 97 && next <= 122);
-			let wordStart = index;
-			while (wordStart > 0) {
-				const code = lower.charCodeAt(wordStart - 1);
-				if (!((code >= 48 && code <= 57) || (code >= 97 && code <= 122))) break;
-				wordStart--;
-			}
-			const preceding = lower.slice(wordStart, index);
-			if (!followedByTokenCharacter && preceding !== "non" && preceding !== "no") {
-				const stripped = model.slice(0, index) + model.slice(end);
-				return stripped.length > 0 ? stripped : undefined;
-			}
-			searchFrom = index + 1;
-		}
+	{
+		const walked5 = firstKernel(
+			rules.taxonomy.collapse.pairTokens,
+			(token): Returned<string | undefined> | undefined => {
+				const needle = `-${token}`;
+				let searchFrom = 0;
+				{
+					const spin3 = (budget2: number): Returned<string | undefined> | Break | undefined => {
+						if (!(searchFrom < lower.length)) return BREAK;
+						const index = lower.indexOf(needle, searchFrom);
+						if (index === -1) return BREAK;
+						const end = index + needle.length;
+						const next = lower.charCodeAt(end);
+						const followedByTokenCharacter = (next >= 48 && next <= 57) || (next >= 97 && next <= 122);
+						let wordStart = index;
+						{
+							const spin2 = (budget3: number): Break | undefined => {
+								if (!(wordStart > 0)) return BREAK;
+								const code = lower.charCodeAt(wordStart - 1);
+								if (!((code >= 48 && code <= 57) || (code >= 97 && code <= 122))) return BREAK;
+								wordStart--;
+
+								return budget3 === 0 ? undefined : spin2(budget3 - 1);
+							};
+							unfold(() => spin2(64));
+						}
+						const preceding = lower.slice(wordStart, index);
+						if (!followedByTokenCharacter && preceding !== "non" && preceding !== "no") {
+							const stripped = model.slice(0, index) + model.slice(end);
+							return returning(stripped.length > 0 ? stripped : undefined);
+						}
+						searchFrom = index + 1;
+
+						return budget2 === 0 ? undefined : spin3(budget2 - 1);
+					};
+					{
+						const walked4 = unfold(() => spin3(64));
+						if (walked4 !== undefined && walked4 !== BREAK) return walked4;
+					}
+				}
+			},
+		);
+		if (walked5) return walked5.value;
 	}
 	return undefined;
 }
@@ -501,10 +554,16 @@ function classifyModelUncached(provider: string, modelId: string, opts?: Classif
  * wire identifier, returning the base id it shares a transport with.
  */
 export function billingVariantPlain(wireModel: string): string | undefined {
-	for (const suffix of rules.taxonomy.discovery.billingVariantSuffixes) {
-		const split = wireModel.length - suffix.length;
-		if (split <= 0) continue;
-		if (wireModel.slice(split).toLowerCase() === suffix) return wireModel.slice(0, split);
+	{
+		const walked6 = firstKernel(
+			rules.taxonomy.discovery.billingVariantSuffixes,
+			(suffix): Returned<string | undefined> | undefined => {
+				const split = wireModel.length - suffix.length;
+				if (split <= 0) return;
+				if (wireModel.slice(split).toLowerCase() === suffix) return returning(wireModel.slice(0, split));
+			},
+		);
+		if (walked6) return walked6.value;
 	}
 	return undefined;
 }
@@ -519,11 +578,17 @@ export function billingVariantPlain(wireModel: string): string | undefined {
  */
 export function frontierMarkerPlain(wireModel: string): string | undefined {
 	const lower = wireModel.toLowerCase();
-	for (const marker of rules.taxonomy.discovery.frontierTrailingMarkers) {
-		const split = wireModel.length - marker.length - 1;
-		if (split <= 0 || !lower.endsWith(marker)) continue;
-		const separator = wireModel[split];
-		if (separator === "-" || separator === ":") return wireModel.slice(0, split);
+	{
+		const walked7 = firstKernel(
+			rules.taxonomy.discovery.frontierTrailingMarkers,
+			(marker): Returned<string | undefined> | undefined => {
+				const split = wireModel.length - marker.length - 1;
+				if (split <= 0 || !lower.endsWith(marker)) return;
+				const separator = wireModel[split];
+				if (separator === "-" || separator === ":") return returning(wireModel.slice(0, split));
+			},
+		);
+		if (walked7) return walked7.value;
 	}
 	return undefined;
 }
@@ -534,11 +599,17 @@ export function frontierMarkerPlain(wireModel: string): string | undefined {
  */
 export function routingVariantPlain(provider: string, wireModel: string): string | undefined {
 	const lowerProvider = provider.toLowerCase();
-	for (const rule of rules.taxonomy.collapse.routingVariants) {
-		if (!rule.providers.includes(lowerProvider)) continue;
-		const split = wireModel.length - rule.suffix.length;
-		if (split <= 0) continue;
-		if (wireModel.slice(split).toLowerCase() === rule.suffix) return wireModel.slice(0, split);
+	{
+		const walked8 = firstKernel(
+			rules.taxonomy.collapse.routingVariants,
+			(rule): Returned<string | undefined> | undefined => {
+				if (!rule.providers.includes(lowerProvider)) return;
+				const split = wireModel.length - rule.suffix.length;
+				if (split <= 0) return;
+				if (wireModel.slice(split).toLowerCase() === rule.suffix) return returning(wireModel.slice(0, split));
+			},
+		);
+		if (walked8) return walked8.value;
 	}
 	return undefined;
 }

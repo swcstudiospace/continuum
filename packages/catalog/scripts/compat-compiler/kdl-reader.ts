@@ -10,6 +10,7 @@
 
 import type { Document, Node } from "@bgotink/kdl";
 import { getLocation, parse } from "@bgotink/kdl";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Compile-time rule failure, always carrying a `file:line` label. */
 export class CompatCompileError extends Error {
@@ -55,7 +56,7 @@ export function parseKdl(file: string, text: string): KdlNodeView[] {
 	const view = (node: Node): KdlNodeView => {
 		const args: KdlScalar[] = [];
 		const props: { name: string; value: KdlScalar }[] = [];
-		for (const entry of node.entries) {
+		each(node.entries, entry => {
 			const name = entry.getName();
 			const value: unknown = entry.getValue();
 			if (!isKdlScalar(value)) {
@@ -63,7 +64,7 @@ export function parseKdl(file: string, text: string): KdlNodeView[] {
 			}
 			if (name === null) args.push(value);
 			else props.push({ name, value });
-		}
+		});
 		return {
 			name: node.getName(),
 			file,
@@ -92,11 +93,11 @@ export function unexpected(node: KdlNodeView, context: string): never {
  */
 export function validateProps(node: KdlNodeView, allowed: readonly string[]): void {
 	const seen = new Set<string>();
-	for (const prop of node.props) {
+	each(node.props, prop => {
 		if (!allowed.includes(prop.name)) unexpected({ ...node, name: prop.name }, node.name);
 		if (seen.has(prop.name)) malformed(node);
 		seen.add(prop.name);
-	}
+	});
 }
 
 /** Positional arguments as strings; a non-string positional is malformed. */

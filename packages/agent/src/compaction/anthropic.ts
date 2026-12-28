@@ -7,6 +7,7 @@
  * replayed from session entries.
  */
 
+import { unfold } from "@oh-my-pi/pi-continuum";
 import type {
 	AnthropicCompactionFiles,
 	AnthropicCompactionPayload,
@@ -174,35 +175,40 @@ export function findAnthropicCompactionCut(
 	initialCut: number,
 ): number {
 	let calls: Map<string, number> | undefined;
-	for (let i = 0; i < messages.length; i++) {
-		const message = messages[i];
-		if (message.role !== "assistant") continue;
-		for (const block of message.content) {
+	messages.forEach((message, i) => {
+		if (message.role !== "assistant") return;
+		message.content.forEach(block => {
 			if (block.type === "toolCall") (calls ??= new Map()).set(block.id, i);
-		}
-	}
+		});
+	});
 	let lastResult: Int32Array | undefined;
 	if (calls) {
 		lastResult = new Int32Array(messages.length);
-		for (let i = 0; i < messages.length; i++) {
-			const message = messages[i];
-			if (message.role !== "toolResult") continue;
-			const callIndex = calls.get(message.toolCallId);
-			if (callIndex !== undefined) lastResult[callIndex] = i;
-		}
+		messages.forEach((message, i) => {
+			if (message.role !== "toolResult") return;
+			const callIndex = calls!.get(message.toolCallId);
+			if (callIndex !== undefined) lastResult![callIndex] = i;
+		});
 	}
 	let protectedThrough = -1;
-	for (let i = 0; i < initialCut; i++) protectedThrough = Math.max(protectedThrough, lastResult?.[i] ?? -1);
-	for (let cut = initialCut; cut < messages.length; cut++) {
-		protectedThrough = Math.max(protectedThrough, lastResult?.[cut - 1] ?? -1);
-		if (cut <= protectedThrough) continue;
-		const first = messages[cut];
-		if (first.role === "system" || first.role === "developer") continue;
-		const previous = messages[cut - 1];
-		if (!previous) continue;
-		if ((previous.role === "assistant") !== (first.role === "assistant")) return cut;
-	}
-	return messages.length;
+	let i = 0;
+	unfold(() => {
+		if (i >= initialCut) return true;
+		protectedThrough = Math.max(protectedThrough, lastResult?.[i] ?? -1);
+		i++;
+	});
+	let cut = initialCut;
+	return unfold<number>(() => {
+		if (cut >= messages.length) return messages.length;
+		const at = cut++;
+		protectedThrough = Math.max(protectedThrough, lastResult?.[at - 1] ?? -1);
+		if (at <= protectedThrough) return;
+		const first = messages[at];
+		if (first.role === "system" || first.role === "developer") return;
+		const previous = messages[at - 1];
+		if (!previous) return;
+		if ((previous.role === "assistant") !== (first.role === "assistant")) return at;
+	});
 }
 
 /** Instructions replace the API default; the request contains only summarized messages. */

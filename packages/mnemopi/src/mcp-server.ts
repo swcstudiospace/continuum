@@ -1,5 +1,6 @@
 import { readLines } from "@oh-my-pi/pi-utils/stream";
 import { getToolDefinitions, handleToolCall, type ToolArguments, type ToolDefinition } from "./mcp-tools";
+import { type Break, BREAK, forAwait, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface JsonRpcRequest {
 	readonly jsonrpc?: string;
@@ -96,19 +97,19 @@ export async function runStdio(
 	output: WritableOutput = Bun.stdout,
 ): Promise<void> {
 	const decoder = new TextDecoder();
-	for await (const bytes of readLines(input, undefined, { requireTerminator: true })) {
+	await forAwait(readLines(input, undefined, { requireTerminator: true }), async bytes => {
 		const line = decoder.decode(bytes).trim();
-		if (!line) continue;
+		if (!line) return;
 		let parsed: JsonRpcRequest;
 		try {
 			parsed = JSON.parse(line) as JsonRpcRequest;
 		} catch {
 			output.write(`${JSON.stringify(err(null, -32700, "Parse error"))}\n`);
-			continue;
+			return;
 		}
 		const response = await handleJsonRpc(parsed);
 		if (response !== null) output.write(`${JSON.stringify(response)}\n`);
-	}
+	});
 }
 
 export function runMcpServer(
@@ -125,14 +126,22 @@ export function main(argv: readonly string[] = Bun.argv.slice(2)): Promise<void>
 	let port: number | undefined;
 	let bank: string | undefined;
 	let host: string | undefined;
-	for (let i = 0; i < argv.length; i++) {
-		const arg = argv[i];
-		if (arg === "--transport") transport = argv[++i] ?? "stdio";
-		else if (arg === "--port") {
-			const parsed = Number(argv[++i] ?? "");
-			if (Number.isFinite(parsed)) port = parsed;
-		} else if (arg === "--bank") bank = argv[++i] ?? "";
-		else if (arg === "--host") host = argv[++i] ?? "";
+	{
+		let i = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(i < argv.length)) return BREAK;
+			const arg = argv[i];
+			if (arg === "--transport") transport = argv[++i] ?? "stdio";
+			else if (arg === "--port") {
+				const parsed = Number(argv[++i] ?? "");
+				if (Number.isFinite(parsed)) port = parsed;
+			} else if (arg === "--bank") bank = argv[++i] ?? "";
+			else if (arg === "--host") host = argv[++i] ?? "";
+
+			i++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return runMcpServer(transport, { port, bank, host });
 }

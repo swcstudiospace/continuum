@@ -7,16 +7,32 @@
  */
 
 /** A parsed `major.minor.patch` revision. */
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 export type Revision = readonly [number, number, number];
 
 function parseComponent(value: string): number | undefined {
 	if (!value) return undefined;
 	let out = 0;
-	for (let i = 0; i < value.length; i++) {
-		const code = value.charCodeAt(i);
-		if (code < 48 || code > 57) return undefined;
-		out = out * 10 + (code - 48);
-		if (out > 255) return undefined;
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Returned<number | undefined> | Break | undefined => {
+			if (!(i < value.length)) return BREAK;
+			const code = value.charCodeAt(i);
+			if (code < 48 || code > 57) return returning(undefined);
+			out = out * 10 + (code - 48);
+			if (out > 255) return returning(undefined);
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return out;
 }
@@ -28,12 +44,15 @@ function parseComponent(value: string): number | undefined {
 export function parseRevision(value: string): Revision | undefined {
 	const out: [number, number, number] = [0, 0, 0];
 	let count = 0;
-	for (const part of value.split(/[.-]/)) {
-		if (count === 3) return undefined;
-		const component = parseComponent(part);
-		if (component === undefined) return undefined;
-		out[count] = component;
-		count++;
+	{
+		const walked1 = first(value.split(/[.-]/), (part): Returned<Revision | undefined> | undefined => {
+			if (count === 3) return returning(undefined);
+			const component = parseComponent(part);
+			if (component === undefined) return returning(undefined);
+			out[count] = component;
+			count++;
+		});
+		if (walked1) return walked1.value;
 	}
 	return count > 0 ? out : undefined;
 }
@@ -49,24 +68,40 @@ export function parseRevisionPrefix(value: string): Revision | undefined {
 	const out: [number, number, number] = [0, 0, 0];
 	let count = 0;
 	let index = 0;
-	while (count < 3) {
-		const start = index;
-		while (index < value.length && value.charCodeAt(index) >= 48 && value.charCodeAt(index) <= 57) {
+	{
+		const spin3 = (budget2: number): Returned<Revision | undefined> | Break | undefined => {
+			if (!(count < 3)) return BREAK;
+			const start = index;
+			{
+				const spin2 = (budget3: number): Break | undefined => {
+					if (!(index < value.length && value.charCodeAt(index) >= 48 && value.charCodeAt(index) <= 57))
+						return BREAK;
+					index++;
+
+					return budget3 === 0 ? undefined : spin2(budget3 - 1);
+				};
+				unfold(() => spin2(64));
+			}
+			const trailing = index < value.length ? value.charCodeAt(index) : 0;
+			const isSizeToken = (trailing >= 97 && trailing <= 122) || (trailing >= 65 && trailing <= 90);
+			const component = isSizeToken ? undefined : parseComponent(value.slice(start, index));
+			if (component === undefined) {
+				return returning(count > 0 ? out : undefined);
+			}
+			out[count] = component;
+			count++;
+			const separator = value[index];
+			if (separator === undefined) return BREAK;
+			const next = value.charCodeAt(index + 1);
+			if ((separator !== "." && separator !== "-") || !(next >= 48 && next <= 57)) return BREAK;
 			index++;
+
+			return budget2 === 0 ? undefined : spin3(budget2 - 1);
+		};
+		{
+			const walked2 = unfold(() => spin3(64));
+			if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
 		}
-		const trailing = index < value.length ? value.charCodeAt(index) : 0;
-		const isSizeToken = (trailing >= 97 && trailing <= 122) || (trailing >= 65 && trailing <= 90);
-		const component = isSizeToken ? undefined : parseComponent(value.slice(start, index));
-		if (component === undefined) {
-			return count > 0 ? out : undefined;
-		}
-		out[count] = component;
-		count++;
-		const separator = value[index];
-		if (separator === undefined) break;
-		const next = value.charCodeAt(index + 1);
-		if ((separator !== "." && separator !== "-") || !(next >= 48 && next <= 57)) break;
-		index++;
 	}
 	return out;
 }
@@ -102,25 +137,28 @@ export interface RevisionTerm {
 
 /** Whether `revision` satisfies every term of the conjunction. */
 export function revisionSatisfies(revision: Revision, terms: readonly RevisionTerm[]): boolean {
-	for (const term of terms) {
-		const cmp = compareRevision(revision, term.revision);
-		switch (term.op) {
-			case ">=":
-				if (cmp < 0) return false;
-				break;
-			case ">":
-				if (cmp <= 0) return false;
-				break;
-			case "<=":
-				if (cmp > 0) return false;
-				break;
-			case "<":
-				if (cmp >= 0) return false;
-				break;
-			case "=":
-				if (cmp !== 0) return false;
-				break;
-		}
+	{
+		const walked3 = first(terms, (term): Returned<boolean> | undefined => {
+			const cmp = compareRevision(revision, term.revision);
+			switch (term.op) {
+				case ">=":
+					if (cmp < 0) return returning(false);
+					break;
+				case ">":
+					if (cmp <= 0) return returning(false);
+					break;
+				case "<=":
+					if (cmp > 0) return returning(false);
+					break;
+				case "<":
+					if (cmp >= 0) return returning(false);
+					break;
+				case "=":
+					if (cmp !== 0) return returning(false);
+					break;
+			}
+		});
+		if (walked3) return walked3.value;
 	}
 	return true;
 }
@@ -132,33 +170,36 @@ export function revisionSatisfies(revision: Revision, terms: readonly RevisionTe
  */
 export function parseRevisionConstraint(expression: string): RevisionTerm[] | undefined {
 	const terms: RevisionTerm[] = [];
-	for (const raw of expression.split(/\s+/)) {
-		if (!raw) continue;
-		let op: RevisionOp;
-		let operand: string;
-		if (raw.startsWith(">=")) {
-			op = ">=";
-			operand = raw.slice(2);
-		} else if (raw.startsWith("<=")) {
-			op = "<=";
-			operand = raw.slice(2);
-		} else if (raw.startsWith(">")) {
-			op = ">";
-			operand = raw.slice(1);
-		} else if (raw.startsWith("<")) {
-			op = "<";
-			operand = raw.slice(1);
-		} else if (raw.startsWith("=")) {
-			op = "=";
-			operand = raw.slice(1);
-		} else {
-			return undefined;
-		}
-		// Constraint operands are dot-separated only (no `-`), per o2 grammar.
-		if (operand.includes("-")) return undefined;
-		const revision = parseRevision(operand);
-		if (!revision) return undefined;
-		terms.push({ op, revision });
+	{
+		const walked4 = first(expression.split(/\s+/), (raw): Returned<RevisionTerm[] | undefined> | undefined => {
+			if (!raw) return;
+			let op: RevisionOp;
+			let operand: string;
+			if (raw.startsWith(">=")) {
+				op = ">=";
+				operand = raw.slice(2);
+			} else if (raw.startsWith("<=")) {
+				op = "<=";
+				operand = raw.slice(2);
+			} else if (raw.startsWith(">")) {
+				op = ">";
+				operand = raw.slice(1);
+			} else if (raw.startsWith("<")) {
+				op = "<";
+				operand = raw.slice(1);
+			} else if (raw.startsWith("=")) {
+				op = "=";
+				operand = raw.slice(1);
+			} else {
+				return returning(undefined);
+			}
+			// Constraint operands are dot-separated only (no `-`), per o2 grammar.
+			if (operand.includes("-")) return returning(undefined);
+			const revision = parseRevision(operand);
+			if (!revision) return returning(undefined);
+			terms.push({ op, revision });
+		});
+		if (walked4) return walked4.value;
 	}
 	return terms.length > 0 ? terms : undefined;
 }

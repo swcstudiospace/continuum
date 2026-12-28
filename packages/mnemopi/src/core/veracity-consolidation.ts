@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { type DatabasePath, openDatabase } from "../db";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export const VERACITY_WEIGHTS = Object.freeze({
 	stated: 1.0,
@@ -111,9 +112,9 @@ function parseSources(raw: string | null): string[] {
 		const parsed: unknown = JSON.parse(raw);
 		if (!Array.isArray(parsed)) return [];
 		const out: string[] = [];
-		for (const item of parsed) {
+		each(parsed, item => {
 			if (typeof item === "string") out.push(item);
-		}
+		});
 		return out;
 	} catch {
 		return [];
@@ -141,22 +142,25 @@ function nowIso(): string {
 }
 
 export function computeFactId(subject: string, predicate: string, object: string): string {
-	for (const [name, value] of [
-		["subject", subject],
-		["predicate", predicate],
-		["object", object],
-	] as const) {
-		if (typeof value !== "string") {
-			throw new TypeError(`compute_fact_id: ${name} must be a str, got ${typeof value}`);
-		}
-		if (value === "") throw new RangeError(`compute_fact_id: ${name} must be non-empty`);
-	}
+	each(
+		[
+			["subject", subject],
+			["predicate", predicate],
+			["object", object],
+		] as const,
+		([name, value]) => {
+			if (typeof value !== "string") {
+				throw new TypeError(`compute_fact_id: ${name} must be a str, got ${typeof value}`);
+			}
+			if (value === "") throw new RangeError(`compute_fact_id: ${name} must be non-empty`);
+		},
+	);
 
 	const hash = new Bun.SHA256();
-	for (const value of [subject, predicate, object]) {
+	each([subject, predicate, object], value => {
 		const bytes = Buffer.from(value.normalize("NFC"), "utf8");
 		hash.update(`${bytes.length}:`).update(bytes);
-	}
+	});
 	return `cf_${hash.digest("hex").slice(0, 24)}`;
 }
 export function clampVeracity(raw: unknown, context = "veracity"): Veracity {
@@ -319,7 +323,9 @@ export class VeracityConsolidator {
 					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 				`)
 				.run(factId, subject, predicate, object, baseConfidence, 1, now, now, JSON.stringify(sources), veracity);
-			for (const conflict of conflicts) this.recordConflict(factId, conflict.id, "contradiction", false);
+			each(conflicts, conflict => {
+				this.recordConflict(factId, conflict.id, "contradiction", false);
+			});
 			return {
 				subject,
 				predicate,

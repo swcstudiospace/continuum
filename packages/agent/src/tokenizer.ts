@@ -1,3 +1,4 @@
+import { first } from "@oh-my-pi/pi-continuum";
 import type { Api, AssistantMessage, ImageContent, Model } from "@oh-my-pi/pi-ai";
 import { renderDemotedThinking } from "@oh-my-pi/pi-ai/dialect/demotion";
 import { ollamaChatDropsOwnThinking } from "@oh-my-pi/pi-ai/providers/ollama";
@@ -161,14 +162,15 @@ function opaqueReplayPolicy(model: TokenizerModel | null | undefined): "none" | 
 function reasoningPayload(message: AgentMessage): "none" | "encrypted" | "opaque" {
 	if (message.role !== "assistant") return "none";
 	let encrypted = false;
-	for (const block of message.content) {
+	const opaque = first(message.content, block => {
 		if (block.type === "thinking" && block.thinkingSignature) {
-			if (block.thinkingSignature.includes("reasoningOpaque")) return "opaque";
+			if (block.thinkingSignature.includes("reasoningOpaque")) return true;
 			encrypted = true;
 		} else if (block.type === "redactedThinking" || block.type === "anthropicServerTool") {
 			encrypted = true;
 		}
-	}
+	});
+	if (opaque) return "opaque";
 	return encrypted ? "encrypted" : "none";
 }
 
@@ -339,7 +341,9 @@ function countTokensNat(
 			// The native API sums independent fragments, not their concatenation.
 			// Keep its parallel batch path for arrays of 16 or more fragments.
 			tokens = 0;
-			for (const fragment of text) tokens += countNativeFragment(fragment, encoding, counts);
+			text.forEach(fragment => {
+				tokens += countNativeFragment(fragment, encoding, counts);
+			});
 		} else {
 			tokens = natives.countTokens(text, encoding);
 		}
@@ -538,7 +542,9 @@ export class Tokenizer {
 	/** Sum of {@link countMessage} over `messages`. */
 	countMessages(messages: readonly AgentMessage[], options?: MessageCountOptions): number {
 		let total = 0;
-		for (const message of messages) total += this.countMessage(message, options);
+		messages.forEach(message => {
+			total += this.countMessage(message, options);
+		});
 		return total;
 	}
 
@@ -588,14 +594,14 @@ export class Tokenizer {
 	 */
 	replayedReasoningTokens(messages: readonly AgentMessage[]): number {
 		let total = 0;
-		for (const message of messages) {
-			if (message.role !== "assistant") continue;
+		messages.forEach(message => {
+			if (message.role !== "assistant") return;
 			const replayed = this.#replayedReasoningTokens(message);
 			total +=
 				replayed === null
 					? this.countMessage(message) - this.countMessage(message, { excludeEncryptedReasoning: true })
 					: (replayed ?? 0);
-		}
+		});
 		return total;
 	}
 
@@ -604,14 +610,14 @@ export class Tokenizer {
 		if (!(this.#sendsAudio || this.#videoBudget) || !("content" in message) || !Array.isArray(message.content))
 			return 0;
 		let tokens = 0;
-		for (const block of message.content) {
+		message.content.forEach(block => {
 			if (block.type === "audio" && this.#sendsAudio) {
 				const seconds = block.durationSeconds ?? (block.data.length * 3) / 4 / AUDIO_BYTES_PER_SECOND;
 				tokens += seconds * AUDIO_TOKENS_PER_SECOND;
 			} else if (block.type === "video" && base64Length(block.metadata?.fileSize ?? 0) < this.#videoBudget) {
 				tokens += (block.metadata?.durationSeconds ?? 0) * (VIDEO_TOKENS_PER_SECOND + AUDIO_TOKENS_PER_SECOND);
 			}
-		}
+		});
 		return Math.ceil(tokens);
 	}
 
@@ -667,10 +673,10 @@ export class Tokenizer {
 		const opaqueReplay = replaysOpaque ? getReasoningOpaqueReplay(message, this.#reasoningReader, true) : undefined;
 		const extraTokens = opaqueReplay?.text ? this.countTokens(opaqueReplay.text) : 0;
 		const adjustedContent: AssistantMessage["content"] = [];
-		for (const block of message.content) {
+		message.content.forEach(block => {
 			if (block.type !== "thinking") {
 				adjustedContent.push(block);
-				continue;
+				return;
 			}
 			const opaqueSignature = parseReasoningDetailsSignature(block.thinkingSignature);
 			if (
@@ -687,7 +693,7 @@ export class Tokenizer {
 						}),
 					});
 				}
-				continue;
+				return;
 			}
 			if (opaqueSignature?.reasoningOpaque !== undefined) {
 				const { reasoningDetails, field } = opaqueSignature;
@@ -695,10 +701,10 @@ export class Tokenizer {
 					? JSON.stringify({ reasoningDetails, ...(field ? { field } : {}) })
 					: undefined;
 				adjustedContent.push({ ...block, thinkingSignature });
-				continue;
+				return;
 			}
 			adjustedContent.push(block);
-		}
+		});
 		const adjusted: AssistantMessage = { ...message, content: adjustedContent };
 		return extraTokens + this.#counter.count(adjusted, plan);
 	}

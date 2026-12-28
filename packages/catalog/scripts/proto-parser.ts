@@ -4,6 +4,17 @@
  * Generates type-safe schema definitions and message types using the discovery/protobuf runtime codecs.
  */
 
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	forAwait,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
+
 export type ProtoScalarType =
 	| "bool"
 	| "bytes"
@@ -191,22 +202,27 @@ class Tokenizer {
 		if (ch === '"' || ch === "'") {
 			const strVal = this.#readString(ch);
 			let combined = strVal;
-			while (true) {
-				const saveCursor = this.#cursor;
-				const saveLine = this.#line;
-				const saveCol = this.#col;
-				this.#skipWhitespaceAndComments();
-				if (
-					this.#cursor < this.#source.length &&
-					(this.#source[this.#cursor] === '"' || this.#source[this.#cursor] === "'")
-				) {
-					combined += this.#readString(this.#source[this.#cursor]);
-				} else {
-					this.#cursor = saveCursor;
-					this.#line = saveLine;
-					this.#col = saveCol;
-					break;
-				}
+			{
+				const spin = (budget: number): Break | undefined => {
+					const saveCursor = this.#cursor;
+					const saveLine = this.#line;
+					const saveCol = this.#col;
+					this.#skipWhitespaceAndComments();
+					if (
+						this.#cursor < this.#source.length &&
+						(this.#source[this.#cursor] === '"' || this.#source[this.#cursor] === "'")
+					) {
+						combined += this.#readString(this.#source[this.#cursor]);
+					} else {
+						this.#cursor = saveCursor;
+						this.#line = saveLine;
+						this.#col = saveCol;
+						return BREAK;
+					}
+
+					return budget === 0 ? undefined : spin(budget - 1);
+				};
+				unfold(() => spin(64));
 			}
 			return { type: "string", value: combined, line: startLine, col: startCol, comment };
 		}
@@ -217,14 +233,20 @@ class Tokenizer {
 
 		if (this.#isIdentStart(ch)) {
 			let ident = "";
-			while (this.#cursor < this.#source.length) {
-				const c = this.#source[this.#cursor];
-				if (this.#isIdentPart(c) || c === ".") {
-					ident += c;
-					this.#advance();
-				} else {
-					break;
-				}
+			{
+				const spin2 = (budget2: number): Break | undefined => {
+					if (!(this.#cursor < this.#source.length)) return BREAK;
+					const c = this.#source[this.#cursor];
+					if (this.#isIdentPart(c) || c === ".") {
+						ident += c;
+						this.#advance();
+					} else {
+						return BREAK;
+					}
+
+					return budget2 === 0 ? undefined : spin2(budget2 - 1);
+				};
+				unfold(() => spin2(64));
 			}
 			return { type: "ident", value: ident, line: startLine, col: startCol, comment };
 		}
@@ -240,149 +262,188 @@ class Tokenizer {
 	}
 
 	#skipWhitespaceAndComments(): void {
-		while (this.#cursor < this.#source.length) {
-			const ch = this.#source[this.#cursor];
-			if (ch === " " || ch === "\t" || ch === "\r") {
-				this.#advance();
-			} else if (ch === "\n") {
-				this.#advance();
-			} else if (ch === "/" && this.#peek(1) === "/") {
-				this.#advance();
-				this.#advance();
-				let commentText = "";
-				while (this.#cursor < this.#source.length && this.#source[this.#cursor] !== "\n") {
-					commentText += this.#source[this.#cursor];
+		{
+			const spin5 = (budget3: number): Break | undefined => {
+				if (!(this.#cursor < this.#source.length)) return BREAK;
+				const ch = this.#source[this.#cursor];
+				if (ch === " " || ch === "\t" || ch === "\r") {
 					this.#advance();
+				} else if (ch === "\n") {
+					this.#advance();
+				} else if (ch === "/" && this.#peek(1) === "/") {
+					this.#advance();
+					this.#advance();
+					let commentText = "";
+					{
+						const spin3 = (budget4: number): Break | undefined => {
+							if (!(this.#cursor < this.#source.length && this.#source[this.#cursor] !== "\n")) return BREAK;
+							commentText += this.#source[this.#cursor];
+							this.#advance();
+
+							return budget4 === 0 ? undefined : spin3(budget4 - 1);
+						};
+						unfold(() => spin3(64));
+					}
+					commentText = commentText.replace(/^\/?\s?/, "").trimEnd();
+					this.#pendingComment = this.#pendingComment ? `${this.#pendingComment}\n${commentText}` : commentText;
+				} else if (ch === "/" && this.#peek(1) === "*") {
+					this.#advance();
+					this.#advance();
+					let commentText = "";
+					{
+						const spin4 = (budget5: number): Break | undefined => {
+							if (
+								!(
+									this.#cursor < this.#source.length &&
+									!(this.#source[this.#cursor] === "*" && this.#peek(1) === "/")
+								)
+							)
+								return BREAK;
+							commentText += this.#source[this.#cursor];
+							this.#advance();
+
+							return budget5 === 0 ? undefined : spin4(budget5 - 1);
+						};
+						unfold(() => spin4(64));
+					}
+					if (this.#cursor < this.#source.length) {
+						this.#advance();
+						this.#advance();
+					}
+					const clean = commentText
+						.split("\n")
+						.map(l => l.replace(/^\s*\*?\s?/, "").trimEnd())
+						.join("\n")
+						.trim();
+					this.#pendingComment = this.#pendingComment ? `${this.#pendingComment}\n${clean}` : clean;
+				} else {
+					return BREAK;
 				}
-				commentText = commentText.replace(/^\/?\s?/, "").trimEnd();
-				this.#pendingComment = this.#pendingComment ? `${this.#pendingComment}\n${commentText}` : commentText;
-			} else if (ch === "/" && this.#peek(1) === "*") {
-				this.#advance();
-				this.#advance();
-				let commentText = "";
-				while (
-					this.#cursor < this.#source.length &&
-					!(this.#source[this.#cursor] === "*" && this.#peek(1) === "/")
-				) {
-					commentText += this.#source[this.#cursor];
-					this.#advance();
-				}
-				if (this.#cursor < this.#source.length) {
-					this.#advance();
-					this.#advance();
-				}
-				const clean = commentText
-					.split("\n")
-					.map(l => l.replace(/^\s*\*?\s?/, "").trimEnd())
-					.join("\n")
-					.trim();
-				this.#pendingComment = this.#pendingComment ? `${this.#pendingComment}\n${clean}` : clean;
-			} else {
-				break;
-			}
+
+				return budget3 === 0 ? undefined : spin5(budget3 - 1);
+			};
+			unfold(() => spin5(64));
 		}
 	}
 
 	#readString(quote: string): string {
 		this.#advance();
 		let result = "";
-		while (this.#cursor < this.#source.length) {
-			const ch = this.#source[this.#cursor];
-			if (ch === quote) {
-				this.#advance();
-				return result;
-			}
-			if (ch === "\\") {
-				this.#advance();
-				if (this.#cursor >= this.#source.length) break;
-				const esc = this.#source[this.#cursor];
-				this.#advance();
-				switch (esc) {
-					case "n":
-						result += "\n";
-						break;
-					case "r":
-						result += "\r";
-						break;
-					case "t":
-						result += "\t";
-						break;
-					case "b":
-						result += "\b";
-						break;
-					case "f":
-						result += "\f";
-						break;
-					case "v":
-						result += "\v";
-						break;
-					case "0":
-						result += "\0";
-						break;
-					case "\\":
-						result += "\\";
-						break;
-					case '"':
-						result += '"';
-						break;
-					case "'":
-						result += "'";
-						break;
-					case "x":
-					case "X": {
-						const hex = this.#source.slice(this.#cursor, this.#cursor + 2);
-						if (/^[0-9a-fA-F]{1,2}$/.test(hex)) {
-							this.#cursor += hex.length;
-							this.#col += hex.length;
-							result += String.fromCharCode(Number.parseInt(hex, 16));
-						} else {
-							result += "x";
-						}
-						break;
-					}
-					case "u": {
-						const hex = this.#source.slice(this.#cursor, this.#cursor + 4);
-						if (/^[0-9a-fA-F]{4}$/.test(hex)) {
-							this.#cursor += 4;
-							this.#col += 4;
-							result += String.fromCharCode(Number.parseInt(hex, 16));
-						} else {
-							result += "u";
-						}
-						break;
-					}
-					case "U": {
-						const hex = this.#source.slice(this.#cursor, this.#cursor + 8);
-						if (/^[0-9a-fA-F]{8}$/.test(hex)) {
-							this.#cursor += 8;
-							this.#col += 8;
-							result += String.fromCodePoint(Number.parseInt(hex, 16));
-						} else {
-							result += "U";
-						}
-						break;
-					}
-					default:
-						if (esc >= "0" && esc <= "7") {
-							let oct = esc;
-							while (
-								oct.length < 3 &&
-								this.#cursor < this.#source.length &&
-								this.#source[this.#cursor] >= "0" &&
-								this.#source[this.#cursor] <= "7"
-							) {
-								oct += this.#source[this.#cursor];
-								this.#advance();
-							}
-							result += String.fromCharCode(Number.parseInt(oct, 8));
-						} else {
-							result += esc;
-						}
-						break;
+		{
+			const spin7 = (budget6: number): Returned<string> | Break | undefined => {
+				if (!(this.#cursor < this.#source.length)) return BREAK;
+				const ch = this.#source[this.#cursor];
+				if (ch === quote) {
+					this.#advance();
+					return returning(result);
 				}
-			} else {
-				result += ch;
-				this.#advance();
+				if (ch === "\\") {
+					this.#advance();
+					if (this.#cursor >= this.#source.length) return BREAK;
+					const esc = this.#source[this.#cursor];
+					this.#advance();
+					switch (esc) {
+						case "n":
+							result += "\n";
+							break;
+						case "r":
+							result += "\r";
+							break;
+						case "t":
+							result += "\t";
+							break;
+						case "b":
+							result += "\b";
+							break;
+						case "f":
+							result += "\f";
+							break;
+						case "v":
+							result += "\v";
+							break;
+						case "0":
+							result += "\0";
+							break;
+						case "\\":
+							result += "\\";
+							break;
+						case '"':
+							result += '"';
+							break;
+						case "'":
+							result += "'";
+							break;
+						case "x":
+						case "X": {
+							const hex = this.#source.slice(this.#cursor, this.#cursor + 2);
+							if (/^[0-9a-fA-F]{1,2}$/.test(hex)) {
+								this.#cursor += hex.length;
+								this.#col += hex.length;
+								result += String.fromCharCode(Number.parseInt(hex, 16));
+							} else {
+								result += "x";
+							}
+							break;
+						}
+						case "u": {
+							const hex = this.#source.slice(this.#cursor, this.#cursor + 4);
+							if (/^[0-9a-fA-F]{4}$/.test(hex)) {
+								this.#cursor += 4;
+								this.#col += 4;
+								result += String.fromCharCode(Number.parseInt(hex, 16));
+							} else {
+								result += "u";
+							}
+							break;
+						}
+						case "U": {
+							const hex = this.#source.slice(this.#cursor, this.#cursor + 8);
+							if (/^[0-9a-fA-F]{8}$/.test(hex)) {
+								this.#cursor += 8;
+								this.#col += 8;
+								result += String.fromCodePoint(Number.parseInt(hex, 16));
+							} else {
+								result += "U";
+							}
+							break;
+						}
+						default:
+							if (esc >= "0" && esc <= "7") {
+								let oct = esc;
+								{
+									const spin6 = (budget7: number): Break | undefined => {
+										if (
+											!(
+												oct.length < 3 &&
+												this.#cursor < this.#source.length &&
+												this.#source[this.#cursor] >= "0" &&
+												this.#source[this.#cursor] <= "7"
+											)
+										)
+											return BREAK;
+										oct += this.#source[this.#cursor];
+										this.#advance();
+
+										return budget7 === 0 ? undefined : spin6(budget7 - 1);
+									};
+									unfold(() => spin6(64));
+								}
+								result += String.fromCharCode(Number.parseInt(oct, 8));
+							} else {
+								result += esc;
+							}
+							break;
+					}
+				} else {
+					result += ch;
+					this.#advance();
+				}
+
+				return budget6 === 0 ? undefined : spin7(budget6 - 1);
+			};
+			{
+				const walked = unfold(() => spin7(64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
 			}
 		}
 		throw new Error(`Unterminated string literal in ${this.#filename}:${this.#line}:${this.#col}`);
@@ -399,37 +460,50 @@ class Tokenizer {
 			numStr += this.#source.slice(this.#cursor, this.#cursor + 2);
 			this.#advance();
 			this.#advance();
-			while (this.#cursor < this.#source.length && /[0-9a-fA-F]/.test(this.#source[this.#cursor])) {
-				numStr += this.#source[this.#cursor];
-				this.#advance();
+			{
+				const spin8 = (budget8: number): Break | undefined => {
+					if (!(this.#cursor < this.#source.length && /[0-9a-fA-F]/.test(this.#source[this.#cursor])))
+						return BREAK;
+					numStr += this.#source[this.#cursor];
+					this.#advance();
+
+					return budget8 === 0 ? undefined : spin8(budget8 - 1);
+				};
+				unfold(() => spin8(64));
 			}
 			return { type: "int", value: Number.parseInt(numStr, 16), line: startLine, col: startCol, comment };
 		}
 
 		let isFloat = false;
-		while (this.#cursor < this.#source.length) {
-			const ch = this.#source[this.#cursor];
-			if (this.#isDigit(ch)) {
-				numStr += ch;
-				this.#advance();
-			} else if (ch === "." && this.#isDigit(this.#peek(1))) {
-				isFloat = true;
-				numStr += ch;
-				this.#advance();
-			} else if (
-				(ch === "e" || ch === "E") &&
-				(this.#isDigit(this.#peek(1)) || this.#peek(1) === "-" || this.#peek(1) === "+")
-			) {
-				isFloat = true;
-				numStr += ch;
-				this.#advance();
-				if (this.#source[this.#cursor] === "-" || this.#source[this.#cursor] === "+") {
-					numStr += this.#source[this.#cursor];
+		{
+			const spin9 = (budget9: number): Break | undefined => {
+				if (!(this.#cursor < this.#source.length)) return BREAK;
+				const ch = this.#source[this.#cursor];
+				if (this.#isDigit(ch)) {
+					numStr += ch;
 					this.#advance();
+				} else if (ch === "." && this.#isDigit(this.#peek(1))) {
+					isFloat = true;
+					numStr += ch;
+					this.#advance();
+				} else if (
+					(ch === "e" || ch === "E") &&
+					(this.#isDigit(this.#peek(1)) || this.#peek(1) === "-" || this.#peek(1) === "+")
+				) {
+					isFloat = true;
+					numStr += ch;
+					this.#advance();
+					if (this.#source[this.#cursor] === "-" || this.#source[this.#cursor] === "+") {
+						numStr += this.#source[this.#cursor];
+						this.#advance();
+					}
+				} else {
+					return BREAK;
 				}
-			} else {
-				break;
-			}
+
+				return budget9 === 0 ? undefined : spin9(budget9 - 1);
+			};
+			unfold(() => spin9(64));
 		}
 
 		const val = isFloat ? Number.parseFloat(numStr) : Number.parseInt(numStr, 10);
@@ -493,40 +567,46 @@ class Parser {
 			filename: this.#filename,
 		};
 
-		while (!this.#isEof) {
-			if (this.#matchIdent("syntax")) {
-				this.#expectSymbol("=");
-				const syn = this.#expectString();
-				file.syntax = syn === "proto2" ? "proto2" : "proto3";
-				this.#expectSymbol(";");
-			} else if (this.#matchIdent("package")) {
-				file.package = this.#expectIdent();
-				this.#expectSymbol(";");
-			} else if (this.#matchIdent("import")) {
-				let kind: ProtoImport["kind"] = "standard";
-				if (this.#matchIdent("public")) kind = "public";
-				else if (this.#matchIdent("weak")) kind = "weak";
-				const importPath = this.#expectString();
-				file.imports.push({ path: importPath, kind });
-				this.#expectSymbol(";");
-			} else if (this.#matchIdent("option")) {
-				file.options.push(this.#parseOption());
-				this.#expectSymbol(";");
-			} else if (this.#matchIdent("enum")) {
-				file.enums.push(this.#parseEnum(file.package));
-			} else if (this.#matchIdent("message")) {
-				file.messages.push(this.#parseMessage(file.package));
-			} else if (this.#matchIdent("service")) {
-				file.services.push(this.#parseService(file.package));
-			} else if (this.#matchIdent("extend")) {
-				this.#skipExtendBlock();
-			} else if (this.#matchSymbol(";")) {
-				// empty top-level semicolon
-			} else {
-				throw new Error(
-					`Unexpected token '${this.#current.value}' at ${this.#filename}:${this.#current.line}:${this.#current.col}`,
-				);
-			}
+		{
+			const spin10 = (budget10: number): Break | undefined => {
+				if (this.#isEof) return BREAK;
+				if (this.#matchIdent("syntax")) {
+					this.#expectSymbol("=");
+					const syn = this.#expectString();
+					file.syntax = syn === "proto2" ? "proto2" : "proto3";
+					this.#expectSymbol(";");
+				} else if (this.#matchIdent("package")) {
+					file.package = this.#expectIdent();
+					this.#expectSymbol(";");
+				} else if (this.#matchIdent("import")) {
+					let kind: ProtoImport["kind"] = "standard";
+					if (this.#matchIdent("public")) kind = "public";
+					else if (this.#matchIdent("weak")) kind = "weak";
+					const importPath = this.#expectString();
+					file.imports.push({ path: importPath, kind });
+					this.#expectSymbol(";");
+				} else if (this.#matchIdent("option")) {
+					file.options.push(this.#parseOption());
+					this.#expectSymbol(";");
+				} else if (this.#matchIdent("enum")) {
+					file.enums.push(this.#parseEnum(file.package));
+				} else if (this.#matchIdent("message")) {
+					file.messages.push(this.#parseMessage(file.package));
+				} else if (this.#matchIdent("service")) {
+					file.services.push(this.#parseService(file.package));
+				} else if (this.#matchIdent("extend")) {
+					this.#skipExtendBlock();
+				} else if (this.#matchSymbol(";")) {
+					// empty top-level semicolon
+				} else {
+					throw new Error(
+						`Unexpected token '${this.#current.value}' at ${this.#filename}:${this.#current.line}:${this.#current.col}`,
+					);
+				}
+
+				return budget10 === 0 ? undefined : spin10(budget10 - 1);
+			};
+			unfold(() => spin10(64));
 		}
 
 		return file;
@@ -546,28 +626,34 @@ class Parser {
 			options: [],
 			parentMessage,
 		};
-		while (!this.#checkSymbol("}") && !this.#isEof) {
-			if (this.#matchIdent("option")) {
-				enumObj.options.push(this.#parseOption());
-				this.#expectSymbol(";");
-			} else if (this.#matchIdent("reserved")) {
-				this.#skipUntilSemicolon();
-			} else if (this.#matchSymbol(";")) {
-				// extra semicolon
-			} else {
-				const valComment = this.#current.comment;
-				const valName = this.#expectIdent();
-				this.#expectSymbol("=");
-				const valNumber = this.#expectNumber();
-				const options = this.#parseFieldOptions();
-				this.#expectSymbol(";");
-				enumObj.values.push({
-					name: valName,
-					number: valNumber,
-					comment: valComment,
-					options,
-				});
-			}
+		{
+			const spin11 = (budget11: number): Break | undefined => {
+				if (!(!this.#checkSymbol("}") && !this.#isEof)) return BREAK;
+				if (this.#matchIdent("option")) {
+					enumObj.options.push(this.#parseOption());
+					this.#expectSymbol(";");
+				} else if (this.#matchIdent("reserved")) {
+					this.#skipUntilSemicolon();
+				} else if (this.#matchSymbol(";")) {
+					// extra semicolon
+				} else {
+					const valComment = this.#current.comment;
+					const valName = this.#expectIdent();
+					this.#expectSymbol("=");
+					const valNumber = this.#expectNumber();
+					const options = this.#parseFieldOptions();
+					this.#expectSymbol(";");
+					enumObj.values.push({
+						name: valName,
+						number: valNumber,
+						comment: valComment,
+						options,
+					});
+				}
+
+				return budget11 === 0 ? undefined : spin11(budget11 - 1);
+			};
+			unfold(() => spin11(64));
 		}
 
 		this.#expectSymbol("}");
@@ -593,31 +679,37 @@ class Parser {
 			reserved: [],
 			parentMessage,
 		};
-		while (!this.#checkSymbol("}") && !this.#isEof) {
-			if (this.#matchIdent("option")) {
-				message.options.push(this.#parseOption());
-				this.#expectSymbol(";");
-			} else if (this.#matchIdent("reserved")) {
-				this.#parseReserved(message);
-			} else if (this.#matchIdent("extensions")) {
-				this.#skipUntilSemicolon();
-			} else if (this.#matchIdent("extend")) {
-				this.#skipExtendBlock();
-			} else if (this.#matchIdent("enum")) {
-				message.nestedEnums.push(this.#parseEnum(packagePrefix, fullName));
-			} else if (this.#matchIdent("message")) {
-				message.nestedMessages.push(this.#parseMessage(packagePrefix, fullName));
-			} else if (this.#matchIdent("oneof")) {
-				message.oneofs.push(this.#parseOneof());
-			} else if (this.#matchIdent("map")) {
-				message.fields.push(this.#parseMapField());
-			} else if (this.#matchIdent("group")) {
-				this.#skipGroupBlock();
-			} else if (this.#matchSymbol(";")) {
-				// empty semicolon
-			} else {
-				message.fields.push(this.#parseField());
-			}
+		{
+			const spin12 = (budget12: number): Break | undefined => {
+				if (!(!this.#checkSymbol("}") && !this.#isEof)) return BREAK;
+				if (this.#matchIdent("option")) {
+					message.options.push(this.#parseOption());
+					this.#expectSymbol(";");
+				} else if (this.#matchIdent("reserved")) {
+					this.#parseReserved(message);
+				} else if (this.#matchIdent("extensions")) {
+					this.#skipUntilSemicolon();
+				} else if (this.#matchIdent("extend")) {
+					this.#skipExtendBlock();
+				} else if (this.#matchIdent("enum")) {
+					message.nestedEnums.push(this.#parseEnum(packagePrefix, fullName));
+				} else if (this.#matchIdent("message")) {
+					message.nestedMessages.push(this.#parseMessage(packagePrefix, fullName));
+				} else if (this.#matchIdent("oneof")) {
+					message.oneofs.push(this.#parseOneof());
+				} else if (this.#matchIdent("map")) {
+					message.fields.push(this.#parseMapField());
+				} else if (this.#matchIdent("group")) {
+					this.#skipGroupBlock();
+				} else if (this.#matchSymbol(";")) {
+					// empty semicolon
+				} else {
+					message.fields.push(this.#parseField());
+				}
+
+				return budget12 === 0 ? undefined : spin12(budget12 - 1);
+			};
+			unfold(() => spin12(64));
 		}
 
 		this.#expectSymbol("}");
@@ -708,15 +800,21 @@ class Parser {
 		this.#expectSymbol("{");
 
 		const fields: (ProtoScalarField | ProtoMessageField | ProtoEnumField)[] = [];
-		while (!this.#checkSymbol("}") && !this.#isEof) {
-			if (this.#matchIdent("option")) {
-				this.#parseOption();
-				this.#expectSymbol(";");
-			} else if (this.#matchSymbol(";")) {
-				// empty semicolon
-			} else {
-				fields.push(this.#parseTypedField(this.#current.comment, undefined));
-			}
+		{
+			const spin13 = (budget13: number): Break | undefined => {
+				if (!(!this.#checkSymbol("}") && !this.#isEof)) return BREAK;
+				if (this.#matchIdent("option")) {
+					this.#parseOption();
+					this.#expectSymbol(";");
+				} else if (this.#matchSymbol(";")) {
+					// empty semicolon
+				} else {
+					fields.push(this.#parseTypedField(this.#current.comment, undefined));
+				}
+
+				return budget13 === 0 ? undefined : spin13(budget13 - 1);
+			};
+			unfold(() => spin13(64));
 		}
 
 		this.#expectSymbol("}");
@@ -737,55 +835,67 @@ class Parser {
 			rpcs: [],
 			options: [],
 		};
-		while (!this.#checkSymbol("}") && !this.#isEof) {
-			if (this.#matchIdent("option")) {
-				service.options.push(this.#parseOption());
-				this.#expectSymbol(";");
-			} else if (this.#matchIdent("rpc")) {
-				const rpcComment = this.#current.comment;
-				const rpcName = this.#expectIdent();
-				this.#expectSymbol("(");
-				const reqStream = this.#matchIdent("stream");
-				const reqType = this.#expectIdent();
-				this.#expectSymbol(")");
-				this.#expectIdent("returns");
-				this.#expectSymbol("(");
-				const resStream = this.#matchIdent("stream");
-				const resType = this.#expectIdent();
-				this.#expectSymbol(")");
-
-				const options: ProtoOption[] = [];
-				if (this.#matchSymbol("{")) {
-					while (!this.#checkSymbol("}") && !this.#isEof) {
-						if (this.#matchIdent("option")) {
-							options.push(this.#parseOption());
-							this.#expectSymbol(";");
-						} else if (this.#matchSymbol(";")) {
-							// skip
-						} else {
-							this.#skipUntilSemicolon();
-						}
-					}
-					this.#expectSymbol("}");
-					this.#matchSymbol(";");
-				} else {
+		{
+			const spin15 = (budget14: number): Break | undefined => {
+				if (!(!this.#checkSymbol("}") && !this.#isEof)) return BREAK;
+				if (this.#matchIdent("option")) {
+					service.options.push(this.#parseOption());
 					this.#expectSymbol(";");
+				} else if (this.#matchIdent("rpc")) {
+					const rpcComment = this.#current.comment;
+					const rpcName = this.#expectIdent();
+					this.#expectSymbol("(");
+					const reqStream = this.#matchIdent("stream");
+					const reqType = this.#expectIdent();
+					this.#expectSymbol(")");
+					this.#expectIdent("returns");
+					this.#expectSymbol("(");
+					const resStream = this.#matchIdent("stream");
+					const resType = this.#expectIdent();
+					this.#expectSymbol(")");
+
+					const options: ProtoOption[] = [];
+					if (this.#matchSymbol("{")) {
+						{
+							const spin14 = (budget15: number): Break | undefined => {
+								if (!(!this.#checkSymbol("}") && !this.#isEof)) return BREAK;
+								if (this.#matchIdent("option")) {
+									options.push(this.#parseOption());
+									this.#expectSymbol(";");
+								} else if (this.#matchSymbol(";")) {
+									// skip
+								} else {
+									this.#skipUntilSemicolon();
+								}
+
+								return budget15 === 0 ? undefined : spin14(budget15 - 1);
+							};
+							unfold(() => spin14(64));
+						}
+						this.#expectSymbol("}");
+						this.#matchSymbol(";");
+					} else {
+						this.#expectSymbol(";");
+					}
+
+					service.rpcs.push({
+						name: rpcName,
+						comment: rpcComment,
+						requestType: reqType,
+						requestStream: reqStream,
+						responseType: resType,
+						responseStream: resStream,
+						options,
+					});
+				} else if (this.#matchSymbol(";")) {
+					// empty semicolon
+				} else {
+					this.#skipUntilSemicolon();
 				}
 
-				service.rpcs.push({
-					name: rpcName,
-					comment: rpcComment,
-					requestType: reqType,
-					requestStream: reqStream,
-					responseType: resType,
-					responseStream: resStream,
-					options,
-				});
-			} else if (this.#matchSymbol(";")) {
-				// empty semicolon
-			} else {
-				this.#skipUntilSemicolon();
-			}
+				return budget14 === 0 ? undefined : spin15(budget14 - 1);
+			};
+			unfold(() => spin15(64));
 		}
 
 		this.#expectSymbol("}");
@@ -801,14 +911,20 @@ class Parser {
 		} else {
 			name = this.#expectIdent();
 		}
-		while (this.#matchSymbol(".")) {
-			name += ".";
-			if (this.#matchSymbol("(")) {
-				name += `(${this.#expectIdent()})`;
-				this.#expectSymbol(")");
-			} else {
-				name += this.#expectIdent();
-			}
+		{
+			const spin16 = (budget16: number): Break | undefined => {
+				if (!this.#matchSymbol(".")) return BREAK;
+				name += ".";
+				if (this.#matchSymbol("(")) {
+					name += `(${this.#expectIdent()})`;
+					this.#expectSymbol(")");
+				} else {
+					name += this.#expectIdent();
+				}
+
+				return budget16 === 0 ? undefined : spin16(budget16 - 1);
+			};
+			unfold(() => spin16(64));
 		}
 
 		this.#expectSymbol("=");
@@ -831,30 +947,42 @@ class Parser {
 		}
 		if (this.#matchSymbol("{")) {
 			const obj: Record<string, unknown> = {};
-			while (!this.#checkSymbol("}") && !this.#isEof) {
-				let key = "";
-				if (this.#matchSymbol("(")) {
-					key = `(${this.#expectIdent()})`;
-					this.#expectSymbol(")");
-				} else {
-					key = this.#expectIdent();
-				}
-				if (this.#matchSymbol(":")) {
-					obj[key] = this.#parseOptionValue();
-				} else {
-					obj[key] = this.#parseOptionValue();
-				}
-				this.#matchSymbol(",");
-				this.#matchSymbol(";");
+			{
+				const spin17 = (budget17: number): Break | undefined => {
+					if (!(!this.#checkSymbol("}") && !this.#isEof)) return BREAK;
+					let key = "";
+					if (this.#matchSymbol("(")) {
+						key = `(${this.#expectIdent()})`;
+						this.#expectSymbol(")");
+					} else {
+						key = this.#expectIdent();
+					}
+					if (this.#matchSymbol(":")) {
+						obj[key] = this.#parseOptionValue();
+					} else {
+						obj[key] = this.#parseOptionValue();
+					}
+					this.#matchSymbol(",");
+					this.#matchSymbol(";");
+
+					return budget17 === 0 ? undefined : spin17(budget17 - 1);
+				};
+				unfold(() => spin17(64));
 			}
 			this.#expectSymbol("}");
 			return obj;
 		}
 		if (this.#matchSymbol("[")) {
 			const list: unknown[] = [];
-			while (!this.#checkSymbol("]") && !this.#isEof) {
-				list.push(this.#parseOptionValue());
-				this.#matchSymbol(",");
+			{
+				const spin18 = (budget18: number): Break | undefined => {
+					if (!(!this.#checkSymbol("]") && !this.#isEof)) return BREAK;
+					list.push(this.#parseOptionValue());
+					this.#matchSymbol(",");
+
+					return budget18 === 0 ? undefined : spin18(budget18 - 1);
+				};
+				unfold(() => spin18(64));
 			}
 			this.#expectSymbol("]");
 			return list;
@@ -871,36 +999,48 @@ class Parser {
 	#parseFieldOptions(): ProtoOption[] {
 		if (!this.#matchSymbol("[")) return [];
 		const options: ProtoOption[] = [];
-		while (!this.#checkSymbol("]") && !this.#isEof) {
-			options.push(this.#parseOption());
-			this.#matchSymbol(",");
+		{
+			const spin19 = (budget19: number): Break | undefined => {
+				if (!(!this.#checkSymbol("]") && !this.#isEof)) return BREAK;
+				options.push(this.#parseOption());
+				this.#matchSymbol(",");
+
+				return budget19 === 0 ? undefined : spin19(budget19 - 1);
+			};
+			unfold(() => spin19(64));
 		}
 		this.#expectSymbol("]");
 		return options;
 	}
 
 	#parseReserved(message: ProtoMessage): void {
-		while (!this.#checkSymbol(";") && !this.#isEof) {
-			if (this.#current.type === "int") {
-				const start = this.#current.value as number;
-				this.#current = this.#tokenizer.next();
-				if (this.#matchIdent("to")) {
-					if (this.#matchIdent("max")) {
-						message.reserved.push([start, 536870911]);
+		{
+			const spin20 = (budget20: number): Break | undefined => {
+				if (!(!this.#checkSymbol(";") && !this.#isEof)) return BREAK;
+				if (this.#current.type === "int") {
+					const start = this.#current.value as number;
+					this.#current = this.#tokenizer.next();
+					if (this.#matchIdent("to")) {
+						if (this.#matchIdent("max")) {
+							message.reserved.push([start, 536870911]);
+						} else {
+							const end = this.#expectNumber();
+							message.reserved.push([start, end]);
+						}
 					} else {
-						const end = this.#expectNumber();
-						message.reserved.push([start, end]);
+						message.reserved.push(start);
 					}
+				} else if (this.#current.type === "string") {
+					message.reserved.push(this.#current.value as string);
+					this.#current = this.#tokenizer.next();
 				} else {
-					message.reserved.push(start);
+					this.#current = this.#tokenizer.next();
 				}
-			} else if (this.#current.type === "string") {
-				message.reserved.push(this.#current.value as string);
-				this.#current = this.#tokenizer.next();
-			} else {
-				this.#current = this.#tokenizer.next();
-			}
-			this.#matchSymbol(",");
+				this.#matchSymbol(",");
+
+				return budget20 === 0 ? undefined : spin20(budget20 - 1);
+			};
+			unfold(() => spin20(64));
 		}
 		this.#expectSymbol(";");
 	}
@@ -921,17 +1061,29 @@ class Parser {
 	#skipBracedBlock(): void {
 		this.#expectSymbol("{");
 		let depth = 1;
-		while (depth > 0 && !this.#isEof) {
-			if (this.#matchSymbol("{")) depth++;
-			else if (this.#matchSymbol("}")) depth--;
-			else this.#current = this.#tokenizer.next();
+		{
+			const spin21 = (budget21: number): Break | undefined => {
+				if (!(depth > 0 && !this.#isEof)) return BREAK;
+				if (this.#matchSymbol("{")) depth++;
+				else if (this.#matchSymbol("}")) depth--;
+				else this.#current = this.#tokenizer.next();
+
+				return budget21 === 0 ? undefined : spin21(budget21 - 1);
+			};
+			unfold(() => spin21(64));
 		}
 		this.#matchSymbol(";");
 	}
 
 	#skipUntilSemicolon(): void {
-		while (!this.#checkSymbol(";") && !this.#isEof) {
-			this.#current = this.#tokenizer.next();
+		{
+			const spin22 = (budget22: number): Break | undefined => {
+				if (!(!this.#checkSymbol(";") && !this.#isEof)) return BREAK;
+				this.#current = this.#tokenizer.next();
+
+				return budget22 === 0 ? undefined : spin22(budget22 - 1);
+			};
+			unfold(() => spin22(64));
 		}
 		this.#matchSymbol(";");
 	}
@@ -1116,11 +1268,11 @@ export class ProtoContext {
 				reserved: [],
 			},
 		];
-		for (const msg of googleTypes) {
+		each(googleTypes, msg => {
 			this.wellKnownMessages.push(msg);
 			this.#messagesByFullName.set(msg.fullName, msg);
 			this.#messagesByShortName.set(msg.name, msg);
-		}
+		});
 	}
 
 	addFile(file: ProtoFile): void {
@@ -1129,47 +1281,47 @@ export class ProtoContext {
 	}
 
 	#indexFile(file: ProtoFile): void {
-		for (const enm of file.enums) {
+		each(file.enums, enm => {
 			this.#enumsByFullName.set(enm.fullName, enm);
 			this.#enumsByShortName.set(enm.name, enm);
-		}
-		for (const msg of file.messages) {
+		});
+		each(file.messages, msg => {
 			this.#indexMessage(msg);
-		}
+		});
 	}
 
 	#indexMessage(msg: ProtoMessage): void {
 		this.#messagesByFullName.set(msg.fullName, msg);
 		this.#messagesByShortName.set(msg.name, msg);
-		for (const enm of msg.nestedEnums) {
+		each(msg.nestedEnums, enm => {
 			this.#enumsByFullName.set(enm.fullName, enm);
 			this.#enumsByShortName.set(enm.name, enm);
-		}
-		for (const child of msg.nestedMessages) {
+		});
+		each(msg.nestedMessages, child => {
 			this.#indexMessage(child);
-		}
+		});
 	}
 
 	resolveAll(): void {
-		for (const file of this.files) {
-			for (const msg of file.messages) {
+		each(this.files, file => {
+			each(file.messages, msg => {
 				this.#resolveMessage(msg, file.package);
-			}
-		}
+			});
+		});
 	}
 
 	#resolveMessage(msg: ProtoMessage, pkg: string): void {
-		for (const field of msg.fields) {
+		each(msg.fields, field => {
 			this.#resolveField(field, msg, pkg);
-		}
-		for (const oneof of msg.oneofs) {
-			for (const field of oneof.fields) {
+		});
+		each(msg.oneofs, oneof => {
+			each(oneof.fields, field => {
 				this.#resolveField(field, msg, pkg);
-			}
-		}
-		for (const nested of msg.nestedMessages) {
+			});
+		});
+		each(msg.nestedMessages, nested => {
 			this.#resolveMessage(nested, pkg);
-		}
+		});
 	}
 
 	#resolveField(field: ProtoField, parentMsg: ProtoMessage, pkg: string): void {
@@ -1261,7 +1413,9 @@ export function generateProtoTs(
 	const ctx = input instanceof ProtoContext ? input : new ProtoContext();
 	if (!(input instanceof ProtoContext)) {
 		const files = Array.isArray(input) ? input : [input];
-		for (const f of files) ctx.addFile(f);
+		each(files, f => {
+			ctx.addFile(f);
+		});
 	}
 	ctx.resolveAll();
 
@@ -1277,20 +1431,28 @@ export function generateProtoTs(
 	const collectEnums = (e: ProtoEnum) => allEnums.push(e);
 	const collectMessages = (m: ProtoMessage) => {
 		allMessages.push(m);
-		for (const e of m.nestedEnums) collectEnums(e);
-		for (const child of m.nestedMessages) collectMessages(child);
+		each(m.nestedEnums, e => {
+			collectEnums(e);
+		});
+		each(m.nestedMessages, child => {
+			collectMessages(child);
+		});
 	};
 
-	for (const file of ctx.files) {
-		for (const e of file.enums) collectEnums(e);
-		for (const m of file.messages) collectMessages(m);
-	}
-	for (const msg of ctx.wellKnownMessages) {
+	each(ctx.files, file => {
+		each(file.enums, e => {
+			collectEnums(e);
+		});
+		each(file.messages, m => {
+			collectMessages(m);
+		});
+	});
+	each(ctx.wellKnownMessages, msg => {
 		const emittedName = ctx.getEmittedName(msg);
 		if (!allMessages.some(m => ctx.getEmittedName(m) === emittedName)) {
 			collectMessages(msg);
 		}
-	}
+	});
 	let targetMessages = allMessages;
 	let targetEnums = allEnums;
 
@@ -1302,14 +1464,14 @@ export function generateProtoTs(
 		const neededMsgFullNames = new Set<string>();
 
 		const queue: ProtoMessage[] = [];
-		for (const spec of msgFilter) {
+		each(msgFilter, spec => {
 			const match =
 				allMessages.find(m => m.fullName === spec) ||
 				allMessages.find(m => ctx.getEmittedName(m) === spec || m.name === spec);
 			if (!match) throw new Error(`Requested protobuf message '${spec}' was not found`);
 			neededMsgFullNames.add(match.fullName);
 			queue.push(match);
-		}
+		});
 
 		if (options.includeDependencies ?? true) {
 			const visited = new Set<string>();
@@ -1326,28 +1488,34 @@ export function generateProtoTs(
 					neededEnumFullNames.add(resolved.target.fullName);
 				}
 			};
-			while (queue.length > 0) {
-				const msg = queue.shift()!;
-				if (visited.has(msg.fullName)) continue;
-				visited.add(msg.fullName);
-				neededMsgFullNames.add(msg.fullName);
+			{
+				const spin23 = (budget23: number): Break | undefined => {
+					if (!(queue.length > 0)) return BREAK;
+					const msg = queue.shift()!;
+					if (visited.has(msg.fullName)) return budget23 === 0 ? undefined : spin23(budget23 - 1);
+					visited.add(msg.fullName);
+					neededMsgFullNames.add(msg.fullName);
 
-				for (const field of msg.fields) {
-					if (field.kind === "message" || field.kind === "enum") {
-						follow(field.typeName, msg);
-					} else if (field.kind === "map") {
-						if (field.valueKind === "message" || field.valueKind === "enum") {
-							follow(field.valueType, msg);
-						}
-					}
-				}
-				for (const oneof of msg.oneofs) {
-					for (const field of oneof.fields) {
+					each(msg.fields, field => {
 						if (field.kind === "message" || field.kind === "enum") {
 							follow(field.typeName, msg);
+						} else if (field.kind === "map") {
+							if (field.valueKind === "message" || field.valueKind === "enum") {
+								follow(field.valueType, msg);
+							}
 						}
-					}
-				}
+					});
+					each(msg.oneofs, oneof => {
+						each(oneof.fields, field => {
+							if (field.kind === "message" || field.kind === "enum") {
+								follow(field.typeName, msg);
+							}
+						});
+					});
+
+					return budget23 === 0 ? undefined : spin23(budget23 - 1);
+				};
+				unfold(() => spin23(64));
 			}
 		}
 
@@ -1359,10 +1527,10 @@ export function generateProtoTs(
 
 	if (options.includeEnums) {
 		const enumFilter = options.includeEnums instanceof Set ? options.includeEnums : new Set(options.includeEnums);
-		for (const spec of enumFilter) {
+		each(enumFilter, spec => {
 			const match = allEnums.some(e => e.name === spec || e.fullName === spec);
 			if (!match) throw new Error(`Requested protobuf enum '${spec}' was not found`);
-		}
+		});
 		targetEnums = allEnums.filter(
 			e =>
 				enumFilter.has(e.name) ||
@@ -1404,7 +1572,7 @@ export function generateProtoTs(
 	lines.push("");
 
 	// Emit Enums
-	for (const enm of targetEnums) {
+	each(targetEnums, enm => {
 		lines.push(`/** ${pkgPrefix} enum ${enm.name}. */`);
 		lines.push(`export enum ${enm.name} {`);
 
@@ -1412,7 +1580,7 @@ export function generateProtoTs(
 		const simpleName = enm.name.split("_").pop() || enm.name;
 		const simplePrefix = `${toScreamingSnake(simpleName)}_`;
 
-		for (const val of enm.values) {
+		each(enm.values, val => {
 			let valName = val.name;
 			if (stripEnumPrefix) {
 				if (valName.startsWith(fullPrefix) && valName.length > fullPrefix.length) {
@@ -1424,61 +1592,61 @@ export function generateProtoTs(
 				}
 			}
 			lines.push(`\t${valName} = ${val.number},`);
-		}
+		});
 		lines.push("}");
 		lines.push("");
-	}
+	});
 
 	// Emit Messages
-	for (const msg of targetMessages) {
+	each(targetMessages, msg => {
 		const emittedName = ctx.getEmittedName(msg);
 		const schemaName = `${emittedName}Schema`;
 
 		lines.push(`/** ${pkgPrefix} message ${msg.fullName}. */`);
 		lines.push(`export interface ${emittedName} extends ProtoMessage {`);
-		for (const field of msg.fields) {
+		each(msg.fields, field => {
 			const isOptional =
 				field.rule !== "required" &&
 				(field.rule === "optional" || (field.kind === "message" && field.rule !== "repeated"));
 			const optionalMark = isOptional ? "?" : "";
 			const tsType = getFieldTypeScriptType(field);
 			lines.push(`\t${field.jsonName}${optionalMark}: ${tsType};`);
-		}
-		for (const oneof of msg.oneofs) {
+		});
+		each(msg.oneofs, oneof => {
 			lines.push(`\t${oneof.name}:`);
 			lines.push("\t\t| { case: undefined; value?: undefined }");
-			for (const vf of oneof.fields) {
+			each(oneof.fields, vf => {
 				const vType = getVariantTypeScriptType(vf);
 				lines.push(`\t\t| { case: "${vf.jsonName}"; value: ${vType} }`);
-			}
+			});
 			lines[lines.length - 1] += ";";
-		}
+		});
 		lines.push("}");
 		lines.push("");
 
 		lines.push(`export const ${schemaName}: MessageCodec<${emittedName}> = pb<${emittedName}>("${msg.fullName}", [`);
 
-		for (const field of msg.fields) {
+		each(msg.fields, field => {
 			const descStr = emitFieldDescriptor(field);
 			lines.push(`\t${descStr},`);
-		}
+		});
 
-		for (const oneof of msg.oneofs) {
+		each(msg.oneofs, oneof => {
 			lines.push(`\t{`);
 			lines.push(`\t\tkind: "oneof",`);
 			lines.push(`\t\tname: "${oneof.name}",`);
 			lines.push(`\t\tvariants: [`);
-			for (const vf of oneof.fields) {
+			each(oneof.fields, vf => {
 				const vDesc = emitVariantDescriptor(vf);
 				lines.push(`\t\t\t${vDesc},`);
-			}
+			});
 			lines.push(`\t\t],`);
 			lines.push(`\t},`);
-		}
+		});
 
 		lines.push("]);");
 		lines.push("");
-	}
+	});
 
 	return lines.join("\n");
 }
@@ -1628,37 +1796,45 @@ Options:
 	let stripEnum = true;
 	const inputPaths: string[] = [];
 
-	for (let i = 0; i < args.length; i++) {
-		const arg = args[i];
-		if (arg === "--out" && i + 1 < args.length) {
-			outPath = args[++i];
-		} else if (arg === "--prefix" && i + 1 < args.length) {
-			prefix = args[++i];
-		} else if (arg === "--import-path" && i + 1 < args.length) {
-			importPath = args[++i];
-		} else if (arg === "--include" && i + 1 < args.length) {
-			includeMsgs = args[++i].split(",").map(s => s.trim());
-		} else if (arg === "--exclude" && i + 1 < args.length) {
-			excludeMsgs = args[++i].split(",").map(s => s.trim());
-		} else if (arg === "--no-strip-enum-prefix") {
-			stripEnum = false;
-		} else if (!arg.startsWith("-")) {
-			inputPaths.push(arg);
-		}
+	{
+		let i = 0;
+		const spin24 = (budget24: number): Break | undefined => {
+			if (!(i < args.length)) return BREAK;
+			const arg = args[i];
+			if (arg === "--out" && i + 1 < args.length) {
+				outPath = args[++i];
+			} else if (arg === "--prefix" && i + 1 < args.length) {
+				prefix = args[++i];
+			} else if (arg === "--import-path" && i + 1 < args.length) {
+				importPath = args[++i];
+			} else if (arg === "--include" && i + 1 < args.length) {
+				includeMsgs = args[++i].split(",").map(s => s.trim());
+			} else if (arg === "--exclude" && i + 1 < args.length) {
+				excludeMsgs = args[++i].split(",").map(s => s.trim());
+			} else if (arg === "--no-strip-enum-prefix") {
+				stripEnum = false;
+			} else if (!arg.startsWith("-")) {
+				inputPaths.push(arg);
+			}
+
+			i++;
+			return budget24 === 0 ? undefined : spin24(budget24 - 1);
+		};
+		unfold(() => spin24(64));
 	}
 
 	const ctx = new ProtoContext();
-	for (const inputPath of inputPaths) {
+	await eachAsync(inputPaths, async inputPath => {
 		if (inputPath.includes("*")) {
-			for await (const file of new Bun.Glob(inputPath).scan({ cwd: process.cwd() })) {
+			await forAwait(new Bun.Glob(inputPath).scan({ cwd: process.cwd() }), async file => {
 				const text = await Bun.file(file).text();
 				ctx.addFile(parseProto(text, file));
-			}
+			});
 		} else {
 			const text = await Bun.file(inputPath).text();
 			ctx.addFile(parseProto(text, inputPath));
 		}
-	}
+	});
 
 	const code = generateProtoTs(ctx, {
 		packagePrefix: prefix,

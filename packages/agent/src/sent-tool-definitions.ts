@@ -1,4 +1,4 @@
-import type { Context, Message, Tool } from "@oh-my-pi/pi-ai";
+import type { AssistantMessage, Context, Message, Tool } from "@oh-my-pi/pi-ai";
 
 /**
  * Last wire definition this Agent sent for each tool name, so a provider that keeps
@@ -10,7 +10,7 @@ export class SentToolDefinitions {
 
 	/** Remember the definitions a request is about to send. */
 	record(tools: readonly Tool[]): void {
-		for (const tool of tools) this.#byName.set(tool.name, tool);
+		tools.forEach(tool => this.#byName.set(tool.name, tool));
 	}
 
 	/**
@@ -41,26 +41,21 @@ export class SentToolDefinitions {
 	}
 
 	#inactiveFor(messages: readonly Message[], active: readonly Tool[], standby?: readonly Tool[]): Tool[] | undefined {
-		let declared: readonly string[] | undefined;
-		for (let index = messages.length - 1; index >= 0; index--) {
-			const message = messages[index];
-			if (message?.role === "assistant" && message.requestControls?.tools) {
-				declared = message.requestControls.tools.declared;
-				break;
-			}
-		}
+		const declared: readonly string[] | undefined = messages.findLast(
+			(message): message is AssistantMessage => message?.role === "assistant" && !!message.requestControls?.tools,
+		)?.requestControls?.tools?.declared;
 		const activeNames = new Set(active.map(tool => tool.name));
 		const inactive: Tool[] = [];
 		if (declared) {
-			for (const name of declared) {
-				if (activeNames.has(name)) continue;
+			declared.forEach(name => {
+				if (activeNames.has(name)) return;
 				const tool = this.#byName.get(name) ?? standby?.find(candidate => candidate.name === name);
 				if (tool) inactive.push(tool);
-			}
+			});
 		} else if (standby) {
-			for (const tool of standby) {
+			standby.forEach(tool => {
 				if (!activeNames.has(tool.name)) inactive.push(tool);
-			}
+			});
 		}
 		return inactive.length > 0 ? inactive : undefined;
 	}

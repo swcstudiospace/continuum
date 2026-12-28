@@ -6,6 +6,7 @@ import {
 } from "../src/identity/id";
 import { shouldReplaceReference } from "../src/identity/reference";
 import type { Api, Model } from "../src/types";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export type CanonicalModelSource = "override" | "bundled" | "heuristic" | "fallback";
 
@@ -73,16 +74,16 @@ const FAMILY_EXTRACTION_PATTERNS = [
 
 function buildCanonicalSuffixAliasMap(references: ReadonlyMap<string, Model<Api>>): Map<string, string> {
 	const aliases = new Map<string, string>();
-	for (const reference of references.values()) {
+	each(references.values(), reference => {
 		const alias = getScopedIdSuffixAlias(reference.id);
 		if (!alias) {
-			continue;
+			return;
 		}
 		const existing = aliases.get(alias);
 		if (!existing || compareCandidatePreference(reference.id, existing) < 0) {
 			aliases.set(alias, reference.id);
 		}
-	}
+	});
 	return new Map([...aliases.entries()].map(([alias, referenceId]) => [normalizeCanonicalIdKey(alias), referenceId]));
 }
 
@@ -93,12 +94,12 @@ function buildCanonicalSuffixAliasMap(references: ReadonlyMap<string, Model<Api>
  */
 export function buildCanonicalReferenceData(models: Iterable<Model<Api>>): CanonicalReferenceData {
 	const references = new Map<string, Model<Api>>();
-	for (const candidate of models) {
+	each(models, candidate => {
 		const existing = references.get(candidate.id);
 		if (shouldReplaceReference(existing, candidate, false)) {
 			references.set(candidate.id, candidate);
 		}
-	}
+	});
 	const officialIds = new Set(references.keys());
 	const suffixAliases = buildCanonicalSuffixAliasMap(references);
 	return { references, officialIds, suffixAliases };
@@ -129,25 +130,25 @@ function buildOverrideMap(overrides: Record<string, string> | undefined): Map<st
 	if (!overrides) {
 		return result;
 	}
-	for (const [selector, canonicalId] of Object.entries(overrides)) {
+	each(Object.entries(overrides), ([selector, canonicalId]) => {
 		const normalizedSelector = normalizeSelectorKey(selector);
 		const normalizedCanonicalId = canonicalId.trim();
 		if (!normalizedSelector || !normalizedCanonicalId) {
-			continue;
+			return;
 		}
 		result.set(normalizedSelector, normalizedCanonicalId);
-	}
+	});
 	return result;
 }
 
 function buildExclusionSet(exclusions: readonly string[] | undefined): Set<string> {
 	const result = new Set<string>();
-	for (const selector of exclusions ?? []) {
+	each(exclusions ?? [], selector => {
 		const normalized = normalizeSelectorKey(selector);
 		if (normalized) {
 			result.add(normalized);
 		}
-	}
+	});
 	return result;
 }
 
@@ -294,18 +295,47 @@ function getQualifiedNamespaceSuffixes(candidate: string): string[] {
 		return cached;
 	}
 	const results = new Set<string>();
-	for (let index = 1; index < candidate.length; index += 1) {
-		if (!NAMESPACE_SUFFIX_BOUNDARY_PATTERN.test(candidate[index - 1]!)) {
-			continue;
-		}
-		const suffix = candidate.slice(index);
-		if (suffix.length < 4) {
-			continue;
-		}
-		if (!NAMESPACE_SUFFIX_ALPHA_PATTERN.test(suffix) || !NAMESPACE_SUFFIX_DIGIT_PATTERN.test(suffix)) {
-			continue;
-		}
-		addCanonicalCandidate(results, suffix);
+	{
+		let cursor = 1;
+		const spin = (index: number, budget: number): Break | undefined => {
+			if (!(index < candidate.length)) return BREAK;
+			if (!NAMESPACE_SUFFIX_BOUNDARY_PATTERN.test(candidate[index - 1]!)) {
+				{
+					if (budget === 0) {
+						cursor = index + 1;
+						return;
+					}
+					return spin(index + 1, budget - 1);
+				}
+			}
+			const suffix = candidate.slice(index);
+			if (suffix.length < 4) {
+				{
+					if (budget === 0) {
+						cursor = index + 1;
+						return;
+					}
+					return spin(index + 1, budget - 1);
+				}
+			}
+			if (!NAMESPACE_SUFFIX_ALPHA_PATTERN.test(suffix) || !NAMESPACE_SUFFIX_DIGIT_PATTERN.test(suffix)) {
+				{
+					if (budget === 0) {
+						cursor = index + 1;
+						return;
+					}
+					return spin(index + 1, budget - 1);
+				}
+			}
+			addCanonicalCandidate(results, suffix);
+
+			if (budget === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	const output = [...results];
 	if (QUALIFIED_NAMESPACE_SUFFIX_CACHE.size >= QUALIFIED_NAMESPACE_SUFFIX_CACHE_CAP) {
@@ -319,11 +349,14 @@ function getQualifiedNamespaceSuffixes(candidate: string): string[] {
 }
 
 function extractUpstreamFamilyCandidate(candidate: string): string | undefined {
-	for (const pattern of FAMILY_EXTRACTION_PATTERNS) {
-		const match = pattern.exec(candidate);
-		if (match?.[1]) {
-			return match[1];
-		}
+	{
+		const walked = first(FAMILY_EXTRACTION_PATTERNS, (pattern): Returned<string | undefined> | undefined => {
+			const match = pattern.exec(candidate);
+			if (match?.[1]) {
+				return returning(match[1]);
+			}
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -391,51 +424,51 @@ function selectBestOfficialCandidate(candidates: readonly string[]): string | un
 	let bestCandidate: string | undefined;
 	let bestPenalty = 0;
 	let bestLength = 0;
-	for (const candidate of candidates) {
+	each(candidates, candidate => {
 		const penalty = getCandidatePenalty(candidate);
 		const length = candidate.length;
 		if (bestCandidate === undefined) {
 			bestCandidate = candidate;
 			bestPenalty = penalty;
 			bestLength = length;
-			continue;
+			return;
 		}
 		if (penalty < bestPenalty) {
 			bestCandidate = candidate;
 			bestPenalty = penalty;
 			bestLength = length;
-			continue;
+			return;
 		}
 		if (penalty > bestPenalty) {
-			continue;
+			return;
 		}
 		if (length < bestLength) {
 			bestCandidate = candidate;
 			bestLength = length;
-			continue;
+			return;
 		}
 		if (length > bestLength) {
-			continue;
+			return;
 		}
 		if (candidate.localeCompare(bestCandidate) < 0) {
 			bestCandidate = candidate;
 		}
-	}
+	});
 	return bestCandidate;
 }
 
 function getWrapperCanonicalCandidates(candidate: string): string[] {
 	const results = new Set<string>();
-	for (const prefix of WRAPPER_PREFIXES) {
+	each(WRAPPER_PREFIXES, prefix => {
 		if (!candidate.toLowerCase().startsWith(prefix)) {
-			continue;
+			return;
 		}
 		const stripped = candidate.slice(prefix.length);
 		addCanonicalCandidate(results, stripped);
 		if (/^(opus|sonnet|haiku)-/i.test(stripped)) {
 			addCanonicalCandidate(results, `claude-${stripped}`);
 		}
-	}
+	});
 	return [...results];
 }
 
@@ -452,10 +485,24 @@ function getAnthropicAliasOfficial(candidate: string, officialIds: ReadonlySet<s
 
 function compareVersionSegments(left: readonly number[], right: readonly number[]): number {
 	const maxLength = Math.max(left.length, right.length);
-	for (let index = 0; index < maxLength; index += 1) {
-		const diff = (left[index] ?? Number.NEGATIVE_INFINITY) - (right[index] ?? Number.NEGATIVE_INFINITY);
-		if (diff !== 0) {
-			return diff;
+	{
+		let cursor2 = 0;
+		const spin2 = (index: number, budget2: number): Returned<number> | Break | undefined => {
+			if (!(index < maxLength)) return BREAK;
+			const diff = (left[index] ?? Number.NEGATIVE_INFINITY) - (right[index] ?? Number.NEGATIVE_INFINITY);
+			if (diff !== 0) {
+				return returning(diff);
+			}
+
+			if (budget2 === 0) {
+				cursor2 = index + 1;
+				return;
+			}
+			return spin2(index + 1, budget2 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin2(cursor2, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
 	}
 	return 0;
@@ -472,23 +519,23 @@ function parseClaudeFamilyVersionSegments(candidate: string, prefix: string): nu
 		return [];
 	}
 	const versionSegments: number[] = [];
-	for (const token of rawSuffix.split("-")) {
+	first(rawSuffix.split("-"), token => {
 		if (!token) {
-			break;
+			return BREAK;
 		}
 		if (/^\d{8}$/.test(token)) {
-			break;
+			return BREAK;
 		}
 		if (/^\d{2}$/.test(token)) {
 			versionSegments.push(Number(token[0]), Number(token[1]));
-			continue;
+			return;
 		}
 		if (/^\d+(?:\.\d+)*$/.test(token)) {
 			versionSegments.push(...token.split(".").map(part => Number(part)));
-			continue;
+			return;
 		}
-		break;
-	}
+		return BREAK;
+	});
 	return versionSegments;
 }
 
@@ -508,10 +555,10 @@ function getClaudeFamilyAliasOfficial(candidate: string, officialIds: ReadonlySe
 	let bestHasDate = false;
 	let bestHasMarker = false;
 
-	for (const officialId of officialIds) {
+	each(officialIds, officialId => {
 		const normalized = officialId.toLowerCase();
 		if (normalized !== familyPrefix && !normalized.startsWith(familyPrefixWithDash)) {
-			continue;
+			return;
 		}
 		const version = parseClaudeFamilyVersionSegments(officialId, familyPrefix);
 		const hasDate = CLAUDE_DATE_SUFFIX_PATTERN.test(officialId);
@@ -522,7 +569,7 @@ function getClaudeFamilyAliasOfficial(candidate: string, officialIds: ReadonlySe
 			bestVersion = version;
 			bestHasDate = hasDate;
 			bestHasMarker = hasMarker;
-			continue;
+			return;
 		}
 
 		const versionDiff = compareVersionSegments(version, bestVersion);
@@ -533,7 +580,7 @@ function getClaudeFamilyAliasOfficial(candidate: string, officialIds: ReadonlySe
 				bestHasDate = hasDate;
 				bestHasMarker = hasMarker;
 			}
-			continue;
+			return;
 		}
 		if (hasDate !== bestHasDate) {
 			if (!hasDate) {
@@ -542,7 +589,7 @@ function getClaudeFamilyAliasOfficial(candidate: string, officialIds: ReadonlySe
 				bestHasDate = hasDate;
 				bestHasMarker = hasMarker;
 			}
-			continue;
+			return;
 		}
 		if (hasMarker !== bestHasMarker) {
 			if (!hasMarker) {
@@ -550,13 +597,13 @@ function getClaudeFamilyAliasOfficial(candidate: string, officialIds: ReadonlySe
 				bestVersion = version;
 				bestHasMarker = hasMarker;
 			}
-			continue;
+			return;
 		}
 		if (compareCandidatePreference(officialId, best) < 0) {
 			best = officialId;
 			bestVersion = version;
 		}
-	}
+	});
 	return best;
 }
 
@@ -593,47 +640,58 @@ function expandCheapCanonicalCandidates(normalized: string, queue: string[]): vo
 	}
 
 	const pathSegments = normalized.split("/");
-	for (let index = 1; index < pathSegments.length; index += 1) {
-		queue.push(pathSegments.slice(index).join("/"));
+	{
+		let cursor3 = 1;
+		const spin3 = (index: number, budget3: number): Break | undefined => {
+			if (!(index < pathSegments.length)) return BREAK;
+			queue.push(pathSegments.slice(index).join("/"));
+
+			if (budget3 === 0) {
+				cursor3 = index + 1;
+				return;
+			}
+			return spin3(index + 1, budget3 - 1);
+		};
+		unfold(() => spin3(cursor3, 64));
 	}
 
-	for (const suffix of getQualifiedNamespaceSuffixes(normalized)) {
+	each(getQualifiedNamespaceSuffixes(normalized), suffix => {
 		queue.push(suffix);
-	}
+	});
 }
 
 function expandHeavyCanonicalCandidates(normalized: string, queue: string[]): void {
-	for (const toggled of toggleShortVersionSeparators(normalized)) {
+	each(toggleShortVersionSeparators(normalized), toggled => {
 		queue.push(toggled);
-	}
+	});
 
 	const attachedFamilyVersion = insertAttachedFamilyVersionSeparator(normalized);
 	if (attachedFamilyVersion) {
 		queue.push(attachedFamilyVersion);
 	}
 
-	for (const toggledSeriesVersion of toggleSeriesMinorVersionSeparators(normalized)) {
+	each(toggleSeriesMinorVersionSeparators(normalized), toggledSeriesVersion => {
 		queue.push(toggledSeriesVersion);
-	}
+	});
 
-	for (const expandedVersion of expandCompactMinorVersions(normalized)) {
+	each(expandCompactMinorVersions(normalized), expandedVersion => {
 		queue.push(expandedVersion);
-	}
+	});
 
-	for (const expandedSeriesVersion of expandCompactSeriesMinorVersions(normalized)) {
+	each(expandCompactSeriesMinorVersions(normalized), expandedSeriesVersion => {
 		queue.push(expandedSeriesVersion);
-	}
+	});
 
-	for (const wrapperCandidate of getWrapperCanonicalCandidates(normalized)) {
+	each(getWrapperCanonicalCandidates(normalized), wrapperCandidate => {
 		queue.push(wrapperCandidate);
-	}
+	});
 
-	for (const strippedAffixCandidate of getBracketStrippedModelIdCandidates(normalized)) {
+	each(getBracketStrippedModelIdCandidates(normalized), strippedAffixCandidate => {
 		queue.push(strippedAffixCandidate);
-	}
-	for (const segment of getModelLikeIdSegments(normalized)) {
+	});
+	each(getModelLikeIdSegments(normalized), segment => {
 		queue.push(segment);
-	}
+	});
 
 	const strippedSyntheticPrefix = stripSyntheticPrefix(normalized);
 	if (strippedSyntheticPrefix) {
@@ -690,19 +748,42 @@ function getHeuristicCanonicalCandidates(modelId: string, _officialIds?: Readonl
 	const queue: string[] = [modelId];
 	const visited = new Set<string>();
 
-	for (let qi = 0; qi < queue.length; qi += 1) {
-		const candidate = queue[qi];
-		if (!candidate) {
-			continue;
-		}
-		const normalized = candidate.trim();
-		if (!normalized || visited.has(normalized)) {
-			continue;
-		}
-		visited.add(normalized);
-		addCanonicalCandidate(candidates, normalized);
-		expandCheapCanonicalCandidates(normalized, queue);
-		expandHeavyCanonicalCandidates(normalized, queue);
+	{
+		let cursor4 = 0;
+		const spin4 = (qi: number, budget4: number): Break | undefined => {
+			if (!(qi < queue.length)) return BREAK;
+			const candidate = queue[qi];
+			if (!candidate) {
+				{
+					if (budget4 === 0) {
+						cursor4 = qi + 1;
+						return;
+					}
+					return spin4(qi + 1, budget4 - 1);
+				}
+			}
+			const normalized = candidate.trim();
+			if (!normalized || visited.has(normalized)) {
+				{
+					if (budget4 === 0) {
+						cursor4 = qi + 1;
+						return;
+					}
+					return spin4(qi + 1, budget4 - 1);
+				}
+			}
+			visited.add(normalized);
+			addCanonicalCandidate(candidates, normalized);
+			expandCheapCanonicalCandidates(normalized, queue);
+			expandHeavyCanonicalCandidates(normalized, queue);
+
+			if (budget4 === 0) {
+				cursor4 = qi + 1;
+				return;
+			}
+			return spin4(qi + 1, budget4 - 1);
+		};
+		unfold(() => spin4(cursor4, 64));
 	}
 
 	const output = [...candidates];
@@ -764,7 +845,7 @@ function resolveCanonicalIdForModel(
 
 	const heuristicCandidates = getHeuristicCanonicalCandidates(model.id, referenceData.officialIds);
 	const officialMatches = new Set<string>();
-	for (const candidate of heuristicCandidates) {
+	each(heuristicCandidates, candidate => {
 		if (referenceData.officialIds.has(candidate)) {
 			officialMatches.add(candidate);
 		}
@@ -772,7 +853,7 @@ function resolveCanonicalIdForModel(
 		if (aliased) {
 			officialMatches.add(aliased);
 		}
-	}
+	});
 	const preferredFallback = getPreferredFallbackCanonicalCandidate(model.id, heuristicCandidates);
 	const match = selectBestOfficialCandidate([...officialMatches]);
 	if (match) {
@@ -839,7 +920,7 @@ export function buildCanonicalModelIndex(
 		caches.set(compiledEquivalence, modelCache);
 	}
 
-	for (const model of models) {
+	each(models, model => {
 		const selector = formatCanonicalVariantSelector(model);
 		const cacheKey = getModelResolutionCacheKey(model);
 		let canonical = modelCache.get(cacheKey);
@@ -863,12 +944,12 @@ export function buildCanonicalModelIndex(
 		nextRecord.variants.push(variant);
 		byId.set(canonicalKey, nextRecord);
 		bySelector.set(normalizeSelectorKey(selector), canonical.id);
-	}
+	});
 
 	const records = [...byId.values()].sort(compareCanonicalRecords);
-	for (const record of records) {
+	each(records, record => {
 		record.variants.sort(compareCanonicalVariants);
-	}
+	});
 
 	return { records, byId, bySelector };
 }

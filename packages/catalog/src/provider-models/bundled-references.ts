@@ -2,6 +2,7 @@ import { isBareIdReferenceProvider } from "../compat/behavior";
 import { isZeroCostXaiOAuthReference } from "../identity/reference";
 import { getBundledModels, getBundledProviders } from "../models";
 import type { Api, Model, ModelSpec } from "../types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Project a built `Model` back to spec stage: `compat` becomes the verbatim
@@ -33,9 +34,9 @@ export function createBundledReferenceMap<TApi extends Api>(
 	provider: Parameters<typeof getBundledModels>[0],
 ): Map<string, ModelSpec<TApi>> {
 	const references = new Map<string, ModelSpec<TApi>>();
-	for (const model of getBundledModels(provider)) {
+	each(getBundledModels(provider), model => {
 		references.set(model.id, toModelSpec(model as Model<TApi>));
-	}
+	});
 	return references;
 }
 
@@ -48,13 +49,13 @@ function getGlobalReferences(): Map<string, Model<Api>> {
 		return globalReferences;
 	}
 	const references = new Map<string, Model<Api>>();
-	for (const provider of getBundledProviders()) {
-		for (const model of getBundledModels(provider as Parameters<typeof getBundledModels>[0])) {
+	each(getBundledProviders(), provider => {
+		each(getBundledModels(provider as Parameters<typeof getBundledModels>[0]), model => {
 			const candidate = model as Model<Api>;
 			// Gateway-specific metadata must remain provider-local when proxy
 			// discovery resolves references by bare model id.
 			if (!isBareIdReferenceProvider(candidate.provider) || isZeroCostXaiOAuthReference(candidate)) {
-				continue;
+				return;
 			}
 			const existing = references.get(candidate.id);
 			if (!existing) {
@@ -70,8 +71,8 @@ function getGlobalReferences(): Map<string, Model<Api>> {
 			} else if (existing.provider !== "openai" && candidate.provider === "openai") {
 				references.set(candidate.id, candidate);
 			}
-		}
-	}
+		});
+	});
 	globalReferences = references;
 	return references;
 }

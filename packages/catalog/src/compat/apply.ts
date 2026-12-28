@@ -4,12 +4,14 @@
  * may carry junk). `buildModel` is the only intended caller — the record being
  * mutated is the single per-model allocation; nothing here runs per request.
  */
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+
 export function applyCompatOverrides(compat: object, overrides: object | undefined): void {
 	if (!overrides) return;
-	for (const key in overrides) {
+	each(forInKeys(overrides), key => {
 		const value = (overrides as Record<string, unknown>)[key];
 		if (value !== undefined && key in compat) {
 			(compat as Record<string, unknown>)[key] = value;
 		}
-	}
+	});
 }

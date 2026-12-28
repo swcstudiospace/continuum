@@ -1,5 +1,6 @@
 import type { Api, Model } from "./types";
 import { isRecord } from "./utils";
+import { type Break, BREAK, each, forInKeys, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 // References are distinguished from JSON scalar values by their one-element array.
 // -1 represents an explicitly present undefined value.
@@ -83,7 +84,7 @@ export function encodeModelCatalog(models: Record<string, Record<string, Model<A
 			const properties: EncodedValue[] = [];
 			const boolKeys: number[] = [];
 			const masks: number[] = [];
-			for (const key of Object.keys(value).sort()) {
+			each(Object.keys(value).sort(), key => {
 				const entry = value[key];
 				if (typeof entry === "boolean") {
 					const bit = boolKeys.length;
@@ -94,7 +95,7 @@ export function encodeModelCatalog(models: Record<string, Record<string, Model<A
 				} else {
 					properties.push(keyId(key), encode(entry));
 				}
-			}
+			});
 			const shape = boolKeys.join(",");
 			let shapeId = shapeIds.get(shape);
 			if (shapeId === undefined) {
@@ -115,35 +116,35 @@ export function encodeModelCatalog(models: Record<string, Record<string, Model<A
 	// Select the most common complete compat object for each API. A row's
 	// delta records changed properties and explicitly removed base properties.
 	const compatCounts = new Map<string, Map<string, { value: Record<string, unknown>; count: number }>>();
-	for (const provider of Object.keys(models).sort()) {
-		for (const id of Object.keys(models[provider]).sort()) {
+	each(Object.keys(models).sort(), provider => {
+		each(Object.keys(models[provider]).sort(), id => {
 			const model = models[provider][id];
-			if (typeof model.api !== "string" || !isRecord(model.compat)) continue;
+			if (typeof model.api !== "string" || !isRecord(model.compat)) return;
 			let counts = compatCounts.get(model.api);
 			if (!counts) compatCounts.set(model.api, (counts = new Map()));
 			const signature = canonical(model.compat);
 			const entry = counts.get(signature);
 			if (entry) entry.count++;
 			else counts.set(signature, { value: model.compat, count: 1 });
-		}
-	}
+		});
+	});
 	const bases = new Map<string, Record<string, unknown>>();
-	for (const api of [...compatCounts.keys()].sort()) {
+	each([...compatCounts.keys()].sort(), api => {
 		const choices = [...compatCounts.get(api)!.entries()].sort(
 			(a, b) => b[1].count - a[1].count || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0),
 		);
 		bases.set(api, choices[0][1].value);
-	}
+	});
 	const compat: [string, EncodedValue][] = [...bases].map(([api, value]) => [api, encode(value)]);
 	const providers: ProviderRow[] = [];
-	for (const provider of Object.keys(models).sort()) {
+	each(Object.keys(models).sort(), provider => {
 		const entries = Object.entries(models[provider]).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 		const constants: Record<string, unknown> = Object.create(null);
 		if (entries.length) {
 			const first = entries[0][1] as unknown as Record<string, unknown>;
-			for (const key of Object.keys(first).sort()) {
+			each(Object.keys(first).sort(), key => {
 				const value = first[key];
-				if (key === "id" || key === "compat" || (value !== null && typeof value === "object")) continue;
+				if (key === "id" || key === "compat" || (value !== null && typeof value === "object")) return;
 				if (
 					entries.every(
 						([, model]) =>
@@ -152,20 +153,20 @@ export function encodeModelCatalog(models: Record<string, Record<string, Model<A
 				) {
 					constants[key] = value;
 				}
-			}
+			});
 		}
 		const encodedConstants = encode(constants);
 		const rows: ModelRow[] = [];
-		for (const [id, model] of entries) {
+		each(entries, ([id, model]) => {
 			const rest: Record<string, unknown> = Object.create(null);
 			const source = model as unknown as Record<string, unknown>;
 			const base = typeof model.api === "string" ? bases.get(model.api) : undefined;
 			const useBase = base !== undefined && isRecord(model.compat);
-			for (const key of Object.keys(source).sort()) {
+			each(Object.keys(source).sort(), key => {
 				if (Object.hasOwn(constants, key) || (key === "id" && source.id === id) || (key === "compat" && useBase))
-					continue;
+					return;
 				rest[key] = source[key];
-			}
+			});
 			const row: ModelRow = [id, encode(rest)];
 			if (useBase) {
 				const value = model.compat as Record<string, unknown>;
@@ -174,25 +175,25 @@ export function encodeModelCatalog(models: Record<string, Record<string, Model<A
 					.sort()
 					.map(keyId);
 				const changed: Record<string, unknown> = Object.create(null);
-				for (const key of Object.keys(value).sort()) {
+				each(Object.keys(value).sort(), key => {
 					if (!Object.hasOwn(base, key) || canonical(value[key]) !== canonical(base[key]))
 						changed[key] = value[key];
-				}
+				});
 				row.push([removed, encode(changed)]);
 			}
 			rows.push(row);
-		}
+		});
 		providers.push([provider, encodedConstants, rows]);
-	}
+	});
 	const data: CatalogData = { version: 1, keys, booleanShapes, nodes, compat, providers };
 	const catalog = openModelCatalog(data);
 	const hashes: Record<string, string> = Object.create(null);
-	for (const [provider] of providers) {
+	each(providers, ([provider]) => {
 		const rows = Object.values(getCatalogProvider(catalog, provider)!);
 		// A legacy row missing identity is classified on first use; only bake
 		// identities for slices the runtime consumes without changing any row.
 		if (rows.every(row => row.identity != null)) hashes[provider] = Bun.hash(JSON.stringify(rows)).toString(36);
-	}
+	});
 	return JSON.stringify({ ...data, providerHashes: hashes } satisfies CatalogData);
 }
 
@@ -220,12 +221,34 @@ function setProperty(object: Record<string, unknown>, key: string, value: unknow
 }
 
 function decodeObject(catalog: ModelCatalog, object: Record<string, unknown>, node: ObjectNode): void {
-	for (let i = 0; i < node[1].length; i += 2) {
-		setProperty(object, catalog.data.keys[node[1][i] as number], decode(catalog, node[1][i + 1]));
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < node[1].length)) return BREAK;
+			setProperty(object, catalog.data.keys[node[1][i] as number], decode(catalog, node[1][i + 1]));
+
+			if (budget === 0) {
+				cursor = i + 2;
+				return;
+			}
+			return spin(i + 2, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	const shape = catalog.data.booleanShapes[node[2]];
-	for (let i = 0; i < shape.length; i++) {
-		setProperty(object, catalog.data.keys[shape[i]], ((node[3][i >>> 5] >>> (i % 32)) & 1) !== 0);
+	{
+		let cursor2 = 0;
+		const spin2 = (i: number, budget2: number): Break | undefined => {
+			if (!(i < shape.length)) return BREAK;
+			setProperty(object, catalog.data.keys[shape[i]], ((node[3][i >>> 5] >>> (i % 32)) & 1) !== 0);
+
+			if (budget2 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
 	}
 }
 
@@ -261,7 +284,7 @@ export function getCatalogProvider(catalog: ModelCatalog, provider: string): Rec
 	if (!entry) return undefined;
 	const constants = decode(catalog, entry[1]) as Record<string, unknown>;
 	const models: Record<string, Model<Api>> = {};
-	for (const [id, encoded, delta] of entry[2]) {
+	each(entry[2], ([id, encoded, delta]) => {
 		if (!Array.isArray(encoded) || encoded[0] < 0) throw new Error("Invalid compact model row");
 		const row = catalog.data.nodes[encoded[0]];
 		if (!row || row[0] !== 0) throw new Error("Invalid compact model row");
@@ -290,18 +313,20 @@ export function getCatalogProvider(catalog: ModelCatalog, provider: string): Rec
 					compat = cachedCompat;
 				} else {
 					compat = { ...base };
-					for (const key of delta[0]) delete compat[catalog.data.keys[key]];
+					each(delta[0], key => {
+						delete compat[catalog.data.keys[key]];
+					});
 					const changes = decode(catalog, delta[1]) as Record<string, unknown>;
-					for (const key in changes) {
+					each(forInKeys(changes), key => {
 						if (Object.hasOwn(changes, key)) setProperty(compat, key, changes[key]);
-					}
+					});
 					byRemoved.set(removedKey, compat);
 				}
 			}
 			model.compat = compat;
 		}
 		setProperty(models as Record<string, unknown>, id, model);
-	}
+	});
 	catalog.providers.set(provider, models);
 	return models;
 }

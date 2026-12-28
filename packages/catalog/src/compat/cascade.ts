@@ -18,6 +18,16 @@ import { compileRuleDirectives } from "./axes";
 import { parseRevision, type Revision, type RevisionTerm, revisionSatisfies } from "./revision";
 import rules from "./rules.json";
 import type { CompiledCascade, CompiledRule, CompiledSelector, ResolvedAxes, ResolveTarget } from "./types";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Two equal-rank rules contest one axis for a target. CI-time for bundled
@@ -69,12 +79,32 @@ export function globMatch(pattern: string, value: string): boolean {
 	if (endLimit < head.length) return false;
 	if (tail.length > 0 && !value.endsWith(tail)) return false;
 	let pos = head.length;
-	for (let i = 1; i < len - 1; i++) {
-		const segment = segments[i];
-		if (segment.length === 0) continue;
-		const found = value.indexOf(segment, pos);
-		if (found === -1 || found + segment.length > endLimit) return false;
-		pos = found + segment.length;
+	{
+		let cursor = 1;
+		const spin = (i: number, budget: number): Returned<boolean> | Break | undefined => {
+			if (!(i < len - 1)) return BREAK;
+			const segment = segments[i];
+			if (segment.length === 0) {
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			}
+			const found = value.indexOf(segment, pos);
+			if (found === -1 || found + segment.length > endLimit) return returning(false);
+			pos = found + segment.length;
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return true;
 }
@@ -159,19 +189,30 @@ function indexCompiledRule(compiled: CompiledRule, order: number, layer: number)
 		order,
 		ranked,
 	};
-	for (let exactness = 0; exactness <= 2; exactness++) {
-		ranked.push({ rule, rank: [exactness, dimensions, priority, layer] });
+	{
+		let cursor2 = 0;
+		const spin2 = (exactness: number, budget2: number): Break | undefined => {
+			if (!(exactness <= 2)) return BREAK;
+			ranked.push({ rule, rank: [exactness, dimensions, priority, layer] });
+
+			if (budget2 === 0) {
+				cursor2 = exactness + 1;
+				return;
+			}
+			return spin2(exactness + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
 	}
 	if (compiled.models !== undefined) {
 		let exact: Set<string> | undefined;
 		let patterns: CompiledSelector[] | undefined;
-		for (const selector of compiled.models) {
+		each(compiled.models, selector => {
 			if (selector.kind === "exact") {
 				(exact ??= new Set()).add(selector.value);
 			} else {
 				(patterns ??= []).push(selector);
 			}
-		}
+		});
 		if (exact !== undefined) rule.exactModels = exact;
 		if (patterns !== undefined) rule.patternModels = patterns;
 	}
@@ -186,7 +227,9 @@ function insertIndexedRule(index: RuleIndex, rule: IndexedRule): void {
 		} else if (compiled.providers.length === 1) {
 			appendRule(index.byProvider, compiled.providers[0], rule);
 		} else {
-			for (const provider of new Set(compiled.providers)) appendRule(index.byProvider, provider, rule);
+			each(new Set(compiled.providers), provider => {
+				appendRule(index.byProvider, provider, rule);
+			});
 		}
 		return;
 	}
@@ -202,7 +245,9 @@ function insertIndexedRule(index: RuleIndex, rule: IndexedRule): void {
 	if (compiled.providers.length === 1) {
 		appendRule(providers, compiled.providers[0], rule);
 	} else {
-		for (const provider of new Set(compiled.providers)) appendRule(providers, provider, rule);
+		each(new Set(compiled.providers), provider => {
+			appendRule(providers, provider, rule);
+		});
 	}
 }
 
@@ -213,11 +258,33 @@ function buildRuleIndex(bundled: readonly CompiledRule[], runtime: readonly Comp
 		byProvider: new Map(),
 		byClassProvider: new Map(),
 	};
-	for (let order = 0; order < bundled.length; order++) {
-		insertIndexedRule(index, indexCompiledRule(bundled[order], order, 0));
+	{
+		let cursor3 = 0;
+		const spin3 = (order: number, budget3: number): Break | undefined => {
+			if (!(order < bundled.length)) return BREAK;
+			insertIndexedRule(index, indexCompiledRule(bundled[order], order, 0));
+
+			if (budget3 === 0) {
+				cursor3 = order + 1;
+				return;
+			}
+			return spin3(order + 1, budget3 - 1);
+		};
+		unfold(() => spin3(cursor3, 64));
 	}
-	for (let i = 0; i < runtime.length; i++) {
-		insertIndexedRule(index, indexCompiledRule(runtime[i], bundled.length + i, 1));
+	{
+		let cursor4 = 0;
+		const spin4 = (i: number, budget4: number): Break | undefined => {
+			if (!(i < runtime.length)) return BREAK;
+			insertIndexedRule(index, indexCompiledRule(runtime[i], bundled.length + i, 1));
+
+			if (budget4 === 0) {
+				cursor4 = i + 1;
+				return;
+			}
+			return spin4(i + 1, budget4 - 1);
+		};
+		unfold(() => spin4(cursor4, 64));
 	}
 	return index;
 }
@@ -230,18 +297,32 @@ function cloneRuleIndexWithRuntime(base: RuleIndex, baseCount: number, runtime: 
 		byProvider,
 		byClassProvider: base.byClassProvider,
 	};
-	for (let i = 0; i < runtime.length; i++) {
-		const rule = indexCompiledRule(runtime[i], baseCount + i, 1);
-		const providers = rule.compiled.providers;
-		if (rule.compiled.class === undefined && providers !== undefined) {
-			const unique = providers.length === 1 ? providers : new Set(providers);
-			for (const provider of unique) {
-				const existing = byProvider.get(provider);
-				byProvider.set(provider, existing ? [...existing, rule] : [rule]);
+	{
+		let cursor5 = 0;
+		const spin5 = (i: number, budget5: number): Returned<RuleIndex> | Break | undefined => {
+			if (!(i < runtime.length)) return BREAK;
+			const rule = indexCompiledRule(runtime[i], baseCount + i, 1);
+			const providers = rule.compiled.providers;
+			if (rule.compiled.class === undefined && providers !== undefined) {
+				const unique = providers.length === 1 ? providers : new Set(providers);
+				each(unique, provider => {
+					const existing = byProvider.get(provider);
+					byProvider.set(provider, existing ? [...existing, rule] : [rule]);
+				});
+			} else {
+				// Fallback for any non-provider-only runtime rule.
+				return returning(buildRuleIndex(rules.cascade.rules, runtime));
 			}
-		} else {
-			// Fallback for any non-provider-only runtime rule.
-			return buildRuleIndex(rules.cascade.rules, runtime);
+
+			if (budget5 === 0) {
+				cursor5 = i + 1;
+				return;
+			}
+			return spin5(i + 1, budget5 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin5(cursor5, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
 	}
 	return index;
@@ -267,10 +348,58 @@ function relevantRules(index: RuleIndex, target: ResolveTarget): IndexedRule[] {
 	const total = b0.length + (b1?.length ?? 0) + (b2?.length ?? 0) + (b3?.length ?? 0);
 	if (total === 0) return [];
 	const relevant: IndexedRule[] = [];
-	if (b0.length > 0) for (let i = 0; i < b0.length; i++) relevant.push(b0[i]);
-	if (b1 !== undefined) for (let i = 0; i < b1.length; i++) relevant.push(b1[i]);
-	if (b2 !== undefined) for (let i = 0; i < b2.length; i++) relevant.push(b2[i]);
-	if (b3 !== undefined) for (let i = 0; i < b3.length; i++) relevant.push(b3[i]);
+	if (b0.length > 0) {
+		let cursor6 = 0;
+		const spin6 = (i: number, budget6: number): Break | undefined => {
+			if (!(i < b0.length)) return BREAK;
+			relevant.push(b0[i]);
+			if (budget6 === 0) {
+				cursor6 = i + 1;
+				return;
+			}
+			return spin6(i + 1, budget6 - 1);
+		};
+		unfold(() => spin6(cursor6, 64));
+	}
+	if (b1 !== undefined) {
+		let cursor7 = 0;
+		const spin7 = (i: number, budget7: number): Break | undefined => {
+			if (!(i < b1.length)) return BREAK;
+			relevant.push(b1[i]);
+			if (budget7 === 0) {
+				cursor7 = i + 1;
+				return;
+			}
+			return spin7(i + 1, budget7 - 1);
+		};
+		unfold(() => spin7(cursor7, 64));
+	}
+	if (b2 !== undefined) {
+		let cursor8 = 0;
+		const spin8 = (i: number, budget8: number): Break | undefined => {
+			if (!(i < b2.length)) return BREAK;
+			relevant.push(b2[i]);
+			if (budget8 === 0) {
+				cursor8 = i + 1;
+				return;
+			}
+			return spin8(i + 1, budget8 - 1);
+		};
+		unfold(() => spin8(cursor8, 64));
+	}
+	if (b3 !== undefined) {
+		let cursor9 = 0;
+		const spin9 = (i: number, budget9: number): Break | undefined => {
+			if (!(i < b3.length)) return BREAK;
+			relevant.push(b3[i]);
+			if (budget9 === 0) {
+				cursor9 = i + 1;
+				return;
+			}
+			return spin9(i + 1, budget9 - 1);
+		};
+		unfold(() => spin9(cursor9, 64));
+	}
 	if (relevant.length > 1) relevant.sort((a, b) => a.order - b.order);
 	return relevant;
 }
@@ -278,10 +407,10 @@ function relevantRules(index: RuleIndex, target: ResolveTarget): IndexedRule[] {
 /** Ranks every relevant rule against the target from scratch: the unmemoized reference path. */
 function rankRelevantRules(index: RuleIndex, prepared: PreparedTarget): RankedRule[] {
 	const ranked: RankedRule[] = [];
-	for (const rule of relevantRules(index, prepared.target)) {
+	each(relevantRules(index, prepared.target), rule => {
 		const rank = rankRule(rule, prepared);
 		if (rank) ranked.push({ rule, rank });
-	}
+	});
 	return ranked;
 }
 
@@ -314,17 +443,17 @@ function rankPlannedRules(index: RuleIndex, prepared: PreparedTarget): RankedRul
 	let plan = plans.get(key);
 	if (plan === undefined) {
 		const matched: IndexedRule[] = [];
-		for (const rule of relevantRules(index, prepared.target)) {
+		each(relevantRules(index, prepared.target), rule => {
 			if (identityMatches(rule, prepared)) matched.push(rule);
-		}
+		});
 		plan = matched;
 		plans.set(key, plan);
 	}
 	const ranked: RankedRule[] = [];
-	for (const rule of plan) {
+	each(plan, rule => {
 		const exactness = modelExactness(rule, prepared);
 		if (exactness >= 0) ranked.push(rule.ranked[exactness]);
-	}
+	});
 	return ranked;
 }
 
@@ -369,8 +498,11 @@ function modelExactness(rule: IndexedRule, prepared: PreparedTarget): number {
 	if (rule.compiled.models === undefined) return 0;
 	if (rule.exactModels?.has(prepared.target.model)) return 2;
 	if (rule.patternModels) {
-		for (const selector of rule.patternModels) {
-			if (selectorMatches(selector, prepared)) return 1;
+		{
+			const walked2 = firstKernel(rule.patternModels, (selector): Returned<number> | undefined => {
+				if (selectorMatches(selector, prepared)) return returning(1);
+			});
+			if (walked2) return walked2.value;
 		}
 	}
 	return -1;
@@ -383,11 +515,11 @@ function rankRule(rule: IndexedRule, prepared: PreparedTarget): Rank | undefined
 	let exactness = 0;
 	if (compiled.models !== undefined) {
 		let best = -1;
-		for (const selector of compiled.models) {
-			if (!selectorMatches(selector, prepared)) continue;
+		each(compiled.models, selector => {
+			if (!selectorMatches(selector, prepared)) return;
 			const value = selector.kind === "exact" ? 2 : 1;
 			if (value > best) best = value;
-		}
+		});
 		if (best < 0) return undefined;
 		exactness = best;
 	}
@@ -426,14 +558,16 @@ function contest(
 	target: ResolveTarget,
 ): void {
 	if (!axes) return;
-	for (const axis in axes) contestAxis(winners, axis, rank, rule, target);
+	each(forInKeys(axes), axis => {
+		contestAxis(winners, axis, rank, rule, target);
+	});
 }
 
 function collect(winners: WinnerTable, pick: (rule: CompiledRule) => Record<string, unknown> | undefined) {
 	const out: Record<string, unknown> = {};
-	for (const axis in winners) {
+	each(forInKeys(winners), axis => {
 		out[axis] = pick(winners[axis].rule.compiled)?.[axis];
-	}
+	});
 	return out;
 }
 
@@ -460,15 +594,26 @@ export function catalogAxisProviders(axis: string): ReadonlySet<string> | null {
 	const cached = catalogAxisScopes.get(axis);
 	if (cached !== undefined) return cached;
 	const providers = new Set<string>();
-	for (const source of [rules.cascade.rules, runtimeRules.values()]) {
-		for (const rule of source) {
-			if (rule.catalog?.[axis] === undefined) continue;
-			if (!rule.providers) {
-				catalogAxisScopes.set(axis, null);
-				return null;
-			}
-			for (const provider of rule.providers) providers.add(provider);
-		}
+	{
+		const walked4 = firstKernel(
+			[rules.cascade.rules, runtimeRules.values()],
+			(source): Returned<ReadonlySet<string> | null> | undefined => {
+				{
+					const walked3 = firstKernel(source, (rule): Returned<ReadonlySet<string> | null> | undefined => {
+						if (rule.catalog?.[axis] === undefined) return;
+						if (!rule.providers) {
+							catalogAxisScopes.set(axis, null);
+							return returning(null);
+						}
+						each(rule.providers, provider => {
+							providers.add(provider);
+						});
+					});
+					if (walked3) return walked3;
+				}
+			},
+		);
+		if (walked4) return walked4.value;
 	}
 	catalogAxisScopes.set(axis, providers);
 	return providers;
@@ -509,7 +654,9 @@ export function setRuntimeProviderRule(
 	resolveCache.clear();
 	rulesRevision++;
 	catalogAxisScopes.clear();
-	for (const listener of rulesChangeListeners) listener();
+	each(rulesChangeListeners, listener => {
+		listener();
+	});
 }
 
 /** Calls `listener` after every runtime rule change; modules memoizing rule resolution clear their caches there. */
@@ -541,7 +688,9 @@ function cloneAxisValue(value: unknown): unknown {
 
 function cloneAxisRecord(source: Record<string, unknown>): Record<string, unknown> {
 	const cloned: Record<string, unknown> = {};
-	for (const key in source) cloned[key] = cloneAxisValue(source[key]);
+	each(forInKeys(source), key => {
+		cloned[key] = cloneAxisValue(source[key]);
+	});
 	return cloned;
 }
 
@@ -631,9 +780,9 @@ export function hasModelScopedEffortsRule(target: ResolveTarget): boolean {
 		cascadeMemoBypassDepth > 0
 			? rankRelevantRules(getRuleIndex(), prepared)
 			: rankPlannedRules(getRuleIndex(), prepared);
-	for (const { rule, rank } of ranked) {
+	each(ranked, ({ rule, rank }) => {
 		contest(winners, rule.compiled.thinking, rank, rule, target);
-	}
+	});
 	const winner = winners.efforts?.rule.compiled;
 	if (winner === undefined) return false;
 	return (
@@ -650,13 +799,13 @@ function resolveRanked(target: ResolveTarget, ranked: readonly RankedRule[]): Re
 	if (!reasoning) {
 		const upgrade: WinnerTable = {};
 		let hasEfforts = false;
-		for (const { rule, rank } of ranked) {
+		each(ranked, ({ rule, rank }) => {
 			const thinking = rule.compiled.thinking;
-			if (thinking === undefined) continue;
+			if (thinking === undefined) return;
 			if ("upgradeNeutral" in thinking) contestAxis(upgrade, "upgradeNeutral", rank, rule, target);
 			if ("efforts" in thinking) hasEfforts = true;
 			if (rule.hasExactEffortsRule && rank[0] === 2) reasoning = true;
-		}
+		});
 		const upgradeRule = upgrade.upgradeNeutral?.rule.compiled;
 		const identityScoped =
 			upgradeRule !== undefined &&
@@ -674,11 +823,11 @@ function resolveRanked(target: ResolveTarget, ranked: readonly RankedRule[]): Re
 	const wire: WinnerTable = {};
 	const thinking: WinnerTable = {};
 	const catalog: WinnerTable = {};
-	for (const { rule, rank } of ranked) {
+	each(ranked, ({ rule, rank }) => {
 		contest(wire, rule.compiled.wire, rank, rule, target);
 		contest(catalog, rule.compiled.catalog, rank, rule, target);
 		if (offersThinking) contest(thinking, rule.compiled.thinking, rank, rule, target);
-	}
+	});
 	return {
 		wire: collect(wire, rule => rule.wire),
 		thinking: collect(thinking, rule => rule.thinking),

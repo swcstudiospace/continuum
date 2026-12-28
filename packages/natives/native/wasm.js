@@ -94,9 +94,9 @@ function defaultEnv() {
 	if (proc && proc.env && typeof proc.env === "object") {
 		/** @type {Record<string, string>} */
 		const env = {};
-		for (const [key, value] of Object.entries(proc.env)) {
+		Object.entries(proc.env).forEach(([key, value]) => {
 			if (typeof value === "string") env[key] = value;
-		}
+		});
 		return env;
 	}
 	return {};
@@ -132,28 +132,38 @@ function nowMonotonicNs() {
 	return nowMonotonicMs() * 1_000_000;
 }
 
+/**
+ * Call `step` until it returns `false`. The call tree doubles per level, so the
+ * stack stays at most `levels` frames deep for up to 2^levels steps.
+ * @param {() => boolean} step
+ * @returns {boolean} `false` once `step` has stopped the walk.
+ */
+function repeatWhile(step, levels = 52) {
+	return levels === 0 ? step() : repeatWhile(step, levels - 1) && repeatWhile(step, levels - 1);
+}
+
 function waitSyncMs(ms) {
 	if (!(ms > 0)) return;
 	if (typeof SharedArrayBuffer === "function" && typeof Atomics === "object" && typeof Atomics.wait === "function") {
 		try {
 			const view = new Int32Array(new SharedArrayBuffer(4));
 			let remaining = ms;
-			while (remaining > 0) {
+			repeatWhile(() => {
 				const chunk = Math.min(remaining, 50);
 				const started = nowMonotonicMs();
 				Atomics.wait(view, 0, 0, chunk);
 				const elapsed = nowMonotonicMs() - started;
 				remaining -= elapsed > 0 ? elapsed : chunk;
-			}
+				return remaining > 0;
+			});
 			return;
 		} catch {
 			// Atomics.wait is disallowed on browser main threads; fall through.
 		}
 	}
 	const deadline = nowMonotonicMs() + ms;
-	while (nowMonotonicMs() < deadline) {
-		// Busy-wait: synchronous WASI has no event-loop yield point.
-	}
+	// Busy-wait: synchronous WASI has no event-loop yield point.
+	repeatWhile(() => nowMonotonicMs() < deadline);
 }
 
 /**
@@ -240,39 +250,49 @@ export function createWasiShim(options = {}) {
 		return decoder.decode(uint8().subarray(ptr >>> 0, (ptr >>> 0) + (len >>> 0)));
 	}
 
+	/** Write NUL-terminated `strings` at `bufStart` and their addresses at `ptrs`. */
+	function writeStrings(strings, ptrs, bufStart) {
+		strings.reduce((bufPtr, text, i) => {
+			writeU32((ptrs >>> 0) + i * 4, bufPtr);
+			const bytes = encodeUtf8(text);
+			uint8().set(bytes, bufPtr);
+			uint8()[bufPtr + bytes.byteLength] = 0;
+			return bufPtr + bytes.byteLength + 1;
+		}, bufStart >>> 0);
+	}
+
+	/** Buffer bytes `writeStrings` needs for `strings`. */
+	function stringsByteLength(strings) {
+		return strings.reduce((size, text) => size + encodeUtf8(text).byteLength + 1, 0);
+	}
+
+	/** Visit the `count` iovecs at `ptr` in order until `visit` returns `false`. */
+	function walkIovecs(dv, ptr, count, visit) {
+		let i = 0;
+		repeatWhile(() => {
+			if (!(i < count)) return false;
+			const entry = (ptr >>> 0) + i++ * 8;
+			return visit(dv.getUint32(entry, true), dv.getUint32(entry + 4, true));
+		});
+	}
+
 	const wasiImport = {
 		args_get(argvPtr, argvBufPtr) {
-			let bufPtr = argvBufPtr >>> 0;
-			for (let i = 0; i < args.length; i++) {
-				writeU32((argvPtr >>> 0) + i * 4, bufPtr);
-				const bytes = encodeUtf8(args[i]);
-				uint8().set(bytes, bufPtr);
-				uint8()[bufPtr + bytes.byteLength] = 0;
-				bufPtr += bytes.byteLength + 1;
-			}
+			writeStrings(args, argvPtr, argvBufPtr);
 			return WASI_ERRNO.SUCCESS;
 		},
 		args_sizes_get(argcPtr, argvBufSizePtr) {
-			let size = 0;
-			for (const arg of args) size += encodeUtf8(arg).byteLength + 1;
+			const size = stringsByteLength(args);
 			writeU32(argcPtr, args.length);
 			writeU32(argvBufSizePtr, size);
 			return WASI_ERRNO.SUCCESS;
 		},
 		environ_get(environPtr, environBufPtr) {
-			let bufPtr = environBufPtr >>> 0;
-			for (let i = 0; i < envEntries.length; i++) {
-				writeU32((environPtr >>> 0) + i * 4, bufPtr);
-				const bytes = encodeUtf8(envEntries[i]);
-				uint8().set(bytes, bufPtr);
-				uint8()[bufPtr + bytes.byteLength] = 0;
-				bufPtr += bytes.byteLength + 1;
-			}
+			writeStrings(envEntries, environPtr, environBufPtr);
 			return WASI_ERRNO.SUCCESS;
 		},
 		environ_sizes_get(countPtr, bufSizePtr) {
-			let size = 0;
-			for (const entry of envEntries) size += encodeUtf8(entry).byteLength + 1;
+			const size = stringsByteLength(envEntries);
 			writeU32(countPtr, envEntries.length);
 			writeU32(bufSizePtr, size);
 			return WASI_ERRNO.SUCCESS;
@@ -367,11 +387,8 @@ export function createWasiShim(options = {}) {
 			const dv = dataView();
 			const memoryBytes = uint8();
 			let total = 0;
-			for (let i = 0; i < iovsLen; i++) {
-				const entry = (iovsPtr >>> 0) + i * 8;
-				const bufPtr = dv.getUint32(entry, true);
-				const bufLen = dv.getUint32(entry + 4, true);
-				if (state.stdinOffset >= stdinBytes.byteLength) break;
+			walkIovecs(dv, iovsPtr, iovsLen, (bufPtr, bufLen) => {
+				if (state.stdinOffset >= stdinBytes.byteLength) return false;
 				const available = stdinBytes.byteLength - state.stdinOffset;
 				const count = Math.min(bufLen, available);
 				if (count > 0) {
@@ -379,8 +396,8 @@ export function createWasiShim(options = {}) {
 					state.stdinOffset += count;
 					total += count;
 				}
-				if (count < bufLen) break;
-			}
+				return count >= bufLen;
+			});
 			writeU32(nreadPtr, total);
 			return WASI_ERRNO.SUCCESS;
 		},
@@ -410,15 +427,13 @@ export function createWasiShim(options = {}) {
 			const dv = dataView();
 			const memoryBytes = uint8();
 			let total = 0;
-			for (let i = 0; i < iovsLen; i++) {
-				const entry = (iovsPtr >>> 0) + i * 8;
-				const bufPtr = dv.getUint32(entry, true);
-				const bufLen = dv.getUint32(entry + 4, true);
-				if (bufLen === 0) continue;
-				const chunk = memoryBytes.subarray(bufPtr, bufPtr + bufLen);
-				capture(fd, chunk);
-				total += bufLen;
-			}
+			walkIovecs(dv, iovsPtr, iovsLen, (bufPtr, bufLen) => {
+				if (bufLen !== 0) {
+					capture(fd, memoryBytes.subarray(bufPtr, bufPtr + bufLen));
+					total += bufLen;
+				}
+				return true;
+			});
 			writeU32(nwrittenPtr, total);
 			return WASI_ERRNO.SUCCESS;
 		},
@@ -476,10 +491,8 @@ export function createWasiShim(options = {}) {
 			const inputDv = dataView();
 			const inputBase = inPtr >>> 0;
 			const outputBase = outPtr >>> 0;
-			/** @type {{ index: number; userdata: bigint; type: number; error: number }[]} */
-			const subscriptions = [];
 			let minWaitMs = Number.POSITIVE_INFINITY;
-			for (let i = 0; i < nsubscriptions; i++) {
+			const subscriptions = Array.from({ length: nsubscriptions }, (_, i) => {
 				const base = inputBase + i * 48;
 				const userdata = inputDv.getBigUint64(base, true);
 				const type = inputDv.getUint8(base + 8);
@@ -491,27 +504,26 @@ export function createWasiShim(options = {}) {
 					const deadlineNs = (flags & 1) !== 0 ? timeoutNs : now + timeoutNs;
 					const waitNs = Math.max(0, deadlineNs - now);
 					if (waitNs < minWaitMs) minWaitMs = waitNs;
-					subscriptions.push({ index: i, userdata, type, error: WASI_ERRNO.SUCCESS });
-				} else if (type === 1 || type === 2) {
+					return { index: i, userdata, type, error: WASI_ERRNO.SUCCESS };
+				}
+				minWaitMs = 0;
+				if (type === 1 || type === 2) {
 					const fd = inputDv.getUint32(base + 16, true);
 					const error = fd >= 0 && fd <= 2 ? WASI_ERRNO.SUCCESS : WASI_ERRNO.BADF;
-					minWaitMs = 0;
-					subscriptions.push({ index: i, userdata, type, error });
-				} else {
-					minWaitMs = 0;
-					subscriptions.push({ index: i, userdata, type, error: WASI_ERRNO.INVAL });
+					return { index: i, userdata, type, error };
 				}
-			}
+				return { index: i, userdata, type, error: WASI_ERRNO.INVAL };
+			});
 			if (Number.isFinite(minWaitMs) && minWaitMs > 0) waitSyncMs(minWaitMs / 1_000_000);
 			const outputDv = dataView();
-			for (const sub of subscriptions) {
+			subscriptions.forEach(sub => {
 				const base = outputBase + sub.index * 32;
 				outputDv.setBigUint64(base, sub.userdata, true);
 				outputDv.setUint16(base + 8, sub.error, true);
 				outputDv.setUint8(base + 10, sub.type);
 				outputDv.setBigUint64(base + 16, 0n, true);
 				outputDv.setUint16(base + 24, 0, true);
-			}
+			});
 			writeU32(neventsPtr, subscriptions.length);
 			return WASI_ERRNO.SUCCESS;
 		},
@@ -523,11 +535,13 @@ export function createWasiShim(options = {}) {
 			const bytes = uint8().subarray(bufPtr >>> 0, (bufPtr >>> 0) + (bufLen >>> 0));
 			const cryptoApi = globalThis.crypto;
 			if (cryptoApi && typeof cryptoApi.getRandomValues === "function") {
-				for (let offset = 0; offset < bytes.byteLength; offset += 65_536) {
-					cryptoApi.getRandomValues(bytes.subarray(offset, Math.min(bytes.byteLength, offset + 65_536)));
-				}
+				Array.from({ length: Math.ceil(bytes.byteLength / 65_536) }, (_, i) =>
+					cryptoApi.getRandomValues(bytes.subarray(i * 65_536, (i + 1) * 65_536)),
+				);
 			} else {
-				for (let i = 0; i < bytes.byteLength; i++) bytes[i] = Math.floor(Math.random() * 256);
+				bytes.forEach((_, i) => {
+					bytes[i] = Math.floor(Math.random() * 256);
+				});
 			}
 			return WASI_ERRNO.SUCCESS;
 		},
@@ -630,14 +644,11 @@ export function createWasiShim(options = {}) {
  * @returns {Uint8Array}
  */
 function concatChunks(chunks) {
-	let length = 0;
-	for (const chunk of chunks) length += chunk.byteLength;
-	const joined = new Uint8Array(length);
-	let offset = 0;
-	for (const chunk of chunks) {
+	const joined = new Uint8Array(chunks.reduce((length, chunk) => length + chunk.byteLength, 0));
+	chunks.reduce((offset, chunk) => {
 		joined.set(chunk, offset);
-		offset += chunk.byteLength;
-	}
+		return offset + chunk.byteLength;
+	}, 0);
 	return joined;
 }
 
@@ -766,17 +777,13 @@ function toUint8View(value) {
 	return null;
 }
 
-function readUleb128(bytes, state) {
-	let result = 0;
-	let shift = 0;
-	for (;;) {
-		if (state.pos >= bytes.length) throw new Error("truncated LEB128");
-		const byte = bytes[state.pos++];
-		result += (byte & 0x7f) * 2 ** shift;
-		if ((byte & 0x80) === 0) return result;
-		shift += 7;
-		if (shift > 49) throw new Error("invalid LEB128");
-	}
+function readUleb128(bytes, state, result = 0, shift = 0) {
+	if (state.pos >= bytes.length) throw new Error("truncated LEB128");
+	const byte = bytes[state.pos++];
+	const value = result + (byte & 0x7f) * 2 ** shift;
+	if ((byte & 0x80) === 0) return value;
+	if (shift + 7 > 49) throw new Error("invalid LEB128");
+	return readUleb128(bytes, state, value, shift + 7);
 }
 
 function skipWasmName(bytes, state) {
@@ -796,6 +803,43 @@ function skipWasmLimits(bytes, state) {
 }
 
 /**
+ * Walk the import section at `state.pos` and return the minimum page count of
+ * its first memory import, or `null` when it declares none that can be used.
+ */
+function readImportedMemoryMinimum(bytes, state) {
+	const count = readUleb128(bytes, state);
+	let index = 0;
+	let pages = null;
+	repeatWhile(() => {
+		if (!(index++ < count)) return false;
+		skipWasmName(bytes, state);
+		skipWasmName(bytes, state);
+		const kind = bytes[state.pos++];
+		if (kind === 0) {
+			readUleb128(bytes, state);
+		} else if (kind === 1) {
+			skipWasmValType(bytes, state);
+			skipWasmLimits(bytes, state);
+		} else if (kind === 2) {
+			const flags = readUleb128(bytes, state);
+			const minimum = readUleb128(bytes, state);
+			pages = flags & 0x04 ? null : minimum;
+			return false;
+		} else if (kind === 3) {
+			skipWasmValType(bytes, state);
+			state.pos++; // mutability
+		} else if (kind === 4) {
+			state.pos++; // attribute
+			readUleb128(bytes, state);
+		} else {
+			return false;
+		}
+		return true;
+	});
+	return pages;
+}
+
+/**
  * Read the declared minimum page count of the first imported memory in a
  * wasm binary's import section. Returns `null` when the bytes are not a wasm
  * module or the import section cannot be decoded; callers fall back to a
@@ -808,45 +852,25 @@ function parseDeclaredMemoryInitialPages(value) {
 	if (!bytes || bytes.length < 8) return null;
 	if (bytes[0] !== 0x00 || bytes[1] !== 0x61 || bytes[2] !== 0x73 || bytes[3] !== 0x6d) return null;
 	const state = { pos: 8 };
+	let pages = null;
 	try {
-		while (state.pos < bytes.length) {
+		repeatWhile(() => {
+			if (!(state.pos < bytes.length)) return false;
 			const sectionId = bytes[state.pos++];
 			const sectionSize = readUleb128(bytes, state);
 			const sectionEnd = state.pos + sectionSize;
 			if (sectionId === 2) {
-				const count = readUleb128(bytes, state);
-				for (let index = 0; index < count; index++) {
-					skipWasmName(bytes, state);
-					skipWasmName(bytes, state);
-					const kind = bytes[state.pos++];
-					if (kind === 0) {
-						readUleb128(bytes, state);
-					} else if (kind === 1) {
-						skipWasmValType(bytes, state);
-						skipWasmLimits(bytes, state);
-					} else if (kind === 2) {
-						const flags = readUleb128(bytes, state);
-						const minimum = readUleb128(bytes, state);
-						return flags & 0x04 ? null : minimum;
-					} else if (kind === 3) {
-						skipWasmValType(bytes, state);
-						state.pos++; // mutability
-					} else if (kind === 4) {
-						state.pos++; // attribute
-						readUleb128(bytes, state);
-					} else {
-						return null;
-					}
-				}
-				return null;
+				pages = readImportedMemoryMinimum(bytes, state);
+				return false;
 			}
-			if (sectionId !== 0 && sectionId !== 1) return null;
+			if (sectionId !== 0 && sectionId !== 1) return false;
 			state.pos = sectionEnd;
-		}
+			return true;
+		});
 	} catch {
 		return null;
 	}
-	return null;
+	return pages;
 }
 
 function requiredInitialMemoryPages(input) {
@@ -876,9 +900,9 @@ function createInstantiateOptions(context, wasi, memory) {
 		beforeInit({ instance }) {
 			// napi-rs wasm builds expose one `__napi_register__*` initializer per
 			// symbol; run them before emnapi calls `napi_register_wasm_v1`.
-			for (const name of Object.keys(instance.exports)) {
+			Object.keys(instance.exports).forEach(name => {
 				if (name.startsWith("__napi_register__")) instance.exports[name]();
-			}
+			});
 		},
 		overwriteImports(importObject) {
 			importObject.env = {

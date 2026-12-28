@@ -15,6 +15,7 @@
  * Run after `napi build`: `bun packages/natives/scripts/gen-enums.ts`
  */
 import * as path from "node:path";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const nativeDir = path.resolve(import.meta.dir, "../native");
 const dtsPath = path.join(nativeDir, "index.d.ts");
@@ -51,23 +52,28 @@ interface EnumExport {
 function collectEnums(dts: string): EnumExport[] {
 	const enums: EnumExport[] = [];
 	CONST_ENUM_RE.lastIndex = 0;
-	for (;;) {
-		const match = CONST_ENUM_RE.exec(dts);
-		if (match === null) break;
-		const name = match[1]!;
-		const body = match[2]!;
-		const entries: string[] = [];
-		for (const line of body.split("\n")) {
-			const m = line.match(/^\s*(\w+)\s*=\s*'([^']*)'/) ?? line.match(/^\s*(\w+)\s*=\s*(\d+)/);
-			if (m) {
-				const rawValue = m[2]!;
-				const value = rawValue.match(/^\d+$/) ? rawValue : JSON.stringify(rawValue);
-				entries.push(`\t${m[1]}: ${value},`);
+	{
+		const spin = (budget: number): Break | undefined => {
+			const match = CONST_ENUM_RE.exec(dts);
+			if (match === null) return BREAK;
+			const name = match[1]!;
+			const body = match[2]!;
+			const entries: string[] = [];
+			each(body.split("\n"), line => {
+				const m = line.match(/^\s*(\w+)\s*=\s*'([^']*)'/) ?? line.match(/^\s*(\w+)\s*=\s*(\d+)/);
+				if (m) {
+					const rawValue = m[2]!;
+					const value = rawValue.match(/^\d+$/) ? rawValue : JSON.stringify(rawValue);
+					entries.push(`\t${m[1]}: ${value},`);
+				}
+			});
+			if (entries.length > 0) {
+				enums.push({ name, entries });
 			}
-		}
-		if (entries.length > 0) {
-			enums.push({ name, entries });
-		}
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return enums;
 }
@@ -75,10 +81,15 @@ function collectEnums(dts: string): EnumExport[] {
 function collectMatches(dts: string, re: RegExp): string[] {
 	const names: string[] = [];
 	re.lastIndex = 0;
-	for (;;) {
-		const match = re.exec(dts);
-		if (match === null) break;
-		names.push(match[1]!);
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			const match = re.exec(dts);
+			if (match === null) return BREAK;
+			names.push(match[1]!);
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	return names;
 }
@@ -95,7 +106,7 @@ function buildGeneratedBlock(dts: string): string {
 	const lines: string[] = [];
 	if (classes.length > 0) {
 		lines.push("// classes");
-		for (const name of classes) {
+		each(classes, name => {
 			// `DesktopSession` keeps its adapter: that already turns an addon
 			// without the current desktop ABI into a throwing class naming the
 			// rebuild, which covers the absent-class case too. Every other
@@ -106,26 +117,26 @@ function buildGeneratedBlock(dts: string): string {
 					? `adaptDesktopSession(nativeBindings.${name})`
 					: `nativeBindings.${name} ?? missingNativeClass("${name}")`;
 			lines.push(`export const ${name} = ${binding};`);
-		}
+		});
 	}
 	if (functions.length > 0) {
 		if (lines.length > 0) lines.push("");
 		lines.push("// functions");
-		for (const name of functions) {
+		each(functions, name => {
 			// `missingNativeExport` returns `undefined` on a current addon and a
 			// throwing stub on a stale one, so capability probes
 			// (`typeof native.x === "function"`) keep their meaning and only the
 			// stale case gains an actionable failure. See `loader-state.js`.
 			const fallback = RELEASE_IDENTITY_NAME_RE.test(name) ? "" : ` ?? missingNativeExport("${name}")`;
 			lines.push(`export const ${name} = nativeBindings.${name}${fallback};`);
-		}
+		});
 	}
 	if (enums.length > 0) {
 		if (lines.length > 0) lines.push("");
 		lines.push("// string/numeric enums (napi-rs string_enum produces TS-only const enum)");
-		for (const e of enums) {
+		each(enums, e => {
 			lines.push(`export const ${e.name} = {\n${e.entries.join("\n")}\n};`);
-		}
+		});
 	}
 
 	return `${MARKER_START}\n${lines.join("\n")}\n${MARKER_END}`;
@@ -149,23 +160,23 @@ function buildBrowserGeneratedBlock(dts: string): string {
 	const lines: string[] = [];
 	if (classes.length > 0) {
 		lines.push("// classes");
-		for (const name of classes) {
+		each(classes, name => {
 			lines.push(`export const ${name} = lazyWasmClass("${name}");`);
-		}
+		});
 	}
 	if (functions.length > 0) {
 		if (lines.length > 0) lines.push("");
 		lines.push("// functions");
-		for (const name of functions) {
+		each(functions, name => {
 			lines.push(`export const ${name} = (...args) => callWasmExport("${name}", args);`);
-		}
+		});
 	}
 	if (enums.length > 0) {
 		if (lines.length > 0) lines.push("");
 		lines.push("// string/numeric enums (napi-rs string_enum produces TS-only const enum)");
-		for (const e of enums) {
+		each(enums, e => {
 			lines.push(`export const ${e.name} = {\n${e.entries.join("\n")}\n};`);
-		}
+		});
 	}
 
 	return `${MARKER_START}\n${lines.join("\n")}\n${MARKER_END}`;

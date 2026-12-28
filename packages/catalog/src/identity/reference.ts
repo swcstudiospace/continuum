@@ -11,6 +11,7 @@
 import { collapseVocabulary, discoveryVocabulary, frontierMarkerPlain } from "../compat/taxonomy";
 import type { Api, InputModality, Model, ThinkingConfig } from "../types";
 import { getBracketStrippedModelIdCandidates, getModelLikeIdSegments, getScopedIdSuffixAlias } from "./id";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 export interface ModelReferenceIndex {
 	exact: Map<string, Model<Api>>;
 	suffixAlias: Map<string, Model<Api>>;
@@ -19,12 +20,12 @@ export interface ModelReferenceIndex {
 const REFERENCE_MARKER_SUFFIXES = (() => {
 	const discovery = discoveryVocabulary();
 	const suffixes: string[] = [];
-	for (const marker of discovery.trailingMarkers) {
+	each(discovery.trailingMarkers, marker => {
 		suffixes.push(`-${marker}`, `:${marker}`);
-	}
-	for (const marker of discovery.referenceOnlyTrailingMarkers) {
+	});
+	each(discovery.referenceOnlyTrailingMarkers, marker => {
 		suffixes.push(`-${marker}`, `:${marker}`);
-	}
+	});
 	return suffixes;
 })();
 
@@ -76,48 +77,48 @@ function normalizeReferenceKey(value: string): string {
  */
 export function buildModelReferenceIndex(models: Iterable<Model<Api>>): ModelReferenceIndex {
 	const exact = new Map<string, Model<Api>>();
-	for (const candidate of models) {
+	each(models, candidate => {
 		if (isZeroCostXaiOAuthReference(candidate)) {
-			continue;
+			return;
 		}
 		const key = normalizeReferenceKey(candidate.id);
 		if (shouldReplaceReference(exact.get(key), candidate, true)) {
 			exact.set(key, candidate);
 		}
-	}
+	});
 	return { exact, suffixAlias: buildSuffixAliasMap(exact) };
 }
 
 function buildSuffixAliasMap(exactReferences: ReadonlyMap<string, Model<Api>>): Map<string, Model<Api>> {
 	const aliases = new Map<string, Model<Api>>();
-	for (const reference of exactReferences.values()) {
+	each(exactReferences.values(), reference => {
 		const alias = getScopedIdSuffixAlias(reference.id);
 		if (!alias) {
-			continue;
+			return;
 		}
 		if (shouldReplaceReference(aliases.get(alias), reference, true)) {
 			aliases.set(alias, reference);
 		}
-	}
+	});
 	return aliases;
 }
 
 function stripReferenceTrailingMarker(candidate: string, lower: string): string | undefined {
 	let suffixLength = 0;
 	const discovery = discoveryVocabulary();
-	for (const suffix of discovery.billingVariantSuffixes) {
+	each(discovery.billingVariantSuffixes, suffix => {
 		if (lower.endsWith(suffix) && suffix.length > suffixLength) suffixLength = suffix.length;
-	}
-	for (const suffix of REFERENCE_MARKER_SUFFIXES) {
+	});
+	each(REFERENCE_MARKER_SUFFIXES, suffix => {
 		if (lower.endsWith(suffix) && suffix.length > suffixLength) suffixLength = suffix.length;
-	}
+	});
 	const collapse = collapseVocabulary();
-	for (const rule of collapse.suffixes) {
+	each(collapse.suffixes, rule => {
 		if (lower.endsWith(rule.suffix) && rule.suffix.length > suffixLength) suffixLength = rule.suffix.length;
-	}
-	for (const rule of collapse.routingVariants) {
+	});
+	each(collapse.routingVariants, rule => {
 		if (lower.endsWith(rule.suffix) && rule.suffix.length > suffixLength) suffixLength = rule.suffix.length;
-	}
+	});
 	return suffixLength > 0 && suffixLength < candidate.length ? candidate.slice(0, -suffixLength) : undefined;
 }
 
@@ -130,42 +131,59 @@ function stripReferenceTrailingMarker(candidate: string, lower: string): string 
 export function getReferenceCandidateIds(modelId: string): string[] {
 	const candidates = new Set<string>();
 	const queue = [modelId];
-	for (let index = 0; index < queue.length; index += 1) {
-		const candidate = queue[index]?.trim();
-		if (!candidate || candidates.has(candidate)) continue;
-		candidates.add(candidate);
-
-		for (const stripped of getBracketStrippedModelIdCandidates(candidate)) {
-			queue.push(stripped);
-		}
-		for (const segment of getModelLikeIdSegments(candidate)) {
-			queue.push(segment);
-		}
-
-		const lowercased = candidate.toLowerCase();
-		for (const suffix of [":cloud", "-cloud"] as const) {
-			if (lowercased.endsWith(suffix)) {
-				queue.push(candidate.slice(0, -suffix.length));
+	{
+		let cursor = 0;
+		const spin = (index: number, budget: number): Break | undefined => {
+			if (!(index < queue.length)) return BREAK;
+			const candidate = queue[index]?.trim();
+			if (!candidate || candidates.has(candidate)) {
+				if (budget === 0) {
+					cursor = index + 1;
+					return;
+				}
+				return spin(index + 1, budget - 1);
 			}
-		}
+			candidates.add(candidate);
 
-		const slashIndex = candidate.lastIndexOf("/");
-		if (slashIndex !== -1) {
-			queue.push(candidate.slice(slashIndex + 1));
-		}
+			each(getBracketStrippedModelIdCandidates(candidate), stripped => {
+				queue.push(stripped);
+			});
+			each(getModelLikeIdSegments(candidate), segment => {
+				queue.push(segment);
+			});
 
-		if (candidate.includes(":")) {
-			queue.push(candidate.replaceAll(":", "-"));
-		}
+			const lowercased = candidate.toLowerCase();
+			each([":cloud", "-cloud"] as const, suffix => {
+				if (lowercased.endsWith(suffix)) {
+					queue.push(candidate.slice(0, -suffix.length));
+				}
+			});
 
-		if (lowercased !== candidate) {
-			queue.push(lowercased);
-		}
+			const slashIndex = candidate.lastIndexOf("/");
+			if (slashIndex !== -1) {
+				queue.push(candidate.slice(slashIndex + 1));
+			}
 
-		const strippedMarker = stripReferenceTrailingMarker(candidate, lowercased);
-		if (strippedMarker) {
-			queue.push(strippedMarker);
-		}
+			if (candidate.includes(":")) {
+				queue.push(candidate.replaceAll(":", "-"));
+			}
+
+			if (lowercased !== candidate) {
+				queue.push(lowercased);
+			}
+
+			const strippedMarker = stripReferenceTrailingMarker(candidate, lowercased);
+			if (strippedMarker) {
+				queue.push(strippedMarker);
+			}
+
+			if (budget === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return [...candidates];
 }
@@ -216,9 +234,23 @@ function lookupReferenceKey(index: ModelReferenceIndex, key: string): Model<Api>
 function resolveExpandedReference(modelId: string, index: ModelReferenceIndex): Model<Api> | undefined {
 	// The trimmed wire id at position zero already missed.
 	const candidates = getReferenceCandidateIds(modelId);
-	for (let i = 1; i < candidates.length; i++) {
-		const reference = lookupReferenceKey(index, normalizeReferenceKey(candidates[i]));
-		if (reference) return reference;
+	{
+		let cursor2 = 1;
+		const spin2 = (i: number, budget2: number): Returned<Model<Api> | undefined> | Break | undefined => {
+			if (!(i < candidates.length)) return BREAK;
+			const reference = lookupReferenceKey(index, normalizeReferenceKey(candidates[i]));
+			if (reference) return returning(reference);
+
+			if (budget2 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget2 - 1);
+		};
+		{
+			const walked = unfold(() => spin2(cursor2, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return undefined;
 }

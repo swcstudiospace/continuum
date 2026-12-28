@@ -6,6 +6,7 @@
  */
 import { AXES, type AxisDef, axisAcceptsValue, axisPayloadKey, type RuleAxes } from "../../src/compat/axes";
 import { CompatCompileError, type KdlNodeView, type KdlScalar, malformed } from "./kdl-reader";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 function scalarValue(node: KdlNodeView, value: KdlScalar): unknown {
 	if (value === null) malformed(node);
@@ -28,7 +29,7 @@ function payloadKey(child: KdlNodeView): string {
  */
 function objectValue(children: KdlNodeView[], verbatim: boolean): Record<string, unknown> {
 	const object: Record<string, unknown> = {};
-	for (const child of children) {
+	each(children, child => {
 		if (child.props.length > 0) malformed(child);
 		const key = verbatim ? child.name : payloadKey(child);
 		if (child.args.length === 1 && !child.children) {
@@ -38,7 +39,7 @@ function objectValue(children: KdlNodeView[], verbatim: boolean): Record<string,
 		} else {
 			malformed(child);
 		}
-	}
+	});
 	return object;
 }
 

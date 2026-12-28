@@ -1,6 +1,7 @@
 import { type } from "@oh-my-pi/omptype";
 import type { Api, FetchImpl, ModelSpec, Provider } from "../types";
 import { discoveryFetch } from "../utils";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const MODELS_PATH = "/models";
 
@@ -232,7 +233,7 @@ export async function fetchOpenAICompatibleModels<TApi extends Api>(
 	};
 
 	const deduped = new Map<string, ModelSpec<TApi>>();
-	for (const entry of entries) {
+	each(entries, entry => {
 		const reasoning: unknown = Reflect.get(entry, "reasoning");
 		const supportsReasoning: unknown = Reflect.get(entry, "supports_reasoning");
 		const defaults: ModelSpec<TApi> = {
@@ -257,13 +258,13 @@ export async function fetchOpenAICompatibleModels<TApi extends Api>(
 		// missing mapper falls back to the defaults.
 		const mapped = options.mapModel ? options.mapModel(entry, defaults, context) : defaults;
 		if (!mapped || typeof mapped.id !== "string" || mapped.id.length === 0) {
-			continue;
+			return;
 		}
 		if (options.filterModel && !options.filterModel(entry, mapped)) {
-			continue;
+			return;
 		}
 		deduped.set(mapped.id, mapped);
-	}
+	});
 
 	return Array.from(deduped.values()).sort((left, right) => left.id.localeCompare(right.id));
 }
@@ -291,14 +292,20 @@ function extractModelEntriesFromNode(node: unknown): ParsedOpenAICompatibleModel
 			.flatMap(entry => (entry instanceof type.errors ? [] : [entry]));
 		return parsedEntries;
 	}
-	for (const candidate of [parsedPayload.data, parsedPayload.models, parsedPayload.result, parsedPayload.items]) {
-		if (candidate === undefined) {
-			continue;
-		}
-		const nested = extractModelEntriesFromNode(candidate);
-		if (nested !== null) {
-			return nested;
-		}
+	{
+		const walked = first(
+			[parsedPayload.data, parsedPayload.models, parsedPayload.result, parsedPayload.items],
+			(candidate): Returned<ParsedOpenAICompatibleModelRecord[] | null> | undefined => {
+				if (candidate === undefined) {
+					return;
+				}
+				const nested = extractModelEntriesFromNode(candidate);
+				if (nested !== null) {
+					return returning(nested);
+				}
+			},
+		);
+		if (walked) return walked.value;
 	}
 
 	return null;

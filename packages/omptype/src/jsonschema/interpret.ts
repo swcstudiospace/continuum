@@ -35,6 +35,16 @@ import {
 	T_STRING,
 } from "./plan";
 import { codePointLength, isMultipleOf, jsonEqual, jsonIncludes, uniqueItems } from "./runtime";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** One failure found while explaining an invalid value. */
 export interface Issue {
@@ -54,7 +64,19 @@ export class Sink {
 	/** Prefix the paths of issues recorded since `from` with `key`. */
 	prefix(from: number, key: PropertyKey): void {
 		const issues = this.issues;
-		for (let index = from; index < issues.length; index++) issues[index].path.unshift(key);
+		{
+			let cursor = from;
+			const spin = (index: number, budget: number): Break | undefined => {
+				if (!(index < issues.length)) return BREAK;
+				issues[index].path.unshift(key);
+				if (budget === 0) {
+					cursor = index + 1;
+					return;
+				}
+				return spin(index + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
+		}
 	}
 }
 
@@ -78,13 +100,20 @@ function newAnn(): Ann {
 function mergeAnn(into: Ann, from: Ann): void {
 	if (from.props === true) into.props = true;
 	else if (from.props !== undefined && into.props !== true) {
-		if (into.props === undefined) into.props = new Set(from.props);
-		else for (const key of from.props) into.props.add(key);
+		const props = into.props;
+		if (props === undefined) into.props = new Set(from.props);
+		else
+			each(from.props, key => {
+				props.add(key);
+			});
 	}
 	if (from.items > into.items) into.items = from.items;
 	if (from.contained !== undefined) {
 		if (into.contained === undefined) into.contained = new Set(from.contained);
-		else for (const index of from.contained) into.contained.add(index);
+		else
+			each(from.contained, index => {
+				into.contained!.add(index);
+			});
 	}
 }
 
@@ -117,11 +146,11 @@ const TYPE_NAMES: [number, string][] = [
 export function describeTypes(types: number): string {
 	if (types === 0) return "never";
 	const names: string[] = [];
-	for (const [flag, name] of TYPE_NAMES) {
-		if (!(types & flag)) continue;
-		if (flag === T_INTEGER && types & T_NUMBER) continue;
+	each(TYPE_NAMES, ([flag, name]) => {
+		if (!(types & flag)) return;
+		if (flag === T_INTEGER && types & T_NUMBER) return;
 		names.push(name);
-	}
+	});
 	return names.join(" or ");
 }
 
@@ -174,8 +203,19 @@ export interface Discriminator {
 /** Follow plans that are a bare single `$ref`. */
 export function unwrapRef(plan: Plan): Plan {
 	let current = plan;
-	for (let depth = 0; depth < 32 && current.refs?.length === 1 && isRefOnly(current); depth++) {
-		current = current.refs[0];
+	{
+		let cursor2 = 0;
+		const spin2 = (depth: number, budget2: number): Break | undefined => {
+			if (!(depth < 32 && current.refs?.length === 1 && isRefOnly(current))) return BREAK;
+			current = current.refs[0];
+
+			if (budget2 === 0) {
+				cursor2 = depth + 1;
+				return;
+			}
+			return spin2(depth + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
 	}
 	return current;
 }
@@ -197,32 +237,46 @@ export function findDiscriminator(branches: readonly Plan[]): Discriminator | un
 	const plans = branches.map(unwrapRef);
 	const first = plans[0];
 	if (first.types !== T_OBJECT || first.properties === undefined || first.required === undefined) return undefined;
-	for (const candidate of first.properties) {
-		if (candidate.inherited) continue;
-		const key = candidate.key;
-		const map = new Map<unknown, number>();
-		let ok = true;
-		for (let index = 0; index < plans.length && ok; index++) {
-			const plan = plans[index];
-			if (plan.types !== T_OBJECT || plan.required?.includes(key) !== true) {
-				ok = false;
-				break;
+	{
+		const walked = firstKernel(first.properties, (candidate): Returned<Discriminator | undefined> | undefined => {
+			if (candidate.inherited) return;
+			const key = candidate.key;
+			const map = new Map<unknown, number>();
+			let ok = true;
+			{
+				let cursor3 = 0;
+				const spin3 = (index: number, budget3: number): Break | undefined => {
+					if (!(index < plans.length && ok)) return BREAK;
+					const plan = plans[index];
+					if (plan.types !== T_OBJECT || plan.required?.includes(key) !== true) {
+						ok = false;
+						return BREAK;
+					}
+					const property = plan.properties?.find(entry => entry.key === key);
+					const values = property === undefined ? undefined : tagValues(unwrapRef(property.plan));
+					if (values === undefined) {
+						ok = false;
+						return BREAK;
+					}
+					firstKernel(values, value => {
+						if (map.has(value)) {
+							ok = false;
+							return BREAK;
+						}
+						map.set(value, index);
+					});
+
+					if (budget3 === 0) {
+						cursor3 = index + 1;
+						return;
+					}
+					return spin3(index + 1, budget3 - 1);
+				};
+				unfold(() => spin3(cursor3, 64));
 			}
-			const property = plan.properties?.find(entry => entry.key === key);
-			const values = property === undefined ? undefined : tagValues(unwrapRef(property.plan));
-			if (values === undefined) {
-				ok = false;
-				break;
-			}
-			for (const value of values) {
-				if (map.has(value)) {
-					ok = false;
-					break;
-				}
-				map.set(value, index);
-			}
-		}
-		if (ok) return { key, branches: map };
+			if (ok) return returning({ key, branches: map });
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -300,18 +354,24 @@ function validateKeywords(
 		ok = false;
 	}
 	if (flags & F_REFS) {
-		for (const ref of plan.refs!) {
-			if (validate(ref, value, sink, ann)) continue;
-			if (sink === undefined) return false;
-			ok = false;
+		{
+			const walked1 = firstKernel(plan.refs!, (ref): Returned<boolean> | undefined => {
+				if (validate(ref, value, sink, ann)) return;
+				if (sink === undefined) return returning(false);
+				ok = false;
+			});
+			if (walked1) return walked1.value;
 		}
 	}
 	if (!(flags & F_APPLICATORS)) return ok;
 	if (plan.allOf !== undefined) {
-		for (const branch of plan.allOf) {
-			if (validate(branch, value, sink, ann)) continue;
-			if (sink === undefined) return false;
-			ok = false;
+		{
+			const walked2 = firstKernel(plan.allOf, (branch): Returned<boolean> | undefined => {
+				if (validate(branch, value, sink, ann)) return;
+				if (sink === undefined) return returning(false);
+				ok = false;
+			});
+			if (walked2) return walked2.value;
 		}
 	}
 	if (plan.anyOf !== undefined && !validateUnion(plan, plan.anyOf, false, value, sink, ann)) {
@@ -408,23 +468,63 @@ function validateArray(plan: Plan, value: unknown[], sink: Sink | undefined, ann
 	const prefixLength = prefixItems?.length ?? 0;
 	if (prefixItems !== undefined) {
 		const end = n < prefixLength ? n : prefixLength;
-		for (let index = 0; index < end; index++) {
-			const from = sink === undefined ? 0 : sink.issues.length;
-			if (validate(prefixItems[index], value[index], sink)) continue;
-			if (sink === undefined) return false;
-			sink.prefix(from, index);
-			ok = false;
+		{
+			let cursor4 = 0;
+			const spin4 = (index: number, budget4: number): Returned<boolean> | Break | undefined => {
+				if (!(index < end)) return BREAK;
+				const from = sink === undefined ? 0 : sink.issues.length;
+				if (validate(prefixItems[index], value[index], sink)) {
+					if (budget4 === 0) {
+						cursor4 = index + 1;
+						return;
+					}
+					return spin4(index + 1, budget4 - 1);
+				}
+				if (sink === undefined) return returning(false);
+				sink.prefix(from, index);
+				ok = false;
+
+				if (budget4 === 0) {
+					cursor4 = index + 1;
+					return;
+				}
+				return spin4(index + 1, budget4 - 1);
+			};
+			{
+				const walked3 = unfold(() => spin4(cursor4, 64));
+				if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
+			}
 		}
 		if (ann !== undefined && end > ann.items) ann.items = end;
 	}
 	if (items !== undefined) {
 		if (!items.empty) {
-			for (let index = prefixLength; index < n; index++) {
-				const from = sink === undefined ? 0 : sink.issues.length;
-				if (validate(items, value[index], sink)) continue;
-				if (sink === undefined) return false;
-				sink.prefix(from, index);
-				ok = false;
+			{
+				let cursor5 = prefixLength;
+				const spin5 = (index: number, budget5: number): Returned<boolean> | Break | undefined => {
+					if (!(index < n)) return BREAK;
+					const from = sink === undefined ? 0 : sink.issues.length;
+					if (validate(items, value[index], sink)) {
+						if (budget5 === 0) {
+							cursor5 = index + 1;
+							return;
+						}
+						return spin5(index + 1, budget5 - 1);
+					}
+					if (sink === undefined) return returning(false);
+					sink.prefix(from, index);
+					ok = false;
+
+					if (budget5 === 0) {
+						cursor5 = index + 1;
+						return;
+					}
+					return spin5(index + 1, budget5 - 1);
+				};
+				{
+					const walked4 = unfold(() => spin5(cursor5, 64));
+					if (walked4 !== undefined && walked4 !== BREAK) return walked4.value;
+				}
 			}
 		}
 		if (ann !== undefined) ann.items = Infinity;
@@ -432,11 +532,28 @@ function validateArray(plan: Plan, value: unknown[], sink: Sink | undefined, ann
 	if (contains !== undefined) {
 		const atLeast = plan.minContains ?? 1;
 		let count = 0;
-		for (let index = 0; index < n; index++) {
-			if (!validate(contains, value[index])) continue;
-			count++;
-			if (ann !== undefined) (ann.contained ??= new Set()).add(index);
-			else if (count >= atLeast && maxContains === undefined) break;
+		{
+			let cursor6 = 0;
+			const spin6 = (index: number, budget6: number): Break | undefined => {
+				if (!(index < n)) return BREAK;
+				if (!validate(contains, value[index])) {
+					if (budget6 === 0) {
+						cursor6 = index + 1;
+						return;
+					}
+					return spin6(index + 1, budget6 - 1);
+				}
+				count++;
+				if (ann !== undefined) (ann.contained ??= new Set()).add(index);
+				else if (count >= atLeast && maxContains === undefined) return BREAK;
+
+				if (budget6 === 0) {
+					cursor6 = index + 1;
+					return;
+				}
+				return spin6(index + 1, budget6 - 1);
+			};
+			unfold(() => spin6(cursor6, 64));
 		}
 		if (count < atLeast) {
 			if (sink === undefined) return false;
@@ -460,7 +577,12 @@ function validateArray(plan: Plan, value: unknown[], sink: Sink | undefined, ann
 function declares(plan: Plan, key: string): boolean {
 	const properties = plan.properties;
 	if (properties === undefined) return false;
-	for (const property of properties) if (property.key === key) return true;
+	{
+		const walked5 = firstKernel(properties, (property): Returned<boolean> | undefined => {
+			if (property.key === key) return returning(true);
+		});
+		if (walked5) return walked5.value;
+	}
 	return false;
 }
 
@@ -474,65 +596,83 @@ function validateObject(
 	let ok = true;
 	const { required, properties } = plan;
 	if (required !== undefined) {
-		for (const key of required) {
-			if (object[key] !== undefined && hasOwn(object, key)) continue;
-			if (sink === undefined) return false;
-			const property = properties?.find(entry => entry.key === key);
-			sink.add(property === undefined ? "present" : expectedOf(property.plan), MISSING, key);
-			ok = false;
+		{
+			const walked6 = firstKernel(required, (key): Returned<boolean> | undefined => {
+				if (object[key] !== undefined && hasOwn(object, key)) return;
+				if (sink === undefined) return returning(false);
+				const property = properties?.find(entry => entry.key === key);
+				sink.add(property === undefined ? "present" : expectedOf(property.plan), MISSING, key);
+				ok = false;
+			});
+			if (walked6) return walked6.value;
 		}
 	}
 	if (properties !== undefined) {
-		for (const { key, plan: property, inherited } of properties) {
-			const item = ownValue(object, key, inherited);
-			if (item === undefined) continue;
-			if (ann !== undefined) annotateProp(ann, key);
-			const from = sink === undefined ? 0 : sink.issues.length;
-			if (validate(property, item, sink)) continue;
-			if (sink === undefined) return false;
-			sink.prefix(from, key);
-			ok = false;
+		{
+			const walked7 = firstKernel(
+				properties,
+				({ key, plan: property, inherited }): Returned<boolean> | undefined => {
+					const item = ownValue(object, key, inherited);
+					if (item === undefined) return;
+					if (ann !== undefined) annotateProp(ann, key);
+					const from = sink === undefined ? 0 : sink.issues.length;
+					if (validate(property, item, sink)) return;
+					if (sink === undefined) return returning(false);
+					sink.prefix(from, key);
+					ok = false;
+				},
+			);
+			if (walked7) return walked7.value;
 		}
 	}
 	if (flags & F_KEYS) {
 		const { patternProperties, additionalProperties, propertyNames, minProperties, maxProperties } = plan;
 		let count = 0;
-		for (const key in object) {
-			count++;
-			if (propertyNames !== undefined) {
-				const from = sink === undefined ? 0 : sink.issues.length;
-				if (!validate(propertyNames, key, sink)) {
-					if (sink === undefined) return false;
-					sink.prefix(from, key);
-					ok = false;
-				}
-			}
-			if (patternProperties === undefined && additionalProperties === undefined) continue;
-			let matched = declares(plan, key);
-			if (patternProperties !== undefined) {
-				for (const { pattern, plan: patternPlan } of patternProperties) {
-					if (!pattern.test(key)) continue;
-					matched = true;
-					if (ann !== undefined) annotateProp(ann, key);
+		{
+			const walked9 = firstKernel(forInKeys(object), (key): Returned<boolean> | undefined => {
+				count++;
+				if (propertyNames !== undefined) {
 					const from = sink === undefined ? 0 : sink.issues.length;
-					if (validate(patternPlan, object[key], sink)) continue;
-					if (sink === undefined) return false;
-					sink.prefix(from, key);
-					ok = false;
+					if (!validate(propertyNames, key, sink)) {
+						if (sink === undefined) return returning(false);
+						sink.prefix(from, key);
+						ok = false;
+					}
 				}
-			}
-			if (matched || additionalProperties === undefined) continue;
-			if (additionalProperties.types === 0) {
-				if (sink === undefined) return false;
-				sink.add("removed", object[key], key);
+				if (patternProperties === undefined && additionalProperties === undefined) return;
+				let matched = declares(plan, key);
+				if (patternProperties !== undefined) {
+					{
+						const walked8 = firstKernel(
+							patternProperties,
+							({ pattern, plan: patternPlan }): Returned<boolean> | undefined => {
+								if (!pattern.test(key)) return;
+								matched = true;
+								if (ann !== undefined) annotateProp(ann, key);
+								const from = sink === undefined ? 0 : sink.issues.length;
+								if (validate(patternPlan, object[key], sink)) return;
+								if (sink === undefined) return returning(false);
+								sink.prefix(from, key);
+								ok = false;
+							},
+						);
+						if (walked8) return walked8;
+					}
+				}
+				if (matched || additionalProperties === undefined) return;
+				if (additionalProperties.types === 0) {
+					if (sink === undefined) return returning(false);
+					sink.add("removed", object[key], key);
+					ok = false;
+					return;
+				}
+				const from = sink === undefined ? 0 : sink.issues.length;
+				if (validate(additionalProperties, object[key], sink)) return;
+				if (sink === undefined) return returning(false);
+				sink.prefix(from, key);
 				ok = false;
-				continue;
-			}
-			const from = sink === undefined ? 0 : sink.issues.length;
-			if (validate(additionalProperties, object[key], sink)) continue;
-			if (sink === undefined) return false;
-			sink.prefix(from, key);
-			ok = false;
+			});
+			if (walked9) return walked9.value;
 		}
 		if (additionalProperties !== undefined && ann !== undefined) ann.props = true;
 		if (minProperties !== undefined && count < minProperties) {
@@ -548,22 +688,34 @@ function validateObject(
 	}
 	if (!(flags & F_DEPENDENT)) return ok;
 	if (plan.dependentRequired !== undefined) {
-		for (const dependency of plan.dependentRequired) {
-			if (object[dependency.key] === undefined || !hasOwn(object, dependency.key)) continue;
-			for (const key of dependency.required) {
-				if (object[key] !== undefined && hasOwn(object, key)) continue;
-				if (sink === undefined) return false;
-				sink.add(`present when ${dependency.key} is present`, MISSING, key);
-				ok = false;
-			}
+		{
+			const walked11 = firstKernel(plan.dependentRequired, (dependency): Returned<boolean> | undefined => {
+				if (object[dependency.key] === undefined || !hasOwn(object, dependency.key)) return;
+				{
+					const walked10 = firstKernel(dependency.required, (key): Returned<boolean> | undefined => {
+						if (object[key] !== undefined && hasOwn(object, key)) return;
+						if (sink === undefined) return returning(false);
+						sink.add(`present when ${dependency.key} is present`, MISSING, key);
+						ok = false;
+					});
+					if (walked10) return walked10;
+				}
+			});
+			if (walked11) return walked11.value;
 		}
 	}
 	if (plan.dependentSchemas !== undefined) {
-		for (const { key, plan: dependency, inherited } of plan.dependentSchemas) {
-			if (ownValue(object, key, inherited) === undefined) continue;
-			if (validate(dependency, object, sink, ann)) continue;
-			if (sink === undefined) return false;
-			ok = false;
+		{
+			const walked12 = firstKernel(
+				plan.dependentSchemas,
+				({ key, plan: dependency, inherited }): Returned<boolean> | undefined => {
+					if (ownValue(object, key, inherited) === undefined) return;
+					if (validate(dependency, object, sink, ann)) return;
+					if (sink === undefined) return returning(false);
+					ok = false;
+				},
+			);
+			if (walked12) return walked12.value;
 		}
 	}
 	return ok;
@@ -602,30 +754,55 @@ function validateUnion(
 	if (exclusive) {
 		let matched = -1;
 		let matchedAnn: Ann | undefined;
-		for (let index = 0; index < branches.length; index++) {
-			const local = ann === undefined ? undefined : newAnn();
-			if (!validate(branches[index], value, undefined, local)) continue;
-			if (matched >= 0) {
-				sink?.add("exactly one matching oneOf schema", value);
-				return false;
+		{
+			let cursor7 = 0;
+			const spin7 = (index: number, budget7: number): Returned<boolean> | Break | undefined => {
+				if (!(index < branches.length)) return BREAK;
+				const local = ann === undefined ? undefined : newAnn();
+				if (!validate(branches[index], value, undefined, local)) {
+					if (budget7 === 0) {
+						cursor7 = index + 1;
+						return;
+					}
+					return spin7(index + 1, budget7 - 1);
+				}
+				if (matched >= 0) {
+					sink?.add("exactly one matching oneOf schema", value);
+					return returning(false);
+				}
+				matched = index;
+				matchedAnn = local;
+
+				if (budget7 === 0) {
+					cursor7 = index + 1;
+					return;
+				}
+				return spin7(index + 1, budget7 - 1);
+			};
+			{
+				const walked13 = unfold(() => spin7(cursor7, 64));
+				if (walked13 !== undefined && walked13 !== BREAK) return walked13.value;
 			}
-			matched = index;
-			matchedAnn = local;
 		}
 		if (matched >= 0) {
 			if (ann !== undefined && matchedAnn !== undefined) mergeAnn(ann, matchedAnn);
 			return true;
 		}
 	} else if (ann === undefined) {
-		for (const branch of branches) if (validate(branch, value)) return true;
+		{
+			const walked14 = firstKernel(branches, (branch): Returned<boolean> | undefined => {
+				if (validate(branch, value)) return returning(true);
+			});
+			if (walked14) return walked14.value;
+		}
 	} else {
 		let ok = false;
-		for (const branch of branches) {
+		each(branches, branch => {
 			const local = newAnn();
-			if (!validate(branch, value, undefined, local)) continue;
+			if (!validate(branch, value, undefined, local)) return;
 			ok = true;
 			mergeAnn(ann, local);
-		}
+		});
 		if (ok) return true;
 	}
 	if (sink !== undefined) explainBranches(branches, value, sink);
@@ -662,31 +839,60 @@ function validateUnevaluated(plan: Plan, value: unknown, sink: Sink | undefined,
 	if (properties !== undefined && isObject(value)) {
 		const evaluated = local.props;
 		if (evaluated !== true) {
-			for (const key in value) {
-				if (evaluated?.has(key) === true) continue;
-				const from = sink === undefined ? 0 : sink.issues.length;
-				if (validate(properties, value[key], sink)) continue;
-				if (sink === undefined) return false;
-				if (properties.types === 0) {
-					sink.issues.length = from;
-					sink.add("removed", value[key], key);
-				} else {
-					sink.prefix(from, key);
-				}
-				ok = false;
+			{
+				const walked15 = firstKernel(forInKeys(value), (key): Returned<boolean> | undefined => {
+					if (evaluated?.has(key) === true) return;
+					const from = sink === undefined ? 0 : sink.issues.length;
+					if (validate(properties, value[key], sink)) return;
+					if (sink === undefined) return returning(false);
+					if (properties.types === 0) {
+						sink.issues.length = from;
+						sink.add("removed", value[key], key);
+					} else {
+						sink.prefix(from, key);
+					}
+					ok = false;
+				});
+				if (walked15) return walked15.value;
 			}
 		}
 		local.props = true;
 	}
 	const items = plan.unevaluatedItems;
 	if (items !== undefined && isArray(value)) {
-		for (let index = local.items; index < value.length; index++) {
-			if (local.contained?.has(index) === true) continue;
-			const from = sink === undefined ? 0 : sink.issues.length;
-			if (validate(items, value[index], sink)) continue;
-			if (sink === undefined) return false;
-			sink.prefix(from, index);
-			ok = false;
+		{
+			let cursor8 = local.items;
+			const spin8 = (index: number, budget8: number): Returned<boolean> | Break | undefined => {
+				if (!(index < value.length)) return BREAK;
+				if (local.contained?.has(index) === true) {
+					if (budget8 === 0) {
+						cursor8 = index + 1;
+						return;
+					}
+					return spin8(index + 1, budget8 - 1);
+				}
+				const from = sink === undefined ? 0 : sink.issues.length;
+				if (validate(items, value[index], sink)) {
+					if (budget8 === 0) {
+						cursor8 = index + 1;
+						return;
+					}
+					return spin8(index + 1, budget8 - 1);
+				}
+				if (sink === undefined) return returning(false);
+				sink.prefix(from, index);
+				ok = false;
+
+				if (budget8 === 0) {
+					cursor8 = index + 1;
+					return;
+				}
+				return spin8(index + 1, budget8 - 1);
+			};
+			{
+				const walked16 = unfold(() => spin8(cursor8, 64));
+				if (walked16 !== undefined && walked16 !== BREAK) return walked16.value;
+			}
 		}
 		local.items = Infinity;
 	}
@@ -703,19 +909,23 @@ function explainBranches(branches: readonly Plan[], value: unknown, sink: Sink):
 	let best: Issue[] | undefined;
 	let bestDepth = -1;
 	const shallow: string[] = [];
-	for (const branch of branches) {
+	each(branches, branch => {
 		const local = new Sink();
 		validate(branch, value, local);
 		let depth = 0;
-		for (const issue of local.issues) if (issue.path.length > depth) depth = issue.path.length;
+		each(local.issues, issue => {
+			if (issue.path.length > depth) depth = issue.path.length;
+		});
 		if (depth === 0) {
-			for (const issue of local.issues) if (!shallow.includes(issue.expected)) shallow.push(issue.expected);
+			each(local.issues, issue => {
+				if (!shallow.includes(issue.expected)) shallow.push(issue.expected);
+			});
 		}
 		if (depth > bestDepth || (depth === bestDepth && best !== undefined && local.issues.length < best.length)) {
 			best = local.issues;
 			bestDepth = depth;
 		}
-	}
+	});
 	if (bestDepth > 0 && best !== undefined) {
 		sink.issues.push(...best);
 		return;

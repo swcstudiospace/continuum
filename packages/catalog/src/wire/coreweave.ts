@@ -1,3 +1,5 @@
+import { each } from "@oh-my-pi/pi-continuum/unfold";
+
 export const COREWEAVE_PROJECT_HEADER = "OpenAI-Project" as const;
 
 export interface CoreWeaveProjectEnv {
@@ -43,9 +45,9 @@ export function hasCoreWeaveProjectHeader(headers: Record<string, string>): bool
 
 export function removeBlankCoreWeaveProjectHeaders(headers: Record<string, string>): void {
 	const normalized = COREWEAVE_PROJECT_HEADER.toLowerCase();
-	for (const [header, value] of Object.entries(headers)) {
+	each(Object.entries(headers), ([header, value]) => {
 		if (header.toLowerCase() === normalized && value.trim() === "") {
 			delete headers[header];
 		}
-	}
+	});
 }

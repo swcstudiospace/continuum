@@ -1,5 +1,6 @@
 import { isRecord } from "@oh-my-pi/pi-utils";
 import { isArrayBufferBacked } from "@oh-my-pi/pi-utils/bytes";
+import { type Break, type Returned, BREAK, each, forInKeys, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * High-performance, zero-builder protobuf wire codecs for @oh-my-pi/pi-catalog.
@@ -194,13 +195,13 @@ function compileCodec<T extends ProtoMessage>(typeName: string, fieldDescs: read
 	const compiledFields: CompiledField[] = [];
 	const byNumber = new Map<number, CompiledField>();
 
-	for (const desc of fieldDescs) {
+	each(fieldDescs, desc => {
 		if (desc.kind === "oneof") {
 			const oneofHandler = compileOneofField(desc);
 			compiledFields.push(oneofHandler);
-			for (const v of desc.variants) {
+			each(desc.variants, v => {
 				byNumber.set(v.no, oneofHandler);
-			}
+			});
 		} else if (desc.kind === "map") {
 			const mapHandler = compileMapField(desc);
 			compiledFields.push(mapHandler);
@@ -219,7 +220,7 @@ function compileCodec<T extends ProtoMessage>(typeName: string, fieldDescs: read
 			compiledFields.push(scalarHandler);
 			byNumber.set(desc.no, scalarHandler);
 		}
-	}
+	});
 
 	const codec: MessageCodec<T> = ((arg: T | Uint8Array) => {
 		if (arg instanceof Uint8Array) return codec.decode(arg);
@@ -228,25 +229,25 @@ function compileCodec<T extends ProtoMessage>(typeName: string, fieldDescs: read
 
 	codec.create = (value?: Partial<T>): T => {
 		const message = (typeName ? { $typeName: typeName } : {}) as T;
-		for (const f of compiledFields) {
+		each(compiledFields, f => {
 			f.initDefault(message);
-		}
+		});
 		if (value) {
-			for (const key in value) {
+			each(forInKeys(value), key => {
 				const v = Reflect.get(value, key);
 				if (v !== undefined) {
 					Reflect.set(message, key, v);
 				}
-			}
+			});
 		}
 		return message;
 	};
 
 	codec.encode = (value: T): Uint8Array<ArrayBuffer> => {
 		const writer = new Writer();
-		for (const f of compiledFields) {
+		each(compiledFields, f => {
 			f.encode(value, writer);
-		}
+		});
 		writeUnknownFields(value, writer);
 		return writer.finish();
 	};
@@ -254,38 +255,44 @@ function compileCodec<T extends ProtoMessage>(typeName: string, fieldDescs: read
 	codec.decode = (value: Uint8Array): T => {
 		const reader = new Reader(value);
 		const message = (typeName ? { $typeName: typeName } : {}) as T;
-		for (const f of compiledFields) {
+		each(compiledFields, f => {
 			f.initDefault(message);
-		}
+		});
 
-		while (reader.pos < reader.len) {
-			const tag = reader.uint32();
-			const fieldNumber = tag >>> 3;
-			const wireType = tag & 7;
-			if (!isWireType(wireType)) {
-				throw new Error(`Unsupported protobuf wire type ${wireType} at byte ${reader.pos}`);
-			}
-			const field = byNumber.get(fieldNumber);
-			if (field) {
-				field.decode(message, reader, wireType, fieldNumber);
-			} else {
-				const start = reader.pos;
-				reader.skip(wireType);
-				appendUnknownField(message, {
-					no: fieldNumber,
-					wireType,
-					data: reader.slice(start, reader.pos),
-				});
-			}
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(reader.pos < reader.len)) return BREAK;
+				const tag = reader.uint32();
+				const fieldNumber = tag >>> 3;
+				const wireType = tag & 7;
+				if (!isWireType(wireType)) {
+					throw new Error(`Unsupported protobuf wire type ${wireType} at byte ${reader.pos}`);
+				}
+				const field = byNumber.get(fieldNumber);
+				if (field) {
+					field.decode(message, reader, wireType, fieldNumber);
+				} else {
+					const start = reader.pos;
+					reader.skip(wireType);
+					appendUnknownField(message, {
+						no: fieldNumber,
+						wireType,
+						data: reader.slice(start, reader.pos),
+					});
+				}
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 		return message;
 	};
 
 	codec.toJson = (value: T): JsonValue => {
 		const output: { [key: string]: JsonValue } = {};
-		for (const f of compiledFields) {
+		each(compiledFields, f => {
 			f.toJson(value, output);
-		}
+		});
 		return output;
 	};
 
@@ -335,26 +342,32 @@ function compileRepeatedField(name: string, number: number, value: ValueCodec<un
 
 			if (value.wireType !== 2 && isPackableScalar(value)) {
 				const packed = new Writer();
-				for (const item of items) {
+				each(items, item => {
 					value.encode(item, packed);
-				}
+				});
 				writer.tag(number, 2);
 				writer.lengthDelimited(packed.finish());
 				return;
 			}
 
-			for (const item of items) {
+			each(items, item => {
 				writer.tag(number, value.wireType);
 				value.encode(item, writer);
-			}
+			});
 		},
 		decode(message, reader, wireType, _fieldNumber) {
 			const target = arrayField(message, name);
 			if (wireType === 2 && value.wireType !== 2 && isPackableScalar(value)) {
 				const limit = reader.uint32();
 				const end = reader.pos + limit;
-				while (reader.pos < end) {
-					target.push(value.decode(reader));
+				{
+					const spin2 = (budget2: number): Break | undefined => {
+						if (!(reader.pos < end)) return BREAK;
+						target.push(value.decode(reader));
+
+						return budget2 === 0 ? undefined : spin2(budget2 - 1);
+					};
+					unfold(() => spin2(64));
 				}
 				return;
 			}
@@ -383,7 +396,7 @@ function compileMapField(desc: MapFieldDesc): CompiledField {
 		encode(message, writer) {
 			const input = Reflect.get(message, name);
 			if (!isMessageObject(input)) return;
-			for (const entryKey in input) {
+			each(forInKeys(input), entryKey => {
 				const entry = new Writer();
 				if (!key.isDefault(entryKey)) {
 					entry.tag(1, key.wireType);
@@ -396,7 +409,7 @@ function compileMapField(desc: MapFieldDesc): CompiledField {
 				}
 				writer.tag(number, 2);
 				writer.lengthDelimited(entry.finish());
-			}
+			});
 		},
 		decode(message, reader, wireType, _fieldNumber) {
 			assertWireType(wireType, 2);
@@ -406,22 +419,28 @@ function compileMapField(desc: MapFieldDesc): CompiledField {
 			let entryKey = "";
 			let entryValue: unknown = valCodec.defaultValue;
 
-			while (reader.pos < end) {
-				const tag = reader.uint32();
-				const entryNumber = tag >>> 3;
-				const entryWireType = tag & 7;
-				if (!isWireType(entryWireType)) {
-					throw new Error(`Unsupported wire type ${entryWireType} in map entry`);
-				}
-				if (entryNumber === 1) {
-					assertWireType(entryWireType, key.wireType);
-					entryKey = requireString(key.decode(reader));
-				} else if (entryNumber === 2) {
-					assertWireType(entryWireType, valCodec.wireType);
-					entryValue = valCodec.decode(reader);
-				} else {
-					reader.skip(entryWireType);
-				}
+			{
+				const spin3 = (budget3: number): Break | undefined => {
+					if (!(reader.pos < end)) return BREAK;
+					const tag = reader.uint32();
+					const entryNumber = tag >>> 3;
+					const entryWireType = tag & 7;
+					if (!isWireType(entryWireType)) {
+						throw new Error(`Unsupported wire type ${entryWireType} in map entry`);
+					}
+					if (entryNumber === 1) {
+						assertWireType(entryWireType, key.wireType);
+						entryKey = requireString(key.decode(reader));
+					} else if (entryNumber === 2) {
+						assertWireType(entryWireType, valCodec.wireType);
+						entryValue = valCodec.decode(reader);
+					} else {
+						reader.skip(entryWireType);
+					}
+
+					return budget3 === 0 ? undefined : spin3(budget3 - 1);
+				};
+				unfold(() => spin3(64));
 			}
 
 			target[entryKey] = entryValue;
@@ -430,9 +449,9 @@ function compileMapField(desc: MapFieldDesc): CompiledField {
 			const input = Reflect.get(message, name);
 			if (!isMessageObject(input)) return;
 			const mapOutput: { [key: string]: JsonValue } = Object.create(null);
-			for (const entryKey in input) {
+			each(forInKeys(input), entryKey => {
 				mapOutput[entryKey] = valCodec.toJson(input[entryKey]);
-			}
+			});
 			output[name] = mapOutput;
 		},
 	};
@@ -443,11 +462,11 @@ function compileOneofField(desc: OneofFieldDesc): CompiledField {
 	const variantsByName = new Map<string, { no: number; codec: ValueCodec<unknown> }>();
 	const variantsByNumber = new Map<number, { name: string; codec: ValueCodec<unknown> }>();
 
-	for (const variant of desc.variants) {
+	each(desc.variants, variant => {
 		const codec = variant.kind === "message" ? messageValue(variant.T) : scalarValue(variant.kind);
 		variantsByName.set(variant.name, { no: variant.no, codec });
 		variantsByNumber.set(variant.no, { name: variant.name, codec });
-	}
+	});
 
 	return {
 		number: 0,
@@ -703,12 +722,12 @@ function isUnknownFields(value: unknown): value is ProtoUnknownField[] {
 function writeUnknownFields(message: object, writer: Writer): void {
 	const bag = Reflect.get(message, "$unknown");
 	if (!Array.isArray(bag)) return;
-	for (const field of bag) {
+	each(bag, field => {
 		if (isUnknownField(field)) {
 			writer.tag(field.no, field.wireType);
 			writer.raw(field.data);
 		}
-	}
+	});
 }
 
 function isUnknownField(value: unknown): value is ProtoUnknownField & { wireType: WireType } {
@@ -745,9 +764,15 @@ class Writer {
 		let v = value >>> 0;
 		const buffer = new Uint8Array(5);
 		let pos = 0;
-		while (v > 0x7f) {
-			buffer[pos++] = (v & 0x7f) | 0x80;
-			v >>>= 7;
+		{
+			const spin4 = (budget4: number): Break | undefined => {
+				if (!(v > 0x7f)) return BREAK;
+				buffer[pos++] = (v & 0x7f) | 0x80;
+				v >>>= 7;
+
+				return budget4 === 0 ? undefined : spin4(budget4 - 1);
+			};
+			unfold(() => spin4(64));
 		}
 		buffer[pos++] = v;
 		this.raw(buffer.subarray(0, pos));
@@ -765,9 +790,15 @@ class Writer {
 		let v = BigInt.asUintN(64, value);
 		const buffer = new Uint8Array(10);
 		let pos = 0;
-		while (v > 0x7fn) {
-			buffer[pos++] = Number(v & 0x7fn) | 0x80;
-			v >>= 7n;
+		{
+			const spin5 = (budget5: number): Break | undefined => {
+				if (!(v > 0x7fn)) return BREAK;
+				buffer[pos++] = Number(v & 0x7fn) | 0x80;
+				v >>= 7n;
+
+				return budget5 === 0 ? undefined : spin5(budget5 - 1);
+			};
+			unfold(() => spin5(64));
 		}
 		buffer[pos++] = Number(v);
 		this.raw(buffer.subarray(0, pos));
@@ -817,10 +848,10 @@ class Writer {
 		if (this.#chunks.length === 1 && isArrayBufferBacked(only)) return only;
 		const result = new Uint8Array(this.#length);
 		let offset = 0;
-		for (const chunk of this.#chunks) {
+		each(this.#chunks, chunk => {
 			result.set(chunk, offset);
 			offset += chunk.byteLength;
-		}
+		});
 		return result;
 	}
 }
@@ -838,12 +869,21 @@ class Reader {
 	uint32(): number {
 		let result = 0;
 		let shift = 0;
-		while (this.pos < this.len) {
-			const byte = this.buf[this.pos++];
-			result |= (byte & 0x7f) << shift;
-			if ((byte & 0x80) === 0) return result >>> 0;
-			shift += 7;
-			if (shift >= 32) throw new Error("Varint exceeds 32 bits");
+		{
+			const spin6 = (budget6: number): Returned<number> | Break | undefined => {
+				if (!(this.pos < this.len)) return BREAK;
+				const byte = this.buf[this.pos++];
+				result |= (byte & 0x7f) << shift;
+				if ((byte & 0x80) === 0) return returning(result >>> 0);
+				shift += 7;
+				if (shift >= 32) throw new Error("Varint exceeds 32 bits");
+
+				return budget6 === 0 ? undefined : spin6(budget6 - 1);
+			};
+			{
+				const walked = unfold(() => spin6(64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
+			}
 		}
 		throw new Error("Unexpected end of protobuf varint");
 	}
@@ -855,12 +895,21 @@ class Reader {
 	int64(): bigint {
 		let result = 0n;
 		let shift = 0n;
-		while (this.pos < this.len) {
-			const byte = this.buf[this.pos++];
-			result |= BigInt(byte & 0x7f) << shift;
-			if ((byte & 0x80) === 0) return BigInt.asIntN(64, result);
-			shift += 7n;
-			if (shift >= 64n) throw new Error("Varint exceeds 64 bits");
+		{
+			const spin7 = (budget7: number): Returned<bigint> | Break | undefined => {
+				if (!(this.pos < this.len)) return BREAK;
+				const byte = this.buf[this.pos++];
+				result |= BigInt(byte & 0x7f) << shift;
+				if ((byte & 0x80) === 0) return returning(BigInt.asIntN(64, result));
+				shift += 7n;
+				if (shift >= 64n) throw new Error("Varint exceeds 64 bits");
+
+				return budget7 === 0 ? undefined : spin7(budget7 - 1);
+			};
+			{
+				const walked1 = unfold(() => spin7(64));
+				if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+			}
 		}
 		throw new Error("Unexpected end of protobuf 64-bit varint");
 	}
@@ -946,19 +995,19 @@ function writeJsonValue(writer: Writer, value: JsonValue): void {
 	}
 	if (Array.isArray(value)) {
 		const listWriter = new Writer();
-		for (const item of value) {
+		each(value, item => {
 			listWriter.tag(1, 2);
 			const itemWriter = new Writer();
 			writeJsonValue(itemWriter, item);
 			listWriter.lengthDelimited(itemWriter.finish());
-		}
+		});
 		writer.tag(6, 2);
 		writer.lengthDelimited(listWriter.finish());
 		return;
 	}
 	if (isRecord(value)) {
 		const structWriter = new Writer();
-		for (const key in value) {
+		each(forInKeys(value), key => {
 			const item = value[key];
 			const entryWriter = new Writer();
 			entryWriter.tag(1, 2);
@@ -969,7 +1018,7 @@ function writeJsonValue(writer: Writer, value: JsonValue): void {
 			entryWriter.lengthDelimited(valueWriter.finish());
 			structWriter.tag(1, 2);
 			structWriter.lengthDelimited(entryWriter.finish());
-		}
+		});
 		writer.tag(5, 2);
 		writer.lengthDelimited(structWriter.finish());
 	}
@@ -977,96 +1026,120 @@ function writeJsonValue(writer: Writer, value: JsonValue): void {
 
 function readJsonValue(reader: Reader): JsonValue {
 	let value: JsonValue = null;
-	while (reader.pos < reader.len) {
-		const tag = reader.uint32();
-		const fieldNumber = tag >>> 3;
-		const wireType = tag & 7;
-		if (!isWireType(wireType)) {
-			throw new Error(`Unsupported wire type ${wireType} in google.protobuf.Value`);
-		}
-		switch (fieldNumber) {
-			case 1:
-				assertWireType(wireType, 0);
-				reader.uint32();
-				value = null;
-				break;
-			case 2:
-				assertWireType(wireType, 1);
-				value = reader.double();
-				break;
-			case 3:
-				assertWireType(wireType, 2);
-				value = reader.string();
-				break;
-			case 4:
-				assertWireType(wireType, 0);
-				value = reader.bool();
-				break;
-			case 5:
-				assertWireType(wireType, 2);
-				value = readJsonStruct(new Reader(reader.bytes()));
-				break;
-			case 6:
-				assertWireType(wireType, 2);
-				value = readJsonList(new Reader(reader.bytes()));
-				break;
-			default:
-				reader.skip(wireType);
-				break;
-		}
+	{
+		const spin8 = (budget8: number): Break | undefined => {
+			if (!(reader.pos < reader.len)) return BREAK;
+			const tag = reader.uint32();
+			const fieldNumber = tag >>> 3;
+			const wireType = tag & 7;
+			if (!isWireType(wireType)) {
+				throw new Error(`Unsupported wire type ${wireType} in google.protobuf.Value`);
+			}
+			switch (fieldNumber) {
+				case 1:
+					assertWireType(wireType, 0);
+					reader.uint32();
+					value = null;
+					break;
+				case 2:
+					assertWireType(wireType, 1);
+					value = reader.double();
+					break;
+				case 3:
+					assertWireType(wireType, 2);
+					value = reader.string();
+					break;
+				case 4:
+					assertWireType(wireType, 0);
+					value = reader.bool();
+					break;
+				case 5:
+					assertWireType(wireType, 2);
+					value = readJsonStruct(new Reader(reader.bytes()));
+					break;
+				case 6:
+					assertWireType(wireType, 2);
+					value = readJsonList(new Reader(reader.bytes()));
+					break;
+				default:
+					reader.skip(wireType);
+					break;
+			}
+
+			return budget8 === 0 ? undefined : spin8(budget8 - 1);
+		};
+		unfold(() => spin8(64));
 	}
 	return value;
 }
 
 function readJsonStruct(reader: Reader): { [key: string]: JsonValue } {
 	const output: { [key: string]: JsonValue } = {};
-	while (reader.pos < reader.len) {
-		const tag = reader.uint32();
-		const fieldNumber = tag >>> 3;
-		const wireType = tag & 7;
-		if (!isWireType(wireType)) {
-			throw new Error(`Unsupported wire type ${wireType} in Struct`);
-		}
-		if (fieldNumber === 1) {
-			assertWireType(wireType, 2);
-			const entryReader = new Reader(reader.bytes());
-			let entryKey = "";
-			let entryVal: JsonValue = null;
-			while (entryReader.pos < entryReader.len) {
-				const entryTag = entryReader.uint32();
-				const entryNo = entryTag >>> 3;
-				const entryWire = entryTag & 7;
-				if (entryNo === 1) {
-					entryKey = entryReader.string();
-				} else if (entryNo === 2) {
-					entryVal = readJsonValue(new Reader(entryReader.bytes()));
-				} else if (isWireType(entryWire)) {
-					entryReader.skip(entryWire);
-				}
+	{
+		const spin10 = (budget9: number): Break | undefined => {
+			if (!(reader.pos < reader.len)) return BREAK;
+			const tag = reader.uint32();
+			const fieldNumber = tag >>> 3;
+			const wireType = tag & 7;
+			if (!isWireType(wireType)) {
+				throw new Error(`Unsupported wire type ${wireType} in Struct`);
 			}
-			output[entryKey] = entryVal;
-		} else {
-			reader.skip(wireType);
-		}
+			if (fieldNumber === 1) {
+				assertWireType(wireType, 2);
+				const entryReader = new Reader(reader.bytes());
+				let entryKey = "";
+				let entryVal: JsonValue = null;
+				{
+					const spin9 = (budget10: number): Break | undefined => {
+						if (!(entryReader.pos < entryReader.len)) return BREAK;
+						const entryTag = entryReader.uint32();
+						const entryNo = entryTag >>> 3;
+						const entryWire = entryTag & 7;
+						if (entryNo === 1) {
+							entryKey = entryReader.string();
+						} else if (entryNo === 2) {
+							entryVal = readJsonValue(new Reader(entryReader.bytes()));
+						} else if (isWireType(entryWire)) {
+							entryReader.skip(entryWire);
+						}
+
+						return budget10 === 0 ? undefined : spin9(budget10 - 1);
+					};
+					unfold(() => spin9(64));
+				}
+				output[entryKey] = entryVal;
+			} else {
+				reader.skip(wireType);
+			}
+
+			return budget9 === 0 ? undefined : spin10(budget9 - 1);
+		};
+		unfold(() => spin10(64));
 	}
 	return output;
 }
 
 function readJsonList(reader: Reader): JsonValue[] {
 	const list: JsonValue[] = [];
-	while (reader.pos < reader.len) {
-		const tag = reader.uint32();
-		const fieldNumber = tag >>> 3;
-		const wireType = tag & 7;
-		if (!isWireType(wireType)) {
-			throw new Error(`Unsupported wire type ${wireType} in ListValue`);
-		}
-		if (fieldNumber === 1) {
-			assertWireType(wireType, 2);
-			list.push(readJsonValue(new Reader(reader.bytes())));
-		} else {
-			reader.skip(wireType);
-		}
+	{
+		const spin11 = (budget11: number): Break | undefined => {
+			if (!(reader.pos < reader.len)) return BREAK;
+			const tag = reader.uint32();
+			const fieldNumber = tag >>> 3;
+			const wireType = tag & 7;
+			if (!isWireType(wireType)) {
+				throw new Error(`Unsupported wire type ${wireType} in ListValue`);
+			}
+			if (fieldNumber === 1) {
+				assertWireType(wireType, 2);
+				list.push(readJsonValue(new Reader(reader.bytes())));
+			} else {
+				reader.skip(wireType);
+			}
+
+			return budget11 === 0 ? undefined : spin11(budget11 - 1);
+		};
+		unfold(() => spin11(64));
 	}
 	return list;
 }

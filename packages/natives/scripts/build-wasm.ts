@@ -12,6 +12,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { stampNativeVersion } from "../../../scripts/stamp-native-version";
 import packageJson from "../package.json" with { type: "json" };
+import { type Break, type Returned, BREAK, firstAsync, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "../../..");
 const CRATE_MANIFEST = path.join(REPO_ROOT, "crates/natives/Cargo.toml");
@@ -27,31 +28,45 @@ interface BuildOptions {
 function parseArgs(argv: string[]): BuildOptions {
 	let profile = process.env.OMP_WASM_CARGO_PROFILE?.trim() || "release";
 	let optimize = true;
-	for (let i = 0; i < argv.length; i++) {
-		const arg = argv[i];
-		if (arg === "--help" || arg === "-h") {
-			console.log(
-				"Usage: bun --cwd=packages/natives run build:wasm [--profile <name>] [--no-opt]\n" +
-					"  --profile <name>  Cargo profile (default: release; env OMP_WASM_CARGO_PROFILE)\n" +
-					"  --no-opt          Skip wasm-opt -O2 even when wasm-opt is on PATH",
-			);
-			process.exit(0);
-		}
-		if (arg === "--no-opt") {
-			optimize = false;
-			continue;
-		}
-		if (arg === "--profile") {
-			const value = argv[++i];
-			if (!value) throw new Error("--profile requires a value");
-			profile = value;
-			continue;
-		}
-		if (arg.startsWith("--profile=")) {
-			profile = arg.slice("--profile=".length);
-			continue;
-		}
-		throw new Error(`Unknown build:wasm argument: ${arg}`);
+	{
+		let i = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(i < argv.length)) return BREAK;
+			const arg = argv[i];
+			if (arg === "--help" || arg === "-h") {
+				console.log(
+					"Usage: bun --cwd=packages/natives run build:wasm [--profile <name>] [--no-opt]\n" +
+						"  --profile <name>  Cargo profile (default: release; env OMP_WASM_CARGO_PROFILE)\n" +
+						"  --no-opt          Skip wasm-opt -O2 even when wasm-opt is on PATH",
+				);
+				process.exit(0);
+			}
+			if (arg === "--no-opt") {
+				optimize = false;
+				{
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			if (arg === "--profile") {
+				const value = argv[++i];
+				if (!value) throw new Error("--profile requires a value");
+				profile = value;
+				{
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			if (arg.startsWith("--profile=")) {
+				profile = arg.slice("--profile=".length);
+				{
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			throw new Error(`Unknown build:wasm argument: ${arg}`);
+		};
+		unfold(() => spin(64));
 	}
 	return { profile, optimize };
 }
@@ -76,13 +91,16 @@ async function ensureEmnapiLinkDir(): Promise<void> {
 		path.join(REPO_ROOT, "node_modules/emnapi/lib", TARGET, archive),
 		path.join(REPO_ROOT, "packages/natives/node_modules/emnapi/lib", TARGET, archive),
 	];
-	for (const candidate of candidates) {
-		try {
-			await fs.access(candidate);
-			return;
-		} catch {
-			// Try the next workspace node_modules location.
-		}
+	{
+		const walked = await firstAsync(candidates, async candidate => {
+			try {
+				await fs.access(candidate);
+				return returning(undefined);
+			} catch {
+				// Try the next workspace node_modules location.
+			}
+		});
+		if (walked) return walked.value;
 	}
 	throw new Error(
 		`Missing emnapi WASI archive (${archive}). Install the \`emnapi\` package ` +
@@ -105,13 +123,16 @@ async function resolveBuiltWasm(profile: string): Promise<string> {
 		path.join(targetRoot, TARGET, profileDir, "pi_natives.wasm32-wasip1.wasm"),
 		path.join(REPO_ROOT, "crates/natives/target", TARGET, profileDir, "pi_natives.wasm"),
 	];
-	for (const candidate of candidates) {
-		try {
-			await fs.access(candidate);
-			return candidate;
-		} catch {
-			// Try the next known cargo output layout.
-		}
+	{
+		const walked1 = await firstAsync(candidates, async (candidate): Promise<Returned<string> | undefined> => {
+			try {
+				await fs.access(candidate);
+				return returning(candidate);
+			} catch {
+				// Try the next known cargo output layout.
+			}
+		});
+		if (walked1) return walked1.value;
 	}
 	throw new Error(
 		`cargo build succeeded but no WebAssembly artifact was found. Looked in:\n  ${candidates.join("\n  ")}`,

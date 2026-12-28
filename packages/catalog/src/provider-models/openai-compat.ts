@@ -82,6 +82,18 @@ import { readCatalogCopy, writeCatalogCopy } from "./catalog-copy";
 import { getClinePassModelMetadata } from "./cline-pass";
 import type { ModelManagerConfig } from "./descriptor-types";
 import { filterModelsDevCatalogRows } from "./models-dev-policies";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	firstAsync,
+	forInKeys,
+	iterateAsync,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 function isGlmReasoningIdentity(provider: string, modelId: string, floor: string): boolean {
 	const identity = classifyModel(provider, modelId, { lenient: true });
@@ -300,17 +312,17 @@ function indexPublishedEffortLadders(payload: Record<string, unknown>): Publishe
 		withoutLadder: new Set<string>(),
 	};
 	const unshareable = new Set<string>();
-	for (const [providerKey, provider] of Object.entries(payload)) {
-		if (!isRecord(provider) || !isRecord(provider.models)) continue;
-		for (const [modelId, rawModel] of Object.entries(provider.models)) {
-			if (!isRecord(rawModel)) continue;
+	each(Object.entries(payload), ([providerKey, provider]) => {
+		if (!isRecord(provider) || !isRecord(provider.models)) return;
+		each(Object.entries(provider.models), ([modelId, rawModel]) => {
+			if (!isRecord(rawModel)) return;
 			const key = `${providerKey}\u0000${modelId}`;
 			const ladder = knownEffortLadder(
 				(rawModel as ModelsDevModel).reasoning_options?.find(option => option?.type === "effort")?.values,
 			);
 			if (ladder) index.byHost.set(key, ladder);
 			else index.withoutLadder.add(key);
-			if (unshareable.has(modelId)) continue;
+			if (unshareable.has(modelId)) return;
 			const shared = index.byId.get(modelId);
 			// A dialless deployment or disagreeing hosts leave the bare id without a ladder.
 			if (!ladder || (shared && (shared.length !== ladder.length || shared.some((e, i) => e !== ladder[i])))) {
@@ -319,8 +331,8 @@ function indexPublishedEffortLadders(payload: Record<string, unknown>): Publishe
 			} else if (!shared) {
 				index.byId.set(modelId, ladder);
 			}
-		}
-	}
+		});
+	});
 	return index;
 }
 
@@ -349,20 +361,29 @@ function lookupPublishedEffortLadder(
 ): readonly Effort[] | undefined {
 	const hosts = [...providerKeys];
 	let shared: readonly Effort[] | undefined;
-	for (let candidate = modelId; ;) {
-		let dialless = false;
-		for (const host of hosts) {
-			const key = `${host}\u0000${candidate}`;
-			const scoped = ladders.byHost.get(key);
-			if (scoped) return scoped;
-			dialless ||= ladders.withoutLadder.has(key);
-		}
-		if (dialless) return undefined;
-		shared ??= ladders.byId.get(candidate);
-		const slash = candidate.indexOf("/");
-		if (slash < 0) return shared;
-		hosts.unshift(candidate.slice(0, slash));
-		candidate = candidate.slice(slash + 1);
+	{
+		let candidate = modelId;
+		const spin = (budget2: number): Returned<readonly Effort[] | undefined> | undefined => {
+			let dialless = false;
+			{
+				const walked = first(hosts, (host): Returned<readonly Effort[] | undefined> | undefined => {
+					const key = `${host}\u0000${candidate}`;
+					const scoped = ladders.byHost.get(key);
+					if (scoped) return returning(scoped);
+					dialless ||= ladders.withoutLadder.has(key);
+				});
+				if (walked) return walked;
+			}
+			if (dialless) return returning(undefined);
+			shared ??= ladders.byId.get(candidate);
+			const slash = candidate.indexOf("/");
+			if (slash < 0) return returning(shared);
+			hosts.unshift(candidate.slice(0, slash));
+			candidate = candidate.slice(slash + 1);
+
+			return budget2 === 0 ? undefined : spin(budget2 - 1);
+		};
+		return unfold(() => spin(64)).value;
 	}
 }
 
@@ -405,10 +426,10 @@ function mapAnthropicModelsDev(payload: unknown, baseUrl: string): ModelSpec<"an
 	const modelsValue = isRecord(payload) && isRecord(payload.anthropic) ? payload.anthropic.models : undefined;
 	if (!isRecord(modelsValue)) return [];
 	const models: ModelSpec<"anthropic-messages">[] = [];
-	for (const [modelId, rawModel] of Object.entries(modelsValue)) {
-		if (!isRecord(rawModel)) continue;
+	each(Object.entries(modelsValue), ([modelId, rawModel]) => {
+		if (!isRecord(rawModel)) return;
 		const model = rawModel as ModelsDevModel;
-		if (model.tool_call !== true) continue;
+		if (model.tool_call !== true) return;
 		models.push({
 			id: modelId,
 			name: toModelName(model.name, modelId),
@@ -426,7 +447,7 @@ function mapAnthropicModelsDev(payload: unknown, baseUrl: string): ModelSpec<"an
 			contextWindow: toPositiveNumber(model.limit?.context, null),
 			maxTokens: toPositiveNumber(model.limit?.output, null),
 		});
-	}
+	});
 	return models.sort((left, right) => left.id.localeCompare(right.id));
 }
 
@@ -450,9 +471,9 @@ function buildAnthropicReferenceMap(
 ): Map<string, ModelSpec<"anthropic-messages">> {
 	const merged = new Map(modelsDevModels.map(model => [model.id, model]));
 	// Bundled metadata stays canonical; models.dev fills new ids.
-	for (const model of getBundledModels("anthropic")) {
+	each(getBundledModels("anthropic"), model => {
 		if (model.api === "anthropic-messages") merged.set(model.id, toModelSpec(model as Model<"anthropic-messages">));
-	}
+	});
 	return merged;
 }
 
@@ -629,13 +650,13 @@ async function fetchOllamaShowMetadata(
 			? payload.capabilities.filter((item): item is string => typeof item === "string")
 			: undefined;
 		let contextWindow: number | undefined;
-		for (const [key, value] of Object.entries(payload.model_info ?? {})) {
-			if (typeof value !== "number" || value <= 0) continue;
+		first(Object.entries(payload.model_info ?? {}), ([key, value]) => {
+			if (typeof value !== "number" || value <= 0) return;
 			if (key.endsWith(".context_length") || key.endsWith(".num_ctx") || key.endsWith(".context_window")) {
 				contextWindow = value;
-				break;
+				return BREAK;
 			}
-		}
+		});
 		return {
 			contextWindow,
 			maxTokens: contextWindow ? OLLAMA_DEFAULT_MAX_TOKENS : undefined,
@@ -863,10 +884,10 @@ function mapUmansThinkingConfig(value: unknown): ThinkingConfig | undefined {
 	if (!(isRecord(value) ? value.supported === true : value === true)) return undefined;
 	const levels = isRecord(value) && Array.isArray(value.levels) ? value.levels : undefined;
 	const efforts: Effort[] = [];
-	for (const level of levels ?? []) {
+	each(levels ?? [], level => {
 		const effort = typeof level === "string" ? EFFORT_BY_WIRE_VALUE[level] : undefined;
 		if (effort !== undefined && !efforts.includes(effort)) efforts.push(effort);
-	}
+	});
 	const thinking: ThinkingConfig = {
 		mode: levels?.includes("max") ? "anthropic-budget-effort" : "budget",
 		efforts: efforts.length > 0 ? efforts : UMANS_DEFAULT_REASONING_EFFORTS,
@@ -931,9 +952,9 @@ async function fetchUmansModelsInfo(
 	}
 	if (!isRecord(payload)) return null;
 	const models: ModelSpec<"anthropic-messages">[] = [];
-	for (const [modelId, value] of Object.entries(payload)) {
+	each(Object.entries(payload), ([modelId, value]) => {
 		if (modelId && isRecord(value)) models.push(mapUmansModelInfo(modelId, value, baseUrl, references.get(modelId)));
-	}
+	});
 	return models.sort((left, right) => left.id.localeCompare(right.id));
 }
 
@@ -969,7 +990,9 @@ export function openaiModelManagerOptions(config?: ProviderConfig): ModelManager
 			const discovered = await fetchDiscovered(signal);
 			if (!discovered) return null;
 			const known = new Set(getBundledModels("openai").map(model => model.id));
-			for (const model of discovered) known.add(model.id);
+			each(discovered, model => {
+				known.add(model.id);
+			});
 			const seeds = seedModels("openai").filter(seed => !known.has(seed.id));
 			return seeds.length === 0 ? discovered : [...discovered, ...seeds.map(seed => ({ ...seed }))];
 		},
@@ -992,14 +1015,14 @@ export function projectOpenAIProReasoningAliases(models: readonly ModelSpec<Api>
 	const kept = models.filter(model => !isGeneratedOpenAIProReasoningAlias(model));
 	const ids = new Set(kept.map(model => `${model.provider}/${model.id}`));
 	const out = [...kept];
-	for (const model of kept) {
-		if (!discoveryVocabulary().proReasoningAliases[model.provider]?.includes(model.id)) continue;
+	each(kept, model => {
+		if (!discoveryVocabulary().proReasoningAliases[model.provider]?.includes(model.id)) return;
 		const aliasId = `${model.id}-pro`;
 		const aliasKey = `${model.provider}/${aliasId}`;
-		if (ids.has(aliasKey)) continue;
+		if (ids.has(aliasKey)) return;
 		ids.add(aliasKey);
 		out.push({ ...model, id: aliasId, name: `${model.name} Pro`, requestModelId: model.id, reasoningMode: "pro" });
-	}
+	});
 	return out;
 }
 
@@ -1117,11 +1140,11 @@ const HELMCODE_RESOLD_VENDORS = ["anthropic", "openai", "google"] as const satis
 
 function createHelmcodeVendorReferenceMap(): Map<string, ModelSpec<"openai-completions">> {
 	const references = new Map<string, ModelSpec<"openai-completions">>();
-	for (const vendor of HELMCODE_RESOLD_VENDORS) {
-		for (const [id, reference] of createBundledReferenceMap<"openai-completions">(vendor)) {
+	each(HELMCODE_RESOLD_VENDORS, vendor => {
+		each(createBundledReferenceMap<"openai-completions">(vendor), ([id, reference]) => {
 			if (!references.has(id)) references.set(id, reference);
-		}
-	}
+		});
+	});
 	return references;
 }
 
@@ -1279,12 +1302,12 @@ async function fetchDeepinfraModels(
 	}
 	if (!isRecord(payload) || !Array.isArray(payload.data)) return null;
 	const models = new Map<string, ModelSpec<"openai-completions">>();
-	for (const entry of payload.data) {
-		if (!isRecord(entry)) continue;
+	each(payload.data, entry => {
+		if (!isRecord(entry)) return;
 		const reference = typeof entry.id === "string" ? references.get(entry.id) : undefined;
 		const mapped = mapDeepinfraModel(entry, baseUrl, reference);
 		if (mapped && !models.has(mapped.id)) models.set(mapped.id, mapped);
-	}
+	});
 	return [...models.values()];
 }
 
@@ -1487,18 +1510,18 @@ function mergeCuratedIntoModel(
 function applyXAIOAuthCuration(dynamic: readonly ModelSpec<"openai-responses">[]): ModelSpec<"openai-responses">[] {
 	const curatedModels: ModelSpec<"openai-responses">[] = [];
 	const runnerIds = new Set<string>();
-	for (const seed of seedModels("xai-oauth")) {
+	each(seedModels("xai-oauth"), seed => {
 		if (isResponsesSeed(seed)) curatedModels.push(seed);
 		else runnerIds.add(seed.id);
-	}
+	});
 	const filtered = dynamic.filter(e => !runnerIds.has(e.id) && !isExcludedModel("xai-oauth", e.id));
 	const byId = new Map(filtered.map(e => [e.id, e]));
 	const template = filtered[0];
 	const curatedFirst: ModelSpec<"openai-responses">[] = [];
-	for (const curated of curatedModels) {
+	each(curatedModels, curated => {
 		const base = byId.get(curated.id) ?? (template && { ...template, id: curated.id, name: curated.id });
 		if (base) curatedFirst.push(mergeCuratedIntoModel(base, curated));
-	}
+	});
 	const curatedIds = new Set(curatedModels.map(c => c.id));
 	return [...curatedFirst, ...filtered.filter(e => !curatedIds.has(e.id)).map(withXaiOAuthCompatDefaults)];
 }
@@ -1712,50 +1735,60 @@ async function fetchFireworksServerlessModels(
 	const fetchImpl = discoveryFetch(config?.fetch);
 	const collected = new Map<string, ModelSpec<"openai-completions">>();
 	let pageToken = "";
-	for (let page = 0; page < 25; page++) {
-		const url = new URL(`${origin}/v1/accounts/fireworks/models`);
-		url.searchParams.set("filter", "supports_serverless=true");
-		url.searchParams.set("pageSize", "200");
-		if (pageToken) url.searchParams.set("pageToken", pageToken);
-		let payload: unknown;
-		try {
-			const response = await fetchImpl(url.toString(), {
-				method: "GET",
-				headers: { Accept: "application/json", Authorization: `Bearer ${apiKey}` },
-			});
-			if (!response.ok) return null;
-			payload = await response.json();
-		} catch {
-			return null;
-		}
-		if (!isRecord(payload)) return null;
-		for (const record of Array.isArray(payload.models) ? payload.models : []) {
-			if (!isRecord(record) || toBoolean(record.supportsServerless) !== true) continue;
-			if (typeof record.state === "string" && record.state !== "READY") continue;
-			// `name` is the resource name, e.g. `accounts/fireworks/models/kimi-k2p7-code`.
-			const id = typeof record.name === "string" && toFireworksPublicModelId(record.name);
-			if (!id) continue;
-			const reference = modelsDevReferences.get(id) ?? bundledReferences(id);
-			const model: ModelSpec<"openai-completions"> = {
-				...reference,
-				id,
-				name: toModelName(record.displayName, reference?.name ?? id),
-				api: "openai-completions",
-				provider: "fireworks",
-				baseUrl,
-				// No reasoning bit on the control plane; every serverless chat LLM Fireworks ships reasons.
-				reasoning: reference?.reasoning ?? true,
-				input: toBoolean(record.supportsImageInput) === true ? ["text", "image"] : (reference?.input ?? ["text"]),
-				cost: fireworksCosts.get(id) ?? reference?.cost ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-				contextWindow: toPositiveNumber(record.contextLength, reference?.contextWindow ?? null),
-				// No max-output budget either; output caps are rule-owned (providers/fireworks.kdl).
-				maxTokens: reference?.maxTokens ?? null,
-				...(toBoolean(record.supportsTools) === false ? { supportsTools: false } : {}),
-			};
-			collected.set(id, stripFireworksDeepSeekThinkingToggle(model, id));
-		}
-		pageToken = typeof payload.nextPageToken === "string" ? payload.nextPageToken : "";
-		if (!pageToken) break;
+	{
+		const walked1 = await iterateAsync(
+			0 as number,
+			page => page < 25,
+			page => page + 1,
+			async (): Promise<Returned<ModelSpec<"openai-completions">[] | null> | Break | undefined> => {
+				const url = new URL(`${origin}/v1/accounts/fireworks/models`);
+				url.searchParams.set("filter", "supports_serverless=true");
+				url.searchParams.set("pageSize", "200");
+				if (pageToken) url.searchParams.set("pageToken", pageToken);
+				let payload: unknown;
+				try {
+					const response = await fetchImpl(url.toString(), {
+						method: "GET",
+						headers: { Accept: "application/json", Authorization: `Bearer ${apiKey}` },
+					});
+					if (!response.ok) return returning(null);
+					payload = await response.json();
+				} catch {
+					return returning(null);
+				}
+				if (!isRecord(payload)) return returning(null);
+				each(Array.isArray(payload.models) ? payload.models : [], record => {
+					if (!isRecord(record) || toBoolean(record.supportsServerless) !== true) return;
+					if (typeof record.state === "string" && record.state !== "READY") return;
+					// `name` is the resource name, e.g. `accounts/fireworks/models/kimi-k2p7-code`.
+					const id = typeof record.name === "string" && toFireworksPublicModelId(record.name);
+					if (!id) return;
+					const reference = modelsDevReferences.get(id) ?? bundledReferences(id);
+					const model: ModelSpec<"openai-completions"> = {
+						...reference,
+						id,
+						name: toModelName(record.displayName, reference?.name ?? id),
+						api: "openai-completions",
+						provider: "fireworks",
+						baseUrl,
+						// No reasoning bit on the control plane; every serverless chat LLM Fireworks ships reasons.
+						reasoning: reference?.reasoning ?? true,
+						input:
+							toBoolean(record.supportsImageInput) === true ? ["text", "image"] : (reference?.input ?? ["text"]),
+						cost: fireworksCosts.get(id) ??
+							reference?.cost ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+						contextWindow: toPositiveNumber(record.contextLength, reference?.contextWindow ?? null),
+						// No max-output budget either; output caps are rule-owned (providers/fireworks.kdl).
+						maxTokens: reference?.maxTokens ?? null,
+						...(toBoolean(record.supportsTools) === false ? { supportsTools: false } : {}),
+					};
+					collected.set(id, stripFireworksDeepSeekThinkingToggle(model, id));
+				});
+				pageToken = typeof payload.nextPageToken === "string" ? payload.nextPageToken : "";
+				if (!pageToken) return BREAK;
+			},
+		);
+		if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 	}
 	return Array.from(collected.values());
 }
@@ -1764,9 +1797,9 @@ function createModelsDevReferenceMap<TApi extends Api>(
 	models: readonly ModelSpec<Api>[],
 ): Map<string, ModelSpec<TApi>> {
 	const references = new Map<string, ModelSpec<TApi>>();
-	for (const model of models) {
+	each(models, model => {
 		const candidate = model as ModelSpec<TApi>;
-		if (!isBareIdReferenceProvider(candidate.provider)) continue;
+		if (!isBareIdReferenceProvider(candidate.provider)) return;
 		const existing = references.get(candidate.id);
 		if (
 			!existing ||
@@ -1775,7 +1808,7 @@ function createModelsDevReferenceMap<TApi extends Api>(
 		) {
 			references.set(candidate.id, candidate);
 		}
-	}
+	});
 	return references;
 }
 
@@ -1825,13 +1858,13 @@ export function firepassModelManagerOptions(_config?: ProviderConfig): ModelMana
 function fireworksSkuCost(pricing: unknown): TokenCost | undefined {
 	if (!Array.isArray(pricing)) return undefined;
 	const cost: TokenCost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
-	for (const price of pricing) {
-		if (!isRecord(price)) continue;
+	each(pricing, price => {
+		if (!isRecord(price)) return;
 		const amount = toNumber(price.amount) ?? 0;
 		if (price.sku === "LLM input tokens (uncached)") cost.input = amount;
 		else if (price.sku === "LLM input tokens (cached)") cost.cacheRead = amount;
 		else if (price.sku === "LLM output tokens") cost.output = amount;
-	}
+	});
 	return cost.input > 0 || cost.output > 0 ? cost : undefined;
 }
 
@@ -1905,17 +1938,19 @@ async function fetchFireworksNexusModels(
 		},
 	});
 	if (!models) return null;
-	for (const model of models) {
+	each(models, model => {
 		const lane = priority.get(model.id);
-		if (!lane) continue;
+		if (!lane) return;
 		priority.delete(model.id);
 		model.serviceTiers = ["priority"];
 		if (lane.cost && model.cost.input > 0) {
 			model.serviceTierCost = { priority: lane.cost.input / model.cost.input };
 		}
-	}
+	});
 	// A model served on Priority alone is already listed at its Priority price.
-	for (const { model } of priority.values()) models.push({ ...model, serviceTiers: ["priority"] });
+	each(priority.values(), ({ model }) => {
+		models.push({ ...model, serviceTiers: ["priority"] });
+	});
 	return models;
 }
 
@@ -1925,7 +1960,9 @@ export function fireworksNexusModelManagerOptions(config?: ProviderConfig): Mode
 	const staticModels = seedModels<"openai-completions">("fireworks-nexus");
 	const referenceFor = createReferenceResolver(() => {
 		const references = createBundledReferenceMap<"openai-completions">("fireworks");
-		for (const seed of staticModels) references.set(seed.id, seed);
+		each(staticModels, seed => {
+			references.set(seed.id, seed);
+		});
 		return references;
 	});
 	return {
@@ -1982,8 +2019,8 @@ async function fetchClinePassLiveCatalog(fetchImpl: FetchImpl): Promise<ClinePas
 		if (!isRecord(payload) || !Array.isArray(payload.data)) return undefined;
 		const byId = new Map<string, ClinePassLiveCatalogEntry>();
 		const bySlug = new Map<string, ClinePassLiveCatalogEntry>();
-		for (const raw of payload.data) {
-			if (!isRecord(raw) || typeof raw.id !== "string" || !raw.id) continue;
+		each(payload.data, raw => {
+			if (!isRecord(raw) || typeof raw.id !== "string" || !raw.id) return;
 			const pricing = isRecord(raw.pricing) ? raw.pricing : undefined;
 			const topProvider = isRecord(raw.top_provider) ? raw.top_provider : undefined;
 			const params = Array.isArray(raw.supported_parameters) ? raw.supported_parameters : undefined;
@@ -2013,7 +2050,7 @@ async function fetchClinePassLiveCatalog(fetchImpl: FetchImpl): Promise<ClinePas
 			// Roster ids are lab-less slugs ("glm-5.2"), so the catalog is also keyed by its last id segment.
 			const slug = raw.id.split("/").at(-1);
 			if (slug) bySlug.set(slug, entry);
-		}
+		});
 		return byId.size > 0 ? { byId, bySlug } : undefined;
 	} catch {
 		return undefined;
@@ -2140,23 +2177,23 @@ async function fetchClinePassModels(
 		throw new Error("ClinePass model catalog response is missing clinePass");
 	}
 	const models = new Map<string, ModelSpec<"openai-completions">>();
-	for (const entry of payload.clinePass) {
-		if (!isRecord(entry) || typeof entry.id !== "string") continue;
+	each(payload.clinePass, entry => {
+		if (!isRecord(entry) || typeof entry.id !== "string") return;
 		const wireId = entry.id.trim();
-		if (!wireId.startsWith("cline-pass/")) continue;
+		if (!wireId.startsWith("cline-pass/")) return;
 		const id = toClinePassPublicModelId(wireId).trim();
 		if (id) models.set(id, buildClinePassSubscriptionModel(id, references, liveCatalog));
-	}
+	});
 	if (models.size === 0) {
 		throw new Error("ClinePass model catalog contains no valid model IDs");
 	}
 	// Optional free overlay: pass ids win collisions and stay first for the registry's fallback.
-	for (const entry of Array.isArray(payload.free) ? payload.free : []) {
-		if (!isRecord(entry) || typeof entry.id !== "string") continue;
+	each(Array.isArray(payload.free) ? payload.free : [], entry => {
+		if (!isRecord(entry) || typeof entry.id !== "string") return;
 		const id = entry.id.trim();
 		if (id && !id.startsWith("cline-pass/") && !models.has(id))
 			models.set(id, buildClinePassFreeModel(id, liveCatalog));
-	}
+	});
 	return [...models.values()];
 }
 
@@ -2719,13 +2756,13 @@ export function openrouterModelManagerOptions(config?: ProviderConfig): ModelMan
 					contextWindow: toPositiveNumber(entry.context_length, null),
 				})),
 			]);
-			for (const { label, endpoint, models } of listings) {
+			each(listings, ({ label, endpoint, models }) => {
 				if (models === null) {
 					logger.warn(`OpenRouter ${label} model discovery unavailable; preserving other model discovery`, {
 						endpoint,
 					});
 				}
-			}
+			});
 			// Without the chat roster, keep cached rows rather than prune on a media-only response.
 			if (chatModels === null) {
 				logger.warn("OpenRouter chat model discovery unavailable; keeping cached model catalog", {
@@ -2734,10 +2771,14 @@ export function openrouterModelManagerOptions(config?: ProviderConfig): ModelMan
 				return null;
 			}
 			const models = new Map<string, ModelSpec<Api>>();
-			for (const model of chatModels) models.set(model.id, model);
-			for (const listing of listings) {
-				for (const model of listing.models ?? []) models.set(model.id, model);
-			}
+			each(chatModels, model => {
+				models.set(model.id, model);
+			});
+			each(listings, listing => {
+				each<ModelSpec<Api>>(listing.models ?? [], model => {
+					models.set(model.id, model);
+				});
+			});
 			return Array.from(models.values()).sort((left, right) => left.id.localeCompare(right.id));
 		},
 	};
@@ -2761,9 +2802,12 @@ function toZenMuxAnthropicBaseUrl(openAiBaseUrl: string): string {
 
 function getZenMuxPricingValue(pricings: Record<string, unknown>, key: string): number {
 	const bucket = pricings[key];
-	for (const item of Array.isArray(bucket) ? bucket : []) {
-		const value = isRecord(item) ? toNumber(item.value) : undefined;
-		if (value !== undefined) return value;
+	{
+		const walked2 = first(Array.isArray(bucket) ? bucket : [], (item): Returned<number> | undefined => {
+			const value = isRecord(item) ? toNumber(item.value) : undefined;
+			if (value !== undefined) return returning(value);
+		});
+		if (walked2) return walked2.value;
 	}
 	return 0;
 }
@@ -3049,18 +3093,18 @@ function getLmStudioNativeInput(entry: Record<string, unknown>): ("text" | "imag
 function getLmStudioV1DecisionModels(payload: unknown): Map<string, LmStudioNativeModelMetadata> {
 	const metadata = new Map<string, LmStudioNativeModelMetadata>();
 	if (!isRecord(payload) || !Array.isArray(payload.models)) return metadata;
-	for (const entry of payload.models) {
-		if (!isRecord(entry) || getLmStudioModelType(entry) !== "decision") continue;
+	each(payload.models, entry => {
+		if (!isRecord(entry) || getLmStudioModelType(entry) !== "decision") return;
 		const instances = Array.isArray(entry.loaded_instances) ? entry.loaded_instances.filter(isRecord) : [];
 		const loadedContextWindow = instances
 			.map(instance => (isRecord(instance.config) ? toPositiveNumber(instance.config.context_length, null) : null))
 			.find(window => window !== null);
 		const contextWindow = loadedContextWindow ?? toPositiveNumber(entry.max_context_length, null) ?? undefined;
 		const model = toLmStudioMetadata(entry, contextWindow);
-		for (const id of [entry.key, ...instances.map(instance => instance.id)]) {
+		each([entry.key, ...instances.map(instance => instance.id)], id => {
 			if (typeof id === "string" && id.length > 0) metadata.set(id, model);
-		}
-	}
+		});
+	});
 	return metadata;
 }
 
@@ -3113,11 +3157,13 @@ export async function fetchLmStudioNativeModelMetadata(
 		const v0Rows = isRecord(v0) && Array.isArray(v0.data) ? v0.data : undefined;
 		if (!v0Rows && decisions.size === 0) return null;
 		const metadata = new Map<string, LmStudioNativeModelMetadata>();
-		for (const entry of v0Rows ?? []) {
-			if (!isRecord(entry) || typeof entry.id !== "string" || entry.id.length === 0) continue;
+		each(v0Rows ?? [], entry => {
+			if (!isRecord(entry) || typeof entry.id !== "string" || entry.id.length === 0) return;
 			metadata.set(entry.id, toLmStudioMetadata(entry, getLmStudioNativeContextWindow(entry)));
-		}
-		for (const [id, model] of decisions) metadata.set(id, model);
+		});
+		each(decisions, ([id, model]) => {
+			metadata.set(id, model);
+		});
 		return metadata;
 	};
 	return options?.signal !== undefined
@@ -3414,17 +3460,17 @@ function museSparkLineageSpec(id: string): ModelSpec<"openai-responses"> | undef
 	const contributor = billingVariantPlain(id) !== undefined;
 	let template: ModelSpec<"openai-responses"> | undefined;
 	let templateRevision: readonly [number, number, number] | undefined;
-	for (const model of seedModels<"openai-responses">("meta")) {
-		if ((billingVariantPlain(model.id) !== undefined) !== contributor) continue;
+	each(seedModels<"openai-responses">("meta"), model => {
+		if ((billingVariantPlain(model.id) !== undefined) !== contributor) return;
 		const seedIdentity = classifyModel("meta", model.id, { lenient: true });
-		if (seedIdentity.family !== "muse-spark") continue;
+		if (seedIdentity.family !== "muse-spark") return;
 		const candidate = parseRevision(seedIdentity.revision ?? "");
-		if (candidate === undefined) continue;
+		if (candidate === undefined) return;
 		if (templateRevision === undefined || compareRevision(candidate, templateRevision) > 0) {
 			template = model;
 			templateRevision = candidate;
 		}
-	}
+	});
 	if (template === undefined) return undefined;
 	const { thinking: _reviewedLadder, ...lineage } = template;
 	return { ...lineage, id, name: contributor ? `Muse Spark ${revision} (C)` : `Muse Spark ${revision}` };
@@ -3790,7 +3836,7 @@ export function yoloAutoModelManagerOptions(config?: ProviderConfig): ModelManag
 	// Curated seed rows win over the previous bundle, which still supplies the generation-filled
 	// fields the seed leaves null (max-output cap, derived thinking).
 	const references = createBundledReferenceMap<"openai-completions">("yolo-auto");
-	for (const model of seedModels<"openai-completions">("yolo-auto")) {
+	each(seedModels<"openai-completions">("yolo-auto"), model => {
 		const previous = references.get(model.id);
 		references.set(model.id, {
 			...previous,
@@ -3798,7 +3844,7 @@ export function yoloAutoModelManagerOptions(config?: ProviderConfig): ModelManag
 			maxTokens: model.maxTokens ?? previous?.maxTokens ?? null,
 			thinking: model.thinking ?? previous?.thinking,
 		});
-	}
+	});
 	const resolveReference = createReferenceResolver(() => references);
 	return createOpenAICompatibleModelManagerOptions({
 		api: "openai-completions",
@@ -3920,9 +3966,9 @@ export function xiaomiModelManagerOptions(
 			? [XIAOMI_TOKEN_PLAN_BASE_URLS[config.tokenPlanRegion]]
 			: Object.values(XIAOMI_TOKEN_PLAN_BASE_URLS);
 	const references = createBundledReferenceMap<"openai-completions">("xiaomi");
-	for (const seed of seedModels<"openai-completions">(providerId)) {
+	each(seedModels<"openai-completions">(providerId), seed => {
 		references.set(seed.id, seed);
-	}
+	});
 	const fetchModels = (url: string) =>
 		fetchOpenAICompatibleModels({
 			api: "openai-completions",
@@ -3940,9 +3986,12 @@ export function xiaomiModelManagerOptions(
 		providerId,
 		...(apiKey && {
 			fetchDynamicModels: async () => {
-				for (const url of baseUrls) {
-					const result = await fetchModels(url);
-					if (result) return result;
+				{
+					const walked3 = await firstAsync(baseUrls, async url => {
+						const result = await fetchModels(url);
+						if (result) return returning(result);
+					});
+					if (walked3) return walked3.value;
 				}
 				return null;
 			},
@@ -4067,9 +4116,15 @@ function toNonEmptyString(value: unknown): string | undefined {
 function extractLiteLLMRichEntries(payload: unknown): LiteLLMRichModelEntry[] | null {
 	if (Array.isArray(payload)) return payload.flatMap(entry => (isRecord(entry) ? [entry] : []));
 	if (!isRecord(payload)) return null;
-	for (const candidate of [payload.data, payload.models, payload.result, payload.items]) {
-		const entries = candidate === undefined ? null : extractLiteLLMRichEntries(candidate);
-		if (entries !== null) return entries;
+	{
+		const walked4 = first(
+			[payload.data, payload.models, payload.result, payload.items],
+			(candidate): Returned<LiteLLMRichModelEntry[] | null> | undefined => {
+				const entries = candidate === undefined ? null : extractLiteLLMRichEntries(candidate);
+				if (entries !== null) return returning(entries);
+			},
+		);
+		if (walked4) return walked4.value;
 	}
 	return null;
 }
@@ -4133,10 +4188,10 @@ function applyLiteLLMEffortLevels<TApi extends Api>(
 /** Positive LiteLLM per-token prices as per-million cost legs; unreported legs stay absent. */
 function getLiteLLMReportedCost(entry: LiteLLMRichModelEntry): Partial<ModelSpec<Api>["cost"]> {
 	const cost: Partial<ModelSpec<Api>["cost"]> = {};
-	for (const [leg, key] of LITELLM_COST_FIELDS) {
+	each(LITELLM_COST_FIELDS, ([leg, key]) => {
 		const perToken = toNumber(getLiteLLMMetadataValue(entry, key));
 		if (perToken !== undefined && perToken > 0) cost[leg] = perToken * 1_000_000;
-	}
+	});
 	return cost;
 }
 
@@ -4328,10 +4383,10 @@ function mergeLiteLLMCompat<TApi extends Api>(
 	if (!existing) return next;
 	if (!next) return existing;
 	const merged: Record<string, unknown> = { ...(existing as Record<string, unknown>) };
-	for (const axis in next as Record<string, unknown>) {
+	each(forInKeys(next as Record<string, unknown>), axis => {
 		const value = (next as Record<string, unknown>)[axis];
 		if (value !== undefined) merged[axis] = value;
-	}
+	});
 	// Only a reported `supported_openai_params` list is evidence for `supportsReasoningEffort`;
 	// a reference-inferred value must not override the other endpoint's verdict (#11985).
 	if (!nextReportedParams) {
@@ -4484,35 +4539,41 @@ async function fetchLiteLLMRichEndpoint<TApi extends Api>(
 		const remainingPages = await Promise.all(
 			Array.from({ length: totalPages - 1 }, (_, index) => fetchPage(index + 2)),
 		);
-		for (const [index, nextPage] of remainingPages.entries()) {
-			if (!nextPage || "failure" in nextPage) return nextPage ?? invalidPage(firstPage.status);
-			const nextEntries = extractLiteLLMRichEntries(nextPage.payload);
-			if (
-				!isRecord(nextPage.payload) ||
-				nextPage.payload.current_page !== index + 2 ||
-				nextPage.payload.total_pages !== totalPages ||
-				(totalCount !== undefined && nextPage.payload.total_count !== totalCount) ||
-				!nextEntries?.length
-			) {
-				return invalidPage(nextPage.status);
-			}
-			entries.push(...nextEntries);
+		{
+			const walked5 = first(
+				remainingPages.entries(),
+				([index, nextPage]): Returned<LiteLLMRichEndpointResult<TApi>> | undefined => {
+					if (!nextPage || "failure" in nextPage) return returning(nextPage ?? invalidPage(firstPage.status));
+					const nextEntries = extractLiteLLMRichEntries(nextPage.payload);
+					if (
+						!isRecord(nextPage.payload) ||
+						nextPage.payload.current_page !== index + 2 ||
+						nextPage.payload.total_pages !== totalPages ||
+						(totalCount !== undefined && nextPage.payload.total_count !== totalCount) ||
+						!nextEntries?.length
+					) {
+						return returning(invalidPage(nextPage.status));
+					}
+					entries.push(...nextEntries);
+				},
+			);
+			if (walked5) return walked5.value;
 		}
 		if (totalCount !== undefined && entries.length !== totalCount) return invalidPage(firstPage.status);
 	}
 	const deduped = new Map<string, LiteLLMRichEndpointModel<TApi>>();
 	const excludedModelIds = new Set<string>();
-	for (const entry of entries) {
-		if (isLiteLLMUnusableSentinelPlaceholder(entry)) continue;
+	each(entries, entry => {
+		if (isLiteLLMUnusableSentinelPlaceholder(entry)) return;
 		const modelId = getLiteLLMRichModelId(entry);
 		if (!isSelectableLiteLLMModelMode(getLiteLLMMetadataValue(entry, "mode"))) {
 			if (modelId) {
 				excludedModelIds.add(modelId);
 				deduped.delete(modelId);
 			}
-			continue;
+			return;
 		}
-		if (!modelId || excludedModelIds.has(modelId)) continue;
+		if (!modelId || excludedModelIds.has(modelId)) return;
 		const next = mapLiteLLMRichEntry(entry, modelId, endpoint, options, runtimeBaseUrl);
 		const existing = deduped.get(modelId);
 		const declared = existing?.effortLevels;
@@ -4525,7 +4586,7 @@ async function fetchLiteLLMRichEndpoint<TApi extends Api>(
 			};
 		}
 		deduped.set(modelId, existing ? mergeLiteLLMRichEndpointModels(existing, next) : next);
-	}
+	});
 	if (deduped.size === 0 && excludedModelIds.size === 0) return null;
 	return {
 		models: Array.from(deduped.values()).sort((left, right) => left.model.id.localeCompare(right.model.id)),
@@ -4543,7 +4604,7 @@ async function fetchLiteLLMRichModelsInternal<TApi extends Api>(
 		const deduped = new Map<string, LiteLLMRichEndpointModel<TApi>>();
 		const excludedModelIds = new Set<string>();
 		let metadataFailure: LiteLLMRichEndpointFailure | undefined;
-		for (const endpoint of LITELLM_RICH_ENDPOINTS) {
+		await firstAsync(LITELLM_RICH_ENDPOINTS, async endpoint => {
 			let result: LiteLLMRichEndpointResult<TApi>;
 			try {
 				// A hard deadline: a transport that ignores abort must not hold
@@ -4555,9 +4616,9 @@ async function fetchLiteLLMRichModelsInternal<TApi extends Api>(
 			} catch (error) {
 				if (!signal?.aborted) throw error;
 				metadataFailure ??= { endpoint, reason: "network-error", error };
-				break;
+				return BREAK;
 			}
-			if (!result) continue;
+			if (!result) return;
 			if ("failure" in result) {
 				// A 401 belongs to the caller's auth-retry path, so warning on it would be premature;
 				// a 403 is never retried and outranks other failures.
@@ -4567,19 +4628,19 @@ async function fetchLiteLLMRichModelsInternal<TApi extends Api>(
 				) {
 					metadataFailure = result.failure;
 				}
-				continue;
+				return;
 			}
-			for (const modelId of result.excludedModelIds) {
+			each(result.excludedModelIds, modelId => {
 				const existing = deduped.get(modelId);
 				if (existing && !liteLLMEntryNeedsMetadata(existing, options)) {
-					continue;
+					return;
 				}
 				excludedModelIds.add(modelId);
 				deduped.delete(modelId);
-			}
+			});
 			const hadPriorModels = deduped.size > 0;
-			for (const next of result.models) {
-				if (excludedModelIds.has(next.model.id)) continue;
+			each(result.models, next => {
+				if (excludedModelIds.has(next.model.id)) return;
 				const existing = deduped.get(next.model.id);
 				if (existing) {
 					deduped.set(
@@ -4591,21 +4652,21 @@ async function fetchLiteLLMRichModelsInternal<TApi extends Api>(
 				} else if (!hadPriorModels) {
 					deduped.set(next.model.id, next);
 				}
-			}
+			});
 			// Effort levels live only in per-deployment `model_info`, and a
 			// declaration is itself reasoning evidence, so every group needs it.
 			let needsMoreMetadata = deduped.size === 0;
-			for (const entry of deduped.values()) {
+			first(deduped.values(), entry => {
 				if (
 					liteLLMEntryNeedsMetadata(entry, options) ||
 					(!entry.hasDeploymentModelInfo && entry.effortLevels === undefined)
 				) {
 					needsMoreMetadata = true;
-					break;
+					return BREAK;
 				}
-			}
-			if (!needsMoreMetadata) break;
-		}
+			});
+			if (!needsMoreMetadata) return BREAK;
+		});
 		if (deduped.size === 0) {
 			if (excludedModelIds.size > 0) {
 				return { models: [], excludedModelIds };
@@ -4764,11 +4825,11 @@ export function nanoGptModelManagerOptions(config?: ProviderConfig): ModelManage
 					fetch: config?.fetch,
 				});
 				if (!models) return null;
-				for (const model of models) {
+				each(models, model => {
 					if (!model.reasoning && thinkingBaseIds.has(model.id)) {
 						(model as { reasoning: boolean }).reasoning = true;
 					}
-				}
+				});
 				return models;
 			},
 		}),
@@ -5192,12 +5253,12 @@ export function githubCopilotModelManagerOptions(config?: ProviderConfig): Model
 				if (models === null) return null;
 				// A real upstream id always wins over a synthesized variant with the same id.
 				const takenIds = new Set(models.map(model => model.id));
-				for (const variant of longContextVariants) {
+				each(longContextVariants, variant => {
 					if (!takenIds.has(variant.id)) {
 						takenIds.add(variant.id);
 						models.push(variant);
 					}
-				}
+				});
 				return models.sort((left, right) => left.id.localeCompare(right.id));
 			},
 		}),
@@ -5285,13 +5346,15 @@ export function mapModelsDevToModels(
 ): ModelSpec<Api>[] {
 	const models: ModelSpec<Api>[] = [];
 	const providers = providerEntries();
-	for (const desc of descriptors) {
+	each(descriptors, desc => {
 		const providerData = data[desc.modelsDevKey];
-		if (!isRecord(providerData) || !isRecord(providerData.models)) continue;
+		if (!isRecord(providerData)) return;
+		const providerModels = providerData.models;
+		if (!isRecord(providerModels)) return;
 
-		for (const modelId in providerData.models) {
-			const rawModel = providerData.models[modelId];
-			if (!isRecord(rawModel)) continue;
+		each(forInKeys(providerModels), modelId => {
+			const rawModel = providerModels[modelId];
+			if (!isRecord(rawModel)) return;
 			const m = rawModel as ModelsDevModel;
 			const name = toModelName(m.name, modelId);
 			let kind: ModelKind | undefined;
@@ -5311,18 +5374,18 @@ export function mapModelsDevToModels(
 					maxTokens: null,
 				});
 				const normalizedKind = policy.catalog.kind ?? m.kind;
-				if (typeof normalizedKind !== "string" || !MODEL_KINDS.some(value => value === normalizedKind)) continue;
+				if (typeof normalizedKind !== "string" || !MODEL_KINDS.some(value => value === normalizedKind)) return;
 				if (normalizedKind !== "chat") {
 					// Non-chat rows run on the provider-authored runner API.
 					kind = KIND_API_KINDS.find(value => value === normalizedKind);
 					const kindApi = kind && providers[desc.providerId]?.kindApis?.[kind];
-					if (!kindApi) continue;
+					if (!kindApi) return;
 					resolved = { api: kindApi, baseUrl: desc.baseUrl };
 				}
 			}
 
 			if (!resolved) {
-				if (desc.filterModel ? !desc.filterModel(modelId, m) : m.tool_call !== true) continue;
+				if (desc.filterModel ? !desc.filterModel(modelId, m) : m.tool_call !== true) return;
 				resolved = desc.resolveApi?.(modelId, m) ?? { api: desc.api, baseUrl: desc.baseUrl };
 			}
 
@@ -5353,7 +5416,7 @@ export function mapModelsDevToModels(
 			// Provider transforms are chat-specific.
 			if (kind !== undefined || !desc.transformModel) {
 				models.push(mapped);
-				continue;
+				return;
 			}
 			const result = desc.transformModel(mapped, modelId, m);
 			if (Array.isArray(result)) {
@@ -5361,8 +5424,8 @@ export function mapModelsDevToModels(
 			} else if (result) {
 				models.push(result);
 			}
-		}
-	}
+		});
+	});
 	return models;
 }
 
@@ -5785,9 +5848,9 @@ export const MODELS_DEV_PROVIDER_DESCRIPTORS: readonly ModelsDevProviderDescript
 ];
 
 const MODELS_DEV_DESCRIPTORS_BY_PROVIDER: Record<string, ModelsDevProviderDescriptor[]> = Object.create(null);
-for (const descriptor of MODELS_DEV_PROVIDER_DESCRIPTORS) {
+each(MODELS_DEV_PROVIDER_DESCRIPTORS, descriptor => {
 	(MODELS_DEV_DESCRIPTORS_BY_PROVIDER[descriptor.providerId] ??= []).push(descriptor);
-}
+});
 
 /** Providers whose bundled catalog can receive additive models.dev updates at runtime. */
 export const MODELS_DEV_CATALOG_PROVIDER_IDS: readonly string[] = Object.freeze(
@@ -6063,15 +6126,18 @@ export function otariModelManagerOptions(config?: ProviderConfig): ModelManagerO
 /** Modal effort ladder; `none` is the wire's off value, and endpoints omitting it always think. */
 function modalThinkingConfig(entry: OpenAICompatibleModelRecord): ThinkingConfig | undefined {
 	if (!Array.isArray(entry.reasoning_options)) return undefined;
-	for (const option of entry.reasoning_options) {
-		if (!isRecord(option) || option.type !== "effort" || !Array.isArray(option.values)) continue;
-		const efforts = option.values.filter((value): value is Effort =>
-			STANDARD_EFFORTS.some(effort => effort === value),
-		);
-		if (efforts.length === 0) continue;
-		const thinking: ThinkingConfig = { mode: "effort", efforts };
-		if (!option.values.includes("none")) thinking.requiresEffort = true;
-		return thinking;
+	{
+		const walked6 = first(entry.reasoning_options, (option): Returned<ThinkingConfig | undefined> | undefined => {
+			if (!isRecord(option) || option.type !== "effort" || !Array.isArray(option.values)) return;
+			const efforts = option.values.filter((value): value is Effort =>
+				STANDARD_EFFORTS.some(effort => effort === value),
+			);
+			if (efforts.length === 0) return;
+			const thinking: ThinkingConfig = { mode: "effort", efforts };
+			if (!option.values.includes("none")) thinking.requiresEffort = true;
+			return returning(thinking);
+		});
+		if (walked6) return walked6.value;
 	}
 	return undefined;
 }
@@ -6131,11 +6197,11 @@ let bundledJudgeModelIds: Set<string> | undefined;
 function getBundledJudgeModelIds(): Set<string> {
 	if (bundledJudgeModelIds) return bundledJudgeModelIds;
 	bundledJudgeModelIds = new Set();
-	for (const provider of getBundledProviders()) {
-		for (const model of getBundledModels(provider)) {
-			if (runnerApiKind(model.api) === "judge") bundledJudgeModelIds.add(model.id);
-		}
-	}
+	each(getBundledProviders(), provider => {
+		each(getBundledModels(provider), model => {
+			if (runnerApiKind(model.api) === "judge") bundledJudgeModelIds!.add(model.id);
+		});
+	});
 	return bundledJudgeModelIds;
 }
 

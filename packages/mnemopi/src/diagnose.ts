@@ -5,6 +5,7 @@ import { dirname } from "node:path";
 import { dataDir as configuredDataDir, dbPath as configuredDbPath } from "./config";
 import { initBeam } from "./core/beam";
 import { closeQuietly, openDatabase } from "./db";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface DiagnosticEntry {
 	readonly ts: string;
@@ -119,14 +120,14 @@ export function inspectDatabase(options: DiagnosticOptions = {}): DiagnosticSumm
 		const integrity = db.query("PRAGMA integrity_check").get() as IntegrityRow;
 		log("db", "integrity_check", integrity.integrity_check === "ok" ? "OK" : "FAIL", integrity.integrity_check);
 
-		for (const table of REQUIRED_TABLES) {
-			log("schema", `table:${table}`, hasTable(db, table) ? "OK" : "MISSING");
-		}
-		for (const table in REQUIRED_COLUMNS) {
-			if (!hasTable(db, table)) continue;
+		each(REQUIRED_TABLES, table => {
+			log("schema", `table:${table}`, hasTable(db!, table) ? "OK" : "MISSING");
+		});
+		each(forInKeys(REQUIRED_COLUMNS), table => {
+			if (!hasTable(db!, table)) return;
 			const columns = REQUIRED_COLUMNS[table];
-			if (!columns) continue;
-			const present = tableColumns(db, table);
+			if (!columns) return;
+			const present = tableColumns(db!, table);
 			const missing = columns.filter(column => !present.has(column));
 			log(
 				"schema",
@@ -134,12 +135,12 @@ export function inspectDatabase(options: DiagnosticOptions = {}): DiagnosticSumm
 				missing.length === 0 ? "OK" : "MISSING",
 				missing.length === 0 ? `${present.size} columns` : `missing=${missing.join(",")}`,
 			);
-		}
+		});
 
-		for (const table of ["working_memory", "episodic_memory", "scratchpad", "triples", "annotations"] as const) {
-			const count = safeCount(db, table);
+		each(["working_memory", "episodic_memory", "scratchpad", "triples", "annotations"] as const, table => {
+			const count = safeCount(db!, table);
 			log("db", `${table}_count`, count === null ? "MISSING" : String(count));
-		}
+		});
 	} catch (error) {
 		log("db", "open_or_inspect", "ERROR", error instanceof Error ? error.message : String(error));
 	} finally {
@@ -147,12 +148,12 @@ export function inspectDatabase(options: DiagnosticOptions = {}): DiagnosticSumm
 	}
 
 	const keyFindings: string[] = [];
-	for (const entry of entries) {
+	each(entries, entry => {
 		if (entry.status === "MISSING") keyFindings.push(`${entry.check} missing`);
 		else if (entry.status === "FAIL" || entry.status === "ERROR") {
 			keyFindings.push(`${entry.check}: ${entry.detail ?? entry.status}`);
 		}
-	}
+	});
 
 	return {
 		checks_total: entries.length,

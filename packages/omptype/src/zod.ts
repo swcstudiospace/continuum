@@ -1,6 +1,7 @@
 import { type OmpErrors, OmpTypeError } from "./errors";
 import { type EmbeddableSchema, embed, type IR, IR_BRAND, type PropIR } from "./ir";
 import { type NarrowContext, type Type, type } from "./type";
+import { each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 interface OptionalSchemaMarker {
 	readonly _optional: true;
@@ -363,7 +364,7 @@ type UnionOutput<Schemas extends readonly ZodLikeSchema<unknown>[]> = SchemaOutp
 
 function objectSchema<const S extends Shape>(shape: S): ZodLikeSchema<ObjectOutput<S>> {
 	const props: PropIR[] = [];
-	for (const key in shape) {
+	each(forInKeys(shape), key => {
 		const member = shape[key];
 		const prop: PropIR = { key, opt: member.isOptional, val: embed(member) };
 		if (member.hasDefault) {
@@ -372,7 +373,7 @@ function objectSchema<const S extends Shape>(shape: S): ZodLikeSchema<ObjectOutp
 			prop.defFactory = typeof member.defaultValue === "function";
 		}
 		props.push(prop);
-	}
+	});
 	return decorateUnknown(schemaFromIR<unknown>({ k: "object", props, extras: "delete" })) as unknown as ZodLikeSchema<
 		ObjectOutput<S>
 	>;
@@ -420,8 +421,11 @@ export function record<Key extends string, Value>(
 		extras: "keep",
 	});
 	const checked = base.narrow((value, ctx: NarrowContext) => {
-		for (const key in value) {
-			if (keySchema(key) instanceof type.errors) return ctx.mustBe("a record with valid string keys");
+		{
+			const walked = first(forInKeys(value), key => {
+				if (keySchema(key) instanceof type.errors) return returning(ctx.mustBe("a record with valid string keys"));
+			});
+			if (walked) return walked.value;
 		}
 		return true;
 	});

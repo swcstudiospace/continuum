@@ -5,10 +5,13 @@
  */
 import rules from "./rules.json";
 import type { CompiledAuthProvider } from "./types";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const providers = rules.auth.providers as readonly CompiledAuthProvider[];
 const byId: Partial<Record<string, CompiledAuthProvider>> = Object.create(null);
-for (const provider of providers) byId[provider.id] = provider;
+each(providers, provider => {
+	byId[provider.id] = provider;
+});
 /** Instants at which a scheduled `disabled … from=` takes effect, ascending. */
 const scheduledDisables = providers
 	.flatMap(p => (p.disabled !== undefined && p.disabledFrom !== undefined ? [p.disabledFrom] : []))
@@ -56,7 +59,14 @@ export function providerDisabledReason(provider: string, now?: number): string |
 /** How many scheduled disables (`disabled … from=`) are in effect at `now`; grows as each instant passes. */
 export function scheduledDisablesInEffect(now = Date.now()): number {
 	let count = 0;
-	while (count < scheduledDisables.length && scheduledDisables[count] <= now) count++;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(count < scheduledDisables.length && scheduledDisables[count] <= now)) return BREAK;
+			count++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
 	return count;
 }
 

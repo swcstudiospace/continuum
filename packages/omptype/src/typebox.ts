@@ -1,6 +1,16 @@
 import { OmpTypeError } from "./errors";
 import type { Def, EmbeddableSchema } from "./ir";
 import { type NarrowContext, type Type as OmpType, type ToJsonSchemaOptions, type } from "./type";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 export interface Meta {
 	title?: string;
@@ -257,9 +267,9 @@ function formatPredicate(format: string): (value: string) => boolean {
 }
 
 function tNumber(opts?: NumberOpts, integer = false): TNumber {
-	for (const key of ["minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf"] as const) {
+	each(["minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf"] as const, key => {
 		checkFiniteOption(key, opts?.[key]);
-	}
+	});
 	if (opts?.multipleOf !== undefined && opts.multipleOf <= 0)
 		throw new OmpTypeError("multipleOf must be greater than zero");
 	let lower: { value: number; exclusive: boolean } | undefined;
@@ -314,7 +324,19 @@ function tNever(opts?: Meta): TNever {
 function tUnion<const E extends readonly AnySchema[]>(schemas: E, opts?: Meta): TUnion<E> {
 	if (schemas.length === 0) return asSchema<Static<E[number]>>(tNever(opts));
 	let result = asRuntime<unknown>(schemas[0]);
-	for (let i = 1; i < schemas.length; i++) result = result.or(schemas[i]);
+	{
+		let cursor = 1;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < schemas.length)) return BREAK;
+			result = result.or(schemas[i]);
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
+	}
 	return asSchema<Static<E[number]>>(applyMeta(result, opts));
 }
 
@@ -328,8 +350,12 @@ function tIntersect<const E extends readonly AnySchema[]>(
 	const validateAll = (): RuntimeType<UnionToIntersection<Static<E[number]>>> => {
 		const base = asRuntime<unknown>(type.raw("unknown"));
 		return base.narrow((value, ctx): value is UnionToIntersection<Static<E[number]>> => {
-			for (const schema of schemas) {
-				if (schema(value) instanceof type.errors) return ctx.mustBe("a value satisfying every intersection member");
+			{
+				const walked = first(schemas, (schema): Returned<boolean> | undefined => {
+					if (schema(value) instanceof type.errors)
+						return returning(ctx.mustBe("a value satisfying every intersection member"));
+				});
+				if (walked) return walked.value;
 			}
 			return true;
 		});
@@ -337,7 +363,19 @@ function tIntersect<const E extends readonly AnySchema[]>(
 	if (schemas.some(schema => schema.hasSteps)) return applyMeta(validateAll(), opts);
 	let result = asRuntime<unknown>(schemas[0]);
 	try {
-		for (let i = 1; i < schemas.length; i++) result = result.and(schemas[i]);
+		{
+			let cursor2 = 1;
+			const spin2 = (i: number, budget2: number): Break | undefined => {
+				if (!(i < schemas.length)) return BREAK;
+				result = result.and(schemas[i]);
+				if (budget2 === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin2(i + 1, budget2 - 1);
+			};
+			unfold(() => spin2(cursor2, 64));
+		}
 	} catch (error) {
 		if (error instanceof OmpTypeError) return applyMeta(validateAll(), opts);
 		throw error;
@@ -352,10 +390,10 @@ function enumValues(values: Record<string, string | number> | readonly (string |
 	if (Array.isArray(values)) return [...values];
 	const result: (string | number)[] = [];
 	const record = values as Record<string, string | number>;
-	for (const key in record) {
+	each(forInKeys(record), key => {
 		const value = record[key];
 		if (!(/^\d+$/.test(key) && typeof value === "string") && !result.includes(value)) result.push(value);
-	}
+	});
 	return result;
 }
 
@@ -377,9 +415,28 @@ function tArray<E extends AnySchema>(item: E, opts?: ArrayOpts): TArray<E> {
 	if (opts?.maxItems !== undefined) schema = schema.atMostLength(opts.maxItems);
 	if (opts?.uniqueItems) {
 		schema = schema.narrow((values, ctx) => {
-			for (let i = 0; i < values.length; i++) {
-				for (let j = i + 1; j < values.length; j++) {
-					if (jsonEqual(values[i], values[j])) return ctx.mustBe("an array with unique items");
+			{
+				let i = 0;
+				{
+					const walked2 = unfold(() => {
+						if (!(i < values.length)) return BREAK;
+						{
+							let j = i + 1;
+							{
+								const walked1 = unfold(() => {
+									if (!(j < values.length)) return BREAK;
+									if (jsonEqual(values[i], values[j]))
+										return returning(ctx.mustBe("an array with unique items"));
+
+									j++;
+								});
+								if (walked1 !== undefined && walked1 !== BREAK) return walked1;
+							}
+						}
+
+						i++;
+					});
+					if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
 				}
 			}
 			return true;
@@ -404,8 +461,23 @@ function tTuple<const E extends readonly AnySchema[]>(items: E, opts?: Meta): TT
 		(value, ctx): value is { -readonly [K in keyof E]: Static<E[K]> } => {
 			if (!Array.isArray(value) || value.length !== items.length)
 				return ctx.mustBe(`a tuple of length ${items.length}`);
-			for (let i = 0; i < items.length; i++)
-				if (items[i](value[i]) instanceof type.errors) return ctx.mustBe(`a valid item at index ${i}`);
+			{
+				let cursor3 = 0;
+				const spin3 = (i: number, budget3: number): Returned<boolean> | Break | undefined => {
+					if (!(i < items.length)) return BREAK;
+					if (items[i](value[i]) instanceof type.errors)
+						return returning(ctx.mustBe(`a valid item at index ${i}`));
+					if (budget3 === 0) {
+						cursor3 = i + 1;
+						return;
+					}
+					return spin3(i + 1, budget3 - 1);
+				};
+				{
+					const walked3 = unfold(() => spin3(cursor3, 64));
+					if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
+				}
+			}
 			return true;
 		},
 	);
@@ -415,7 +487,7 @@ function tTuple<const E extends readonly AnySchema[]>(items: E, opts?: Meta): TT
 function tObject<const P extends Record<string, AnySchema>>(properties: P, opts?: ObjectOpts): TObject<P> {
 	const def: Record<string, Def> = {};
 	const props: Record<string, AnySchema> = {};
-	for (const key in properties) {
+	each(forInKeys(properties), key => {
 		const schema = properties[key];
 		const inner = asRuntime<unknown>(schema)[OPTIONAL_INNER];
 		// A defaulted `Type.Optional(...)` maps to a plain defaulted key:
@@ -424,7 +496,7 @@ function tObject<const P extends Record<string, AnySchema>>(properties: P, opts?
 		const optionalKey = inner !== undefined && !asRuntime<unknown>(inner).hasDefault;
 		def[optionalKey ? `${key}?` : key] = inner ?? schema;
 		props[key] = schema;
-	}
+	});
 	if (opts?.additionalProperties === false) def["+"] = "reject";
 	else if (opts?.additionalProperties && opts.additionalProperties !== true)
 		def["[string]"] = opts.additionalProperties;
@@ -435,8 +507,12 @@ function tObject<const P extends Record<string, AnySchema>>(properties: P, opts?
 
 function tRecord<K extends AnySchema, V extends AnySchema>(key: K, value: V, opts?: Meta): TRecord<K, V> {
 	const base = asRuntime<Record<string, Static<V>>>(type.raw({ "[string]": value })).narrow((record, ctx) => {
-		for (const name in record)
-			if (key(name) instanceof type.errors) return ctx.mustBe("an object with valid record keys");
+		{
+			const walked4 = first(forInKeys(record), name => {
+				if (key(name) instanceof type.errors) return returning(ctx.mustBe("an object with valid record keys"));
+			});
+			if (walked4) return walked4.value;
+		}
 		return true;
 	});
 	return asSchema<Record<Extract<Static<K>, PropertyKey>, Static<V>>>(applyMeta(base, opts));
@@ -464,17 +540,18 @@ function requireObject(schema: AnySchema, operation: string): ObjectInfo {
 function tPartial<P extends Record<string, AnySchema>>(schema: TObject<P>): TTyped<Partial<ObjectStatic<P>>> {
 	const info = requireObject(schema, "Partial");
 	const props: Record<string, AnySchema> = {};
-	for (const key in info.props)
+	each(forInKeys(info.props), key => {
 		props[key] = asRuntime<unknown>(info.props[key])[OPTIONAL_INNER] ? info.props[key] : tOptional(info.props[key]);
+	});
 	return asSchema<Partial<ObjectStatic<P>>>(tObject(props, { additionalProperties: info.additionalProperties }));
 }
 
 function tRequired<P extends Record<string, AnySchema>>(schema: TObject<P>): TObject<RequiredProps<P>> {
 	const info = requireObject(schema, "Required");
 	const props: Record<string, AnySchema> = {};
-	for (const key in info.props) {
+	each(forInKeys(info.props), key => {
 		props[key] = asRuntime<unknown>(info.props[key])[OPTIONAL_INNER] ?? info.props[key];
-	}
+	});
 	return asSchema<ObjectStatic<RequiredProps<P>>>(tObject(props, { additionalProperties: info.additionalProperties }));
 }
 
@@ -484,7 +561,9 @@ function tPick<P extends Record<string, AnySchema>, const K extends readonly (ke
 ): TObject<Pick<P, K[number]>> {
 	const info = requireObject(schema, "Pick");
 	const props: Record<string, AnySchema> = {};
-	for (const key of keys) if (typeof key === "string" && info.props[key]) props[key] = info.props[key];
+	each(keys, key => {
+		if (typeof key === "string" && info.props[key]) props[key] = info.props[key];
+	});
 	return asSchema<ObjectStatic<Pick<P, K[number]>>>(
 		tObject(props, { additionalProperties: info.additionalProperties }),
 	);
@@ -497,7 +576,9 @@ function tOmit<P extends Record<string, AnySchema>, const K extends readonly (ke
 	const info = requireObject(schema, "Omit");
 	const omitted = new Set<PropertyKey>(keys);
 	const props: Record<string, AnySchema> = {};
-	for (const key in info.props) if (!omitted.has(key)) props[key] = info.props[key];
+	each(forInKeys(info.props), key => {
+		if (!omitted.has(key)) props[key] = info.props[key];
+	});
 	return asSchema<ObjectStatic<Omit<P, K[number]>>>(
 		tObject(props, { additionalProperties: info.additionalProperties }),
 	);
@@ -508,7 +589,9 @@ function tComposite<const E extends readonly TObject<Record<string, AnySchema>>[
 	opts?: ObjectOpts,
 ): TTyped<UnionToIntersection<Static<E[number]>>> {
 	const props: Record<string, AnySchema> = {};
-	for (const schema of schemas) Object.assign(props, requireObject(schema, "Composite").props);
+	each(schemas, schema => {
+		Object.assign(props, requireObject(schema, "Composite").props);
+	});
 	return asSchema<UnionToIntersection<Static<E[number]>>>(tObject(props, opts));
 }
 

@@ -2,6 +2,8 @@
  * Constants for OpenAI Codex (ChatGPT OAuth) backend
  */
 
+import { type Returned, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
+
 export const CODEX_BASE_URL = "https://chatgpt.com/backend-api";
 
 const OFFICIAL_CODEX_URL = new URL(CODEX_BASE_URL);
@@ -132,13 +134,19 @@ export function getCodexResidency(accessToken: string): string | undefined {
 		const auth = payload[JWT_CLAIM_PATH] as
 			| { chatgpt_data_residency?: unknown; chatgpt_compute_residency?: unknown }
 			| undefined;
-		for (const claim of [auth?.chatgpt_data_residency, auth?.chatgpt_compute_residency]) {
-			if (typeof claim !== "string") continue;
-			const residency = claim.trim();
-			if (residency.length === 0) continue;
-			// The first present claim is authoritative, so an unconstrained data
-			// residency is not overridden by a compute residency.
-			return residency.toLowerCase() === CODEX_UNCONSTRAINED_RESIDENCY ? undefined : residency;
+		{
+			const walked = first(
+				[auth?.chatgpt_data_residency, auth?.chatgpt_compute_residency],
+				(claim): Returned<string | undefined> | undefined => {
+					if (typeof claim !== "string") return;
+					const residency = claim.trim();
+					if (residency.length === 0) return;
+					// The first present claim is authoritative, so an unconstrained data
+					// residency is not overridden by a compute residency.
+					return returning(residency.toLowerCase() === CODEX_UNCONSTRAINED_RESIDENCY ? undefined : residency);
+				},
+			);
+			if (walked) return walked.value;
 		}
 		return undefined;
 	} catch {
@@ -158,8 +166,11 @@ export function applyCodexResidencyHeader(headers: Headers | Record<string, stri
 		if (residency) headers.set(headerName, residency);
 		return;
 	}
-	for (const configuredName in headers) {
-		if (configuredName.toLowerCase() === headerName) return;
+	{
+		const walked1 = first(forInKeys(headers), configuredName => {
+			if (configuredName.toLowerCase() === headerName) return returning(undefined);
+		});
+		if (walked1) return walked1.value;
 	}
 	const residency = getCodexResidency(accessToken);
 	if (residency) headers[headerName] = residency;

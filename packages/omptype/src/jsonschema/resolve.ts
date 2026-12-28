@@ -11,6 +11,7 @@
 import { OmpTypeError } from "../errors";
 import { parseLocalRefPointer } from "../local-ref";
 import { subschemaKind } from "./subschema-keywords";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Keyword semantics: draft 2020-12, 2019-09 (array `items`, no `$dynamicRef`), or 7 (also 4/6). */
 export type Draft = "2020-12" | "2019-09" | "7";
@@ -66,10 +67,10 @@ export class Registry {
 	constructor(draft: Draft, documents: Readonly<Record<string, unknown>> | undefined) {
 		this.#draft = draft;
 		if (documents === undefined) return;
-		for (const key in documents) {
+		each(forInKeys(documents), key => {
 			const uri = stripFragment(parseUri(key) ?? key);
 			this.#pending.set(uri, documents[key]);
-		}
+		});
 	}
 
 	/** Index `schema` as the root document and return its target. */
@@ -134,7 +135,7 @@ export class Registry {
 		if (tokens === undefined) throw new OmpTypeError(`invalid $ref: ${ref}`);
 		let node: unknown = resource.root;
 		let location = this.#locations.get(resource.root)!;
-		for (const token of tokens) {
+		each(tokens, token => {
 			if (Array.isArray(node)) {
 				if (!/^(?:0|[1-9]\d*)$/.test(token) || Number(token) >= node.length) {
 					throw new OmpTypeError(`unresolved $ref: ${ref}`);
@@ -146,7 +147,7 @@ export class Registry {
 				throw new OmpTypeError(`unresolved $ref: ${ref}`);
 			}
 			if (typeof node === "object" && node !== null) location = this.#locations.get(node) ?? location;
-		}
+		});
 		return { schema: node, location };
 	}
 
@@ -166,12 +167,12 @@ export class Registry {
 	}
 
 	#indexPending(): void {
-		for (const [uri, document] of this.#pending) {
+		each(this.#pending, ([uri, document]) => {
 			this.#pending.delete(uri);
 			if (typeof document === "object" && document !== null && !this.#resources.has(uri)) {
 				this.#addDocument(uri, document);
 			}
-		}
+		});
 	}
 
 	#addDocument(retrieval: string, root: object): Target {
@@ -216,12 +217,12 @@ export class Registry {
 		const vocabularies = metaSchema.$vocabulary;
 		if (typeof vocabularies !== "object" || vocabularies === null) return parent;
 		let vocab = 0;
-		for (const vocabulary in vocabularies) {
+		each(forInKeys(vocabularies), vocabulary => {
 			const name = vocabulary.slice(vocabulary.lastIndexOf("/") + 1);
 			vocab |= VOCABULARIES[name] ?? 0;
 			// Draft 2019-09 kept the unevaluated keywords in its applicator vocabulary.
 			if (name === "applicator" && vocabulary.includes("/2019-09/")) vocab |= VOCAB_UNEVALUATED;
-		}
+		});
 		return { draft: parent?.draft ?? "2020-12", vocab };
 	}
 
@@ -263,17 +264,22 @@ export class Registry {
 				location.resource.dynamicAnchors.set(dynamicAnchor, schema);
 			}
 		}
-		for (const keyword in schema) {
+		each(forInKeys(schema), keyword => {
 			const kind = subschemaKind(keyword);
-			if (kind === undefined) continue;
+			if (kind === undefined) return;
 			const value = schema[keyword];
 			if (kind === "schemas") {
-				if (Array.isArray(value)) for (const item of value) this.#index(item, location);
+				if (Array.isArray(value))
+					each(value, item => {
+						this.#index(item, location);
+					});
 				else this.#index(value, location);
 			} else if (typeof value === "object" && value !== null && !Array.isArray(value)) {
-				for (const key in value) this.#index((value as Record<string, unknown>)[key], location);
+				each(forInKeys(value), key => {
+					this.#index((value as Record<string, unknown>)[key], location);
+				});
 			}
-		}
+		});
 	}
 
 	/** The document root's own `$id` names the same resource as its retrieval URI. */

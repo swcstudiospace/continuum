@@ -19,6 +19,16 @@ import { DEVIN_DEFAULT_BASE_URL } from "../wire/devin";
 import { unionAccountCatalogs } from "./account-access";
 import { toModelSpec } from "./bundled-references";
 import { resolveModelCacheProviderId } from "./cache-provider-id";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 // ---------------------------------------------------------------------------
 // OpenAI Codex
@@ -106,16 +116,22 @@ function unionCodexModels(
 	results: readonly { accountId: string | undefined; result: CodexModelDiscoveryResult | null }[],
 ): ModelSpec<"openai-codex-responses">[] | null {
 	const catalogs: ModelSpec<"openai-codex-responses">[][] = [];
-	for (const { accountId, result } of results) {
-		if (!result) return null;
-		if (result.rejectedStatus !== undefined) {
-			logger.warn("Codex model discovery skipped an account denied by the backend", {
-				accountId,
-				status: result.rejectedStatus,
-			});
-			continue;
-		}
-		catalogs.push(result.models);
+	{
+		const walked = first(
+			results,
+			({ accountId, result }): Returned<ModelSpec<"openai-codex-responses">[] | null> | undefined => {
+				if (!result) return returning(null);
+				if (result.rejectedStatus !== undefined) {
+					logger.warn("Codex model discovery skipped an account denied by the backend", {
+						accountId,
+						status: result.rejectedStatus,
+					});
+					return;
+				}
+				catalogs.push(result.models);
+			},
+		);
+		if (walked) return walked.value;
 	}
 	return catalogs.length > 0 ? unionAccountCatalogs(catalogs) : null;
 }
@@ -249,9 +265,15 @@ const GITLAB_DUO_MODEL_IDENTITIES: Readonly<Record<string, GitLabDuoModelIdentit
 export function resolveGitLabDuoModelIdentity(modelId: string): GitLabDuoModelIdentity | undefined {
 	const direct = GITLAB_DUO_MODEL_IDENTITIES[modelId];
 	if (direct) return direct;
-	for (const alias in GITLAB_DUO_MODEL_IDENTITIES) {
-		const identity = GITLAB_DUO_MODEL_IDENTITIES[alias];
-		if (identity?.upstreamModelId === modelId) return identity;
+	{
+		const walked1 = first(
+			forInKeys(GITLAB_DUO_MODEL_IDENTITIES),
+			(alias): Returned<GitLabDuoModelIdentity | undefined> | undefined => {
+				const identity = GITLAB_DUO_MODEL_IDENTITIES[alias];
+				if (identity?.upstreamModelId === modelId) return returning(identity);
+			},
+		);
+		if (walked1) return walked1.value;
 	}
 	return undefined;
 }
@@ -261,9 +283,15 @@ function gitLabDuoDisplayName(alias: string): string {
 	const family = parts.shift();
 	if (!family) return alias;
 	const numeric: string[] = [];
-	while (parts[0] !== undefined && /^\d+$/.test(parts[0])) {
-		const part = parts.shift();
-		if (part !== undefined) numeric.push(part);
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(parts[0] !== undefined && /^\d+$/.test(parts[0]))) return BREAK;
+			const part = parts.shift();
+			if (part !== undefined) numeric.push(part);
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	const familyName = family === "gpt" ? "GPT" : `${family[0]?.toUpperCase() ?? ""}${family.slice(1)}`;
 	const version = numeric.length > 0 ? `${family === "gpt" ? "-" : " "}${numeric.join(".")}` : "";
@@ -273,9 +301,9 @@ function gitLabDuoDisplayName(alias: string): string {
 
 export function getGitLabDuoModels(): Model<Api>[] {
 	const models: Model<Api>[] = [];
-	for (const alias in GITLAB_DUO_MODEL_IDENTITIES) {
+	each(forInKeys(GITLAB_DUO_MODEL_IDENTITIES), alias => {
 		const identity = GITLAB_DUO_MODEL_IDENTITIES[alias];
-		if (!identity) continue;
+		if (!identity) return;
 		const reference = getBundledModel(identity.referenceProvider, identity.referenceModelId);
 		if (!reference) {
 			throw new Error(
@@ -296,7 +324,7 @@ export function getGitLabDuoModels(): Model<Api>[] {
 				baseUrl: route === "anthropic-messages" ? GITLAB_DUO_ANTHROPIC_BASE_URL : GITLAB_DUO_OPENAI_BASE_URL,
 			}),
 		);
-	}
+	});
 	return models;
 }
 
@@ -535,14 +563,17 @@ export function kiroModelManagerOptions(config: KiroModelManagerConfig = {}): Mo
 						const rosters = await Promise.all(accounts.map(account => discover(account.apiKey)));
 						const tagAccess = accounts.every(account => account.accountKey !== undefined);
 						const catalogs: ModelSpec<"kiro-api">[][] = [];
-						for (const [i, models] of rosters.entries()) {
-							if (!models) return null;
-							const accountKey = accounts[i].accountKey;
-							catalogs.push(
-								tagAccess && accountKey !== undefined
-									? models.map(model => ({ ...model, accountAccess: { [accountKey]: {} } }))
-									: models,
-							);
+						{
+							const walked2 = first(rosters.entries(), ([i, models]) => {
+								if (!models) return returning(null);
+								const accountKey = accounts[i].accountKey;
+								catalogs.push(
+									tagAccess && accountKey !== undefined
+										? models.map(model => ({ ...model, accountAccess: { [accountKey]: {} } }))
+										: models,
+								);
+							});
+							if (walked2) return walked2.value;
 						}
 						return unionAccountCatalogs(catalogs);
 					},

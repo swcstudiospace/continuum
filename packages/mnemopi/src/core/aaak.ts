@@ -1,3 +1,5 @@
+import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
+
 export const CATEGORY_MAP = {
 	PREFERENCE: "PREF",
 	TRAIT: "TRAIT",
@@ -95,29 +97,32 @@ function replaceAllLiteral(text: string, pattern: string, replacement: string): 
 }
 
 export function applyCategoryPrefixes(text: string): string {
-	for (const rawFull in CATEGORY_MAP) {
-		const full = rawFull as keyof typeof CATEGORY_MAP;
-		const prefix = `${full}: `;
-		if (text.startsWith(prefix)) {
-			return text.replace(prefix, `${CATEGORY_MAP[full]}|`);
-		}
+	{
+		const walked = first(forInKeys(CATEGORY_MAP), (rawFull): Returned<string> | undefined => {
+			const full = rawFull as keyof typeof CATEGORY_MAP;
+			const prefix = `${full}: `;
+			if (text.startsWith(prefix)) {
+				return returning(text.replace(prefix, `${CATEGORY_MAP[full]}|`));
+			}
+		});
+		if (walked) return walked.value;
 	}
 	return text;
 }
 
 export function applyPhrases(text: string): string {
 	let result = text;
-	for (const [pattern, shorthand] of PHRASE_PATTERNS) {
+	each(PHRASE_PATTERNS, ([pattern, shorthand]) => {
 		result = result.replace(pattern, shorthand);
-	}
+	});
 	return result;
 }
 
 export function applyStructural(text: string): string {
 	let result = text;
-	for (const [pattern, replacement] of STRUCTURAL_REPLACEMENTS) {
+	each(STRUCTURAL_REPLACEMENTS, ([pattern, replacement]) => {
 		result = replaceAllLiteral(result, pattern, replacement);
-	}
+	});
 	return result;
 }
 
@@ -139,9 +144,9 @@ export function encode(text: string): string {
 	result = applyPhrases(result);
 	result = applyStructural(result);
 	result = compactParens(result);
-	for (const [pattern, shorthand] of STATUS_SHORTHANDS) {
+	each(STATUS_SHORTHANDS, ([pattern, shorthand]) => {
 		result = result.replace(pattern, shorthand);
-	}
+	});
 	return result.trim();
 }
 

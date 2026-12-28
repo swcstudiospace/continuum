@@ -1,3 +1,5 @@
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+
 export const SYNONYM_GROUPS = {
 	database: ["db", "datastore", "data_store"],
 	password: ["pass", "pwd", "passwd", "credential", "secret", "token"],
@@ -151,11 +153,13 @@ const WORD_TO_CANONICAL = buildReverseMap();
 
 function buildReverseMap(): ReadonlyMap<string, Canonical> {
 	const reverse = new Map<string, Canonical>();
-	for (const canonical in SYNONYM_GROUPS) {
+	each(forInKeys(SYNONYM_GROUPS), canonical => {
 		const key = canonical as Canonical;
 		reverse.set(key, key);
-		for (const synonym of SYNONYM_GROUPS[key]) reverse.set(synonym, key);
-	}
+		each(SYNONYM_GROUPS[key], synonym => {
+			reverse.set(synonym, key);
+		});
+	});
 	return reverse;
 }
 

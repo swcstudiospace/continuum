@@ -8,6 +8,7 @@ import { BeamMemory } from "./core/beam";
 import type { ImportStats, RecallResult } from "./core/beam/types";
 import { runDiagnostics } from "./diagnose";
 import { main as runMcpMain } from "./mcp-server";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface CliIo {
 	write(data: string): void;
@@ -198,7 +199,7 @@ export const cmdRecall: CommandHandler = async (args, context) => {
 	try {
 		const results = await memory.recall(query, topK);
 		out(context, `\nResults for: ${query}\n`);
-		for (const result of results) {
+		each(results, result => {
 			const content = result.content ?? "";
 			const score = typeof result.score === "number" ? result.score : 0;
 			out(context, `  ID: ${result.id ?? "?"}`);
@@ -206,7 +207,7 @@ export const cmdRecall: CommandHandler = async (args, context) => {
 			out(context, `  Score: ${score.toFixed(3)}`);
 			if ((result as RecallResult & { entity_match?: unknown }).entity_match) out(context, "  [entity match]");
 			out(context);
-		}
+		});
 		return 0;
 	} finally {
 		if (owned) memory.close();
@@ -265,10 +266,10 @@ export const cmdScratchpad: CommandHandler = (args, context) => {
 	const subcmd = args[0];
 	return withMemory(context, memory => {
 		if (subcmd === "read") {
-			for (const item of memory.scratchpadRead() as Array<{ id?: string; content?: string }>) {
+			each(memory.scratchpadRead() as Array<{ id?: string; content?: string }>, item => {
 				out(context, `  ID: ${item.id ?? "?"}`);
 				out(context, `  Content: ${item.content ?? ""}`);
-			}
+			});
 			return 0;
 		}
 		if (subcmd === "write") {
@@ -293,7 +294,9 @@ export const cmdBank: CommandHandler = (args, context) => {
 	try {
 		if (subcmd === "list") {
 			out(context, "\nMemory Banks:\n");
-			for (const bank of manager.listBanks()) out(context, `  - ${bank}`);
+			each(manager.listBanks(), bank => {
+				out(context, `  - ${bank}`);
+			});
 			return 0;
 		}
 		if (subcmd === "create") {
@@ -327,7 +330,9 @@ export const cmdDiagnose: CommandHandler = (_args, context) => {
 	out(context, `  Checks passed: ${result.checks_passed}/${result.checks_total}`);
 	if (result.key_findings.length > 0) {
 		out(context, "\n  Key findings:");
-		for (const finding of result.key_findings) out(context, `    - ${finding}`);
+		each(result.key_findings, finding => {
+			out(context, `    - ${finding}`);
+		});
 	} else {
 		out(context, "\n  No issues detected");
 	}
