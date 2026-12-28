@@ -40,6 +40,8 @@ interface Facts {
 	breaks: boolean;
 	continues: boolean;
 	awaits: boolean;
+	/** A `for…of`/`for…in` binding pattern awaits: a callback parameter cannot. */
+	bindingAwaits: boolean;
 	yields: boolean;
 	labels: boolean;
 }
@@ -114,6 +116,16 @@ function walk(node: ts.Node, visit: (child: ts.Node) => boolean): void {
 	});
 }
 
+/** Whether evaluating `node` itself awaits, not merely a function it creates. */
+function evaluatesAwait(node: ts.Node): boolean {
+	let found = ts.isAwaitExpression(node);
+	walk(node, child => {
+		found ||= ts.isAwaitExpression(child);
+		return !found && !ts.isFunctionLike(child);
+	});
+	return found;
+}
+
 function declaredNames(source: ts.SourceFile): Set<string> {
 	const names = new Set<string>();
 	walk(source, node => {
@@ -139,6 +151,7 @@ function analyze(loop: ts.IterationStatement): Facts {
 		breaks: false,
 		continues: false,
 		awaits: false,
+		bindingAwaits: false,
 		yields: false,
 		labels: ts.isLabeledStatement(loop.parent),
 	};
@@ -159,6 +172,10 @@ function analyze(loop: ts.IterationStatement): Facts {
 		if (ts.isYieldExpression(node)) facts.yields = true;
 		node.forEachChild(child => scan(child, nestedLoop || isLoop(node), nestedSwitch || ts.isSwitchStatement(node)));
 	};
+	if (ts.isForOfStatement(loop) || ts.isForInStatement(loop)) {
+		scan(loop.initializer, false, false);
+		facts.bindingAwaits = facts.awaits && ts.isVariableDeclarationList(loop.initializer);
+	}
 	scan(loop.statement, false, false);
 	const header: (ts.Node | undefined)[] = ts.isForStatement(loop)
 		? [loop.condition, loop.incrementor]
@@ -445,25 +462,38 @@ function marksIdle(edit: Edit, node: ts.Node): boolean {
 	return found;
 }
 
+/** The statements, or `switch` clauses, that `node` runs in order. */
+function sequenceOf(node: ts.Node): ts.NodeArray<ts.Node> | undefined {
+	if (ts.isCaseBlock(node)) return node.clauses;
+	if (ts.isBlock(node) || ts.isSourceFile(node) || ts.isModuleBlock(node) || ts.isCaseOrDefaultClause(node)) {
+		return node.statements;
+	}
+	return undefined;
+}
+
 /**
- * An async loop followed by an idle mark: a walk runs it a few microtasks after the last check, so a producer
- * in that gap would see the drain busy and never restart it.
+ * An async loop followed by an idle mark, in its own block or any enclosing one of its function: a walk runs the
+ * mark a few microtasks after the last check, so a producer in that gap would see the drain busy and never restart it.
  */
 function strandsProducers(edit: Edit, loop: ts.IterationStatement): boolean {
-	const siblings = ts.isBlock(loop.parent) ? loop.parent.statements : undefined;
-	const after = siblings?.slice(siblings.indexOf(loop as ts.Statement) + 1) ?? [];
-	if (after.some(statement => marksIdle(edit, statement))) return true;
 	let current: ts.Node = loop;
-	let guarded = false;
+	let stranded = false;
 	unfold(() => {
-		if (!current.parent || ts.isFunctionLike(current.parent)) return true;
-		current = current.parent;
-		if (ts.isTryStatement(current) && current.finallyBlock && marksIdle(edit, current.finallyBlock)) {
-			guarded = true;
+		const parent: ts.Node | undefined = current.parent;
+		if (!parent || ts.isFunctionLike(current)) return true;
+		const sequence = sequenceOf(parent);
+		// `marksIdle` reads the node and every sibling after it.
+		const next = sequence?.[sequence.indexOf(current) + 1];
+		if (
+			(next && marksIdle(edit, next)) ||
+			(ts.isTryStatement(parent) && parent.finallyBlock && marksIdle(edit, parent.finallyBlock))
+		) {
+			stranded = true;
 			return true;
 		}
+		current = parent;
 	});
-	return guarded;
+	return stranded;
 }
 
 /** Whether a `var` declared by the loop would be read by its function after the loop. */
@@ -581,6 +611,7 @@ function emitLoop(edit: Edit, loop: ts.IterationStatement, ctx: Ctx): string {
 		let prefix = "";
 		if (ts.isVariableDeclarationList(initializer)) {
 			if (initializer.flags & ts.NodeFlags.Using) return manual(edit, loop, ctx, "disposes its binding");
+			if (facts.bindingAwaits) return manual(edit, loop, ctx, "awaits in its binding");
 			const declaration = initializer.declarations[0]!;
 			const unread = ts.isIdentifier(declaration.name) && !references(loop.statement, declaration.name.text);
 			params = unread
@@ -588,7 +619,9 @@ function emitLoop(edit: Edit, loop: ts.IterationStatement, ctx: Ctx): string {
 				: textOf(edit, declaration.name) + (declaration.type ? `: ${textOf(edit, declaration.type)}` : "");
 		} else {
 			params = fresh(edit, "walkedItem");
-			prefix = `\n${textOf(edit, initializer)} = ${params};`;
+			const assignment = `${textOf(edit, initializer)} = ${params}`;
+			// A statement opening with `{` would parse as a block.
+			prefix = assignment.startsWith("{") ? `\n(${assignment});` : `\n${assignment};`;
 		}
 		const expression = emit(edit, loop.expression, ctx).trim();
 		const items = ts.isForInStatement(loop) ? `${use(edit, "forInKeys")}(${expression})` : expression;
@@ -673,7 +706,10 @@ function emitFor(edit: Edit, loop: ts.ForStatement, ctx: Ctx, facts: Facts, anno
 			if (!body.includes("\u0000")) {
 				const read = references(condition!, counter.name) || references(statement, counter.name);
 				const params = read ? counter.param : `_${counter.param}`;
-				return wrap(spin(edit, ctx, stops, type, true, { params, initial: counter.seed, body }));
+				// The seed is passed inside unfold's synchronous arrow, so an awaiting one is evaluated first.
+				const awaiting = initializer !== undefined && evaluatesAwait(initializer);
+				const walkOnce = spin(edit, ctx, stops, type, true, { params, initial: awaiting ? cursor : counter.seed, body });
+				return wrap(awaiting ? `const ${cursor} = ${counter.seed};\n${walkOnce}` : walkOnce);
 			}
 			const walk = spin(edit, ctx, stops, type, true, {
 				params: `${counter.param}, ${budget}: number`,

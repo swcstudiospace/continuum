@@ -68,19 +68,21 @@ jobs:
            env:
               HASH: ${{ hashFiles('Cargo.toml', 'Cargo.lock', 'MODULE.bazel', 'MODULE.bazel.lock', 'rust-toolchain.toml', 'rustfmt.toml', '.bazelrc', '.bazelignore', '.bazelversion', 'bazel/**', 'crates/**', 'BUILD.bazel') }}
            run: echo "value=natives-linux-x64-$HASH" >> "$GITHUB_OUTPUT"
-         # A full addon build takes about an hour here, so every run with the
-         # same native sources, on any branch, reuses the first one's artifact.
+         # A full addon build takes about an hour here, so a run with the same
+         # native sources reuses an earlier one's artifact.
          - name: Reuse the addon an earlier run built
            id: reuse
            env:
               GH_TOKEN: ${{ github.token }}
               NAME: ${{ steps.key.outputs.value }}
               REPOSITORY_ID: ${{ github.repository_id }}
+              BRANCH: ${{ github.head_ref || github.ref_name }}
            run: |
               set -euo pipefail
-              # Only runs of this repository may supply binaries, never a fork's.
-              run_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$NAME&per_page=30" \
-                 --jq "[.artifacts[] | select((.expired | not) and .workflow_run.head_repository_id == $REPOSITORY_ID)][0].workflow_run.id // empty")
+              # Only binaries built on main or on this run's own branch, in this
+              # repository: any other branch could upload anything under this name.
+              run_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$NAME&per_page=100" \
+                 --jq "[.artifacts[] | select((.expired | not) and .workflow_run.head_repository_id == $REPOSITORY_ID and (.workflow_run.head_branch == \"main\" or .workflow_run.head_branch == env.BRANCH))][0].workflow_run.id // empty")
               if [ -n "$run_id" ]; then
                  gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name "$NAME" --dir ci-natives
                  echo "hit=true" >> "$GITHUB_OUTPUT"

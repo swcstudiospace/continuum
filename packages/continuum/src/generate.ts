@@ -38,10 +38,27 @@ class Steps<T, R> {
 		this.#dispose?.();
 	}
 
-	next(): IteratorResult<T, R> {
-		if (this.#finished) return end(undefined as R);
+	/** Marks the generator executing; like a native one, it refuses reentry from its own step or `dispose`. */
+	#enter(): void {
 		if (this.#running) throw new TypeError("Generator is already running");
 		this.#running = true;
+	}
+
+	#close(): void {
+		this.#enter();
+		try {
+			this.#finish();
+		} finally {
+			this.#running = false;
+		}
+	}
+
+	next(): IteratorResult<T, R> {
+		this.#enter();
+		if (this.#finished) {
+			this.#running = false;
+			return end(undefined as R);
+		}
 		try {
 			const result = unfold(this.#step);
 			if (result.done) this.#finish();
@@ -55,12 +72,12 @@ class Steps<T, R> {
 	}
 
 	return(value: R): IteratorReturnResult<R> {
-		this.#finish();
+		this.#close();
 		return { done: true, value };
 	}
 
 	throw(error: unknown): never {
-		this.#finish();
+		this.#close();
 		throw error;
 	}
 

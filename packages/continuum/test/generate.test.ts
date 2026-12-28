@@ -38,6 +38,34 @@ describe("generate", () => {
 	});
 });
 
+describe("generate reentrancy", () => {
+	it("refuses next, return and throw from its own step, as a native generator does", () => {
+		const errors: unknown[] = [];
+		const sequence: Generator<number> = generate<number>(() => {
+			[() => sequence.next(), () => sequence.return(undefined), () => sequence.throw(new Error("x"))].forEach(call => {
+				try {
+					call();
+				} catch (error) {
+					errors.push(error);
+				}
+			});
+			return emit(1);
+		});
+		expect(sequence.next()).toEqual({ done: false, value: 1 });
+		expect(errors.map(error => (error as Error).constructor)).toEqual([TypeError, TypeError, TypeError]);
+		expect(sequence.return(undefined).done).toBe(true);
+	});
+
+	it("refuses reentry from dispose while closing", () => {
+		const sequence: Generator<number> = generate<number>(
+			() => emit(1),
+			() => void sequence.next(),
+		);
+		expect(() => sequence.return(undefined)).toThrow(TypeError);
+		expect(sequence.next()).toEqual({ done: true, value: undefined });
+	});
+});
+
 describe("flatMapLazy", () => {
 	it("expands lazily, filtering with empty results, and closes the source early", () => {
 		let pulled = 0;
@@ -71,7 +99,7 @@ describe("generateAsync", () => {
 		);
 		const [first, second] = await Promise.all([sequence.next(), sequence.next()]);
 		expect([first.value, second.value]).toEqual([0, 1]);
-		await sequence.return();
+		await sequence.return(undefined);
 		expect(closed).toBe(true);
 		expect(await sequence.next()).toEqual({ done: true, value: undefined });
 	});

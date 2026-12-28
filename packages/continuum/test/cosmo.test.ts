@@ -21,6 +21,22 @@ describe("Cosmo", () => {
 		expect(JSON.parse(JSON.stringify(records)).every(isTransitionRecord)).toBe(true);
 	});
 
+	it("rejects stored values with missing or unknown fields", () => {
+		const { records, cosmo } = graph();
+		cosmo.open("call:a").advance("ACTIVATE", { tool: "bash" });
+		const valid = records[0]!;
+		const invalid = [
+			{ ...valid, from: undefined },
+			{ ...valid, at: undefined },
+			{ ...valid, event: "FINISH" },
+			{ ...valid, to: "toString" },
+			{ ...valid, data: null },
+			{ ...valid, data: { decision: "maybe" } },
+			{ ...valid, data: { receipt: { decision: "allow" } } },
+		];
+		expect(invalid.filter(isTransitionRecord)).toEqual([]);
+	});
+
 	it("refuses to land without evidence and records nothing for it", () => {
 		const { records, cosmo } = graph();
 		const node = cosmo.open("call:a");

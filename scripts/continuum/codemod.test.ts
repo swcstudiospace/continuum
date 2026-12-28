@@ -380,6 +380,91 @@ describe("loop codemod", () => {
 		expect(result.output).toBe(drain);
 	});
 
+	it("parenthesizes a destructuring assignment target, so the block still parses", async () => {
+		const source = [
+			"export function collect(log: string[]): void {",
+			"\tlet id = 0;",
+			"\tconst box = { last: 0 };",
+			"\tfor ({ id } of [{ id: 1 }, { id: 2 }]) log.push(`${id}`);",
+			"\tfor ({ id: box.last } of [{ id: 3 }]) log.push(`${box.last}`);",
+			"\tfor ([id] of [[4]]) log.push(`${id}`);",
+			"}",
+		].join("\n");
+		const rewritten = transform("patterns.ts", source);
+		expect(rewritten.manual).toEqual([]);
+		const log: string[] = [];
+		// The loaded module is the fixture above.
+		const program = (await load(rewritten.output)) as unknown as { collect(log: string[]): void };
+		program.collect(log);
+		expect(log).toEqual(["1", "2", "3", "4"]);
+	});
+
+	it("reports a binding pattern that awaits, which no callback parameter can", () => {
+		const source = "async function f(xs: object[]) { for (const { x = await load() } of xs) log(x); }\n";
+		const result = transform("b.ts", source);
+		expect(result.manual).toEqual(["b.ts:1 awaits in its binding"]);
+		expect(result.output).toBe(source);
+	});
+
+	it("awaits in an assignment pattern's default inside an async callback", async () => {
+		const source = [
+			"export async function fill(log: string[]): Promise<void> {",
+			"\tlet x = '';",
+			"\tfor ({ x = await Promise.resolve('d') } of [{}, { x: 'a' }]) log.push(x);",
+			"}",
+		].join("\n");
+		const rewritten = transform("defaults.ts", source);
+		expect(rewritten.manual).toEqual([]);
+		const log: string[] = [];
+		// The loaded module is the fixture above.
+		const program = (await load(rewritten.output)) as unknown as { fill(log: string[]): Promise<void> };
+		await program.fill(log);
+		expect(log).toEqual(["d", "a"]);
+	});
+
+	it("awaits a counter's seed outside the synchronous step of a single-turn walk", async () => {
+		const source = [
+			"export async function firstFrom(rows: string[]): Promise<string[]> {",
+			"\tconst seen: string[] = [];",
+			"\tfor (let i = await Promise.resolve(1); i < rows.length; i++) {",
+			"\t\tseen.push(rows[i]!);",
+			"\t\tbreak;",
+			"\t}",
+			"\treturn seen;",
+			"}",
+		].join("\n");
+		const rewritten = transform("seed.ts", source);
+		expect(rewritten.manual).toEqual([]);
+		// The loaded module is the fixture above.
+		const program = (await load(rewritten.output)) as unknown as { firstFrom(rows: string[]): Promise<string[]> };
+		expect(await program.firstFrom(["a", "b", "c"])).toEqual(["b"]);
+	});
+
+	it("leaves a drain loop whose idle reset follows an enclosing block", () => {
+		const nested = [
+			"async function pump(q: Q, on: boolean) {",
+			"\tif (on) {",
+			"\t\twhile (q.items.length) await write(q.items.shift());",
+			"\t}",
+			"\tq.busy = false;",
+			"}",
+		].join("\n");
+		const unbraced = [
+			"async function pump(q: Q, mode: number) {",
+			"\tswitch (mode) {",
+			"\t\tcase 1:",
+			"\t\t\tif (q) while (q.items.length) await write(q.items.shift());",
+			"\t}",
+			"\tq.busy = false;",
+			"}",
+		].join("\n");
+		[nested, unbraced].forEach(source => {
+			const result = transform("p.ts", source);
+			expect(result.manual).toHaveLength(1);
+			expect(result.output).toBe(source);
+		});
+	});
+
 	it("reports loops it cannot rewrite and keeps them", () => {
 		const generator = "function* g(xs: number[]) { for (const x of xs) { yield x * 2; } }\n";
 		const labelled = "outer: for (const a of [1]) { for (const b of [2]) { continue outer; } }\n";
