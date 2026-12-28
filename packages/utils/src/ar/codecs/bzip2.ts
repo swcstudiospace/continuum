@@ -1,5 +1,6 @@
 import { ArchiveError, toArchiveError } from "../error";
 import { BoundedOutput } from "./bounded-output";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const BLOCK_MAGIC = [0x31, 0x41, 0x59, 0x26, 0x53, 0x59] as const;
 const STREAM_END_MAGIC = [0x17, 0x72, 0x45, 0x38, 0x50, 0x90] as const;
@@ -38,12 +39,31 @@ const CRC_TABLE = makeCrcTable();
 
 function makeCrcTable(): Uint32Array {
 	const table = new Uint32Array(256);
-	for (let index = 0; index < table.length; index++) {
-		let value = index << 24;
-		for (let bit = 0; bit < 8; bit++) {
-			value = (value & 0x8000_0000) !== 0 ? (value << 1) ^ 0x04c1_1db7 : value << 1;
-		}
-		table[index] = value >>> 0;
+	{
+		let index = 0;
+		const spin2 = (budget: number): Break | undefined => {
+			if (!(index < table.length)) return BREAK;
+			let value = index << 24;
+			{
+				let cursor = 0;
+				const spin = (bit: number, budget2: number): Break | undefined => {
+					if (!(bit < 8)) return BREAK;
+					value = (value & 0x8000_0000) !== 0 ? (value << 1) ^ 0x04c1_1db7 : value << 1;
+
+					if (budget2 === 0) {
+						cursor = bit + 1;
+						return;
+					}
+					return spin(bit + 1, budget2 - 1);
+				};
+				unfold(() => spin(cursor, 64));
+			}
+			table[index] = value >>> 0;
+
+			index++;
+			return budget === 0 ? undefined : spin2(budget - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	return table;
 }
@@ -76,8 +96,19 @@ class BitReader {
 
 	readBits(count: number): number {
 		let value = 0;
-		for (let bit = 0; bit < count; bit++) {
-			value = value * 2 + this.readBit();
+		{
+			let cursor2 = 0;
+			const spin3 = (bit: number, budget3: number): Break | undefined => {
+				if (!(bit < count)) return BREAK;
+				value = value * 2 + this.readBit();
+
+				if (budget3 === 0) {
+					cursor2 = bit + 1;
+					return;
+				}
+				return spin3(bit + 1, budget3 - 1);
+			};
+			unfold(() => spin3(cursor2, 64));
 		}
 		return value;
 	}
@@ -98,10 +129,16 @@ class BitReader {
 	}
 
 	alignToByte(): void {
-		while ((this.#bitPosition & 7) !== 0) {
-			if (this.readBit() !== 0) {
-				throw new ArchiveError("Invalid non-zero bzip2 stream padding");
-			}
+		{
+			const spin4 = (budget4: number): Break | undefined => {
+				if (!((this.#bitPosition & 7) !== 0)) return BREAK;
+				if (this.readBit() !== 0) {
+					throw new ArchiveError("Invalid non-zero bzip2 stream padding");
+				}
+
+				return budget4 === 0 ? undefined : spin4(budget4 - 1);
+			};
+			unfold(() => spin4(64));
 		}
 	}
 }
@@ -113,41 +150,74 @@ class HuffmanTable {
 	readonly #symbols: Uint16Array;
 
 	constructor(lengths: Uint8Array) {
-		for (const length of lengths) {
+		each(lengths, length => {
 			if (length < 1 || length > MAX_HUFFMAN_LENGTH) {
 				throw new ArchiveError("Invalid bzip2 Huffman code length");
 			}
 			this.#counts[length]++;
-		}
+		});
 
 		let code = 0;
 		let offset = 0;
-		for (let length = 1; length <= MAX_HUFFMAN_LENGTH; length++) {
-			code = (code + this.#counts[length - 1]!) * 2;
-			if (code + this.#counts[length]! > 2 ** length) {
-				throw new ArchiveError("Oversubscribed bzip2 Huffman table");
-			}
-			this.#firstCodes[length] = code;
-			this.#offsets[length] = offset;
-			offset += this.#counts[length]!;
+		{
+			let length = 1;
+			const spin5 = (budget5: number): Break | undefined => {
+				if (!(length <= MAX_HUFFMAN_LENGTH)) return BREAK;
+				code = (code + this.#counts[length - 1]!) * 2;
+				if (code + this.#counts[length]! > 2 ** length) {
+					throw new ArchiveError("Oversubscribed bzip2 Huffman table");
+				}
+				this.#firstCodes[length] = code;
+				this.#offsets[length] = offset;
+				offset += this.#counts[length]!;
+
+				length++;
+				return budget5 === 0 ? undefined : spin5(budget5 - 1);
+			};
+			unfold(() => spin5(64));
 		}
 
 		this.#symbols = new Uint16Array(lengths.length);
 		const next = new Uint16Array(this.#offsets);
-		for (let symbol = 0; symbol < lengths.length; symbol++) {
-			const length = lengths[symbol]!;
-			this.#symbols[next[length]!] = symbol;
-			next[length]++;
+		{
+			let cursor3 = 0;
+			const spin6 = (symbol: number, budget6: number): Break | undefined => {
+				if (!(symbol < lengths.length)) return BREAK;
+				const length = lengths[symbol]!;
+				this.#symbols[next[length]!] = symbol;
+				next[length]++;
+
+				if (budget6 === 0) {
+					cursor3 = symbol + 1;
+					return;
+				}
+				return spin6(symbol + 1, budget6 - 1);
+			};
+			unfold(() => spin6(cursor3, 64));
 		}
 	}
 
 	decode(reader: BitReader): number {
 		let code = 0;
-		for (let length = 1; length <= MAX_HUFFMAN_LENGTH; length++) {
-			code = code * 2 + reader.readBit();
-			const relative = code - this.#firstCodes[length]!;
-			if (relative >= 0 && relative < this.#counts[length]!) {
-				return this.#symbols[this.#offsets[length]! + relative]!;
+		{
+			let cursor4 = 1;
+			const spin7 = (length: number, budget7: number): Returned<number> | Break | undefined => {
+				if (!(length <= MAX_HUFFMAN_LENGTH)) return BREAK;
+				code = code * 2 + reader.readBit();
+				const relative = code - this.#firstCodes[length]!;
+				if (relative >= 0 && relative < this.#counts[length]!) {
+					return returning(this.#symbols[this.#offsets[length]! + relative]!);
+				}
+
+				if (budget7 === 0) {
+					cursor4 = length + 1;
+					return;
+				}
+				return spin7(length + 1, budget7 - 1);
+			};
+			{
+				const walked = unfold(() => spin7(cursor4, 64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
 			}
 		}
 		throw new ArchiveError("Invalid bzip2 Huffman code");
@@ -184,38 +254,85 @@ function readHuffmanTables(
 
 	const selectors = new Uint8Array(selectorCount);
 	const selectorMtf = new Uint8Array(groupCount);
-	for (let index = 0; index < groupCount; index++) {
-		selectorMtf[index] = index;
+	{
+		let index = 0;
+		const spin8 = (budget8: number): Break | undefined => {
+			if (!(index < groupCount)) return BREAK;
+			selectorMtf[index] = index;
+
+			index++;
+			return budget8 === 0 ? undefined : spin8(budget8 - 1);
+		};
+		unfold(() => spin8(64));
 	}
-	for (let index = 0; index < selectorCount; index++) {
-		let position = 0;
-		while (reader.readBit() !== 0) {
-			position++;
-			if (position >= groupCount) {
-				throw new ArchiveError("Invalid bzip2 selector MTF value");
+	{
+		let index = 0;
+		const spin10 = (budget9: number): Break | undefined => {
+			if (!(index < selectorCount)) return BREAK;
+			let position = 0;
+			{
+				const spin9 = (budget10: number): Break | undefined => {
+					if (!(reader.readBit() !== 0)) return BREAK;
+					position++;
+					if (position >= groupCount) {
+						throw new ArchiveError("Invalid bzip2 selector MTF value");
+					}
+
+					return budget10 === 0 ? undefined : spin9(budget10 - 1);
+				};
+				unfold(() => spin9(64));
 			}
-		}
-		const selector = selectorMtf[position]!;
-		selectors[index] = selector;
-		selectorMtf.copyWithin(1, 0, position);
-		selectorMtf[0] = selector;
+			const selector = selectorMtf[position]!;
+			selectors[index] = selector;
+			selectorMtf.copyWithin(1, 0, position);
+			selectorMtf[0] = selector;
+
+			index++;
+			return budget9 === 0 ? undefined : spin10(budget9 - 1);
+		};
+		unfold(() => spin10(64));
 	}
 
 	const alphaSize = usedBytes.length + 2;
 	const tables: HuffmanTable[] = [];
-	for (let group = 0; group < groupCount; group++) {
-		const lengths = new Uint8Array(alphaSize);
-		let length = reader.readBits(5);
-		for (let symbol = 0; symbol < alphaSize; symbol++) {
-			while (reader.readBit() !== 0) {
-				length += reader.readBit() === 0 ? 1 : -1;
-				if (length < 1 || length > MAX_HUFFMAN_LENGTH) {
-					throw new ArchiveError("Invalid bzip2 Huffman code length");
-				}
+	{
+		let cursor5 = 0;
+		const spin13 = (group: number, budget11: number): Break | undefined => {
+			if (!(group < groupCount)) return BREAK;
+			const lengths = new Uint8Array(alphaSize);
+			let length = reader.readBits(5);
+			{
+				let symbol = 0;
+				const spin12 = (budget12: number): Break | undefined => {
+					if (!(symbol < alphaSize)) return BREAK;
+					{
+						const spin11 = (budget13: number): Break | undefined => {
+							if (!(reader.readBit() !== 0)) return BREAK;
+							length += reader.readBit() === 0 ? 1 : -1;
+							if (length < 1 || length > MAX_HUFFMAN_LENGTH) {
+								throw new ArchiveError("Invalid bzip2 Huffman code length");
+							}
+
+							return budget13 === 0 ? undefined : spin11(budget13 - 1);
+						};
+						unfold(() => spin11(64));
+					}
+					lengths[symbol] = length;
+
+					symbol++;
+					return budget12 === 0 ? undefined : spin12(budget12 - 1);
+				};
+				unfold(() => spin12(64));
 			}
-			lengths[symbol] = length;
-		}
-		tables.push(new HuffmanTable(lengths));
+			tables.push(new HuffmanTable(lengths));
+
+			if (budget11 === 0) {
+				cursor5 = group + 1;
+				return;
+			}
+			return spin13(group + 1, budget11 - 1);
+		};
+		unfold(() => spin13(cursor5, 64));
 	}
 	return { selectors, tables };
 }
@@ -256,33 +373,45 @@ function decodeBlockData(
 
 	const endSymbol = usedBytes.length + 1;
 	let symbol = nextSymbol();
-	while (symbol !== endSymbol) {
-		if (symbol === 0 || symbol === 1) {
-			let runLength = 0;
-			let power = 1;
-			do {
-				runLength += symbol === 0 ? power : power * 2;
-				if (runLength > blockSizeLimit || power > blockSizeLimit) {
-					throw new ArchiveError("Invalid bzip2 RLE run length");
-				}
-				power *= 2;
-				symbol = nextSymbol();
-			} while (symbol === 0 || symbol === 1);
-			append(mtf[0]!, runLength);
-			if (symbol === endSymbol) {
-				break;
-			}
-		}
+	{
+		const spin15 = (budget14: number): Break | undefined => {
+			if (!(symbol !== endSymbol)) return BREAK;
+			if (symbol === 0 || symbol === 1) {
+				let runLength = 0;
+				let power = 1;
+				{
+					const spin14 = (budget15: number): Break | undefined => {
+						runLength += symbol === 0 ? power : power * 2;
+						if (runLength > blockSizeLimit || power > blockSizeLimit) {
+							throw new ArchiveError("Invalid bzip2 RLE run length");
+						}
+						power *= 2;
+						symbol = nextSymbol();
 
-		const position = symbol - 1;
-		if (position < 0 || position >= mtf.length) {
-			throw new ArchiveError("Invalid bzip2 MTF symbol");
-		}
-		const byte = mtf[position]!;
-		mtf.copyWithin(1, 0, position);
-		mtf[0] = byte;
-		append(byte, 1);
-		symbol = nextSymbol();
+						if (!(symbol === 0 || symbol === 1)) return BREAK;
+						return budget15 === 0 ? undefined : spin14(budget15 - 1);
+					};
+					unfold(() => spin14(64));
+				}
+				append(mtf[0]!, runLength);
+				if (symbol === endSymbol) {
+					return BREAK;
+				}
+			}
+
+			const position = symbol - 1;
+			if (position < 0 || position >= mtf.length) {
+				throw new ArchiveError("Invalid bzip2 MTF symbol");
+			}
+			const byte = mtf[position]!;
+			mtf.copyWithin(1, 0, position);
+			mtf[0] = byte;
+			append(byte, 1);
+			symbol = nextSymbol();
+
+			return budget14 === 0 ? undefined : spin15(budget14 - 1);
+		};
+		unfold(() => spin15(64));
 	}
 	return block.slice(0, blockLength);
 }
@@ -292,24 +421,51 @@ function inverseBwt(block: Uint8Array, originalPointer: number): Uint8Array {
 		throw new ArchiveError("Invalid bzip2 BWT origin pointer");
 	}
 	const counts = new Uint32Array(257);
-	for (const byte of block) {
+	each(block, byte => {
 		counts[byte + 1]++;
-	}
-	for (let index = 1; index < counts.length; index++) {
-		counts[index] += counts[index - 1]!;
+	});
+	{
+		let index = 1;
+		const spin16 = (budget16: number): Break | undefined => {
+			if (!(index < counts.length)) return BREAK;
+			counts[index] += counts[index - 1]!;
+
+			index++;
+			return budget16 === 0 ? undefined : spin16(budget16 - 1);
+		};
+		unfold(() => spin16(64));
 	}
 	const positions = new Uint32Array(counts.subarray(0, 256));
 	const next = new Uint32Array(block.length);
-	for (let index = 0; index < block.length; index++) {
-		const byte = block[index]!;
-		next[positions[byte]!] = index;
-		positions[byte]++;
+	{
+		let cursor6 = 0;
+		const spin17 = (index: number, budget17: number): Break | undefined => {
+			if (!(index < block.length)) return BREAK;
+			const byte = block[index]!;
+			next[positions[byte]!] = index;
+			positions[byte]++;
+
+			if (budget17 === 0) {
+				cursor6 = index + 1;
+				return;
+			}
+			return spin17(index + 1, budget17 - 1);
+		};
+		unfold(() => spin17(cursor6, 64));
 	}
 	const decoded = new Uint8Array(block.length);
 	let position = next[originalPointer]!;
-	for (let index = 0; index < decoded.length; index++) {
-		decoded[index] = block[position]!;
-		position = next[position]!;
+	{
+		let index = 0;
+		const spin18 = (budget18: number): Break | undefined => {
+			if (!(index < decoded.length)) return BREAK;
+			decoded[index] = block[position]!;
+			position = next[position]!;
+
+			index++;
+			return budget18 === 0 ? undefined : spin18(budget18 - 1);
+		};
+		unfold(() => spin18(64));
 	}
 	return decoded;
 }
@@ -327,12 +483,23 @@ function appendRle1(decoded: Uint8Array, randomized: boolean, output: BoundedOut
 	};
 	const appendRepeated = (byte: number, count: number): void => {
 		output.pushRepeated(byte, count);
-		for (let index = 0; index < count; index++) {
-			crc = updateCrc(crc, byte);
+		{
+			let cursor7 = 0;
+			const spin19 = (index: number, budget19: number): Break | undefined => {
+				if (!(index < count)) return BREAK;
+				crc = updateCrc(crc, byte);
+
+				if (budget19 === 0) {
+					cursor7 = index + 1;
+					return;
+				}
+				return spin19(index + 1, budget19 - 1);
+			};
+			unfold(() => spin19(cursor7, 64));
 		}
 	};
 
-	for (let byte of decoded) {
+	each(decoded, byte => {
 		if (randomized) {
 			if (randomRemaining === 0) {
 				randomRemaining = RANDOM_NUMBERS[randomIndex]!;
@@ -347,7 +514,7 @@ function appendRle1(decoded: Uint8Array, randomized: boolean, output: BoundedOut
 		if (repetitions === 4) {
 			appendRepeated(previous, byte);
 			repetitions = 0;
-			continue;
+			return;
 		}
 		appendByte(byte);
 		if (byte === previous) {
@@ -356,7 +523,7 @@ function appendRle1(decoded: Uint8Array, randomized: boolean, output: BoundedOut
 			previous = byte;
 			repetitions = 1;
 		}
-	}
+	});
 	if (repetitions === 4) {
 		throw new ArchiveError("Truncated bzip2 RLE run");
 	}
@@ -370,55 +537,93 @@ function decode(bytes: Uint8Array, maxOutput: number): Uint8Array {
 	const reader = new BitReader(bytes);
 	const output = new BoundedOutput(maxOutput, bytes.byteLength, "Bzip2");
 
-	for (;;) {
-		const blockSizeLimit = readStreamHeader(reader);
-		let combinedCrc = 0;
-		for (;;) {
-			const marker = reader.readMarker();
-			if (markerEquals(marker, STREAM_END_MAGIC)) {
-				const expectedCombinedCrc = reader.readUint32();
-				if (combinedCrc !== expectedCombinedCrc) {
-					throw new ArchiveError("Bzip2 stream CRC mismatch");
-				}
-				reader.alignToByte();
-				break;
+	{
+		const spin23 = (budget20: number): Returned<Uint8Array> | undefined => {
+			const blockSizeLimit = readStreamHeader(reader);
+			let combinedCrc = 0;
+			{
+				const spin22 = (budget21: number): Break | undefined => {
+					const marker = reader.readMarker();
+					if (markerEquals(marker, STREAM_END_MAGIC)) {
+						const expectedCombinedCrc = reader.readUint32();
+						if (combinedCrc !== expectedCombinedCrc) {
+							throw new ArchiveError("Bzip2 stream CRC mismatch");
+						}
+						reader.alignToByte();
+						return BREAK;
+					}
+					if (!markerEquals(marker, BLOCK_MAGIC)) {
+						throw new ArchiveError("Invalid bzip2 block marker");
+					}
+
+					const expectedBlockCrc = reader.readUint32();
+					const randomized = reader.readBit() !== 0;
+					const originalPointer = reader.readBits(24);
+					const usedRanges = reader.readBits(16);
+					const used = new Uint8Array(256);
+					let usedCount = 0;
+					{
+						let cursor8 = 0;
+						const spin21 = (range: number, budget22: number): Break | undefined => {
+							if (!(range < 16)) return BREAK;
+							if ((usedRanges & (0x8000 >>> range)) === 0) {
+								{
+									if (budget22 === 0) {
+										cursor8 = range + 1;
+										return;
+									}
+									return spin21(range + 1, budget22 - 1);
+								}
+							}
+							{
+								let cursor9 = 0;
+								const spin20 = (low: number, budget23: number): Break | undefined => {
+									if (!(low < 16)) return BREAK;
+									if (reader.readBit() !== 0) {
+										used[usedCount++] = range * 16 + low;
+									}
+
+									if (budget23 === 0) {
+										cursor9 = low + 1;
+										return;
+									}
+									return spin20(low + 1, budget23 - 1);
+								};
+								unfold(() => spin20(cursor9, 64));
+							}
+
+							if (budget22 === 0) {
+								cursor8 = range + 1;
+								return;
+							}
+							return spin21(range + 1, budget22 - 1);
+						};
+						unfold(() => spin21(cursor8, 64));
+					}
+					if (usedCount === 0) {
+						throw new ArchiveError("Bzip2 block has an empty symbol map");
+					}
+					const usedBytes = used.slice(0, usedCount);
+					const { selectors, tables } = readHuffmanTables(reader, usedBytes);
+					const block = decodeBlockData(reader, blockSizeLimit, usedBytes, selectors, tables);
+					const decoded = inverseBwt(block, originalPointer);
+					const actualBlockCrc = appendRle1(decoded, randomized, output);
+					if (actualBlockCrc !== expectedBlockCrc) {
+						throw new ArchiveError("Bzip2 block CRC mismatch");
+					}
+					combinedCrc = (((combinedCrc << 1) | (combinedCrc >>> 31)) ^ actualBlockCrc) >>> 0;
+
+					return budget21 === 0 ? undefined : spin22(budget21 - 1);
+				};
+				unfold(() => spin22(64));
 			}
-			if (!markerEquals(marker, BLOCK_MAGIC)) {
-				throw new ArchiveError("Invalid bzip2 block marker");
+			if (reader.done) {
+				return returning(output.finish());
 			}
 
-			const expectedBlockCrc = reader.readUint32();
-			const randomized = reader.readBit() !== 0;
-			const originalPointer = reader.readBits(24);
-			const usedRanges = reader.readBits(16);
-			const used = new Uint8Array(256);
-			let usedCount = 0;
-			for (let range = 0; range < 16; range++) {
-				if ((usedRanges & (0x8000 >>> range)) === 0) {
-					continue;
-				}
-				for (let low = 0; low < 16; low++) {
-					if (reader.readBit() !== 0) {
-						used[usedCount++] = range * 16 + low;
-					}
-				}
-			}
-			if (usedCount === 0) {
-				throw new ArchiveError("Bzip2 block has an empty symbol map");
-			}
-			const usedBytes = used.slice(0, usedCount);
-			const { selectors, tables } = readHuffmanTables(reader, usedBytes);
-			const block = decodeBlockData(reader, blockSizeLimit, usedBytes, selectors, tables);
-			const decoded = inverseBwt(block, originalPointer);
-			const actualBlockCrc = appendRle1(decoded, randomized, output);
-			if (actualBlockCrc !== expectedBlockCrc) {
-				throw new ArchiveError("Bzip2 block CRC mismatch");
-			}
-			combinedCrc = (((combinedCrc << 1) | (combinedCrc >>> 31)) ^ actualBlockCrc) >>> 0;
-		}
-		if (reader.done) {
-			return output.finish();
-		}
+			return budget20 === 0 ? undefined : spin23(budget20 - 1);
+		};
+		return unfold(() => spin23(64)).value;
 	}
 }
 

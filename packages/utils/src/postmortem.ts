@@ -11,6 +11,16 @@ import { APP_NAME } from "./dirs";
 import * as logger from "./logger";
 import { isTerminalOutputGuarded, releaseTerminalOutput } from "./terminal-output-guard";
 import { toError } from "./type-guards";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 // Cleanup reasons, in order of priority/meaning.
 export enum Reason {
@@ -88,11 +98,20 @@ type HardExitFn = (code?: number) => never;
 function nativeHardExit(fn: HardExitFn | undefined): HardExitFn | undefined {
 	let current = fn;
 	const seen = new Set<HardExitFn>();
-	while (typeof current === "function" && !seen.has(current)) {
-		seen.add(current);
-		const behind = Reflect.get(current, NATIVE_PROCESS_EXIT);
-		if (typeof behind !== "function") return current;
-		current = behind as HardExitFn;
+	{
+		const spin = (budget: number): Returned<HardExitFn | undefined> | Break | undefined => {
+			if (!(typeof current === "function" && !seen.has(current))) return BREAK;
+			seen.add(current);
+			const behind = Reflect.get(current, NATIVE_PROCESS_EXIT);
+			if (typeof behind !== "function") return returning(current);
+			current = behind as HardExitFn;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return typeof current === "function" ? current : undefined;
 }
@@ -225,13 +244,13 @@ function runCleanup(reason: Reason, keepAlive = false): Promise<void> {
 	let othersSettled = false;
 	const announce = (): void => {
 		if (passDone || !othersSettled || terminalDeclaredDead) return;
-		for (const hold of announced.splice(0)) {
-			if (!hold.open()) continue;
+		each(announced.splice(0), hold => {
+			if (!hold.open()) return;
 			const seconds = Math.max(1, Math.ceil((hold.until - Date.now()) / 1000));
 			try {
 				fs.writeSync(2, `${hold.message} (up to ${seconds} s)…\n`);
 			} catch {}
-		}
+		});
 	};
 	const passDeadline: CleanupPassDeadline = {
 		extend(pending, deadlineMs, waitMessage) {
@@ -276,15 +295,18 @@ function runCleanup(reason: Reason, keepAlive = false): Promise<void> {
 	});
 
 	const cleanupSettled = Promise.allSettled(promises).then(async results => {
-		for (const result of results) {
+		each(results, result => {
 			if (result.status === "rejected") {
 				const err = toError(result.reason);
 				logger.error("Cleanup callback failed", { err, stack: err.stack });
 			}
-		}
+		});
 		// Join callbacks registered while this pass ran (already error-caught);
 		// each batch may register more. The deadline race still bounds the pass.
-		while (late.length > 0) await Promise.allSettled(late.splice(0));
+		await unfoldAsync(async () => {
+			if (!(late.length > 0)) return BREAK;
+			await Promise.allSettled(late.splice(0));
+		});
 		settle();
 	});
 	deadlineTimers.push(
@@ -299,7 +321,9 @@ function runCleanup(reason: Reason, keepAlive = false): Promise<void> {
 	);
 	const passPromise = Promise.race([cleanupSettled, deadline.promise]).finally(() => {
 		passDone = true;
-		for (const timer of deadlineTimers) clearTimeout(timer);
+		each(deadlineTimers, timer => {
+			clearTimeout(timer);
+		});
 		if (activePassDeadline === passDeadline) activePassDeadline = undefined;
 		// A re-armed pass must drop only its own settled promise; an older
 		// deadline-limited pass may finish after a newer one has already started.
@@ -418,13 +442,13 @@ export function registerWorkerIpcFaultHandler(handler: (err: Error) => void): ()
 
 /** Invoke every registered worker IPC fault handler, isolating handler throws. */
 function faultWorkerIpcChannels(err: Error): void {
-	for (const handler of workerIpcFaultHandlers) {
+	each(workerIpcFaultHandlers, handler => {
 		try {
 			handler(err);
 		} catch (handlerErr) {
 			logger.warn("Worker IPC fault handler threw", { err: handlerErr });
 		}
-	}
+	});
 }
 
 /**
@@ -547,9 +571,23 @@ export function markExpectedCleanupError<T extends object>(reason: T): T {
 
 function hasExpectedCleanupMarker(reason: unknown): boolean {
 	let current: unknown = reason;
-	for (let depth = 0; depth < 8 && current !== null && typeof current === "object"; depth++) {
-		if (Reflect.get(current, EXPECTED_CLEANUP) === true) return true;
-		current = Reflect.get(current, "cause");
+	{
+		let cursor = 0;
+		const spin2 = (depth: number, budget2: number): Returned<boolean> | Break | undefined => {
+			if (!(depth < 8 && current !== null && typeof current === "object")) return BREAK;
+			if (Reflect.get(current, EXPECTED_CLEANUP) === true) return returning(true);
+			current = Reflect.get(current, "cause");
+
+			if (budget2 === 0) {
+				cursor = depth + 1;
+				return;
+			}
+			return spin2(depth + 1, budget2 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin2(cursor, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
 	}
 	return false;
 }
@@ -568,12 +606,15 @@ export function isExpectedCleanupError(reason: unknown): boolean {
 const rejectionInterceptors = new Set<(reason: unknown) => boolean>();
 
 function interceptRejection(reason: unknown): boolean {
-	for (const interceptor of rejectionInterceptors) {
-		try {
-			if (interceptor(reason)) return true;
-		} catch (interceptorErr) {
-			logger.warn("Unhandled-rejection interceptor threw; continuing with fatal path", { err: interceptorErr });
-		}
+	{
+		const walked2 = first(rejectionInterceptors, (interceptor): Returned<boolean> | undefined => {
+			try {
+				if (interceptor(reason)) return returning(true);
+			} catch (interceptorErr) {
+				logger.warn("Unhandled-rejection interceptor threw; continuing with fatal path", { err: interceptorErr });
+			}
+		});
+		if (walked2) return walked2.value;
 	}
 	return false;
 }
@@ -632,16 +673,16 @@ function escapeFatalHintText(value: string): string {
 function formatFatalRecoveryHints(providers: Iterable<FatalRecoveryHintProvider>): string {
 	const lines: string[] = [];
 	const seenCommands = new Set<string>();
-	for (const provider of providers) {
+	each(providers, provider => {
 		try {
 			const hint = provider();
-			if (!hint?.command || seenCommands.has(hint.command)) continue;
+			if (!hint?.command || seenCommands.has(hint.command)) return;
 			seenCommands.add(hint.command);
 			lines.push(`  ${escapeFatalHintText(hint.label)}: ${escapeFatalHintText(hint.command)}`);
 		} catch (err) {
 			logger.warn("Fatal recovery hint provider failed", { err });
 		}
-	}
+	});
 	return lines.length > 0 ? `\n[Recovery]\n${lines.join("\n")}\n` : "";
 }
 

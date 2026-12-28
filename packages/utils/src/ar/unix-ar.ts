@@ -5,6 +5,7 @@ import { type ArchiveLimits, assertArchiveMemberSizeField, assertEntryCount, ass
 import { assertArchivePathBytes, normalizeArchiveEntryPath } from "./paths";
 import { type ByteSource } from "./source";
 import type { ArchiveIndexEntry, FormatReader, FormatReadOptions, MemberSource } from "./types";
+import { type Break, BREAK, each, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const SIGNATURE = "!<arch>\n";
 const HEADER_SIZE = 60;
@@ -47,12 +48,30 @@ class ArMemberSource implements MemberSource {
 
 function decodeAsciiField(bytes: Uint8Array, offset: number, length: number): string {
 	let end = offset + length;
-	while (end > offset && bytes[end - 1] === 0x20) end--;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(end > offset && bytes[end - 1] === 0x20)) return BREAK;
+			end--;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
 	let value = "";
-	for (let index = offset; index < end; index++) {
-		const byte = bytes[index]!;
-		if (byte < 0x20 || byte > 0x7e) throw new ArchiveError("Invalid ar archive header field");
-		value += String.fromCharCode(byte);
+	{
+		let cursor = offset;
+		const spin2 = (index: number, budget2: number): Break | undefined => {
+			if (!(index < end)) return BREAK;
+			const byte = bytes[index]!;
+			if (byte < 0x20 || byte > 0x7e) throw new ArchiveError("Invalid ar archive header field");
+			value += String.fromCharCode(byte);
+
+			if (budget2 === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin2(index + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor, 64));
 	}
 	return value;
 }
@@ -133,7 +152,14 @@ function resolveLongName(
 		throw new ArchiveError(`Invalid ar archive long-name offset '${reference}'`);
 	}
 	let end = offset;
-	while (end < table.byteLength && table[end] !== 0 && table[end] !== 0x0a) end++;
+	{
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(end < table.byteLength && table[end] !== 0 && table[end] !== 0x0a)) return BREAK;
+			end++;
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
+	}
 	if (end === table.byteLength) throw new ArchiveError(`Unterminated ar archive long name at offset ${offset}`);
 	let nameEnd = end;
 	if (table[end] === 0x0a && nameEnd > offset && table[nameEnd - 1] === 0x2f) nameEnd--;
@@ -153,7 +179,7 @@ function materializeEntries(
 	options: FormatReadOptions,
 ): ArchiveIndexEntry[] {
 	const entries = new Map<string, ArchiveIndexEntry>();
-	for (const record of records) {
+	each(records, record => {
 		let name = record.name;
 		let nameByteLength = record.nameByteLength;
 		if (/^\/\d+$/.test(name)) {
@@ -164,11 +190,11 @@ function materializeEntries(
 		} else {
 			name = shortName(name);
 		}
-		if (isMetadataName(name)) continue;
+		if (isMetadataName(name)) return;
 		assertArchivePathBytes(nameByteLength, "member path", options.limits.maxPathBytes);
 		assertArchiveMemberSizeField(record.size, name);
 		const path = normalizeArchiveEntryPath(name);
-		if (!path) continue;
+		if (!path) return;
 		const isDirectory = record.mode !== undefined && (record.mode & FILE_TYPE_MASK) === DIRECTORY_TYPE;
 		const entry: ArchiveIndexEntry = {
 			path,
@@ -182,7 +208,7 @@ function materializeEntries(
 		};
 		upsertArchiveEntry(entries, entry);
 		assertEntryCount(entries.size, options.limits);
-	}
+	});
 	ensureParentDirectories(entries, options.limits);
 	return [...entries.values()];
 }
@@ -191,29 +217,25 @@ function readSignatureFromBuffer(bytes: Uint8Array): void {
 	if (!sniffUnixAr(bytes)) throw new ArchiveError("Invalid ar archive signature");
 }
 
-/** A byte range the member scan needs next; `what` names it in truncation errors. */
-interface ArRangeRequest {
-	readonly start: number;
-	readonly end: number;
-	readonly what: string;
-}
-
 /** Members and GNU long-name table collected by {@link scanArMembers}. */
 interface ArMemberScan {
 	records: RawArMember[];
 	longNames: Uint8Array | undefined;
 }
 
-/**
- * Walk the members of an ar archive of `size` bytes, yielding each byte range it must read and resuming
- * with those bytes, so the in-memory and streamed readers share one parser.
- */
-function* scanArMembers(size: number, options: FormatReadOptions): Generator<ArRangeRequest, ArMemberScan, Uint8Array> {
+/** Walk the members of an ar archive of `size` bytes, reading only the byte ranges the index needs. */
+async function scanArMembers(
+	size: number,
+	options: FormatReadOptions,
+	read: (start: number, end: number, what: string) => Promise<Uint8Array>,
+): Promise<ArMemberScan> {
 	const records: RawArMember[] = [];
 	let longNames: Uint8Array | undefined;
 	let metadataSize = 0;
-	for (let position = SIGNATURE.length; position < size;) {
-		const header = parseHeader(yield { start: position, end: position + HEADER_SIZE, what: "member header" });
+	let position = SIGNATURE.length;
+	return unfoldAsync<ArMemberScan>(async () => {
+		if (position >= size) return { records, longNames };
+		const header = parseHeader(await read(position, position + HEADER_SIZE, "member header"));
 		metadataSize += HEADER_SIZE;
 		assertIndexSize(metadataSize, options.limits, "index");
 		const payloadOffset = position + HEADER_SIZE;
@@ -228,11 +250,7 @@ function* scanArMembers(size: number, options: FormatReadOptions): Generator<ArR
 		if (header.bsdNameLength !== undefined) {
 			metadataSize += header.bsdNameLength;
 			assertIndexSize(metadataSize, options.limits, "index");
-			const nameBytes = yield {
-				start: payloadOffset,
-				end: payloadOffset + header.bsdNameLength,
-				what: "BSD member name",
-			};
+			const nameBytes = await read(payloadOffset, payloadOffset + header.bsdNameLength, "BSD member name");
 			const decoded = decodeBsdName(nameBytes, options.limits);
 			name = decoded.name;
 			nameByteLength = decoded.byteLength;
@@ -241,7 +259,7 @@ function* scanArMembers(size: number, options: FormatReadOptions): Generator<ArR
 		} else if (header.rawName === "//") {
 			metadataSize += header.physicalSize;
 			assertIndexSize(metadataSize, options.limits, "index");
-			longNames = yield { start: payloadOffset, end: payloadEnd, what: "long-name table" };
+			longNames = await read(payloadOffset, payloadEnd, "long-name table");
 		}
 		records.push({
 			name,
@@ -254,8 +272,8 @@ function* scanArMembers(size: number, options: FormatReadOptions): Generator<ArR
 		assertEntryCount(records.length, options.limits);
 		position = payloadEnd + (header.physicalSize & 1);
 		if (position > size) throw new ArchiveError("Invalid ar archive: missing alignment byte");
-	}
-	return { records, longNames };
+		return undefined;
+	});
 }
 
 async function readExact(source: ByteSource, start: number, end: number, what: string): Promise<Uint8Array> {
@@ -276,13 +294,8 @@ async function readUnixArImpl(source: ByteSource, options: FormatReadOptions): P
 	if (!Number.isSafeInteger(source.size) || source.size < SIGNATURE.length)
 		throw new ArchiveError("Invalid ar archive signature");
 	readSignatureFromBuffer(await readExact(source, 0, SIGNATURE.length, "signature"));
-	const scan = scanArMembers(source.size, options);
-	let step = scan.next();
-	while (!step.done) {
-		const { start, end, what } = step.value;
-		step = scan.next(await readExact(source, start, end, what));
-	}
-	return materializeEntries(step.value.records, step.value.longNames, source, options);
+	const members = await scanArMembers(source.size, options, (start, end, what) => readExact(source, start, end, what));
+	return materializeEntries(members.records, members.longNames, source, options);
 }
 
 /** Read a Unix ar, static-library, or COFF import-library container. */

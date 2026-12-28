@@ -42,6 +42,7 @@ import { compileRequiredProbe, type RequiredProbe, scanPrefix } from "./scanner-
 import type { RegexStream } from "./stream";
 import { compileWideBlock } from "./wide-block";
 import { compileWideRun } from "./wide-run";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * A positive lookaround the whole pattern starts with, as an automaton marking
@@ -81,13 +82,13 @@ const SCRATCH = 4096;
 function leadingLookarounds(root: RegexNode): Extract<RegexNode, { type: "look" }>[] {
 	const items = root.type === "seq" ? root.items : [root];
 	const looks: Extract<RegexNode, { type: "look" }>[] = [];
-	for (const item of items) {
+	first(items, item => {
 		if (item.type === "look") {
 			if (!item.negate) looks.push(item);
 		} else if (item.type !== "assert") {
-			break;
+			return BREAK;
 		}
-	}
+	});
 	return looks;
 }
 
@@ -199,26 +200,45 @@ class Engine implements Matcher {
 	#search(text: string, from: number): BacktrackMatch | undefined {
 		const reverse = this.#reverse!;
 		let widen = false;
-		for (let lo = from; lo <= text.length;) {
-			const end = this.#firstMatchEnd(text, lo);
-			if (end < 0) return undefined;
-			// A regular pattern's leftmost match starts no later than its earliest-ending match ends.
-			// Otherwise the automaton's match only hints. The hint is usually right, so the first
-			// window stops there; once it was wrong, windows cover enough starts to amortize each step.
-			const hi = widen ? Math.min(text.length, Math.max(end, lo + this.#limits.window - 1)) : end;
-			widen = !this.regular;
-			const size = hi - lo + 1;
-			const marks = size <= SCRATCH ? this.#marks : new Uint8Array(size);
-			reverse.markStarts(text, lo, hi, marks);
-			for (const { dfa, behind } of this.#filters) {
-				const holds = size <= SCRATCH ? this.#filterMarks : new Uint8Array(size);
-				if (behind) dfa.markEnds(text, lo, hi, this.#limits.lookbehindContext, holds);
-				else dfa.markStarts(text, lo, hi, holds);
-				for (let index = 0; index < size; index++) marks[index]! &= holds[index]!;
+		{
+			let lo = from;
+			const spin2 = (budget: number): Returned<BacktrackMatch | undefined> | Break | undefined => {
+				if (!(lo <= text.length)) return BREAK;
+				const end = this.#firstMatchEnd(text, lo);
+				if (end < 0) return returning(undefined);
+				// A regular pattern's leftmost match starts no later than its earliest-ending match ends.
+				// Otherwise the automaton's match only hints. The hint is usually right, so the first
+				// window stops there; once it was wrong, windows cover enough starts to amortize each step.
+				const hi = widen ? Math.min(text.length, Math.max(end, lo + this.#limits.window - 1)) : end;
+				widen = !this.regular;
+				const size = hi - lo + 1;
+				const marks = size <= SCRATCH ? this.#marks : new Uint8Array(size);
+				reverse.markStarts(text, lo, hi, marks);
+				each(this.#filters, ({ dfa, behind }) => {
+					const holds = size <= SCRATCH ? this.#filterMarks : new Uint8Array(size);
+					if (behind) dfa.markEnds(text, lo, hi, this.#limits.lookbehindContext, holds);
+					else dfa.markStarts(text, lo, hi, holds);
+					{
+						let index = 0;
+						const spin = (budget2: number): Break | undefined => {
+							if (!(index < size)) return BREAK;
+							marks[index]! &= holds[index]!;
+							index++;
+							return budget2 === 0 ? undefined : spin(budget2 - 1);
+						};
+						unfold(() => spin(64));
+					}
+				});
+				const match = this.#backtracker.search(text, lo, marks, size);
+				if (match) return returning(match);
+				lo = hi + 1;
+
+				return budget === 0 ? undefined : spin2(budget - 1);
+			};
+			{
+				const walked = unfold(() => spin2(64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
 			}
-			const match = this.#backtracker.search(text, lo, marks, size);
-			if (match) return match;
-			lo = hi + 1;
 		}
 		return undefined;
 	}
@@ -233,17 +253,34 @@ function execArray(
 ): RegExpExecArray {
 	const { registers } = match;
 	const values = [text.slice(match.start, match.end)];
-	for (let group = 1; group < registers.length / 2; group++) {
-		const start = registers[2 * group]!;
-		if (start >= 0) values[group] = text.slice(start, registers[2 * group + 1]);
-		else defineUndefined(values, group);
+	// Most patterns capture nothing: no walk, no closure.
+	if (registers.length > 2) {
+		let group = 1;
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(group < registers.length / 2)) return BREAK;
+			const start = registers[2 * group]!;
+			if (start >= 0) values[group] = text.slice(start, registers[2 * group + 1]);
+			else defineUndefined(values, group);
+
+			group++;
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 	attachMatchMetadata(values, match.start, text, namedGroups(names, registers, values));
 	if (withIndices) {
 		const spans: RegExpIndicesArray = [[match.start, match.end]];
-		for (let group = 1; group < registers.length / 2; group++) {
-			if (registers[2 * group]! >= 0) spans[group] = [registers[2 * group]!, registers[2 * group + 1]!];
-			else defineUndefined(spans, group);
+		{
+			let group = 1;
+			const spin4 = (budget4: number): Break | undefined => {
+				if (!(group < registers.length / 2)) return BREAK;
+				if (registers[2 * group]! >= 0) spans[group] = [registers[2 * group]!, registers[2 * group + 1]!];
+				else defineUndefined(spans, group);
+
+				group++;
+				return budget4 === 0 ? undefined : spin4(budget4 - 1);
+			};
+			unfold(() => spin4(64));
 		}
 		spans.groups = namedGroups<[number, number]>(names, registers, spans);
 		values.indices = spans;
@@ -258,12 +295,12 @@ function namedGroups<T>(
 ): Record<string, T> | undefined {
 	if (names.size === 0) return undefined;
 	const groups: Record<string, T> = Object.create(null);
-	for (const [name, indices] of names) {
+	each(names, ([name, indices]) => {
 		// Duplicate names sit in different alternatives: at most one participated.
 		const index = indices.find(group => registers[2 * group]! >= 0);
 		if (index === undefined) defineUndefined(groups, name);
 		else groups[name] = values[index]!;
-	}
+	});
 	return groups;
 }
 

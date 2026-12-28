@@ -1,3 +1,5 @@
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 const DIGITS = /^\d+$/;
 
 /**
@@ -50,15 +52,29 @@ function parseVersion(version: string): ParsedVersion {
 /** Compare dot-separated numeric segments; missing/malformed segments count as 0. */
 function compareNumericParts(a: string[], b: string[]): number {
 	const length = Math.max(a.length, b.length);
-	for (let i = 0; i < length; i++) {
-		// Missing or malformed segments compare as 0.
-		const sa = a[i];
-		const sb = b[i];
-		const result = compareDigits(
-			sa !== undefined && DIGITS.test(sa) ? sa : "0",
-			sb !== undefined && DIGITS.test(sb) ? sb : "0",
-		);
-		if (result !== 0) return result;
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Returned<number> | Break | undefined => {
+			if (!(i < length)) return BREAK;
+			// Missing or malformed segments compare as 0.
+			const sa = a[i];
+			const sb = b[i];
+			const result = compareDigits(
+				sa !== undefined && DIGITS.test(sa) ? sa : "0",
+				sb !== undefined && DIGITS.test(sb) ? sb : "0",
+			);
+			if (result !== 0) return returning(result);
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return 0;
 }
@@ -79,20 +95,34 @@ function comparePrerelease(a: string[] | null, b: string[] | null): number {
 		return a === b ? 0 : a === null ? 1 : -1;
 	}
 	const length = Math.max(a.length, b.length);
-	for (let i = 0; i < length; i++) {
-		const ia = a[i];
-		const ib = b[i];
-		if (ia === undefined) return -1;
-		if (ib === undefined) return 1;
-		const aNumeric = DIGITS.test(ia);
-		const bNumeric = DIGITS.test(ib);
-		if (aNumeric && bNumeric) {
-			const result = compareDigits(ia, ib);
-			if (result !== 0) return result;
-		} else if (aNumeric !== bNumeric) {
-			return aNumeric ? -1 : 1;
-		} else if (ia !== ib) {
-			return ia < ib ? -1 : 1;
+	{
+		let cursor2 = 0;
+		const spin2 = (i: number, budget2: number): Returned<number> | Break | undefined => {
+			if (!(i < length)) return BREAK;
+			const ia = a[i];
+			const ib = b[i];
+			if (ia === undefined) return returning(-1);
+			if (ib === undefined) return returning(1);
+			const aNumeric = DIGITS.test(ia);
+			const bNumeric = DIGITS.test(ib);
+			if (aNumeric && bNumeric) {
+				const result = compareDigits(ia, ib);
+				if (result !== 0) return returning(result);
+			} else if (aNumeric !== bNumeric) {
+				return returning(aNumeric ? -1 : 1);
+			} else if (ia !== ib) {
+				return returning(ia < ib ? -1 : 1);
+			}
+
+			if (budget2 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget2 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin2(cursor2, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
 	}
 	return 0;

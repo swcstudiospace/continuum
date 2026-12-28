@@ -9,6 +9,7 @@ import type {
 	ArchiveNode,
 	ExtractedArchiveFile,
 } from "./types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Raise the canonical error for a symlink whose target cannot be materialized. */
 export function throwUnreadableArchiveLink(targetPath: string, memberPath: string): never {
@@ -31,9 +32,9 @@ export class ArchiveReader {
 	constructor(format: ArchiveFormat, entries: ArchiveIndexEntry[], limits: ArchiveLimits = DEFAULT_ARCHIVE_LIMITS) {
 		this.format = format;
 		this.limits = limits;
-		for (const entry of entries) {
+		each(entries, entry => {
 			upsertArchiveEntry(this.#entries, entry);
-		}
+		});
 		ensureParentDirectories(this.#entries, limits);
 	}
 
@@ -92,17 +93,17 @@ export class ArchiveReader {
 		const sourcePrefix = resolvedPath ? `${resolvedPath}/` : "";
 		const children = new Map<string, ArchiveDirectoryEntry>();
 
-		for (const entry of this.#entries.values()) {
+		each(this.#entries.values(), entry => {
 			if (resolvedPath) {
-				if (!entry.path.startsWith(sourcePrefix) || entry.path === resolvedPath) continue;
+				if (!entry.path.startsWith(sourcePrefix) || entry.path === resolvedPath) return;
 			}
 
 			const relativePath = resolvedPath ? entry.path.slice(sourcePrefix.length) : entry.path;
 			const nextSegment = relativePath.split("/")[0];
-			if (!nextSegment) continue;
+			if (!nextSegment) return;
 
 			const childPath = normalizedPath ? `${normalizedPath}/${nextSegment}` : nextSegment;
-			if (children.has(childPath)) continue;
+			if (children.has(childPath)) return;
 
 			const sourceChildPath = resolvedPath ? `${resolvedPath}/${nextSegment}` : nextSegment;
 			const resolvedChildPath = resolveArchiveLinkPath(this.#entries, sourceChildPath, this.limits.maxLinkDepth);
@@ -116,7 +117,7 @@ export class ArchiveReader {
 				mtimeMs: childEntry?.mtimeMs ?? entry.mtimeMs,
 				mode: childEntry?.mode ?? entry.mode,
 			});
-		}
+		});
 
 		return [...children.values()].sort((left, right) =>
 			left.name.toLowerCase().localeCompare(right.name.toLowerCase()),

@@ -10,6 +10,16 @@
  */
 
 /** Set of UTF-16 code units: bit `u` is word `u >>> 5`, bit `u & 31`. */
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
+
 export type UnitSet = Uint32Array;
 
 const UNIT_COUNT = 0x10000;
@@ -46,8 +56,19 @@ export class OracleMismatchError extends Error {}
 function unitString(): string {
 	if (allUnits === undefined) {
 		const chunks: string[] = [];
-		for (let start = 0; start < UNIT_COUNT; start += 4096) {
-			chunks.push(String.fromCharCode(...Array.from({ length: 4096 }, (_, offset) => start + offset)));
+		{
+			let cursor = 0;
+			const spin = (start: number, budget: number): Break | undefined => {
+				if (!(start < UNIT_COUNT)) return BREAK;
+				chunks.push(String.fromCharCode(...Array.from({ length: 4096 }, (_, offset) => start + offset)));
+
+				if (budget === 0) {
+					cursor = start + 4096;
+					return;
+				}
+				return spin(start + 4096, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 		allUnits = chunks.join("");
 	}
@@ -60,9 +81,23 @@ function has(set: UnitSet, unit: number): boolean {
 
 /** The first member of a code-unit set, if any. */
 export function firstUnit(set: UnitSet): number | undefined {
-	for (let word = 0; word < set.length; word++) {
-		const bits = set[word]!;
-		if (bits) return word * 32 + 31 - Math.clz32(bits & -bits);
+	{
+		let cursor2 = 0;
+		const spin2 = (word: number, budget2: number): Returned<number | undefined> | Break | undefined => {
+			if (!(word < set.length)) return BREAK;
+			const bits = set[word]!;
+			if (bits) return returning(word * 32 + 31 - Math.clz32(bits & -bits));
+
+			if (budget2 === 0) {
+				cursor2 = word + 1;
+				return;
+			}
+			return spin2(word + 1, budget2 - 1);
+		};
+		{
+			const walked = unfold(() => spin2(cursor2, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return undefined;
 }
@@ -70,9 +105,20 @@ export function firstUnit(set: UnitSet): number | undefined {
 /** The set holding every code unit except the units left in `rest`. */
 function complementOf(rest: string): UnitSet {
 	const set = new Uint32Array(SET_WORDS).fill(0xffffffff);
-	for (let index = 0; index < rest.length; index++) {
-		const unit = rest.charCodeAt(index);
-		set[unit >>> 5]! &= ~(1 << (unit & 31));
+	{
+		let cursor3 = 0;
+		const spin3 = (index: number, budget3: number): Break | undefined => {
+			if (!(index < rest.length)) return BREAK;
+			const unit = rest.charCodeAt(index);
+			set[unit >>> 5]! &= ~(1 << (unit & 31));
+
+			if (budget3 === 0) {
+				cursor3 = index + 1;
+				return;
+			}
+			return spin3(index + 1, budget3 - 1);
+		};
+		unfold(() => spin3(cursor3, 64));
 	}
 	return set;
 }
@@ -106,8 +152,22 @@ export function unitRange(first: number, last: number): UnitSet {
 
 /** Whether a BMP set includes any lone surrogate. */
 export function hasSurrogate(set: UnitSet): boolean {
-	for (let word = LEAD_SURROGATE >>> 5; word < SURROGATE_END >>> 5; word++) {
-		if (set[word]) return true;
+	{
+		let cursor4 = LEAD_SURROGATE >>> 5;
+		const spin4 = (word: number, budget4: number): Returned<boolean> | Break | undefined => {
+			if (!(word < SURROGATE_END >>> 5)) return BREAK;
+			if (set[word]) return returning(true);
+
+			if (budget4 === 0) {
+				cursor4 = word + 1;
+				return;
+			}
+			return spin4(word + 1, budget4 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin4(cursor4, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
 	}
 	return false;
 }
@@ -116,8 +176,19 @@ export function hasSurrogate(set: UnitSet): boolean {
 function supplementaryString(): string {
 	if (supplementaryPoints === undefined) {
 		const chunks: string[] = [];
-		for (let first = 0x10000; first < 0x110000; first += 4096) {
-			chunks.push(String.fromCodePoint(...Array.from({ length: 4096 }, (_, offset) => first + offset)));
+		{
+			let cursor5 = 0x10000;
+			const spin5 = (first: number, budget5: number): Break | undefined => {
+				if (!(first < 0x110000)) return BREAK;
+				chunks.push(String.fromCodePoint(...Array.from({ length: 4096 }, (_, offset) => first + offset)));
+
+				if (budget5 === 0) {
+					cursor5 = first + 4096;
+					return;
+				}
+				return spin5(first + 4096, budget5 - 1);
+			};
+			unfold(() => spin5(cursor5, 64));
 		}
 		supplementaryPoints = chunks.join("");
 	}
@@ -150,8 +221,16 @@ export function supplementaryRanges(source: string, flags: string): readonly num
 	const ranges: number[] = [];
 	const matcher = new RegExp(`(?:${source})+`, `${flags}g`);
 	const text = supplementaryString();
-	for (let match = matcher.exec(text); match; match = matcher.exec(text)) {
-		ranges.push(0x10000 + match.index / 2, 0x10000 + matcher.lastIndex / 2 - 1);
+	{
+		let match = matcher.exec(text);
+		const spin6 = (budget6: number): Break | undefined => {
+			if (!match) return BREAK;
+			ranges.push(0x10000 + match.index / 2, 0x10000 + matcher.lastIndex / 2 - 1);
+
+			match = matcher.exec(text);
+			return budget6 === 0 ? undefined : spin6(budget6 - 1);
+		};
+		unfold(() => spin6(64));
 	}
 	if (supplementaryCache.size >= ORACLE_CACHE_LIMIT) supplementaryCache.clear();
 	supplementaryCache.set(key, ranges);
@@ -251,14 +330,24 @@ export class Alphabet {
 		const cuts = new Uint32Array(SET_WORDS);
 		cuts[0] = 1;
 		const words = [0];
-		for (const set of distinct) addBoundaries(set, cuts, words);
+		each(distinct, set => {
+			addBoundaries(set, cuts, words);
+		});
 		words.sort((a, b) => a - b);
 		const bounds: number[] = [];
-		for (const word of words) {
-			for (let bits = cuts[word]!; bits; bits &= bits - 1) {
-				bounds.push((word << 5) + firstBit(bits));
+		each(words, word => {
+			{
+				let bits = cuts[word]!;
+				const spin7 = (budget7: number): Break | undefined => {
+					if (!bits) return BREAK;
+					bounds.push((word << 5) + firstBit(bits));
+
+					bits &= bits - 1;
+					return budget7 === 0 ? undefined : spin7(budget7 - 1);
+				};
+				unfold(() => spin7(64));
 			}
-		}
+		});
 		bounds.push(UNIT_COUNT);
 		const classes = new Uint16Array(UNIT_COUNT);
 		const refine = distinct.length > 32;
@@ -266,41 +355,62 @@ export class Alphabet {
 		// Assign public IDs in order of the first code unit in each class.
 		const ids = new Map<number, number>();
 		const runs: number[][] = [];
-		for (let segment = 0; segment + 1 < bounds.length; segment++) {
-			const first = bounds[segment]!;
-			const end = bounds[segment + 1]!;
-			const signature = refine ? classes[first]! : signatureOf(distinct, first);
-			let id = ids.get(signature);
-			if (id === undefined) {
-				if (ids.size >= maxClasses) throw new RangeError(`more than ${maxClasses} character classes`);
-				id = ids.size;
-				ids.set(signature, id);
-				runs.push([]);
-			}
-			runs[id]!.push(first, end - 1);
-			classes.fill(id, first, end);
+		{
+			let cursor6 = 0;
+			const spin8 = (segment: number, budget8: number): Break | undefined => {
+				if (!(segment + 1 < bounds.length)) return BREAK;
+				const first = bounds[segment]!;
+				const end = bounds[segment + 1]!;
+				const signature = refine ? classes[first]! : signatureOf(distinct, first);
+				let id = ids.get(signature);
+				if (id === undefined) {
+					if (ids.size >= maxClasses) throw new RangeError(`more than ${maxClasses} character classes`);
+					id = ids.size;
+					ids.set(signature, id);
+					runs.push([]);
+				}
+				runs[id]!.push(first, end - 1);
+				classes.fill(id, first, end);
+
+				if (budget8 === 0) {
+					cursor6 = segment + 1;
+					return;
+				}
+				return spin8(segment + 1, budget8 - 1);
+			};
+			unfold(() => spin8(cursor6, 64));
 		}
 		this.runs = runs;
 		this.size = runs.length;
 		const tables: Uint16Array[] = [];
 		const uniform = new Map<number, number>();
 		this.blockIndex = new Uint16Array(256);
-		for (let block = 0; block < 256; block++) {
-			const table = classes.subarray(block * 256, block * 256 + 256);
-			const first = table[0]!;
-			if (table.every(id => id === first)) {
-				let index = uniform.get(first);
-				if (index === undefined) {
-					index = tables.push(table) - 1;
-					uniform.set(first, index);
+		{
+			let block = 0;
+			const spin9 = (budget9: number): Break | undefined => {
+				if (!(block < 256)) return BREAK;
+				const table = classes.subarray(block * 256, block * 256 + 256);
+				const first = table[0]!;
+				if (table.every(id => id === first)) {
+					let index = uniform.get(first);
+					if (index === undefined) {
+						index = tables.push(table) - 1;
+						uniform.set(first, index);
+					}
+					this.blockIndex[block] = index;
+				} else {
+					this.blockIndex[block] = tables.push(table) - 1;
 				}
-				this.blockIndex[block] = index;
-			} else {
-				this.blockIndex[block] = tables.push(table) - 1;
-			}
+
+				block++;
+				return budget9 === 0 ? undefined : spin9(budget9 - 1);
+			};
+			unfold(() => spin9(64));
 		}
 		this.blocks = new Uint16Array(tables.length * 256);
-		for (const [index, table] of tables.entries()) this.blocks.set(table, index * 256);
+		each(tables.entries(), ([index, table]) => {
+			this.blocks.set(table, index * 256);
+		});
 	}
 
 	/** Class of one code unit. */
@@ -325,13 +435,24 @@ export class Alphabet {
 /** Adds every code unit where membership in `set` changes. */
 function addBoundaries(set: UnitSet, cuts: Uint32Array, words: number[]): void {
 	let previous = 0;
-	for (let word = 0; word < SET_WORDS; word++) {
-		const bits = set[word]!;
-		if (bits === (previous ? 0xffffffff : 0)) continue;
-		const old = cuts[word]!;
-		if (!old) words.push(word);
-		cuts[word] = old | (bits ^ ((bits << 1) | previous));
-		previous = bits >>> 31;
+	{
+		let word = 0;
+		const spin10 = (budget10: number): Break | undefined => {
+			if (!(word < SET_WORDS)) return BREAK;
+			const bits = set[word]!;
+			if (bits === (previous ? 0xffffffff : 0)) {
+				word++;
+				return budget10 === 0 ? undefined : spin10(budget10 - 1);
+			}
+			const old = cuts[word]!;
+			if (!old) words.push(word);
+			cuts[word] = old | (bits ^ ((bits << 1) | previous));
+			previous = bits >>> 31;
+
+			word++;
+			return budget10 === 0 ? undefined : spin10(budget10 - 1);
+		};
+		unfold(() => spin10(64));
 	}
 }
 
@@ -345,7 +466,9 @@ function signatureOf(sets: readonly UnitSet[], unit: number): number {
 	let signature = 0;
 	const word = unit >>> 5;
 	const bit = 1 << (unit & 31);
-	for (const set of sets) signature = (signature << 1) | Number((set[word]! & bit) !== 0);
+	each(sets, set => {
+		signature = (signature << 1) | Number((set[word]! & bit) !== 0);
+	});
 	return signature;
 }
 
@@ -373,36 +496,57 @@ function refineClasses(
 	counts[0] = segmentCount;
 	let size = 1;
 
-	for (const set of sets) {
+	firstKernel(sets, set => {
 		let inside = 0;
-		for (const word of words) inside += popcount(set[word]! & cuts[word]!);
-		if (inside === 0 || inside === segmentCount) continue;
+		each(words, word => {
+			inside += popcount(set[word]! & cuts[word]!);
+		});
+		if (inside === 0 || inside === segmentCount) return;
 		const invert = inside > segmentCount - inside ? -1 : 0;
 		let length = 0;
-		for (const word of words) {
-			for (let bits = (set[word]! ^ invert) & cuts[word]!; bits; bits &= bits - 1) {
-				const first = (word << 5) + firstBit(bits);
-				selected[length++] = first;
-				moved[classes[first]!]!++;
+		each(words, word => {
+			{
+				let bits = (set[word]! ^ invert) & cuts[word]!;
+				const spin11 = (budget11: number): Break | undefined => {
+					if (!bits) return BREAK;
+					const first = (word << 5) + firstBit(bits);
+					selected[length++] = first;
+					moved[classes[first]!]!++;
+
+					bits &= bits - 1;
+					return budget11 === 0 ? undefined : spin11(budget11 - 1);
+				};
+				unfold(() => spin11(64));
 			}
-		}
-		for (let i = 0; i < length; i++) {
-			const first = selected[i]!;
-			const id = classes[first]!;
-			const count = moved[id]!;
-			if (count) {
-				// If the entire class was selected, it needs no split.
-				if (count === counts[id]) split[id] = id;
-				else {
-					if (size >= maxClasses) throw new RangeError(`more than ${maxClasses} character classes`);
-					counts[id]! -= count;
-					counts[size] = count;
-					split[id] = size++;
+		});
+		{
+			let cursor7 = 0;
+			const spin12 = (i: number, budget12: number): Break | undefined => {
+				if (!(i < length)) return BREAK;
+				const first = selected[i]!;
+				const id = classes[first]!;
+				const count = moved[id]!;
+				if (count) {
+					// If the entire class was selected, it needs no split.
+					if (count === counts[id]) split[id] = id;
+					else {
+						if (size >= maxClasses) throw new RangeError(`more than ${maxClasses} character classes`);
+						counts[id]! -= count;
+						counts[size] = count;
+						split[id] = size++;
+					}
+					moved[id] = 0;
 				}
-				moved[id] = 0;
-			}
-			classes[first] = split[id]!;
+				classes[first] = split[id]!;
+
+				if (budget12 === 0) {
+					cursor7 = i + 1;
+					return;
+				}
+				return spin12(i + 1, budget12 - 1);
+			};
+			unfold(() => spin12(cursor7, 64));
 		}
-		if (size === segmentCount) break;
-	}
+		if (size === segmentCount) return BREAK;
+	});
 }

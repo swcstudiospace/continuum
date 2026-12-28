@@ -12,6 +12,7 @@ import type { ByteSource } from "./source";
 import { readTarEntriesFromBuffer } from "./tar";
 import type { ArchiveIndexEntry, FormatReader, FormatReadOptions } from "./types";
 import { readUnixAr } from "./unix-ar";
+import { type Break, type Returned, BREAK, each, eachAsync, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const AR_SIGNATURE = "!<arch>\n";
 const AR_HEADER_SIZE = 60;
@@ -27,12 +28,33 @@ function firstArMemberName(bytes: Uint8Array): string | undefined {
 	const headerOffset = AR_SIGNATURE.length;
 	if (bytes[headerOffset + 58] !== 0x60 || bytes[headerOffset + 59] !== 0x0a) return undefined;
 	let nameEnd = headerOffset + AR_NAME_SIZE;
-	while (nameEnd > headerOffset && bytes[nameEnd - 1] === 0x20) nameEnd--;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(nameEnd > headerOffset && bytes[nameEnd - 1] === 0x20)) return BREAK;
+			nameEnd--;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
 	let rawName = "";
-	for (let index = headerOffset; index < nameEnd; index++) {
-		const byte = bytes[index]!;
-		if (byte < 0x20 || byte > 0x7e) return undefined;
-		rawName += String.fromCharCode(byte);
+	{
+		let cursor = headerOffset;
+		const spin2 = (index: number, budget2: number): Returned<string | undefined> | Break | undefined => {
+			if (!(index < nameEnd)) return BREAK;
+			const byte = bytes[index]!;
+			if (byte < 0x20 || byte > 0x7e) return returning(undefined);
+			rawName += String.fromCharCode(byte);
+
+			if (budget2 === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin2(index + 1, budget2 - 1);
+		};
+		{
+			const walked = unfold(() => spin2(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	if (rawName.startsWith("#1/")) {
 		const lengthText = rawName.slice(3);
@@ -124,22 +146,22 @@ async function readDebImpl(source: ByteSource, options: FormatReadOptions): Prom
 		throw new ArchiveError("Invalid deb archive: first member is not debian-binary");
 	}
 	const result = new Map<string, ArchiveIndexEntry>();
-	for (const outerEntry of outerEntries) {
+	await eachAsync(outerEntries, async outerEntry => {
 		const tar = classifyTarMember(outerEntry.path);
 		if (!tar) {
 			if (outerEntry.path.startsWith("control.tar.") || outerEntry.path.startsWith("data.tar.")) {
 				throw new ArchiveError(`Unsupported deb tar compression in '${outerEntry.path}'`);
 			}
 			upsertArchiveEntry(result, outerEntry);
-			continue;
+			return;
 		}
 		const compressed = await readOuterMember(outerEntry);
 		const tarBytes = await decompressDebTar(compressed, tar.compression, options);
 		const innerEntries = await readTarEntriesFromBuffer(tarBytes, options);
-		for (const innerEntry of innerEntries) {
+		each(innerEntries, innerEntry => {
 			upsertArchiveEntry(result, tar.kind === "control" ? prefixControlEntry(innerEntry) : innerEntry);
-		}
-	}
+		});
+	});
 	ensureParentDirectories(result, options.limits);
 	return [...result.values()];
 }

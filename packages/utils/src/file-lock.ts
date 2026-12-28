@@ -7,6 +7,7 @@
 import * as path from "node:path";
 import { scheduler } from "node:timers/promises";
 import { FileLock as NativeFileLock } from "@oh-my-pi/pi-natives";
+import { type Break, type Returned, BREAK, iterateAsync, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Controls bounded waiting when an advisory file lock is contended. */
 export interface FileLockOptions {
@@ -58,11 +59,19 @@ export async function acquireFileLock(filePath: string, options: FileLockOptions
 	const opts = { ...DEFAULT_OPTIONS, ...options };
 	const lockPath = getLockPath(filePath);
 
-	for (let attempt = 0; attempt < opts.retries; attempt++) {
-		opts.signal?.throwIfAborted();
-		const lock = tryAcquireLock(lockPath);
-		if (lock) return lock;
-		if (attempt + 1 < opts.retries) await scheduler.wait(opts.retryDelayMs, { signal: opts.signal });
+	{
+		const walked = await iterateAsync(
+			0 as number,
+			attempt => attempt < opts.retries,
+			attempt => attempt + 1,
+			async (attempt: number): Promise<Returned<FileLockHandle> | undefined> => {
+				opts.signal?.throwIfAborted();
+				const lock = tryAcquireLock(lockPath);
+				if (lock) return returning(lock);
+				if (attempt + 1 < opts.retries) await scheduler.wait(opts.retryDelayMs, { signal: opts.signal });
+			},
+		);
+		if (walked) return walked.value;
 	}
 
 	throw new Error(`Failed to acquire lock for ${filePath} after ${opts.retries} attempts`);
@@ -73,11 +82,25 @@ export function acquireFileLockSync(filePath: string, options: FileLockOptions =
 	const opts = { ...DEFAULT_OPTIONS, ...options };
 	const lockPath = getLockPath(filePath);
 
-	for (let attempt = 0; attempt < opts.retries; attempt++) {
-		opts.signal?.throwIfAborted();
-		const lock = tryAcquireLock(lockPath);
-		if (lock) return lock;
-		if (attempt + 1 < opts.retries && opts.retryDelayMs > 0) Bun.sleepSync(opts.retryDelayMs);
+	{
+		let cursor = 0;
+		const spin = (attempt: number, budget: number): Returned<FileLockHandle> | Break | undefined => {
+			if (!(attempt < opts.retries)) return BREAK;
+			opts.signal?.throwIfAborted();
+			const lock = tryAcquireLock(lockPath);
+			if (lock) return returning(lock);
+			if (attempt + 1 < opts.retries && opts.retryDelayMs > 0) Bun.sleepSync(opts.retryDelayMs);
+
+			if (budget === 0) {
+				cursor = attempt + 1;
+				return;
+			}
+			return spin(attempt + 1, budget - 1);
+		};
+		{
+			const walked1 = unfold(() => spin(cursor, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
 	}
 
 	throw new Error(`Failed to acquire lock for ${filePath} after ${opts.retries} attempts`);

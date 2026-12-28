@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { localDay } from "../dirs";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Write batching for {@link RotatingFileSink}. */
 export interface RotatingFileBatchOptions {
@@ -152,10 +153,16 @@ export class RotatingFileSink {
 			this.#openFd(activePath);
 		}
 		let off = 0;
-		while (off < buf.length) {
-			const written = fs.writeSync(this.#fd!, buf, off);
-			if (written <= 0) break;
-			off += written;
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(off < buf.length)) return BREAK;
+				const written = fs.writeSync(this.#fd!, buf, off);
+				if (written <= 0) return BREAK;
+				off += written;
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 	}
 
@@ -194,9 +201,15 @@ export class RotatingFileSink {
 			this.#activeIndex = 0;
 			this.#setActivePath(day, 0);
 		}
-		while (this.#activeBytes > this.#maxBytes) {
-			this.#activeIndex++;
-			this.#setActivePath(day, this.#activeIndex);
+		{
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(this.#activeBytes > this.#maxBytes)) return BREAK;
+				this.#activeIndex++;
+				this.#setActivePath(day, this.#activeIndex);
+
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
 		}
 	}
 
@@ -216,14 +229,20 @@ export class RotatingFileSink {
 	#registerFile(filePath: string): void {
 		if (this.#files.includes(filePath)) return;
 		this.#files.push(filePath);
-		while (this.#files.length > this.#maxFiles) {
-			const removed = this.#files.shift();
-			if (!removed) break;
-			try {
-				fs.rmSync(removed, { force: true });
-			} catch {
-				// Retention is best-effort; the current record must still be written.
-			}
+		{
+			const spin3 = (budget3: number): Break | undefined => {
+				if (!(this.#files.length > this.#maxFiles)) return BREAK;
+				const removed = this.#files.shift();
+				if (!removed) return BREAK;
+				try {
+					fs.rmSync(removed, { force: true });
+				} catch {
+					// Retention is best-effort; the current record must still be written.
+				}
+
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			};
+			unfold(() => spin3(64));
 		}
 	}
 }

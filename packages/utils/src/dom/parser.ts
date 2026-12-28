@@ -1,4 +1,5 @@
 import { Document, type DocumentFragment, Element, Text } from "./core";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Closing-tag patterns for raw-text elements, reused across parses (callers reset `lastIndex`). */
 const RAW_TEXT_CLOSE: Record<string, RegExp> = { script: /<\/script\s*>/gi, style: /<\/style\s*>/gi };
@@ -247,14 +248,28 @@ export function decodeEntities(value: string): string {
 
 function findTagEnd(html: string, start: number): number {
 	let quote = "";
-	for (let index = start; index < html.length; index++) {
-		const character = html[index];
-		if (quote) {
-			if (character === quote) quote = "";
-		} else if (character === '"' || character === "'") {
-			quote = character;
-		} else if (character === ">") {
-			return index;
+	{
+		let cursor = start;
+		const spin = (index: number, budget: number): Returned<number> | Break | undefined => {
+			if (!(index < html.length)) return BREAK;
+			const character = html[index];
+			if (quote) {
+				if (character === quote) quote = "";
+			} else if (character === '"' || character === "'") {
+				quote = character;
+			} else if (character === ">") {
+				return returning(index);
+			}
+
+			if (budget === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 	}
 	return html.length - 1;
@@ -264,7 +279,14 @@ function parseStartTag(
 	source: string,
 ): { name: string; attributes: Array<[string, string]>; selfClosing: boolean } | null {
 	let index = 0;
-	while (/\s/.test(source[index] ?? "")) index++;
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!/\s/.test(source[index] ?? "")) return BREAK;
+			index++;
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
+	}
 	TAG_NAME_PATTERN.lastIndex = index;
 	const nameMatch = TAG_NAME_PATTERN.exec(source);
 	if (!nameMatch) return null;
@@ -272,43 +294,70 @@ function parseStartTag(
 	index += nameMatch[0].length;
 	const attributes: Array<[string, string]> = [];
 	let selfClosing = false;
-	while (index < source.length) {
-		while (/\s/.test(source[index] ?? "")) index++;
-		if (source[index] === "/") {
-			selfClosing = true;
-			break;
-		}
-		ATTRIBUTE_NAME_PATTERN.lastIndex = index;
-		const attributeMatch = ATTRIBUTE_NAME_PATTERN.exec(source);
-		if (!attributeMatch) break;
-		const attributeName = attributeMatch[0];
-		index += attributeMatch[0].length;
-		while (/\s/.test(source[index] ?? "")) index++;
-		let value = "";
-		if (source[index] === "=") {
-			index++;
-			while (/\s/.test(source[index] ?? "")) index++;
-			const quote = source[index];
-			if (quote === '"' || quote === "'") {
-				index++;
-				const end = source.indexOf(quote, index);
-				if (end < 0) {
-					value = source.slice(index);
-					index = source.length;
-				} else {
-					value = source.slice(index, end);
-					index = end + 1;
-				}
-			} else {
-				UNQUOTED_VALUE_PATTERN.lastIndex = index;
-				const valueMatch = UNQUOTED_VALUE_PATTERN.exec(source);
-				value = valueMatch?.[0] ?? "";
-				index += value.length;
+	{
+		const spin6 = (budget3: number): Break | undefined => {
+			if (!(index < source.length)) return BREAK;
+			{
+				const spin3 = (budget4: number): Break | undefined => {
+					if (!/\s/.test(source[index] ?? "")) return BREAK;
+					index++;
+					return budget4 === 0 ? undefined : spin3(budget4 - 1);
+				};
+				unfold(() => spin3(64));
 			}
-		}
-		if (!attributes.some(([existing]) => existing.toLowerCase() === attributeName.toLowerCase())) {
-			attributes.push([attributeName, decodeEntities(value)]);
-		}
+			if (source[index] === "/") {
+				selfClosing = true;
+				return BREAK;
+			}
+			ATTRIBUTE_NAME_PATTERN.lastIndex = index;
+			const attributeMatch = ATTRIBUTE_NAME_PATTERN.exec(source);
+			if (!attributeMatch) return BREAK;
+			const attributeName = attributeMatch[0];
+			index += attributeMatch[0].length;
+			{
+				const spin4 = (budget5: number): Break | undefined => {
+					if (!/\s/.test(source[index] ?? "")) return BREAK;
+					index++;
+					return budget5 === 0 ? undefined : spin4(budget5 - 1);
+				};
+				unfold(() => spin4(64));
+			}
+			let value = "";
+			if (source[index] === "=") {
+				index++;
+				{
+					const spin5 = (budget6: number): Break | undefined => {
+						if (!/\s/.test(source[index] ?? "")) return BREAK;
+						index++;
+						return budget6 === 0 ? undefined : spin5(budget6 - 1);
+					};
+					unfold(() => spin5(64));
+				}
+				const quote = source[index];
+				if (quote === '"' || quote === "'") {
+					index++;
+					const end = source.indexOf(quote, index);
+					if (end < 0) {
+						value = source.slice(index);
+						index = source.length;
+					} else {
+						value = source.slice(index, end);
+						index = end + 1;
+					}
+				} else {
+					UNQUOTED_VALUE_PATTERN.lastIndex = index;
+					const valueMatch = UNQUOTED_VALUE_PATTERN.exec(source);
+					value = valueMatch?.[0] ?? "";
+					index += value.length;
+				}
+			}
+			if (!attributes.some(([existing]) => existing.toLowerCase() === attributeName.toLowerCase())) {
+				attributes.push([attributeName, decodeEntities(value)]);
+			}
+
+			return budget3 === 0 ? undefined : spin6(budget3 - 1);
+		};
+		unfold(() => spin6(64));
 	}
 	return { name, attributes, selfClosing };
 }
@@ -330,104 +379,126 @@ export function parseInto(html: string, document: Document, root: Document | Doc
 	const xmlLike = root instanceof Document && /^\s*(?:<\?xml[\s\S]*?\?>\s*)?<(?:feed|rss)\b/i.test(html);
 	let parent: Document | DocumentFragment | Element = root;
 	let index = 0;
-	while (index < html.length) {
-		if (html.startsWith("<!--", index)) {
-			const end = html.indexOf("-->", index + 4);
-			const contentEnd = end < 0 ? html.length : end;
-			parent.appendChild(document.createComment(html.slice(index + 4, contentEnd)));
-			index = end < 0 ? html.length : end + 3;
-			continue;
-		}
-		if (html[index] !== "<") {
-			const next = html.indexOf("<", index);
-			const end = next < 0 ? html.length : next;
-			parent.appendChild(new Text(decodeEntities(html.slice(index, end)), document, xmlLike));
-			index = end;
-			continue;
-		}
-		if (html[index + 1] === "!" && isDoctypeAt(html, index)) {
-			const end = html.indexOf(">", index + 2);
-			index = end < 0 ? html.length : end + 1;
-			continue;
-		}
-		if (html.startsWith("<![CDATA[", index)) {
-			const end = html.indexOf("]]>", index + 9);
-			const contentEnd = end < 0 ? html.length : end;
-			parent.appendChild(new Text(html.slice(index + 9, contentEnd), document, xmlLike));
-			index = end < 0 ? html.length : end + 3;
-			continue;
-		}
-		if (html[index + 1] === "/") {
-			const end = findTagEnd(html, index + 2);
-			const closingName = html
-				.slice(index + 2, end)
-				.trim()
-				.split(/\s/, 1)[0]
-				.toLowerCase();
-			const matchIndex = stack.findLastIndex(element => element.localName === closingName);
-			if (matchIndex >= 0) stack.length = matchIndex;
+	{
+		const spin8 = (budget7: number): Break | undefined => {
+			if (!(index < html.length)) return BREAK;
+			if (html.startsWith("<!--", index)) {
+				const end = html.indexOf("-->", index + 4);
+				const contentEnd = end < 0 ? html.length : end;
+				parent.appendChild(document.createComment(html.slice(index + 4, contentEnd)));
+				index = end < 0 ? html.length : end + 3;
+				return budget7 === 0 ? undefined : spin8(budget7 - 1);
+			}
+			if (html[index] !== "<") {
+				const next = html.indexOf("<", index);
+				const end = next < 0 ? html.length : next;
+				parent.appendChild(new Text(decodeEntities(html.slice(index, end)), document, xmlLike));
+				index = end;
+				return budget7 === 0 ? undefined : spin8(budget7 - 1);
+			}
+			if (html[index + 1] === "!" && isDoctypeAt(html, index)) {
+				const end = html.indexOf(">", index + 2);
+				index = end < 0 ? html.length : end + 1;
+				return budget7 === 0 ? undefined : spin8(budget7 - 1);
+			}
+			if (html.startsWith("<![CDATA[", index)) {
+				const end = html.indexOf("]]>", index + 9);
+				const contentEnd = end < 0 ? html.length : end;
+				parent.appendChild(new Text(html.slice(index + 9, contentEnd), document, xmlLike));
+				index = end < 0 ? html.length : end + 3;
+				return budget7 === 0 ? undefined : spin8(budget7 - 1);
+			}
+			if (html[index + 1] === "/") {
+				const end = findTagEnd(html, index + 2);
+				const closingName = html
+					.slice(index + 2, end)
+					.trim()
+					.split(/\s/, 1)[0]
+					.toLowerCase();
+				const matchIndex = stack.findLastIndex(element => element.localName === closingName);
+				if (matchIndex >= 0) stack.length = matchIndex;
+				parent = stack[stack.length - 1] ?? root;
+				index = end + 1;
+				return budget7 === 0 ? undefined : spin8(budget7 - 1);
+			}
+			if (html[index + 1] === "!" || html[index + 1] === "?") {
+				const end = html.indexOf(">", index + 2);
+				index = end < 0 ? html.length : end + 1;
+				return budget7 === 0 ? undefined : spin8(budget7 - 1);
+			}
+			const end = findTagEnd(html, index + 1);
+			const parsed = parseStartTag(html.slice(index + 1, end));
+			if (!parsed) {
+				parent.appendChild(document.createTextNode("<"));
+				index++;
+				return budget7 === 0 ? undefined : spin8(budget7 - 1);
+			}
+			closeOptionalElements(stack, parsed.name);
 			parent = stack[stack.length - 1] ?? root;
+			// The root itself never supplies a namespace: fragments and documents are namespace-less, and
+			// element roots (innerHTML) parse their top-level nodes as HTML like a detached fragment would.
+			const namespace =
+				(parent !== root && parent instanceof Element && parent.namespaceURI === SVG_NAMESPACE) ||
+				parsed.name === "svg"
+					? SVG_NAMESPACE
+					: HTML_NAMESPACE;
+			const element = document.createElementNS(
+				namespace,
+				namespace === SVG_NAMESPACE ? (SVG_TAG_NAMES.get(parsed.name) ?? parsed.name) : parsed.name,
+			);
+			{
+				let cursor2 = parsed.attributes.length - 1;
+				const spin7 = (attributeIndex: number, budget8: number): Break | undefined => {
+					if (!(attributeIndex >= 0)) return BREAK;
+					const [name, value] = parsed.attributes[attributeIndex];
+					element.setAttribute(name, value);
+
+					if (budget8 === 0) {
+						cursor2 = attributeIndex - 1;
+						return;
+					}
+					return spin7(attributeIndex - 1, budget8 - 1);
+				};
+				unfold(() => spin7(cursor2, 64));
+			}
+			parent.appendChild(element);
 			index = end + 1;
-			continue;
-		}
-		if (html[index + 1] === "!" || html[index + 1] === "?") {
-			const end = html.indexOf(">", index + 2);
-			index = end < 0 ? html.length : end + 1;
-			continue;
-		}
-		const end = findTagEnd(html, index + 1);
-		const parsed = parseStartTag(html.slice(index + 1, end));
-		if (!parsed) {
-			parent.appendChild(document.createTextNode("<"));
-			index++;
-			continue;
-		}
-		closeOptionalElements(stack, parsed.name);
-		parent = stack[stack.length - 1] ?? root;
-		// The root itself never supplies a namespace: fragments and documents are namespace-less, and
-		// element roots (innerHTML) parse their top-level nodes as HTML like a detached fragment would.
-		const namespace =
-			(parent !== root && parent instanceof Element && parent.namespaceURI === SVG_NAMESPACE) ||
-			parsed.name === "svg"
-				? SVG_NAMESPACE
-				: HTML_NAMESPACE;
-		const element = document.createElementNS(
-			namespace,
-			namespace === SVG_NAMESPACE ? (SVG_TAG_NAMES.get(parsed.name) ?? parsed.name) : parsed.name,
-		);
-		for (let attributeIndex = parsed.attributes.length - 1; attributeIndex >= 0; attributeIndex--) {
-			const [name, value] = parsed.attributes[attributeIndex];
-			element.setAttribute(name, value);
-		}
-		parent.appendChild(element);
-		index = end + 1;
-		if (RAW_TEXT_CLOSE[parsed.name] && !parsed.selfClosing) {
-			// Prototype keys (e.g. `<constructor>`) were historically treated as raw text too; keep that.
-			const closePattern = Object.hasOwn(RAW_TEXT_CLOSE, parsed.name)
-				? RAW_TEXT_CLOSE[parsed.name]
-				: new RegExp(`</${parsed.name}\\s*>`, "ig");
-			const [text, next] = readUntilClose(html, index, closePattern);
-			element.appendChild(new Text(text, document));
-			index = next;
-			continue;
-		}
-		// Feeds keep XML parsing (CDATA titles) and SVG `<title>` holds child elements, so only HTML-namespace
-		// elements of an HTML document get RCDATA treatment.
-		if (!xmlLike && namespace === HTML_NAMESPACE && Object.hasOwn(RCDATA_CLOSE, parsed.name) && !parsed.selfClosing) {
-			const [text, next] = readUntilClose(html, index, RCDATA_CLOSE[parsed.name]);
-			if (text) element.appendChild(new Text(decodeEntities(text), document));
-			index = next;
-			continue;
-		}
-		// Feed documents follow XML rules: only an explicit `/>` closes immediately, so RSS `<link>url</link>`
-		// keeps its text instead of being treated as an HTML void element.
-		const isVoid = xmlLike
-			? parsed.selfClosing
-			: VOID_ELEMENTS[parsed.name] || (namespace === SVG_NAMESPACE && parsed.selfClosing);
-		if (!isVoid) {
-			stack.push(element);
-			parent = element;
-		}
+			if (RAW_TEXT_CLOSE[parsed.name] && !parsed.selfClosing) {
+				// Prototype keys (e.g. `<constructor>`) were historically treated as raw text too; keep that.
+				const closePattern = Object.hasOwn(RAW_TEXT_CLOSE, parsed.name)
+					? RAW_TEXT_CLOSE[parsed.name]
+					: new RegExp(`</${parsed.name}\\s*>`, "ig");
+				const [text, next] = readUntilClose(html, index, closePattern);
+				element.appendChild(new Text(text, document));
+				index = next;
+				return budget7 === 0 ? undefined : spin8(budget7 - 1);
+			}
+			// Feeds keep XML parsing (CDATA titles) and SVG `<title>` holds child elements, so only HTML-namespace
+			// elements of an HTML document get RCDATA treatment.
+			if (
+				!xmlLike &&
+				namespace === HTML_NAMESPACE &&
+				Object.hasOwn(RCDATA_CLOSE, parsed.name) &&
+				!parsed.selfClosing
+			) {
+				const [text, next] = readUntilClose(html, index, RCDATA_CLOSE[parsed.name]);
+				if (text) element.appendChild(new Text(decodeEntities(text), document));
+				index = next;
+				return budget7 === 0 ? undefined : spin8(budget7 - 1);
+			}
+			// Feed documents follow XML rules: only an explicit `/>` closes immediately, so RSS `<link>url</link>`
+			// keeps its text instead of being treated as an HTML void element.
+			const isVoid = xmlLike
+				? parsed.selfClosing
+				: VOID_ELEMENTS[parsed.name] || (namespace === SVG_NAMESPACE && parsed.selfClosing);
+			if (!isVoid) {
+				stack.push(element);
+				parent = element;
+			}
+
+			return budget7 === 0 ? undefined : spin8(budget7 - 1);
+		};
+		unfold(() => spin8(64));
 	}
 }
 

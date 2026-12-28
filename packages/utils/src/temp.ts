@@ -3,6 +3,7 @@ import * as fsPromises from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { isFsError } from "./fs-error";
+import { returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Owned temporary directory, removed via `remove()` or `using`/`await using`.
@@ -90,32 +91,44 @@ const kRetryableRemoveErrorCodes = new Set(["EBUSY", "EPERM", "ENOTEMPTY"]);
 
 /** Removes a path recursively, retrying transient Windows deletion failures. */
 export async function removeWithRetries(target: string): Promise<void> {
-	for (let attempt = 0; ; attempt++) {
-		try {
-			await fsPromises.rm(target, kRemoveOptions);
-			return;
-		} catch (err) {
-			if (!shouldRetryRemove(err, attempt)) throw err;
-			// bun on Windows finalizes SQLite's db/-wal/-shm file and directory
-			// handles on GC, so a closed database can still block deletion for
-			// seconds. One forced major collection on the first retry releases
-			// them immediately instead of burning the retry window.
-			if (attempt === 0) Bun.gc(true);
-			await Bun.sleep(kRemoveRetryDelayMs);
-		}
+	{
+		let attempt = 0;
+		return (
+			await unfoldAsync(async () => {
+				try {
+					await fsPromises.rm(target, kRemoveOptions);
+					return returning(undefined);
+				} catch (err) {
+					if (!shouldRetryRemove(err, attempt)) throw err;
+					// bun on Windows finalizes SQLite's db/-wal/-shm file and directory
+					// handles on GC, so a closed database can still block deletion for
+					// seconds. One forced major collection on the first retry releases
+					// them immediately instead of burning the retry window.
+					if (attempt === 0) Bun.gc(true);
+					await Bun.sleep(kRemoveRetryDelayMs);
+				}
+
+				attempt++;
+			})
+		).value;
 	}
 }
 
 export function removeSyncWithRetries(target: string): void {
-	for (let attempt = 0; ; attempt++) {
-		try {
-			fs.rmSync(target, kRemoveOptions);
-			return;
-		} catch (err) {
-			if (!shouldRetryRemove(err, attempt)) throw err;
-			if (attempt === 0) Bun.gc(true);
-			Bun.sleepSync(kRemoveRetryDelayMs);
-		}
+	{
+		let attempt = 0;
+		return unfold(() => {
+			try {
+				fs.rmSync(target, kRemoveOptions);
+				return returning(undefined);
+			} catch (err) {
+				if (!shouldRetryRemove(err, attempt)) throw err;
+				if (attempt === 0) Bun.gc(true);
+				Bun.sleepSync(kRemoveRetryDelayMs);
+			}
+
+			attempt++;
+		}).value;
 	}
 }
 
@@ -138,21 +151,28 @@ const kRetryableRenameErrorCodes = new Set(["EACCES", "EBUSY", "EPERM"]);
 
 /** Renames a path, retrying the transient lock failures of Windows with a bounded backoff. */
 export async function renameWithRetries(from: string, to: string): Promise<void> {
-	for (let attempt = 0; ; attempt++) {
-		try {
-			await fsPromises.rename(from, to);
-			return;
-		} catch (err) {
-			const delay = kRenameRetryDelaysMs[attempt];
-			if (
-				delay === undefined ||
-				process.platform !== "win32" ||
-				!isFsError(err) ||
-				!kRetryableRenameErrorCodes.has(err.code)
-			) {
-				throw err;
-			}
-			await Bun.sleep(delay);
-		}
+	{
+		let attempt = 0;
+		return (
+			await unfoldAsync(async () => {
+				try {
+					await fsPromises.rename(from, to);
+					return returning(undefined);
+				} catch (err) {
+					const delay = kRenameRetryDelaysMs[attempt];
+					if (
+						delay === undefined ||
+						process.platform !== "win32" ||
+						!isFsError(err) ||
+						!kRetryableRenameErrorCodes.has(err.code)
+					) {
+						throw err;
+					}
+					await Bun.sleep(delay);
+				}
+
+				attempt++;
+			})
+		).value;
 	}
 }

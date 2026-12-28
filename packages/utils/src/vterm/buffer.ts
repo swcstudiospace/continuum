@@ -1,4 +1,6 @@
 /** Cell rendition tracked by the virtual terminal. */
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 export interface CellAttributes {
 	bold: boolean;
 	dim: boolean;
@@ -172,12 +174,30 @@ export class BufferLine {
 		const start = Math.max(0, startColumn);
 		let end = Math.min(endColumn, this.cells.length);
 		if (trimRight) {
-			while (end > start && !this.cells[end - 1]!.chars) end--;
+			{
+				const spin = (budget: number): Break | undefined => {
+					if (!(end > start && !this.cells[end - 1]!.chars)) return BREAK;
+					end--;
+					return budget === 0 ? undefined : spin(budget - 1);
+				};
+				unfold(() => spin(64));
+			}
 		}
 		let text = "";
-		for (let column = start; column < end; column++) {
-			const cell = this.cells[column]!;
-			if (cell.width !== 0) text += cell.chars || " ";
+		{
+			let cursor = start;
+			const spin2 = (column: number, budget2: number): Break | undefined => {
+				if (!(column < end)) return BREAK;
+				const cell = this.cells[column]!;
+				if (cell.width !== 0) text += cell.chars || " ";
+
+				if (budget2 === 0) {
+					cursor = column + 1;
+					return;
+				}
+				return spin2(column + 1, budget2 - 1);
+			};
+			unfold(() => spin2(cursor, 64));
 		}
 		return text;
 	}

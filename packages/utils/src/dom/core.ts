@@ -2,6 +2,7 @@
 
 import { parseFragment, parseInto } from "./parser";
 import { closestMatching, hasClassToken, matchesSelector, querySelectorAllFrom, querySelectorFrom } from "./selector";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** DOM node type constants. */
 export const enum NodeType {
@@ -108,11 +109,11 @@ export class EventTarget {
 		if (!event.target) event.target = this;
 		event.currentTarget = this;
 		const listeners = this.#listeners?.get(event.type);
-		for (const listener of listeners ? Array.from(listeners) : []) {
+		first(listeners ? Array.from(listeners) : [], listener => {
 			if (typeof listener === "function") listener.call(this, event);
 			else listener.handleEvent(event);
-			if (event.propagationStopped) break;
-		}
+			if (event.propagationStopped) return BREAK;
+		});
 		if (event.bubbles && !event.propagationStopped && this instanceof Node && this.parentNode) {
 			this.parentNode.dispatchEvent(event);
 		}
@@ -209,10 +210,21 @@ export class Node extends EventTarget {
 		if (siblings[hint + 1] === this) return ++this.#index;
 		if (hint > 0 && siblings[hint - 1] === this) return --this.#index;
 		let found = -1;
-		for (let index = 0; index < siblings.length; index++) {
-			const sibling = siblings[index];
-			sibling.#index = index;
-			if (found < 0 && sibling === this) found = index;
+		{
+			let cursor = 0;
+			const spin = (index: number, budget: number): Break | undefined => {
+				if (!(index < siblings.length)) return BREAK;
+				const sibling = siblings[index];
+				sibling.#index = index;
+				if (found < 0 && sibling === this) found = index;
+
+				if (budget === 0) {
+					cursor = index + 1;
+					return;
+				}
+				return spin(index + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 		if (found >= 0) this.#index = found;
 		return found;
@@ -232,10 +244,10 @@ export class Node extends EventTarget {
 		if (moved.some(nested => nested.parentNode !== fragment || nested instanceof DocumentFragment)) {
 			// Inconsistent fragment state: keep the one-at-a-time semantics.
 			const reference = index === null ? null : (this.#childNodes?.[index] ?? null);
-			for (const nested of Array.from(moved)) {
+			each(Array.from(moved), nested => {
 				if (reference === null) this.appendChild(nested);
 				else this.insertBefore(nested, reference);
-			}
+			});
 			return;
 		}
 		const document = this.documentForCreation();
@@ -243,22 +255,29 @@ export class Node extends EventTarget {
 		moved.length = 0;
 		const children = (this.#childNodes ??= []);
 		const tail = index === null ? [] : children.splice(index);
-		for (const node of nodes) {
+		each(nodes, node => {
 			node.parentNode = this;
 			node.setOwnerDocument(document);
 			node.#index = children.length;
 			children.push(node);
-		}
-		for (const node of tail) {
+		});
+		each(tail, node => {
 			node.#index = children.length;
 			children.push(node);
-		}
+		});
 	}
 
 	/** Connectedness to a document. */
 	get isConnected(): boolean {
 		let node: Node | null = this;
-		while (node?.parentNode) node = node.parentNode;
+		{
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!node?.parentNode) return BREAK;
+				node = node.parentNode;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
+		}
 		return node?.nodeType === NodeType.DOCUMENT;
 	}
 
@@ -344,27 +363,30 @@ export class Node extends EventTarget {
 	/** Replace all children with nodes or strings. */
 	replaceChildren(...children: Array<Node | string>): void {
 		const previous = this.#childNodes;
-		if (previous) for (const child of previous) child.parentNode = null;
+		if (previous)
+			each(previous, child => {
+				child.parentNode = null;
+			});
 		this.#childNodes = undefined;
 		this.append(...children);
 	}
 
 	/** Append nodes or strings. */
 	append(...children: Array<Node | string>): void {
-		for (const child of children) {
+		each(children, child => {
 			this.appendChild(typeof child === "string" ? this.documentForCreation().createTextNode(child) : child);
-		}
+		});
 	}
 
 	/** Prepend nodes or strings. */
 	prepend(...children: Array<Node | string>): void {
 		const reference = this.firstChild;
-		for (const child of children) {
+		each(children, child => {
 			this.insertBefore(
 				typeof child === "string" ? this.documentForCreation().createTextNode(child) : child,
 				reference,
 			);
-		}
+		});
 	}
 
 	/** Remove this node from its parent. */
@@ -376,22 +398,37 @@ export class Node extends EventTarget {
 	replaceWith(...nodes: Array<Node | string>): void {
 		const parent = this.parentNode;
 		if (!parent) return;
-		for (const node of nodes) {
+		each(nodes, node => {
 			parent.insertBefore(typeof node === "string" ? this.documentForCreation().createTextNode(node) : node, this);
-		}
+		});
 		parent.removeChild(this);
 	}
 
 	/** Whether this node contains another node. */
 	contains(other: Node | null): boolean {
-		for (let node = other; node; node = node.parentNode) if (node === this) return true;
+		{
+			let node = other;
+			const spin3 = (budget3: number): Returned<boolean> | Break | undefined => {
+				if (!node) return BREAK;
+				if (node === this) return returning(true);
+				node = node.parentNode;
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			};
+			{
+				const walked = unfold(() => spin3(64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
+			}
+		}
 		return false;
 	}
 
 	/** Clone this node, optionally including descendants. */
 	cloneNode(deep = false): Node {
 		const clone = new Node(this.nodeType, this.nodeName, this.ownerDocument);
-		if (deep && this.#childNodes) for (const child of this.#childNodes) clone.appendChild(child.cloneNode(true));
+		if (deep && this.#childNodes)
+			each(this.#childNodes, child => {
+				clone.appendChild(child.cloneNode(true));
+			});
 		return clone;
 	}
 
@@ -404,7 +441,9 @@ export class Node extends EventTarget {
 		const nodes: Node[] = [];
 		const visit = (node: Node): void => {
 			nodes.push(node);
-			for (const child of node.#childNodes ?? []) visit(child);
+			each(node.#childNodes ?? [], child => {
+				visit(child);
+			});
 		};
 		visit(root);
 		return nodes.indexOf(this) < nodes.indexOf(other) ? 4 : 2;
@@ -413,7 +452,10 @@ export class Node extends EventTarget {
 	setOwnerDocument(document: Document): void {
 		if (this.nodeType !== NodeType.DOCUMENT) this.ownerDocument = document;
 		const children = this.#childNodes;
-		if (children) for (const child of children) child.setOwnerDocument(document);
+		if (children)
+			each(children, child => {
+				child.setOwnerDocument(document);
+			});
 	}
 
 	documentForCreation(): Document {
@@ -520,9 +562,23 @@ export class NamedNodeMap extends Array<Attr> {
 	/** Find an attribute case-insensitively. */
 	getNamedItem(name: string): Attr | null {
 		const normalized = name.toLowerCase();
-		for (let index = 0; index < this.length; index++) {
-			const attr = this[index];
-			if (attr.name === normalized || attr.name.toLowerCase() === normalized) return attr;
+		{
+			let cursor2 = 0;
+			const spin4 = (index: number, budget4: number): Returned<Attr | null> | Break | undefined => {
+				if (!(index < this.length)) return BREAK;
+				const attr = this[index];
+				if (attr.name === normalized || attr.name.toLowerCase() === normalized) return returning(attr);
+
+				if (budget4 === 0) {
+					cursor2 = index + 1;
+					return;
+				}
+				return spin4(index + 1, budget4 - 1);
+			};
+			{
+				const walked1 = unfold(() => spin4(cursor2, 64));
+				if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+			}
 		}
 		return null;
 	}
@@ -639,10 +695,10 @@ export class CSSStyleDeclaration {
 	set cssText(value: string) {
 		this.#values?.clear();
 		this.#cssText = undefined;
-		for (const declaration of value.split(";")) {
+		each(value.split(";"), declaration => {
 			const colon = declaration.indexOf(":");
 			if (colon > 0) this.setProperty(declaration.slice(0, colon).trim(), declaration.slice(colon + 1).trim());
-		}
+		});
 	}
 
 	/** Read a CSS property. */
@@ -743,9 +799,23 @@ export class Element extends Node {
 		const index = indexInParent(this);
 		if (index < 0) return null;
 		const siblings = (this.parentNode as Node).childNodes;
-		for (let position = index - 1; position >= 0; position--) {
-			const sibling = siblings[position];
-			if (sibling instanceof Element) return sibling;
+		{
+			let cursor3 = index - 1;
+			const spin5 = (position: number, budget5: number): Returned<Element | null> | Break | undefined => {
+				if (!(position >= 0)) return BREAK;
+				const sibling = siblings[position];
+				if (sibling instanceof Element) return returning(sibling);
+
+				if (budget5 === 0) {
+					cursor3 = position - 1;
+					return;
+				}
+				return spin5(position - 1, budget5 - 1);
+			};
+			{
+				const walked2 = unfold(() => spin5(cursor3, 64));
+				if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
+			}
 		}
 		return null;
 	}
@@ -755,9 +825,23 @@ export class Element extends Node {
 		const index = indexInParent(this);
 		if (index < 0) return null;
 		const siblings = (this.parentNode as Node).childNodes;
-		for (let position = index + 1; position < siblings.length; position++) {
-			const sibling = siblings[position];
-			if (sibling instanceof Element) return sibling;
+		{
+			let cursor4 = index + 1;
+			const spin6 = (position: number, budget6: number): Returned<Element | null> | Break | undefined => {
+				if (!(position < siblings.length)) return BREAK;
+				const sibling = siblings[position];
+				if (sibling instanceof Element) return returning(sibling);
+
+				if (budget6 === 0) {
+					cursor4 = position + 1;
+					return;
+				}
+				return spin6(position + 1, budget6 - 1);
+			};
+			{
+				const walked3 = unfold(() => spin6(cursor4, 64));
+				if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
+			}
 		}
 		return null;
 	}
@@ -961,12 +1045,26 @@ export class Element extends Node {
 			new Element(this.qualifiedName, null, this.namespaceURI);
 		const attributes = this.#attributes;
 		if (attributes) {
-			for (let index = attributes.length - 1; index >= 0; index--) {
-				const attr = attributes[index];
-				clone.setAttribute(attr.name, attr.value);
+			{
+				let cursor5 = attributes.length - 1;
+				const spin7 = (index: number, budget7: number): Break | undefined => {
+					if (!(index >= 0)) return BREAK;
+					const attr = attributes[index];
+					clone.setAttribute(attr.name, attr.value);
+
+					if (budget7 === 0) {
+						cursor5 = index - 1;
+						return;
+					}
+					return spin7(index - 1, budget7 - 1);
+				};
+				unfold(() => spin7(cursor5, 64));
 			}
 		}
-		if (deep && this.hasChildNodes()) for (const child of this.childNodes) clone.appendChild(child.cloneNode(true));
+		if (deep && this.hasChildNodes())
+			each(this.childNodes, child => {
+				clone.appendChild(child.cloneNode(true));
+			});
 		return clone;
 	}
 }
@@ -1074,7 +1172,10 @@ export class DocumentFragment extends Node {
 
 	override cloneNode(deep = false): DocumentFragment {
 		const clone = new DocumentFragment(this.ownerDocument);
-		if (deep) for (const child of this.childNodes) clone.appendChild(child.cloneNode(true));
+		if (deep)
+			each(this.childNodes, child => {
+				clone.appendChild(child.cloneNode(true));
+			});
 		return clone;
 	}
 }
@@ -1123,11 +1224,25 @@ export class HTMLTemplateElement extends HTMLElement {
 
 	override cloneNode(deep = false): HTMLTemplateElement {
 		const clone = new HTMLTemplateElement(this.qualifiedName, this.ownerDocument, this.namespaceURI);
-		for (let index = this.attributes.length - 1; index >= 0; index--) {
-			const attr = this.attributes[index];
-			clone.setAttribute(attr.name, attr.value);
+		{
+			let cursor6 = this.attributes.length - 1;
+			const spin8 = (index: number, budget8: number): Break | undefined => {
+				if (!(index >= 0)) return BREAK;
+				const attr = this.attributes[index];
+				clone.setAttribute(attr.name, attr.value);
+
+				if (budget8 === 0) {
+					cursor6 = index - 1;
+					return;
+				}
+				return spin8(index - 1, budget8 - 1);
+			};
+			unfold(() => spin8(cursor6, 64));
 		}
-		if (deep) for (const child of this.content.childNodes) clone.content.appendChild(child.cloneNode(true));
+		if (deep)
+			each(this.content.childNodes, child => {
+				clone.content.appendChild(child.cloneNode(true));
+			});
 		return clone;
 	}
 }
@@ -1280,7 +1395,10 @@ export class Document extends Node {
 
 	override cloneNode(deep = false): Document {
 		const clone = new Document();
-		if (deep) for (const child of this.childNodes) clone.appendChild(child.cloneNode(true));
+		if (deep)
+			each(this.childNodes, child => {
+				clone.appendChild(child.cloneNode(true));
+			});
 		return clone;
 	}
 }
@@ -1403,7 +1521,9 @@ function escapeAttribute(value: string): string {
 function serializeChildren(parent: Node, raw = false): string {
 	if (!parent.hasChildNodes()) return "";
 	let html = "";
-	for (const child of parent.childNodes) html += raw && child instanceof Text ? child.data : serializeNode(child);
+	each(parent.childNodes, child => {
+		html += raw && child instanceof Text ? child.data : serializeNode(child);
+	});
 	return html;
 }
 
@@ -1416,12 +1536,12 @@ export function serializeNode(node: Node): string {
 	let opening = `<${node.qualifiedName}`;
 	const hasAttributes = node.hasAttributes();
 	if (hasAttributes) {
-		for (const attr of node.attributes) {
+		each(node.attributes, attr => {
 			opening +=
 				attr.value === "" && BOOLEAN_ATTRIBUTES[attr.name.toLowerCase()]
 					? ` ${attr.name}`
 					: ` ${attr.name}="${escapeAttribute(attr.value)}"`;
-		}
+		});
 	}
 	const cssText = inlineStyleOf(node)?.cssText;
 	if (cssText && !(hasAttributes && node.attributes.getNamedItem("style"))) {
@@ -1440,16 +1560,35 @@ function childElements(parent: Node): Element[] {
 
 function firstElementIn(parent: Node): Element | null {
 	if (!parent.hasChildNodes()) return null;
-	for (const child of parent.childNodes) if (child instanceof Element) return child;
+	{
+		const walked4 = first(parent.childNodes, (child): Returned<Element | null> | undefined => {
+			if (child instanceof Element) return returning(child);
+		});
+		if (walked4) return walked4.value;
+	}
 	return null;
 }
 
 function lastElementIn(parent: Node): Element | null {
 	if (!parent.hasChildNodes()) return null;
 	const children = parent.childNodes;
-	for (let index = children.length - 1; index >= 0; index--) {
-		const child = children[index];
-		if (child instanceof Element) return child;
+	{
+		let cursor7 = children.length - 1;
+		const spin9 = (index: number, budget9: number): Returned<Element | null> | Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const child = children[index];
+			if (child instanceof Element) return returning(child);
+
+			if (budget9 === 0) {
+				cursor7 = index - 1;
+				return;
+			}
+			return spin9(index - 1, budget9 - 1);
+		};
+		{
+			const walked5 = unfold(() => spin9(cursor7, 64));
+			if (walked5 !== undefined && walked5 !== BREAK) return walked5.value;
+		}
 	}
 	return null;
 }
@@ -1457,10 +1596,13 @@ function lastElementIn(parent: Node): Element | null {
 /** First descendant element in document order whose `id` equals `id`. */
 function findElementById(parent: Node, id: string): Element | null {
 	if (!parent.hasChildNodes()) return null;
-	for (const child of parent.childNodes) {
-		if (child instanceof Element && child.id === id) return child;
-		const found = findElementById(child, id);
-		if (found) return found;
+	{
+		const walked6 = first(parent.childNodes, (child): Returned<Element | null> | undefined => {
+			if (child instanceof Element && child.id === id) return returning(child);
+			const found = findElementById(child, id);
+			if (found) return returning(found);
+		});
+		if (walked6) return walked6.value;
 	}
 	return null;
 }
@@ -1472,22 +1614,52 @@ function findElementById(parent: Node, id: string): Element | null {
 function collectText(children: Node[]): string {
 	let text = "";
 	const pending: Node[] = [];
-	for (let index = children.length - 1; index >= 0; index--) pending.push(children[index]);
-	while (pending.length > 0) {
-		const node = pending.pop() as Node;
-		if (node instanceof Text) {
-			text += node.data;
-			continue;
-		}
-		if (node instanceof Attr) {
-			text += node.value;
-			continue;
-		}
-		if (node instanceof Document) continue;
-		const owner = node instanceof HTMLTemplateElement ? node.content : node;
-		if (!owner.hasChildNodes()) continue;
-		const nested = owner.childNodes;
-		for (let index = nested.length - 1; index >= 0; index--) pending.push(nested[index]);
+	{
+		let cursor8 = children.length - 1;
+		const spin10 = (index: number, budget10: number): Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			pending.push(children[index]);
+			if (budget10 === 0) {
+				cursor8 = index - 1;
+				return;
+			}
+			return spin10(index - 1, budget10 - 1);
+		};
+		unfold(() => spin10(cursor8, 64));
+	}
+	{
+		const spin12 = (budget11: number): Break | undefined => {
+			if (!(pending.length > 0)) return BREAK;
+			const node = pending.pop() as Node;
+			if (node instanceof Text) {
+				text += node.data;
+				return budget11 === 0 ? undefined : spin12(budget11 - 1);
+			}
+			if (node instanceof Attr) {
+				text += node.value;
+				return budget11 === 0 ? undefined : spin12(budget11 - 1);
+			}
+			if (node instanceof Document) return budget11 === 0 ? undefined : spin12(budget11 - 1);
+			const owner = node instanceof HTMLTemplateElement ? node.content : node;
+			if (!owner.hasChildNodes()) return budget11 === 0 ? undefined : spin12(budget11 - 1);
+			const nested = owner.childNodes;
+			{
+				let cursor9 = nested.length - 1;
+				const spin11 = (index: number, budget12: number): Break | undefined => {
+					if (!(index >= 0)) return BREAK;
+					pending.push(nested[index]);
+					if (budget12 === 0) {
+						cursor9 = index - 1;
+						return;
+					}
+					return spin11(index - 1, budget12 - 1);
+				};
+				unfold(() => spin11(cursor9, 64));
+			}
+
+			return budget11 === 0 ? undefined : spin12(budget11 - 1);
+		};
+		unfold(() => spin12(64));
 	}
 	return text;
 }

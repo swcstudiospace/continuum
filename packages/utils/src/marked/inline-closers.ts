@@ -5,13 +5,20 @@
  */
 
 import { escapeLength } from "../ansi-escape";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export const PUNCTUATION = /[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]/;
 
 /** Whether an odd run of backslashes right before `index` escapes the character there. */
 export function escapedAt(src: string, index: number): boolean {
-	let at = index - 1;
-	while (at >= 0 && src.charCodeAt(at) === 0x5c /* \ */) at--;
+	// Nearly every delimiter has no backslash before it: that is one character read.
+	if (src.charCodeAt(index - 1) !== 0x5c) return false;
+	let at = index - 2;
+	unfold(() => {
+		if (src.charCodeAt(at) !== 0x5c) return BREAK;
+		at--;
+		return undefined;
+	});
 	return (index - 1 - at) % 2 === 1;
 }
 
@@ -52,15 +59,10 @@ function matchEndAt(pattern: RegExp, src: string, at: number): number {
 }
 
 /** Index of the first element of the ascending `values` at or above `target`. */
-function lowerBound(values: readonly number[], target: number): number {
-	let low = 0;
-	let high = values.length;
-	while (low < high) {
-		const mid = (low + high) >>> 1;
-		if (values[mid]! < target) low = mid + 1;
-		else high = mid;
-	}
-	return low;
+function lowerBound(values: readonly number[], target: number, low = 0, high = values.length): number {
+	if (low >= high) return low;
+	const mid = (low + high) >>> 1;
+	return values[mid]! < target ? lowerBound(values, target, mid + 1, high) : lowerBound(values, target, low, mid);
 }
 
 /** Closing-delimiter offsets by the depth before each, every list ascending. */
@@ -145,27 +147,38 @@ class BracketDepths {
 		let level = 0;
 		let span = 0;
 		let skipFrom = skipped?.starts[0] ?? Infinity;
-		for (let i = 0; i < src.length; i++) {
-			if (i === skipFrom) {
-				// A skipped part never starts right after an escaping backslash: each starts at "`", "<", "(" or ESC,
-				// and a backslash escapes none of them.
-				const end = skipped!.ends[span]!;
-				depth.fill(level, i, end);
-				i = end - 1;
-				skipFrom = skipped!.starts[++span] ?? Infinity;
-				continue;
-			}
-			depth[i] = level;
-			const code = src.charCodeAt(i);
-			if (code === 0x5c /* \ */ && PUNCTUATION.test(src[i + 1] ?? "")) {
-				depth[++i] = level;
-			} else if (code === open) {
-				level++;
-			} else if (code === close) {
-				this.#closers.add(level, i);
-				this.#all.push(i);
-				level--;
-			}
+		{
+			let i = 0;
+			const spin3 = (budget3: number): Break | undefined => {
+				if (!(i < src.length)) return BREAK;
+				if (i === skipFrom) {
+					// A skipped part never starts right after an escaping backslash: each starts at "`", "<", "(" or ESC,
+					// and a backslash escapes none of them.
+					const end = skipped!.ends[span]!;
+					depth.fill(level, i, end);
+					i = end - 1;
+					skipFrom = skipped!.starts[++span] ?? Infinity;
+					{
+						i++;
+						return budget3 === 0 ? undefined : spin3(budget3 - 1);
+					}
+				}
+				depth[i] = level;
+				const code = src.charCodeAt(i);
+				if (code === 0x5c /* \ */ && PUNCTUATION.test(src[i + 1] ?? "")) {
+					depth[++i] = level;
+				} else if (code === open) {
+					level++;
+				} else if (code === close) {
+					this.#closers.add(level, i);
+					this.#all.push(i);
+					level--;
+				}
+
+				i++;
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			};
+			unfold(() => spin3(64));
 		}
 		depth[src.length] = level;
 		this.#depth = depth;
@@ -181,6 +194,18 @@ class BracketDepths {
 		const at = lowerBound(this.#all, from);
 		return at < this.#all.length && this.#all[at]! < to;
 	}
+}
+
+/** The first offset at or after `at` that does not hold `marker`. */
+function runEnd(src: string, marker: string, at: number): number {
+	if (src[at] !== marker) return at;
+	let end = at + 1;
+	unfold(() => {
+		if (src[end] !== marker) return BREAK;
+		end++;
+		return undefined;
+	});
+	return end;
 }
 
 /**
@@ -206,26 +231,40 @@ class EmphasisDelimiters {
 		this.#marker = marker;
 		this.#width = width;
 		let level = 0;
-		for (let run = src.indexOf(marker); run !== -1;) {
-			// No skipped part starts or ends with a marker, so a run lies wholly inside one or outside all.
-			const skippedTo = skipped.endAt(run);
-			if (skippedTo !== -1) {
-				run = src.indexOf(marker, skippedTo);
-				continue;
-			}
-			let end = run + 1;
-			while (src[end] === marker) end++;
-			for (let at = escapedAt(src, run) ? run + width : run; at + width <= end; at += width) {
-				this.#at.push(at);
-				this.#depth.push(level);
-				if (canCloseDelimiter(src, at, marker)) {
-					this.#closers.add(level, at);
-					level--;
-				} else if (canOpenDelimiter(src, at, width, marker)) {
-					level++;
+		{
+			let run = src.indexOf(marker);
+			const spin6 = (budget4: number): Break | undefined => {
+				if (!(run !== -1)) return BREAK;
+				// No skipped part starts or ends with a marker, so a run lies wholly inside one or outside all.
+				const skippedTo = skipped.endAt(run);
+				if (skippedTo !== -1) {
+					run = src.indexOf(marker, skippedTo);
+					return budget4 === 0 ? undefined : spin6(budget4 - 1);
 				}
-			}
-			run = src.indexOf(marker, end);
+				const end = runEnd(src, marker, run + 1);
+				{
+					let at = escapedAt(src, run) ? run + width : run;
+					const spin5 = (budget6: number): Break | undefined => {
+						if (!(at + width <= end)) return BREAK;
+						this.#at.push(at);
+						this.#depth.push(level);
+						if (canCloseDelimiter(src, at, marker)) {
+							this.#closers.add(level, at);
+							level--;
+						} else if (canOpenDelimiter(src, at, width, marker)) {
+							level++;
+						}
+
+						at += width;
+						return budget6 === 0 ? undefined : spin5(budget6 - 1);
+					};
+					unfold(() => spin5(64));
+				}
+				run = src.indexOf(marker, end);
+
+				return budget4 === 0 ? undefined : spin6(budget4 - 1);
+			};
+			unfold(() => spin6(64));
 		}
 	}
 
@@ -265,16 +304,30 @@ class CodeRuns {
 	readonly #byWidth = new Map<number, number[]>();
 
 	constructor(src: string) {
-		for (let at = src.indexOf("`"); at !== -1;) {
-			let end = at + 1;
-			while (src.charCodeAt(end) === 0x60 /* ` */) end++;
-			this.#starts.push(at);
-			this.#ends.push(end);
-			const width = end - at;
-			const starts = this.#byWidth.get(width);
-			if (starts === undefined) this.#byWidth.set(width, [at]);
-			else starts.push(at);
-			at = src.indexOf("`", end);
+		{
+			let at = src.indexOf("`");
+			const spin8 = (budget7: number): Break | undefined => {
+				if (!(at !== -1)) return BREAK;
+				let end = at + 1;
+				{
+					const spin7 = (budget8: number): Break | undefined => {
+						if (!(src.charCodeAt(end) === 0x60)) return BREAK;
+						end++;
+						return budget8 === 0 ? undefined : spin7(budget8 - 1);
+					};
+					unfold(() => spin7(64));
+				}
+				this.#starts.push(at);
+				this.#ends.push(end);
+				const width = end - at;
+				const starts = this.#byWidth.get(width);
+				if (starts === undefined) this.#byWidth.set(width, [at]);
+				else starts.push(at);
+				at = src.indexOf("`", end);
+
+				return budget7 === 0 ? undefined : spin8(budget7 - 1);
+			};
+			unfold(() => spin8(64));
 		}
 	}
 
@@ -358,57 +411,65 @@ export class CloserIndexes {
 		const spaceOrAngle = new SpaceOrAngle(src);
 		const special = /[\x1b\\`<[\]]/g;
 		let openBrackets = 0;
-		for (let match = special.exec(src); match; match = special.exec(src)) {
-			const at = match.index;
-			let end = at + 1;
-			switch (src.charCodeAt(at)) {
-				case 0x1b /* ESC */: {
-					const len = escapeLength(src, at);
-					if (len > 0) {
-						end = at + len;
-						spans.add(at, end);
+		{
+			let match = special.exec(src);
+			const spin9 = (budget9: number): Break | undefined => {
+				if (!match) return BREAK;
+				const at = match.index;
+				let end = at + 1;
+				switch (src.charCodeAt(at)) {
+					case 0x1b /* ESC */: {
+						const len = escapeLength(src, at);
+						if (len > 0) {
+							end = at + len;
+							spans.add(at, end);
+						}
+						break;
 					}
-					break;
-				}
-				case 0x5c /* \ */:
-					if (PUNCTUATION.test(src[at + 1] ?? "")) end = at + 2;
-					break;
-				case 0x60 /* ` */: {
-					// The backticks left after an escaped first one open a span as a whole run does.
-					const opener = runs.endOf(at);
-					const close = runs.closerAfter(opener, opener - at);
-					if (close === -1) {
-						end = opener;
-					} else {
-						end = close + opener - at;
-						spans.add(at, end);
+					case 0x5c /* \ */:
+						if (PUNCTUATION.test(src[at + 1] ?? "")) end = at + 2;
+						break;
+					case 0x60 /* ` */: {
+						// The backticks left after an escaped first one open a span as a whole run does.
+						const opener = runs.endOf(at);
+						const close = runs.closerAfter(opener, opener - at);
+						if (close === -1) {
+							end = opener;
+						} else {
+							end = close + opener - at;
+							spans.add(at, end);
+						}
+						break;
 					}
-					break;
-				}
-				case 0x3c /* < */: {
-					const autolink = this.autolinkEnd(at, src.length, spaceOrAngle);
-					const close = autolink === -1 ? this.htmlEnd(at, src.length) : autolink;
-					if (close !== -1) {
-						end = close;
-						spans.add(at, end);
+					case 0x3c /* < */: {
+						const autolink = this.autolinkEnd(at, src.length, spaceOrAngle);
+						const close = autolink === -1 ? this.htmlEnd(at, src.length) : autolink;
+						if (close !== -1) {
+							end = close;
+							spans.add(at, end);
+						}
+						break;
 					}
-					break;
-				}
-				case 0x5b /* [ */:
-					openBrackets++;
-					break;
-				case 0x5d /* ] */: {
-					if (openBrackets === 0) break;
-					openBrackets--;
-					if (src.charCodeAt(at + 1) !== 0x28 /* ( */) break;
-					const close = this.round.closeAfter(at + 2);
-					if (close !== -1 && matchDestination(src.slice(at + 2, close))) {
-						end = close + 1;
-						spans.add(at + 1, end);
+					case 0x5b /* [ */:
+						openBrackets++;
+						break;
+					case 0x5d /* ] */: {
+						if (openBrackets === 0) break;
+						openBrackets--;
+						if (src.charCodeAt(at + 1) !== 0x28 /* ( */) break;
+						const close = this.round.closeAfter(at + 2);
+						if (close !== -1 && matchDestination(src.slice(at + 2, close))) {
+							end = close + 1;
+							spans.add(at + 1, end);
+						}
 					}
 				}
-			}
-			special.lastIndex = end;
+				special.lastIndex = end;
+
+				match = special.exec(src);
+				return budget9 === 0 ? undefined : spin9(budget9 - 1);
+			};
+			unfold(() => spin9(64));
 		}
 		return (this.#consumed = spans);
 	}
@@ -424,19 +485,27 @@ export class CloserIndexes {
 		ends[src.length] = -1;
 		let nextDouble = -1;
 		let nextSingle = -1;
-		for (let at = src.length - 1; at >= 0; at--) {
-			const code = src.charCodeAt(at);
-			if (code === 0x3e /* > */) {
-				ends[at] = at;
-			} else if (code === 0x22 /* " */) {
-				ends[at] = nextDouble === -1 ? -1 : ends[nextDouble + 1]!;
-				nextDouble = at;
-			} else if (code === 0x27 /* ' */) {
-				ends[at] = nextSingle === -1 ? -1 : ends[nextSingle + 1]!;
-				nextSingle = at;
-			} else {
-				ends[at] = ends[at + 1]!;
-			}
+		{
+			let at = src.length - 1;
+			const spin10 = (budget10: number): Break | undefined => {
+				if (!(at >= 0)) return BREAK;
+				const code = src.charCodeAt(at);
+				if (code === 0x3e /* > */) {
+					ends[at] = at;
+				} else if (code === 0x22 /* " */) {
+					ends[at] = nextDouble === -1 ? -1 : ends[nextDouble + 1]!;
+					nextDouble = at;
+				} else if (code === 0x27 /* ' */) {
+					ends[at] = nextSingle === -1 ? -1 : ends[nextSingle + 1]!;
+					nextSingle = at;
+				} else {
+					ends[at] = ends[at + 1]!;
+				}
+
+				at--;
+				return budget10 === 0 ? undefined : spin10(budget10 - 1);
+			};
+			unfold(() => spin10(64));
 		}
 		return (this.#tagEnds = ends);
 	}
@@ -446,7 +515,16 @@ export class CloserIndexes {
 		if (this.#commentEnds) return this.#commentEnds;
 		const src = this.#src;
 		const ends: number[] = [];
-		for (let at = src.indexOf("-->"); at !== -1; at = src.indexOf("-->", at + 1)) ends.push(at);
+		{
+			let at = src.indexOf("-->");
+			const spin11 = (budget11: number): Break | undefined => {
+				if (!(at !== -1)) return BREAK;
+				ends.push(at);
+				at = src.indexOf("-->", at + 1);
+				return budget11 === 0 ? undefined : spin11(budget11 - 1);
+			};
+			unfold(() => spin11(64));
+		}
 		return (this.#commentEnds = ends);
 	}
 
@@ -493,8 +571,16 @@ export class CloserIndexes {
 		if (this.#escapes) return this.#escapes;
 		const src = this.#src;
 		const escapes: number[] = [];
-		for (let at = src.indexOf("\\"); at !== -1; at = src.indexOf("\\", at + 1)) {
-			if (PUNCTUATION.test(src[at + 1] ?? "")) escapes.push(at);
+		{
+			let at = src.indexOf("\\");
+			const spin12 = (budget12: number): Break | undefined => {
+				if (!(at !== -1)) return BREAK;
+				if (PUNCTUATION.test(src[at + 1] ?? "")) escapes.push(at);
+
+				at = src.indexOf("\\", at + 1);
+				return budget12 === 0 ? undefined : spin12(budget12 - 1);
+			};
+			unfold(() => spin12(64));
 		}
 		return (this.#escapes = escapes);
 	}
@@ -593,11 +679,20 @@ export class InlineClosers {
 		const pos = this.end - rest.length;
 		const consumed = this.#indexes.consumed;
 		let at = rest.indexOf(delimiter, from);
-		while (at !== -1) {
-			const skippedTo = consumed.endAt(pos + at);
-			if (skippedTo !== -1) at = rest.indexOf(delimiter, skippedTo - pos);
-			else if (escapedAt(rest, at)) at = rest.indexOf(delimiter, at + delimiter.length);
-			else return at;
+		{
+			const spin13 = (budget13: number): Returned<number> | Break | undefined => {
+				if (!(at !== -1)) return BREAK;
+				const skippedTo = consumed.endAt(pos + at);
+				if (skippedTo !== -1) at = rest.indexOf(delimiter, skippedTo - pos);
+				else if (escapedAt(rest, at)) at = rest.indexOf(delimiter, at + delimiter.length);
+				else return returning(at);
+
+				return budget13 === 0 ? undefined : spin13(budget13 - 1);
+			};
+			{
+				const walked = unfold(() => spin13(64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
+			}
 		}
 		return -1;
 	}

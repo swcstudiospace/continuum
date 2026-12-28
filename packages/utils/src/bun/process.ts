@@ -28,6 +28,7 @@ import type {
 	TCPSocketListener,
 	WhichOptions,
 } from "./types";
+import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const textEncoder = new TextEncoder();
 
@@ -166,17 +167,23 @@ function nodeWhich(command: string, options?: WhichOptions): string | null {
 	}
 	const pathEntries = pathVar.split(platform === "win32" ? ";" : ":").filter(Boolean);
 	const extensions = platform === "win32" ? (env.PATHEXT ?? ".EXE;.CMD;.BAT;.COM").split(";").filter(Boolean) : [""];
-	for (const entry of pathEntries) {
-		const directory = pathMod.resolve(baseDir, entry);
-		for (const extension of extensions) {
-			const candidate = pathMod.join(
-				directory,
-				platform === "win32" && !command.toLowerCase().endsWith(extension.toLowerCase())
-					? command + extension
-					: command,
-			);
-			if (executableCheck(candidate)) return candidate;
-		}
+	{
+		const walked1 = first(pathEntries, (entry): Returned<string | null> | undefined => {
+			const directory = pathMod.resolve(baseDir, entry);
+			{
+				const walked = first(extensions, (extension): Returned<string | null> | undefined => {
+					const candidate = pathMod.join(
+						directory,
+						platform === "win32" && !command.toLowerCase().endsWith(extension.toLowerCase())
+							? command + extension
+							: command,
+					);
+					if (executableCheck(candidate)) return returning(candidate);
+				});
+				if (walked) return walked;
+			}
+		});
+		if (walked1) return walked1.value;
 	}
 	return null;
 }
@@ -635,10 +642,10 @@ function fallbackJscMemoryUsage(): Record<string, number> {
 		const usage: unknown = (memoryUsage as () => unknown).call(proc);
 		if (usage !== null && typeof usage === "object") {
 			const result: Record<string, number> = {};
-			for (const key in usage) {
+			each(forInKeys(usage), key => {
 				const value: unknown = Reflect.get(usage, key);
 				if (typeof value === "number") result[key] = value;
-			}
+			});
 			return result;
 		}
 	}

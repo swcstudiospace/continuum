@@ -19,6 +19,7 @@ import { expandWindowsLongPath } from "@oh-my-pi/pi-natives/path";
 import packageJson from "../package.json" with { type: "json" };
 import { isEnoent, isEnotdir } from "./fs-error";
 import { isBunTestRuntime } from "./test-runtime";
+import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
 
 /** App name (e.g. "omp") */
 export const APP_NAME: string = "omp";
@@ -298,14 +299,14 @@ export function getProjectDir(): string {
 			cwd = process.cwd();
 		} catch {
 			const candidates = [process.env.PWD, os.homedir(), os.tmpdir()];
-			for (const candidate of candidates) {
-				if (!candidate || !path.isAbsolute(candidate)) continue;
+			first(candidates, candidate => {
+				if (!candidate || !path.isAbsolute(candidate)) return;
 				try {
 					process.chdir(candidate);
 					cwd = candidate;
-					break;
+					return BREAK;
 				} catch {}
-			}
+			});
 			if (cwd === undefined) {
 				throw new Error("Unable to determine an accessible working directory");
 			}
@@ -647,21 +648,23 @@ export function getConfigRootDir(): string {
 export function getManagedFileChangeRoots(): { stateRoots: string[]; workRoots: string[] } {
 	const base = getBaseConfigRoot();
 	const stateRoots = new Set([base, dirs.configRoot, dirs.agentDir]);
-	for (const category of ["data", "state", "cache"] as const) {
+	each(["data", "state", "cache"] as const, category => {
 		stateRoots.add(dirs.rootDirs[category]);
 		stateRoots.add(dirs.baseRootDirs[category]);
-	}
+	});
 	// A named profile can coexist with a relocated default agent in this process.
 	if (preProfileAgentDirEnv) stateRoots.add(path.resolve(preProfileAgentDirEnv));
 
 	// Legacy and XDG layouts can coexist after migration. Keep managed checkouts
 	// visible in either, but don't treat a state/cache root as a checkout base.
 	const workRoots = new Set([getWorktreesDir(), getRemoteDir()]);
-	for (const root of new Set([base, dirs.configRoot, dirs.baseRootDirs.data, dirs.rootDirs.data])) {
+	each(new Set([base, dirs.configRoot, dirs.baseRootDirs.data, dirs.rootDirs.data]), root => {
 		workRoots.add(path.join(root, WORKTREES_SUBDIR));
 		workRoots.add(path.join(root, REMOTE_SUBDIR));
-	}
-	for (const root of stateRoots) workRoots.delete(root);
+	});
+	each(stateRoots, root => {
+		workRoots.delete(root);
+	});
 	return { stateRoots: [...stateRoots], workRoots: [...workRoots] };
 }
 
@@ -671,9 +674,9 @@ export function setAgentDir(dir: string): void {
 	dirs = new DirResolver({ agentDirOverride: dir });
 	process.env.PI_CODING_AGENT_DIR = dir;
 	preProfileAgentDirEnv = dir;
-	for (const key of PROFILE_ENV_KEYS) {
+	each(PROFILE_ENV_KEYS, key => {
 		delete process.env[key];
-	}
+	});
 }
 
 /**
@@ -727,10 +730,10 @@ export function __saveDirsForTests(): () => void {
 		activeProfile = savedProfile;
 		dirs = savedDirs;
 		preProfileAgentDirEnv = savedPreProfileAgentDirEnv;
-		for (const [key, value] of savedEnv) {
+		each(savedEnv, ([key, value]) => {
 			if (value === undefined) delete process.env[key];
 			else process.env[key] = value;
-		}
+		});
 	};
 }
 
@@ -756,9 +759,9 @@ export function setProfile(profile: string | undefined): void {
 		process.env.PI_PROFILE = activeProfile;
 		process.env.PI_CODING_AGENT_DIR = dirs.agentDir;
 	} else {
-		for (const key of PROFILE_ENV_KEYS) {
+		each(PROFILE_ENV_KEYS, key => {
 			delete process.env[key];
-		}
+		});
 		if (preProfileAgentDirEnv === undefined) {
 			delete process.env.PI_CODING_AGENT_DIR;
 		} else {

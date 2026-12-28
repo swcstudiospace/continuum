@@ -1,4 +1,5 @@
 import type { TurndownNode, TurndownPlugin, TurndownServiceLike } from "./types";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Elements named `name` below `node` in document order, not descending into nested tables. */
 function descendantElements(node: TurndownNode, name: string, limit = Number.POSITIVE_INFINITY): TurndownNode[] {
@@ -6,13 +7,31 @@ function descendantElements(node: TurndownNode, name: string, limit = Number.POS
 	const stack: TurndownNode[] = [];
 	const pushChildren = (parent: TurndownNode): void => {
 		const children = parent.children;
-		for (let index = children.length - 1; index >= 0; index--) stack.push(children[index]!);
+		{
+			let cursor = children.length - 1;
+			const spin = (index: number, budget: number): Break | undefined => {
+				if (!(index >= 0)) return BREAK;
+				stack.push(children[index]!);
+				if (budget === 0) {
+					cursor = index - 1;
+					return;
+				}
+				return spin(index - 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
+		}
 	};
 	pushChildren(node);
-	while (stack.length > 0 && matches.length < limit) {
-		const child = stack.pop()!;
-		if (child.nodeName === name) matches.push(child);
-		if (child.nodeName !== "TABLE") pushChildren(child);
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(stack.length > 0 && matches.length < limit)) return BREAK;
+			const child = stack.pop()!;
+			if (child.nodeName === name) matches.push(child);
+			if (child.nodeName !== "TABLE") pushChildren(child);
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	return matches;
 }
@@ -44,13 +63,30 @@ function alignmentMarker(cell: TurndownNode): string {
 function renderTable(service: TurndownServiceLike, table: TurndownNode): string {
 	const rows = descendantElements(table, "TR");
 	const rendered: string[] = [];
-	for (let rowIndex = 0; rowIndex < rows.length; rowIndex++) {
-		const row = rows[rowIndex];
-		if (!row) continue;
-		const cells = Array.from(row.children).filter(cell => cell.nodeName === "TH" || cell.nodeName === "TD");
-		const values = cells.map(cell => service.convertChildren(cell).trim());
-		rendered.push(`| ${values.join(" | ")} |`);
-		if (rowIndex === 0) rendered.push(`| ${cells.map(alignmentMarker).join(" | ")} |`);
+	{
+		let cursor2 = 0;
+		const spin3 = (rowIndex: number, budget3: number): Break | undefined => {
+			if (!(rowIndex < rows.length)) return BREAK;
+			const row = rows[rowIndex];
+			if (!row) {
+				if (budget3 === 0) {
+					cursor2 = rowIndex + 1;
+					return;
+				}
+				return spin3(rowIndex + 1, budget3 - 1);
+			}
+			const cells = Array.from(row.children).filter(cell => cell.nodeName === "TH" || cell.nodeName === "TD");
+			const values = cells.map(cell => service.convertChildren(cell).trim());
+			rendered.push(`| ${values.join(" | ")} |`);
+			if (rowIndex === 0) rendered.push(`| ${cells.map(alignmentMarker).join(" | ")} |`);
+
+			if (budget3 === 0) {
+				cursor2 = rowIndex + 1;
+				return;
+			}
+			return spin3(rowIndex + 1, budget3 - 1);
+		};
+		unfold(() => spin3(cursor2, 64));
 	}
 	return `\n\n${rendered.join("\n")}\n\n`;
 }

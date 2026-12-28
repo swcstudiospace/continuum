@@ -35,6 +35,7 @@ import * as path from "node:path";
 import * as tty from "node:tty";
 import { ffi } from "./bun/builtin";
 import { getLogPath } from "./dirs";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const STDOUT_FILENO = 1;
 const STDERR_FILENO = 2;
@@ -58,16 +59,19 @@ function libcFdOps(): LibcFdOps | null {
 	// first, then the generic soname for musl-style layouts.
 	const candidates =
 		process.platform === "darwin" ? ["libSystem.B.dylib", "/usr/lib/libSystem.B.dylib"] : ["libc.so.6", "libc.so"];
-	for (const candidate of candidates) {
-		try {
-			const libc = ffi.dlopen(candidate, {
-				dup2: { args: [ffi.FFIType.i32, ffi.FFIType.i32], returns: ffi.FFIType.i32 },
-			}) as { symbols: LibcFdOps };
-			libcFdOpsCache = libc.symbols;
-			return libcFdOpsCache;
-		} catch {
-			// Try the next candidate; the guard stays inert if none load.
-		}
+	{
+		const walked = first(candidates, (candidate): Returned<LibcFdOps | null> | undefined => {
+			try {
+				const libc = ffi.dlopen(candidate, {
+					dup2: { args: [ffi.FFIType.i32, ffi.FFIType.i32], returns: ffi.FFIType.i32 },
+				}) as { symbols: LibcFdOps };
+				libcFdOpsCache = libc.symbols;
+				return returning(libcFdOpsCache);
+			} catch {
+				// Try the next candidate; the guard stays inert if none load.
+			}
+		});
+		if (walked) return walked.value;
 	}
 	return libcFdOpsCache;
 }
@@ -166,13 +170,13 @@ export function guardTerminalOutput(options: GuardTerminalOutputOptions = {}): b
 	// First, so a descriptor that cannot be reopened (a socket: Linux refuses
 	// `/dev/fd/N` for those) stays untouched, with no redirect file made when none can be.
 	const copies = new Map<number, number>();
-	for (const fd of wanted) {
+	each(wanted, fd => {
 		try {
 			copies.set(fd, fs.openSync(`/dev/fd/${fd}`, fs.constants.O_WRONLY));
 		} catch {
 			// Leave this descriptor where it is.
 		}
-	}
+	});
 	if (copies.size === 0) return savedFds.size > 0;
 
 	let redirectFd: number;
@@ -188,19 +192,21 @@ export function guardTerminalOutput(options: GuardTerminalOutputOptions = {}): b
 		try {
 			redirectFd = fs.openSync("/dev/null", "w");
 		} catch {
-			for (const copy of copies.values()) fs.closeSync(copy);
+			each(copies.values(), copy => {
+				fs.closeSync(copy);
+			});
 			return savedFds.size > 0;
 		}
 	}
 
-	for (const [fd, copy] of copies) {
+	each(copies, ([fd, copy]) => {
 		if (libc.dup2(redirectFd, fd) === -1) {
 			fs.closeSync(copy);
-			continue;
+			return;
 		}
 		savedFds.set(fd, copy);
 		if (fd === STDOUT_FILENO) routeStdoutWrites();
-	}
+	});
 	fs.closeSync(redirectFd);
 	return savedFds.size > 0;
 }
@@ -272,7 +278,9 @@ export function setTerminalOutputRedirectTarget(logPath: string): void {
 	} catch {
 		return;
 	}
-	for (const fd of savedFds.keys()) libc.dup2(redirectFd, fd);
+	each(savedFds.keys(), fd => {
+		libc.dup2(redirectFd, fd);
+	});
 	fs.closeSync(redirectFd);
 }
 
@@ -285,14 +293,14 @@ export function setTerminalOutputRedirectTarget(logPath: string): void {
 export function releaseTerminalOutput(): void {
 	if (savedFds.size === 0) return;
 	const libc = libcFdOps();
-	for (const [fd, saved] of savedFds) {
+	each(savedFds, ([fd, saved]) => {
 		libc?.dup2(saved, fd);
 		try {
 			fs.closeSync(saved);
 		} catch {
 			// The copy is process-owned; a close failure leaves nothing to recover.
 		}
-	}
+	});
 	savedFds.clear();
 	unrouteStdoutWrites();
 }

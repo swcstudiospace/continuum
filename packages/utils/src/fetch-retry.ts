@@ -1,4 +1,5 @@
 import { scheduler } from "node:timers/promises";
+import { type Returned, each, first, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 // Google's structured metadata uses Go duration strings, including abbreviated durations like `30m`.
 const GOOGLE_RPC_RESET_DELAY_PATTERN =
@@ -196,9 +197,9 @@ export function extractRetryHint(
 			consider(totalMs > 0 ? totalMs : undefined);
 		}
 	}
-	for (const pattern of RESET_AT_PATTERNS) {
+	each(RESET_AT_PATTERNS, pattern => {
 		const match = pattern.exec(body);
-		if (!match?.[1]) continue;
+		if (!match?.[1]) return;
 		// Offset-bearing stamps are unambiguous and compete by longest-wins.
 		// A configured provider offset makes an otherwise naive wall clock
 		// unambiguous too. Without one, preserve the relative-signal-first
@@ -211,15 +212,15 @@ export function extractRetryHint(
 			if (hasOffset || configuredOffset !== undefined) consider(parsed - Date.now());
 			else considerNaive(parsed - Date.now());
 		}
-	}
+	});
 	// Compound remainder ("Resets in 2hr 15min", "try again in 6m50.832s"): the
 	// single-unit patterns read at most the leading unit, so add up every part.
 	// Only a reset yields to structured quota timing; retry advice still competes.
-	for (const [, reset, days = 0, hours = 0, minutes = 0, seconds = 0] of body.matchAll(COMPOUND_WAIT_PATTERN)) {
-		if (reset && hasStructuredQuotaDelay) continue;
+	each(body.matchAll(COMPOUND_WAIT_PATTERN), ([, reset, days = 0, hours = 0, minutes = 0, seconds = 0]) => {
+		if (reset && hasStructuredQuotaDelay) return;
 		const totalMs = ((Number(days) * 24 + Number(hours)) * 60 + Number(minutes)) * 60_000 + Number(seconds) * 1000;
 		if (Number.isFinite(totalMs)) consider(totalMs);
-	}
+	});
 	const accountResetMatch = hasStructuredQuotaDelay ? null : WILL_RESET_IN_PATTERN.exec(body);
 	if (accountResetMatch?.[1]) {
 		const value = Number.parseFloat(accountResetMatch[1]);
@@ -235,7 +236,7 @@ export function extractRetryHint(
 		if (Number.isFinite(ms)) considerClamped(ms);
 	}
 
-	for (const pattern of [PLEASE_RETRY_PATTERN, RETRY_DELAY_FIELD_PATTERN, TRY_AGAIN_PATTERN]) {
+	each([PLEASE_RETRY_PATTERN, RETRY_DELAY_FIELD_PATTERN, TRY_AGAIN_PATTERN], pattern => {
 		const match = pattern.exec(body);
 		if (match?.[1]) {
 			const value = Number.parseFloat(match[1]);
@@ -244,7 +245,7 @@ export function extractRetryHint(
 				if (unitMs !== undefined) consider(value * unitMs);
 			}
 		}
-	}
+	});
 
 	// Legacy text forms (also honored by older local parsers): a plain
 	// `retry-after` delta in seconds or as an HTTP/ISO date, and
@@ -252,12 +253,12 @@ export function extractRetryHint(
 	// a longer legacy hint must not lose to a shorter reset phrase. Their
 	// non-positive readings (explicit zero, elapsed epoch/date) are the
 	// clamped retry-now signals above.
-	for (const match of body.matchAll(RETRY_AFTER_BODY_LABEL_PATTERN)) {
+	each(body.matchAll(RETRY_AFTER_BODY_LABEL_PATTERN), match => {
 		const parsed = parseRetryAfterBodyValue(body, match.index + match[0].length, options);
-		if (!parsed) continue;
+		if (!parsed) return;
 		if (parsed.naive) considerNaive(parsed.delayMs);
 		else considerClamped(parsed.delayMs);
-	}
+	});
 
 	const resetMsMatch = /x-ratelimit-reset-ms\s*[:=]\s*(\d+)/i.exec(body);
 	if (resetMsMatch) {
@@ -433,55 +434,66 @@ export async function fetchWithRetry(
 	} = options;
 	const signal = baseInit.signal as AbortSignal | undefined;
 
-	for (let attempt = 0; ; attempt++) {
-		if (signal?.aborted) throw new Error("Request was aborted");
-		const requestUrl = typeof url === "function" ? url(attempt) : url;
-		// `timeout` is destructured out of `baseInit`, so forward it to the underlying
-		// fetch on the no-`prepareInit` path too. Without this, callers that pass
-		// `timeout: false` (every streaming provider, to disable Bun's native ~300s
-		// fetch ceiling in favor of their own first-event/idle watchdog) had it
-		// silently dropped, so long-running streams were killed at ~300s (issue #602).
-		// Only forward when the caller actually set `timeout`, so callers that never
-		// set it keep Bun's default ceiling.
-		const init = prepareInit
-			? mergeInit(baseInit, await prepareInit(attempt), timeout)
-			: "timeout" in options
-				? ({ ...baseInit, timeout } as unknown as RequestInit)
-				: baseInit;
+	{
+		let attempt = 0;
+		return (
+			await unfoldAsync(async (): Promise<Returned<Response> | undefined> => {
+				if (signal?.aborted) throw new Error("Request was aborted");
+				const requestUrl = typeof url === "function" ? url(attempt) : url;
+				// `timeout` is destructured out of `baseInit`, so forward it to the underlying
+				// fetch on the no-`prepareInit` path too. Without this, callers that pass
+				// `timeout: false` (every streaming provider, to disable Bun's native ~300s
+				// fetch ceiling in favor of their own first-event/idle watchdog) had it
+				// silently dropped, so long-running streams were killed at ~300s (issue #602).
+				// Only forward when the caller actually set `timeout`, so callers that never
+				// set it keep Bun's default ceiling.
+				const init = prepareInit
+					? mergeInit(baseInit, await prepareInit(attempt), timeout)
+					: "timeout" in options
+						? ({ ...baseInit, timeout } as unknown as RequestInit)
+						: baseInit;
 
-		let response: Response;
-		try {
-			response = await fetchImpl(requestUrl, init);
-		} catch (error) {
-			if (signal?.aborted) throw new Error("Request was aborted");
-			const wrapped = wrapNetworkError(error);
-			if (attempt + 1 >= maxAttempts) throw wrapped;
-			const delayMs = resolveDefaultDelay(defaultDelayMs, attempt, maxDelayMs);
-			onRetry?.({ attempt: attempt + 1, maxAttempts, reason: wrapped.message, delayMs });
-			await waitForRetry(delayMs, signal);
-			continue;
-		}
+				let response: Response;
+				try {
+					response = await fetchImpl(requestUrl, init);
+				} catch (error) {
+					if (signal?.aborted) throw new Error("Request was aborted");
+					const wrapped = wrapNetworkError(error);
+					if (attempt + 1 >= maxAttempts) throw wrapped;
+					const delayMs = resolveDefaultDelay(defaultDelayMs, attempt, maxDelayMs);
+					onRetry?.({ attempt: attempt + 1, maxAttempts, reason: wrapped.message, delayMs });
+					await waitForRetry(delayMs, signal);
+					{
+						attempt++;
+						return;
+					}
+				}
 
-		if (!isRetryableStatus(response.status)) return response;
-		if (attempt + 1 >= maxAttempts) return response;
+				if (!isRetryableStatus(response.status)) return returning(response);
+				if (attempt + 1 >= maxAttempts) return returning(response);
 
-		const retryBody = await response.clone().text();
-		if (shouldRetryResponse && !(await shouldRetryResponse(response, retryBody, attempt))) return response;
+				const retryBody = await response.clone().text();
+				if (shouldRetryResponse && !(await shouldRetryResponse(response, retryBody, attempt)))
+					return returning(response);
 
-		const hint = extractRetryHint(response, retryBody);
-		if (hint !== undefined && hint > maxDelayMs) return response;
+				const hint = extractRetryHint(response, retryBody);
+				if (hint !== undefined && hint > maxDelayMs) return returning(response);
 
-		const delayMs = Math.min(hint ?? resolveDefaultDelay(defaultDelayMs, attempt, maxDelayMs), maxDelayMs);
-		// The retried response is discarded; release its unread tee branch.
-		if (!response.bodyUsed) response.body?.cancel().catch(() => {});
-		onRetry?.({
-			attempt: attempt + 1,
-			maxAttempts,
-			status: response.status,
-			reason: response.statusText || undefined,
-			delayMs,
-		});
-		await waitForRetry(delayMs, signal);
+				const delayMs = Math.min(hint ?? resolveDefaultDelay(defaultDelayMs, attempt, maxDelayMs), maxDelayMs);
+				// The retried response is discarded; release its unread tee branch.
+				if (!response.bodyUsed) response.body?.cancel().catch(() => {});
+				onRetry?.({
+					attempt: attempt + 1,
+					maxAttempts,
+					status: response.status,
+					reason: response.statusText || undefined,
+					delayMs,
+				});
+				await waitForRetry(delayMs, signal);
+
+				attempt++;
+			})
+		).value;
 	}
 }
 
@@ -585,11 +597,14 @@ const STATUS_MESSAGE_PATTERNS = [
 ] as const;
 
 function extractStatusFromMessage(message: string): number | undefined {
-	for (const pattern of STATUS_MESSAGE_PATTERNS) {
-		const match = pattern.exec(message);
-		if (!match) continue;
-		const value = Number(match[1]);
-		if (Number.isFinite(value) && value >= 100 && value <= 599) return value;
+	{
+		const walked = first(STATUS_MESSAGE_PATTERNS, (pattern): Returned<number | undefined> | undefined => {
+			const match = pattern.exec(message);
+			if (!match) return;
+			const value = Number(match[1]);
+			if (Number.isFinite(value) && value >= 100 && value <= 599) return returning(value);
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }

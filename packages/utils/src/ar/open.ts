@@ -17,6 +17,7 @@ import type {
 	ArchiveSource,
 	FormatReadOptions,
 } from "./types";
+import { type Break, BREAK, eachAsync, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const ENCODER = new TextEncoder();
 
@@ -77,18 +78,23 @@ export function parseArchivePathCandidates(filePath: string): ArchivePathCandida
 	const candidates: ArchivePathCandidate[] = [];
 
 	let match: RegExpExecArray | null;
-	while (true) {
-		match = pattern.exec(normalized);
-		if (match === null) {
-			break;
-		}
-		const end = match.index + match[0].length;
-		const archivePath = filePath.slice(0, end);
-		const subPath = normalized.slice(end).replace(/^:+/, "");
-		const key = `${archivePath}\0${subPath}`;
-		if (seen.has(key)) continue;
-		seen.add(key);
-		candidates.push({ archivePath, subPath });
+	{
+		const spin = (budget: number): Break | undefined => {
+			match = pattern.exec(normalized);
+			if (match === null) {
+				return BREAK;
+			}
+			const end = match.index + match[0].length;
+			const archivePath = filePath.slice(0, end);
+			const subPath = normalized.slice(end).replace(/^:+/, "");
+			const key = `${archivePath}\0${subPath}`;
+			if (seen.has(key)) return budget === 0 ? undefined : spin(budget - 1);
+			seen.add(key);
+			candidates.push({ archivePath, subPath });
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 
 	return candidates.sort((left, right) => right.archivePath.length - left.archivePath.length);
@@ -130,15 +136,15 @@ export async function readArchiveEntries(
 	const archive = await openArchive(input, options);
 	const entries = new Map<string, Uint8Array>();
 	let total = 0;
-	for (const entry of archive.indexEntries()) {
-		if (entry.isDirectory) continue;
+	await eachAsync(archive.indexEntries(), async entry => {
+		if (entry.isDirectory) return;
 		// Whole-archive materialization flattens file aliases; dangling or
 		// unresolved links are unreadable and throw, matching the reader.
 		const file = await archive.readFile(entry.path);
 		entries.set(entry.path, file.bytes);
 		total += file.bytes.byteLength;
 		assertInMemorySize(total, archive.limits);
-	}
+	});
 	return entries;
 }
 
@@ -175,33 +181,33 @@ export async function extractArchive(
 	// (a symlink's target may be created after it in index order).
 	const files: { path: string; mode?: number }[] = [];
 	const links: { path: string; target: string }[] = [];
-	for (const entry of archive.indexEntries()) {
+	await eachAsync(archive.indexEntries(), async entry => {
 		const outputPath = path.resolve(extractRoot, entry.path);
 		if (outputPath !== extractRoot && !outputPath.startsWith(extractRoot + path.sep)) {
 			throw new ArchiveError(`Archive entry escapes extraction dir: ${entry.path}`);
 		}
 		if (entry.storage?.type === "link") {
 			links.push({ path: entry.path, target: entry.storage.targetPath });
-			continue;
+			return;
 		}
 		if (entry.isDirectory) {
 			await fs.mkdir(outputPath, { recursive: true });
 			count++;
-			continue;
+			return;
 		}
 		files.push({ path: entry.path, mode: entry.mode });
-	}
+	});
 
-	for (const file of files) {
+	await eachAsync(files, async file => {
 		const extracted = await archive.readFile(file.path);
 		const outputPath = path.resolve(extractRoot, file.path);
 		await Bun.write(outputPath, extracted.bytes);
 		const permissions = (file.mode ?? 0) & 0o777;
 		if (permissions) await fs.chmod(outputPath, permissions);
 		count++;
-	}
+	});
 
-	for (const link of links) {
+	await eachAsync(links, async link => {
 		const outputPath = path.resolve(extractRoot, link.path);
 		// Reader link targets are archive-root-relative (raw targets survive
 		// only for links that escape the root, which cannot be materialized).
@@ -233,7 +239,7 @@ export async function extractArchive(
 				// A dangling target cannot be copied without the symlink
 				// privilege; skip the entry so the rest still extracts.
 				const extracted = await archive.readFile(link.path).catch(() => undefined);
-				if (!extracted) continue;
+				if (!extracted) return;
 				// Keep symlink creation's exclusive destination semantics.
 				await fs.writeFile(outputPath, extracted.bytes, { flag: "wx" });
 				const permissions = (extracted.mode ?? 0) & 0o777;
@@ -241,7 +247,7 @@ export async function extractArchive(
 			}
 		}
 		count++;
-	}
+	});
 
 	return count;
 }

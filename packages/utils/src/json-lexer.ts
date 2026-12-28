@@ -20,6 +20,8 @@
  *   `,` / `}` / `]` / newline.
  */
 
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 export const QUOTE = 0x22;
 export const SQUOTE = 0x27;
 export const BACKSLASH = 0x5c;
@@ -44,7 +46,9 @@ const STRING_BULK_SCAN_MIN = 32;
 
 /** Valid chars after `\` in a strict JSON escape: `" \ / b f n r t u`. */
 export const VALID_ESCAPE_CHAR = new Uint8Array(128);
-for (const ch of '"\\/bfnrtu') VALID_ESCAPE_CHAR[ch.charCodeAt(0)] = 1;
+each('"\\/bfnrtu', ch => {
+	VALID_ESCAPE_CHAR[ch.charCodeAt(0)] = 1;
+});
 
 export function isHexDigit(cp: number): boolean {
 	return (cp >= 0x30 && cp <= 0x39) || ((cp | 0x20) >= 0x61 && (cp | 0x20) <= 0x66);
@@ -107,10 +111,24 @@ const NON_RECOVERABLE_BAREWORDS: Record<string, true> = {
 function hex4(s: string, pos: number): number {
 	if (pos + 4 > s.length) return -1;
 	let value = 0;
-	for (let k = pos; k < pos + 4; k++) {
-		const cp = s.charCodeAt(k);
-		if (!isHexDigit(cp)) return -1;
-		value = (value << 4) | parseInt(s[k], 16);
+	{
+		let cursor = pos;
+		const spin = (k: number, budget: number): Returned<number> | Break | undefined => {
+			if (!(k < pos + 4)) return BREAK;
+			const cp = s.charCodeAt(k);
+			if (!isHexDigit(cp)) return returning(-1);
+			value = (value << 4) | parseInt(s[k], 16);
+
+			if (budget === 0) {
+				cursor = k + 1;
+				return;
+			}
+			return spin(k + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return value;
 }
@@ -122,23 +140,47 @@ function hex4(s: string, pos: number): number {
  */
 function skipInsignificant(s: string, i: number): number {
 	const n = s.length;
-	for (;;) {
-		while (i < n && isWhitespace(s.charCodeAt(i))) i++;
-		if (i + 1 < n && s.charCodeAt(i) === SLASH) {
-			const next = s.charCodeAt(i + 1);
-			if (next === SLASH) {
-				i += 2;
-				while (i < n && s.charCodeAt(i) !== 0x0a) i++;
-				continue;
+	{
+		const spin5 = (budget2: number): Returned<number> | undefined => {
+			{
+				const spin2 = (budget3: number): Break | undefined => {
+					if (!(i < n && isWhitespace(s.charCodeAt(i)))) return BREAK;
+					i++;
+					return budget3 === 0 ? undefined : spin2(budget3 - 1);
+				};
+				unfold(() => spin2(64));
 			}
-			if (next === 0x2a /* * */) {
-				i += 2;
-				while (i + 1 < n && !(s.charCodeAt(i) === 0x2a && s.charCodeAt(i + 1) === SLASH)) i++;
-				i = Math.min(i + 2, n);
-				continue;
+			if (i + 1 < n && s.charCodeAt(i) === SLASH) {
+				const next = s.charCodeAt(i + 1);
+				if (next === SLASH) {
+					i += 2;
+					{
+						const spin3 = (budget4: number): Break | undefined => {
+							if (!(i < n && s.charCodeAt(i) !== 0x0a)) return BREAK;
+							i++;
+							return budget4 === 0 ? undefined : spin3(budget4 - 1);
+						};
+						unfold(() => spin3(64));
+					}
+					return budget2 === 0 ? undefined : spin5(budget2 - 1);
+				}
+				if (next === 0x2a /* * */) {
+					i += 2;
+					{
+						const spin4 = (budget5: number): Break | undefined => {
+							if (!(i + 1 < n && !(s.charCodeAt(i) === 0x2a && s.charCodeAt(i + 1) === SLASH))) return BREAK;
+							i++;
+							return budget5 === 0 ? undefined : spin4(budget5 - 1);
+						};
+						unfold(() => spin4(64));
+					}
+					i = Math.min(i + 2, n);
+					return budget2 === 0 ? undefined : spin5(budget2 - 1);
+				}
 			}
-		}
-		return i;
+			return returning(i);
+		};
+		return unfold(() => spin5(64)).value;
 	}
 }
 
@@ -250,105 +292,114 @@ export class JsonLexer {
 		// backslash search result is shared across calls via `#backslashAt`.
 		let nextQuote = quoteChar.charCodeAt(0) === quote ? -1 : n;
 		let nextBackslash = -1;
-		while (i < n) {
-			// Bulk-skip a run of ordinary characters: jump to the nearest quote or
-			// backslash instead of one `charCodeAt` per character. Only entered on
-			// an ordinary character, so back-to-back escapes never pay an `indexOf`;
-			// short tails keep the per-char loop. Landing on a special char falls
-			// through to the unchanged handling below, so tokens are identical.
-			const c0 = s.charCodeAt(i);
-			if (c0 !== BACKSLASH && c0 !== quote && n - i > STRING_BULK_SCAN_MIN) {
-				if (nextQuote < i) {
-					const q = s.indexOf(quoteChar, i);
-					nextQuote = q === -1 ? n : q;
-				}
-				if (nextBackslash < i) {
-					if (i < this.#backslashFrom || i > this.#backslashAt) {
-						const b = s.indexOf("\\", i);
-						this.#backslashFrom = i;
-						this.#backslashAt = b === -1 ? n : b;
+		{
+			const spin6 = (budget6: number): Returned<JsonStringProgress> | Break | undefined => {
+				if (!(i < n)) return BREAK;
+				// Bulk-skip a run of ordinary characters: jump to the nearest quote or
+				// backslash instead of one `charCodeAt` per character. Only entered on
+				// an ordinary character, so back-to-back escapes never pay an `indexOf`;
+				// short tails keep the per-char loop. Landing on a special char falls
+				// through to the unchanged handling below, so tokens are identical.
+				const c0 = s.charCodeAt(i);
+				if (c0 !== BACKSLASH && c0 !== quote && n - i > STRING_BULK_SCAN_MIN) {
+					if (nextQuote < i) {
+						const q = s.indexOf(quoteChar, i);
+						nextQuote = q === -1 ? n : q;
 					}
-					nextBackslash = this.#backslashAt;
-				}
-				i = nextQuote < nextBackslash ? nextQuote : nextBackslash;
-				if (i >= n) break;
-			}
-			const cc = s.charCodeAt(i);
-			if (cc !== BACKSLASH && cc !== quote) {
-				i++;
-				continue;
-			}
-			if (cc === quote) {
-				const look = lenient ? this.#quoteLookahead(i + 1) : QuoteLook.Closes;
-				if (look === QuoteLook.Closes) {
-					out += s.slice(runStart, i);
-					this.pos = i + 1;
-					return { value: out, stableLen: out.length, complete: true };
-				}
-				if (look === QuoteLook.Undecided && unstableFrom < 0) unstableFrom = out.length + (i - runStart);
-				i++;
-				continue;
-			}
-			// Backslash escape.
-			out += s.slice(runStart, i);
-			const escapeStart = out.length;
-			i++;
-			if (i >= n) {
-				if (unstableFrom < 0) unstableFrom = escapeStart;
-				out += "\\";
-				runStart = i;
-				break;
-			}
-			const esc = s.charCodeAt(i);
-			switch (esc) {
-				case QUOTE:
-					out += '"';
-					break;
-				case SQUOTE:
-					out += "'";
-					break;
-				case BACKSLASH:
-					out += "\\";
-					break;
-				case SLASH:
-					out += "/";
-					break;
-				case 0x62:
-					out += "\b";
-					break;
-				case 0x66:
-					out += "\f";
-					break;
-				case 0x6e:
-					out += "\n";
-					break;
-				case 0x72:
-					out += "\r";
-					break;
-				case 0x74:
-					out += "\t";
-					break;
-				case U: {
-					const unit = hex4(s, i + 1);
-					if (unit >= 0) {
-						i += 4;
-						out += String.fromCharCode(unit);
-						// A high surrogate at the streaming edge may acquire its low
-						// surrogate in the next fragment, so do not commit it yet.
-						if (unit >= 0xd800 && unit < 0xdc00 && this.mode !== "strict" && i + 7 > n && unstableFrom < 0) {
-							unstableFrom = escapeStart;
+					if (nextBackslash < i) {
+						if (i < this.#backslashFrom || i > this.#backslashAt) {
+							const b = s.indexOf("\\", i);
+							this.#backslashFrom = i;
+							this.#backslashAt = b === -1 ? n : b;
 						}
-					} else {
-						if (i + 5 > n && this.mode !== "strict" && unstableFrom < 0) unstableFrom = escapeStart;
-						out += "\\u"; // invalid \u — keep literal
+						nextBackslash = this.#backslashAt;
 					}
-					break;
+					i = nextQuote < nextBackslash ? nextQuote : nextBackslash;
+					if (i >= n) return BREAK;
 				}
-				default:
-					out += `\\${s[i]}`; // invalid escape — keep backslash literal
+				const cc = s.charCodeAt(i);
+				if (cc !== BACKSLASH && cc !== quote) {
+					i++;
+					return budget6 === 0 ? undefined : spin6(budget6 - 1);
+				}
+				if (cc === quote) {
+					const look = lenient ? this.#quoteLookahead(i + 1) : QuoteLook.Closes;
+					if (look === QuoteLook.Closes) {
+						out += s.slice(runStart, i);
+						this.pos = i + 1;
+						return returning({ value: out, stableLen: out.length, complete: true });
+					}
+					if (look === QuoteLook.Undecided && unstableFrom < 0) unstableFrom = out.length + (i - runStart);
+					i++;
+					return budget6 === 0 ? undefined : spin6(budget6 - 1);
+				}
+				// Backslash escape.
+				out += s.slice(runStart, i);
+				const escapeStart = out.length;
+				i++;
+				if (i >= n) {
+					if (unstableFrom < 0) unstableFrom = escapeStart;
+					out += "\\";
+					runStart = i;
+					return BREAK;
+				}
+				const esc = s.charCodeAt(i);
+				switch (esc) {
+					case QUOTE:
+						out += '"';
+						break;
+					case SQUOTE:
+						out += "'";
+						break;
+					case BACKSLASH:
+						out += "\\";
+						break;
+					case SLASH:
+						out += "/";
+						break;
+					case 0x62:
+						out += "\b";
+						break;
+					case 0x66:
+						out += "\f";
+						break;
+					case 0x6e:
+						out += "\n";
+						break;
+					case 0x72:
+						out += "\r";
+						break;
+					case 0x74:
+						out += "\t";
+						break;
+					case U: {
+						const unit = hex4(s, i + 1);
+						if (unit >= 0) {
+							i += 4;
+							out += String.fromCharCode(unit);
+							// A high surrogate at the streaming edge may acquire its low
+							// surrogate in the next fragment, so do not commit it yet.
+							if (unit >= 0xd800 && unit < 0xdc00 && this.mode !== "strict" && i + 7 > n && unstableFrom < 0) {
+								unstableFrom = escapeStart;
+							}
+						} else {
+							if (i + 5 > n && this.mode !== "strict" && unstableFrom < 0) unstableFrom = escapeStart;
+							out += "\\u"; // invalid \u — keep literal
+						}
+						break;
+					}
+					default:
+						out += `\\${s[i]}`; // invalid escape — keep backslash literal
+				}
+				i++;
+				runStart = i;
+
+				return budget6 === 0 ? undefined : spin6(budget6 - 1);
+			};
+			{
+				const walked1 = unfold(() => spin6(64));
+				if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 			}
-			i++;
-			runStart = i;
 		}
 		if (this.mode === "strict") throw new SyntaxError("Unterminated string");
 		out += s.slice(runStart, n);
@@ -381,7 +432,14 @@ export class JsonLexer {
 		const s = this.src;
 		const start = this.pos;
 		let i = start;
-		while (i < s.length && isNumberChar(s.charCodeAt(i))) i++;
+		{
+			const spin7 = (budget7: number): Break | undefined => {
+				if (!(i < s.length && isNumberChar(s.charCodeAt(i)))) return BREAK;
+				i++;
+				return budget7 === 0 ? undefined : spin7(budget7 - 1);
+			};
+			unfold(() => spin7(64));
+		}
 		this.pos = i;
 		const token = s.slice(start, i);
 		const value = Number(token);
@@ -397,11 +455,14 @@ export class JsonLexer {
 	 */
 	keyword(): boolean | null | undefined {
 		const s = this.src;
-		for (const [word, value] of KEYWORDS) {
-			if (s.startsWith(word, this.pos) && !isIdentChar(s.charCodeAt(this.pos + word.length))) {
-				this.pos += word.length;
-				return value;
-			}
+		{
+			const walked2 = first(KEYWORDS, ([word, value]): Returned<boolean | null | undefined> | undefined => {
+				if (s.startsWith(word, this.pos) && !isIdentChar(s.charCodeAt(this.pos + word.length))) {
+					this.pos += word.length;
+					return returning(value);
+				}
+			});
+			if (walked2) return walked2.value;
 		}
 		return undefined;
 	}
@@ -411,10 +472,16 @@ export class JsonLexer {
 		const s = this.src;
 		const start = this.pos;
 		let i = start;
-		while (i < s.length) {
-			const cc = s.charCodeAt(i);
-			if (cc === COLON || cc === COMMA || cc === RBRACE || isWhitespace(cc)) break;
-			i++;
+		{
+			const spin8 = (budget8: number): Break | undefined => {
+				if (!(i < s.length)) return BREAK;
+				const cc = s.charCodeAt(i);
+				if (cc === COLON || cc === COMMA || cc === RBRACE || isWhitespace(cc)) return BREAK;
+				i++;
+
+				return budget8 === 0 ? undefined : spin8(budget8 - 1);
+			};
+			unfold(() => spin8(64));
 		}
 		this.pos = i;
 		return s.slice(start, i);
@@ -438,22 +505,38 @@ export class JsonLexer {
 		const s = this.src;
 		const start = this.pos;
 		let i = start;
-		while (i < s.length) {
-			const cc = s.charCodeAt(i);
-			if (cc === COMMA || cc === RBRACE || cc === RBRACKET || cc === 0x0a || cc === 0x0d) break;
-			if (
-				cc === QUOTE ||
-				cc === LBRACE ||
-				cc === LBRACKET ||
-				(cc === COLON && s.charCodeAt(i + 1) !== SLASH && s.charCodeAt(i + 1) !== BACKSLASH)
-			) {
-				return this.#unexpected(start);
+		{
+			const spin9 = (budget9: number): Returned<string | undefined> | Break | undefined => {
+				if (!(i < s.length)) return BREAK;
+				const cc = s.charCodeAt(i);
+				if (cc === COMMA || cc === RBRACE || cc === RBRACKET || cc === 0x0a || cc === 0x0d) return BREAK;
+				if (
+					cc === QUOTE ||
+					cc === LBRACE ||
+					cc === LBRACKET ||
+					(cc === COLON && s.charCodeAt(i + 1) !== SLASH && s.charCodeAt(i + 1) !== BACKSLASH)
+				) {
+					return returning(this.#unexpected(start));
+				}
+				i++;
+
+				return budget9 === 0 ? undefined : spin9(budget9 - 1);
+			};
+			{
+				const walked3 = unfold(() => spin9(64));
+				if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
 			}
-			i++;
 		}
 		if (i >= s.length) return this.#unexpected(start);
 		let end = i;
-		while (end > start && isWhitespace(s.charCodeAt(end - 1))) end--;
+		{
+			const spin10 = (budget10: number): Break | undefined => {
+				if (!(end > start && isWhitespace(s.charCodeAt(end - 1)))) return BREAK;
+				end--;
+				return budget10 === 0 ? undefined : spin10(budget10 - 1);
+			};
+			unfold(() => spin10(64));
+		}
 		const word = s.slice(start, end);
 		if (NON_RECOVERABLE_BAREWORDS[word]) return this.#unexpected(start);
 		this.pos = i;

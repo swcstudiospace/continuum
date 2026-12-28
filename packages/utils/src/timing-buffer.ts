@@ -1,4 +1,6 @@
 /** Observed wall-clock intervals from the optional Bun development preload, in performance.now() milliseconds. */
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 export interface ModuleLoadEvent {
 	path: string;
 	readStart: number;
@@ -13,12 +15,32 @@ export function timingModeIncludes(option: "full" | "modules" | "x"): boolean {
 	if (!value) return false;
 	if (value === option) return true;
 	let start = 0;
-	for (let i = 0; i <= value.length; i++) {
-		const code = i === value.length ? 44 : value.charCodeAt(i);
-		const separator = code === 44 || code === 58 || code === 59 || code === 43 || code <= 32;
-		if (!separator) continue;
-		if (i > start && value.slice(start, i) === option) return true;
-		start = i + 1;
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Returned<boolean> | Break | undefined => {
+			if (!(i <= value.length)) return BREAK;
+			const code = i === value.length ? 44 : value.charCodeAt(i);
+			const separator = code === 44 || code === 58 || code === 59 || code === 43 || code <= 32;
+			if (!separator) {
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			}
+			if (i > start && value.slice(start, i) === option) return returning(true);
+			start = i + 1;
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return false;
 }

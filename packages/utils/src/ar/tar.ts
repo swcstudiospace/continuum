@@ -18,6 +18,7 @@ import {
 } from "./paths";
 import type { ByteSource } from "./source";
 import type { ArchiveIndexEntry, FormatReader, FormatReadOptions, MemberSource } from "./types";
+import { type Break, type Returned, BREAK, each, returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const BLOCK_SIZE = 512;
 const NAME_OFFSET = 0;
@@ -114,12 +115,13 @@ class TarByteStream implements TarCursor {
 		}
 		const bytes = new Uint8Array(length);
 		let filled = 0;
-		while (filled < length && (this.#chunk.byteLength > 0 || (await this.#next()))) {
+		await unfoldAsync(async () => {
+			if (!(filled < length && (this.#chunk.byteLength > 0 || (await this.#next())))) return BREAK;
 			const take = Math.min(length - filled, this.#chunk.byteLength);
 			bytes.set(this.#chunk.subarray(0, take), filled);
 			this.#chunk = this.#chunk.subarray(take);
 			filled += take;
-		}
+		});
 		this.#position += filled;
 		return filled === length ? bytes : bytes.subarray(0, filled);
 	}
@@ -127,12 +129,16 @@ class TarByteStream implements TarCursor {
 	/** Step over `length` bytes; false when the stream ends first. */
 	async skip(length: number): Promise<boolean> {
 		let remaining = length;
-		while (remaining > 0) {
-			if (this.#chunk.byteLength === 0 && !(await this.#next())) return false;
-			const take = Math.min(remaining, this.#chunk.byteLength);
-			this.#chunk = this.#chunk.subarray(take);
-			this.#position += take;
-			remaining -= take;
+		{
+			const walked = await unfoldAsync(async (): Promise<Returned<boolean> | Break | undefined> => {
+				if (!(remaining > 0)) return BREAK;
+				if (this.#chunk.byteLength === 0 && !(await this.#next())) return returning(false);
+				const take = Math.min(remaining, this.#chunk.byteLength);
+				this.#chunk = this.#chunk.subarray(take);
+				this.#position += take;
+				remaining -= take;
+			});
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 		return true;
 	}
@@ -262,7 +268,14 @@ class TarMemberSource implements MemberSource {
 function readTarString(buffer: Uint8Array, offset: number, length: number): string {
 	const limit = Math.min(offset + length, buffer.byteLength);
 	let end = offset;
-	while (end < limit && buffer[end] !== 0) end++;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(end < limit && buffer[end] !== 0)) return BREAK;
+			end++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
 	return TEXT_DECODER.decode(buffer.subarray(offset, end));
 }
 
@@ -296,14 +309,36 @@ function readTarNumeric(buffer: Uint8Array, offset: number, length: number): num
 	let value = 0n;
 	if ((first & 0x80) !== 0) {
 		value = BigInt(first & 0x7f);
-		for (let index = 1; index < length; index++) {
-			value = (value << 8n) | BigInt(buffer[offset + index]!);
+		{
+			let cursor = 1;
+			const spin2 = (index: number, budget2: number): Break | undefined => {
+				if (!(index < length)) return BREAK;
+				value = (value << 8n) | BigInt(buffer[offset + index]!);
+
+				if (budget2 === 0) {
+					cursor = index + 1;
+					return;
+				}
+				return spin2(index + 1, budget2 - 1);
+			};
+			unfold(() => spin2(cursor, 64));
 		}
 		if ((first & 0x40) !== 0) value -= 1n << BigInt(length * 8 - 1);
 	} else {
-		for (let index = 0; index < length; index++) {
-			const byte = buffer[offset + index]!;
-			if (byte >= 0x30 && byte <= 0x37) value = value * 8n + BigInt(byte - 0x30);
+		{
+			let cursor2 = 0;
+			const spin3 = (index: number, budget3: number): Break | undefined => {
+				if (!(index < length)) return BREAK;
+				const byte = buffer[offset + index]!;
+				if (byte >= 0x30 && byte <= 0x37) value = value * 8n + BigInt(byte - 0x30);
+
+				if (budget3 === 0) {
+					cursor2 = index + 1;
+					return;
+				}
+				return spin3(index + 1, budget3 - 1);
+			};
+			unfold(() => spin3(cursor2, 64));
 		}
 	}
 	return Number(value);
@@ -330,8 +365,22 @@ function parsePaxSize(value: string, field: string): number {
 }
 
 function isZeroBlock(buffer: Uint8Array, offset: number): boolean {
-	for (let index = 0; index < BLOCK_SIZE; index++) {
-		if (buffer[offset + index] !== 0) return false;
+	{
+		let cursor3 = 0;
+		const spin4 = (index: number, budget4: number): Returned<boolean> | Break | undefined => {
+			if (!(index < BLOCK_SIZE)) return BREAK;
+			if (buffer[offset + index] !== 0) return returning(false);
+
+			if (budget4 === 0) {
+				cursor3 = index + 1;
+				return;
+			}
+			return spin4(index + 1, budget4 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin4(cursor3, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
 	}
 	return true;
 }
@@ -340,11 +389,22 @@ function checksumMatches(buffer: Uint8Array, offset: number): boolean {
 	const stored = readTarNumeric(buffer, offset + CHECKSUM_OFFSET, CHECKSUM_LENGTH);
 	let unsigned = 0;
 	let signed = 0;
-	for (let index = 0; index < BLOCK_SIZE; index++) {
-		const inChecksum = index >= CHECKSUM_OFFSET && index < CHECKSUM_OFFSET + CHECKSUM_LENGTH;
-		const byte = inChecksum ? 0x20 : (buffer[offset + index] ?? 0);
-		unsigned += byte;
-		signed += (byte << 24) >> 24;
+	{
+		let cursor4 = 0;
+		const spin5 = (index: number, budget5: number): Break | undefined => {
+			if (!(index < BLOCK_SIZE)) return BREAK;
+			const inChecksum = index >= CHECKSUM_OFFSET && index < CHECKSUM_OFFSET + CHECKSUM_LENGTH;
+			const byte = inChecksum ? 0x20 : (buffer[offset + index] ?? 0);
+			unsigned += byte;
+			signed += (byte << 24) >> 24;
+
+			if (budget5 === 0) {
+				cursor4 = index + 1;
+				return;
+			}
+			return spin5(index + 1, budget5 - 1);
+		};
+		unfold(() => spin5(cursor4, 64));
 	}
 	return stored === unsigned || stored === signed;
 }
@@ -352,55 +412,80 @@ function checksumMatches(buffer: Uint8Array, offset: number): boolean {
 function parsePaxRecords(data: Uint8Array, limits: ArchiveLimits): Map<string, string> {
 	const attrs = new Map<string, string>();
 	let pos = 0;
-	while (pos < data.byteLength) {
-		let space = pos;
-		while (space < data.byteLength && data[space] !== 0x20) space++;
-		if (space === pos || space >= data.byteLength || space - pos > 16) {
-			throw new ArchiveError("Invalid tar PAX record");
-		}
-		let length = 0;
-		for (let index = pos; index < space; index++) {
-			const byte = data[index]!;
-			if (byte < 0x30 || byte > 0x39) throw new ArchiveError("Invalid tar PAX record");
-			length = length * 10 + (byte - 0x30);
-			if (length > data.byteLength - pos) throw new ArchiveError("Invalid tar PAX record");
-		}
-		if (length <= 0 || pos + length > data.byteLength || data[pos + length - 1] !== 0x0a) {
-			throw new ArchiveError("Invalid tar PAX record");
-		}
-		const record = data.subarray(space + 1, pos + length - 1);
-		const equals = record.indexOf(0x3d);
-		if (equals >= 0) {
-			const key = record.subarray(0, equals);
-			const value = record.subarray(equals + 1);
-			if (bytesMatchAscii(key, 0, PAX_SPARSE_MARKER)) {
-				attrs.set(PAX_SPARSE_MARKER, value.byteLength === 0 ? "" : "1");
-				if (bytesEqualAscii(key, "GNU.sparse.name")) {
-					attrs.set("GNU.sparse.name", readPaxPath(value, "PAX sparse path", limits));
-				} else if (bytesEqualAscii(key, "GNU.sparse.realsize") || bytesEqualAscii(key, "GNU.sparse.size")) {
-					if (value.byteLength > MAX_PAX_NUMERIC_BYTES) {
-						throw new ArchiveError("Invalid tar sparse real size");
-					}
-					attrs.set("GNU.sparse.realsize", TEXT_DECODER.decode(value));
+	{
+		const spin8 = (budget6: number): Break | undefined => {
+			if (!(pos < data.byteLength)) return BREAK;
+			{
+				let space = pos;
+				{
+					const spin6 = (budget7: number): Break | undefined => {
+						if (!(space < data.byteLength && data[space] !== 0x20)) return BREAK;
+						space++;
+						return budget7 === 0 ? undefined : spin6(budget7 - 1);
+					};
+					unfold(() => spin6(64));
 				}
-			} else if (bytesEqualAscii(key, "path") || bytesEqualAscii(key, "linkpath")) {
-				const field = bytesEqualAscii(key, "path") ? "PAX path" : "PAX link target";
-				attrs.set(field === "PAX path" ? "path" : "linkpath", readPaxPath(value, field, limits));
-			} else if (bytesEqualAscii(key, "size")) {
-				if (value.byteLength > MAX_PAX_NUMERIC_BYTES) throw new ArchiveError("Invalid tar member size");
-				attrs.set("size", TEXT_DECODER.decode(value));
+				if (space === pos || space >= data.byteLength || space - pos > 16) {
+					throw new ArchiveError("Invalid tar PAX record");
+				}
+				let length = 0;
+				{
+					let cursor5 = pos;
+					const spin7 = (index: number, budget8: number): Break | undefined => {
+						if (!(index < space)) return BREAK;
+						const byte = data[index]!;
+						if (byte < 0x30 || byte > 0x39) throw new ArchiveError("Invalid tar PAX record");
+						length = length * 10 + (byte - 0x30);
+						if (length > data.byteLength - pos) throw new ArchiveError("Invalid tar PAX record");
+
+						if (budget8 === 0) {
+							cursor5 = index + 1;
+							return;
+						}
+						return spin7(index + 1, budget8 - 1);
+					};
+					unfold(() => spin7(cursor5, 64));
+				}
+				if (length <= 0 || pos + length > data.byteLength || data[pos + length - 1] !== 0x0a) {
+					throw new ArchiveError("Invalid tar PAX record");
+				}
+				const record = data.subarray(space + 1, pos + length - 1);
+				const equals = record.indexOf(0x3d);
+				if (equals >= 0) {
+					const key = record.subarray(0, equals);
+					const value = record.subarray(equals + 1);
+					if (bytesMatchAscii(key, 0, PAX_SPARSE_MARKER)) {
+						attrs.set(PAX_SPARSE_MARKER, value.byteLength === 0 ? "" : "1");
+						if (bytesEqualAscii(key, "GNU.sparse.name")) {
+							attrs.set("GNU.sparse.name", readPaxPath(value, "PAX sparse path", limits));
+						} else if (bytesEqualAscii(key, "GNU.sparse.realsize") || bytesEqualAscii(key, "GNU.sparse.size")) {
+							if (value.byteLength > MAX_PAX_NUMERIC_BYTES) {
+								throw new ArchiveError("Invalid tar sparse real size");
+							}
+							attrs.set("GNU.sparse.realsize", TEXT_DECODER.decode(value));
+						}
+					} else if (bytesEqualAscii(key, "path") || bytesEqualAscii(key, "linkpath")) {
+						const field = bytesEqualAscii(key, "path") ? "PAX path" : "PAX link target";
+						attrs.set(field === "PAX path" ? "path" : "linkpath", readPaxPath(value, field, limits));
+					} else if (bytesEqualAscii(key, "size")) {
+						if (value.byteLength > MAX_PAX_NUMERIC_BYTES) throw new ArchiveError("Invalid tar member size");
+						attrs.set("size", TEXT_DECODER.decode(value));
+					}
+				}
+				pos += length;
 			}
-		}
-		pos += length;
+			return budget6 === 0 ? undefined : spin8(budget6 - 1);
+		};
+		unfold(() => spin8(64));
 	}
 	return attrs;
 }
 
 function applyGlobalPax(globalPax: Map<string, string>, update: ReadonlyMap<string, string>): void {
-	for (const [key, value] of update) {
+	each(update, ([key, value]) => {
 		if (value === "") globalPax.delete(key);
 		else globalPax.set(key, value);
-	}
+	});
 }
 
 function paxAttribute(
@@ -439,8 +524,10 @@ function renameOldGnuEntries(
 		([entryPath]) => entryPath === fromPath || entryPath.startsWith(`${fromPath}/`),
 	);
 	if (moved.length === 0) return;
-	for (const [entryPath] of moved) entries.delete(entryPath);
-	for (const [entryPath, entry] of moved) {
+	each(moved, ([entryPath]) => {
+		entries.delete(entryPath);
+	});
+	each(moved, ([entryPath, entry]) => {
 		const suffix = entryPath.slice(fromPath.length);
 		const nextPath = `${toPath}${suffix}`;
 		assertArchivePathString(nextPath, "member path", limits.maxPathBytes);
@@ -448,15 +535,15 @@ function renameOldGnuEntries(
 		const replaced = entries.get(nextPath);
 		if (replaced) pendingLinks.delete(replaced);
 		entries.set(nextPath, entry);
-	}
-	for (const pending of pendingLinks.values()) {
+	});
+	each(pendingLinks.values(), pending => {
 		if (
 			pending.kind === "hard link" &&
 			(pending.targetPath === fromPath || pending.targetPath.startsWith(`${fromPath}/`))
 		) {
 			pending.targetPath = `${toPath}${pending.targetPath.slice(fromPath.length)}`;
 		}
-	}
+	});
 }
 
 function applyOldGnuNameRecords(
@@ -468,29 +555,35 @@ function applyOldGnuNameRecords(
 	const terminator = data.indexOf(0);
 	const end = terminator === -1 ? data.byteLength : terminator;
 	let start = 0;
-	while (start < end) {
-		const newline = data.indexOf(0x0a, start);
-		const lineEnd = newline === -1 || newline > end ? end : newline;
-		const line = data.subarray(start, lineEnd);
-		if (bytesMatchAscii(line, 0, "Rename ")) {
-			const separator = indexOfAscii(line, " to ", "Rename ".length);
-			if (separator === -1) throw new ArchiveError("Invalid old-GNU name record");
-			const source = readMetadataPath(line.subarray("Rename ".length, separator), "old-GNU source path", limits);
-			const targetEnd = line[line.byteLength - 1] === 0x2f ? line.byteLength - 1 : line.byteLength;
-			const target = readMetadataPath(
-				line.subarray(separator + " to ".length, targetEnd),
-				"old-GNU target path",
-				limits,
-			);
-			renameOldGnuEntries(
-				entries,
-				pendingLinks,
-				normalizeOldGnuName(source, "source path", limits),
-				normalizeOldGnuName(target, "target path", limits),
-				limits,
-			);
-		}
-		start = lineEnd + 1;
+	{
+		const spin9 = (budget9: number): Break | undefined => {
+			if (!(start < end)) return BREAK;
+			const newline = data.indexOf(0x0a, start);
+			const lineEnd = newline === -1 || newline > end ? end : newline;
+			const line = data.subarray(start, lineEnd);
+			if (bytesMatchAscii(line, 0, "Rename ")) {
+				const separator = indexOfAscii(line, " to ", "Rename ".length);
+				if (separator === -1) throw new ArchiveError("Invalid old-GNU name record");
+				const source = readMetadataPath(line.subarray("Rename ".length, separator), "old-GNU source path", limits);
+				const targetEnd = line[line.byteLength - 1] === 0x2f ? line.byteLength - 1 : line.byteLength;
+				const target = readMetadataPath(
+					line.subarray(separator + " to ".length, targetEnd),
+					"old-GNU target path",
+					limits,
+				);
+				renameOldGnuEntries(
+					entries,
+					pendingLinks,
+					normalizeOldGnuName(source, "source path", limits),
+					normalizeOldGnuName(target, "target path", limits),
+					limits,
+				);
+			}
+			start = lineEnd + 1;
+
+			return budget9 === 0 ? undefined : spin9(budget9 - 1);
+		};
+		unfold(() => spin9(64));
 	}
 }
 
@@ -501,82 +594,108 @@ function resolvePendingLinks(
 ): void {
 	if (pendingLinks.size === 0) return;
 	const directoryPrefixes = new Set<string>();
-	for (const entry of entries.values()) {
-		for (let cut = entry.path.lastIndexOf("/"); cut > 0; cut = entry.path.lastIndexOf("/", cut - 1)) {
-			const prefix = entry.path.slice(0, cut);
-			if (directoryPrefixes.has(prefix)) break;
-			directoryPrefixes.add(prefix);
+	each(entries.values(), entry => {
+		{
+			let cut = entry.path.lastIndexOf("/");
+			const spin10 = (budget10: number): Break | undefined => {
+				if (!(cut > 0)) return BREAK;
+				const prefix = entry.path.slice(0, cut);
+				if (directoryPrefixes.has(prefix)) return BREAK;
+				directoryPrefixes.add(prefix);
+
+				cut = entry.path.lastIndexOf("/", cut - 1);
+				return budget10 === 0 ? undefined : spin10(budget10 - 1);
+			};
+			unfold(() => spin10(64));
 		}
-	}
+	});
 	const unresolved = new Set(pendingLinks.keys());
 	const dependents = new Map<ArchiveIndexEntry, ArchiveIndexEntry[]>();
 	const findUnresolvedBlocker = (targetPath: string): ArchiveIndexEntry | null => {
-		for (let end = targetPath.length; end > 0; end = targetPath.lastIndexOf("/", end - 1)) {
-			const prefixEntry = entries.get(targetPath.slice(0, end));
-			if (prefixEntry && unresolved.has(prefixEntry)) return prefixEntry;
+		{
+			let end = targetPath.length;
+			const spin11 = (budget11: number): Returned<ArchiveIndexEntry | null> | Break | undefined => {
+				if (!(end > 0)) return BREAK;
+				const prefixEntry = entries.get(targetPath.slice(0, end));
+				if (prefixEntry && unresolved.has(prefixEntry)) return returning(prefixEntry);
+
+				end = targetPath.lastIndexOf("/", end - 1);
+				return budget11 === 0 ? undefined : spin11(budget11 - 1);
+			};
+			{
+				const walked2 = unfold(() => spin11(64));
+				if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
+			}
 		}
 		return null;
 	};
 	const queue = [...unresolved];
-	while (queue.length > 0) {
-		const entry = queue.pop()!;
-		if (!unresolved.has(entry)) continue;
-		const pending = pendingLinks.get(entry)!;
-		let blocker = findUnresolvedBlocker(pending.targetPath);
-		let targetPath = pending.targetPath;
-		if (blocker === null) {
-			try {
-				targetPath = resolveArchiveLinkPath(entries, targetPath, limits.maxLinkDepth);
-			} catch (error) {
-				if (!(error instanceof ArchiveError)) throw new ArchiveError("Invalid archive link");
+	{
+		const spin12 = (budget12: number): Break | undefined => {
+			if (!(queue.length > 0)) return BREAK;
+			const entry = queue.pop()!;
+			if (!unresolved.has(entry)) return budget12 === 0 ? undefined : spin12(budget12 - 1);
+			const pending = pendingLinks.get(entry)!;
+			let blocker = findUnresolvedBlocker(pending.targetPath);
+			let targetPath = pending.targetPath;
+			if (blocker === null) {
+				try {
+					targetPath = resolveArchiveLinkPath(entries, targetPath, limits.maxLinkDepth);
+				} catch (error) {
+					if (!(error instanceof ArchiveError)) throw new ArchiveError("Invalid archive link");
+				}
+				if (targetPath !== pending.targetPath) blocker = findUnresolvedBlocker(targetPath);
 			}
-			if (targetPath !== pending.targetPath) blocker = findUnresolvedBlocker(targetPath);
-		}
-		if (blocker !== null && blocker !== entry) {
-			const waiting = dependents.get(blocker);
-			if (waiting) waiting.push(entry);
-			else dependents.set(blocker, [entry]);
-			continue;
-		}
-		unresolved.delete(entry);
-		const settled = dependents.get(entry);
-		if (settled) {
-			dependents.delete(entry);
-			queue.push(...settled);
-		}
-		if (blocker === entry) {
-			if (pending.kind === "hard link") {
+			if (blocker !== null && blocker !== entry) {
+				const waiting = dependents.get(blocker);
+				if (waiting) waiting.push(entry);
+				else dependents.set(blocker, [entry]);
+				return budget12 === 0 ? undefined : spin12(budget12 - 1);
+			}
+			unresolved.delete(entry);
+			const settled = dependents.get(entry);
+			if (settled) {
+				dependents.delete(entry);
+				queue.push(...settled);
+			}
+			if (blocker === entry) {
+				if (pending.kind === "hard link") {
+					throw new ArchiveError(
+						`Archive hard link '${formatArchivePathForError(entry.path)}' has a cyclic target '${formatArchivePathForError(pending.targetPath)}'`,
+					);
+				}
+				entry.storage = { type: "link", targetPath: pending.targetPath, resolveTarget: false };
+				return budget12 === 0 ? undefined : spin12(budget12 - 1);
+			}
+			const target = entries.get(targetPath);
+			if (target?.storage && !target.isDirectory && !unresolved.has(target)) {
+				entry.size = target.size;
+				entry.storage = target.storage;
+				return budget12 === 0 ? undefined : spin12(budget12 - 1);
+			}
+			const targetIsDirectory =
+				targetPath === "" || target?.isDirectory === true || directoryPrefixes.has(targetPath);
+			if (!targetIsDirectory) {
+				if (pending.kind === "symlink") {
+					entry.storage = { type: "link", targetPath: pending.targetPath, resolveTarget: false };
+					return budget12 === 0 ? undefined : spin12(budget12 - 1);
+				}
+				const reason = target ? "unreadable member" : "missing member";
 				throw new ArchiveError(
-					`Archive hard link '${formatArchivePathForError(entry.path)}' has a cyclic target '${formatArchivePathForError(pending.targetPath)}'`,
+					`Archive hard link '${formatArchivePathForError(entry.path)}' targets ${reason} '${formatArchivePathForError(pending.targetPath)}'`,
 				);
 			}
-			entry.storage = { type: "link", targetPath: pending.targetPath, resolveTarget: false };
-			continue;
-		}
-		const target = entries.get(targetPath);
-		if (target?.storage && !target.isDirectory && !unresolved.has(target)) {
-			entry.size = target.size;
-			entry.storage = target.storage;
-			continue;
-		}
-		const targetIsDirectory = targetPath === "" || target?.isDirectory === true || directoryPrefixes.has(targetPath);
-		if (!targetIsDirectory) {
-			if (pending.kind === "symlink") {
-				entry.storage = { type: "link", targetPath: pending.targetPath, resolveTarget: false };
-				continue;
+			if (pending.kind === "hard link") {
+				throw new ArchiveError(
+					`Archive hard link '${formatArchivePathForError(entry.path)}' targets directory '${formatArchivePathForError(pending.targetPath)}'`,
+				);
 			}
-			const reason = target ? "unreadable member" : "missing member";
-			throw new ArchiveError(
-				`Archive hard link '${formatArchivePathForError(entry.path)}' targets ${reason} '${formatArchivePathForError(pending.targetPath)}'`,
-			);
-		}
-		if (pending.kind === "hard link") {
-			throw new ArchiveError(
-				`Archive hard link '${formatArchivePathForError(entry.path)}' targets directory '${formatArchivePathForError(pending.targetPath)}'`,
-			);
-		}
-		entry.isDirectory = true;
-		entry.storage = { type: "link", targetPath: pending.targetPath, resolveTarget: false };
+			entry.isDirectory = true;
+			entry.storage = { type: "link", targetPath: pending.targetPath, resolveTarget: false };
+
+			return budget12 === 0 ? undefined : spin12(budget12 - 1);
+		};
+		unfold(() => spin12(64));
 	}
 	if (unresolved.size > 0) throw new ArchiveError("Archive contains cyclic or unsupported links");
 }
@@ -622,135 +741,170 @@ async function readTarEntries(
 	const globalPax = new Map<string, string>();
 	let sawTerminator = false;
 
-	for (
+	{
 		let header = await stream.read(BLOCK_SIZE);
-		header.byteLength === BLOCK_SIZE;
-		header = await stream.read(BLOCK_SIZE)
-	) {
-		if (isZeroBlock(header, 0)) {
-			sawTerminator = true;
-			break;
-		}
-		if (!checksumMatches(header, 0)) throw new ArchiveError("Invalid or corrupt tar archive header");
-		const typeFlag = String.fromCharCode(header[TYPEFLAG_OFFSET] || 0x30);
-		let size = readTarSize(header, SIZE_OFFSET);
-		let name = readTarString(header, NAME_OFFSET, NAME_LENGTH);
-		if (isUstarHeader(header, 0)) {
-			const prefix = readTarString(header, PREFIX_OFFSET, PREFIX_LENGTH);
-			if (prefix) name = `${prefix}/${name}`;
-		}
-		let linkName = readTarString(header, LINKNAME_OFFSET, LINKNAME_LENGTH);
-		const mtime = readTarNumeric(header, MTIME_OFFSET, MTIME_LENGTH);
-		const rawMode = readTarNumeric(header, MODE_OFFSET, MODE_LENGTH);
-		const mode = Number.isSafeInteger(rawMode) && rawMode >= 0 ? rawMode : undefined;
-
-		if (typeFlag === "L") {
-			const data = await readTarMetadata(stream, size, limits, "GNU long-name metadata");
-			longName = readMetadataPath(data, "GNU long path", limits);
-			continue;
-		}
-		if (typeFlag === "K") {
-			const data = await readTarMetadata(stream, size, limits, "GNU long-link metadata");
-			longLink = readMetadataPath(data, "GNU long link target", limits);
-			continue;
-		}
-		if (typeFlag === "N") {
-			const data = await readTarMetadata(stream, size, limits, "old-GNU name metadata");
-			applyOldGnuNameRecords(data, entries, pendingLinks, limits);
-			continue;
-		}
-		if (typeFlag === "x" || typeFlag === "X") {
-			localPax = parsePaxRecords(await readTarMetadata(stream, size, limits, "tar PAX metadata"), limits);
-			continue;
-		}
-		if (typeFlag === "g") {
-			applyGlobalPax(
-				globalPax,
-				parsePaxRecords(await readTarMetadata(stream, size, limits, "tar PAX metadata"), limits),
-			);
-			continue;
-		}
-		if (typeFlag === "M") throw new ArchiveError("GNU multi-volume tar members are not supported");
-
-		if (longName !== undefined) name = longName;
-		if (longLink !== undefined) linkName = longLink;
-		const paxPath = paxAttribute(globalPax, localPax, "path");
-		if (paxPath !== undefined) name = paxPath;
-		const paxLinkPath = paxAttribute(globalPax, localPax, "linkpath");
-		if (paxLinkPath !== undefined) linkName = paxLinkPath;
-		const paxSize = paxAttribute(globalPax, localPax, "size");
-		if (paxSize !== undefined) size = parsePaxSize(paxSize, "member size");
-		const paxSparseName = paxAttribute(globalPax, localPax, "GNU.sparse.name");
-		if (paxSparseName !== undefined) name = paxSparseName;
-		let displaySize = size;
-		const paxSparseRealSize = paxAttribute(globalPax, localPax, "GNU.sparse.realsize");
-		if (paxSparseRealSize !== undefined) displaySize = parsePaxSize(paxSparseRealSize, "sparse real size");
-		const sparse = typeFlag === "S" || paxDeclaresSparse(globalPax, localPax);
-		if (typeFlag === "S" && header[GNU_SPARSE_ISEXTENDED_OFFSET] === 1) {
-			let extended = true;
-			while (extended) {
-				const block = await stream.read(BLOCK_SIZE);
-				if (block.byteLength < BLOCK_SIZE) throw new ArchiveError("Archive sparse metadata is truncated");
-				extended = block[GNU_SPARSE_CONT_ISEXTENDED_OFFSET] === 1;
+		await unfoldAsync(async () => {
+			if (!(header.byteLength === BLOCK_SIZE)) return BREAK;
+			if (isZeroBlock(header, 0)) {
+				sawTerminator = true;
+				return BREAK;
 			}
-		}
-		const dataOffset = stream.position;
-		if (!(await stream.skip(paddedSize(size)))) {
-			throw new ArchiveError(`Archive member '${formatArchivePathForError(name)}' is truncated`);
-		}
-		longName = undefined;
-		longLink = undefined;
-		localPax = undefined;
+			if (!checksumMatches(header, 0)) throw new ArchiveError("Invalid or corrupt tar archive header");
+			const typeFlag = String.fromCharCode(header[TYPEFLAG_OFFSET] || 0x30);
+			let size = readTarSize(header, SIZE_OFFSET);
+			let name = readTarString(header, NAME_OFFSET, NAME_LENGTH);
+			if (isUstarHeader(header, 0)) {
+				const prefix = readTarString(header, PREFIX_OFFSET, PREFIX_LENGTH);
+				if (prefix) name = `${prefix}/${name}`;
+			}
+			let linkName = readTarString(header, LINKNAME_OFFSET, LINKNAME_LENGTH);
+			const mtime = readTarNumeric(header, MTIME_OFFSET, MTIME_LENGTH);
+			const rawMode = readTarNumeric(header, MODE_OFFSET, MODE_LENGTH);
+			const mode = Number.isSafeInteger(rawMode) && rawMode >= 0 ? rawMode : undefined;
 
-		const isDirectory = typeFlag === "5" || name.endsWith("/");
-		const normalizedPath = normalizeArchiveEntryPath(name);
-		if (!normalizedPath) continue;
-		assertArchivePathString(normalizedPath, "member path", limits.maxPathBytes);
-		const scaledMtime = mtime * 1000;
-		const mtimeMs = mtime !== 0 && Number.isSafeInteger(scaledMtime) ? scaledMtime : undefined;
-		if (isDirectory) {
-			addEntry({ path: normalizedPath, isDirectory: true, size: 0, mtimeMs, mode });
-			continue;
-		}
-		if (typeFlag === "1" || typeFlag === "2") {
-			const kind = typeFlag === "1" ? "hard link" : "symlink";
-			const portableLinkName = linkName.replace(/\\/g, "/");
-			assertArchivePathString(portableLinkName, "link target", limits.maxPathBytes);
-			const targetPath =
-				typeFlag === "1"
-					? normalizeArchiveEntryPath(portableLinkName)
-					: path.posix.isAbsolute(portableLinkName)
-						? undefined
-						: normalizeArchiveLookupPath(path.posix.join(path.posix.dirname(normalizedPath), portableLinkName));
-			const entry: ArchiveIndexEntry = {
+			if (typeFlag === "L") {
+				const data = await readTarMetadata(stream, size, limits, "GNU long-name metadata");
+				longName = readMetadataPath(data, "GNU long path", limits);
+				{
+					header = await stream.read(BLOCK_SIZE);
+					return;
+				}
+			}
+			if (typeFlag === "K") {
+				const data = await readTarMetadata(stream, size, limits, "GNU long-link metadata");
+				longLink = readMetadataPath(data, "GNU long link target", limits);
+				{
+					header = await stream.read(BLOCK_SIZE);
+					return;
+				}
+			}
+			if (typeFlag === "N") {
+				const data = await readTarMetadata(stream, size, limits, "old-GNU name metadata");
+				applyOldGnuNameRecords(data, entries, pendingLinks, limits);
+				{
+					header = await stream.read(BLOCK_SIZE);
+					return;
+				}
+			}
+			if (typeFlag === "x" || typeFlag === "X") {
+				localPax = parsePaxRecords(await readTarMetadata(stream, size, limits, "tar PAX metadata"), limits);
+				{
+					header = await stream.read(BLOCK_SIZE);
+					return;
+				}
+			}
+			if (typeFlag === "g") {
+				applyGlobalPax(
+					globalPax,
+					parsePaxRecords(await readTarMetadata(stream, size, limits, "tar PAX metadata"), limits),
+				);
+				{
+					header = await stream.read(BLOCK_SIZE);
+					return;
+				}
+			}
+			if (typeFlag === "M") throw new ArchiveError("GNU multi-volume tar members are not supported");
+
+			if (longName !== undefined) name = longName;
+			if (longLink !== undefined) linkName = longLink;
+			const paxPath = paxAttribute(globalPax, localPax, "path");
+			if (paxPath !== undefined) name = paxPath;
+			const paxLinkPath = paxAttribute(globalPax, localPax, "linkpath");
+			if (paxLinkPath !== undefined) linkName = paxLinkPath;
+			const paxSize = paxAttribute(globalPax, localPax, "size");
+			if (paxSize !== undefined) size = parsePaxSize(paxSize, "member size");
+			const paxSparseName = paxAttribute(globalPax, localPax, "GNU.sparse.name");
+			if (paxSparseName !== undefined) name = paxSparseName;
+			let displaySize = size;
+			const paxSparseRealSize = paxAttribute(globalPax, localPax, "GNU.sparse.realsize");
+			if (paxSparseRealSize !== undefined) displaySize = parsePaxSize(paxSparseRealSize, "sparse real size");
+			const sparse = typeFlag === "S" || paxDeclaresSparse(globalPax, localPax);
+			if (typeFlag === "S" && header[GNU_SPARSE_ISEXTENDED_OFFSET] === 1) {
+				let extended = true;
+				await unfoldAsync(async () => {
+					if (!extended) return BREAK;
+					const block = await stream.read(BLOCK_SIZE);
+					if (block.byteLength < BLOCK_SIZE) throw new ArchiveError("Archive sparse metadata is truncated");
+					extended = block[GNU_SPARSE_CONT_ISEXTENDED_OFFSET] === 1;
+				});
+			}
+			const dataOffset = stream.position;
+			if (!(await stream.skip(paddedSize(size)))) {
+				throw new ArchiveError(`Archive member '${formatArchivePathForError(name)}' is truncated`);
+			}
+			longName = undefined;
+			longLink = undefined;
+			localPax = undefined;
+
+			const isDirectory = typeFlag === "5" || name.endsWith("/");
+			const normalizedPath = normalizeArchiveEntryPath(name);
+			if (!normalizedPath) {
+				header = await stream.read(BLOCK_SIZE);
+				return;
+			}
+			assertArchivePathString(normalizedPath, "member path", limits.maxPathBytes);
+			const scaledMtime = mtime * 1000;
+			const mtimeMs = mtime !== 0 && Number.isSafeInteger(scaledMtime) ? scaledMtime : undefined;
+			if (isDirectory) {
+				addEntry({ path: normalizedPath, isDirectory: true, size: 0, mtimeMs, mode });
+				{
+					header = await stream.read(BLOCK_SIZE);
+					return;
+				}
+			}
+			if (typeFlag === "1" || typeFlag === "2") {
+				const kind = typeFlag === "1" ? "hard link" : "symlink";
+				const portableLinkName = linkName.replace(/\\/g, "/");
+				assertArchivePathString(portableLinkName, "link target", limits.maxPathBytes);
+				const targetPath =
+					typeFlag === "1"
+						? normalizeArchiveEntryPath(portableLinkName)
+						: path.posix.isAbsolute(portableLinkName)
+							? undefined
+							: normalizeArchiveLookupPath(
+									path.posix.join(path.posix.dirname(normalizedPath), portableLinkName),
+								);
+				const entry: ArchiveIndexEntry = {
+					path: normalizedPath,
+					isDirectory: false,
+					size: 0,
+					mtimeMs,
+					mode,
+				};
+				if (targetPath === undefined || Buffer.byteLength(targetPath, "utf-8") > limits.maxPathBytes) {
+					if (kind === "hard link") {
+						throw new ArchiveError(
+							`Archive hard link '${formatArchivePathForError(normalizedPath)}' has an invalid target`,
+						);
+					}
+					entry.storage = { type: "link", targetPath: portableLinkName, resolveTarget: false };
+					addEntry(entry);
+					{
+						header = await stream.read(BLOCK_SIZE);
+						return;
+					}
+				}
+				addEntry(entry, { kind, targetPath });
+				{
+					header = await stream.read(BLOCK_SIZE);
+					return;
+				}
+			}
+			if (typeFlag !== "0" && typeFlag !== "\0" && typeFlag !== "7" && typeFlag !== "S") {
+				header = await stream.read(BLOCK_SIZE);
+				return;
+			}
+			assertArchiveMemberSizeField(displaySize, normalizedPath);
+			addEntry({
 				path: normalizedPath,
 				isDirectory: false,
-				size: 0,
+				size: displaySize,
 				mtimeMs,
 				mode,
-			};
-			if (targetPath === undefined || Buffer.byteLength(targetPath, "utf-8") > limits.maxPathBytes) {
-				if (kind === "hard link") {
-					throw new ArchiveError(
-						`Archive hard link '${formatArchivePathForError(normalizedPath)}' has an invalid target`,
-					);
-				}
-				entry.storage = { type: "link", targetPath: portableLinkName, resolveTarget: false };
-				addEntry(entry);
-				continue;
-			}
-			addEntry(entry, { kind, targetPath });
-			continue;
-		}
-		if (typeFlag !== "0" && typeFlag !== "\0" && typeFlag !== "7" && typeFlag !== "S") continue;
-		assertArchiveMemberSizeField(displaySize, normalizedPath);
-		addEntry({
-			path: normalizedPath,
-			isDirectory: false,
-			size: displaySize,
-			mtimeMs,
-			mode,
-			storage: { type: "member", source: new TarMemberSource(payload, dataOffset, sparse) },
+				storage: { type: "member", source: new TarMemberSource(payload, dataOffset, sparse) },
+			});
+
+			header = await stream.read(BLOCK_SIZE);
 		});
 	}
 	if (!sawTerminator) throw new ArchiveError("Not a valid tar archive: missing terminating zero block");
@@ -822,20 +976,60 @@ function writeOctal(target: Uint8Array, offset: number, length: number, value: n
 	if (!Number.isSafeInteger(value) || value < 0) throw new ArchiveError("Invalid tar numeric value");
 	const digits = value.toString(8);
 	if (digits.length > length - 1) throw new ArchiveError("Tar numeric value does not fit its header field");
-	for (let index = offset; index < offset + length - 1 - digits.length; index++) target[index] = 0x30;
-	for (let index = 0; index < digits.length; index++)
-		target[offset + length - 1 - digits.length + index] = digits.charCodeAt(index);
+	{
+		let index = offset;
+		const spin13 = (budget13: number): Break | undefined => {
+			if (!(index < offset + length - 1 - digits.length)) return BREAK;
+			target[index] = 0x30;
+			index++;
+			return budget13 === 0 ? undefined : spin13(budget13 - 1);
+		};
+		unfold(() => spin13(64));
+	}
+	{
+		let index = 0;
+		const spin14 = (budget14: number): Break | undefined => {
+			if (!(index < digits.length)) return BREAK;
+			target[offset + length - 1 - digits.length + index] = digits.charCodeAt(index);
+			index++;
+			return budget14 === 0 ? undefined : spin14(budget14 - 1);
+		};
+		unfold(() => spin14(64));
+	}
 	target[offset + length - 1] = 0;
 }
 
 function splitUstarPath(pathBytes: Uint8Array): readonly [Uint8Array, Uint8Array] | undefined {
 	if (pathBytes.byteLength <= NAME_LENGTH) return [pathBytes, new Uint8Array(0)];
-	for (let index = pathBytes.byteLength - 1; index > 0; index--) {
-		if (pathBytes[index] !== 0x2f) continue;
-		const prefix = pathBytes.subarray(0, index);
-		const name = pathBytes.subarray(index + 1);
-		if (prefix.byteLength <= PREFIX_LENGTH && name.byteLength > 0 && name.byteLength <= NAME_LENGTH) {
-			return [name, prefix];
+	{
+		let cursor6 = pathBytes.byteLength - 1;
+		const spin15 = (
+			index: number,
+			budget15: number,
+		): Returned<readonly [Uint8Array, Uint8Array] | undefined> | Break | undefined => {
+			if (!(index > 0)) return BREAK;
+			if (pathBytes[index] !== 0x2f) {
+				if (budget15 === 0) {
+					cursor6 = index - 1;
+					return;
+				}
+				return spin15(index - 1, budget15 - 1);
+			}
+			const prefix = pathBytes.subarray(0, index);
+			const name = pathBytes.subarray(index + 1);
+			if (prefix.byteLength <= PREFIX_LENGTH && name.byteLength > 0 && name.byteLength <= NAME_LENGTH) {
+				return returning([name, prefix]);
+			}
+
+			if (budget15 === 0) {
+				cursor6 = index - 1;
+				return;
+			}
+			return spin15(index - 1, budget15 - 1);
+		};
+		{
+			const walked3 = unfold(() => spin15(cursor6, 64));
+			if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
 		}
 	}
 	return undefined;
@@ -844,11 +1038,16 @@ function splitUstarPath(pathBytes: Uint8Array): readonly [Uint8Array, Uint8Array
 function makePaxRecord(key: string, value: string): Uint8Array {
 	const body = TEXT_ENCODER.encode(`${key}=${value}\n`);
 	let length = body.byteLength + 2;
-	for (;;) {
-		const digits = String(length).length;
-		const next = digits + 1 + body.byteLength;
-		if (next === length) break;
-		length = next;
+	{
+		const spin16 = (budget16: number): Break | undefined => {
+			const digits = String(length).length;
+			const next = digits + 1 + body.byteLength;
+			if (next === length) return BREAK;
+			length = next;
+
+			return budget16 === 0 ? undefined : spin16(budget16 - 1);
+		};
+		unfold(() => spin16(64));
 	}
 	const prefix = TEXT_ENCODER.encode(`${length} `);
 	const record = new Uint8Array(length);
@@ -859,16 +1058,16 @@ function makePaxRecord(key: string, value: string): Uint8Array {
 
 function concatBytes(parts: readonly Uint8Array[]): Uint8Array {
 	let length = 0;
-	for (const part of parts) {
+	each(parts, part => {
 		length += part.byteLength;
 		if (!Number.isSafeInteger(length)) throw new ArchiveError("Tar archive is too large to encode safely");
-	}
+	});
 	const output = new Uint8Array(length);
 	let offset = 0;
-	for (const part of parts) {
+	each(parts, part => {
 		output.set(part, offset);
 		offset += part.byteLength;
-	}
+	});
 	return output;
 }
 
@@ -893,9 +1092,20 @@ function makeHeader(
 	writeField(header, VERSION_OFFSET, VERSION.length, TEXT_ENCODER.encode(VERSION));
 	writeField(header, PREFIX_OFFSET, PREFIX_LENGTH, prefix);
 	let checksum = 0;
-	for (const byte of header) checksum += byte;
+	each(header, byte => {
+		checksum += byte;
+	});
 	const digits = checksum.toString(8).padStart(6, "0");
-	for (let index = 0; index < 6; index++) header[CHECKSUM_OFFSET + index] = digits.charCodeAt(index);
+	{
+		let index = 0;
+		const spin17 = (budget17: number): Break | undefined => {
+			if (!(index < 6)) return BREAK;
+			header[CHECKSUM_OFFSET + index] = digits.charCodeAt(index);
+			index++;
+			return budget17 === 0 ? undefined : spin17(budget17 - 1);
+		};
+		unfold(() => spin17(64));
+	}
 	header[CHECKSUM_OFFSET + 6] = 0;
 	header[CHECKSUM_OFFSET + 7] = 0x20;
 	return header;
@@ -950,7 +1160,7 @@ export async function encodeTar(members: Iterable<readonly [string, Uint8Array]>
 	const parts: Uint8Array[] = [];
 	const kinds = new Map<string, "directory" | "file">();
 	let sequence = 0;
-	for (const [rawPath, bytes] of members) {
+	each(members, ([rawPath, bytes]) => {
 		const directory = rawPath.endsWith("/") || rawPath.endsWith("\\");
 		const normalized = normalizeArchiveEntryPath(rawPath);
 		if (!normalized) throw new ArchiveError(`Invalid tar member path '${formatArchivePathForError(rawPath)}'`);
@@ -960,23 +1170,40 @@ export async function encodeTar(members: Iterable<readonly [string, Uint8Array]>
 			throw new ArchiveError(`Tar directory '${formatArchivePathForError(normalized)}' cannot contain file data`);
 		}
 		const segments = normalized.split("/");
-		for (let index = 1; index < segments.length; index++) {
-			const parent = segments.slice(0, index).join("/");
-			const kind = kinds.get(parent);
-			if (kind === "file")
-				throw new ArchiveError(`Tar member '${formatArchivePathForError(parent)}' is not a directory`);
-			if (kind === "directory") continue;
-			kinds.set(parent, "directory");
-			appendTarEntry(parts, parent, new Uint8Array(0), true, sequence++);
+		{
+			let cursor7 = 1;
+			const spin18 = (index: number, budget18: number): Break | undefined => {
+				if (!(index < segments.length)) return BREAK;
+				const parent = segments.slice(0, index).join("/");
+				const kind = kinds.get(parent);
+				if (kind === "file")
+					throw new ArchiveError(`Tar member '${formatArchivePathForError(parent)}' is not a directory`);
+				if (kind === "directory") {
+					if (budget18 === 0) {
+						cursor7 = index + 1;
+						return;
+					}
+					return spin18(index + 1, budget18 - 1);
+				}
+				kinds.set(parent, "directory");
+				appendTarEntry(parts, parent, new Uint8Array(0), true, sequence++);
+
+				if (budget18 === 0) {
+					cursor7 = index + 1;
+					return;
+				}
+				return spin18(index + 1, budget18 - 1);
+			};
+			unfold(() => spin18(cursor7, 64));
 		}
 		const existing = kinds.get(normalized);
 		if (existing) {
-			if (directory && existing === "directory") continue;
+			if (directory && existing === "directory") return;
 			throw new ArchiveError(`Duplicate tar member path '${formatArchivePathForError(normalized)}'`);
 		}
 		kinds.set(normalized, directory ? "directory" : "file");
 		appendTarEntry(parts, normalized, bytes, directory, sequence++);
-	}
+	});
 	parts.push(new Uint8Array(BLOCK_SIZE * 2));
 	return concatBytes(parts);
 }

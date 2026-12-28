@@ -2,6 +2,7 @@ import type { BacktrackMatch } from "./backtrack";
 import { type CharClasses, LINE_CLASS, MAX_NODES } from "./nfa";
 import type { ParsedPattern, RegexNode } from "./parse";
 import type { RegexStream } from "./stream";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const NO_CAPTURES = new Int32Array(2).fill(-1);
 
@@ -55,16 +56,44 @@ class UnitRun {
 		let low = 0x10000;
 		let high = -1;
 		let size = 0;
-		for (let id = 0; id < members.length; id++) {
-			if (!members[id]) continue;
-			const ranges = classes.alphabet.runs[id]!;
-			for (let i = 0; i < ranges.length; i += 2) {
-				const first = ranges[i]!;
-				const last = ranges[i + 1]!;
-				low = Math.min(low, first);
-				high = Math.max(high, last);
-				size += last - first + 1;
-			}
+		{
+			let cursor = 0;
+			const spin2 = (id: number, budget: number): Break | undefined => {
+				if (!(id < members.length)) return BREAK;
+				if (!members[id]) {
+					if (budget === 0) {
+						cursor = id + 1;
+						return;
+					}
+					return spin2(id + 1, budget - 1);
+				}
+				const ranges = classes.alphabet.runs[id]!;
+				{
+					let cursor2 = 0;
+					const spin = (i: number, budget2: number): Break | undefined => {
+						if (!(i < ranges.length)) return BREAK;
+						const first = ranges[i]!;
+						const last = ranges[i + 1]!;
+						low = Math.min(low, first);
+						high = Math.max(high, last);
+						size += last - first + 1;
+
+						if (budget2 === 0) {
+							cursor2 = i + 2;
+							return;
+						}
+						return spin(i + 2, budget2 - 1);
+					};
+					unfold(() => spin(cursor2, 64));
+				}
+
+				if (budget === 0) {
+					cursor = id + 1;
+					return;
+				}
+				return spin2(id + 1, budget - 1);
+			};
+			unfold(() => spin2(cursor, 64));
 		}
 		this.empty = size === 0;
 		this.needle = size === 1 ? String.fromCharCode(low) : undefined;
@@ -78,16 +107,29 @@ class UnitRun {
 		if (span === 0xffff) return limit;
 		if (span >= 0) {
 			const low = this.#low;
-			while (at !== limit && (text.charCodeAt(at) - low) >>> 0 <= span) at += direction;
+			{
+				const spin3 = (budget3: number): Break | undefined => {
+					if (!(at !== limit && (text.charCodeAt(at) - low) >>> 0 <= span)) return BREAK;
+					at += direction;
+					return budget3 === 0 ? undefined : spin3(budget3 - 1);
+				};
+				unfold(() => spin3(64));
+			}
 		} else {
 			const { blockIndex, blocks } = this.classes.alphabet;
 			const latin1 = blockIndex[0]! << 8;
 			const members = this.members;
-			while (at !== limit) {
-				const unit = text.charCodeAt(at);
-				const block = unit < 256 ? latin1 : blockIndex[unit >>> 8]! << 8;
-				if (!members[blocks[block | (unit & 255)]!]) break;
-				at += direction;
+			{
+				const spin4 = (budget4: number): Break | undefined => {
+					if (!(at !== limit)) return BREAK;
+					const unit = text.charCodeAt(at);
+					const block = unit < 256 ? latin1 : blockIndex[unit >>> 8]! << 8;
+					if (!members[blocks[block | (unit & 255)]!]) return BREAK;
+					at += direction;
+
+					return budget4 === 0 ? undefined : spin4(budget4 - 1);
+				};
+				unfold(() => spin4(64));
 			}
 		}
 		return at;
@@ -142,36 +184,46 @@ export class WideRun {
 		}
 		const lastStart = text.length - min - suffixWidth;
 		const needle = !leftEdge && min > 0 ? run.needle : undefined;
-		for (let at = from + prefixWidth; at <= lastStart;) {
-			if (needle !== undefined) {
-				at = text.indexOf(needle, at);
-				if (at < 0 || at > lastStart) return miss;
-			}
-			const eligible = this.#allowsStart(text, at - prefixWidth);
-			if (!eligible && fixed) return miss;
+		{
+			let at = from + prefixWidth;
+			const spin5 = (budget5: number): Returned<BacktrackMatch | boolean | undefined> | Break | undefined => {
+				if (!(at <= lastStart)) return BREAK;
+				if (needle !== undefined) {
+					at = text.indexOf(needle, at);
+					if (at < 0 || at > lastStart) return returning(miss);
+				}
+				const eligible = this.#allowsStart(text, at - prefixWidth);
+				if (!eligible && fixed) return returning(miss);
 
-			// Without a constrained right edge only this attempt's preferred count matters.
-			// A fixed start cannot use a later part of a run to reach the right edge either.
-			const limit =
-				eligible && (!rightEdge || fixed)
-					? Math.min(text.length, at + (rightEdge || (capture && greedy) ? max : min))
-					: text.length;
-			const runEnd = run.skip(text, at, limit, 1);
-			const runStart = rightEdge && !leftEdge ? Math.max(at, runEnd - max) : at;
-			const wholeEnd = runEnd + suffixWidth;
-			if (
-				eligible &&
-				runEnd - runStart >= min &&
-				runEnd - runStart <= max &&
-				(!suffix || accepts(classes, suffix, text.charCodeAt(runEnd))) &&
-				(!end || wholeEnd === text.length || isLine(text.charCodeAt(wholeEnd)))
-			) {
-				return capture ? this.#result(runStart - prefixWidth, runStart, runEnd, wholeEnd) : true;
+				// Without a constrained right edge only this attempt's preferred count matters.
+				// A fixed start cannot use a later part of a run to reach the right edge either.
+				const limit =
+					eligible && (!rightEdge || fixed)
+						? Math.min(text.length, at + (rightEdge || (capture && greedy) ? max : min))
+						: text.length;
+				const runEnd = run.skip(text, at, limit, 1);
+				const runStart = rightEdge && !leftEdge ? Math.max(at, runEnd - max) : at;
+				const wholeEnd = runEnd + suffixWidth;
+				if (
+					eligible &&
+					runEnd - runStart >= min &&
+					runEnd - runStart <= max &&
+					(!suffix || accepts(classes, suffix, text.charCodeAt(runEnd))) &&
+					(!end || wholeEnd === text.length || isLine(text.charCodeAt(wholeEnd)))
+				) {
+					return returning(capture ? this.#result(runStart - prefixWidth, runStart, runEnd, wholeEnd) : true);
+				}
+				if (fixed) return returning(miss);
+				// An ineligible left edge cannot sprout new eligible starts inside this run.
+				// A rejected right edge invalidates all its starts (including an empty repeat there).
+				at = runEnd + 1;
+
+				return budget5 === 0 ? undefined : spin5(budget5 - 1);
+			};
+			{
+				const walked = unfold(() => spin5(64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
 			}
-			if (fixed) return miss;
-			// An ineligible left edge cannot sprout new eligible starts inside this run.
-			// A rejected right edge invalidates all its starts (including an empty repeat there).
-			at = runEnd + 1;
 		}
 		return miss;
 	}
@@ -189,16 +241,16 @@ export class WideRun {
 		const registers = new Int32Array(2 * (this.groupCount + 1));
 		registers[0] = registers[1] = -1;
 		if (this.captures) {
-			for (const { register, fromEnd, offset } of this.captures) {
+			each(this.captures, ({ register, fromEnd, offset }) => {
 				registers[register] = (fromEnd ? runEnd : start) + offset;
-			}
+			});
 		}
 		if (this.lastIteration) {
 			const nonempty = runEnd !== runStart;
-			for (const group of this.lastIteration) {
+			each(this.lastIteration, group => {
 				registers[2 * group] = nonempty ? runEnd - 1 : -1;
 				registers[2 * group + 1] = nonempty ? runEnd : -1;
-			}
+			});
 		}
 		return { start, end, registers };
 	}
@@ -239,69 +291,76 @@ class WideRunStream implements RegexStream {
 		if (this.#found || this.#dead) return;
 		const { classes, run, min, max, prefix, suffix, start, end, fixed, rightEdge } = this.plan;
 		const trackLine = prefix !== undefined && start === "line";
-		for (let at = 0; at < chunk.length;) {
-			if (this.#pendingEnd) {
-				this.#pendingEnd = false;
-				if (end === "line" && isLine(chunk.charCodeAt(at))) {
-					this.#found = true;
-					return;
-				}
-				if (fixed && !this.#allowed) {
-					this.#dead = true;
-					return;
-				}
-			}
-			let remaining = Infinity;
-			if (this.#allowed) {
-				if (!rightEdge) remaining = min - this.#count;
-				else if (fixed) remaining = max + 1 - this.#count;
-			} else if (fixed) {
-				remaining = 1;
-			}
-			const runEnd = run.skip(chunk, at, Math.min(chunk.length, at + remaining), 1);
-			if (runEnd !== at) {
-				this.#count = Math.min(this.#countLimit, this.#count + (runEnd - at));
-				if (fixed && (!this.#allowed || (rightEdge && this.#count > max))) {
-					this.#allowed = false;
-					this.#dead = true;
-					return;
-				}
-				this.#atStart = false;
-				if (trackLine) this.#lastLine = isLine(chunk.charCodeAt(runEnd - 1));
-			}
-			const enough = this.#allowed && this.#count >= min;
-			if (!rightEdge && enough) {
-				this.#found = true;
-				return;
-			}
-			if (runEnd === chunk.length) return;
-
-			const after = chunk.charCodeAt(runEnd);
-			if (enough && this.#count <= max) {
-				if (suffix && accepts(classes, suffix, after)) {
-					if (!end) {
-						this.#found = true;
-						return;
+		{
+			let at = 0;
+			{
+				const walked1 = unfold(() => {
+					if (!(at < chunk.length)) return BREAK;
+					if (this.#pendingEnd) {
+						this.#pendingEnd = false;
+						if (end === "line" && isLine(chunk.charCodeAt(at))) {
+							this.#found = true;
+							return returning(undefined);
+						}
+						if (fixed && !this.#allowed) {
+							this.#dead = true;
+							return returning(undefined);
+						}
 					}
-					// A completed suffix satisfies `$` at this prefix's EOF, but can be invalidated.
-					this.#pendingEnd = true;
-				} else if (!suffix && end === "line" && isLine(after)) {
-					this.#found = true;
-					return;
-				}
-			}
-			this.#allowed = prefix
-				? (!fixed || this.#atStart) &&
-					(start !== "line" || this.#atStart || this.#lastLine) &&
-					accepts(classes, prefix, after)
-				: !fixed && (start !== "line" || isLine(after));
-			this.#lastLine = trackLine && isLine(after);
-			this.#atStart = false;
-			this.#count = 0;
-			at = runEnd + 1;
-			if (fixed && !this.#allowed && !this.#pendingEnd) {
-				this.#dead = true;
-				return;
+					let remaining = Infinity;
+					if (this.#allowed) {
+						if (!rightEdge) remaining = min - this.#count;
+						else if (fixed) remaining = max + 1 - this.#count;
+					} else if (fixed) {
+						remaining = 1;
+					}
+					const runEnd = run.skip(chunk, at, Math.min(chunk.length, at + remaining), 1);
+					if (runEnd !== at) {
+						this.#count = Math.min(this.#countLimit, this.#count + (runEnd - at));
+						if (fixed && (!this.#allowed || (rightEdge && this.#count > max))) {
+							this.#allowed = false;
+							this.#dead = true;
+							return returning(undefined);
+						}
+						this.#atStart = false;
+						if (trackLine) this.#lastLine = isLine(chunk.charCodeAt(runEnd - 1));
+					}
+					const enough = this.#allowed && this.#count >= min;
+					if (!rightEdge && enough) {
+						this.#found = true;
+						return returning(undefined);
+					}
+					if (runEnd === chunk.length) return returning(undefined);
+
+					const after = chunk.charCodeAt(runEnd);
+					if (enough && this.#count <= max) {
+						if (suffix && accepts(classes, suffix, after)) {
+							if (!end) {
+								this.#found = true;
+								return returning(undefined);
+							}
+							// A completed suffix satisfies `$` at this prefix's EOF, but can be invalidated.
+							this.#pendingEnd = true;
+						} else if (!suffix && end === "line" && isLine(after)) {
+							this.#found = true;
+							return returning(undefined);
+						}
+					}
+					this.#allowed = prefix
+						? (!fixed || this.#atStart) &&
+							(start !== "line" || this.#atStart || this.#lastLine) &&
+							accepts(classes, prefix, after)
+						: !fixed && (start !== "line" || isLine(after));
+					this.#lastLine = trackLine && isLine(after);
+					this.#atStart = false;
+					this.#count = 0;
+					at = runEnd + 1;
+					if (fixed && !this.#allowed && !this.#pendingEnd) {
+						this.#dead = true;
+						return returning(undefined);
+					}
+				});
+				if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 			}
 		}
 	}
@@ -359,9 +418,15 @@ export function compileWideRun(
 					return false;
 				}
 				let body = node.body;
-				while (body.type === "group") {
-					if (body.capture !== undefined) (lastIteration ??= []).push(body.capture);
-					body = body.body;
+				{
+					const spin6 = (budget6: number): Break | undefined => {
+						if (!(body.type === "group")) return BREAK;
+						if (body.capture !== undefined) (lastIteration ??= []).push(body.capture);
+						body = body.body;
+
+						return budget6 === 0 ? undefined : spin6(budget6 - 1);
+					};
+					unfold(() => spin6(64));
 				}
 				if (body.type !== "unit") return false;
 				repeat = node;

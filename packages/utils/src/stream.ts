@@ -4,6 +4,8 @@ import { setImmediate } from "node:timers/promises";
 import { abortableSource } from "./abortable";
 import { parseStreamingJson } from "./json-parse";
 import { isWhitespace } from "./json-lexer";
+import { type Break, BREAK, each, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { emit, end as finish, generate, generateAsync } from "@oh-my-pi/pi-continuum/generate";
 
 const LF = 0x0a;
 const CR = 0x0d;
@@ -12,6 +14,114 @@ const CR = 0x0d;
 // so one oversized frame does not pin its peak buffer for the stream's life.
 const CONCAT_SINK_RETAIN_BYTES = 1024 * 1024;
 
+/** A {@link mapStream} step that yields `value` and then ends the sequence without reading further. */
+export function emitLast<R>(value: R): IteratorYieldResult<R> & { last: true } {
+	return { done: false, value, last: true };
+}
+
+/**
+ * `for await (const item of source)` around a `yield`, written as its step.
+ * `visit` returns `emit(value)` to yield, `undefined` to skip the item, `end()`
+ * to stop early or {@link emitLast} to stop after one more value. `resumed` runs
+ * when the consumer pulls again after a yield, `drained` when `source` is
+ * exhausted. As in the loop, `source` is closed when the sequence stops before it.
+ */
+export function mapStream<T, R>(
+	source: AsyncIterable<T>,
+	visit: (item: T) => IteratorResult<R, void> | undefined,
+	{ resumed, drained }: { resumed?: () => void; drained?: () => void } = {},
+): AsyncGenerator<R> {
+	let iterator: AsyncIterator<T> | undefined;
+	let exhausted = false;
+	let yielded = false;
+	let stopped = false;
+	const accept = (next: IteratorResult<T>) => {
+		if (next.done) {
+			exhausted = true;
+			drained?.();
+			return finish();
+		}
+		const step = visit(next.value);
+		if (step && !step.done) {
+			yielded = true;
+			stopped = "last" in step;
+		}
+		return step;
+	};
+	const failed = (error: unknown) => {
+		exhausted = true;
+		throw error;
+	};
+	return generateAsync<R>(
+		() => {
+			if (yielded) {
+				yielded = false;
+				resumed?.();
+			}
+			if (stopped) return finish();
+			iterator ??= source[Symbol.asyncIterator]();
+			return iterator.next().then(accept, failed);
+		},
+		async () => {
+			if (!exhausted) await iterator?.return?.();
+		},
+	);
+}
+
+/**
+ * Reads `stream` chunk by chunk and yields what `expand` makes of each chunk,
+ * then what `drain` makes of the state left at end of stream. An aborted
+ * `signal` ends the sequence quietly; closing it early cancels the source.
+ */
+function expandChunks<T>(
+	stream: ReadableStream<Uint8Array>,
+	signal: AbortSignal | undefined,
+	expand: (chunk: Uint8Array) => Iterator<T> | undefined,
+	drain: () => Iterator<T>,
+): AsyncGenerator<T> {
+	const source = abortableSource(stream, signal);
+	let items: Iterator<T> | undefined;
+	let drained = false;
+	// Abort errors are expected — just stop the generator.
+	const fail = (err: unknown) => {
+		if (signal?.aborted) return finish();
+		throw err;
+	};
+	const pull = () => {
+		try {
+			if (!items) return undefined;
+			const item = items.next();
+			if (!item.done) return emit(item.value);
+			items = undefined;
+			return undefined;
+		} catch (err) {
+			return fail(err);
+		}
+	};
+	const accept = (next: IteratorResult<Uint8Array, void>) => {
+		try {
+			if (next.done) {
+				drained = true;
+				items = drain();
+			} else {
+				items = expand(next.value);
+			}
+			// Expanded in the same turn as the read, before the stream is pulled again.
+			return pull();
+		} catch (err) {
+			return fail(err);
+		}
+	};
+	return generateAsync<T>(
+		() => {
+			if (items) return pull();
+			if (drained) return finish();
+			return source.next().then(accept, fail);
+		},
+		() => source.return(undefined),
+	);
+}
+
 /**
  * Split a byte stream on LF boundaries.
  *
@@ -19,59 +129,48 @@ const CONCAT_SINK_RETAIN_BYTES = 1024 * 1024;
  * advances or drains. Line terminators are excluded. Set `requireTerminator`
  * for protocols that must not dispatch an incomplete final line.
  */
-export async function* readLines(
+export function readLines(
 	stream: ReadableStream<Uint8Array>,
 	signal?: AbortSignal,
 	options?: { requireTerminator?: boolean },
 ): AsyncGenerator<Uint8Array> {
 	const buffer = new ConcatSink();
-	const source = abortableSource(stream, signal);
-	try {
-		for await (const chunk of source) {
-			for (const line of buffer.appendAndFlushLines(chunk)) {
-				yield line;
-			}
-		}
-		if (!options?.requireTerminator && !buffer.isEmpty) {
+	return expandChunks(
+		stream,
+		signal,
+		chunk => buffer.appendAndFlushLines(chunk),
+		function* () {
+			if (options?.requireTerminator || buffer.isEmpty) return;
 			const tail = buffer.flush();
 			if (tail) {
 				buffer.clear();
 				yield tail;
 			}
-		}
-	} catch (err) {
-		// Abort errors are expected — just stop the generator.
-		if (signal?.aborted) return;
-		throw err;
-	}
+		},
+	);
 }
 
-export async function* readJsonl<T>(stream: ReadableStream<Uint8Array>, signal?: AbortSignal): AsyncGenerator<T> {
+export function readJsonl<T>(stream: ReadableStream<Uint8Array>, signal?: AbortSignal): AsyncGenerator<T> {
 	const buffer = new ConcatSink();
-	const source = abortableSource(stream, signal);
-	try {
-		for await (const chunk of source) {
-			yield* buffer.pullJSONL<T>(chunk, 0, chunk.length);
-		}
-		if (!buffer.isEmpty) {
+	return expandChunks<T>(
+		stream,
+		signal,
+		chunk => buffer.pullJSONL<T>(chunk, 0, chunk.length),
+		function* () {
+			if (buffer.isEmpty) return;
 			const tail = buffer.flush();
-			if (tail) {
-				buffer.clear();
-				const { values, error, done } = Bun.JSONL.parseChunk(tail, 0, tail.length);
-				if (values.length > 0) {
-					yield* values as T[];
-				}
-				if (error) throw error;
-				if (!done) {
-					throw new Error("JSONL stream ended unexpectedly");
-				}
+			if (!tail) return;
+			buffer.clear();
+			const { values, error, done } = Bun.JSONL.parseChunk(tail, 0, tail.length);
+			if (values.length > 0) {
+				yield* values as T[];
 			}
-		}
-	} catch (err) {
-		// Abort errors are expected — just stop the generator.
-		if (signal?.aborted) return;
-		throw err;
-	}
+			if (error) throw error;
+			if (!done) {
+				throw new Error("JSONL stream ended unexpectedly");
+			}
+		},
+	);
 }
 
 /**
@@ -170,27 +269,25 @@ export class ConcatSink {
 	 * Yielded lines are owned snapshots. Unlike {@link flush}, they remain
 	 * valid after this sink or the input chunk is mutated.
 	 */
-	*appendAndFlushLines(chunk: Uint8Array): Generator<Uint8Array> {
+	appendAndFlushLines(chunk: Uint8Array): Generator<Uint8Array> {
 		let pos = 0;
-		while (pos < chunk.length) {
+		return generate<Uint8Array>(() => {
+			if (pos >= chunk.length) return finish();
 			const nl = chunk.indexOf(LF, pos);
 			if (nl === -1) {
 				this.append(chunk.subarray(pos));
-				return;
+				return finish();
 			}
 			const suffix = chunk.subarray(pos, nl);
 			pos = nl + 1;
-			if (this.isEmpty) {
-				yield new Uint8Array(suffix);
-			} else {
-				this.append(suffix);
-				const payload = this.flush();
-				if (payload) {
-					yield new Uint8Array(payload);
-					this.clear();
-				}
-			}
-		}
+			if (this.isEmpty) return emit(new Uint8Array(suffix));
+			this.append(suffix);
+			const payload = this.flush();
+			if (!payload) return undefined;
+			const line = new Uint8Array(payload);
+			this.clear();
+			return emit(line);
+		});
 	}
 
 	appendAndFlushText(chunk: Uint8Array, decoder: TextDecoder): string | undefined {
@@ -311,64 +408,51 @@ function isRecoverableTrailingJson(data: string): boolean {
 }
 
 /**
- * One dispatched `data:` frame from {@link readSseFrames}: either the parsed JSON
- * value, or the text of a frame `JSON.parse` rejected together with the
- * `SyntaxError` it raised (so the strict reader can rethrow it unchanged).
- */
-type SseFrame<T> = { ok: true; value: T } | { ok: false; raw: string; error: SyntaxError };
-
-/**
  * Shared `data:`-line framing for {@link readSseJson} and
  * {@link readSseJsonOrText}: skips empty events, stops at the OpenAI `[DONE]`
  * sentinel (reporting it through `onDone`), notifies the diagnostic observer,
  * and treats a container-shaped stream tail as a clean end of iteration.
+ * `rejected` decides what a frame `JSON.parse` refuses becomes.
  */
-async function* readSseFrames<T>(
+function readSseData<T>(
 	stream: ReadableStream<Uint8Array>,
-	signal?: AbortSignal,
-	onEvent?: SseEventObserver,
-	onDone?: () => void,
-): AsyncGenerator<SseFrame<T>> {
+	signal: AbortSignal | undefined,
+	onEvent: SseEventObserver | undefined,
+	onDone: (() => void) | undefined,
+	rejected: (raw: string, error: SyntaxError) => T,
+): AsyncGenerator<T> {
 	// The diagnostic observer is the only reader of `raw`; capture it exactly
 	// when one is attached so the hot path stays allocation-free.
 	const options: ReadSseEventsOptions | undefined = onEvent
 		? { captureRaw: true, onComment: comment => notifySseEventObserver(onEvent, comment) }
 		: undefined;
-	for await (const sse of readSseEvents(stream, signal, options)) {
+	return mapStream(readSseEvents(stream, signal, options), sse => {
 		const isTrailing = trailingEvents.has(sse);
 		notifySseEventObserver(onEvent, sse);
 		const data = sse.data;
-		if (data === "" || data === "[DONE]") {
-			if (data === "[DONE]") {
-				onDone?.();
-				return;
-			}
-			continue;
+		if (data === "") return undefined;
+		if (data === "[DONE]") {
+			onDone?.();
+			return finish();
 		}
 		try {
-			yield { ok: true, value: JSON.parse(data) as T };
+			return emit(JSON.parse(data) as T);
 		} catch (err) {
-			if (err instanceof SyntaxError && isTrailing && isRecoverableTrailingJson(data)) {
-				return;
-			}
-			if (err instanceof SyntaxError) {
-				yield { ok: false, raw: data, error: err };
-				continue;
-			}
-			throw err;
+			if (!(err instanceof SyntaxError)) throw err;
+			if (isTrailing && isRecoverableTrailingJson(data)) return finish();
+			return emit(rejected(data, err));
 		}
-	}
+	});
 }
 
-export async function* readSseJson<T>(
+export function readSseJson<T>(
 	stream: ReadableStream<Uint8Array>,
 	signal?: AbortSignal,
 	onEvent?: SseEventObserver,
 ): AsyncGenerator<T> {
-	for await (const frame of readSseFrames<T>(stream, signal, onEvent)) {
-		if (!frame.ok) throw frame.error;
-		yield frame.value;
-	}
+	return readSseData<T>(stream, signal, onEvent, undefined, (_raw, error) => {
+		throw error;
+	});
 }
 
 /**
@@ -389,7 +473,7 @@ export async function* readSseJson<T>(
  * which is the safe direction — each is classified as text rather than trusted as
  * an event object.
  */
-export async function* readSseJsonOrText<T>(
+export function readSseJsonOrText<T>(
 	stream: ReadableStream<Uint8Array>,
 	signal?: AbortSignal,
 	onEvent?: SseEventObserver,
@@ -400,10 +484,7 @@ export async function* readSseJsonOrText<T>(
 	 */
 	onDone?: () => void,
 ): AsyncGenerator<T | string> {
-	for await (const frame of readSseFrames<T>(stream, signal, onEvent, onDone)) {
-		if (!frame.ok) yield frame.raw;
-		else yield frame.value;
-	}
+	return readSseData<T | string>(stream, signal, onEvent, onDone, raw => raw);
 }
 
 /**
@@ -522,15 +603,7 @@ function pushSseLine(line: string, state: SseEventState): ServerSentEvent | null
 	} else if (fieldName === "id") {
 		if (!value.includes("\0")) state.id = value;
 	} else if (fieldName === "retry" && value.length > 0) {
-		let valid = true;
-		for (let index = 0; index < value.length; index++) {
-			const code = value.charCodeAt(index);
-			if (code < 0x30 || code > 0x39) {
-				valid = false;
-				break;
-			}
-		}
-		if (valid) {
+		if (!/[^0-9]/.test(value)) {
 			const retry = Number(value);
 			if (Number.isSafeInteger(retry)) state.retry = retry;
 		}
@@ -573,7 +646,7 @@ export interface ReadSseEventsOptions {
 	onComment?: (comment: ServerSentEvent) => void;
 }
 
-export async function* readSseEvents(
+export function readSseEvents(
 	stream: ReadableStream<Uint8Array>,
 	signal?: AbortSignal,
 	options?: ReadSseEventsOptions,
@@ -586,49 +659,58 @@ export async function* readSseEvents(
 		raw: captureRaw ? [] : null,
 		onComment: options?.onComment,
 	};
-	const source = abortableSource(stream, signal);
-	try {
-		for await (const chunk of source) {
+	return expandChunks(
+		stream,
+		signal,
+		chunk => {
 			const text = lineBuffer.appendAndFlushText(chunk, SSE_DECODER);
-			if (text === undefined) continue;
-			let start = 0;
-			while (start < text.length) {
-				let lineEnd = start;
-				while (lineEnd < text.length) {
-					const code = text.charCodeAt(lineEnd);
-					if (code === LF || code === CR) break;
-					lineEnd++;
-				}
-				const event = pushSseLine(text.slice(start, lineEnd), state);
-				if (event) yield event;
-				if (text.charCodeAt(lineEnd) === CR && text.charCodeAt(lineEnd + 1) === LF) {
-					lineEnd++;
-				}
-				start = lineEnd + 1;
-			}
-		}
-		// Treat any trailing partial line (no terminating line ending) as complete.
-		if (!lineBuffer.isEmpty) {
-			const tail = lineBuffer.flush();
-			if (tail) {
-				lineBuffer.clear();
-				const event = pushSseLine(SSE_DECODER.decode(tail), state);
-				if (event) {
-					trailingEvents.add(event);
-					yield event;
+			return text === undefined ? undefined : sseEventsIn(text, state);
+		},
+		function* () {
+			// Treat any trailing partial line (no terminating line ending) as complete.
+			if (!lineBuffer.isEmpty) {
+				const tail = lineBuffer.flush();
+				if (tail) {
+					lineBuffer.clear();
+					const event = pushSseLine(SSE_DECODER.decode(tail), state);
+					if (event) {
+						trailingEvents.add(event);
+						yield event;
+					}
 				}
 			}
-		}
-		// Real services don't always close on a blank line — flush any pending event.
-		const trailing = flushSseEvent(state);
-		if (trailing) {
-			trailingEvents.add(trailing);
-			yield trailing;
-		}
-	} catch (err) {
-		if (signal?.aborted) return;
-		throw err;
-	}
+			// Real services don't always close on a blank line — flush any pending event.
+			const trailing = flushSseEvent(state);
+			if (trailing) {
+				trailingEvents.add(trailing);
+				yield trailing;
+			}
+		},
+	);
+}
+
+/** Position of the next `terminator` at or after `from`, or the end of `text`. */
+function terminatorIndex(text: string, terminator: string, from: number): number {
+	const index = text.indexOf(terminator, from);
+	return index === -1 ? text.length : index;
+}
+
+/** The events that the complete lines of `text` dispatch. */
+function sseEventsIn(text: string, state: SseEventState): Generator<ServerSentEvent> {
+	let start = 0;
+	// The next LF and CR, searched again only once a line has passed them.
+	let lf = -1;
+	let cr = -1;
+	return generate<ServerSentEvent>(() => {
+		if (start >= text.length) return finish();
+		if (lf < start) lf = terminatorIndex(text, "\n", start);
+		if (cr < start) cr = terminatorIndex(text, "\r", start);
+		let lineEnd = Math.min(lf, cr);
+		const event = pushSseLine(text.slice(start, lineEnd), state);
+		if (text.charCodeAt(lineEnd) === CR && text.charCodeAt(lineEnd + 1) === LF) lineEnd++;
+		start = lineEnd + 1;
+		return event ? emit(event) : undefined;
+	});
 }
 
 /** Maximum input per cooperative parse turn (bytes for byte input, UTF-16 code units for text). */
@@ -653,34 +735,45 @@ interface LenientJsonlOptions {
 	onMalformedRecord?: () => void;
 }
 
-function* parseJsonlWindows<T>(buffer: string, options: LenientJsonlOptions, budget: number): Generator<void, T[]> {
+function parseJsonlWindows<T>(buffer: string, options: LenientJsonlOptions, budget: number): Generator<void, T[]> {
 	let entries: T[] | undefined;
 	let cursor = 0;
 	let window = budget;
 	let work = 0;
-	while (cursor < buffer.length) {
+	return generate<void, T[]>(() => {
+		if (cursor >= buffer.length) return finish(entries ?? []);
 		const end = jsonlWindowEnd(buffer, cursor, window);
 		const attempted = end - cursor;
 		// Count attempted input, not just consumed bytes: a malformed line near
 		// the start can otherwise trigger many parses in the same turn.
 		if (work > 0 && work + attempted > budget) {
-			yield;
 			work = 0;
+			return emit(undefined);
 		}
 		work += attempted;
 		const { values, error, read, done } = Bun.JSONL.parseChunk(buffer, cursor, end);
 		if (values.length > 0) {
 			const batch = values as T[];
 			if (!entries) entries = batch;
-			else for (const entry of batch) entries.push(entry);
+			else
+				each(batch, entry => {
+					entries!.push(entry);
+				});
 		}
 		if (error) {
 			let malformedStart = read;
-			while (malformedStart < buffer.length && isWhitespace(buffer.charCodeAt(malformedStart))) malformedStart++;
+			{
+				const spin3 = (budget4: number): Break | undefined => {
+					if (!(malformedStart < buffer.length && isWhitespace(buffer.charCodeAt(malformedStart)))) return BREAK;
+					malformedStart++;
+					return budget4 === 0 ? undefined : spin3(budget4 - 1);
+				};
+				unfold(() => spin3(64));
+			}
 			const nextNewline = buffer.indexOf("\n", malformedStart);
 			const malformedEnd = nextNewline === -1 ? buffer.length : nextNewline;
 			if (buffer.substring(malformedStart, malformedEnd).trim().length > 0) options.onMalformedRecord?.();
-			if (nextNewline === -1) break;
+			if (nextNewline === -1) return finish(entries ?? []);
 			cursor = nextNewline + 1;
 			// In cooperative mode start at one line after an error, then widen again on success.
 			window = Number.isFinite(budget) ? 1 : budget;
@@ -695,10 +788,10 @@ function* parseJsonlWindows<T>(buffer: string, options: LenientJsonlOptions, bud
 			window = Math.max(window, attempted) * 2;
 		} else {
 			if (buffer.substring(cursor).trim().length > 0) options.onMalformedRecord?.();
-			break;
+			return finish(entries ?? []);
 		}
-	}
-	return entries ?? [];
+		return undefined;
+	});
 }
 
 /**
@@ -717,17 +810,19 @@ export function parseJsonlLenient<T>(buffer: string, options: LenientJsonlOption
 	// With no work limit the iterator runs straight to completion.
 	const windows = parseJsonlWindows<T>(buffer, options, Number.POSITIVE_INFINITY);
 	let result = windows.next();
-	while (!result.done) result = windows.next();
-	return result.value;
+	return unfold(() => {
+		if (result.done) return result.value;
+		result = windows.next();
+	});
 }
 
 /** Lenient full-content parsing that yields to the event loop between newline-cut windows. */
 export async function parseJsonlLenientAsync<T>(buffer: string, options: LenientJsonlOptions = {}): Promise<T[]> {
 	const windows = parseJsonlWindows<T>(buffer, options, JSONL_PARSE_WINDOW);
 	let result = windows.next();
-	while (!result.done) {
+	return unfoldAsync(async () => {
+		if (result.done) return result.value;
 		await setImmediate();
 		result = windows.next();
-	}
-	return result.value;
+	});
 }

@@ -6,6 +6,7 @@ import { assertArchiveMemberSizeField, assertEntryCount, assertIndexSize, assert
 import { assertArchivePathBytes, normalizeArchiveEntryPath, normalizeArchiveLookupPath } from "./paths";
 import { readAllBytes } from "./source";
 import type { ArchiveIndexEntry, FormatReader, FormatReadOptions, MemberSource } from "./types";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const NEWC_HEADER_SIZE = 110;
 const ODC_HEADER_SIZE = 76;
@@ -80,7 +81,9 @@ class CpioMemberSource implements MemberSource {
 
 function checksumBytes(bytes: Uint8Array): number {
 	let checksum = 0;
-	for (const byte of bytes) checksum = (checksum + byte) >>> 0;
+	each(bytes, byte => {
+		checksum = (checksum + byte) >>> 0;
+	});
 	return checksum;
 }
 
@@ -92,15 +95,27 @@ function align(value: number, alignment: number): number {
 function parseDigits(bytes: Uint8Array, offset: number, length: number, radix: 8 | 16, field: string): number {
 	assertByteRange(bytes, offset, offset + length, `${field} field`, "CPIO");
 	let value = 0;
-	for (let index = offset; index < offset + length; index++) {
-		const code = bytes[index]!;
-		let digit: number;
-		if (code >= 0x30 && code <= 0x39) digit = code - 0x30;
-		else if (radix === 16 && code >= 0x41 && code <= 0x46) digit = code - 0x41 + 10;
-		else if (radix === 16 && code >= 0x61 && code <= 0x66) digit = code - 0x61 + 10;
-		else throw new ArchiveError(`Invalid CPIO archive: ${field} is not a valid base-${radix} number`);
-		if (digit >= radix) throw new ArchiveError(`Invalid CPIO archive: ${field} is not a valid base-${radix} number`);
-		value = value * radix + digit;
+	{
+		let cursor = offset;
+		const spin = (index: number, budget: number): Break | undefined => {
+			if (!(index < offset + length)) return BREAK;
+			const code = bytes[index]!;
+			let digit: number;
+			if (code >= 0x30 && code <= 0x39) digit = code - 0x30;
+			else if (radix === 16 && code >= 0x41 && code <= 0x46) digit = code - 0x41 + 10;
+			else if (radix === 16 && code >= 0x61 && code <= 0x66) digit = code - 0x61 + 10;
+			else throw new ArchiveError(`Invalid CPIO archive: ${field} is not a valid base-${radix} number`);
+			if (digit >= radix)
+				throw new ArchiveError(`Invalid CPIO archive: ${field} is not a valid base-${radix} number`);
+			value = value * radix + digit;
+
+			if (budget === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	if (!Number.isSafeInteger(value)) throw new ArchiveError(`Invalid CPIO archive: ${field} is too large`);
 	return value;
@@ -182,8 +197,19 @@ function decodeUtf8(bytes: Uint8Array): string | undefined {
 }
 
 function validateZeroPadding(bytes: Uint8Array, start: number, end: number, what: string): void {
-	for (let offset = start; offset < end; offset++) {
-		if (bytes[offset] !== 0) throw new ArchiveError(`Invalid CPIO archive: non-zero ${what} padding`);
+	{
+		let cursor2 = start;
+		const spin2 = (offset: number, budget2: number): Break | undefined => {
+			if (!(offset < end)) return BREAK;
+			if (bytes[offset] !== 0) throw new ArchiveError(`Invalid CPIO archive: non-zero ${what} padding`);
+
+			if (budget2 === 0) {
+				cursor2 = offset + 1;
+				return;
+			}
+			return spin2(offset + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
 	}
 }
 
@@ -209,57 +235,77 @@ export function readCpioEntriesFromBuffer(bytes: Uint8Array, options: FormatRead
 	let metadataSize = 0;
 	let foundTrailer = false;
 
-	while (offset < bytes.byteLength) {
-		const header = parseHeader(bytes, offset);
-		if (header.mode > 0xffff) throw new ArchiveError("Invalid CPIO archive: mode exceeds 16 bits");
-		if (header.nameSize < 1) throw new ArchiveError("Invalid CPIO archive: name size must include a NUL terminator");
-		assertArchivePathBytes(header.nameSize - 1, "member path", options.limits.maxPathBytes);
-		assertArchiveMemberSizeField(header.fileSize, "(CPIO entry)");
+	{
+		const spin4 = (budget3: number): Break | undefined => {
+			if (!(offset < bytes.byteLength)) return BREAK;
+			const header = parseHeader(bytes, offset);
+			if (header.mode > 0xffff) throw new ArchiveError("Invalid CPIO archive: mode exceeds 16 bits");
+			if (header.nameSize < 1)
+				throw new ArchiveError("Invalid CPIO archive: name size must include a NUL terminator");
+			assertArchivePathBytes(header.nameSize - 1, "member path", options.limits.maxPathBytes);
+			assertArchiveMemberSizeField(header.fileSize, "(CPIO entry)");
 
-		const nameStart = offset + header.headerSize;
-		const nameEnd = nameStart + header.nameSize;
-		const dataOffset = align(nameEnd, header.alignment);
-		const dataEnd = dataOffset + header.fileSize;
-		const nextOffset = align(dataEnd, header.alignment);
-		assertByteRange(bytes, nameStart, nameEnd, "member name", "CPIO");
-		assertByteRange(bytes, dataOffset, dataEnd, "member data", "CPIO");
-		assertByteRange(bytes, dataEnd, nextOffset, "member padding", "CPIO");
-		if (bytes[nameEnd - 1] !== 0) throw new ArchiveError("Invalid CPIO archive: member name is not NUL-terminated");
-		for (let index = nameStart; index < nameEnd - 1; index++) {
-			if (bytes[index] === 0) throw new ArchiveError("Invalid CPIO archive: member name contains an embedded NUL");
-		}
-		validateZeroPadding(bytes, nameEnd, dataOffset, "name");
-		validateZeroPadding(bytes, dataEnd, nextOffset, "data");
+			const nameStart = offset + header.headerSize;
+			const nameEnd = nameStart + header.nameSize;
+			const dataOffset = align(nameEnd, header.alignment);
+			const dataEnd = dataOffset + header.fileSize;
+			const nextOffset = align(dataEnd, header.alignment);
+			assertByteRange(bytes, nameStart, nameEnd, "member name", "CPIO");
+			assertByteRange(bytes, dataOffset, dataEnd, "member data", "CPIO");
+			assertByteRange(bytes, dataEnd, nextOffset, "member padding", "CPIO");
+			if (bytes[nameEnd - 1] !== 0)
+				throw new ArchiveError("Invalid CPIO archive: member name is not NUL-terminated");
+			{
+				let cursor3 = nameStart;
+				const spin3 = (index: number, budget4: number): Break | undefined => {
+					if (!(index < nameEnd - 1)) return BREAK;
+					if (bytes[index] === 0)
+						throw new ArchiveError("Invalid CPIO archive: member name contains an embedded NUL");
 
-		metadataSize += dataOffset - offset;
-		assertIndexSize(metadataSize, options.limits, "CPIO index");
-		const rawName = decodeUtf8(bytes.subarray(nameStart, nameEnd - 1));
-		if (rawName === TRAILER_NAME) {
-			if (header.fileSize !== 0) throw new ArchiveError("Invalid CPIO archive: TRAILER!!! has non-empty data");
-			foundTrailer = true;
+					if (budget4 === 0) {
+						cursor3 = index + 1;
+						return;
+					}
+					return spin3(index + 1, budget4 - 1);
+				};
+				unfold(() => spin3(cursor3, 64));
+			}
+			validateZeroPadding(bytes, nameEnd, dataOffset, "name");
+			validateZeroPadding(bytes, dataEnd, nextOffset, "data");
+
+			metadataSize += dataOffset - offset;
+			assertIndexSize(metadataSize, options.limits, "CPIO index");
+			const rawName = decodeUtf8(bytes.subarray(nameStart, nameEnd - 1));
+			if (rawName === TRAILER_NAME) {
+				if (header.fileSize !== 0) throw new ArchiveError("Invalid CPIO archive: TRAILER!!! has non-empty data");
+				foundTrailer = true;
+				offset = nextOffset;
+				return BREAK;
+			}
+
+			const fileType = header.mode & FILE_TYPE_MASK;
+			if ((fileType === FILE_TYPE_DIRECTORY || fileType === 0o010000) && header.fileSize !== 0) {
+				throw new ArchiveError("Invalid CPIO archive: directory or FIFO has non-empty data");
+			}
+			assertEntryCount(records.length + 1, options.limits);
+			const normalizedPath = rawName === undefined ? undefined : normalizeArchiveEntryPath(rawName);
+			records.push({
+				path: normalizedPath,
+				mode: header.mode,
+				mtimeMs: header.mtime * 1000,
+				nlink: header.nlink,
+				inode: header.inode,
+				devMajor: header.devMajor,
+				devMinor: header.devMinor,
+				fileSize: header.fileSize,
+				dataOffset,
+				checksum: header.checksum,
+			});
 			offset = nextOffset;
-			break;
-		}
 
-		const fileType = header.mode & FILE_TYPE_MASK;
-		if ((fileType === FILE_TYPE_DIRECTORY || fileType === 0o010000) && header.fileSize !== 0) {
-			throw new ArchiveError("Invalid CPIO archive: directory or FIFO has non-empty data");
-		}
-		assertEntryCount(records.length + 1, options.limits);
-		const normalizedPath = rawName === undefined ? undefined : normalizeArchiveEntryPath(rawName);
-		records.push({
-			path: normalizedPath,
-			mode: header.mode,
-			mtimeMs: header.mtime * 1000,
-			nlink: header.nlink,
-			inode: header.inode,
-			devMajor: header.devMajor,
-			devMinor: header.devMinor,
-			fileSize: header.fileSize,
-			dataOffset,
-			checksum: header.checksum,
-		});
-		offset = nextOffset;
+			return budget3 === 0 ? undefined : spin4(budget3 - 1);
+		};
+		unfold(() => spin4(64));
 	}
 
 	if (!foundTrailer) throw new ArchiveError("Invalid CPIO archive: missing TRAILER!!! terminator");
@@ -268,22 +314,24 @@ export function readCpioEntriesFromBuffer(bytes: Uint8Array, options: FormatRead
 	const entriesByPath = new Map<string, ArchiveIndexEntry>();
 	const handledHardLinks = new Set<ParsedRecord>();
 	const hardLinkGroups = new Map<string, ParsedRecord[]>();
-	for (const record of records) {
-		if ((record.mode & FILE_TYPE_MASK) !== FILE_TYPE_REGULAR || record.nlink <= 1) continue;
+	each(records, record => {
+		if ((record.mode & FILE_TYPE_MASK) !== FILE_TYPE_REGULAR || record.nlink <= 1) return;
 		const key = `${record.devMajor}:${record.devMinor}:${record.inode}`;
 		const group = hardLinkGroups.get(key);
 		if (group) group.push(record);
 		else hardLinkGroups.set(key, [record]);
-	}
+	});
 
-	for (const group of hardLinkGroups.values()) {
-		if (group.length < 2) continue;
-		for (const record of group) handledHardLinks.add(record);
+	each(hardLinkGroups.values(), group => {
+		if (group.length < 2) return;
+		each(group, record => {
+			handledHardLinks.add(record);
+		});
 		const retained = group.filter((record): record is ParsedRecord & { path: string } => record.path !== undefined);
-		if (retained.length === 0) continue;
+		if (retained.length === 0) return;
 		const payload = group.find(record => record.fileSize !== 0) ?? group[0]!;
 		const canonical = retained.find(record => record === payload) ?? retained[0]!;
-		for (const record of retained) {
+		each(retained, record => {
 			const entry: ArchiveIndexEntry = {
 				path: record.path,
 				isDirectory: false,
@@ -299,11 +347,11 @@ export function readCpioEntriesFromBuffer(bytes: Uint8Array, options: FormatRead
 						: { type: "link", targetPath: canonical.path, resolveTarget: false },
 			};
 			upsertArchiveEntry(entriesByPath, entry);
-		}
-	}
+		});
+	});
 
-	for (const record of records) {
-		if (handledHardLinks.has(record) || record.path === undefined) continue;
+	each(records, record => {
+		if (handledHardLinks.has(record) || record.path === undefined) return;
 		const fileType = record.mode & FILE_TYPE_MASK;
 		if (fileType === FILE_TYPE_DIRECTORY) {
 			upsertArchiveEntry(entriesByPath, {
@@ -313,7 +361,7 @@ export function readCpioEntriesFromBuffer(bytes: Uint8Array, options: FormatRead
 				mtimeMs: record.mtimeMs,
 				mode: record.mode,
 			});
-			continue;
+			return;
 		}
 		if (fileType === FILE_TYPE_SYMLINK) {
 			const targetBytes = bytes.subarray(record.dataOffset, record.dataOffset + record.fileSize);
@@ -333,9 +381,9 @@ export function readCpioEntriesFromBuffer(bytes: Uint8Array, options: FormatRead
 					resolveTarget: linkTarget.resolveTarget,
 				},
 			});
-			continue;
+			return;
 		}
-		if (fileType !== FILE_TYPE_REGULAR) continue;
+		if (fileType !== FILE_TYPE_REGULAR) return;
 		upsertArchiveEntry(entriesByPath, {
 			path: record.path,
 			isDirectory: false,
@@ -347,7 +395,7 @@ export function readCpioEntriesFromBuffer(bytes: Uint8Array, options: FormatRead
 				source: new CpioMemberSource(bytes, record.dataOffset, record.fileSize, record.checksum),
 			},
 		});
-	}
+	});
 
 	ensureParentDirectories(entriesByPath, options.limits);
 	return [...entriesByPath.values()];

@@ -5,6 +5,7 @@ import { getDotenvProjectDir } from "./dotenv-pin";
 import { $env, filterChildShellEnv } from "./env";
 import { isExecutable } from "./executable";
 import { $which, $whichAll } from "./which";
+import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 export { isExecutable };
 export interface ShellConfig {
@@ -109,20 +110,29 @@ function buildConfig(shell: string): ShellConfig {
  * Resolve a basic shell (bash or sh) as fallback.
  */
 export function resolveBasicShell(): string | undefined {
-	for (const name of ["bash", "bash.exe", "sh", "sh.exe"]) {
-		const resolved = $which(name);
-		if (resolved) return resolved;
+	{
+		const walked = first(["bash", "bash.exe", "sh", "sh.exe"], (name): Returned<string | undefined> | undefined => {
+			const resolved = $which(name);
+			if (resolved) return returning(resolved);
+		});
+		if (walked) return walked.value;
 	}
 
 	if (process.platform !== "win32") {
 		const searchPaths = ["/bin", "/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"];
 		const candidates = ["bash", "sh"];
 
-		for (const name of candidates) {
-			for (const dir of searchPaths) {
-				const fullPath = path.join(dir, name);
-				if (fs.existsSync(fullPath)) return fullPath;
-			}
+		{
+			const walked2 = first(candidates, (name): Returned<string | undefined> | undefined => {
+				{
+					const walked1 = first(searchPaths, (dir): Returned<string | undefined> | undefined => {
+						const fullPath = path.join(dir, name);
+						if (fs.existsSync(fullPath)) return returning(fullPath);
+					});
+					if (walked1) return walked1;
+				}
+			});
+			if (walked2) return walked2.value;
 		}
 	}
 
@@ -158,10 +168,13 @@ export function resolveWindowsShell(env: Record<string, string | undefined> = Bu
 		env.SCOOP && path.join(env.SCOOP, "apps", "git", "current"),
 		env.USERPROFILE && path.join(env.USERPROFILE, "scoop", "apps", "git", "current"),
 	];
-	for (const root of gitRoots) {
-		if (!root) continue;
-		const candidate = path.join(root, "bin", "bash.exe");
-		if (fs.existsSync(candidate)) return candidate;
+	{
+		const walked3 = first(gitRoots, (root): Returned<string> | undefined => {
+			if (!root) return;
+			const candidate = path.join(root, "bin", "bash.exe");
+			if (fs.existsSync(candidate)) return returning(candidate);
+		});
+		if (walked3) return walked3.value;
 	}
 
 	// `System32\bash.exe` (and its WindowsApps alias) launches WSL: a Linux shell that cannot run

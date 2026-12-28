@@ -23,6 +23,7 @@ import {
 	unitRange,
 } from "./alphabet";
 import { StringAtom } from "./string-atom";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A zero-width assertion an automaton can check from the neighbouring code units. */
 export type AssertKind = "start" | "end" | "word" | "nonword" | "boundary";
@@ -135,11 +136,19 @@ export function parsePattern(source: string, flags = ""): ParsedPattern {
 export function countCapturingGroups(source: string, flags = ""): number {
 	const unicodeSets = flags.includes("v");
 	let count = 0;
-	for (let index = 0; index < source.length; index++) {
-		const char = source[index];
-		if (char === "\\") index++;
-		else if (char === "[") index = classEnd(source, index, unicodeSets) - 1;
-		else if (char === "(" && (source[index + 1] !== "?" || isGroupName(source, index))) count++;
+	{
+		let index = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(index < source.length)) return BREAK;
+			const char = source[index];
+			if (char === "\\") index++;
+			else if (char === "[") index = classEnd(source, index, unicodeSets) - 1;
+			else if (char === "(" && (source[index + 1] !== "?" || isGroupName(source, index))) count++;
+
+			index++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return count;
 }
@@ -147,17 +156,28 @@ export function countCapturingGroups(source: string, flags = ""): number {
 /** Index just past the class opened at `start`; in `v` only unescaped brackets can nest. */
 function classEnd(source: string, start: number, unicodeSets: boolean): number {
 	let depth = 1;
-	for (let index = start + 1; index < source.length; index++) {
-		switch (source[index]) {
-			case "\\":
-				index++;
-				break;
-			case "[":
-				if (unicodeSets) depth++;
-				break;
-			case "]":
-				if (--depth === 0) return index + 1;
-				break;
+	{
+		let index = start + 1;
+		const spin2 = (budget2: number): Returned<number> | Break | undefined => {
+			if (!(index < source.length)) return BREAK;
+			switch (source[index]) {
+				case "\\":
+					index++;
+					break;
+				case "[":
+					if (unicodeSets) depth++;
+					break;
+				case "]":
+					if (--depth === 0) return returning(index + 1);
+					break;
+			}
+
+			index++;
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		{
+			const walked = unfold(() => spin2(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 	}
 	return source.length + 1;
@@ -171,11 +191,22 @@ function isGroupName(source: string, index: number): boolean {
 }
 
 function hasNamedGroups(source: string, unicodeSets: boolean): boolean {
-	for (let index = 0; index < source.length; index++) {
-		const char = source[index];
-		if (char === "\\") index++;
-		else if (char === "[") index = classEnd(source, index, unicodeSets) - 1;
-		else if (char === "(" && isGroupName(source, index)) return true;
+	{
+		let index = 0;
+		const spin3 = (budget3: number): Returned<boolean> | Break | undefined => {
+			if (!(index < source.length)) return BREAK;
+			const char = source[index];
+			if (char === "\\") index++;
+			else if (char === "[") index = classEnd(source, index, unicodeSets) - 1;
+			else if (char === "(" && isGroupName(source, index)) return returning(true);
+
+			index++;
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin3(64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
 	}
 	return false;
 }
@@ -249,24 +280,35 @@ function lowerUnit(source: string, flags: string, code: number | undefined): Reg
 		if (set) addUnitRange(set, first, last);
 		else byTrail.set(key, unitRange(first, last));
 	};
-	for (let range = 0; range < astral.length; range += 2) {
-		const first = astral[range]! - 0x10000;
-		const last = astral[range + 1]! - 0x10000;
-		const firstLead = first >>> 10;
-		const lastLead = last >>> 10;
-		const firstTrail = first & 1023;
-		const lastTrail = last & 1023;
-		if (firstLead === lastLead) {
-			add(firstLead, lastLead, firstTrail, lastTrail);
-		} else {
-			const middleStart = firstLead + (firstTrail === 0 ? 0 : 1);
-			const middleEnd = lastLead - (lastTrail === 1023 ? 0 : 1);
-			if (firstTrail !== 0) add(firstLead, firstLead, firstTrail, 1023);
-			if (middleStart <= middleEnd) add(middleStart, middleEnd, 0, 1023);
-			if (lastTrail !== 1023) add(lastLead, lastLead, 0, lastTrail);
-		}
+	{
+		let cursor = 0;
+		const spin4 = (range: number, budget4: number): Break | undefined => {
+			if (!(range < astral.length)) return BREAK;
+			const first = astral[range]! - 0x10000;
+			const last = astral[range + 1]! - 0x10000;
+			const firstLead = first >>> 10;
+			const lastLead = last >>> 10;
+			const firstTrail = first & 1023;
+			const lastTrail = last & 1023;
+			if (firstLead === lastLead) {
+				add(firstLead, lastLead, firstTrail, lastTrail);
+			} else {
+				const middleStart = firstLead + (firstTrail === 0 ? 0 : 1);
+				const middleEnd = lastLead - (lastTrail === 1023 ? 0 : 1);
+				if (firstTrail !== 0) add(firstLead, firstLead, firstTrail, 1023);
+				if (middleStart <= middleEnd) add(middleStart, middleEnd, 0, 1023);
+				if (lastTrail !== 1023) add(lastLead, lastLead, 0, lastTrail);
+			}
+
+			if (budget4 === 0) {
+				cursor = range + 2;
+				return;
+			}
+			return spin4(range + 2, budget4 - 1);
+		};
+		unfold(() => spin4(cursor, 64));
 	}
-	for (const [trail, leadSet] of byTrail) {
+	each(byTrail, ([trail, leadSet]) => {
 		const trailSet = unitRange(TRAIL_SURROGATE + (trail >>> 10), TRAIL_SURROGATE + (trail & 1023));
 		options.push({
 			type: "seq",
@@ -275,7 +317,7 @@ function lowerUnit(source: string, flags: string, code: number | undefined): Reg
 				{ type: "unit", source, set: trailSet },
 			],
 		});
-	}
+	});
 	return options.length === 1 ? options[0]! : { type: "alt", options };
 }
 
@@ -324,43 +366,54 @@ function readClassString(
 	let codePoints = 0;
 	let matchable = true;
 	let index = start;
-	while (index < source.length) {
-		const char = source[index]!;
-		if (char === "|" || char === "}") return { text, end: index, codePoints, matchable };
-		let code: number | undefined;
-		if (char !== "\\") {
-			code = source.codePointAt(index)!;
-			index += code > 0xffff ? 2 : 1;
-		} else {
-			const escape = source[index + 1]!;
-			if (escape === "u") {
-				const value = readUnicodeEscape(source, index, true);
-				code = value?.code;
-				index = value?.end ?? index + 2;
+	{
+		const spin5 = (
+			budget5: number,
+		): Returned<{ text: string; end: number; codePoints: number; matchable: boolean }> | Break | undefined => {
+			if (!(index < source.length)) return BREAK;
+			const char = source[index]!;
+			if (char === "|" || char === "}") return returning({ text, end: index, codePoints, matchable });
+			let code: number | undefined;
+			if (char !== "\\") {
+				code = source.codePointAt(index)!;
+				index += code > 0xffff ? 2 : 1;
 			} else {
-				index += 2;
-				const control = CONTROL_ESCAPES[escape];
-				if (control !== undefined) code = control;
-				else if (escape === "b") code = 0x08;
-				else if (escape === "0") code = 0;
-				else if (escape === "x") {
-					code = readHex(source, index, 2);
+				const escape = source[index + 1]!;
+				if (escape === "u") {
+					const value = readUnicodeEscape(source, index, true);
+					code = value?.code;
+					index = value?.end ?? index + 2;
+				} else {
 					index += 2;
-				} else if (escape === "c") {
-					const letter = source[index++];
-					if (isAsciiLetter(letter)) code = letter!.charCodeAt(0) % 32;
-				} else if (CLASS_SET_ESCAPE.includes(escape)) {
-					code = escape.charCodeAt(0);
+					const control = CONTROL_ESCAPES[escape];
+					if (control !== undefined) code = control;
+					else if (escape === "b") code = 0x08;
+					else if (escape === "0") code = 0;
+					else if (escape === "x") {
+						code = readHex(source, index, 2);
+						index += 2;
+					} else if (escape === "c") {
+						const letter = source[index++];
+						if (isAsciiLetter(letter)) code = letter!.charCodeAt(0) % 32;
+					} else if (CLASS_SET_ESCAPE.includes(escape)) {
+						code = escape.charCodeAt(0);
+					}
 				}
 			}
+			if (code === undefined) throw new UnsupportedPatternError("unsupported escape in v-mode class string");
+			const boundary = text.length;
+			text += String.fromCodePoint(code);
+			// Two separately escaped surrogates are distinct set elements but can
+			// never match adjacent input code points if they form a pair.
+			matchable &&= !insideSurrogatePair(text, boundary);
+			codePoints++;
+
+			return budget5 === 0 ? undefined : spin5(budget5 - 1);
+		};
+		{
+			const walked2 = unfold(() => spin5(64));
+			if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
 		}
-		if (code === undefined) throw new UnsupportedPatternError("unsupported escape in v-mode class string");
-		const boundary = text.length;
-		text += String.fromCodePoint(code);
-		// Two separately escaped surrogates are distinct set elements but can
-		// never match adjacent input code points if they form a pair.
-		matchable &&= !insideSurrogatePair(text, boundary);
-		codePoints++;
 	}
 	throw new UnsupportedPatternError("unterminated v-mode class string");
 }
@@ -376,33 +429,54 @@ function inspectUnicodeSet(source: string): { points: string; strings?: Map<stri
 	let strings: Map<string, number> | undefined;
 	let points = "";
 	let copied = 0;
-	for (let index = 0; index < source.length; index++) {
-		if (source[index] !== "\\") continue;
-		const escape = source[++index];
-		if (escape === "p" || escape === "P") {
-			const end = source.indexOf("}", index + 2);
-			if (isStringProperty(source.slice(index - 1, end + 1))) return undefined;
-			index = end;
-		} else if (escape === "q") {
-			const start = index - 1;
-			let next = index + 2;
-			const singles: string[] = [];
-			let removed = false;
-			for (;;) {
-				const alternative = readClassString(source, next);
-				if (alternative.codePoints === 1) singles.push(source.slice(next, alternative.end));
-				else {
-					if (alternative.matchable) (strings ??= new Map()).set(alternative.text, alternative.codePoints);
-					removed = true;
+	{
+		let index = 0;
+		const spin7 = (
+			budget6: number,
+		): Returned<{ points: string; strings?: Map<string, number> } | undefined> | Break | undefined => {
+			if (!(index < source.length)) return BREAK;
+			if (source[index] !== "\\") {
+				index++;
+				return budget6 === 0 ? undefined : spin7(budget6 - 1);
+			}
+			const escape = source[++index];
+			if (escape === "p" || escape === "P") {
+				const end = source.indexOf("}", index + 2);
+				if (isStringProperty(source.slice(index - 1, end + 1))) return returning(undefined);
+				index = end;
+			} else if (escape === "q") {
+				const start = index - 1;
+				let next = index + 2;
+				const singles: string[] = [];
+				let removed = false;
+				{
+					const spin6 = (budget7: number): Break | undefined => {
+						const alternative = readClassString(source, next);
+						if (alternative.codePoints === 1) singles.push(source.slice(next, alternative.end));
+						else {
+							if (alternative.matchable) (strings ??= new Map()).set(alternative.text, alternative.codePoints);
+							removed = true;
+						}
+						index = alternative.end;
+						if (source[index] === "}") return BREAK;
+						next = index + 1;
+
+						return budget7 === 0 ? undefined : spin6(budget7 - 1);
+					};
+					unfold(() => spin6(64));
 				}
-				index = alternative.end;
-				if (source[index] === "}") break;
-				next = index + 1;
+				if (removed) {
+					points += source.slice(copied, start) + (singles.length ? `\\q{${singles.join("|")}}` : "[]");
+					copied = index + 1;
+				}
 			}
-			if (removed) {
-				points += source.slice(copied, start) + (singles.length ? `\\q{${singles.join("|")}}` : "[]");
-				copied = index + 1;
-			}
+
+			index++;
+			return budget6 === 0 ? undefined : spin7(budget6 - 1);
+		};
+		{
+			const walked3 = unfold(() => spin7(64));
+			if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
 		}
 	}
 	return { points: copied ? points + source.slice(copied) : source, strings };
@@ -434,9 +508,15 @@ class Parser {
 
 	disjunction(): RegexNode {
 		const options = [this.#alternative()];
-		while (this.#source[this.pos] === "|") {
-			this.pos++;
-			options.push(this.#alternative());
+		{
+			const spin8 = (budget8: number): Break | undefined => {
+				if (!(this.#source[this.pos] === "|")) return BREAK;
+				this.pos++;
+				options.push(this.#alternative());
+
+				return budget8 === 0 ? undefined : spin8(budget8 - 1);
+			};
+			unfold(() => spin8(64));
 		}
 		return options.length === 1 ? options[0]! : { type: "alt", options };
 	}
@@ -444,7 +524,14 @@ class Parser {
 	#alternative(): RegexNode {
 		const items: RegexNode[] = [];
 		const source = this.#source;
-		while (this.pos < source.length && source[this.pos] !== "|" && source[this.pos] !== ")") items.push(this.#term());
+		{
+			const spin9 = (budget9: number): Break | undefined => {
+				if (!(this.pos < source.length && source[this.pos] !== "|" && source[this.pos] !== ")")) return BREAK;
+				items.push(this.#term());
+				return budget9 === 0 ? undefined : spin9(budget9 - 1);
+			};
+			unfold(() => spin9(64));
+		}
 		return items.length === 1 ? items[0]! : { type: "seq", items };
 	}
 
@@ -573,18 +660,18 @@ class Parser {
 		const whole = new RegExp(`^(?:${source})(?![\\s\\S])`, flags);
 		const options: RegexNode[] = [];
 		const ordered: [string, number][] = [];
-		for (const entry of strings) {
+		each(strings, entry => {
 			if (entry[0] !== "" && whole.test(entry[0])) ordered.push(entry);
-		}
+		});
 		ordered.sort((left, right) => right[1] - left[1]);
-		for (const [text] of ordered) {
+		each(ordered, ([text]) => {
 			const items: RegexNode[] = [];
-			for (const char of text) {
+			each(text, char => {
 				const code = char.codePointAt(0)!;
 				items.push(this.#unit(literalSource(code), code));
-			}
+			});
 			options.push({ type: "seq", items });
-		}
+		});
 
 		if (strings.has("") && whole.test("")) {
 			const empty: RegexNode = { type: "seq", items: [] };
@@ -640,7 +727,14 @@ class Parser {
 		}
 		if (isDigit(char)) {
 			let end = start + 1;
-			while (isDigit(source[end])) end++;
+			{
+				const spin10 = (budget10: number): Break | undefined => {
+					if (!isDigit(source[end])) return BREAK;
+					end++;
+					return budget10 === 0 ? undefined : spin10(budget10 - 1);
+				};
+				unfold(() => spin10(64));
+			}
 			const index = Number(source.slice(start + 1, end));
 			if (char !== "0" && index <= this.#groupCount) {
 				this.pos = end;

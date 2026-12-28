@@ -12,6 +12,7 @@ import type {
 	HashInput,
 	ShaHashObject,
 } from "./types";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
@@ -24,8 +25,19 @@ function encodeUtf8(text: string): Uint8Array {
 
 function toHex(bytes: Uint8Array): string {
 	let out = "";
-	for (let i = 0; i < bytes.length; i++) {
-		out += bytes[i]!.toString(16).padStart(2, "0");
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < bytes.length)) return BREAK;
+			out += bytes[i]!.toString(16).padStart(2, "0");
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return out;
 }
@@ -34,10 +46,18 @@ function decodeHex(text: string): Uint8Array {
 	const cleaned = text.replace(/\s+/g, "");
 	const len = cleaned.length >> 1;
 	const out = new Uint8Array(len);
-	for (let i = 0; i < len; i++) {
-		const byte = Number.parseInt(cleaned.slice(i * 2, i * 2 + 2), 16);
-		if (Number.isNaN(byte)) throw new TypeError("Invalid hex string");
-		out[i] = byte;
+	{
+		let i = 0;
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(i < len)) return BREAK;
+			const byte = Number.parseInt(cleaned.slice(i * 2, i * 2 + 2), 16);
+			if (Number.isNaN(byte)) throw new TypeError("Invalid hex string");
+			out[i] = byte;
+
+			i++;
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	return out;
 }
@@ -47,14 +67,25 @@ const B64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz012345
 function encodeBase64(bytes: Uint8Array, urlSafe = false): string {
 	let out = "";
 	const len = bytes.length;
-	for (let i = 0; i < len; i += 3) {
-		const b0 = bytes[i]!;
-		const b1 = i + 1 < len ? bytes[i + 1]! : 0;
-		const b2 = i + 2 < len ? bytes[i + 2]! : 0;
-		out += B64_ALPHABET[b0 >> 2];
-		out += B64_ALPHABET[((b0 & 0x03) << 4) | (b1 >> 4)];
-		out += i + 1 < len ? B64_ALPHABET[((b1 & 0x0f) << 2) | (b2 >> 6)] : "=";
-		out += i + 2 < len ? B64_ALPHABET[b2 & 0x3f] : "=";
+	{
+		let cursor2 = 0;
+		const spin3 = (i: number, budget3: number): Break | undefined => {
+			if (!(i < len)) return BREAK;
+			const b0 = bytes[i]!;
+			const b1 = i + 1 < len ? bytes[i + 1]! : 0;
+			const b2 = i + 2 < len ? bytes[i + 2]! : 0;
+			out += B64_ALPHABET[b0 >> 2];
+			out += B64_ALPHABET[((b0 & 0x03) << 4) | (b1 >> 4)];
+			out += i + 1 < len ? B64_ALPHABET[((b1 & 0x0f) << 2) | (b2 >> 6)] : "=";
+			out += i + 2 < len ? B64_ALPHABET[b2 & 0x3f] : "=";
+
+			if (budget3 === 0) {
+				cursor2 = i + 3;
+				return;
+			}
+			return spin3(i + 3, budget3 - 1);
+		};
+		unfold(() => spin3(cursor2, 64));
 	}
 	if (urlSafe) return out.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
 	return out;
@@ -70,15 +101,26 @@ function decodeBase64(text: string): Uint8Array {
 	let outIndex = 0;
 	let buffer = 0;
 	let bits = 0;
-	for (let i = 0; i < len; i++) {
-		const value = B64_ALPHABET.indexOf(withoutPadding[i]!);
-		if (value < 0) throw new TypeError("Invalid base64 string");
-		buffer = (buffer << 6) | value;
-		bits += 6;
-		if (bits >= 8) {
-			bits -= 8;
-			out[outIndex++] = (buffer >> bits) & 0xff;
-		}
+	{
+		let cursor3 = 0;
+		const spin4 = (i: number, budget4: number): Break | undefined => {
+			if (!(i < len)) return BREAK;
+			const value = B64_ALPHABET.indexOf(withoutPadding[i]!);
+			if (value < 0) throw new TypeError("Invalid base64 string");
+			buffer = (buffer << 6) | value;
+			bits += 6;
+			if (bits >= 8) {
+				bits -= 8;
+				out[outIndex++] = (buffer >> bits) & 0xff;
+			}
+
+			if (budget4 === 0) {
+				cursor3 = i + 1;
+				return;
+			}
+			return spin4(i + 1, budget4 - 1);
+		};
+		unfold(() => spin4(cursor3, 64));
 	}
 	return out;
 }
@@ -98,7 +140,16 @@ function encodeString(text: string, encoding?: Encoding): Uint8Array {
 		case "latin1":
 		case "binary": {
 			const out = new Uint8Array(text.length);
-			for (let i = 0; i < text.length; i++) out[i] = text.charCodeAt(i) & 0xff;
+			{
+				let i = 0;
+				const spin5 = (budget5: number): Break | undefined => {
+					if (!(i < text.length)) return BREAK;
+					out[i] = text.charCodeAt(i) & 0xff;
+					i++;
+					return budget5 === 0 ? undefined : spin5(budget5 - 1);
+				};
+				unfold(() => spin5(64));
+			}
 			return out;
 		}
 		default:
@@ -214,51 +265,102 @@ function sha256Core(data: Uint8Array, iv: Uint32Array, outLength: number): Uint8
 
 	const h = new Uint32Array(iv);
 	const w = new Uint32Array(64);
-	for (let offset = 0; offset < paddedLen; offset += 64) {
-		for (let i = 0; i < 16; i++) w[i] = view.getUint32(offset + i * 4, false);
-		for (let i = 16; i < 64; i++) {
-			const x = w[i - 15]!;
-			const y = w[i - 2]!;
-			const s0 = rotr32(x, 7) ^ rotr32(x, 18) ^ (x >>> 3);
-			const s1 = rotr32(y, 17) ^ rotr32(y, 19) ^ (y >>> 10);
-			w[i] = (w[i - 16]! + s0 + w[i - 7]! + s1) >>> 0;
-		}
-		let a = h[0]!;
-		let b = h[1]!;
-		let c = h[2]!;
-		let d = h[3]!;
-		let e = h[4]!;
-		let f = h[5]!;
-		let g = h[6]!;
-		let hh = h[7]!;
-		for (let i = 0; i < 64; i++) {
-			const S1 = rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25);
-			const ch = (e & f) ^ (~e & g);
-			const temp1 = (hh + S1 + ch + SHA256_K[i]! + w[i]!) >>> 0;
-			const S0 = rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22);
-			const maj = (a & b) ^ (a & c) ^ (b & c);
-			const temp2 = (S0 + maj) >>> 0;
-			hh = g;
-			g = f;
-			f = e;
-			e = (d + temp1) >>> 0;
-			d = c;
-			c = b;
-			b = a;
-			a = (temp1 + temp2) >>> 0;
-		}
-		h[0] = (h[0]! + a) >>> 0;
-		h[1] = (h[1]! + b) >>> 0;
-		h[2] = (h[2]! + c) >>> 0;
-		h[3] = (h[3]! + d) >>> 0;
-		h[4] = (h[4]! + e) >>> 0;
-		h[5] = (h[5]! + f) >>> 0;
-		h[6] = (h[6]! + g) >>> 0;
-		h[7] = (h[7]! + hh) >>> 0;
+	{
+		let cursor4 = 0;
+		const spin9 = (offset: number, budget6: number): Break | undefined => {
+			if (!(offset < paddedLen)) return BREAK;
+			{
+				let i = 0;
+				const spin6 = (budget7: number): Break | undefined => {
+					if (!(i < 16)) return BREAK;
+					w[i] = view.getUint32(offset + i * 4, false);
+					i++;
+					return budget7 === 0 ? undefined : spin6(budget7 - 1);
+				};
+				unfold(() => spin6(64));
+			}
+			{
+				let i = 16;
+				const spin7 = (budget8: number): Break | undefined => {
+					if (!(i < 64)) return BREAK;
+					const x = w[i - 15]!;
+					const y = w[i - 2]!;
+					const s0 = rotr32(x, 7) ^ rotr32(x, 18) ^ (x >>> 3);
+					const s1 = rotr32(y, 17) ^ rotr32(y, 19) ^ (y >>> 10);
+					w[i] = (w[i - 16]! + s0 + w[i - 7]! + s1) >>> 0;
+
+					i++;
+					return budget8 === 0 ? undefined : spin7(budget8 - 1);
+				};
+				unfold(() => spin7(64));
+			}
+			let a = h[0]!;
+			let b = h[1]!;
+			let c = h[2]!;
+			let d = h[3]!;
+			let e = h[4]!;
+			let f = h[5]!;
+			let g = h[6]!;
+			let hh = h[7]!;
+			{
+				let cursor5 = 0;
+				const spin8 = (i: number, budget9: number): Break | undefined => {
+					if (!(i < 64)) return BREAK;
+					const S1 = rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25);
+					const ch = (e & f) ^ (~e & g);
+					const temp1 = (hh + S1 + ch + SHA256_K[i]! + w[i]!) >>> 0;
+					const S0 = rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22);
+					const maj = (a & b) ^ (a & c) ^ (b & c);
+					const temp2 = (S0 + maj) >>> 0;
+					hh = g;
+					g = f;
+					f = e;
+					e = (d + temp1) >>> 0;
+					d = c;
+					c = b;
+					b = a;
+					a = (temp1 + temp2) >>> 0;
+
+					if (budget9 === 0) {
+						cursor5 = i + 1;
+						return;
+					}
+					return spin8(i + 1, budget9 - 1);
+				};
+				unfold(() => spin8(cursor5, 64));
+			}
+			h[0] = (h[0]! + a) >>> 0;
+			h[1] = (h[1]! + b) >>> 0;
+			h[2] = (h[2]! + c) >>> 0;
+			h[3] = (h[3]! + d) >>> 0;
+			h[4] = (h[4]! + e) >>> 0;
+			h[5] = (h[5]! + f) >>> 0;
+			h[6] = (h[6]! + g) >>> 0;
+			h[7] = (h[7]! + hh) >>> 0;
+
+			if (budget6 === 0) {
+				cursor4 = offset + 64;
+				return;
+			}
+			return spin9(offset + 64, budget6 - 1);
+		};
+		unfold(() => spin9(cursor4, 64));
 	}
 	const out = new Uint8Array(outLength);
 	const outView = new DataView(out.buffer);
-	for (let i = 0; i < 8 && i * 4 < outLength; i++) outView.setUint32(i * 4, h[i]!, false);
+	{
+		let cursor6 = 0;
+		const spin10 = (i: number, budget10: number): Break | undefined => {
+			if (!(i < 8 && i * 4 < outLength)) return BREAK;
+			outView.setUint32(i * 4, h[i]!, false);
+			if (budget10 === 0) {
+				cursor6 = i + 1;
+				return;
+			}
+			return spin10(i + 1, budget10 - 1);
+		};
+		unfold(() => spin10(cursor6, 64));
+	}
 	return out;
 }
 
@@ -290,42 +392,82 @@ function sha1Digest(data: Uint8Array): Uint8Array {
 	let h3 = 0x10325476;
 	let h4 = 0xc3d2e1f0;
 	const w = new Uint32Array(80);
-	for (let offset = 0; offset < paddedLen; offset += 64) {
-		for (let i = 0; i < 16; i++) w[i] = view.getUint32(offset + i * 4, false);
-		for (let i = 16; i < 80; i++) w[i] = rotl32(w[i - 3]! ^ w[i - 8]! ^ w[i - 14]! ^ w[i - 16]!, 1);
-		let a = h0;
-		let b = h1;
-		let c = h2;
-		let d = h3;
-		let e = h4;
-		for (let i = 0; i < 80; i++) {
-			let f: number;
-			let k: number;
-			if (i < 20) {
-				f = (b & c) | (~b & d);
-				k = 0x5a827999;
-			} else if (i < 40) {
-				f = b ^ c ^ d;
-				k = 0x6ed9eba1;
-			} else if (i < 60) {
-				f = (b & c) | (b & d) | (c & d);
-				k = 0x8f1bbcdc;
-			} else {
-				f = b ^ c ^ d;
-				k = 0xca62c1d6;
+	{
+		let cursor7 = 0;
+		const spin14 = (offset: number, budget11: number): Break | undefined => {
+			if (!(offset < paddedLen)) return BREAK;
+			{
+				let i = 0;
+				const spin11 = (budget12: number): Break | undefined => {
+					if (!(i < 16)) return BREAK;
+					w[i] = view.getUint32(offset + i * 4, false);
+					i++;
+					return budget12 === 0 ? undefined : spin11(budget12 - 1);
+				};
+				unfold(() => spin11(64));
 			}
-			const temp = (rotl32(a, 5) + f + e + k + w[i]!) >>> 0;
-			e = d;
-			d = c;
-			c = rotl32(b, 30);
-			b = a;
-			a = temp;
-		}
-		h0 = (h0 + a) >>> 0;
-		h1 = (h1 + b) >>> 0;
-		h2 = (h2 + c) >>> 0;
-		h3 = (h3 + d) >>> 0;
-		h4 = (h4 + e) >>> 0;
+			{
+				let i = 16;
+				const spin12 = (budget13: number): Break | undefined => {
+					if (!(i < 80)) return BREAK;
+					w[i] = rotl32(w[i - 3]! ^ w[i - 8]! ^ w[i - 14]! ^ w[i - 16]!, 1);
+					i++;
+					return budget13 === 0 ? undefined : spin12(budget13 - 1);
+				};
+				unfold(() => spin12(64));
+			}
+			let a = h0;
+			let b = h1;
+			let c = h2;
+			let d = h3;
+			let e = h4;
+			{
+				let cursor8 = 0;
+				const spin13 = (i: number, budget14: number): Break | undefined => {
+					if (!(i < 80)) return BREAK;
+					let f: number;
+					let k: number;
+					if (i < 20) {
+						f = (b & c) | (~b & d);
+						k = 0x5a827999;
+					} else if (i < 40) {
+						f = b ^ c ^ d;
+						k = 0x6ed9eba1;
+					} else if (i < 60) {
+						f = (b & c) | (b & d) | (c & d);
+						k = 0x8f1bbcdc;
+					} else {
+						f = b ^ c ^ d;
+						k = 0xca62c1d6;
+					}
+					const temp = (rotl32(a, 5) + f + e + k + w[i]!) >>> 0;
+					e = d;
+					d = c;
+					c = rotl32(b, 30);
+					b = a;
+					a = temp;
+
+					if (budget14 === 0) {
+						cursor8 = i + 1;
+						return;
+					}
+					return spin13(i + 1, budget14 - 1);
+				};
+				unfold(() => spin13(cursor8, 64));
+			}
+			h0 = (h0 + a) >>> 0;
+			h1 = (h1 + b) >>> 0;
+			h2 = (h2 + c) >>> 0;
+			h3 = (h3 + d) >>> 0;
+			h4 = (h4 + e) >>> 0;
+
+			if (budget11 === 0) {
+				cursor7 = offset + 64;
+				return;
+			}
+			return spin14(offset + 64, budget11 - 1);
+		};
+		unfold(() => spin14(cursor7, 64));
 	}
 	const out = new Uint8Array(20);
 	const outView = new DataView(out.buffer);
@@ -342,10 +484,15 @@ function sha1Digest(data: Uint8Array): Uint8Array {
 function isqrtBig(n: bigint): bigint {
 	if (n < 2n) return n;
 	let x = 1n << BigInt((n.toString(2).length + 1) >> 1);
-	while (true) {
-		const y = (x + n / x) >> 1n;
-		if (y >= x) break;
-		x = y;
+	{
+		const spin15 = (budget15: number): Break | undefined => {
+			const y = (x + n / x) >> 1n;
+			if (y >= x) return BREAK;
+			x = y;
+
+			return budget15 === 0 ? undefined : spin15(budget15 - 1);
+		};
+		unfold(() => spin15(64));
 	}
 	return x;
 }
@@ -353,27 +500,68 @@ function isqrtBig(n: bigint): bigint {
 function icbrtBig(n: bigint): bigint {
 	if (n < 2n) return n;
 	let x = 1n << BigInt(Math.ceil(n.toString(2).length / 3));
-	while (true) {
-		const y = (2n * x + n / (x * x)) / 3n;
-		if (y >= x) break;
-		x = y;
+	{
+		const spin16 = (budget16: number): Break | undefined => {
+			const y = (2n * x + n / (x * x)) / 3n;
+			if (y >= x) return BREAK;
+			x = y;
+
+			return budget16 === 0 ? undefined : spin16(budget16 - 1);
+		};
+		unfold(() => spin16(64));
 	}
-	while ((x + 1n) ** 3n <= n) x += 1n;
-	while (x ** 3n > n) x -= 1n;
+	{
+		const spin17 = (budget17: number): Break | undefined => {
+			if (!((x + 1n) ** 3n <= n)) return BREAK;
+			x += 1n;
+			return budget17 === 0 ? undefined : spin17(budget17 - 1);
+		};
+		unfold(() => spin17(64));
+	}
+	{
+		const spin18 = (budget18: number): Break | undefined => {
+			if (!(x ** 3n > n)) return BREAK;
+			x -= 1n;
+			return budget18 === 0 ? undefined : spin18(budget18 - 1);
+		};
+		unfold(() => spin18(64));
+	}
 	return x;
 }
 
 function firstPrimes(count: number): number[] {
 	const primes: number[] = [];
-	for (let n = 2; primes.length < count; n++) {
-		let prime = true;
-		for (let d = 2; d * d <= n; d++) {
-			if (n % d === 0) {
-				prime = false;
-				break;
+	{
+		let cursor9 = 2;
+		const spin20 = (n: number, budget19: number): Break | undefined => {
+			if (!(primes.length < count)) return BREAK;
+			let prime = true;
+			{
+				let cursor10 = 2;
+				const spin19 = (d: number, budget20: number): Break | undefined => {
+					if (!(d * d <= n)) return BREAK;
+					if (n % d === 0) {
+						prime = false;
+						return BREAK;
+					}
+
+					if (budget20 === 0) {
+						cursor10 = d + 1;
+						return;
+					}
+					return spin19(d + 1, budget20 - 1);
+				};
+				unfold(() => spin19(cursor10, 64));
 			}
-		}
-		if (prime) primes.push(n);
+			if (prime) primes.push(n);
+
+			if (budget19 === 0) {
+				cursor9 = n + 1;
+				return;
+			}
+			return spin20(n + 1, budget19 - 1);
+		};
+		unfold(() => spin20(cursor9, 64));
 	}
 	return primes;
 }
@@ -395,45 +583,84 @@ function sha512Words(data: Uint8Array, iv: bigint[]): bigint[] {
 
 	const h = iv.slice();
 	const w = Array.from({ length: 80 }, () => 0n);
-	for (let offset = 0; offset < paddedLen; offset += 128) {
-		for (let i = 0; i < 16; i++) w[i] = view.getBigUint64(offset + i * 8, false);
-		for (let i = 16; i < 80; i++) {
-			const s0 = rotr64(w[i - 15]!, 1n) ^ rotr64(w[i - 15]!, 8n) ^ (w[i - 15]! >> 7n);
-			const s1 = rotr64(w[i - 2]!, 19n) ^ rotr64(w[i - 2]!, 61n) ^ (w[i - 2]! >> 6n);
-			w[i] = (w[i - 16]! + s0 + w[i - 7]! + s1) & MASK64;
-		}
-		let a = h[0]!;
-		let b = h[1]!;
-		let c = h[2]!;
-		let d = h[3]!;
-		let e = h[4]!;
-		let f = h[5]!;
-		let g = h[6]!;
-		let hh = h[7]!;
-		for (let i = 0; i < 80; i++) {
-			const S1 = rotr64(e, 14n) ^ rotr64(e, 18n) ^ rotr64(e, 41n);
-			const ch = (e & f) ^ (~e & g);
-			const t1 = (hh + S1 + ch + SHA512_K[i]! + w[i]!) & MASK64;
-			const S0 = rotr64(a, 28n) ^ rotr64(a, 34n) ^ rotr64(a, 39n);
-			const maj = (a & b) ^ (a & c) ^ (b & c);
-			const t2 = (S0 + maj) & MASK64;
-			hh = g;
-			g = f;
-			f = e;
-			e = (d + t1) & MASK64;
-			d = c;
-			c = b;
-			b = a;
-			a = (t1 + t2) & MASK64;
-		}
-		h[0] = (h[0]! + a) & MASK64;
-		h[1] = (h[1]! + b) & MASK64;
-		h[2] = (h[2]! + c) & MASK64;
-		h[3] = (h[3]! + d) & MASK64;
-		h[4] = (h[4]! + e) & MASK64;
-		h[5] = (h[5]! + f) & MASK64;
-		h[6] = (h[6]! + g) & MASK64;
-		h[7] = (h[7]! + hh) & MASK64;
+	{
+		let cursor11 = 0;
+		const spin24 = (offset: number, budget21: number): Break | undefined => {
+			if (!(offset < paddedLen)) return BREAK;
+			{
+				let i = 0;
+				const spin21 = (budget22: number): Break | undefined => {
+					if (!(i < 16)) return BREAK;
+					w[i] = view.getBigUint64(offset + i * 8, false);
+					i++;
+					return budget22 === 0 ? undefined : spin21(budget22 - 1);
+				};
+				unfold(() => spin21(64));
+			}
+			{
+				let i = 16;
+				const spin22 = (budget23: number): Break | undefined => {
+					if (!(i < 80)) return BREAK;
+					const s0 = rotr64(w[i - 15]!, 1n) ^ rotr64(w[i - 15]!, 8n) ^ (w[i - 15]! >> 7n);
+					const s1 = rotr64(w[i - 2]!, 19n) ^ rotr64(w[i - 2]!, 61n) ^ (w[i - 2]! >> 6n);
+					w[i] = (w[i - 16]! + s0 + w[i - 7]! + s1) & MASK64;
+
+					i++;
+					return budget23 === 0 ? undefined : spin22(budget23 - 1);
+				};
+				unfold(() => spin22(64));
+			}
+			let a = h[0]!;
+			let b = h[1]!;
+			let c = h[2]!;
+			let d = h[3]!;
+			let e = h[4]!;
+			let f = h[5]!;
+			let g = h[6]!;
+			let hh = h[7]!;
+			{
+				let cursor12 = 0;
+				const spin23 = (i: number, budget24: number): Break | undefined => {
+					if (!(i < 80)) return BREAK;
+					const S1 = rotr64(e, 14n) ^ rotr64(e, 18n) ^ rotr64(e, 41n);
+					const ch = (e & f) ^ (~e & g);
+					const t1 = (hh + S1 + ch + SHA512_K[i]! + w[i]!) & MASK64;
+					const S0 = rotr64(a, 28n) ^ rotr64(a, 34n) ^ rotr64(a, 39n);
+					const maj = (a & b) ^ (a & c) ^ (b & c);
+					const t2 = (S0 + maj) & MASK64;
+					hh = g;
+					g = f;
+					f = e;
+					e = (d + t1) & MASK64;
+					d = c;
+					c = b;
+					b = a;
+					a = (t1 + t2) & MASK64;
+
+					if (budget24 === 0) {
+						cursor12 = i + 1;
+						return;
+					}
+					return spin23(i + 1, budget24 - 1);
+				};
+				unfold(() => spin23(cursor12, 64));
+			}
+			h[0] = (h[0]! + a) & MASK64;
+			h[1] = (h[1]! + b) & MASK64;
+			h[2] = (h[2]! + c) & MASK64;
+			h[3] = (h[3]! + d) & MASK64;
+			h[4] = (h[4]! + e) & MASK64;
+			h[5] = (h[5]! + f) & MASK64;
+			h[6] = (h[6]! + g) & MASK64;
+			h[7] = (h[7]! + hh) & MASK64;
+
+			if (budget21 === 0) {
+				cursor11 = offset + 128;
+				return;
+			}
+			return spin24(offset + 128, budget21 - 1);
+		};
+		unfold(() => spin24(cursor11, 64));
 	}
 	return h;
 }
@@ -442,8 +669,19 @@ function sha512Core(data: Uint8Array, iv: bigint[], outLength: number): Uint8Arr
 	const h = sha512Words(data, iv);
 	const out = new Uint8Array(outLength);
 	const outView = new DataView(out.buffer);
-	for (let i = 0; i < 8 && i * 8 < outLength; i++) {
-		outView.setBigUint64(i * 8, h[i]!, false);
+	{
+		let cursor13 = 0;
+		const spin25 = (i: number, budget25: number): Break | undefined => {
+			if (!(i < 8 && i * 8 < outLength)) return BREAK;
+			outView.setBigUint64(i * 8, h[i]!, false);
+
+			if (budget25 === 0) {
+				cursor13 = i + 1;
+				return;
+			}
+			return spin25(i + 1, budget25 - 1);
+		};
+		unfold(() => spin25(cursor13, 64));
 	}
 	return out;
 }
@@ -466,7 +704,19 @@ function sha512_256Digest(data: Uint8Array): Uint8Array {
 	const h = sha512Words(data, cachedSha512_256Iv);
 	const out = new Uint8Array(32);
 	const view = new DataView(out.buffer);
-	for (let i = 0; i < 4; i++) view.setBigUint64(i * 8, h[i]!, false);
+	{
+		let cursor14 = 0;
+		const spin26 = (i: number, budget26: number): Break | undefined => {
+			if (!(i < 4)) return BREAK;
+			view.setBigUint64(i * 8, h[i]!, false);
+			if (budget26 === 0) {
+				cursor14 = i + 1;
+				return;
+			}
+			return spin26(i + 1, budget26 - 1);
+		};
+		unfold(() => spin26(cursor14, 64));
+	}
 	return out;
 }
 
@@ -474,8 +724,16 @@ function sha512_256Digest(data: Uint8Array): Uint8Array {
 
 const MD5_K = (() => {
 	const table = new Uint32Array(64);
-	for (let i = 0; i < 64; i++) {
-		table[i] = Math.floor(Math.abs(Math.sin(i + 1)) * 0x100000000) >>> 0;
+	{
+		let i = 0;
+		const spin27 = (budget27: number): Break | undefined => {
+			if (!(i < 64)) return BREAK;
+			table[i] = Math.floor(Math.abs(Math.sin(i + 1)) * 0x100000000) >>> 0;
+
+			i++;
+			return budget27 === 0 ? undefined : spin27(budget27 - 1);
+		};
+		unfold(() => spin27(64));
 	}
 	return table;
 })();
@@ -500,39 +758,70 @@ function md5Digest(data: Uint8Array): Uint8Array {
 	let c0 = 0x98badcfe;
 	let d0 = 0x10325476;
 	const m = new Uint32Array(16);
-	for (let offset = 0; offset < paddedLen; offset += 64) {
-		for (let i = 0; i < 16; i++) m[i] = view.getUint32(offset + i * 4, true);
-		let a = a0;
-		let b = b0;
-		let c = c0;
-		let d = d0;
-		for (let i = 0; i < 64; i++) {
-			let f: number;
-			let g: number;
-			if (i < 16) {
-				f = (b & c) | (~b & d);
-				g = i;
-			} else if (i < 32) {
-				f = (d & b) | (~d & c);
-				g = (5 * i + 1) % 16;
-			} else if (i < 48) {
-				f = b ^ c ^ d;
-				g = (3 * i + 5) % 16;
-			} else {
-				f = c ^ (b | ~d);
-				g = (7 * i) % 16;
+	{
+		let cursor15 = 0;
+		const spin30 = (offset: number, budget28: number): Break | undefined => {
+			if (!(offset < paddedLen)) return BREAK;
+			{
+				let i = 0;
+				const spin28 = (budget29: number): Break | undefined => {
+					if (!(i < 16)) return BREAK;
+					m[i] = view.getUint32(offset + i * 4, true);
+					i++;
+					return budget29 === 0 ? undefined : spin28(budget29 - 1);
+				};
+				unfold(() => spin28(64));
 			}
-			const sum = (a + f + MD5_K[i]! + m[g]!) >>> 0;
-			const temp = d;
-			d = c;
-			c = b;
-			b = (b + rotl32(sum, MD5_SHIFTS[i]!)) >>> 0;
-			a = temp;
-		}
-		a0 = (a0 + a) >>> 0;
-		b0 = (b0 + b) >>> 0;
-		c0 = (c0 + c) >>> 0;
-		d0 = (d0 + d) >>> 0;
+			let a = a0;
+			let b = b0;
+			let c = c0;
+			let d = d0;
+			{
+				let cursor16 = 0;
+				const spin29 = (i: number, budget30: number): Break | undefined => {
+					if (!(i < 64)) return BREAK;
+					let f: number;
+					let g: number;
+					if (i < 16) {
+						f = (b & c) | (~b & d);
+						g = i;
+					} else if (i < 32) {
+						f = (d & b) | (~d & c);
+						g = (5 * i + 1) % 16;
+					} else if (i < 48) {
+						f = b ^ c ^ d;
+						g = (3 * i + 5) % 16;
+					} else {
+						f = c ^ (b | ~d);
+						g = (7 * i) % 16;
+					}
+					const sum = (a + f + MD5_K[i]! + m[g]!) >>> 0;
+					const temp = d;
+					d = c;
+					c = b;
+					b = (b + rotl32(sum, MD5_SHIFTS[i]!)) >>> 0;
+					a = temp;
+
+					if (budget30 === 0) {
+						cursor16 = i + 1;
+						return;
+					}
+					return spin29(i + 1, budget30 - 1);
+				};
+				unfold(() => spin29(cursor16, 64));
+			}
+			a0 = (a0 + a) >>> 0;
+			b0 = (b0 + b) >>> 0;
+			c0 = (c0 + c) >>> 0;
+			d0 = (d0 + d) >>> 0;
+
+			if (budget28 === 0) {
+				cursor15 = offset + 64;
+				return;
+			}
+			return spin30(offset + 64, budget28 - 1);
+		};
+		unfold(() => spin30(cursor15, 64));
 	}
 	const out = new Uint8Array(16);
 	const outView = new DataView(out.buffer);
@@ -563,7 +852,16 @@ const BLAKE2B_SIGMA: number[][] = [
 function blake2bCompress(h: bigint[], block: Uint8Array, offset: number, t0: bigint, t1: bigint, last: boolean): void {
 	const view = new DataView(block.buffer, block.byteOffset + offset, 128);
 	const m = Array.from({ length: 16 }, () => 0n);
-	for (let i = 0; i < 16; i++) m[i] = view.getBigUint64(i * 8, true);
+	{
+		let i = 0;
+		const spin31 = (budget31: number): Break | undefined => {
+			if (!(i < 16)) return BREAK;
+			m[i] = view.getBigUint64(i * 8, true);
+			i++;
+			return budget31 === 0 ? undefined : spin31(budget31 - 1);
+		};
+		unfold(() => spin31(64));
+	}
 	const v = h.concat(BLAKE2B_IV);
 	v[12] = v[12]! ^ t0;
 	v[13] = v[13]! ^ t1;
@@ -578,18 +876,38 @@ function blake2bCompress(h: bigint[], block: Uint8Array, offset: number, t0: big
 		v[c] = (v[c]! + v[d]!) & MASK64;
 		v[b] = rotr64(v[b]! ^ v[c]!, 63n);
 	};
-	for (let round = 0; round < 12; round++) {
-		const s = BLAKE2B_SIGMA[round]!;
-		mix(0, 4, 8, 12, m[s[0]!]!, m[s[1]!]!);
-		mix(1, 5, 9, 13, m[s[2]!]!, m[s[3]!]!);
-		mix(2, 6, 10, 14, m[s[4]!]!, m[s[5]!]!);
-		mix(3, 7, 11, 15, m[s[6]!]!, m[s[7]!]!);
-		mix(0, 5, 10, 15, m[s[8]!]!, m[s[9]!]!);
-		mix(1, 6, 11, 12, m[s[10]!]!, m[s[11]!]!);
-		mix(2, 7, 8, 13, m[s[12]!]!, m[s[13]!]!);
-		mix(3, 4, 9, 14, m[s[14]!]!, m[s[15]!]!);
+	{
+		let cursor17 = 0;
+		const spin32 = (round: number, budget32: number): Break | undefined => {
+			if (!(round < 12)) return BREAK;
+			const s = BLAKE2B_SIGMA[round]!;
+			mix(0, 4, 8, 12, m[s[0]!]!, m[s[1]!]!);
+			mix(1, 5, 9, 13, m[s[2]!]!, m[s[3]!]!);
+			mix(2, 6, 10, 14, m[s[4]!]!, m[s[5]!]!);
+			mix(3, 7, 11, 15, m[s[6]!]!, m[s[7]!]!);
+			mix(0, 5, 10, 15, m[s[8]!]!, m[s[9]!]!);
+			mix(1, 6, 11, 12, m[s[10]!]!, m[s[11]!]!);
+			mix(2, 7, 8, 13, m[s[12]!]!, m[s[13]!]!);
+			mix(3, 4, 9, 14, m[s[14]!]!, m[s[15]!]!);
+
+			if (budget32 === 0) {
+				cursor17 = round + 1;
+				return;
+			}
+			return spin32(round + 1, budget32 - 1);
+		};
+		unfold(() => spin32(cursor17, 64));
 	}
-	for (let i = 0; i < 8; i++) h[i] = h[i]! ^ v[i]! ^ v[i + 8]!;
+	{
+		let i = 0;
+		const spin33 = (budget33: number): Break | undefined => {
+			if (!(i < 8)) return BREAK;
+			h[i] = h[i]! ^ v[i]! ^ v[i + 8]!;
+			i++;
+			return budget33 === 0 ? undefined : spin33(budget33 - 1);
+		};
+		unfold(() => spin33(64));
+	}
 }
 
 function blake2bDigest(data: Uint8Array, outLength = 64, key?: Uint8Array): Uint8Array {
@@ -599,28 +917,51 @@ function blake2bDigest(data: Uint8Array, outLength = 64, key?: Uint8Array): Uint
 	const keyBlockLength = keyLength > 0 ? 128 : 0;
 	const totalLength = keyBlockLength + data.length;
 	const blockCount = Math.max(1, Math.ceil(totalLength / 128));
-	for (let blockIndex = 0; blockIndex < blockCount; blockIndex++) {
-		const block = new Uint8Array(128);
-		const start = blockIndex * 128;
-		if (keyLength > 0) {
-			if (start < keyBlockLength) {
-				const sliceStart = start;
-				const chunk = key!.subarray(0, Math.min(keyLength, 128 - sliceStart));
-				block.set(chunk, sliceStart);
+	{
+		let cursor18 = 0;
+		const spin34 = (blockIndex: number, budget34: number): Break | undefined => {
+			if (!(blockIndex < blockCount)) return BREAK;
+			const block = new Uint8Array(128);
+			const start = blockIndex * 128;
+			if (keyLength > 0) {
+				if (start < keyBlockLength) {
+					const sliceStart = start;
+					const chunk = key!.subarray(0, Math.min(keyLength, 128 - sliceStart));
+					block.set(chunk, sliceStart);
+				} else {
+					const dataStart = start - keyBlockLength;
+					block.set(data.subarray(dataStart, Math.min(data.length, dataStart + 128)));
+				}
 			} else {
-				const dataStart = start - keyBlockLength;
-				block.set(data.subarray(dataStart, Math.min(data.length, dataStart + 128)));
+				block.set(data.subarray(start, Math.min(data.length, start + 128)));
 			}
-		} else {
-			block.set(data.subarray(start, Math.min(data.length, start + 128)));
-		}
-		const isLast = blockIndex === blockCount - 1;
-		const counter = isLast ? totalLength : (blockIndex + 1) * 128;
-		blake2bCompress(h, block, 0, BigInt(counter), 0n, isLast);
+			const isLast = blockIndex === blockCount - 1;
+			const counter = isLast ? totalLength : (blockIndex + 1) * 128;
+			blake2bCompress(h, block, 0, BigInt(counter), 0n, isLast);
+
+			if (budget34 === 0) {
+				cursor18 = blockIndex + 1;
+				return;
+			}
+			return spin34(blockIndex + 1, budget34 - 1);
+		};
+		unfold(() => spin34(cursor18, 64));
 	}
 	const out = new Uint8Array(outLength);
 	const outView = new DataView(out.buffer);
-	for (let i = 0; i < 8 && i * 8 < outLength; i++) outView.setBigUint64(i * 8, h[i]!, true);
+	{
+		let cursor19 = 0;
+		const spin35 = (i: number, budget35: number): Break | undefined => {
+			if (!(i < 8 && i * 8 < outLength)) return BREAK;
+			outView.setBigUint64(i * 8, h[i]!, true);
+			if (budget35 === 0) {
+				cursor19 = i + 1;
+				return;
+			}
+			return spin35(i + 1, budget35 - 1);
+		};
+		unfold(() => spin35(cursor19, 64));
+	}
 	return out;
 }
 
@@ -628,18 +969,50 @@ function blake2bDigest(data: Uint8Array, outLength = 64, key?: Uint8Array): Uint
 
 const CRC32_TABLE = (() => {
 	const table = new Uint32Array(256);
-	for (let i = 0; i < 256; i++) {
-		let c = i;
-		for (let k = 0; k < 8; k++) c = c & 1 ? (0xedb88320 ^ (c >>> 1)) >>> 0 : c >>> 1;
-		table[i] = c >>> 0;
+	{
+		let i = 0;
+		const spin37 = (budget36: number): Break | undefined => {
+			if (!(i < 256)) return BREAK;
+			{
+				let c = i;
+				{
+					let cursor20 = 0;
+					const spin36 = (k: number, budget37: number): Break | undefined => {
+						if (!(k < 8)) return BREAK;
+						c = c & 1 ? (0xedb88320 ^ (c >>> 1)) >>> 0 : c >>> 1;
+						if (budget37 === 0) {
+							cursor20 = k + 1;
+							return;
+						}
+						return spin36(k + 1, budget37 - 1);
+					};
+					unfold(() => spin36(cursor20, 64));
+				}
+				table[i] = c >>> 0;
+			}
+			i++;
+			return budget36 === 0 ? undefined : spin37(budget36 - 1);
+		};
+		unfold(() => spin37(64));
 	}
 	return table;
 })();
 
 function crc32(data: Uint8Array, seed = 0): number {
 	let crc = ~seed >>> 0;
-	for (let i = 0; i < data.length; i++) {
-		crc = (CRC32_TABLE[(crc ^ data[i]!) & 0xff]! ^ (crc >>> 8)) >>> 0;
+	{
+		let cursor21 = 0;
+		const spin38 = (i: number, budget38: number): Break | undefined => {
+			if (!(i < data.length)) return BREAK;
+			crc = (CRC32_TABLE[(crc ^ data[i]!) & 0xff]! ^ (crc >>> 8)) >>> 0;
+
+			if (budget38 === 0) {
+				cursor21 = i + 1;
+				return;
+			}
+			return spin38(i + 1, budget38 - 1);
+		};
+		unfold(() => spin38(cursor21, 64));
 	}
 	return ~crc >>> 0;
 }
@@ -647,9 +1020,20 @@ function crc32(data: Uint8Array, seed = 0): number {
 function adler32(data: Uint8Array, seed: number | undefined = 1): number {
 	let a = seed & 0xffff;
 	let b = (seed >>> 16) & 0xffff;
-	for (let i = 0; i < data.length; i++) {
-		a = (a + data[i]!) % 65521;
-		b = (b + a) % 65521;
+	{
+		let cursor22 = 0;
+		const spin39 = (i: number, budget39: number): Break | undefined => {
+			if (!(i < data.length)) return BREAK;
+			a = (a + data[i]!) % 65521;
+			b = (b + a) % 65521;
+
+			if (budget39 === 0) {
+				cursor22 = i + 1;
+				return;
+			}
+			return spin39(i + 1, budget39 - 1);
+		};
+		unfold(() => spin39(cursor22, 64));
 	}
 	return ((b << 16) | a) >>> 0;
 }
@@ -684,27 +1068,45 @@ function xxHash32(data: Uint8Array, seed?: number | bigint): number {
 		const limit = len - 16;
 		const round = (acc: number, input: number): number =>
 			Math.imul(rotl32((acc + Math.imul(input, P2)) >>> 0, 13), P1) >>> 0;
-		while (i <= limit) {
-			v1 = round(v1, readU32LE(data, i));
-			v2 = round(v2, readU32LE(data, i + 4));
-			v3 = round(v3, readU32LE(data, i + 8));
-			v4 = round(v4, readU32LE(data, i + 12));
-			i += 16;
+		{
+			const spin40 = (budget40: number): Break | undefined => {
+				if (!(i <= limit)) return BREAK;
+				v1 = round(v1, readU32LE(data, i));
+				v2 = round(v2, readU32LE(data, i + 4));
+				v3 = round(v3, readU32LE(data, i + 8));
+				v4 = round(v4, readU32LE(data, i + 12));
+				i += 16;
+
+				return budget40 === 0 ? undefined : spin40(budget40 - 1);
+			};
+			unfold(() => spin40(64));
 		}
 		h = (rotl32(v1, 1) + rotl32(v2, 7) + rotl32(v3, 12) + rotl32(v4, 18)) >>> 0;
 	} else {
 		h = (s + P5) >>> 0;
 	}
 	h = (h + len) >>> 0;
-	while (i + 4 <= len) {
-		h = (h + Math.imul(readU32LE(data, i), P3)) >>> 0;
-		h = Math.imul(rotl32(h, 17), P4) >>> 0;
-		i += 4;
+	{
+		const spin41 = (budget41: number): Break | undefined => {
+			if (!(i + 4 <= len)) return BREAK;
+			h = (h + Math.imul(readU32LE(data, i), P3)) >>> 0;
+			h = Math.imul(rotl32(h, 17), P4) >>> 0;
+			i += 4;
+
+			return budget41 === 0 ? undefined : spin41(budget41 - 1);
+		};
+		unfold(() => spin41(64));
 	}
-	while (i < len) {
-		h = (h + Math.imul(data[i]!, P5)) >>> 0;
-		h = Math.imul(rotl32(h, 11), P1) >>> 0;
-		i++;
+	{
+		const spin42 = (budget42: number): Break | undefined => {
+			if (!(i < len)) return BREAK;
+			h = (h + Math.imul(data[i]!, P5)) >>> 0;
+			h = Math.imul(rotl32(h, 11), P1) >>> 0;
+			i++;
+
+			return budget42 === 0 ? undefined : spin42(budget42 - 1);
+		};
+		unfold(() => spin42(64));
 	}
 	h ^= h >>> 15;
 	h = Math.imul(h, P2) >>> 0;
@@ -737,12 +1139,18 @@ function xxHash64(data: Uint8Array, seed?: number | bigint): bigint {
 		let v3 = s;
 		let v4 = (s - P1) & MASK64;
 		const limit = len - 32;
-		while (i <= limit) {
-			v1 = round(v1, readU64LE(data, i));
-			v2 = round(v2, readU64LE(data, i + 8));
-			v3 = round(v3, readU64LE(data, i + 16));
-			v4 = round(v4, readU64LE(data, i + 24));
-			i += 32;
+		{
+			const spin43 = (budget43: number): Break | undefined => {
+				if (!(i <= limit)) return BREAK;
+				v1 = round(v1, readU64LE(data, i));
+				v2 = round(v2, readU64LE(data, i + 8));
+				v3 = round(v3, readU64LE(data, i + 16));
+				v4 = round(v4, readU64LE(data, i + 24));
+				i += 32;
+
+				return budget43 === 0 ? undefined : spin43(budget43 - 1);
+			};
+			unfold(() => spin43(64));
 		}
 		h = (rotl64(v1, 1n) + rotl64(v2, 7n) + rotl64(v3, 12n) + rotl64(v4, 18n)) & MASK64;
 		h = merge(h, v1);
@@ -753,20 +1161,32 @@ function xxHash64(data: Uint8Array, seed?: number | bigint): bigint {
 		h = (s + P5) & MASK64;
 	}
 	h = (h + BigInt(len)) & MASK64;
-	while (i + 8 <= len) {
-		h ^= round(0n, readU64LE(data, i));
-		h = (rotl64(h, 27n) * P1 + P4) & MASK64;
-		i += 8;
+	{
+		const spin44 = (budget44: number): Break | undefined => {
+			if (!(i + 8 <= len)) return BREAK;
+			h ^= round(0n, readU64LE(data, i));
+			h = (rotl64(h, 27n) * P1 + P4) & MASK64;
+			i += 8;
+
+			return budget44 === 0 ? undefined : spin44(budget44 - 1);
+		};
+		unfold(() => spin44(64));
 	}
 	if (i + 4 <= len) {
 		h ^= (BigInt(readU32LE(data, i)) * P1) & MASK64;
 		h = (rotl64(h, 23n) * P2 + P3) & MASK64;
 		i += 4;
 	}
-	while (i < len) {
-		h ^= (BigInt(data[i]!) * P5) & MASK64;
-		h = (rotl64(h, 11n) * P1) & MASK64;
-		i++;
+	{
+		const spin45 = (budget45: number): Break | undefined => {
+			if (!(i < len)) return BREAK;
+			h ^= (BigInt(data[i]!) * P5) & MASK64;
+			h = (rotl64(h, 11n) * P1) & MASK64;
+			i++;
+
+			return budget45 === 0 ? undefined : spin45(budget45 - 1);
+		};
+		unfold(() => spin45(64));
 	}
 	h ^= h >> 33n;
 	h = (h * P2) & MASK64;
@@ -783,15 +1203,26 @@ function murmur32v3(data: Uint8Array, seed?: number | bigint): number {
 	const len = data.length;
 	const blocks = len >>> 2;
 	let i = 0;
-	for (let b = 0; b < blocks; b++) {
-		let k = readU32LE(data, i);
-		i += 4;
-		k = Math.imul(k, c1) >>> 0;
-		k = rotl32(k, 15);
-		k = Math.imul(k, c2) >>> 0;
-		h ^= k;
-		h = rotl32(h, 13);
-		h = (Math.imul(h, 5) + 0xe6546b64) >>> 0;
+	{
+		let cursor23 = 0;
+		const spin46 = (b: number, budget46: number): Break | undefined => {
+			if (!(b < blocks)) return BREAK;
+			let k = readU32LE(data, i);
+			i += 4;
+			k = Math.imul(k, c1) >>> 0;
+			k = rotl32(k, 15);
+			k = Math.imul(k, c2) >>> 0;
+			h ^= k;
+			h = rotl32(h, 13);
+			h = (Math.imul(h, 5) + 0xe6546b64) >>> 0;
+
+			if (budget46 === 0) {
+				cursor23 = b + 1;
+				return;
+			}
+			return spin46(b + 1, budget46 - 1);
+		};
+		unfold(() => spin46(cursor23, 64));
 	}
 	const remaining = len & 3;
 	if (remaining > 0) {
@@ -819,19 +1250,37 @@ function murmur64v2(data: Uint8Array, seed?: number | bigint): bigint {
 	const len = data.length;
 	let h = (normalizeSeed64(seed) ^ ((BigInt(len) * m) & MASK64)) & MASK64;
 	let i = 0;
-	while (i + 8 <= len) {
-		let k = readU64LE(data, i);
-		k = (k * m) & MASK64;
-		k ^= k >> r;
-		k = (k * m) & MASK64;
-		h ^= k;
-		h = (h * m) & MASK64;
-		i += 8;
+	{
+		const spin47 = (budget47: number): Break | undefined => {
+			if (!(i + 8 <= len)) return BREAK;
+			let k = readU64LE(data, i);
+			k = (k * m) & MASK64;
+			k ^= k >> r;
+			k = (k * m) & MASK64;
+			h ^= k;
+			h = (h * m) & MASK64;
+			i += 8;
+
+			return budget47 === 0 ? undefined : spin47(budget47 - 1);
+		};
+		unfold(() => spin47(64));
 	}
 	const remaining = len - i;
 	if (remaining > 0) {
 		let k = 0n;
-		for (let j = remaining - 1; j >= 0; j--) k = (k << 8n) | BigInt(data[i + j]!);
+		{
+			let cursor24 = remaining - 1;
+			const spin48 = (j: number, budget48: number): Break | undefined => {
+				if (!(j >= 0)) return BREAK;
+				k = (k << 8n) | BigInt(data[i + j]!);
+				if (budget48 === 0) {
+					cursor24 = j - 1;
+					return;
+				}
+				return spin48(j - 1, budget48 - 1);
+			};
+			unfold(() => spin48(cursor24, 64));
+		}
 		h ^= k;
 		h = (h * m) & MASK64;
 	}
@@ -873,23 +1322,43 @@ function wyhash(data: Uint8Array, seed?: number | bigint): bigint {
 	} else {
 		let i = 0;
 		if (len >= 48) {
-			while (i + 48 < len) {
-				for (let j = 0; j < 3; j++) {
-					const av = readU64LE(data, i + 16 * j);
-					const bv = readU64LE(data, i + 16 * j + 8);
-					state[j] = wyhashMix((av ^ WYHASH_SECRET[j + 1]!) & MASK64, (bv ^ state[j]!) & MASK64);
-				}
-				i += 48;
+			{
+				const spin50 = (budget49: number): Break | undefined => {
+					if (!(i + 48 < len)) return BREAK;
+					{
+						let j = 0;
+						const spin49 = (budget50: number): Break | undefined => {
+							if (!(j < 3)) return BREAK;
+							const av = readU64LE(data, i + 16 * j);
+							const bv = readU64LE(data, i + 16 * j + 8);
+							state[j] = wyhashMix((av ^ WYHASH_SECRET[j + 1]!) & MASK64, (bv ^ state[j]!) & MASK64);
+
+							j++;
+							return budget50 === 0 ? undefined : spin49(budget50 - 1);
+						};
+						unfold(() => spin49(64));
+					}
+					i += 48;
+
+					return budget49 === 0 ? undefined : spin50(budget49 - 1);
+				};
+				unfold(() => spin50(64));
 			}
 			state[0] = (state[0]! ^ state[1]! ^ state[2]!) & MASK64;
 		}
 		let k = i;
-		while (k + 16 < len) {
-			state[0] = wyhashMix(
-				(readU64LE(data, k) ^ WYHASH_SECRET[1]!) & MASK64,
-				(readU64LE(data, k + 8) ^ state[0]!) & MASK64,
-			);
-			k += 16;
+		{
+			const spin51 = (budget51: number): Break | undefined => {
+				if (!(k + 16 < len)) return BREAK;
+				state[0] = wyhashMix(
+					(readU64LE(data, k) ^ WYHASH_SECRET[1]!) & MASK64,
+					(readU64LE(data, k + 8) ^ state[0]!) & MASK64,
+				);
+				k += 16;
+
+				return budget51 === 0 ? undefined : spin51(budget51 - 1);
+			};
+			unfold(() => spin51(64));
 		}
 		a = readU64LE(data, len - 16);
 		b = readU64LE(data, len - 8);
@@ -983,11 +1452,29 @@ function computeHmac(spec: AlgorithmSpec, key: Uint8Array, message: Uint8Array):
 	const padded = new Uint8Array(spec.blockSize);
 	padded.set(normalizedKey);
 	const inner = new Uint8Array(spec.blockSize + message.length);
-	for (let i = 0; i < spec.blockSize; i++) inner[i] = padded[i]! ^ 0x36;
+	{
+		let i = 0;
+		const spin52 = (budget52: number): Break | undefined => {
+			if (!(i < spec.blockSize)) return BREAK;
+			inner[i] = padded[i]! ^ 0x36;
+			i++;
+			return budget52 === 0 ? undefined : spin52(budget52 - 1);
+		};
+		unfold(() => spin52(64));
+	}
 	inner.set(message, spec.blockSize);
 	const innerHash = spec.digest(inner);
 	const outer = new Uint8Array(spec.blockSize + innerHash.length);
-	for (let i = 0; i < spec.blockSize; i++) outer[i] = padded[i]! ^ 0x5c;
+	{
+		let i = 0;
+		const spin53 = (budget53: number): Break | undefined => {
+			if (!(i < spec.blockSize)) return BREAK;
+			outer[i] = padded[i]! ^ 0x5c;
+			i++;
+			return budget53 === 0 ? undefined : spin53(budget53 - 1);
+		};
+		unfold(() => spin53(64));
+	}
 	outer.set(innerHash, spec.blockSize);
 	return spec.digest(outer);
 }
@@ -995,13 +1482,15 @@ function computeHmac(spec: AlgorithmSpec, key: Uint8Array, message: Uint8Array):
 function concatChunks(chunks: Uint8Array[]): Uint8Array {
 	if (chunks.length === 1) return chunks[0]!;
 	let total = 0;
-	for (const chunk of chunks) total += chunk.length;
+	each(chunks, chunk => {
+		total += chunk.length;
+	});
 	const out = new Uint8Array(total);
 	let offset = 0;
-	for (const chunk of chunks) {
+	each(chunks, chunk => {
 		out.set(chunk, offset);
 		offset += chunk.length;
-	}
+	});
 	return out;
 }
 

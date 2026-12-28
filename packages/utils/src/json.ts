@@ -1,6 +1,8 @@
 /**
  * Try to parse JSON, returning null on failure.
  */
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 export function tryParseJson<T = unknown>(content: string): T | null {
 	try {
 		return JSON.parse(content) as T;
@@ -33,18 +35,37 @@ export function parseJsonStringArray(text: string): string[] | undefined {
  */
 export function jsonContainerEnd(text: string, start: number): number {
 	let depth = 0;
-	for (let index = start; index < text.length; index++) {
-		const code = text.charCodeAt(index);
-		if (code === 0x22) {
-			for (index++; index < text.length; index++) {
-				const inner = text.charCodeAt(index);
-				if (inner === 0x5c) index++;
-				else if (inner === 0x22) break;
+	{
+		let index = start;
+		const spin2 = (budget: number): Returned<number> | Break | undefined => {
+			if (!(index < text.length)) return BREAK;
+			const code = text.charCodeAt(index);
+			if (code === 0x22) {
+				{
+					index++;
+					const spin = (budget2: number): Break | undefined => {
+						if (!(index < text.length)) return BREAK;
+						const inner = text.charCodeAt(index);
+						if (inner === 0x5c) index++;
+						else if (inner === 0x22) return BREAK;
+
+						index++;
+						return budget2 === 0 ? undefined : spin(budget2 - 1);
+					};
+					unfold(() => spin(64));
+				}
+			} else if (code === 0x7b || code === 0x5b) {
+				depth++;
+			} else if ((code === 0x7d || code === 0x5d) && --depth === 0) {
+				return returning(index + 1);
 			}
-		} else if (code === 0x7b || code === 0x5b) {
-			depth++;
-		} else if ((code === 0x7d || code === 0x5d) && --depth === 0) {
-			return index + 1;
+
+			index++;
+			return budget === 0 ? undefined : spin2(budget - 1);
+		};
+		{
+			const walked = unfold(() => spin2(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 	}
 	return -1;
@@ -108,9 +129,9 @@ function stableJsonClone(value: unknown): unknown {
 	if (Array.isArray(value)) return value.map(stableJsonClone);
 	if (value !== null && typeof value === "object") {
 		const sorted = Object.create(null) as Record<string, unknown>;
-		for (const key of Object.keys(value).sort()) {
+		each(Object.keys(value).sort(), key => {
 			sorted[key] = stableJsonClone(Reflect.get(value, key));
-		}
+		});
 		return sorted;
 	}
 	return value;

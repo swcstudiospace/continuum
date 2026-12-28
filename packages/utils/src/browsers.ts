@@ -5,6 +5,7 @@ import * as path from "node:path";
 import { type ArchiveLimits, extractArchive } from "./ar";
 import { withFileLock } from "./file-lock";
 import { isEnoent, pathExists } from "./fs-error";
+import { BREAK, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const CHROME_FOR_TESTING_BASE_URL = "https://storage.googleapis.com/chrome-for-testing-public";
 // Installation is outside browser/Eval operation deadlines, but a stalled CDN
@@ -231,17 +232,20 @@ async function downloadArchive(
 	let downloadedBytes = offset;
 	try {
 		const reader = response.body.getReader();
-		for (;;) {
-			const chunk = await reader.read();
-			if (chunk.done) break;
-			let offset = 0;
-			while (offset < chunk.value.byteLength) {
-				const write = await file.write(chunk.value, offset, chunk.value.byteLength - offset, null);
-				if (write.bytesWritten === 0) throw new Error(`Browser download stalled while writing ${destination}`);
-				offset += write.bytesWritten;
-			}
-			downloadedBytes += chunk.value.byteLength;
-			onProgress?.({ downloadedBytes, totalBytes });
+		{
+			await unfoldAsync(async () => {
+				const chunk = await reader.read();
+				if (chunk.done) return BREAK;
+				let offset = 0;
+				await unfoldAsync(async () => {
+					if (!(offset < chunk.value.byteLength)) return BREAK;
+					const write = await file.write(chunk.value, offset, chunk.value.byteLength - offset, null);
+					if (write.bytesWritten === 0) throw new Error(`Browser download stalled while writing ${destination}`);
+					offset += write.bytesWritten;
+				});
+				downloadedBytes += chunk.value.byteLength;
+				onProgress?.({ downloadedBytes, totalBytes });
+			});
 		}
 	} finally {
 		await file.close();

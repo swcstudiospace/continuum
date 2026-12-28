@@ -10,6 +10,7 @@
 import * as os from "node:os";
 import { Process, type ProcessTerminateOptions } from "@oh-my-pi/pi-natives";
 import type { Spawn, Subprocess } from "bun";
+import { type Break, type Returned, BREAK, each, returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 type InMask = "pipe" | "ignore" | Buffer | Uint8Array | null;
 
@@ -237,16 +238,18 @@ export class ChildProcess<In extends InMask = InMask> {
 			const reader = stderrStream.getReader();
 			this.#pipeReaders.add(reader);
 			try {
-				for (;;) {
-					if (this.#cutoff) {
-						await reader.cancel().catch(() => {});
-						break;
-					}
-					const r = await reader.read();
-					if (r.done) break;
-					this.#stderrChunks?.push(r.value);
-					this.#stderrTail += dec.decode(r.value, { stream: true });
-					trim();
+				{
+					await unfoldAsync(async () => {
+						if (this.#cutoff) {
+							await reader.cancel().catch(() => {});
+							return BREAK;
+						}
+						const r = await reader.read();
+						if (r.done) return BREAK;
+						this.#stderrChunks?.push(r.value);
+						this.#stderrTail += dec.decode(r.value, { stream: true });
+						trim();
+					});
 				}
 			} catch {}
 			this.#pipeReaders.delete(reader);
@@ -469,13 +472,17 @@ export class ChildProcess<In extends InMask = InMask> {
 				}
 				// It launched the command just before the freeze: the first wave
 				// goes to the snapshot taken while it cannot fork.
-				for (const child of children) child.killTree(gracefulMs < 0 ? 9 : 15);
+				each(children, child => {
+					child.killTree(gracefulMs < 0 ? 9 : 15);
+				});
 			} finally {
 				root.killTree(os.constants.signals.SIGCONT);
 			}
 		} else {
 			// The subreaper launches one command; once it has a child, no later launch can escape the snapshot.
-			for (const child of children) child.killTree(gracefulMs < 0 ? 9 : 15);
+			each(children, child => {
+				child.killTree(gracefulMs < 0 ? 9 : 15);
+			});
 		}
 		if (gracefulMs >= 0) {
 			const { promise: graceOver, resolve: endGrace } = Promise.withResolvers<void>();
@@ -493,16 +500,19 @@ export class ChildProcess<In extends InMask = InMask> {
 		try {
 			const deadline = Date.now() + SUBREAPER_KILL_WINDOW_MS;
 			let emptySweeps = 0;
-			while (emptySweeps < 2 && Date.now() < deadline) {
+			await unfoldAsync(async () => {
+				if (!(emptySweeps < 2 && Date.now() < deadline)) return BREAK;
 				const children = root.children();
 				if (children.length === 0) {
 					emptySweeps++;
 				} else {
 					emptySweeps = 0;
-					for (const child of children) child.killTree(9);
+					each(children, child => {
+						child.killTree(9);
+					});
 				}
 				if (emptySweeps < 2) await Bun.sleep(SUBREAPER_KILL_POLL_MS);
-			}
+			});
 		} finally {
 			root.killTree(9);
 		}
@@ -538,14 +548,16 @@ export class ChildProcess<In extends InMask = InMask> {
 		const dec = new TextDecoder();
 		let out = "";
 		try {
-			for (;;) {
-				if (this.#cutoff) {
-					await reader.cancel().catch(() => {});
-					break;
-				}
-				const r = await reader.read();
-				if (r.done) break;
-				out += dec.decode(r.value, { stream: true });
+			{
+				await unfoldAsync(async () => {
+					if (this.#cutoff) {
+						await reader.cancel().catch(() => {});
+						return BREAK;
+					}
+					const r = await reader.read();
+					if (r.done) return BREAK;
+					out += dec.decode(r.value, { stream: true });
+				});
 			}
 		} catch {
 			// A cancelled or failed read keeps whatever was already collected.
@@ -565,15 +577,17 @@ export class ChildProcess<In extends InMask = InMask> {
 		const chunks: Uint8Array[] = [];
 		let length = 0;
 		try {
-			for (;;) {
-				if (this.#cutoff) {
-					await reader.cancel().catch(() => {});
-					break;
-				}
-				const r = await reader.read();
-				if (r.done) break;
-				chunks.push(r.value);
-				length += r.value.byteLength;
+			{
+				await unfoldAsync(async () => {
+					if (this.#cutoff) {
+						await reader.cancel().catch(() => {});
+						return BREAK;
+					}
+					const r = await reader.read();
+					if (r.done) return BREAK;
+					chunks.push(r.value);
+					length += r.value.byteLength;
+				});
 			}
 		} catch {
 			// A cancelled or failed read keeps whatever was already collected.
@@ -585,10 +599,10 @@ export class ChildProcess<In extends InMask = InMask> {
 		}
 		const bytes = new Uint8Array(length);
 		let offset = 0;
-		for (const chunk of chunks) {
+		each(chunks, chunk => {
 			bytes.set(chunk, offset);
 			offset += chunk.byteLength;
-		}
+		});
 		return bytes;
 	}
 
@@ -695,12 +709,16 @@ export class ChildProcess<In extends InMask = InMask> {
 
 	#syncAbortListeners(): void {
 		if (!this.#abortRegistrations) return;
-		for (const sync of this.#abortRegistrations) sync();
+		each(this.#abortRegistrations, sync => {
+			sync();
+		});
 	}
 
 	#cutoffOutput(): void {
 		this.#cutoff = true;
-		for (const reader of this.#pipeReaders) reader.cancel().catch(() => {});
+		each(this.#pipeReaders, reader => {
+			reader.cancel().catch(() => {});
+		});
 	}
 
 	#clearTimeout(): void {
@@ -819,14 +837,28 @@ export function combineSignals(...signals: SignalValue[]): AbortSignal | undefin
 	let timeout: number | undefined;
 
 	let n = 0;
-	for (let i = 0; i < signals.length; i++) {
-		const s = signals[i];
-		if (s instanceof AbortSignal) {
-			if (s.aborted) return s;
-			if (i !== n) signals[n] = s;
-			n++;
-		} else if (typeof s === "number" && s > 0) {
-			timeout = timeout === undefined ? s : Math.min(timeout, s);
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Returned<AbortSignal | undefined> | Break | undefined => {
+			if (!(i < signals.length)) return BREAK;
+			const s = signals[i];
+			if (s instanceof AbortSignal) {
+				if (s.aborted) return returning(s);
+				if (i !== n) signals[n] = s;
+				n++;
+			} else if (typeof s === "number" && s > 0) {
+				timeout = timeout === undefined ? s : Math.min(timeout, s);
+			}
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 	}
 	if (timeout !== undefined) {

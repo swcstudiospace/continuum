@@ -10,6 +10,7 @@ import { withFileLockSync } from "./file-lock";
 import { isEnoent } from "./fs-error";
 import { toError } from "./type-guards";
 import * as logger from "./logger";
+import { type Break, type Returned, BREAK, each, returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const BUSY_MAX_ATTEMPTS = 4;
 const BUSY_BASE_DELAY_MS = 100;
@@ -103,8 +104,8 @@ function unregisterCorruptHandle(dbPath: string, db: Database | undefined): void
 function closePeerCorruptHandles(dbPath: string, own: Database | undefined): void {
 	const handles = pendingCorruptHandles.get(corruptHandleKey(dbPath));
 	if (!handles) return;
-	for (const peer of handles) {
-		if (peer === own) continue;
+	each(handles, peer => {
+		if (peer === own) return;
 		try {
 			peer.close();
 		} catch (error) {
@@ -113,7 +114,7 @@ function closePeerCorruptHandles(dbPath: string, own: Database | undefined): voi
 				error: String(error),
 			});
 		}
-	}
+	});
 }
 
 class SqliteAttemptFailure extends Error {
@@ -198,27 +199,34 @@ async function openWithBusyRetries<T>(
 	initialize: (db: Database) => T | Promise<T>,
 	options: SqliteOpenOptions,
 ): Promise<T> {
-	for (let attempt = 0; ; attempt++) {
-		let db: Database | undefined;
-		const identity = sqliteFileIdentity(dbPath);
-		try {
-			ensureSqliteLockShim();
-			db = openBunDatabase(dbPath);
-			// WAL recovery can bypass the busy handler; both it and retries are needed (#2421).
-			db.run(`PRAGMA busy_timeout = ${getDbBusyTimeoutMs()}`);
-			return await initialize(db);
-		} catch (caught) {
-			const error = options.recoverCorruption ? revealHiddenCorruption(db, caught) : caught;
-			if (options.recoverCorruption && isSqliteCorruptionError(error)) {
-				registerCorruptHandle(dbPath, db);
-				throw new SqliteAttemptFailure(error, identity, { db });
-			}
-			closeFailedDatabase(db, error, identity);
-			if (!isSqliteBusyError(error) || attempt + 1 >= BUSY_MAX_ATTEMPTS) {
-				throw new SqliteAttemptFailure(error, identity);
-			}
-			await Bun.sleep(BUSY_BASE_DELAY_MS * 2 ** attempt);
-		}
+	{
+		let attempt = 0;
+		return (
+			await unfoldAsync(async (): Promise<Returned<T> | undefined> => {
+				let db: Database | undefined;
+				const identity = sqliteFileIdentity(dbPath);
+				try {
+					ensureSqliteLockShim();
+					db = openBunDatabase(dbPath);
+					// WAL recovery can bypass the busy handler; both it and retries are needed (#2421).
+					db.run(`PRAGMA busy_timeout = ${getDbBusyTimeoutMs()}`);
+					return returning(await initialize(db));
+				} catch (caught) {
+					const error = options.recoverCorruption ? revealHiddenCorruption(db, caught) : caught;
+					if (options.recoverCorruption && isSqliteCorruptionError(error)) {
+						registerCorruptHandle(dbPath, db);
+						throw new SqliteAttemptFailure(error, identity, { db });
+					}
+					closeFailedDatabase(db, error, identity);
+					if (!isSqliteBusyError(error) || attempt + 1 >= BUSY_MAX_ATTEMPTS) {
+						throw new SqliteAttemptFailure(error, identity);
+					}
+					await Bun.sleep(BUSY_BASE_DELAY_MS * 2 ** attempt);
+				}
+
+				attempt++;
+			})
+		).value;
 	}
 }
 
@@ -246,18 +254,21 @@ function quarantineCorruptSqliteStore(dbPath: string, db: Database | undefined):
 	const preserved: string[] = [];
 	// Closing a failed WAL connection can truncate its WAL. Copy evidence
 	// before closing, and remove originals only after every copy succeeds.
-	for (const suffix of SQLITE_STORE_SUFFIXES) {
+	each(SQLITE_STORE_SUFFIXES, suffix => {
 		try {
 			fs.chmodSync(`${dbPath}${suffix}`, 0o600);
 			fs.copyFileSync(`${dbPath}${suffix}`, `${backupPath}${suffix}`, fs.constants.COPYFILE_EXCL);
 			preserved.push(suffix);
 		} catch (error) {
-			if (isEnoent(error) && suffix !== "") continue;
+			if (isEnoent(error) && suffix !== "") return;
 			throw error;
 		}
-	}
+	});
 	const releases = quarantineReleases.get(corruptHandleKey(dbPath));
-	if (releases) for (const release of releases) release();
+	if (releases)
+		each(releases, release => {
+			release();
+		});
 	db?.close();
 	// Only Windows refuses to unlink a file another handle still holds. Elsewhere
 	// each peer must keep its own handle until it closes it after adopting the
@@ -268,17 +279,17 @@ function quarantineCorruptSqliteStore(dbPath: string, db: Database | undefined):
 	try {
 		// Remove the main file last so a failed sidecar removal cannot leave
 		// a path at which another startup creates an empty database.
-		for (const suffix of preserved) {
+		each(preserved, suffix => {
 			try {
 				fs.unlinkSync(`${dbPath}${suffix}`);
 				removed.push(suffix);
 			} catch (error) {
 				if (!isEnoent(error)) throw error;
 			}
-		}
+		});
 	} catch (error) {
 		let restored = true;
-		for (const suffix of removed) {
+		each(removed, suffix => {
 			try {
 				fs.copyFileSync(`${backupPath}${suffix}`, `${dbPath}${suffix}`, fs.constants.COPYFILE_EXCL);
 			} catch (rollbackError) {
@@ -289,11 +300,11 @@ function quarantineCorruptSqliteStore(dbPath: string, db: Database | undefined):
 					error: String(rollbackError),
 				});
 			}
-		}
+		});
 		// Every original is back in place, so the copies are redundant; a caller that retries the
 		// quarantine would otherwise leave one full copy of the store per failed attempt.
 		if (restored) {
-			for (const suffix of preserved) {
+			each(preserved, suffix => {
 				try {
 					fs.unlinkSync(`${backupPath}${suffix}`);
 				} catch (cleanupError) {
@@ -302,7 +313,7 @@ function quarantineCorruptSqliteStore(dbPath: string, db: Database | undefined):
 						error: String(cleanupError),
 					});
 				}
-			}
+			});
 		}
 		throw error;
 	}
@@ -391,20 +402,27 @@ export async function initializeSqliteConnection<T>(
 	initialize: (db: Database) => T | Promise<T>,
 ): Promise<T | undefined> {
 	const { db, identity } = connection;
-	for (let attempt = 0; ; attempt++) {
-		const current = sqliteFileIdentity(dbPath);
-		if (identity !== undefined && current !== undefined && identity !== current) return;
-		try {
-			const result = await initialize(db);
-			const after = sqliteFileIdentity(dbPath);
-			if (identity !== undefined && after !== undefined && identity !== after) return;
-			return result;
-		} catch (error) {
-			if (!isSqliteBusyError(error) || attempt + 1 >= BUSY_MAX_ATTEMPTS) {
-				throw annotateSqliteError(error, dbPath);
-			}
-			await Bun.sleep(BUSY_BASE_DELAY_MS * 2 ** attempt);
-		}
+	{
+		let attempt = 0;
+		return (
+			await unfoldAsync(async (): Promise<Returned<T | undefined> | undefined> => {
+				const current = sqliteFileIdentity(dbPath);
+				if (identity !== undefined && current !== undefined && identity !== current) return returning(undefined);
+				try {
+					const result = await initialize(db);
+					const after = sqliteFileIdentity(dbPath);
+					if (identity !== undefined && after !== undefined && identity !== after) return returning(undefined);
+					return returning(result);
+				} catch (error) {
+					if (!isSqliteBusyError(error) || attempt + 1 >= BUSY_MAX_ATTEMPTS) {
+						throw annotateSqliteError(error, dbPath);
+					}
+					await Bun.sleep(BUSY_BASE_DELAY_MS * 2 ** attempt);
+				}
+
+				attempt++;
+			})
+		).value;
 	}
 }
 
@@ -664,113 +682,195 @@ function readSalvageRowidStarts(db: Database, table: string): number[] {
 	const visited = new Set<number>();
 	const starts: number[] = [];
 	let trusted = true;
-	while (pending.length > 0) {
-		const { page, low, high } = pending.pop()!;
-		const start = (page - 1) * pageSize;
-		const end = start + pageSize;
-		// A child link that is out of range, or reaches a page an earlier link
-		// already visited, proves the tree structure itself is damaged: the
-		// separators along the path to it bound the wrong subtrees, so every
-		// bound is voided and the caller recovers unbounded.
-		if (start < 0 || end > image.length || visited.has(page)) {
-			trusted = false;
-			continue;
-		}
-		visited.add(page);
-		const header = start + (page === 1 ? 100 : 0);
-		if (image[header] === 0x0d) {
-			// A leaf that still decodes is validated against its parent range; one
-			// that does not is ordinary damage and voids nothing here.
-			const cells = image.readUInt16BE(header + 3);
-			const contentStart = header + 8 + cells * 2;
-			if (contentStart > end) continue;
-			let min = Number.MAX_SAFE_INTEGER;
-			let max = Number.MIN_SAFE_INTEGER;
-			for (let index = 0; index < cells; index++) {
-				const cell = start + image.readUInt16BE(header + 8 + index * 2);
-				if (cell < contentStart || cell + 2 > end) continue;
-				// Table leaf cell: payload-size varint, then the rowid varint.
-				let offset = cell;
-				for (let consumed = 0; offset < end; consumed++, offset++) {
-					const byte = image[offset]!;
-					if (consumed === 8 || byte < 0x80) {
-						offset++;
-						break;
-					}
-				}
-				let key = 0n;
-				let readable = false;
-				for (let byteIndex = 0; offset < end; byteIndex++, offset++) {
-					const byte = image[offset]!;
-					key = (key << BigInt(byteIndex === 8 ? 8 : 7)) | BigInt(byteIndex === 8 ? byte : byte & 0x7f);
-					if (byteIndex === 8 || byte < 0x80) {
-						readable = true;
-						break;
-					}
-				}
-				if (!readable) continue;
-				const rowid = Number(BigInt.asIntN(64, key));
-				if (Number.isSafeInteger(rowid)) {
-					min = Math.min(min, rowid);
-					max = Math.max(max, rowid);
-				}
+	{
+		const spin7 = (budget: number): Break | undefined => {
+			if (!(pending.length > 0)) return BREAK;
+			const { page, low, high } = pending.pop()!;
+			const start = (page - 1) * pageSize;
+			const end = start + pageSize;
+			// A child link that is out of range, or reaches a page an earlier link
+			// already visited, proves the tree structure itself is damaged: the
+			// separators along the path to it bound the wrong subtrees, so every
+			// bound is voided and the caller recovers unbounded.
+			if (start < 0 || end > image.length || visited.has(page)) {
+				trusted = false;
+				return budget === 0 ? undefined : spin7(budget - 1);
 			}
-			if (min <= max && (min <= low || max > high)) trusted = false;
-			continue;
-		}
-		if (image[header] !== 0x05) continue;
-		const cells = image.readUInt16BE(header + 3);
-		const contentStart = header + 12 + cells * 2;
-		if (contentStart > end) continue;
-		const children: Array<{ page: number; low: number; high: number }> = [];
-		let previous = low;
-		const pageStarts: number[] = [];
-		for (let index = 0; index < cells; index++) {
-			const cell = start + image.readUInt16BE(header + 12 + index * 2);
-			if (cell < contentStart || cell + 5 > end) continue;
-			const child: { page: number; low: number; high: number } = {
-				page: image.readUInt32BE(cell),
-				low: previous,
-				high,
-			};
-			children.push(child);
-			let key = 0n;
-			for (let byteIndex = 0, offset = cell + 4; byteIndex < 9 && offset < end; byteIndex++, offset++) {
-				const byte = image[offset]!;
-				key = (key << BigInt(byteIndex === 8 ? 8 : 7)) | BigInt(byteIndex === 8 ? byte : byte & 0x7f);
-				if (byteIndex === 8 || byte < 0x80) {
-					const rowid = Number(BigInt.asIntN(64, key));
-					if (Number.isSafeInteger(rowid)) {
-						// The separator bounds this child from above and the next child
-						// from below; a key outside this page's own parent range proves
-						// a redirection above it.
-						if (rowid <= low || rowid > high) trusted = false;
-						if (rowid < Number.MAX_SAFE_INTEGER) {
-							child.high = rowid;
-							previous = rowid;
-							pageStarts.push(rowid + 1);
+			visited.add(page);
+			const header = start + (page === 1 ? 100 : 0);
+			if (image[header] === 0x0d) {
+				// A leaf that still decodes is validated against its parent range; one
+				// that does not is ordinary damage and voids nothing here.
+				const cells = image.readUInt16BE(header + 3);
+				const contentStart = header + 8 + cells * 2;
+				if (contentStart > end) return budget === 0 ? undefined : spin7(budget - 1);
+				let min = Number.MAX_SAFE_INTEGER;
+				let max = Number.MIN_SAFE_INTEGER;
+				{
+					let cursor = 0;
+					const spin3 = (index: number, budget2: number): Break | undefined => {
+						if (!(index < cells)) return BREAK;
+						const cell = start + image.readUInt16BE(header + 8 + index * 2);
+						if (cell < contentStart || cell + 2 > end) {
+							if (budget2 === 0) {
+								cursor = index + 1;
+								return;
+							}
+							return spin3(index + 1, budget2 - 1);
 						}
-					}
-					break;
+						// Table leaf cell: payload-size varint, then the rowid varint.
+						let offset = cell;
+						{
+							let consumed = 0;
+							const spin = (budget3: number): Break | undefined => {
+								if (!(offset < end)) return BREAK;
+								const byte = image[offset]!;
+								if (consumed === 8 || byte < 0x80) {
+									offset++;
+									return BREAK;
+								}
+
+								(consumed++, offset++);
+								return budget3 === 0 ? undefined : spin(budget3 - 1);
+							};
+							unfold(() => spin(64));
+						}
+						let key = 0n;
+						let readable = false;
+						{
+							let byteIndex = 0;
+							const spin2 = (budget4: number): Break | undefined => {
+								if (!(offset < end)) return BREAK;
+								const byte = image[offset]!;
+								key = (key << BigInt(byteIndex === 8 ? 8 : 7)) | BigInt(byteIndex === 8 ? byte : byte & 0x7f);
+								if (byteIndex === 8 || byte < 0x80) {
+									readable = true;
+									return BREAK;
+								}
+
+								(byteIndex++, offset++);
+								return budget4 === 0 ? undefined : spin2(budget4 - 1);
+							};
+							unfold(() => spin2(64));
+						}
+						if (!readable) {
+							if (budget2 === 0) {
+								cursor = index + 1;
+								return;
+							}
+							return spin3(index + 1, budget2 - 1);
+						}
+						const rowid = Number(BigInt.asIntN(64, key));
+						if (Number.isSafeInteger(rowid)) {
+							min = Math.min(min, rowid);
+							max = Math.max(max, rowid);
+						}
+
+						if (budget2 === 0) {
+							cursor = index + 1;
+							return;
+						}
+						return spin3(index + 1, budget2 - 1);
+					};
+					unfold(() => spin3(cursor, 64));
 				}
+				if (min <= max && (min <= low || max > high)) trusted = false;
+				return budget === 0 ? undefined : spin7(budget - 1);
 			}
-		}
-		// The rightmost child holds every key above the last separator.
-		children.push({ page: image.readUInt32BE(header + 8), low: previous, high });
-		pending.push(...children);
-		// A valid interior page stores its separator keys in ascending order; a
-		// page that violates the format is itself damaged, and its values must
-		// not be trusted as skip points. Its subtree is still walked — child
-		// pages validate independently — but this page contributes no bounds.
-		let ascending = true;
-		for (let index = 1; index < pageStarts.length; index++) {
-			if (pageStarts[index]! <= pageStarts[index - 1]!) {
-				ascending = false;
-				break;
+			if (image[header] !== 0x05) return budget === 0 ? undefined : spin7(budget - 1);
+			const cells = image.readUInt16BE(header + 3);
+			const contentStart = header + 12 + cells * 2;
+			if (contentStart > end) return budget === 0 ? undefined : spin7(budget - 1);
+			const children: Array<{ page: number; low: number; high: number }> = [];
+			let previous = low;
+			const pageStarts: number[] = [];
+			{
+				let cursor2 = 0;
+				const spin5 = (index: number, budget5: number): Break | undefined => {
+					if (!(index < cells)) return BREAK;
+					const cell = start + image.readUInt16BE(header + 12 + index * 2);
+					if (cell < contentStart || cell + 5 > end) {
+						if (budget5 === 0) {
+							cursor2 = index + 1;
+							return;
+						}
+						return spin5(index + 1, budget5 - 1);
+					}
+					const child: { page: number; low: number; high: number } = {
+						page: image.readUInt32BE(cell),
+						low: previous,
+						high,
+					};
+					children.push(child);
+					let key = 0n;
+					{
+						let byteIndex = 0,
+							offset = cell + 4;
+						const spin4 = (budget6: number): Break | undefined => {
+							if (!(byteIndex < 9 && offset < end)) return BREAK;
+							const byte = image[offset]!;
+							key = (key << BigInt(byteIndex === 8 ? 8 : 7)) | BigInt(byteIndex === 8 ? byte : byte & 0x7f);
+							if (byteIndex === 8 || byte < 0x80) {
+								const rowid = Number(BigInt.asIntN(64, key));
+								if (Number.isSafeInteger(rowid)) {
+									// The separator bounds this child from above and the next child
+									// from below; a key outside this page's own parent range proves
+									// a redirection above it.
+									if (rowid <= low || rowid > high) trusted = false;
+									if (rowid < Number.MAX_SAFE_INTEGER) {
+										child.high = rowid;
+										previous = rowid;
+										pageStarts.push(rowid + 1);
+									}
+								}
+								return BREAK;
+							}
+
+							(byteIndex++, offset++);
+							return budget6 === 0 ? undefined : spin4(budget6 - 1);
+						};
+						unfold(() => spin4(64));
+					}
+
+					if (budget5 === 0) {
+						cursor2 = index + 1;
+						return;
+					}
+					return spin5(index + 1, budget5 - 1);
+				};
+				unfold(() => spin5(cursor2, 64));
 			}
-		}
-		if (ascending) starts.push(...pageStarts);
-		else trusted = false;
+			// The rightmost child holds every key above the last separator.
+			children.push({ page: image.readUInt32BE(header + 8), low: previous, high });
+			pending.push(...children);
+			// A valid interior page stores its separator keys in ascending order; a
+			// page that violates the format is itself damaged, and its values must
+			// not be trusted as skip points. Its subtree is still walked — child
+			// pages validate independently — but this page contributes no bounds.
+			let ascending = true;
+			{
+				let cursor3 = 1;
+				const spin6 = (index: number, budget7: number): Break | undefined => {
+					if (!(index < pageStarts.length)) return BREAK;
+					if (pageStarts[index]! <= pageStarts[index - 1]!) {
+						ascending = false;
+						return BREAK;
+					}
+
+					if (budget7 === 0) {
+						cursor3 = index + 1;
+						return;
+					}
+					return spin6(index + 1, budget7 - 1);
+				};
+				unfold(() => spin6(cursor3, 64));
+			}
+			if (ascending) starts.push(...pageStarts);
+			else trusted = false;
+
+			return budget === 0 ? undefined : spin7(budget - 1);
+		};
+		unfold(() => spin7(64));
 	}
 	// An invalid page also condemns the bounds of the ancestors that enclose its
 	// subtree: a bound derived from them would make the scan resume at their next
@@ -822,40 +922,68 @@ export function readSalvageableRows<T extends object>(db: Database, table: strin
 	let inDamagedRun = false;
 	let starts: number[] | undefined;
 	let nextStart = 0;
-	while (after < Number.MAX_SAFE_INTEGER) {
-		const row = probe(after);
-		if (row === null) break;
-		if (row) {
-			keep(row);
-			after = row.salvage_rowid;
-			inDamagedRun = false;
-			continue;
-		}
-		// Adjacent damaged leaves belong to one region; only a region that
-		// begins after readable rows counts against the cap again.
-		if (!inDamagedRun && ++damaged > SALVAGE_MAX_DAMAGED_REGIONS) break;
-		starts ??= readSalvageRowidStarts(db, table);
-		while (nextStart < starts.length && starts[nextStart]! <= after) nextStart++;
-		// The next interior key bounds the recovery: damage narrower than a
-		// leaf still loses only its own rows, but a probe can no longer jump
-		// across a readable island into the next damaged region.
-		let bad = after;
-		let clear = starts[nextStart] ?? Number.MAX_SAFE_INTEGER;
-		for (let step = 1; after + step < clear; step *= 2) {
-			if (probe(after + step) !== undefined) clear = after + step;
-			else bad = after + step;
-		}
-		while (clear - bad > 1) {
-			const mid = bad + Math.floor((clear - bad) / 2);
-			if (probe(mid) === undefined) bad = mid;
-			else clear = mid;
-		}
-		// An interior key bounds its left subtree inclusively, so seeking past the last
-		// damaged rowid descends into the damage again and `clear` itself is skipped.
-		const boundary = probe(bad, clear);
-		if (boundary) keep(boundary);
-		after = clear;
-		inDamagedRun = clear === (starts[nextStart] ?? Number.MAX_SAFE_INTEGER) && boundary === undefined;
+	{
+		const spin11 = (budget8: number): Break | undefined => {
+			if (!(after < Number.MAX_SAFE_INTEGER)) return BREAK;
+			{
+				const row = probe(after);
+				if (row === null) return BREAK;
+				if (row) {
+					keep(row);
+					after = row.salvage_rowid;
+					inDamagedRun = false;
+					return budget8 === 0 ? undefined : spin11(budget8 - 1);
+				}
+				// Adjacent damaged leaves belong to one region; only a region that
+				// begins after readable rows counts against the cap again.
+				if (!inDamagedRun && ++damaged > SALVAGE_MAX_DAMAGED_REGIONS) return BREAK;
+				starts ??= readSalvageRowidStarts(db, table);
+				{
+					const spin8 = (budget9: number): Break | undefined => {
+						if (!(nextStart < starts!.length && starts![nextStart]! <= after)) return BREAK;
+						nextStart++;
+						return budget9 === 0 ? undefined : spin8(budget9 - 1);
+					};
+					unfold(() => spin8(64));
+				}
+				// The next interior key bounds the recovery: damage narrower than a
+				// leaf still loses only its own rows, but a probe can no longer jump
+				// across a readable island into the next damaged region.
+				let bad = after;
+				let clear = starts[nextStart] ?? Number.MAX_SAFE_INTEGER;
+				{
+					let step = 1;
+					const spin9 = (budget10: number): Break | undefined => {
+						if (!(after + step < clear)) return BREAK;
+						if (probe(after + step) !== undefined) clear = after + step;
+						else bad = after + step;
+
+						step *= 2;
+						return budget10 === 0 ? undefined : spin9(budget10 - 1);
+					};
+					unfold(() => spin9(64));
+				}
+				{
+					const spin10 = (budget11: number): Break | undefined => {
+						if (!(clear - bad > 1)) return BREAK;
+						const mid = bad + Math.floor((clear - bad) / 2);
+						if (probe(mid) === undefined) bad = mid;
+						else clear = mid;
+
+						return budget11 === 0 ? undefined : spin10(budget11 - 1);
+					};
+					unfold(() => spin10(64));
+				}
+				// An interior key bounds its left subtree inclusively, so seeking past the last
+				// damaged rowid descends into the damage again and `clear` itself is skipped.
+				const boundary = probe(bad, clear);
+				if (boundary) keep(boundary);
+				after = clear;
+				inDamagedRun = clear === (starts[nextStart] ?? Number.MAX_SAFE_INTEGER) && boundary === undefined;
+			}
+			return budget8 === 0 ? undefined : spin11(budget8 - 1);
+		};
+		unfold(() => spin11(64));
 	}
 	return rows;
 }

@@ -1,4 +1,6 @@
 import type { TurndownNode } from "./types";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { emit, end, generate } from "@oh-my-pi/pi-continuum/generate";
 
 const VOID_ELEMENTS: Readonly<Record<string, true>> = {
 	AREA: true,
@@ -89,15 +91,45 @@ abstract class HtmlNode implements TurndownNode {
 	get textContent(): string {
 		const parts: string[] = [];
 		const stack: HtmlNode[] = [];
-		for (let index = this.childNodes.length - 1; index >= 0; index--) stack.push(this.childNodes[index]!);
-		while (stack.length > 0) {
-			const node = stack.pop()!;
-			if (node instanceof HtmlText) {
-				parts.push(node.value);
-				continue;
-			}
-			const childNodes = node.childNodes;
-			for (let index = childNodes.length - 1; index >= 0; index--) stack.push(childNodes[index]!);
+		{
+			let cursor2 = this.childNodes.length - 1;
+			const spin = (index: number, budget: number): Break | undefined => {
+				if (!(index >= 0)) return BREAK;
+				stack.push(this.childNodes[index]!);
+				if (budget === 0) {
+					cursor2 = index - 1;
+					return;
+				}
+				return spin(index - 1, budget - 1);
+			};
+			unfold(() => spin(cursor2, 64));
+		}
+		{
+			const spin3 = (budget2: number): Break | undefined => {
+				if (!(stack.length > 0)) return BREAK;
+				const node = stack.pop()!;
+				if (node instanceof HtmlText) {
+					parts.push(node.value);
+					return budget2 === 0 ? undefined : spin3(budget2 - 1);
+				}
+				const childNodes = node.childNodes;
+				{
+					let cursor3 = childNodes.length - 1;
+					const spin2 = (index: number, budget3: number): Break | undefined => {
+						if (!(index >= 0)) return BREAK;
+						stack.push(childNodes[index]!);
+						if (budget3 === 0) {
+							cursor3 = index - 1;
+							return;
+						}
+						return spin2(index - 1, budget3 - 1);
+					};
+					unfold(() => spin2(cursor3, 64));
+				}
+
+				return budget2 === 0 ? undefined : spin3(budget2 - 1);
+			};
+			unfold(() => spin3(64));
 		}
 		return parts.join("");
 	}
@@ -184,88 +216,97 @@ class HtmlFragment extends HtmlNode {
 function parseAttributes(source: string): Map<string, string> {
 	const attributes = new Map<string, string>();
 	const pattern = /([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
-	for (const match of source.matchAll(pattern)) {
+	each(source.matchAll(pattern), match => {
 		const name = match[1]?.toLowerCase();
-		if (!name) continue;
+		if (!name) return;
 		attributes.set(name, decodeEntities(match[2] ?? match[3] ?? match[4] ?? ""));
-	}
+	});
 	return attributes;
 }
 
-function* htmlTokens(html: string): Generator<string> {
+function htmlTokens(html: string): Generator<string> {
 	let cursor = 0;
-	while (cursor < html.length) {
+	/** The token from `cursor` to `next`, moving past it. */
+	const take = (next: number) => {
+		const token = html.slice(cursor, next);
+		cursor = next;
+		return emit(token);
+	};
+	return generate<string>(() => {
+		if (cursor >= html.length) return end();
 		if (html.charAt(cursor) !== "<") {
 			const nextTag = html.indexOf("<", cursor);
-			const end = nextTag < 0 ? html.length : nextTag;
-			yield html.slice(cursor, end);
-			cursor = end;
-			continue;
+			return take(nextTag < 0 ? html.length : nextTag);
 		}
-		if (!/[/!a-z]/i.test(html.charAt(cursor + 1))) {
-			yield "<";
-			cursor++;
-			continue;
-		}
+		if (!/[/!a-z]/i.test(html.charAt(cursor + 1))) return take(cursor + 1);
 		if (html.startsWith("<!--", cursor)) {
 			const commentEnd = html.indexOf("-->", cursor + 4);
-			const end = commentEnd < 0 ? html.length : commentEnd + 3;
-			yield html.slice(cursor, end);
-			cursor = end;
-			continue;
+			return take(commentEnd < 0 ? html.length : commentEnd + 3);
 		}
 		let quote: string | undefined;
 		let tagEnd = cursor + 1;
-		for (; tagEnd < html.length; tagEnd++) {
-			const character = html.charAt(tagEnd);
-			if (quote) {
-				if (character === quote) quote = undefined;
-			} else if (character === '"' || character === "'") {
-				quote = character;
-			} else if (character === ">") {
-				break;
-			}
+		{
+			const spin4 = (budget4: number): Break | undefined => {
+				if (!(tagEnd < html.length)) return BREAK;
+				const character = html.charAt(tagEnd);
+				if (quote) {
+					if (character === quote) quote = undefined;
+				} else if (character === '"' || character === "'") {
+					quote = character;
+				} else if (character === ">") {
+					return BREAK;
+				}
+
+				tagEnd++;
+				return budget4 === 0 ? undefined : spin4(budget4 - 1);
+			};
+			unfold(() => spin4(64));
 		}
-		if (tagEnd >= html.length) {
-			yield "<";
-			cursor++;
-			continue;
-		}
-		yield html.slice(cursor, tagEnd + 1);
-		cursor = tagEnd + 1;
-	}
+		return take(tagEnd >= html.length ? cursor + 1 : tagEnd + 1);
+	});
 }
 
 /** Parse an HTML fragment into the small DOM subset needed by Turndown. */
 export function parseHtmlFragment(html: string): TurndownNode {
 	const root = new HtmlFragment();
 	const stack: HtmlNode[] = [root];
-	for (const token of htmlTokens(html)) {
+	each(htmlTokens(html), token => {
 		const parent = stack[stack.length - 1] ?? root;
-		if (token.startsWith("<!--") || token.startsWith("<!")) continue;
+		if (token.startsWith("<!--") || token.startsWith("<!")) return;
 		if (!token.startsWith("<")) {
 			parent.append(new HtmlText(decodeEntities(token)));
-			continue;
+			return;
 		}
 		const closing = /^<\/\s*([a-z][\w:-]*)[^>]*>$/i.exec(token);
 		if (closing) {
 			const name = closing[1]?.toUpperCase();
-			for (let index = stack.length - 1; index > 0; index--) {
-				if (stack[index]?.nodeName !== name) continue;
-				stack.length = index;
-				break;
+			{
+				let cursor4 = stack.length - 1;
+				const spin5 = (index: number, budget5: number): Break | undefined => {
+					if (!(index > 0)) return BREAK;
+					if (stack[index]?.nodeName !== name) {
+						if (budget5 === 0) {
+							cursor4 = index - 1;
+							return;
+						}
+						return spin5(index - 1, budget5 - 1);
+					}
+					stack.length = index;
+					return BREAK;
+				};
+				unfold(() => spin5(cursor4, 64));
 			}
-			continue;
+			return;
 		}
 		const opening = /^<\s*([a-z][\w:-]*)([\s\S]*?)\/?\s*>$/i.exec(token);
 		if (!opening?.[1]) {
 			parent.append(new HtmlText("<"));
-			continue;
+			return;
 		}
 		const element = new HtmlElement(opening[1], parseAttributes(opening[2] ?? ""));
 		parent.append(element);
 		if (!VOID_ELEMENTS[element.nodeName] && !/\/\s*>$/.test(token)) stack.push(element);
-	}
+	});
 	return root;
 }
 

@@ -1,6 +1,8 @@
 /**
  * Options for {@link TerminalQueryResponder}.
  */
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 export interface TerminalQueryResponderOptions {
 	/**
 	 * The PTY host opens the session with its own cursor-position query
@@ -48,14 +50,25 @@ export class TerminalQueryResponder {
 		let replies = "";
 		let lastEnd = 0;
 		QUERY.lastIndex = 0;
-		for (let match = QUERY.exec(buffer); match !== null; match = QUERY.exec(buffer)) {
-			lastEnd = match.index + match[0].length;
-			const reply = replyFor(match);
-			if (reply === CURSOR_POSITION_REPORT && this.#hostCursorHandshakePending) {
-				this.#hostCursorHandshakePending = false;
-				continue;
-			}
-			replies += reply;
+		{
+			let match = QUERY.exec(buffer);
+			const spin = (budget: number): Break | undefined => {
+				if (!(match !== null)) return BREAK;
+				lastEnd = match.index + match[0].length;
+				const reply = replyFor(match);
+				if (reply === CURSOR_POSITION_REPORT && this.#hostCursorHandshakePending) {
+					this.#hostCursorHandshakePending = false;
+					{
+						match = QUERY.exec(buffer);
+						return budget === 0 ? undefined : spin(budget - 1);
+					}
+				}
+				replies += reply;
+
+				match = QUERY.exec(buffer);
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 		// Keep only a short unmatched trailing escape: a query split across
 		// chunks completes on the next feed, while a long tail is ordinary output

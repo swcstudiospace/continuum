@@ -1,5 +1,6 @@
 import { ArchiveError, toArchiveError } from "../error";
 import { BoundedOutput } from "./bounded-output";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const CLEAR_CODE = 256;
 const FIRST_BLOCK_CODE = 257;
@@ -24,9 +25,20 @@ class LsbCodeReader {
 			return undefined;
 		}
 		let value = 0;
-		for (let bit = 0; bit < width; bit++) {
-			const position = this.#bitPosition + bit;
-			value += ((this.#bytes[position >>> 3]! >>> (position & 7)) & 1) * 2 ** bit;
+		{
+			let cursor = 0;
+			const spin = (bit: number, budget: number): Break | undefined => {
+				if (!(bit < width)) return BREAK;
+				const position = this.#bitPosition + bit;
+				value += ((this.#bytes[position >>> 3]! >>> (position & 7)) & 1) * 2 ** bit;
+
+				if (budget === 0) {
+					cursor = bit + 1;
+					return;
+				}
+				return spin(bit + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 		this.#bitPosition += width;
 		return value;
@@ -47,10 +59,21 @@ class LsbCodeReader {
 	}
 
 	#assertZeroBits(end: number): void {
-		for (let position = this.#bitPosition; position < end; position++) {
-			if (((this.#bytes[position >>> 3]! >>> (position & 7)) & 1) !== 0) {
-				throw new ArchiveError("Invalid non-zero compress (.Z) padding");
-			}
+		{
+			let cursor2 = this.#bitPosition;
+			const spin2 = (position: number, budget2: number): Break | undefined => {
+				if (!(position < end)) return BREAK;
+				if (((this.#bytes[position >>> 3]! >>> (position & 7)) & 1) !== 0) {
+					throw new ArchiveError("Invalid non-zero compress (.Z) padding");
+				}
+
+				if (budget2 === 0) {
+					cursor2 = position + 1;
+					return;
+				}
+				return spin2(position + 1, budget2 - 1);
+			};
+			unfold(() => spin2(cursor2, 64));
 		}
 	}
 }
@@ -86,52 +109,63 @@ function decode(bytes: Uint8Array, maxOutput: number): Uint8Array {
 	let dictionaryHead = blockMode ? FIRST_BLOCK_CODE : 256;
 	let needsPreviousSuffix = false;
 
-	for (;;) {
-		const code = reader.read(width);
-		if (code === undefined) {
-			reader.assertFinalPadding();
-			return output.finish();
-		}
-		if (code >= dictionaryHead) {
-			throw new ArchiveError(`Corrupt compress (.Z) dictionary code ${code}`);
-		}
-		if (blockMode && code === CLEAR_CODE) {
-			reader.alignCodeGroup(width);
-			width = MIN_BITS;
-			dictionaryHead = FIRST_BLOCK_CODE;
-			needsPreviousSuffix = false;
-			continue;
-		}
-
-		let current = code;
-		let stackLength = 0;
-		while (current >= 256) {
-			if (current >= dictionaryHead || stackLength >= stack.length - 1) {
-				throw new ArchiveError("Corrupt compress (.Z) dictionary chain");
+	{
+		const spin4 = (budget3: number): Returned<Uint8Array> | undefined => {
+			const code = reader.read(width);
+			if (code === undefined) {
+				reader.assertFinalPadding();
+				return returning(output.finish());
 			}
-			stack[stackLength++] = suffixes[current]!;
-			current = parents[current]!;
-		}
-		stack[stackLength++] = current;
-
-		if (needsPreviousSuffix) {
-			suffixes[dictionaryHead - 1] = current;
-			if (code === dictionaryHead - 1) {
-				stack[0] = current;
+			if (code >= dictionaryHead) {
+				throw new ArchiveError(`Corrupt compress (.Z) dictionary code ${code}`);
 			}
-		}
-		output.appendReversed(stack, stackLength);
-
-		if (dictionaryHead < dictionaryLimit) {
-			needsPreviousSuffix = true;
-			parents[dictionaryHead++] = code;
-			if (dictionaryHead > 2 ** width && width < maxBits) {
+			if (blockMode && code === CLEAR_CODE) {
 				reader.alignCodeGroup(width);
-				width++;
+				width = MIN_BITS;
+				dictionaryHead = FIRST_BLOCK_CODE;
+				needsPreviousSuffix = false;
+				return budget3 === 0 ? undefined : spin4(budget3 - 1);
 			}
-		} else {
-			needsPreviousSuffix = false;
-		}
+
+			let current = code;
+			let stackLength = 0;
+			{
+				const spin3 = (budget4: number): Break | undefined => {
+					if (!(current >= 256)) return BREAK;
+					if (current >= dictionaryHead || stackLength >= stack.length - 1) {
+						throw new ArchiveError("Corrupt compress (.Z) dictionary chain");
+					}
+					stack[stackLength++] = suffixes[current]!;
+					current = parents[current]!;
+
+					return budget4 === 0 ? undefined : spin3(budget4 - 1);
+				};
+				unfold(() => spin3(64));
+			}
+			stack[stackLength++] = current;
+
+			if (needsPreviousSuffix) {
+				suffixes[dictionaryHead - 1] = current;
+				if (code === dictionaryHead - 1) {
+					stack[0] = current;
+				}
+			}
+			output.appendReversed(stack, stackLength);
+
+			if (dictionaryHead < dictionaryLimit) {
+				needsPreviousSuffix = true;
+				parents[dictionaryHead++] = code;
+				if (dictionaryHead > 2 ** width && width < maxBits) {
+					reader.alignCodeGroup(width);
+					width++;
+				}
+			} else {
+				needsPreviousSuffix = false;
+			}
+
+			return budget3 === 0 ? undefined : spin4(budget3 - 1);
+		};
+		return unfold(() => spin4(64)).value;
 	}
 }
 

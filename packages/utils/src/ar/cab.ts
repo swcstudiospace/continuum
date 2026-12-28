@@ -18,6 +18,7 @@ import {
 import { assertArchivePathBytes, normalizeArchiveEntryPath } from "./paths";
 import type { ByteSource } from "./source";
 import type { ArchiveIndexEntry, FormatReader, MemberSource } from "./types";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const CAB_SIGNATURE = "MSCF";
 const FIXED_HEADER_SIZE = 36;
@@ -66,9 +67,15 @@ function hasSignature(bytes: Uint8Array): boolean {
 function cabChecksum(bytes: Uint8Array, initial = 0): number {
 	let checksum = initial >>> 0;
 	let offset = 0;
-	while (offset + 4 <= bytes.byteLength) {
-		checksum ^= readUInt32LE(bytes, offset);
-		offset += 4;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(offset + 4 <= bytes.byteLength)) return BREAK;
+			checksum ^= readUInt32LE(bytes, offset);
+			offset += 4;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	const remaining = bytes.byteLength - offset;
 	let remainder = 0;
@@ -147,30 +154,41 @@ class CabFolder {
 		const bytes = await readExact(this.#source, description.dataStart, description.dataEnd);
 		let position = 0;
 		let outputSize = 0;
-		for (let block = 0; block < description.blockCount; block++) {
-			if (position + DATA_BLOCK_SIZE + this.#dataReserveSize > bytes.byteLength) {
-				throw new ArchiveError("Invalid CAB archive: truncated CFDATA header");
-			}
-			const compressed = readUInt16LE(bytes, position + 4);
-			const uncompressed = readUInt16LE(bytes, position + 6);
-			if (uncompressed === 0) throw new ArchiveError("Unsupported multi-volume CAB archive: split CFDATA block");
-			if (uncompressed > MAX_DATA_OUTPUT) {
-				throw new ArchiveError(`Invalid CAB archive: CFDATA expands to ${uncompressed} bytes (maximum 32768)`);
-			}
-			const payloadStart = position + DATA_BLOCK_SIZE + this.#dataReserveSize;
-			const payloadEnd = payloadStart + compressed;
-			if (payloadEnd > bytes.byteLength) throw new ArchiveError("Invalid CAB archive: truncated CFDATA payload");
-			const expectedChecksum = readUInt32LE(bytes, position);
-			if (expectedChecksum !== 0) {
-				const payloadChecksum = cabChecksum(bytes.subarray(payloadStart, payloadEnd));
-				const actualChecksum = cabChecksum(bytes.subarray(position + 4, payloadStart), payloadChecksum);
-				if (actualChecksum !== expectedChecksum) {
-					throw new ArchiveError(`Invalid CAB archive: CFDATA block ${block} checksum mismatch`);
+		{
+			let cursor = 0;
+			const spin2 = (block: number, budget2: number): Break | undefined => {
+				if (!(block < description.blockCount)) return BREAK;
+				if (position + DATA_BLOCK_SIZE + this.#dataReserveSize > bytes.byteLength) {
+					throw new ArchiveError("Invalid CAB archive: truncated CFDATA header");
 				}
-			}
-			outputSize += uncompressed;
-			assertInMemorySize(outputSize, this.#limits);
-			position = payloadEnd;
+				const compressed = readUInt16LE(bytes, position + 4);
+				const uncompressed = readUInt16LE(bytes, position + 6);
+				if (uncompressed === 0) throw new ArchiveError("Unsupported multi-volume CAB archive: split CFDATA block");
+				if (uncompressed > MAX_DATA_OUTPUT) {
+					throw new ArchiveError(`Invalid CAB archive: CFDATA expands to ${uncompressed} bytes (maximum 32768)`);
+				}
+				const payloadStart = position + DATA_BLOCK_SIZE + this.#dataReserveSize;
+				const payloadEnd = payloadStart + compressed;
+				if (payloadEnd > bytes.byteLength) throw new ArchiveError("Invalid CAB archive: truncated CFDATA payload");
+				const expectedChecksum = readUInt32LE(bytes, position);
+				if (expectedChecksum !== 0) {
+					const payloadChecksum = cabChecksum(bytes.subarray(payloadStart, payloadEnd));
+					const actualChecksum = cabChecksum(bytes.subarray(position + 4, payloadStart), payloadChecksum);
+					if (actualChecksum !== expectedChecksum) {
+						throw new ArchiveError(`Invalid CAB archive: CFDATA block ${block} checksum mismatch`);
+					}
+				}
+				outputSize += uncompressed;
+				assertInMemorySize(outputSize, this.#limits);
+				position = payloadEnd;
+
+				if (budget2 === 0) {
+					cursor = block + 1;
+					return;
+				}
+				return spin2(block + 1, budget2 - 1);
+			};
+			unfold(() => spin2(cursor, 64));
 		}
 		if (outputSize < description.requiredSize) {
 			throw new ArchiveError("Invalid CAB archive: folder data is shorter than its file table declares");
@@ -180,43 +198,54 @@ class CabFolder {
 		const lzx = description.method === 3 ? new LzxDecoder(description.parameter) : undefined;
 		position = 0;
 		let outputPosition = 0;
-		for (let block = 0; block < description.blockCount; block++) {
-			const compressed = readUInt16LE(bytes, position + 4);
-			const uncompressed = readUInt16LE(bytes, position + 6);
-			const payloadStart = position + DATA_BLOCK_SIZE + this.#dataReserveSize;
-			const payloadEnd = payloadStart + compressed;
-			const payload = bytes.subarray(payloadStart, payloadEnd);
-			let decoded: Uint8Array;
-			if (description.method === 0) {
-				if (compressed !== uncompressed) {
-					throw new ArchiveError("Invalid CAB archive: uncompressed CFDATA sizes do not match");
+		{
+			let cursor2 = 0;
+			const spin3 = (block: number, budget3: number): Break | undefined => {
+				if (!(block < description.blockCount)) return BREAK;
+				const compressed = readUInt16LE(bytes, position + 4);
+				const uncompressed = readUInt16LE(bytes, position + 6);
+				const payloadStart = position + DATA_BLOCK_SIZE + this.#dataReserveSize;
+				const payloadEnd = payloadStart + compressed;
+				const payload = bytes.subarray(payloadStart, payloadEnd);
+				let decoded: Uint8Array;
+				if (description.method === 0) {
+					if (compressed !== uncompressed) {
+						throw new ArchiveError("Invalid CAB archive: uncompressed CFDATA sizes do not match");
+					}
+					decoded = payload;
+				} else if (description.method === 1) {
+					if (payload.byteLength < 2 || payload[0] !== 0x43 || payload[1] !== 0x4b) {
+						throw new ArchiveError("Invalid CAB archive: MSZIP block is missing its CK signature");
+					}
+					try {
+						const dictionary = output.subarray(Math.max(0, outputPosition - MAX_DATA_OUTPUT), outputPosition);
+						decoded = new Uint8Array(
+							getZlib().inflateRawSync(payload.subarray(2), { dictionary, maxOutputLength: uncompressed }),
+						);
+					} catch (error) {
+						throw new ArchiveError(
+							`Invalid CAB archive: MSZIP decompression failed${error instanceof Error ? `: ${error.message}` : ""}`,
+						);
+					}
+				} else {
+					decoded = lzx!.decompressFrame(payload, uncompressed);
 				}
-				decoded = payload;
-			} else if (description.method === 1) {
-				if (payload.byteLength < 2 || payload[0] !== 0x43 || payload[1] !== 0x4b) {
-					throw new ArchiveError("Invalid CAB archive: MSZIP block is missing its CK signature");
-				}
-				try {
-					const dictionary = output.subarray(Math.max(0, outputPosition - MAX_DATA_OUTPUT), outputPosition);
-					decoded = new Uint8Array(
-						getZlib().inflateRawSync(payload.subarray(2), { dictionary, maxOutputLength: uncompressed }),
-					);
-				} catch (error) {
+				if (decoded.byteLength !== uncompressed) {
 					throw new ArchiveError(
-						`Invalid CAB archive: MSZIP decompression failed${error instanceof Error ? `: ${error.message}` : ""}`,
+						`Invalid CAB archive: CFDATA block ${block} produced ${decoded.byteLength} bytes, expected ${uncompressed}`,
 					);
 				}
-			} else {
-				decoded = lzx!.decompressFrame(payload, uncompressed);
-			}
-			if (decoded.byteLength !== uncompressed) {
-				throw new ArchiveError(
-					`Invalid CAB archive: CFDATA block ${block} produced ${decoded.byteLength} bytes, expected ${uncompressed}`,
-				);
-			}
-			output.set(decoded, outputPosition);
-			outputPosition += decoded.byteLength;
-			position = payloadEnd;
+				output.set(decoded, outputPosition);
+				outputPosition += decoded.byteLength;
+				position = payloadEnd;
+
+				if (budget3 === 0) {
+					cursor2 = block + 1;
+					return;
+				}
+				return spin3(block + 1, budget3 - 1);
+			};
+			unfold(() => spin3(cursor2, 64));
 		}
 		return output;
 	}
@@ -293,28 +322,39 @@ async function readCabArchive(source: ByteSource, options: Parameters<FormatRead
 	assertIndexSize(folderTableEnd, options.limits, "CAB header");
 	const header = await readExact(source, 0, folderTableEnd, cabinetSize);
 	const descriptions: CabFolderDescription[] = [];
-	for (let index = 0; index < folderCount; index++) {
-		const offset = folderTableOffset + index * folderRecordSize;
-		const type = readUInt16LE(header, offset + 6);
-		descriptions.push({
-			dataStart: readUInt32LE(header, offset),
-			dataEnd: cabinetSize,
-			blockCount: readUInt16LE(header, offset + 4),
-			method: type & 0x000f,
-			parameter: type >>> 8,
-			requiredSize: 0,
-		});
+	{
+		let cursor3 = 0;
+		const spin4 = (index: number, budget4: number): Break | undefined => {
+			if (!(index < folderCount)) return BREAK;
+			const offset = folderTableOffset + index * folderRecordSize;
+			const type = readUInt16LE(header, offset + 6);
+			descriptions.push({
+				dataStart: readUInt32LE(header, offset),
+				dataEnd: cabinetSize,
+				blockCount: readUInt16LE(header, offset + 4),
+				method: type & 0x000f,
+				parameter: type >>> 8,
+				requiredSize: 0,
+			});
+
+			if (budget4 === 0) {
+				cursor3 = index + 1;
+				return;
+			}
+			return spin4(index + 1, budget4 - 1);
+		};
+		unfold(() => spin4(cursor3, 64));
 	}
-	for (const description of descriptions) {
+	each(descriptions, description => {
 		if (description.dataStart < folderTableEnd || description.dataStart > cabinetSize) {
 			throw new ArchiveError("Invalid CAB archive: CFFOLDER data offset is out of bounds");
 		}
-		for (const candidate of descriptions) {
+		each(descriptions, candidate => {
 			if (candidate.dataStart > description.dataStart && candidate.dataStart < description.dataEnd) {
 				description.dataEnd = candidate.dataStart;
 			}
-		}
-	}
+		});
+	});
 	const firstDataOffset = descriptions.reduce(
 		(minimum, description) => Math.min(minimum, description.dataStart),
 		cabinetSize,
@@ -326,44 +366,64 @@ async function readCabArchive(source: ByteSource, options: Parameters<FormatRead
 	const folders = descriptions.map(description => new CabFolder(source, description, dataReserveSize, options.limits));
 	const entries: ArchiveIndexEntry[] = [];
 	let position = 0;
-	for (let index = 0; index < fileCount; index++) {
-		if (position + 16 > fileTable.byteLength) throw new ArchiveError("Invalid CAB archive: truncated CFFILE entry");
-		const size = readUInt32LE(fileTable, position);
-		const folderOffset = readUInt32LE(fileTable, position + 4);
-		const folderIndex = readUInt16LE(fileTable, position + 8);
-		const date = readUInt16LE(fileTable, position + 10);
-		const time = readUInt16LE(fileTable, position + 12);
-		const attributes = readUInt16LE(fileTable, position + 14);
-		position += 16;
-		const nameEnd = fileTable.indexOf(0, position);
-		if (nameEnd < 0) throw new ArchiveError("Invalid CAB archive: unterminated CFFILE name");
-		const nameBytes = fileTable.subarray(position, nameEnd);
-		if (nameBytes.byteLength > 256) throw new ArchiveError("Invalid CAB archive: CFFILE name exceeds 256 bytes");
-		assertArchivePathBytes(nameBytes.byteLength, "member path", options.limits.maxPathBytes);
-		position = nameEnd + 1;
-		if (folderIndex >= 0xfffd) throw new ArchiveError("Unsupported multi-volume CAB archive: continued file");
-		if (folderIndex >= folders.length)
-			throw new ArchiveError("Invalid CAB archive: CFFILE references a missing folder");
-		const rawName = decodeName(nameBytes, (attributes & ATTRIBUTE_UTF8_NAME) !== 0);
-		assertArchiveMemberSizeField(size, rawName);
-		const end = folderOffset + size;
-		if (!Number.isSafeInteger(end)) throw new ArchiveError("Invalid CAB archive: CFFILE range is too large");
-		if (end > descriptions[folderIndex]!.requiredSize) descriptions[folderIndex]!.requiredSize = end;
-		const path = normalizeArchiveEntryPath(rawName);
-		if (!path) continue;
-		const isDirectory = (attributes & ATTRIBUTE_DIRECTORY) !== 0;
-		entries.push({
-			path,
-			isDirectory,
-			size,
-			mtimeMs: dosTimestamp(date, time),
-			mode: modeFromAttributes(attributes, isDirectory),
-			storage: isDirectory
-				? undefined
-				: { type: "member", source: new CabMemberSource(folders[folderIndex]!, folderOffset, size) },
-		});
+	{
+		let cursor4 = 0;
+		const spin5 = (index: number, budget5: number): Break | undefined => {
+			if (!(index < fileCount)) return BREAK;
+			if (position + 16 > fileTable.byteLength)
+				throw new ArchiveError("Invalid CAB archive: truncated CFFILE entry");
+			const size = readUInt32LE(fileTable, position);
+			const folderOffset = readUInt32LE(fileTable, position + 4);
+			const folderIndex = readUInt16LE(fileTable, position + 8);
+			const date = readUInt16LE(fileTable, position + 10);
+			const time = readUInt16LE(fileTable, position + 12);
+			const attributes = readUInt16LE(fileTable, position + 14);
+			position += 16;
+			const nameEnd = fileTable.indexOf(0, position);
+			if (nameEnd < 0) throw new ArchiveError("Invalid CAB archive: unterminated CFFILE name");
+			const nameBytes = fileTable.subarray(position, nameEnd);
+			if (nameBytes.byteLength > 256) throw new ArchiveError("Invalid CAB archive: CFFILE name exceeds 256 bytes");
+			assertArchivePathBytes(nameBytes.byteLength, "member path", options.limits.maxPathBytes);
+			position = nameEnd + 1;
+			if (folderIndex >= 0xfffd) throw new ArchiveError("Unsupported multi-volume CAB archive: continued file");
+			if (folderIndex >= folders.length)
+				throw new ArchiveError("Invalid CAB archive: CFFILE references a missing folder");
+			const rawName = decodeName(nameBytes, (attributes & ATTRIBUTE_UTF8_NAME) !== 0);
+			assertArchiveMemberSizeField(size, rawName);
+			const end = folderOffset + size;
+			if (!Number.isSafeInteger(end)) throw new ArchiveError("Invalid CAB archive: CFFILE range is too large");
+			if (end > descriptions[folderIndex]!.requiredSize) descriptions[folderIndex]!.requiredSize = end;
+			const path = normalizeArchiveEntryPath(rawName);
+			if (!path) {
+				if (budget5 === 0) {
+					cursor4 = index + 1;
+					return;
+				}
+				return spin5(index + 1, budget5 - 1);
+			}
+			const isDirectory = (attributes & ATTRIBUTE_DIRECTORY) !== 0;
+			entries.push({
+				path,
+				isDirectory,
+				size,
+				mtimeMs: dosTimestamp(date, time),
+				mode: modeFromAttributes(attributes, isDirectory),
+				storage: isDirectory
+					? undefined
+					: { type: "member", source: new CabMemberSource(folders[folderIndex]!, folderOffset, size) },
+			});
+
+			if (budget5 === 0) {
+				cursor4 = index + 1;
+				return;
+			}
+			return spin5(index + 1, budget5 - 1);
+		};
+		unfold(() => spin5(cursor4, 64));
 	}
-	for (const description of descriptions) assertInMemorySize(description.requiredSize, options.limits);
+	each(descriptions, description => {
+		assertInMemorySize(description.requiredSize, options.limits);
+	});
 	return entries;
 }
 

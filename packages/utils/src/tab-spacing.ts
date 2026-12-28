@@ -5,6 +5,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { isFsError } from "./fs-error";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export const MIN_TAB_WIDTH = 1;
 export const MAX_TAB_WIDTH = 16;
@@ -99,10 +100,13 @@ function matchesEditorConfigPattern(pattern: string, relativePath: string): bool
 		? [buildGlobPattern(normalized, false)]
 		: [buildGlobPattern(normalized, false), buildGlobPattern(normalized, true)];
 
-	for (const p of candidates) {
-		if (globMatches(p, relativePath)) {
-			return true;
-		}
+	{
+		const walked = first(candidates, (p): Returned<boolean> | undefined => {
+			if (globMatches(p, relativePath)) {
+				return returning(true);
+			}
+		});
+		if (walked) return walked.value;
 	}
 	return false;
 }
@@ -111,37 +115,37 @@ function parseEditorConfigFile(content: string): ParsedEditorConfig {
 	const parsed: ParsedEditorConfig = { root: false, sections: [] };
 	let currentSectionIdx: number | undefined;
 
-	for (const rawLine of content.split(/\n/)) {
+	each(content.split(/\n/), rawLine => {
 		const line = rawLine.trim();
-		if (line === "") continue;
-		if (line.startsWith("#") || line.startsWith(";")) continue;
+		if (line === "") return;
+		if (line.startsWith("#") || line.startsWith(";")) return;
 
 		if (line.startsWith("[") && line.endsWith("]") && line.length >= 2) {
 			const secPattern = line.slice(1, -1).trim();
 			if (secPattern === "") {
 				currentSectionIdx = undefined;
-				continue;
+				return;
 			}
 			parsed.sections.push({ pattern: secPattern, properties: new Map() });
 			currentSectionIdx = parsed.sections.length - 1;
-			continue;
+			return;
 		}
 
 		const eq = line.indexOf("=");
-		if (eq === -1) continue;
+		if (eq === -1) return;
 		const key = line.slice(0, eq).trim().toLowerCase();
 		const value = line
 			.slice(eq + 1)
 			.trim()
 			.toLowerCase();
-		if (key === "") continue;
+		if (key === "") return;
 
 		if (currentSectionIdx !== undefined) {
 			parsed.sections[currentSectionIdx]!.properties.set(key, value);
 		} else if (key === "root") {
 			parsed.root = value === "true";
 		}
-	}
+	});
 
 	return parsed;
 }
@@ -196,21 +200,26 @@ function collectEditorConfigChain(startDir: string): ChainEntry[] {
 
 	const chain: ChainEntry[] = [];
 	let cursor = key;
-	for (;;) {
-		const configPath = path.join(cursor, EDITORCONFIG_NAME);
-		const parsed = parseCachedEditorConfig(configPath);
-		if (parsed !== undefined) {
-			chain.push({ dir: cursor, parsed });
-			if (parsed.root) {
-				break;
+	{
+		const spin = (budget: number): Break | undefined => {
+			const configPath = path.join(cursor, EDITORCONFIG_NAME);
+			const parsed = parseCachedEditorConfig(configPath);
+			if (parsed !== undefined) {
+				chain.push({ dir: cursor, parsed });
+				if (parsed.root) {
+					return BREAK;
+				}
 			}
-		}
 
-		const parent = path.dirname(cursor);
-		if (parent === cursor) {
-			break;
-		}
-		cursor = parent;
+			const parent = path.dirname(cursor);
+			if (parent === cursor) {
+				return BREAK;
+			}
+			cursor = parent;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 
 	chain.reverse();
@@ -226,11 +235,11 @@ function resolveEditorConfigMatch(absoluteFile: string): EditorConfigMatch | und
 	}
 
 	const match: EditorConfigMatch = {};
-	for (const { dir, parsed } of chain) {
+	each(chain, ({ dir, parsed }) => {
 		const relativePath = relativePathUnified(dir, absoluteFile);
-		for (const section of parsed.sections) {
+		each(parsed.sections, section => {
 			if (!matchesEditorConfigPattern(section.pattern, relativePath)) {
-				continue;
+				return;
 			}
 
 			// `unset` clears a value set by an earlier section or a parent
@@ -265,8 +274,8 @@ function resolveEditorConfigMatch(absoluteFile: string): EditorConfigMatch | und
 					match.tabWidth = tw;
 				}
 			}
-		}
-	}
+		});
+	});
 
 	if (match.indentStyle === undefined && match.indentSize === undefined && match.tabWidth === undefined) {
 		return undefined;
@@ -275,10 +284,13 @@ function resolveEditorConfigMatch(absoluteFile: string): EditorConfigMatch | und
 }
 
 function hasOverlongPathComponent(filePath: string): boolean {
-	for (const part of filePath.split(/[\\/]/)) {
-		if (part.length > 0 && Buffer.byteLength(part) > NAME_MAX_BYTES) {
-			return true;
-		}
+	{
+		const walked1 = first(filePath.split(/[\\/]/), (part): Returned<boolean> | undefined => {
+			if (part.length > 0 && Buffer.byteLength(part) > NAME_MAX_BYTES) {
+				return returning(true);
+			}
+		});
+		if (walked1) return walked1.value;
 	}
 	return false;
 }

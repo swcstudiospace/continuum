@@ -6,6 +6,7 @@ import { readInt32LE, writeUInt32LE } from "../bytes";
 import { crc32 } from "../checksums";
 import { ArchiveError } from "../error";
 import { RarBits } from "./bit-reader";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const MAIN_SIZE = 299;
 const DIST_SIZE = 60;
@@ -24,13 +25,35 @@ const DIST_BITS = new Uint8Array(DIST_SIZE);
 	const counts = [4, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 14, 0, 12];
 	let distance = 0;
 	let slot = 0;
-	for (let bits = 0; bits < counts.length; bits++) {
-		for (let count = 0; count < counts[bits]!; count++) {
-			DIST_BASE[slot] = distance;
-			DIST_BITS[slot] = bits;
-			distance += 2 ** bits;
-			slot++;
-		}
+	{
+		let cursor = 0;
+		const spin2 = (bits: number, budget: number): Break | undefined => {
+			if (!(bits < counts.length)) return BREAK;
+			{
+				let cursor2 = 0;
+				const spin = (count: number, budget2: number): Break | undefined => {
+					if (!(count < counts[bits]!)) return BREAK;
+					DIST_BASE[slot] = distance;
+					DIST_BITS[slot] = bits;
+					distance += 2 ** bits;
+					slot++;
+
+					if (budget2 === 0) {
+						cursor2 = count + 1;
+						return;
+					}
+					return spin(count + 1, budget2 - 1);
+				};
+				unfold(() => spin(cursor2, 64));
+			}
+
+			if (budget === 0) {
+				cursor = bits + 1;
+				return;
+			}
+			return spin2(bits + 1, budget - 1);
+		};
+		unfold(() => spin2(cursor, 64));
 	}
 }
 
@@ -47,22 +70,52 @@ class Huffman {
 
 	build(lengths: Uint8Array, offset: number, size: number): void {
 		this.#counts.fill(0);
-		for (let i = 0; i < size; i++) {
-			const length = lengths[offset + i]! & 15;
-			if (length !== 0) this.#counts[length]++;
+		{
+			let cursor3 = 0;
+			const spin3 = (i: number, budget3: number): Break | undefined => {
+				if (!(i < size)) return BREAK;
+				const length = lengths[offset + i]! & 15;
+				if (length !== 0) this.#counts[length]++;
+
+				if (budget3 === 0) {
+					cursor3 = i + 1;
+					return;
+				}
+				return spin3(i + 1, budget3 - 1);
+			};
+			unfold(() => spin3(cursor3, 64));
 		}
 		let code = 0;
 		let symbolPosition = 0;
-		for (let bits = 1; bits <= 15; bits++) {
-			code = (code + this.#counts[bits - 1]!) << 1;
-			this.#firstCode[bits] = code;
-			this.#firstSymbol[bits] = symbolPosition;
-			symbolPosition += this.#counts[bits]!;
+		{
+			let bits = 1;
+			const spin4 = (budget4: number): Break | undefined => {
+				if (!(bits <= 15)) return BREAK;
+				code = (code + this.#counts[bits - 1]!) << 1;
+				this.#firstCode[bits] = code;
+				this.#firstSymbol[bits] = symbolPosition;
+				symbolPosition += this.#counts[bits]!;
+
+				bits++;
+				return budget4 === 0 ? undefined : spin4(budget4 - 1);
+			};
+			unfold(() => spin4(64));
 		}
 		const next = this.#firstSymbol.slice();
-		for (let symbol = 0; symbol < size; symbol++) {
-			const length = lengths[offset + symbol]! & 15;
-			if (length !== 0) this.#symbols[next[length]++] = symbol;
+		{
+			let cursor4 = 0;
+			const spin5 = (symbol: number, budget5: number): Break | undefined => {
+				if (!(symbol < size)) return BREAK;
+				const length = lengths[offset + symbol]! & 15;
+				if (length !== 0) this.#symbols[next[length]++] = symbol;
+
+				if (budget5 === 0) {
+					cursor4 = symbol + 1;
+					return;
+				}
+				return spin5(symbol + 1, budget5 - 1);
+			};
+			unfold(() => spin5(cursor4, 64));
 		}
 		this.#ready = symbolPosition !== 0;
 	}
@@ -70,10 +123,25 @@ class Huffman {
 	decode(bits: RarBits): number {
 		if (!this.#ready) corrupt("empty Huffman table");
 		let code = 0;
-		for (let length = 1; length <= 15; length++) {
-			code = (code << 1) | bits.read(1);
-			const index = code - this.#firstCode[length]!;
-			if (index >= 0 && index < this.#counts[length]!) return this.#symbols[this.#firstSymbol[length]! + index]!;
+		{
+			let cursor5 = 1;
+			const spin6 = (length: number, budget6: number): Returned<number> | Break | undefined => {
+				if (!(length <= 15)) return BREAK;
+				code = (code << 1) | bits.read(1);
+				const index = code - this.#firstCode[length]!;
+				if (index >= 0 && index < this.#counts[length]!)
+					return returning(this.#symbols[this.#firstSymbol[length]! + index]!);
+
+				if (budget6 === 0) {
+					cursor5 = length + 1;
+					return;
+				}
+				return spin6(length + 1, budget6 - 1);
+			};
+			{
+				const walked = unfold(() => spin6(cursor5, 64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
+			}
 		}
 		corrupt("invalid Huffman symbol");
 	}
@@ -160,7 +228,16 @@ export class Rar4Decoder {
 		const copyMatch = (distance: number, length: number): void => {
 			if (distance <= 0 || distance > dictionarySize || distance > outputPosition) corrupt("invalid LZ distance");
 			length = Math.min(length, outputEnd - outputPosition);
-			for (let i = 0; i < length; i++) output[outputPosition + i] = output[outputPosition + i - distance]!;
+			{
+				let i = 0;
+				const spin7 = (budget7: number): Break | undefined => {
+					if (!(i < length)) return BREAK;
+					output[outputPosition + i] = output[outputPosition + i - distance]!;
+					i++;
+					return budget7 === 0 ? undefined : spin7(budget7 - 1);
+				};
+				unfold(() => spin7(64));
+			}
 			outputPosition += length;
 		};
 		const rememberDistance = (distance: number): void => {
@@ -175,7 +252,16 @@ export class Rar4Decoder {
 			if (size === 7) size = bits.read(8) + 7;
 			else if (size === 8) size = bits.read(16);
 			const code = new Uint8Array(size);
-			for (let index = 0; index < size; index++) code[index] = bits.read(8);
+			{
+				let index = 0;
+				const spin8 = (budget8: number): Break | undefined => {
+					if (!(index < size)) return BREAK;
+					code[index] = bits.read(8);
+					index++;
+					return budget8 === 0 ? undefined : spin8(budget8 - 1);
+				};
+				unfold(() => spin8(64));
+			}
 			const vm = new VmBits(code);
 			let filterPosition: number;
 			if ((firstByte & 0x80) !== 0) {
@@ -199,15 +285,32 @@ export class Rar4Decoder {
 			registers[4] = blockSize;
 			if ((firstByte & 0x10) !== 0) {
 				const mask = vm.read(7);
-				for (let register = 0; register < 7; register++) {
-					if ((mask & (1 << register)) !== 0) registers[register] = vm.readData();
+				{
+					let register = 0;
+					const spin9 = (budget9: number): Break | undefined => {
+						if (!(register < 7)) return BREAK;
+						if ((mask & (1 << register)) !== 0) registers[register] = vm.readData();
+
+						register++;
+						return budget9 === 0 ? undefined : spin9(budget9 - 1);
+					};
+					unfold(() => spin9(64));
 				}
 			}
 			let type: number;
 			if (isNew) {
 				const programSize = vm.readData();
 				const program = new Uint8Array(programSize);
-				for (let index = 0; index < programSize; index++) program[index] = vm.read(8);
+				{
+					let index = 0;
+					const spin10 = (budget10: number): Break | undefined => {
+						if (!(index < programSize)) return BREAK;
+						program[index] = vm.read(8);
+						index++;
+						return budget10 === 0 ? undefined : spin10(budget10 - 1);
+					};
+					unfold(() => spin10(64));
+				}
 				type = identifyFilter(program);
 				this.#filterTypes.push(type);
 				this.#filterLengths.push(blockSize);
@@ -225,70 +328,85 @@ export class Rar4Decoder {
 		};
 
 		readTables();
-		while (outputPosition < outputEnd) {
-			const symbol = main.decode(bits);
-			if (symbol < 256) {
-				output[outputPosition++] = symbol;
-			} else if (symbol >= 271) {
-				const slot = symbol - 271;
-				let length = LEN_BASE[slot]! + 3 + bits.read(LEN_BITS[slot]!);
-				const distanceSlot = distanceDecoder.decode(bits);
-				let distance = DIST_BASE[distanceSlot]! + 1;
-				const extraBits = DIST_BITS[distanceSlot]!;
-				if (extraBits !== 0) {
-					if (distanceSlot > 9) {
-						if (extraBits > 4) distance += bits.read(extraBits - 4) * 16;
-						if (this.#lowDistanceRepeats > 0) {
-							this.#lowDistanceRepeats--;
-							distance += this.#previousLowDistance;
-						} else {
-							const low = lowDistanceDecoder.decode(bits);
-							if (low === 16) {
-								this.#lowDistanceRepeats = 15;
+		{
+			const spin12 = (budget11: number): Break | undefined => {
+				if (!(outputPosition < outputEnd)) return BREAK;
+				const symbol = main.decode(bits);
+				if (symbol < 256) {
+					output[outputPosition++] = symbol;
+				} else if (symbol >= 271) {
+					const slot = symbol - 271;
+					let length = LEN_BASE[slot]! + 3 + bits.read(LEN_BITS[slot]!);
+					const distanceSlot = distanceDecoder.decode(bits);
+					let distance = DIST_BASE[distanceSlot]! + 1;
+					const extraBits = DIST_BITS[distanceSlot]!;
+					if (extraBits !== 0) {
+						if (distanceSlot > 9) {
+							if (extraBits > 4) distance += bits.read(extraBits - 4) * 16;
+							if (this.#lowDistanceRepeats > 0) {
+								this.#lowDistanceRepeats--;
 								distance += this.#previousLowDistance;
 							} else {
-								distance += low;
-								this.#previousLowDistance = low;
+								const low = lowDistanceDecoder.decode(bits);
+								if (low === 16) {
+									this.#lowDistanceRepeats = 15;
+									distance += this.#previousLowDistance;
+								} else {
+									distance += low;
+									this.#previousLowDistance = low;
+								}
 							}
-						}
-					} else distance += bits.read(extraBits);
-				}
-				if (distance >= 0x2000) length++;
-				if (distance >= 0x40000) length++;
-				rememberDistance(distance);
-				this.#lastDistance = distance;
-				this.#lastLength = length;
-				copyMatch(distance, length);
-			} else if (symbol === 256) {
-				if (bits.read(1) !== 0) {
-					readTables();
+						} else distance += bits.read(extraBits);
+					}
+					if (distance >= 0x2000) length++;
+					if (distance >= 0x40000) length++;
+					rememberDistance(distance);
+					this.#lastDistance = distance;
+					this.#lastLength = length;
+					copyMatch(distance, length);
+				} else if (symbol === 256) {
+					if (bits.read(1) !== 0) {
+						readTables();
+					} else {
+						const newTable = bits.read(1) !== 0;
+						if (newTable) readTables();
+						return BREAK;
+					}
+				} else if (symbol === 257) {
+					readFilter();
+				} else if (symbol === 258) {
+					if (this.#lastLength !== 0) copyMatch(this.#lastDistance, this.#lastLength);
+				} else if (symbol < 263) {
+					const index = symbol - 259;
+					const distance = this.#oldDistances[index]!;
+					{
+						let i = index;
+						const spin11 = (budget12: number): Break | undefined => {
+							if (!(i > 0)) return BREAK;
+							this.#oldDistances[i] = this.#oldDistances[i - 1]!;
+							i--;
+							return budget12 === 0 ? undefined : spin11(budget12 - 1);
+						};
+						unfold(() => spin11(64));
+					}
+					this.#oldDistances[0] = distance;
+					const slot = lengthDecoder.decode(bits);
+					const length = LEN_BASE[slot]! + 2 + bits.read(LEN_BITS[slot]!);
+					this.#lastDistance = distance;
+					this.#lastLength = length;
+					copyMatch(distance, length);
 				} else {
-					const newTable = bits.read(1) !== 0;
-					if (newTable) readTables();
-					break;
+					const slot = symbol - 263;
+					const distance = SHORT_DIST_BASE[slot]! + 1 + bits.read(SHORT_DIST_BITS[slot]!);
+					rememberDistance(distance);
+					this.#lastDistance = distance;
+					this.#lastLength = 2;
+					copyMatch(distance, 2);
 				}
-			} else if (symbol === 257) {
-				readFilter();
-			} else if (symbol === 258) {
-				if (this.#lastLength !== 0) copyMatch(this.#lastDistance, this.#lastLength);
-			} else if (symbol < 263) {
-				const index = symbol - 259;
-				const distance = this.#oldDistances[index]!;
-				for (let i = index; i > 0; i--) this.#oldDistances[i] = this.#oldDistances[i - 1]!;
-				this.#oldDistances[0] = distance;
-				const slot = lengthDecoder.decode(bits);
-				const length = LEN_BASE[slot]! + 2 + bits.read(LEN_BITS[slot]!);
-				this.#lastDistance = distance;
-				this.#lastLength = length;
-				copyMatch(distance, length);
-			} else {
-				const slot = symbol - 263;
-				const distance = SHORT_DIST_BASE[slot]! + 1 + bits.read(SHORT_DIST_BITS[slot]!);
-				rememberDistance(distance);
-				this.#lastDistance = distance;
-				this.#lastLength = 2;
-				copyMatch(distance, 2);
-			}
+
+				return budget11 === 0 ? undefined : spin12(budget11 - 1);
+			};
+			unfold(() => spin12(64));
 		}
 		if (outputPosition !== outputEnd)
 			corrupt(`decompressed size mismatch (${outputPosition - outputStart} != ${unpackedSize})`);
@@ -309,14 +427,21 @@ class VmBits {
 
 	read(count: number): number {
 		let value = 0;
-		for (let left = count; left > 0;) {
-			const bytePosition = this.#position >>> 3;
-			if (bytePosition >= this.#bytes.byteLength) corrupt("truncated RarVM code");
-			const bitPosition = this.#position & 7;
-			const take = Math.min(left, 8 - bitPosition);
-			value = value * 2 ** take + ((this.#bytes[bytePosition]! >>> (8 - bitPosition - take)) & (2 ** take - 1));
-			this.#position += take;
-			left -= take;
+		{
+			let left = count;
+			const spin13 = (budget13: number): Break | undefined => {
+				if (!(left > 0)) return BREAK;
+				const bytePosition = this.#position >>> 3;
+				if (bytePosition >= this.#bytes.byteLength) corrupt("truncated RarVM code");
+				const bitPosition = this.#position & 7;
+				const take = Math.min(left, 8 - bitPosition);
+				value = value * 2 ** take + ((this.#bytes[bytePosition]! >>> (8 - bitPosition - take)) & (2 ** take - 1));
+				this.#position += take;
+				left -= take;
+
+				return budget13 === 0 ? undefined : spin13(budget13 - 1);
+			};
+			unfold(() => spin13(64));
 		}
 		return value;
 	}
@@ -347,67 +472,132 @@ function identifyFilter(program: Uint8Array): number {
 }
 
 function applyFilters(output: Uint8Array, filters: PendingFilter[]): void {
-	for (const filter of filters) {
+	each(filters, filter => {
 		const data = output.subarray(filter.start, filter.start + filter.size);
 		if (filter.type === 6) {
 			const source = data.slice();
 			let sourcePosition = 0;
-			for (let channel = 0; channel < filter.channels; channel++) {
-				let previous = 0;
-				for (let position = channel; position < data.byteLength; position += filter.channels) {
-					previous = (previous - source[sourcePosition++]!) & 0xff;
-					data[position] = previous;
-				}
+			{
+				let cursor6 = 0;
+				const spin15 = (channel: number, budget14: number): Break | undefined => {
+					if (!(channel < filter.channels)) return BREAK;
+					let previous = 0;
+					{
+						let position = channel;
+						const spin14 = (budget15: number): Break | undefined => {
+							if (!(position < data.byteLength)) return BREAK;
+							previous = (previous - source[sourcePosition++]!) & 0xff;
+							data[position] = previous;
+
+							position += filter.channels;
+							return budget15 === 0 ? undefined : spin14(budget15 - 1);
+						};
+						unfold(() => spin14(64));
+					}
+
+					if (budget14 === 0) {
+						cursor6 = channel + 1;
+						return;
+					}
+					return spin15(channel + 1, budget14 - 1);
+				};
+				unfold(() => spin15(cursor6, 64));
 			}
-			continue;
+			return;
 		}
 		const compareOpcode = filter.type === 2 ? 0xe9 : 0xe8;
-		for (let position = 0; position + 4 < data.byteLength;) {
-			const opcode = data[position++]!;
-			if (opcode !== 0xe8 && opcode !== compareOpcode) continue;
-			const offset = position + (filter.fileOffset >>> 0);
-			const address = readInt32LE(data, position);
-			if (address < 0) {
-				if (address + offset >= 0) writeUInt32LE(data, position, address + 0x1000000);
-			} else if (address - 0x1000000 < 0) {
-				writeUInt32LE(data, position, address - offset);
-			}
-			position += 4;
+		{
+			let position = 0;
+			const spin16 = (budget16: number): Break | undefined => {
+				if (!(position + 4 < data.byteLength)) return BREAK;
+				const opcode = data[position++]!;
+				if (opcode !== 0xe8 && opcode !== compareOpcode) return budget16 === 0 ? undefined : spin16(budget16 - 1);
+				const offset = position + (filter.fileOffset >>> 0);
+				const address = readInt32LE(data, position);
+				if (address < 0) {
+					if (address + offset >= 0) writeUInt32LE(data, position, address + 0x1000000);
+				} else if (address - 0x1000000 < 0) {
+					writeUInt32LE(data, position, address - offset);
+				}
+				position += 4;
+
+				return budget16 === 0 ? undefined : spin16(budget16 - 1);
+			};
+			unfold(() => spin16(64));
 		}
-	}
+	});
 }
 
 function readLengthTable(bits: RarBits, previous: Uint8Array, size: number): Uint8Array {
 	const preLengths = new Uint8Array(20);
-	for (let index = 0; index < 20; index++) {
-		const length = bits.read(4);
-		if (length === 15) {
-			let zeroCount = bits.read(4);
-			if (zeroCount !== 0) {
-				zeroCount += 2;
-				while (zeroCount-- > 0 && index < 20) preLengths[index++] = 0;
-				index--;
-				continue;
+	{
+		let index = 0;
+		const spin18 = (budget17: number): Break | undefined => {
+			if (!(index < 20)) return BREAK;
+			const length = bits.read(4);
+			if (length === 15) {
+				let zeroCount = bits.read(4);
+				if (zeroCount !== 0) {
+					zeroCount += 2;
+					{
+						const spin17 = (budget18: number): Break | undefined => {
+							if (!(zeroCount-- > 0 && index < 20)) return BREAK;
+							preLengths[index++] = 0;
+							return budget18 === 0 ? undefined : spin17(budget18 - 1);
+						};
+						unfold(() => spin17(64));
+					}
+					index--;
+					{
+						index++;
+						return budget17 === 0 ? undefined : spin18(budget17 - 1);
+					}
+				}
 			}
-		}
-		preLengths[index] = length;
+			preLengths[index] = length;
+
+			index++;
+			return budget17 === 0 ? undefined : spin18(budget17 - 1);
+		};
+		unfold(() => spin18(64));
 	}
 	const preTable = new Huffman(20);
 	preTable.build(preLengths, 0, 20);
 	const lengths = new Uint8Array(size);
-	for (let position = 0; position < size;) {
-		const symbol = preTable.decode(bits);
-		if (symbol < 16) {
-			lengths[position] = (symbol + previous[position]!) & 15;
-			position++;
-		} else if (symbol === 16 || symbol === 17) {
-			let count = bits.read(symbol === 16 ? 3 : 7) + (symbol === 16 ? 3 : 11);
-			const value = position === 0 ? 0 : lengths[position - 1]!;
-			while (count-- > 0 && position < size) lengths[position++] = value;
-		} else {
-			let count = bits.read(symbol === 18 ? 3 : 7) + (symbol === 18 ? 3 : 11);
-			while (count-- > 0 && position < size) lengths[position++] = 0;
-		}
+	{
+		let position = 0;
+		const spin21 = (budget19: number): Break | undefined => {
+			if (!(position < size)) return BREAK;
+			const symbol = preTable.decode(bits);
+			if (symbol < 16) {
+				lengths[position] = (symbol + previous[position]!) & 15;
+				position++;
+			} else if (symbol === 16 || symbol === 17) {
+				let count = bits.read(symbol === 16 ? 3 : 7) + (symbol === 16 ? 3 : 11);
+				const value = position === 0 ? 0 : lengths[position - 1]!;
+				{
+					const spin19 = (budget20: number): Break | undefined => {
+						if (!(count-- > 0 && position < size)) return BREAK;
+						lengths[position++] = value;
+						return budget20 === 0 ? undefined : spin19(budget20 - 1);
+					};
+					unfold(() => spin19(64));
+				}
+			} else {
+				let count = bits.read(symbol === 18 ? 3 : 7) + (symbol === 18 ? 3 : 11);
+				{
+					const spin20 = (budget21: number): Break | undefined => {
+						if (!(count-- > 0 && position < size)) return BREAK;
+						lengths[position++] = 0;
+						return budget21 === 0 ? undefined : spin20(budget21 - 1);
+					};
+					unfold(() => spin20(64));
+				}
+			}
+
+			return budget19 === 0 ? undefined : spin21(budget19 - 1);
+		};
+		unfold(() => spin21(64));
 	}
 	return lengths;
 }

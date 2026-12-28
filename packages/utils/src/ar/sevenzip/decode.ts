@@ -5,6 +5,7 @@ import { ArchiveError } from "../error";
 import type { ArchiveLimits } from "../limits";
 import { assertInMemorySize } from "../limits";
 import type { ByteSource } from "../source";
+import { BREAK, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One 7z coder and its global folder-stream coordinates. */
 export interface SevenZipCoder {
@@ -124,56 +125,58 @@ export class SevenZipFolderSource {
 		}
 		let inputIndex = folder.packedIndices[0]!;
 		const visited = new Set<number>();
-		for (;;) {
-			const coderIndex = folder.coders.findIndex(
-				coder => inputIndex >= coder.inputStart && inputIndex < coder.inputStart + coder.numInputs,
-			);
-			if (coderIndex < 0 || visited.has(coderIndex)) throw new ArchiveError("Invalid 7z folder binding graph");
-			visited.add(coderIndex);
-			const coder = folder.coders[coderIndex]!;
-			if (coder.numInputs !== 1 || coder.numOutputs !== 1)
-				throw new ArchiveError(`Unsupported 7z coder ${methodName(coder.id)} stream topology`);
-			const outputSize = folder.unpackSizes[coder.outputStart];
-			if (outputSize === undefined) throw new ArchiveError("Invalid 7z coder unpack size");
-			assertInMemorySize(outputSize, this.#limits);
-			switch (coder.id) {
-				case 0n:
-					if (coder.properties.byteLength !== 0 || bytes.byteLength !== outputSize)
-						throw new ArchiveError("Invalid 7z Copy coder size or properties");
-					break;
-				case 0x30101n:
-					bytes = await lzmaDecompress(coder.properties, bytes, outputSize);
-					break;
-				case 0x21n:
-					if (coder.properties.byteLength !== 1) throw new ArchiveError("Invalid 7z LZMA2 coder properties");
-					bytes = await lzma2Decompress(coder.properties[0]!, bytes, outputSize);
-					if (bytes.byteLength !== outputSize) throw new ArchiveError("7z LZMA2 coder output size mismatch");
-					break;
-				case 3n:
-					if (coder.properties.byteLength !== 1 || bytes.byteLength !== outputSize)
-						throw new ArchiveError("Invalid 7z Delta coder properties or size");
-					bytes = bytes.slice();
-					deltaDecode(bytes, coder.properties[0]! + 1);
-					break;
-				case 0x3030103n: {
-					if (coder.properties.byteLength !== 0 && coder.properties.byteLength !== 4)
-						throw new ArchiveError("Invalid 7z BCJ x86 coder properties");
-					if (bytes.byteLength !== outputSize) throw new ArchiveError("7z BCJ x86 coder output size mismatch");
-					const startOffset = coder.properties.byteLength === 4 ? read32LE(coder.properties, 0) : 0;
-					bytes = bytes.slice();
-					x86Decode(bytes, startOffset);
-					break;
+		{
+			await unfoldAsync(async () => {
+				const coderIndex = folder.coders.findIndex(
+					coder => inputIndex >= coder.inputStart && inputIndex < coder.inputStart + coder.numInputs,
+				);
+				if (coderIndex < 0 || visited.has(coderIndex)) throw new ArchiveError("Invalid 7z folder binding graph");
+				visited.add(coderIndex);
+				const coder = folder.coders[coderIndex]!;
+				if (coder.numInputs !== 1 || coder.numOutputs !== 1)
+					throw new ArchiveError(`Unsupported 7z coder ${methodName(coder.id)} stream topology`);
+				const outputSize = folder.unpackSizes[coder.outputStart];
+				if (outputSize === undefined) throw new ArchiveError("Invalid 7z coder unpack size");
+				assertInMemorySize(outputSize, this.#limits);
+				switch (coder.id) {
+					case 0n:
+						if (coder.properties.byteLength !== 0 || bytes.byteLength !== outputSize)
+							throw new ArchiveError("Invalid 7z Copy coder size or properties");
+						break;
+					case 0x30101n:
+						bytes = await lzmaDecompress(coder.properties, bytes, outputSize);
+						break;
+					case 0x21n:
+						if (coder.properties.byteLength !== 1) throw new ArchiveError("Invalid 7z LZMA2 coder properties");
+						bytes = await lzma2Decompress(coder.properties[0]!, bytes, outputSize);
+						if (bytes.byteLength !== outputSize) throw new ArchiveError("7z LZMA2 coder output size mismatch");
+						break;
+					case 3n:
+						if (coder.properties.byteLength !== 1 || bytes.byteLength !== outputSize)
+							throw new ArchiveError("Invalid 7z Delta coder properties or size");
+						bytes = bytes.slice();
+						deltaDecode(bytes, coder.properties[0]! + 1);
+						break;
+					case 0x3030103n: {
+						if (coder.properties.byteLength !== 0 && coder.properties.byteLength !== 4)
+							throw new ArchiveError("Invalid 7z BCJ x86 coder properties");
+						if (bytes.byteLength !== outputSize) throw new ArchiveError("7z BCJ x86 coder output size mismatch");
+						const startOffset = coder.properties.byteLength === 4 ? read32LE(coder.properties, 0) : 0;
+						bytes = bytes.slice();
+						x86Decode(bytes, startOffset);
+						break;
+					}
+					case 0x30401n:
+						throw new ArchiveError("Unsupported 7z coder PPMd");
+					case 0x6f10701n:
+						throw new ArchiveError("Encrypted 7z archives use unsupported coder 7zAES");
+					default:
+						throw new ArchiveError(`Unsupported 7z coder ${methodName(coder.id)}`);
 				}
-				case 0x30401n:
-					throw new ArchiveError("Unsupported 7z coder PPMd");
-				case 0x6f10701n:
-					throw new ArchiveError("Encrypted 7z archives use unsupported coder 7zAES");
-				default:
-					throw new ArchiveError(`Unsupported 7z coder ${methodName(coder.id)}`);
-			}
-			const binding = folder.bindPairs.find(pair => pair.output === coder.outputStart);
-			if (!binding) break;
-			inputIndex = binding.input;
+				const binding = folder.bindPairs.find(pair => pair.output === coder.outputStart);
+				if (!binding) return BREAK;
+				inputIndex = binding.input;
+			});
 		}
 		if (visited.size !== folder.coders.length)
 			throw new ArchiveError("Unsupported 7z folder graph with disconnected coders");

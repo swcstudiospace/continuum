@@ -1,4 +1,5 @@
 import { ArchiveError } from "./error";
+import { type Returned, BREAK, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const PATH_ERROR_PREVIEW_BYTES = 256;
 
@@ -11,10 +12,13 @@ export function normalizeArchiveLookupPath(rawPath?: string): string | undefined
 
 	const parts = rawPath.replace(/\\/g, "/").split("/");
 	const normalizedParts: string[] = [];
-	for (const part of parts) {
-		if (!part || part === ".") continue;
-		if (part === "..") return undefined;
-		normalizedParts.push(part);
+	{
+		const walked = first(parts, (part): Returned<string | undefined> | undefined => {
+			if (!part || part === ".") return;
+			if (part === "..") return returning(undefined);
+			normalizedParts.push(part);
+		});
+		if (walked) return walked.value;
 	}
 
 	return normalizedParts.join("/");
@@ -27,10 +31,13 @@ export function normalizeArchiveLookupPath(rawPath?: string): string | undefined
 export function normalizeArchiveEntryPath(rawPath: string): string | undefined {
 	const parts = rawPath.replace(/\\/g, "/").split("/");
 	const normalizedParts: string[] = [];
-	for (const part of parts) {
-		if (!part || part === ".") continue;
-		if (part === "..") return undefined;
-		normalizedParts.push(part);
+	{
+		const walked1 = first(parts, (part): Returned<string | undefined> | undefined => {
+			if (!part || part === ".") return;
+			if (part === "..") return returning(undefined);
+			normalizedParts.push(part);
+		});
+		if (walked1) return walked1.value;
 	}
 
 	if (normalizedParts.length === 0) return undefined;
@@ -48,12 +55,12 @@ export function formatArchivePathForError(value: string): string {
 
 	let end = 0;
 	let size = 0;
-	for (const char of value) {
+	first(value, char => {
 		const charSize = Buffer.byteLength(char, "utf-8");
-		if (size + charSize > PATH_ERROR_PREVIEW_BYTES - 3) break;
+		if (size + charSize > PATH_ERROR_PREVIEW_BYTES - 3) return BREAK;
 		end += char.length;
 		size += charSize;
-	}
+	});
 	return `${value.slice(0, end)}...`;
 }
 
@@ -81,14 +88,20 @@ export function canonicalLinkTarget(
 	if (portable.startsWith("/")) return { targetPath: portable, resolveTarget: false };
 	const parts = recordPath.split("/");
 	parts.pop();
-	for (const part of portable.split("/")) {
-		if (!part || part === ".") continue;
-		if (part === "..") {
-			if (parts.length === 0) return { targetPath: portable, resolveTarget: false };
-			parts.pop();
-		} else {
-			parts.push(part);
-		}
+	{
+		const walked2 = first(
+			portable.split("/"),
+			(part): Returned<{ targetPath: string; resolveTarget: boolean }> | undefined => {
+				if (!part || part === ".") return;
+				if (part === "..") {
+					if (parts.length === 0) return returning({ targetPath: portable, resolveTarget: false });
+					parts.pop();
+				} else {
+					parts.push(part);
+				}
+			},
+		);
+		if (walked2) return walked2.value;
 	}
 	return { targetPath: parts.join("/"), resolveTarget: true };
 }

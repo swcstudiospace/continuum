@@ -15,6 +15,17 @@ import type {
 	XmlNode,
 	XmlParseOptions,
 } from "./types";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
+import { emit, end, generate, generateAsync } from "@oh-my-pi/pi-continuum/generate";
 
 const textDecoder = new TextDecoder();
 
@@ -69,10 +80,10 @@ function codePointWidth(codePoint: number, text: string): number {
 
 function measurePlainText(text: string): number {
 	let width = 0;
-	for (const char of text) {
+	each(text, char => {
 		const codePoint = char.codePointAt(0)!;
 		width += codePointWidth(codePoint, char);
-	}
+	});
 	return width;
 }
 
@@ -98,22 +109,28 @@ interface WrapAtom {
 function tokenizeWrapLine(line: string): WrapAtom[] {
 	const atoms: WrapAtom[] = [];
 	let i = 0;
-	while (i < line.length) {
-		ANSI_ESCAPE_RE.lastIndex = i;
-		const match = ANSI_ESCAPE_RE.exec(line);
-		if (match && match.index === i) {
-			atoms.push({ type: "ansi", text: match[0], width: 0 });
-			i += match[0].length;
-			continue;
-		}
-		const codePoint = line.codePointAt(i)!;
-		const char = String.fromCodePoint(codePoint);
-		i += char.length;
-		if (char === " " || char === "\t") {
-			atoms.push({ type: "space", text: char === "\t" ? " " : char, width: 1 });
-		} else {
-			atoms.push({ type: "char", text: char, width: codePointWidth(codePoint, char) });
-		}
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(i < line.length)) return BREAK;
+			ANSI_ESCAPE_RE.lastIndex = i;
+			const match = ANSI_ESCAPE_RE.exec(line);
+			if (match && match.index === i) {
+				atoms.push({ type: "ansi", text: match[0], width: 0 });
+				i += match[0].length;
+				return budget === 0 ? undefined : spin(budget - 1);
+			}
+			const codePoint = line.codePointAt(i)!;
+			const char = String.fromCodePoint(codePoint);
+			i += char.length;
+			if (char === " " || char === "\t") {
+				atoms.push({ type: "space", text: char === "\t" ? " " : char, width: 1 });
+			} else {
+				atoms.push({ type: "char", text: char, width: codePointWidth(codePoint, char) });
+			}
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return atoms;
 }
@@ -153,19 +170,19 @@ function wrapPlainLine(line: string, width: number, options: WrapAnsiOptions | u
 	};
 
 	if (!wordWrap) {
-		for (const atom of atoms) {
+		each(atoms, atom => {
 			if (atom.type === "ansi") {
 				appendAnsi(atom.text);
-				continue;
+				return;
 			}
-			if (atom.type === "space" && trim && currentWidth === 0) continue;
+			if (atom.type === "space" && trim && currentWidth === 0) return;
 			if (currentWidth > 0 && currentWidth + atom.width > width) {
 				flushLine();
-				if (atom.type === "space" && trim) continue;
+				if (atom.type === "space" && trim) return;
 			}
 			current += atom.text;
 			currentWidth += atom.width;
-		}
+		});
 		if (trim) {
 			current = current.replace(/ +$/, "");
 		}
@@ -174,68 +191,82 @@ function wrapPlainLine(line: string, width: number, options: WrapAnsiOptions | u
 	}
 
 	let i = 0;
-	while (i < atoms.length) {
-		const atom = atoms[i]!;
-		if (atom.type === "ansi") {
-			appendAnsi(atom.text);
-			i++;
-			continue;
-		}
-		if (atom.type === "space") {
-			pendingSpaceText += atom.text;
-			pendingSpaceWidth += atom.width;
-			i++;
-			continue;
-		}
+	{
+		const spin3 = (budget2: number): Break | undefined => {
+			if (!(i < atoms.length)) return BREAK;
+			const atom = atoms[i]!;
+			if (atom.type === "ansi") {
+				appendAnsi(atom.text);
+				i++;
+				return budget2 === 0 ? undefined : spin3(budget2 - 1);
+			}
+			if (atom.type === "space") {
+				pendingSpaceText += atom.text;
+				pendingSpaceWidth += atom.width;
+				i++;
+				return budget2 === 0 ? undefined : spin3(budget2 - 1);
+			}
 
-		// Gather one word (characters and embedded ANSI sequences).
-		const wordAtoms: WrapAtom[] = [];
-		while (i < atoms.length && atoms[i]!.type !== "space") {
-			wordAtoms.push(atoms[i]!);
-			i++;
-		}
-		let wordWidth = 0;
-		for (const part of wordAtoms) wordWidth += part.width;
+			// Gather one word (characters and embedded ANSI sequences).
+			const wordAtoms: WrapAtom[] = [];
+			{
+				const spin2 = (budget3: number): Break | undefined => {
+					if (!(i < atoms.length && atoms[i]!.type !== "space")) return BREAK;
+					wordAtoms.push(atoms[i]!);
+					i++;
 
-		if (trim && currentWidth === 0) {
-			pendingSpaceText = "";
-			pendingSpaceWidth = 0;
-		}
+					return budget3 === 0 ? undefined : spin2(budget3 - 1);
+				};
+				unfold(() => spin2(64));
+			}
+			let wordWidth = 0;
+			each(wordAtoms, part => {
+				wordWidth += part.width;
+			});
 
-		if (currentWidth > 0 && currentWidth + pendingSpaceWidth + wordWidth > width) {
-			flushLine();
-		} else if (currentWidth > 0) {
-			current += pendingSpaceText;
-			currentWidth += pendingSpaceWidth;
-			pendingSpaceText = "";
-			pendingSpaceWidth = 0;
-		} else if (!trim && pendingSpaceText) {
-			current += pendingSpaceText;
-			currentWidth += pendingSpaceWidth;
-			pendingSpaceText = "";
-			pendingSpaceWidth = 0;
-		}
+			if (trim && currentWidth === 0) {
+				pendingSpaceText = "";
+				pendingSpaceWidth = 0;
+			}
 
-		if (wordWidth <= width || !hard) {
-			for (const part of wordAtoms) {
-				if (part.type === "ansi") appendAnsi(part.text);
-				else {
-					current += part.text;
-					currentWidth += part.width;
+			if (currentWidth > 0 && currentWidth + pendingSpaceWidth + wordWidth > width) {
+				flushLine();
+			} else if (currentWidth > 0) {
+				current += pendingSpaceText;
+				currentWidth += pendingSpaceWidth;
+				pendingSpaceText = "";
+				pendingSpaceWidth = 0;
+			} else if (!trim && pendingSpaceText) {
+				current += pendingSpaceText;
+				currentWidth += pendingSpaceWidth;
+				pendingSpaceText = "";
+				pendingSpaceWidth = 0;
+			}
+
+			if (wordWidth <= width || !hard) {
+				each(wordAtoms, part => {
+					if (part.type === "ansi") appendAnsi(part.text);
+					else {
+						current += part.text;
+						currentWidth += part.width;
+					}
+				});
+				return budget2 === 0 ? undefined : spin3(budget2 - 1);
+			}
+
+			each(wordAtoms, part => {
+				if (part.type === "ansi") {
+					appendAnsi(part.text);
+					return;
 				}
-			}
-			continue;
-		}
+				if (currentWidth > 0 && currentWidth + part.width > width) flushLine();
+				current += part.text;
+				currentWidth += part.width;
+			});
 
-		for (const part of wordAtoms) {
-			if (part.type === "ansi") {
-				appendAnsi(part.text);
-				continue;
-			}
-			if (currentWidth > 0 && currentWidth + part.width > width) flushLine();
-			current += part.text;
-			currentWidth += part.width;
-		}
+			return budget2 === 0 ? undefined : spin3(budget2 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 
 	if (!trim && pendingSpaceText) {
@@ -250,9 +281,9 @@ function wrapPlainLine(line: string, width: number, options: WrapAnsiOptions | u
 export function fallbackWrapAnsi(text: string, width: number, options?: WrapAnsiOptions): string {
 	const paragraphs = text.split("\n");
 	const out: string[] = [];
-	for (const paragraph of paragraphs) {
+	each(paragraphs, paragraph => {
 		out.push(...wrapPlainLine(paragraph, width, options));
-	}
+	});
 	return out.join("\n");
 }
 
@@ -272,26 +303,37 @@ function expandBraces(pattern: string): string[] {
 	let close = -1;
 	const parts: string[] = [];
 	let segmentStart = open + 1;
-	for (let i = open; i < pattern.length; i++) {
-		const ch = pattern[i]!;
-		if (ch === "\\") {
-			i++;
-			continue;
-		}
-		if (ch === "{") {
-			depth++;
-			if (depth === 1) segmentStart = i + 1;
-		} else if (ch === "}") {
-			depth--;
-			if (depth === 0) {
-				parts.push(pattern.slice(segmentStart, i));
-				close = i;
-				break;
+	{
+		let i = open;
+		const spin4 = (budget4: number): Break | undefined => {
+			if (!(i < pattern.length)) return BREAK;
+			const ch = pattern[i]!;
+			if (ch === "\\") {
+				i++;
+				{
+					i++;
+					return budget4 === 0 ? undefined : spin4(budget4 - 1);
+				}
 			}
-		} else if (ch === "," && depth === 1) {
-			parts.push(pattern.slice(segmentStart, i));
-			segmentStart = i + 1;
-		}
+			if (ch === "{") {
+				depth++;
+				if (depth === 1) segmentStart = i + 1;
+			} else if (ch === "}") {
+				depth--;
+				if (depth === 0) {
+					parts.push(pattern.slice(segmentStart, i));
+					close = i;
+					return BREAK;
+				}
+			} else if (ch === "," && depth === 1) {
+				parts.push(pattern.slice(segmentStart, i));
+				segmentStart = i + 1;
+			}
+
+			i++;
+			return budget4 === 0 ? undefined : spin4(budget4 - 1);
+		};
+		unfold(() => spin4(64));
 	}
 	if (close < 0) return [pattern];
 	const prefix = pattern.slice(0, open);
@@ -301,9 +343,11 @@ function expandBraces(pattern: string): string[] {
 		return [pattern];
 	}
 	const expanded: string[] = [];
-	for (const part of parts) {
-		for (const inner of expandBraces(prefix + part + suffix)) expanded.push(inner);
-	}
+	each(parts, part => {
+		each(expandBraces(prefix + part + suffix), inner => {
+			expanded.push(inner);
+		});
+	});
 	return expanded;
 }
 
@@ -311,79 +355,91 @@ function globToRegExp(pattern: string, dot: boolean): RegExp {
 	const source: string[] = ["^"];
 	let i = 0;
 	let atSegmentStart = true;
-	while (i < pattern.length) {
-		const ch = pattern[i]!;
-		if (ch === "\\") {
-			const next = pattern[i + 1];
-			if (next !== undefined) {
-				source.push(/[\\^$.*+?()[\]{}|]/.test(next) ? `\\${next}` : next);
-				i += 2;
-			} else {
-				source.push("\\\\");
-				i++;
-			}
-			atSegmentStart = false;
-			continue;
-		}
-		if (ch === "*") {
-			if (pattern[i + 1] === "*") {
-				if (pattern[i + 2] === "/") {
-					source.push(dot ? "(?:.*/)?" : "(?:(?!\\.)[^/]+/)*");
-					i += 3;
-					atSegmentStart = true;
-					continue;
+	{
+		const spin6 = (budget5: number): Break | undefined => {
+			if (!(i < pattern.length)) return BREAK;
+			const ch = pattern[i]!;
+			if (ch === "\\") {
+				const next = pattern[i + 1];
+				if (next !== undefined) {
+					source.push(/[\\^$.*+?()[\]{}|]/.test(next) ? `\\${next}` : next);
+					i += 2;
+				} else {
+					source.push("\\\\");
+					i++;
 				}
-				source.push(".*");
-				i += 2;
 				atSegmentStart = false;
-				continue;
+				return budget5 === 0 ? undefined : spin6(budget5 - 1);
 			}
-			source.push(dot || !atSegmentStart ? "[^/]*" : "(?!\\.)[^/]*");
-			i++;
-			atSegmentStart = false;
-			continue;
-		}
-		if (ch === "?") {
-			source.push(dot || !atSegmentStart ? "[^/]" : "(?!\\.)[^/]");
-			i++;
-			atSegmentStart = false;
-			continue;
-		}
-		if (ch === "[") {
-			let j = i + 1;
-			let cls = "";
-			if (pattern[j] === "!" || pattern[j] === "^") {
-				cls += "^";
-				j++;
-			}
-			if (pattern[j] === "]") {
-				cls += "\\]";
-				j++;
-			}
-			while (j < pattern.length && pattern[j] !== "]") {
-				const c = pattern[j]!;
-				cls += c === "\\" ? "\\\\" : c;
-				j++;
-			}
-			if (j >= pattern.length) {
-				source.push("\\[");
+			if (ch === "*") {
+				if (pattern[i + 1] === "*") {
+					if (pattern[i + 2] === "/") {
+						source.push(dot ? "(?:.*/)?" : "(?:(?!\\.)[^/]+/)*");
+						i += 3;
+						atSegmentStart = true;
+						return budget5 === 0 ? undefined : spin6(budget5 - 1);
+					}
+					source.push(".*");
+					i += 2;
+					atSegmentStart = false;
+					return budget5 === 0 ? undefined : spin6(budget5 - 1);
+				}
+				source.push(dot || !atSegmentStart ? "[^/]*" : "(?!\\.)[^/]*");
 				i++;
-				continue;
+				atSegmentStart = false;
+				return budget5 === 0 ? undefined : spin6(budget5 - 1);
 			}
-			source.push(`[${cls}]`);
-			i = j + 1;
+			if (ch === "?") {
+				source.push(dot || !atSegmentStart ? "[^/]" : "(?!\\.)[^/]");
+				i++;
+				atSegmentStart = false;
+				return budget5 === 0 ? undefined : spin6(budget5 - 1);
+			}
+			if (ch === "[") {
+				let j = i + 1;
+				let cls = "";
+				if (pattern[j] === "!" || pattern[j] === "^") {
+					cls += "^";
+					j++;
+				}
+				if (pattern[j] === "]") {
+					cls += "\\]";
+					j++;
+				}
+				{
+					const spin5 = (budget6: number): Break | undefined => {
+						if (!(j < pattern.length && pattern[j] !== "]")) return BREAK;
+						const c = pattern[j]!;
+						cls += c === "\\" ? "\\\\" : c;
+						j++;
+
+						return budget6 === 0 ? undefined : spin5(budget6 - 1);
+					};
+					unfold(() => spin5(64));
+				}
+				if (j >= pattern.length) {
+					source.push("\\[");
+					i++;
+					return budget5 === 0 ? undefined : spin6(budget5 - 1);
+				}
+				source.push(`[${cls}]`);
+				i = j + 1;
+				atSegmentStart = false;
+				return budget5 === 0 ? undefined : spin6(budget5 - 1);
+			}
+			if (ch === "/") {
+				source.push("/");
+				atSegmentStart = true;
+				i++;
+				return budget5 === 0 ? undefined : spin6(budget5 - 1);
+			}
+			source.push(/[\\^$.*+?()[\]{}|]/.test(ch) ? `\\${ch}` : ch);
 			atSegmentStart = false;
-			continue;
-		}
-		if (ch === "/") {
-			source.push("/");
-			atSegmentStart = true;
 			i++;
-			continue;
-		}
-		source.push(/[\\^$.*+?()[\]{}|]/.test(ch) ? `\\${ch}` : ch);
-		atSegmentStart = false;
-		i++;
+
+			return budget5 === 0 ? undefined : spin6(budget5 - 1);
+		};
+		unfold(() => spin6(64));
 	}
 	source.push("$");
 	return new RegExp(source.join(""));
@@ -397,8 +453,11 @@ function compileGlobPatterns(pattern: string, dot: boolean): RegExp[] {
 export function matchGlob(pattern: string, path: string, dot = false): boolean {
 	const normalized = path.replace(/\\/g, "/").replace(/^\.\//, "");
 	if (pattern.startsWith("./")) pattern = pattern.slice(2);
-	for (const regex of compileGlobPatterns(pattern, dot)) {
-		if (regex.test(normalized)) return true;
+	{
+		const walked = firstKernel(compileGlobPatterns(pattern, dot), (regex): Returned<boolean> | undefined => {
+			if (regex.test(normalized)) return returning(true);
+		});
+		if (walked) return walked.value;
 	}
 	return false;
 }
@@ -457,7 +516,7 @@ function normalizeGlobScanOptions(
 	};
 }
 
-function* walkNodeDirectorySync(
+function walkNodeDirectorySync(
 	fs: NodeFsLike,
 	pathMod: NodePathLike,
 	root: string,
@@ -466,17 +525,38 @@ function* walkNodeDirectorySync(
 	options: GlobScanOptions,
 	visited: Set<string>,
 ): IterableIterator<string> {
-	const directory = relativeDir ? pathMod.join(root, relativeDir) : root;
-	let entries: NodeDirentLike[];
-	try {
-		entries = fs.readdirSync(directory, { withFileTypes: true });
-	} catch {
-		return;
-	}
-	entries.sort((a, b) => a.name.localeCompare(b.name));
-	for (const entry of entries) {
-		if (!options.dot && entry.name.startsWith(".")) continue;
-		const relative = relativeDir ? `${relativeDir}/${entry.name}` : entry.name;
+	/** The sorted entries of a directory, or nothing when it cannot be read. */
+	const open = (dir: string) => {
+		const directory = dir ? pathMod.join(root, dir) : root;
+		let entries: NodeDirentLike[];
+		try {
+			entries = fs.readdirSync(directory, { withFileTypes: true });
+		} catch {
+			return undefined;
+		}
+		entries.sort((a, b) => a.name.localeCompare(b.name));
+		return { dir, entries, index: 0 };
+	};
+	// The open directories, deepest last; read on the first pull.
+	let stack: NonNullable<ReturnType<typeof open>>[] | undefined;
+	const descend = (dir: string) => {
+		const child = open(dir);
+		if (child) stack!.push(child);
+	};
+	return generate<string>(() => {
+		if (!stack) {
+			stack = [];
+			descend(relativeDir);
+		}
+		const frame = stack[stack.length - 1];
+		if (!frame) return end();
+		const entry = frame.entries[frame.index++];
+		if (!entry) {
+			stack.pop();
+			return undefined;
+		}
+		if (!options.dot && entry.name.startsWith(".")) return undefined;
+		const relative = frame.dir ? `${frame.dir}/${entry.name}` : entry.name;
 		const fullPath = pathMod.join(root, relative);
 		let isDirectory = entry.isDirectory();
 		let isFile = entry.isFile();
@@ -487,54 +567,73 @@ function* walkNodeDirectorySync(
 					isDirectory = stat.isDirectory();
 					isFile = stat.isFile();
 				} catch {
-					continue;
+					return undefined;
 				}
 			} else {
 				isFile = true;
 			}
 		}
-		if ((!options.onlyFiles || isFile) && matchGlob(pattern, relative, Boolean(options.dot))) {
-			yield options.absolute ? pathMod.resolve(root, relative) : relative;
-		}
+		const matched = (!options.onlyFiles || isFile) && matchGlob(pattern, relative, Boolean(options.dot));
+		const found = matched ? emit(options.absolute ? pathMod.resolve(root, relative) : relative) : undefined;
 		if (isDirectory) {
 			if (options.followSymlinks) {
 				let real = fullPath;
 				try {
 					real = fs.realpathSync ? fs.realpathSync(fullPath) : fullPath;
 				} catch {
-					continue;
+					return found;
 				}
-				if (visited.has(real)) continue;
+				if (visited.has(real)) return found;
 				visited.add(real);
 			}
-			yield* walkNodeDirectorySync(fs, pathMod, root, relative, pattern, options, visited);
+			descend(relative);
 		}
-	}
+		return found;
+	});
 }
 
-async function* walkVfsDirectory(
+function walkVfsDirectory(
 	adapter: BrowserFileSystemAdapter,
 	root: string,
 	relativeDir: string,
 	pattern: string,
 	options: GlobScanOptions,
 ): AsyncIterableIterator<string> {
-	if (!adapter.readDir) throw new UnsupportedRuntimeError("Bun.Glob.scan");
-	const directory = relativeDir ? `${root.replace(/\/+$/, "")}/${relativeDir}` : root;
-	const names = await adapter.readDir(directory);
-	names.sort((a, b) => a.localeCompare(b));
-	for (const name of names) {
-		if (!options.dot && name.startsWith(".")) continue;
-		const relative = relativeDir ? `${relativeDir}/${name}` : name;
-		const fullPath = `${root.replace(/\/+$/, "")}/${relative}`;
+	const base = root.replace(/\/+$/, "");
+	const open = async (dir: string) => {
+		if (!adapter.readDir) throw new UnsupportedRuntimeError("Bun.Glob.scan");
+		const names = await adapter.readDir(dir ? `${base}/${dir}` : root);
+		names.sort((a, b) => a.localeCompare(b));
+		return { dir, names, index: 0 };
+	};
+	// The open directories, deepest last.
+	const stack: Awaited<ReturnType<typeof open>>[] = [];
+	/** A directory still to be read: the root, or one whose own path was just yielded. */
+	let pending: string | undefined = relativeDir;
+	return generateAsync<string>(async () => {
+		if (pending !== undefined) {
+			stack.push(await open(pending));
+			pending = undefined;
+		}
+		const frame = stack[stack.length - 1];
+		if (!frame) return end();
+		if (frame.index >= frame.names.length) {
+			stack.pop();
+			return undefined;
+		}
+		const name = frame.names[frame.index++]!;
+		if (!options.dot && name.startsWith(".")) return undefined;
+		const relative = frame.dir ? `${frame.dir}/${name}` : name;
+		const fullPath = `${base}/${relative}`;
 		const stat = adapter.stat ? await adapter.stat(fullPath) : null;
 		const isDirectory = stat?.isDirectory === true;
 		const isFile = stat ? stat.isFile !== false && stat.isDirectory !== true : true;
+		if (isDirectory) pending = relative;
 		if ((!options.onlyFiles || isFile) && matchGlob(pattern, relative, Boolean(options.dot))) {
-			yield options.absolute ? fullPath : relative;
+			return emit(options.absolute ? fullPath : relative);
 		}
-		if (isDirectory) yield* walkVfsDirectory(adapter, root, relative, pattern, options);
-	}
+		return undefined;
+	});
 }
 
 /** Glob matcher and scanner matching `Bun.Glob`; `.match()` is pure JS everywhere. */
@@ -554,8 +653,11 @@ export class Glob {
 	/** Check whether a path matches the glob pattern. */
 	match(path: string): boolean {
 		const normalized = path.replace(/\\/g, "/").replace(/^\.\//, "");
-		for (const matcher of this.#matchers) {
-			if (matcher.test(normalized)) return true;
+		{
+			const walked1 = firstKernel(this.#matchers, (matcher): Returned<boolean> | undefined => {
+				if (matcher.test(normalized)) return returning(true);
+			});
+			if (walked1) return walked1.value;
 		}
 		return false;
 	}
@@ -566,16 +668,14 @@ export class Glob {
 		const rawGlobCtor: unknown = getRawBun()?.Glob;
 		if (typeof rawGlobCtor === "function") {
 			const rawGlob = new (rawGlobCtor as new (pattern: string) => BunGlobLike)(this.pattern);
-			for await (const entry of rawGlob.scan(options)) yield entry;
+			yield* rawGlob.scan(options);
 			return;
 		}
 		if (isNode) {
 			const fs = loadBuiltinSync<NodeFsLike>("node:fs");
 			const pathMod = loadBuiltinSync<NodePathLike>("node:path");
 			const root = pathMod.resolve(options.cwd ?? currentWorkingDirectory());
-			for (const entry of walkNodeDirectorySync(fs, pathMod, root, "", this.pattern, options, new Set<string>())) {
-				yield entry;
-			}
+			yield* walkNodeDirectorySync(fs, pathMod, root, "", this.pattern, options, new Set<string>());
 			return;
 		}
 		const adapter = getFileSystemAdapter();
@@ -616,37 +716,63 @@ function stripJsonComments(text: string): string {
 	let out = "";
 	let i = 0;
 	const len = text.length;
-	while (i < len) {
-		const ch = text[i]!;
-		if (ch === '"') {
+	{
+		const spin10 = (budget7: number): Break | undefined => {
+			if (!(i < len)) return BREAK;
+			const ch = text[i]!;
+			if (ch === '"') {
+				out += ch;
+				i++;
+				{
+					const spin7 = (budget8: number): Break | undefined => {
+						if (!(i < len)) return BREAK;
+						const c = text[i]!;
+						out += c;
+						i++;
+						if (c === "\\") {
+							if (i < len) {
+								out += text[i]!;
+								i++;
+							}
+						} else if (c === '"') return BREAK;
+
+						return budget8 === 0 ? undefined : spin7(budget8 - 1);
+					};
+					unfold(() => spin7(64));
+				}
+				return budget7 === 0 ? undefined : spin10(budget7 - 1);
+			}
+			if (ch === "/" && text[i + 1] === "/") {
+				i += 2;
+				{
+					const spin8 = (budget9: number): Break | undefined => {
+						if (!(i < len && text[i] !== "\n")) return BREAK;
+						i++;
+						return budget9 === 0 ? undefined : spin8(budget9 - 1);
+					};
+					unfold(() => spin8(64));
+				}
+				return budget7 === 0 ? undefined : spin10(budget7 - 1);
+			}
+			if (ch === "/" && text[i + 1] === "*") {
+				i += 2;
+				{
+					const spin9 = (budget10: number): Break | undefined => {
+						if (!(i < len && !(text[i] === "*" && text[i + 1] === "/"))) return BREAK;
+						i++;
+						return budget10 === 0 ? undefined : spin9(budget10 - 1);
+					};
+					unfold(() => spin9(64));
+				}
+				i += 2;
+				return budget7 === 0 ? undefined : spin10(budget7 - 1);
+			}
 			out += ch;
 			i++;
-			while (i < len) {
-				const c = text[i]!;
-				out += c;
-				i++;
-				if (c === "\\") {
-					if (i < len) {
-						out += text[i]!;
-						i++;
-					}
-				} else if (c === '"') break;
-			}
-			continue;
-		}
-		if (ch === "/" && text[i + 1] === "/") {
-			i += 2;
-			while (i < len && text[i] !== "\n") i++;
-			continue;
-		}
-		if (ch === "/" && text[i + 1] === "*") {
-			i += 2;
-			while (i < len && !(text[i] === "*" && text[i + 1] === "/")) i++;
-			i += 2;
-			continue;
-		}
-		out += ch;
-		i++;
+
+			return budget7 === 0 ? undefined : spin10(budget7 - 1);
+		};
+		unfold(() => spin10(64));
 	}
 	return out;
 }
@@ -655,34 +781,53 @@ function stripTrailingCommas(text: string): string {
 	let out = "";
 	let i = 0;
 	const len = text.length;
-	while (i < len) {
-		const ch = text[i]!;
-		if (ch === '"') {
+	{
+		const spin13 = (budget11: number): Break | undefined => {
+			if (!(i < len)) return BREAK;
+			const ch = text[i]!;
+			if (ch === '"') {
+				out += ch;
+				i++;
+				{
+					const spin11 = (budget12: number): Break | undefined => {
+						if (!(i < len)) return BREAK;
+						const c = text[i]!;
+						out += c;
+						i++;
+						if (c === "\\") {
+							if (i < len) {
+								out += text[i]!;
+								i++;
+							}
+						} else if (c === '"') return BREAK;
+
+						return budget12 === 0 ? undefined : spin11(budget12 - 1);
+					};
+					unfold(() => spin11(64));
+				}
+				return budget11 === 0 ? undefined : spin13(budget11 - 1);
+			}
+			if (ch === ",") {
+				let j = i + 1;
+				{
+					const spin12 = (budget13: number): Break | undefined => {
+						if (!(j < len && /\s/.test(text[j]!))) return BREAK;
+						j++;
+						return budget13 === 0 ? undefined : spin12(budget13 - 1);
+					};
+					unfold(() => spin12(64));
+				}
+				if (text[j] === "}" || text[j] === "]") {
+					i++;
+					return budget11 === 0 ? undefined : spin13(budget11 - 1);
+				}
+			}
 			out += ch;
 			i++;
-			while (i < len) {
-				const c = text[i]!;
-				out += c;
-				i++;
-				if (c === "\\") {
-					if (i < len) {
-						out += text[i]!;
-						i++;
-					}
-				} else if (c === '"') break;
-			}
-			continue;
-		}
-		if (ch === ",") {
-			let j = i + 1;
-			while (j < len && /\s/.test(text[j]!)) j++;
-			if (text[j] === "}" || text[j] === "]") {
-				i++;
-				continue;
-			}
-		}
-		out += ch;
-		i++;
+
+			return budget11 === 0 ? undefined : spin13(budget11 - 1);
+		};
+		unfold(() => spin13(64));
 	}
 	return out;
 }
@@ -702,25 +847,36 @@ interface Json5ParserState {
 
 function json5Skip(state: Json5ParserState): void {
 	const len = state.text.length;
-	while (state.index < len) {
-		const ch = state.text[state.index]!;
-		if (/\s/.test(ch)) {
-			state.index++;
-			continue;
-		}
-		if (ch === "/" && state.text[state.index + 1] === "/") {
-			state.index += 2;
-			while (state.index < len && state.text[state.index] !== "\n") state.index++;
-			continue;
-		}
-		if (ch === "/" && state.text[state.index + 1] === "*") {
-			state.index += 2;
-			const end = state.text.indexOf("*/", state.index);
-			if (end < 0) throw new SyntaxError("Unterminated comment in JSON5");
-			state.index = end + 2;
-			continue;
-		}
-		break;
+	{
+		const spin15 = (budget14: number): Break | undefined => {
+			if (!(state.index < len)) return BREAK;
+			const ch = state.text[state.index]!;
+			if (/\s/.test(ch)) {
+				state.index++;
+				return budget14 === 0 ? undefined : spin15(budget14 - 1);
+			}
+			if (ch === "/" && state.text[state.index + 1] === "/") {
+				state.index += 2;
+				{
+					const spin14 = (budget15: number): Break | undefined => {
+						if (!(state.index < len && state.text[state.index] !== "\n")) return BREAK;
+						state.index++;
+						return budget15 === 0 ? undefined : spin14(budget15 - 1);
+					};
+					unfold(() => spin14(64));
+				}
+				return budget14 === 0 ? undefined : spin15(budget14 - 1);
+			}
+			if (ch === "/" && state.text[state.index + 1] === "*") {
+				state.index += 2;
+				const end = state.text.indexOf("*/", state.index);
+				if (end < 0) throw new SyntaxError("Unterminated comment in JSON5");
+				state.index = end + 2;
+				return budget14 === 0 ? undefined : spin15(budget14 - 1);
+			}
+			return BREAK;
+		};
+		unfold(() => spin15(64));
 	}
 }
 
@@ -728,70 +884,79 @@ function json5ParseString(state: Json5ParserState): string {
 	const quote = state.text[state.index]!;
 	state.index++;
 	let out = "";
-	while (state.index < state.text.length) {
-		const ch = state.text[state.index]!;
-		state.index++;
-		if (ch === quote) return out;
-		if (ch === "\\") {
-			const esc = state.text[state.index++];
-			if (esc === undefined) throw new SyntaxError("Unterminated escape in JSON5 string");
-			switch (esc) {
-				case "b":
-					out += "\b";
-					break;
-				case "f":
-					out += "\f";
-					break;
-				case "n":
-					out += "\n";
-					break;
-				case "r":
-					out += "\r";
-					break;
-				case "t":
-					out += "\t";
-					break;
-				case "v":
-					out += "\v";
-					break;
-				case "0":
-					out += "\0";
-					break;
-				case "x": {
-					const hex = state.text.slice(state.index, state.index + 2);
-					if (!/^[0-9a-fA-F]{2}$/.test(hex)) throw new SyntaxError("Invalid hex escape in JSON5 string");
-					out += String.fromCharCode(Number.parseInt(hex, 16));
-					state.index += 2;
-					break;
-				}
-				case "u": {
-					if (state.text[state.index] === "{") {
-						const close = state.text.indexOf("}", state.index);
-						if (close < 0) throw new SyntaxError("Invalid unicode escape in JSON5 string");
-						const hex = state.text.slice(state.index + 1, close);
-						if (!/^[0-9a-fA-F]+$/.test(hex)) throw new SyntaxError("Invalid unicode escape in JSON5 string");
-						out += String.fromCodePoint(Number.parseInt(hex, 16));
-						state.index = close + 1;
-					} else {
-						const hex = state.text.slice(state.index, state.index + 4);
-						if (!/^[0-9a-fA-F]{4}$/.test(hex)) throw new SyntaxError("Invalid unicode escape in JSON5 string");
+	{
+		const spin16 = (budget16: number): Returned<string> | Break | undefined => {
+			if (!(state.index < state.text.length)) return BREAK;
+			const ch = state.text[state.index]!;
+			state.index++;
+			if (ch === quote) return returning(out);
+			if (ch === "\\") {
+				const esc = state.text[state.index++];
+				if (esc === undefined) throw new SyntaxError("Unterminated escape in JSON5 string");
+				switch (esc) {
+					case "b":
+						out += "\b";
+						break;
+					case "f":
+						out += "\f";
+						break;
+					case "n":
+						out += "\n";
+						break;
+					case "r":
+						out += "\r";
+						break;
+					case "t":
+						out += "\t";
+						break;
+					case "v":
+						out += "\v";
+						break;
+					case "0":
+						out += "\0";
+						break;
+					case "x": {
+						const hex = state.text.slice(state.index, state.index + 2);
+						if (!/^[0-9a-fA-F]{2}$/.test(hex)) throw new SyntaxError("Invalid hex escape in JSON5 string");
 						out += String.fromCharCode(Number.parseInt(hex, 16));
-						state.index += 4;
+						state.index += 2;
+						break;
 					}
-					break;
+					case "u": {
+						if (state.text[state.index] === "{") {
+							const close = state.text.indexOf("}", state.index);
+							if (close < 0) throw new SyntaxError("Invalid unicode escape in JSON5 string");
+							const hex = state.text.slice(state.index + 1, close);
+							if (!/^[0-9a-fA-F]+$/.test(hex)) throw new SyntaxError("Invalid unicode escape in JSON5 string");
+							out += String.fromCodePoint(Number.parseInt(hex, 16));
+							state.index = close + 1;
+						} else {
+							const hex = state.text.slice(state.index, state.index + 4);
+							if (!/^[0-9a-fA-F]{4}$/.test(hex)) throw new SyntaxError("Invalid unicode escape in JSON5 string");
+							out += String.fromCharCode(Number.parseInt(hex, 16));
+							state.index += 4;
+						}
+						break;
+					}
+					case "\n":
+						break;
+					case "\r":
+						if (state.text[state.index] === "\n") state.index++;
+						break;
+					default:
+						out += esc;
 				}
-				case "\n":
-					break;
-				case "\r":
-					if (state.text[state.index] === "\n") state.index++;
-					break;
-				default:
-					out += esc;
+				return budget16 === 0 ? undefined : spin16(budget16 - 1);
 			}
-			continue;
+			if (ch === "\n" || ch === "\r") throw new SyntaxError("Unescaped newline in JSON5 string");
+			out += ch;
+
+			return budget16 === 0 ? undefined : spin16(budget16 - 1);
+		};
+		{
+			const walked2 = unfold(() => spin16(64));
+			if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
 		}
-		if (ch === "\n" || ch === "\r") throw new SyntaxError("Unescaped newline in JSON5 string");
-		out += ch;
 	}
 	throw new SyntaxError("Unterminated JSON5 string");
 }
@@ -859,37 +1024,40 @@ function json5ParseObject(state: Json5ParserState): Record<string, unknown> {
 		state.index++;
 		return result;
 	}
-	while (true) {
-		json5Skip(state);
-		const ch = state.text[state.index];
-		let key: string;
-		if (ch === '"' || ch === "'") key = json5ParseString(state);
-		else {
-			const identifier = json5ReadIdentifier(state);
-			if (identifier === undefined) throw new SyntaxError(`Invalid JSON5 object key at position ${state.index}`);
-			key = identifier;
-		}
-		json5Skip(state);
-		if (state.text[state.index] !== ":") throw new SyntaxError(`Expected ':' after JSON5 key '${key}'`);
-		state.index++;
-		const value = json5ParseValue(state);
-		assignSafe(result, key, value);
-		json5Skip(state);
-		const next = state.text[state.index];
-		if (next === ",") {
-			state.index++;
+	{
+		const spin17 = (budget17: number): Returned<Record<string, unknown>> | undefined => {
 			json5Skip(state);
-			if (state.text[state.index] === "}") {
-				state.index++;
-				return result;
+			const ch = state.text[state.index];
+			let key: string;
+			if (ch === '"' || ch === "'") key = json5ParseString(state);
+			else {
+				const identifier = json5ReadIdentifier(state);
+				if (identifier === undefined) throw new SyntaxError(`Invalid JSON5 object key at position ${state.index}`);
+				key = identifier;
 			}
-			continue;
-		}
-		if (next === "}") {
+			json5Skip(state);
+			if (state.text[state.index] !== ":") throw new SyntaxError(`Expected ':' after JSON5 key '${key}'`);
 			state.index++;
-			return result;
-		}
-		throw new SyntaxError(`Expected ',' or '}' in JSON5 object at position ${state.index}`);
+			const value = json5ParseValue(state);
+			assignSafe(result, key, value);
+			json5Skip(state);
+			const next = state.text[state.index];
+			if (next === ",") {
+				state.index++;
+				json5Skip(state);
+				if (state.text[state.index] === "}") {
+					state.index++;
+					return returning(result);
+				}
+				return budget17 === 0 ? undefined : spin17(budget17 - 1);
+			}
+			if (next === "}") {
+				state.index++;
+				return returning(result);
+			}
+			throw new SyntaxError(`Expected ',' or '}' in JSON5 object at position ${state.index}`);
+		};
+		return unfold(() => spin17(64)).value;
 	}
 }
 
@@ -901,24 +1069,27 @@ function json5ParseArray(state: Json5ParserState): unknown[] {
 		state.index++;
 		return result;
 	}
-	while (true) {
-		result.push(json5ParseValue(state));
-		json5Skip(state);
-		const next = state.text[state.index];
-		if (next === ",") {
-			state.index++;
+	{
+		const spin18 = (budget18: number): Returned<unknown[]> | undefined => {
+			result.push(json5ParseValue(state));
 			json5Skip(state);
-			if (state.text[state.index] === "]") {
+			const next = state.text[state.index];
+			if (next === ",") {
 				state.index++;
-				return result;
+				json5Skip(state);
+				if (state.text[state.index] === "]") {
+					state.index++;
+					return returning(result);
+				}
+				return budget18 === 0 ? undefined : spin18(budget18 - 1);
 			}
-			continue;
-		}
-		if (next === "]") {
-			state.index++;
-			return result;
-		}
-		throw new SyntaxError(`Expected ',' or ']' in JSON5 array at position ${state.index}`);
+			if (next === "]") {
+				state.index++;
+				return returning(result);
+			}
+			throw new SyntaxError(`Expected ',' or ']' in JSON5 array at position ${state.index}`);
+		};
+		return unfold(() => spin18(64)).value;
 	}
 }
 
@@ -950,10 +1121,10 @@ function stringifyJson5Value(value: unknown, indentSize: number, currentIndent: 
 	if (Array.isArray(value)) {
 		if (value.length === 0) return "[]";
 		const parts: string[] = [];
-		for (const item of value) {
+		each(value, item => {
 			const rendered = stringifyJson5Value(item, indentSize, currentIndent + indentSize) ?? "null";
 			parts.push(rendered);
-		}
+		});
 		if (indentSize === 0) return `[${parts.join(",")}]`;
 		const pad = " ".repeat(currentIndent + indentSize);
 		const closePad = " ".repeat(currentIndent);
@@ -961,13 +1132,13 @@ function stringifyJson5Value(value: unknown, indentSize: number, currentIndent: 
 	}
 	if (value !== null && typeof value === "object") {
 		const entries: string[] = [];
-		for (const key in value) {
-			if (!Object.hasOwn(value, key)) continue;
+		each(forInKeys(value), key => {
+			if (!Object.hasOwn(value, key)) return;
 			const rendered = stringifyJson5Value(Reflect.get(value, key), indentSize, currentIndent + indentSize);
-			if (rendered === undefined) continue;
+			if (rendered === undefined) return;
 			const keyText = /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(key) ? key : JSON.stringify(key);
 			entries.push(`${keyText}:${indentSize > 0 ? " " : ""}${rendered}`);
-		}
+		});
 		if (entries.length === 0) return "{}";
 		if (indentSize === 0) return `{${entries.join(",")}}`;
 		const pad = " ".repeat(currentIndent + indentSize);
@@ -996,17 +1167,22 @@ export const fallbackJSON5: {
 function jsonlParseStrings(text: string): unknown[] {
 	const values: unknown[] = [];
 	const lines = text.split("\n");
-	for (const rawLine of lines) {
-		const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
-		if (line.trim() === "") continue;
-		try {
-			values.push(JSON.parse(line));
-		} catch (error) {
-			if (values.length === 0) {
-				throw new SyntaxError(`Failed to parse JSONL: ${error instanceof Error ? error.message : String(error)}`);
+	{
+		const walked3 = firstKernel(lines, (rawLine): Returned<unknown[]> | undefined => {
+			const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+			if (line.trim() === "") return;
+			try {
+				values.push(JSON.parse(line));
+			} catch (error) {
+				if (values.length === 0) {
+					throw new SyntaxError(
+						`Failed to parse JSONL: ${error instanceof Error ? error.message : String(error)}`,
+					);
+				}
+				return returning(values);
 			}
-			return values;
-		}
+		});
+		if (walked3) return walked3.value;
 	}
 	return values;
 }
@@ -1015,34 +1191,43 @@ function parseJsonlChunkString(input: string): JsonlChunkResult {
 	const values: unknown[] = [];
 	let offset = 0;
 	const len = input.length;
-	while (offset < len) {
-		const newline = input.indexOf("\n", offset);
-		if (newline < 0) {
-			const trailing = input.slice(offset).replace(/\r$/, "");
-			if (trailing.trim() === "") return { values, read: len, done: true, error: null };
-			try {
-				values.push(JSON.parse(trailing));
-				return { values, read: len, done: true, error: null };
-			} catch {
-				return { values, read: offset, done: false, error: null };
+	{
+		const spin19 = (budget19: number): Returned<JsonlChunkResult> | Break | undefined => {
+			if (!(offset < len)) return BREAK;
+			const newline = input.indexOf("\n", offset);
+			if (newline < 0) {
+				const trailing = input.slice(offset).replace(/\r$/, "");
+				if (trailing.trim() === "") return returning({ values, read: len, done: true, error: null });
+				try {
+					values.push(JSON.parse(trailing));
+					return returning({ values, read: len, done: true, error: null });
+				} catch {
+					return returning({ values, read: offset, done: false, error: null });
+				}
 			}
-		}
-		const line = input.slice(offset, newline).replace(/\r$/, "");
-		if (line.trim() !== "") {
-			try {
-				values.push(JSON.parse(line));
-			} catch (error) {
-				return {
-					values,
-					read: offset,
-					done: false,
-					error: new SyntaxError(
-						`Failed to parse JSONL: ${error instanceof Error ? error.message : String(error)}`,
-					),
-				};
+			const line = input.slice(offset, newline).replace(/\r$/, "");
+			if (line.trim() !== "") {
+				try {
+					values.push(JSON.parse(line));
+				} catch (error) {
+					return returning({
+						values,
+						read: offset,
+						done: false,
+						error: new SyntaxError(
+							`Failed to parse JSONL: ${error instanceof Error ? error.message : String(error)}`,
+						),
+					});
+				}
 			}
+			offset = newline + 1;
+
+			return budget19 === 0 ? undefined : spin19(budget19 - 1);
+		};
+		{
+			const walked4 = unfold(() => spin19(64));
+			if (walked4 !== undefined && walked4 !== BREAK) return walked4.value;
 		}
-		offset = newline + 1;
 	}
 	return { values, read: len, done: true, error: null };
 }
@@ -1051,42 +1236,62 @@ function parseJsonlChunkBytes(input: Uint8Array): JsonlChunkResult {
 	const values: unknown[] = [];
 	let offset = 0;
 	const len = input.length;
-	while (offset < len) {
-		let newline = -1;
-		for (let i = offset; i < len; i++) {
-			if (input[i] === 0x0a) {
-				newline = i;
-				break;
-			}
-		}
-		if (newline < 0) {
-			const trailingBytes = input.subarray(offset);
-			const text = textDecoder.decode(trailingBytes).replace(/\r$/, "");
-			if (text.trim() === "") return { values, read: len, done: true, error: null };
-			try {
-				values.push(JSON.parse(text));
-				return { values, read: len, done: true, error: null };
-			} catch {
-				return { values, read: offset, done: false, error: null };
-			}
-		}
-		const lineBytes = input.subarray(offset, newline);
-		const line = textDecoder.decode(lineBytes).replace(/\r$/, "");
-		if (line.trim() !== "") {
-			try {
-				values.push(JSON.parse(line));
-			} catch (error) {
-				return {
-					values,
-					read: offset,
-					done: false,
-					error: new SyntaxError(
-						`Failed to parse JSONL: ${error instanceof Error ? error.message : String(error)}`,
-					),
+	{
+		const spin21 = (budget20: number): Returned<JsonlChunkResult> | Break | undefined => {
+			if (!(offset < len)) return BREAK;
+			let newline = -1;
+			{
+				let cursor = offset;
+				const spin20 = (i: number, budget21: number): Break | undefined => {
+					if (!(i < len)) return BREAK;
+					if (input[i] === 0x0a) {
+						newline = i;
+						return BREAK;
+					}
+
+					if (budget21 === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin20(i + 1, budget21 - 1);
 				};
+				unfold(() => spin20(cursor, 64));
 			}
+			if (newline < 0) {
+				const trailingBytes = input.subarray(offset);
+				const text = textDecoder.decode(trailingBytes).replace(/\r$/, "");
+				if (text.trim() === "") return returning({ values, read: len, done: true, error: null });
+				try {
+					values.push(JSON.parse(text));
+					return returning({ values, read: len, done: true, error: null });
+				} catch {
+					return returning({ values, read: offset, done: false, error: null });
+				}
+			}
+			const lineBytes = input.subarray(offset, newline);
+			const line = textDecoder.decode(lineBytes).replace(/\r$/, "");
+			if (line.trim() !== "") {
+				try {
+					values.push(JSON.parse(line));
+				} catch (error) {
+					return returning({
+						values,
+						read: offset,
+						done: false,
+						error: new SyntaxError(
+							`Failed to parse JSONL: ${error instanceof Error ? error.message : String(error)}`,
+						),
+					});
+				}
+			}
+			offset = newline + 1;
+
+			return budget20 === 0 ? undefined : spin21(budget20 - 1);
+		};
+		{
+			const walked5 = unfold(() => spin21(64));
+			if (walked5 !== undefined && walked5 !== BREAK) return walked5.value;
 		}
-		offset = newline + 1;
 	}
 	return { values, read: len, done: true, error: null };
 }
@@ -1113,7 +1318,14 @@ interface YamlLineInfo {
 
 function yamlLineInfo(raw: string): YamlLineInfo {
 	let indent = 0;
-	while (indent < raw.length && raw[indent] === " ") indent++;
+	{
+		const spin22 = (budget22: number): Break | undefined => {
+			if (!(indent < raw.length && raw[indent] === " ")) return BREAK;
+			indent++;
+			return budget22 === 0 ? undefined : spin22(budget22 - 1);
+		};
+		unfold(() => spin22(64));
+	}
 	return { indent, content: raw.slice(indent) };
 }
 
@@ -1124,23 +1336,40 @@ function yamlIsIgnorable(content: string): boolean {
 function yamlStripComment(text: string): string {
 	let inSingle = false;
 	let inDouble = false;
-	for (let i = 0; i < text.length; i++) {
-		const ch = text[i]!;
-		if (inDouble) {
-			if (ch === "\\") i++;
-			else if (ch === '"') inDouble = false;
-			continue;
-		}
-		if (inSingle) {
-			if (ch === "'") {
-				if (text[i + 1] === "'") i++;
-				else inSingle = false;
+	{
+		let i = 0;
+		const spin23 = (budget23: number): Returned<string> | Break | undefined => {
+			if (!(i < text.length)) return BREAK;
+			const ch = text[i]!;
+			if (inDouble) {
+				if (ch === "\\") i++;
+				else if (ch === '"') inDouble = false;
+				{
+					i++;
+					return budget23 === 0 ? undefined : spin23(budget23 - 1);
+				}
 			}
-			continue;
+			if (inSingle) {
+				if (ch === "'") {
+					if (text[i + 1] === "'") i++;
+					else inSingle = false;
+				}
+				{
+					i++;
+					return budget23 === 0 ? undefined : spin23(budget23 - 1);
+				}
+			}
+			if (ch === '"') inDouble = true;
+			else if (ch === "'") inSingle = true;
+			else if (ch === "#" && (i === 0 || /\s/.test(text[i - 1]!))) return returning(text.slice(0, i).trimEnd());
+
+			i++;
+			return budget23 === 0 ? undefined : spin23(budget23 - 1);
+		};
+		{
+			const walked6 = unfold(() => spin23(64));
+			if (walked6 !== undefined && walked6 !== BREAK) return walked6.value;
 		}
-		if (ch === '"') inDouble = true;
-		else if (ch === "'") inSingle = true;
-		else if (ch === "#" && (i === 0 || /\s/.test(text[i - 1]!))) return text.slice(0, i).trimEnd();
 	}
 	return text;
 }
@@ -1148,23 +1377,41 @@ function yamlStripComment(text: string): string {
 function yamlFindMappingColon(content: string): number {
 	let inSingle = false;
 	let inDouble = false;
-	for (let i = 0; i < content.length; i++) {
-		const ch = content[i]!;
-		if (inDouble) {
-			if (ch === "\\") i++;
-			else if (ch === '"') inDouble = false;
-			continue;
-		}
-		if (inSingle) {
-			if (ch === "'") {
-				if (content[i + 1] === "'") i++;
-				else inSingle = false;
+	{
+		let i = 0;
+		const spin24 = (budget24: number): Returned<number> | Break | undefined => {
+			if (!(i < content.length)) return BREAK;
+			const ch = content[i]!;
+			if (inDouble) {
+				if (ch === "\\") i++;
+				else if (ch === '"') inDouble = false;
+				{
+					i++;
+					return budget24 === 0 ? undefined : spin24(budget24 - 1);
+				}
 			}
-			continue;
+			if (inSingle) {
+				if (ch === "'") {
+					if (content[i + 1] === "'") i++;
+					else inSingle = false;
+				}
+				{
+					i++;
+					return budget24 === 0 ? undefined : spin24(budget24 - 1);
+				}
+			}
+			if (ch === '"') inDouble = true;
+			else if (ch === "'") inSingle = true;
+			else if (ch === ":" && (i + 1 === content.length || content[i + 1] === " " || content[i + 1] === "\t"))
+				return returning(i);
+
+			i++;
+			return budget24 === 0 ? undefined : spin24(budget24 - 1);
+		};
+		{
+			const walked7 = unfold(() => spin24(64));
+			if (walked7 !== undefined && walked7 !== BREAK) return walked7.value;
 		}
-		if (ch === '"') inDouble = true;
-		else if (ch === "'") inSingle = true;
-		else if (ch === ":" && (i + 1 === content.length || content[i + 1] === " " || content[i + 1] === "\t")) return i;
 	}
 	return -1;
 }
@@ -1174,101 +1421,126 @@ function yamlParseQuotedAt(text: string, start: number): { value: string; next: 
 	let i = start + 1;
 	let out = "";
 	if (quote === "'") {
-		while (i < text.length) {
-			const ch = text[i]!;
-			if (ch === "'") {
-				if (text[i + 1] === "'") {
-					out += "'";
-					i += 2;
-					continue;
+		{
+			const spin25 = (budget25: number): Returned<{ value: string; next: number }> | Break | undefined => {
+				if (!(i < text.length)) return BREAK;
+				const ch = text[i]!;
+				if (ch === "'") {
+					if (text[i + 1] === "'") {
+						out += "'";
+						i += 2;
+						return budget25 === 0 ? undefined : spin25(budget25 - 1);
+					}
+					return returning({ value: out, next: i + 1 });
 				}
-				return { value: out, next: i + 1 };
+				out += ch;
+				i++;
+
+				return budget25 === 0 ? undefined : spin25(budget25 - 1);
+			};
+			{
+				const walked8 = unfold(() => spin25(64));
+				if (walked8 !== undefined && walked8 !== BREAK) return walked8.value;
 			}
-			out += ch;
-			i++;
 		}
 		throw new SyntaxError("Unterminated single-quoted YAML string");
 	}
-	while (i < text.length) {
-		const ch = text[i]!;
-		i++;
-		if (ch === '"') return { value: out, next: i };
-		if (ch !== "\\") {
-			out += ch;
-			continue;
-		}
-		const esc = text[i];
-		if (esc === undefined) throw new SyntaxError("Unterminated escape in YAML string");
-		i++;
-		switch (esc) {
-			case "0":
-				out += "\0";
-				break;
-			case "a":
-				out += "\x07";
-				break;
-			case "b":
-				out += "\b";
-				break;
-			case "t":
-			case "\t":
-				out += "\t";
-				break;
-			case "n":
-				out += "\n";
-				break;
-			case "v":
-				out += "\v";
-				break;
-			case "f":
-				out += "\f";
-				break;
-			case "r":
-				out += "\r";
-				break;
-			case "e":
-				out += "\x1b";
-				break;
-			case " ":
-				out += " ";
-				break;
-			case '"':
-				out += '"';
-				break;
-			case "/":
-				out += "/";
-				break;
-			case "\\":
-				out += "\\";
-				break;
-			case "N":
-				out += "\u0085";
-				break;
-			case "_":
-				out += "\u00a0";
-				break;
-			case "L":
-				out += "\u2028";
-				break;
-			case "P":
-				out += "\u2029";
-				break;
-			case "x":
-			case "u":
-			case "U": {
-				const length = esc === "x" ? 2 : esc === "u" ? 4 : 8;
-				const hex = text.slice(i, i + length);
-				if (!new RegExp(`^[0-9a-fA-F]{${length}}$`).test(hex))
-					throw new SyntaxError("Invalid unicode escape in YAML string");
-				out += String.fromCodePoint(Number.parseInt(hex, 16));
-				i += length;
-				break;
+	{
+		const spin27 = (budget26: number): Returned<{ value: string; next: number }> | Break | undefined => {
+			if (!(i < text.length)) return BREAK;
+			const ch = text[i]!;
+			i++;
+			if (ch === '"') return returning({ value: out, next: i });
+			if (ch !== "\\") {
+				out += ch;
+				return budget26 === 0 ? undefined : spin27(budget26 - 1);
 			}
-			case "\n":
-				while (i < text.length && (text[i] === " " || text[i] === "\t")) i++;
-				break;
-			default:
-				out += esc;
+			const esc = text[i];
+			if (esc === undefined) throw new SyntaxError("Unterminated escape in YAML string");
+			i++;
+			switch (esc) {
+				case "0":
+					out += "\0";
+					break;
+				case "a":
+					out += "\x07";
+					break;
+				case "b":
+					out += "\b";
+					break;
+				case "t":
+				case "\t":
+					out += "\t";
+					break;
+				case "n":
+					out += "\n";
+					break;
+				case "v":
+					out += "\v";
+					break;
+				case "f":
+					out += "\f";
+					break;
+				case "r":
+					out += "\r";
+					break;
+				case "e":
+					out += "\x1b";
+					break;
+				case " ":
+					out += " ";
+					break;
+				case '"':
+					out += '"';
+					break;
+				case "/":
+					out += "/";
+					break;
+				case "\\":
+					out += "\\";
+					break;
+				case "N":
+					out += "\u0085";
+					break;
+				case "_":
+					out += "\u00a0";
+					break;
+				case "L":
+					out += "\u2028";
+					break;
+				case "P":
+					out += "\u2029";
+					break;
+				case "x":
+				case "u":
+				case "U": {
+					const length = esc === "x" ? 2 : esc === "u" ? 4 : 8;
+					const hex = text.slice(i, i + length);
+					if (!new RegExp(`^[0-9a-fA-F]{${length}}$`).test(hex))
+						throw new SyntaxError("Invalid unicode escape in YAML string");
+					out += String.fromCodePoint(Number.parseInt(hex, 16));
+					i += length;
+					break;
+				}
+				case "\n":
+					{
+						const spin26 = (budget27: number): Break | undefined => {
+							if (!(i < text.length && (text[i] === " " || text[i] === "\t"))) return BREAK;
+							i++;
+							return budget27 === 0 ? undefined : spin26(budget27 - 1);
+						};
+						unfold(() => spin26(64));
+					}
+					break;
+				default:
+					out += esc;
+			}
+
+			return budget26 === 0 ? undefined : spin27(budget26 - 1);
+		};
+		{
+			const walked9 = unfold(() => spin27(64));
+			if (walked9 !== undefined && walked9 !== BREAK) return walked9.value;
 		}
 	}
 	throw new SyntaxError("Unterminated double-quoted YAML string");
@@ -1319,17 +1591,28 @@ interface YamlState {
 function yamlParseFlow(text: string, state: YamlState): unknown {
 	let i = 0;
 	const skip = (): void => {
-		while (i < text.length) {
-			const ch = text[i]!;
-			if (/\s/.test(ch)) {
-				i++;
-				continue;
-			}
-			if (ch === "#" && (i === 0 || /\s/.test(text[i - 1]!))) {
-				while (i < text.length && text[i] !== "\n") i++;
-				continue;
-			}
-			break;
+		{
+			const spin29 = (budget28: number): Break | undefined => {
+				if (!(i < text.length)) return BREAK;
+				const ch = text[i]!;
+				if (/\s/.test(ch)) {
+					i++;
+					return budget28 === 0 ? undefined : spin29(budget28 - 1);
+				}
+				if (ch === "#" && (i === 0 || /\s/.test(text[i - 1]!))) {
+					{
+						const spin28 = (budget29: number): Break | undefined => {
+							if (!(i < text.length && text[i] !== "\n")) return BREAK;
+							i++;
+							return budget29 === 0 ? undefined : spin28(budget29 - 1);
+						};
+						unfold(() => spin28(64));
+					}
+					return budget28 === 0 ? undefined : spin29(budget28 - 1);
+				}
+				return BREAK;
+			};
+			unfold(() => spin29(64));
 		}
 	};
 	const parseValue = (): unknown => {
@@ -1344,23 +1627,26 @@ function yamlParseFlow(text: string, state: YamlState): unknown {
 				i++;
 				return items;
 			}
-			while (true) {
-				items.push(parseValue());
-				skip();
-				if (text[i] === ",") {
-					i++;
+			{
+				const spin30 = (budget30: number): Returned<unknown> | undefined => {
+					items.push(parseValue());
 					skip();
+					if (text[i] === ",") {
+						i++;
+						skip();
+						if (text[i] === "]") {
+							i++;
+							return returning(items);
+						}
+						return budget30 === 0 ? undefined : spin30(budget30 - 1);
+					}
 					if (text[i] === "]") {
 						i++;
-						return items;
+						return returning(items);
 					}
-					continue;
-				}
-				if (text[i] === "]") {
-					i++;
-					return items;
-				}
-				throw new SyntaxError(`Expected ',' or ']' in YAML flow sequence at position ${i}`);
+					throw new SyntaxError(`Expected ',' or ']' in YAML flow sequence at position ${i}`);
+				};
+				return unfold(() => spin30(64)).value;
 			}
 		}
 		if (ch === "{") {
@@ -1371,39 +1657,49 @@ function yamlParseFlow(text: string, state: YamlState): unknown {
 				i++;
 				return map;
 			}
-			while (true) {
-				skip();
-				let key: string;
-				const keyStart = i;
-				const first = text[i];
-				if (first === '"' || first === "'") {
-					const parsed = yamlParseQuotedAt(text, i);
-					key = parsed.value;
-					i = parsed.next;
-				} else {
-					while (i < text.length && text[i] !== ":" && text[i] !== "," && text[i] !== "}") i++;
-					key = text.slice(keyStart, i).trim();
-				}
-				skip();
-				if (text[i] !== ":") throw new SyntaxError(`Expected ':' in YAML flow mapping at position ${i}`);
-				i++;
-				const value = parseValue();
-				assignSafe(map, key, value);
-				skip();
-				if (text[i] === ",") {
-					i++;
+			{
+				const spin32 = (budget31: number): Returned<unknown> | undefined => {
 					skip();
+					let key: string;
+					const keyStart = i;
+					const first = text[i];
+					if (first === '"' || first === "'") {
+						const parsed = yamlParseQuotedAt(text, i);
+						key = parsed.value;
+						i = parsed.next;
+					} else {
+						{
+							const spin31 = (budget32: number): Break | undefined => {
+								if (!(i < text.length && text[i] !== ":" && text[i] !== "," && text[i] !== "}")) return BREAK;
+								i++;
+								return budget32 === 0 ? undefined : spin31(budget32 - 1);
+							};
+							unfold(() => spin31(64));
+						}
+						key = text.slice(keyStart, i).trim();
+					}
+					skip();
+					if (text[i] !== ":") throw new SyntaxError(`Expected ':' in YAML flow mapping at position ${i}`);
+					i++;
+					const value = parseValue();
+					assignSafe(map, key, value);
+					skip();
+					if (text[i] === ",") {
+						i++;
+						skip();
+						if (text[i] === "}") {
+							i++;
+							return returning(map);
+						}
+						return budget31 === 0 ? undefined : spin32(budget31 - 1);
+					}
 					if (text[i] === "}") {
 						i++;
-						return map;
+						return returning(map);
 					}
-					continue;
-				}
-				if (text[i] === "}") {
-					i++;
-					return map;
-				}
-				throw new SyntaxError(`Expected ',' or '}' in YAML flow mapping at position ${i}`);
+					throw new SyntaxError(`Expected ',' or '}' in YAML flow mapping at position ${i}`);
+				};
+				return unfold(() => spin32(64)).value;
 			}
 		}
 		if (ch === '"' || ch === "'") {
@@ -1413,7 +1709,14 @@ function yamlParseFlow(text: string, state: YamlState): unknown {
 		}
 		if (ch === "&") {
 			let j = i + 1;
-			while (j < text.length && !/[\s,[\]{}]/.test(text[j]!)) j++;
+			{
+				const spin33 = (budget33: number): Break | undefined => {
+					if (!(j < text.length && !/[\s,[\]{}]/.test(text[j]!))) return BREAK;
+					j++;
+					return budget33 === 0 ? undefined : spin33(budget33 - 1);
+				};
+				unfold(() => spin33(64));
+			}
 			const anchor = text.slice(i + 1, j);
 			i = j;
 			const value = parseValue();
@@ -1422,14 +1725,28 @@ function yamlParseFlow(text: string, state: YamlState): unknown {
 		}
 		if (ch === "*") {
 			let j = i + 1;
-			while (j < text.length && !/[\s,[\]{}]/.test(text[j]!)) j++;
+			{
+				const spin34 = (budget34: number): Break | undefined => {
+					if (!(j < text.length && !/[\s,[\]{}]/.test(text[j]!))) return BREAK;
+					j++;
+					return budget34 === 0 ? undefined : spin34(budget34 - 1);
+				};
+				unfold(() => spin34(64));
+			}
 			const alias = text.slice(i + 1, j);
 			i = j;
 			if (!state.anchors.has(alias)) throw new SyntaxError(`Unknown YAML alias *${alias}`);
 			return state.anchors.get(alias);
 		}
 		const start = i;
-		while (i < text.length && text[i] !== "," && text[i] !== "]" && text[i] !== "}") i++;
+		{
+			const spin35 = (budget35: number): Break | undefined => {
+				if (!(i < text.length && text[i] !== "," && text[i] !== "]" && text[i] !== "}")) return BREAK;
+				i++;
+				return budget35 === 0 ? undefined : spin35(budget35 - 1);
+			};
+			unfold(() => spin35(64));
+		}
 		return yamlParsePlainScalar(text.slice(start, i));
 	};
 	const result = parseValue();
@@ -1442,24 +1759,38 @@ function yamlFlowBalance(text: string): number {
 	let depth = 0;
 	let inSingle = false;
 	let inDouble = false;
-	for (let i = 0; i < text.length; i++) {
-		const ch = text[i]!;
-		if (inDouble) {
-			if (ch === "\\") i++;
-			else if (ch === '"') inDouble = false;
-			continue;
-		}
-		if (inSingle) {
-			if (ch === "'") {
-				if (text[i + 1] === "'") i++;
-				else inSingle = false;
+	{
+		let i = 0;
+		const spin36 = (budget36: number): Break | undefined => {
+			if (!(i < text.length)) return BREAK;
+			const ch = text[i]!;
+			if (inDouble) {
+				if (ch === "\\") i++;
+				else if (ch === '"') inDouble = false;
+				{
+					i++;
+					return budget36 === 0 ? undefined : spin36(budget36 - 1);
+				}
 			}
-			continue;
-		}
-		if (ch === '"') inDouble = true;
-		else if (ch === "'") inSingle = true;
-		else if (ch === "[" || ch === "{") depth++;
-		else if (ch === "]" || ch === "}") depth--;
+			if (inSingle) {
+				if (ch === "'") {
+					if (text[i + 1] === "'") i++;
+					else inSingle = false;
+				}
+				{
+					i++;
+					return budget36 === 0 ? undefined : spin36(budget36 - 1);
+				}
+			}
+			if (ch === '"') inDouble = true;
+			else if (ch === "'") inSingle = true;
+			else if (ch === "[" || ch === "{") depth++;
+			else if (ch === "]" || ch === "}") depth--;
+
+			i++;
+			return budget36 === 0 ? undefined : spin36(budget36 - 1);
+		};
+		unfold(() => spin36(64));
 	}
 	return depth;
 }
@@ -1485,10 +1816,16 @@ class YamlBlockParser {
 	}
 
 	#skipIgnorable(): void {
-		while (this.#index < this.#lines.length) {
-			const info = yamlLineInfo(this.#lines[this.#index]!);
-			if (!yamlIsIgnorable(info.content)) break;
-			this.#index++;
+		{
+			const spin37 = (budget37: number): Break | undefined => {
+				if (!(this.#index < this.#lines.length)) return BREAK;
+				const info = yamlLineInfo(this.#lines[this.#index]!);
+				if (!yamlIsIgnorable(info.content)) return BREAK;
+				this.#index++;
+
+				return budget37 === 0 ? undefined : spin37(budget37 - 1);
+			};
+			unfold(() => spin37(64));
 		}
 	}
 
@@ -1536,11 +1873,17 @@ class YamlBlockParser {
 	#parseInline(text: string, parentIndent: number): unknown {
 		let combined = yamlStripComment(text).trim();
 		const startsFlow = combined.startsWith("[") || combined.startsWith("{");
-		while (startsFlow && yamlFlowBalance(combined) > 0) {
-			if (this.#index >= this.#lines.length) throw new SyntaxError("Unterminated YAML flow collection");
-			const next = yamlLineInfo(this.#lines[this.#index]!);
-			this.#index++;
-			combined += ` ${yamlStripComment(next.content).trim()}`;
+		{
+			const spin38 = (budget38: number): Break | undefined => {
+				if (!(startsFlow && yamlFlowBalance(combined) > 0)) return BREAK;
+				if (this.#index >= this.#lines.length) throw new SyntaxError("Unterminated YAML flow collection");
+				const next = yamlLineInfo(this.#lines[this.#index]!);
+				this.#index++;
+				combined += ` ${yamlStripComment(next.content).trim()}`;
+
+				return budget38 === 0 ? undefined : spin38(budget38 - 1);
+			};
+			unfold(() => spin38(64));
 		}
 		if (combined.startsWith("&")) {
 			const space = combined.search(/\s/);
@@ -1578,21 +1921,27 @@ class YamlBlockParser {
 		if (!info) throw new SyntaxError(`Invalid YAML block scalar header: ${header}`);
 		const collected: string[] = [];
 		let contentIndent = info.indent !== undefined ? parentIndent + info.indent : -1;
-		while (this.#index < this.#lines.length) {
-			const raw = this.#lines[this.#index]!;
-			if (raw.trim() === "") {
-				collected.push("");
+		{
+			const spin39 = (budget39: number): Break | undefined => {
+				if (!(this.#index < this.#lines.length)) return BREAK;
+				const raw = this.#lines[this.#index]!;
+				if (raw.trim() === "") {
+					collected.push("");
+					this.#index++;
+					return budget39 === 0 ? undefined : spin39(budget39 - 1);
+				}
+				const lineInfo = yamlLineInfo(raw);
+				if (contentIndent < 0) {
+					if (lineInfo.indent <= parentIndent) return BREAK;
+					contentIndent = lineInfo.indent;
+				}
+				if (lineInfo.indent < contentIndent) return BREAK;
+				collected.push(raw.slice(contentIndent));
 				this.#index++;
-				continue;
-			}
-			const lineInfo = yamlLineInfo(raw);
-			if (contentIndent < 0) {
-				if (lineInfo.indent <= parentIndent) break;
-				contentIndent = lineInfo.indent;
-			}
-			if (lineInfo.indent < contentIndent) break;
-			collected.push(raw.slice(contentIndent));
-			this.#index++;
+
+				return budget39 === 0 ? undefined : spin39(budget39 - 1);
+			};
+			unfold(() => spin39(64));
 		}
 		// Drop trailing blank lines that were followed by dedented content when chomping later.
 		let content: string;
@@ -1602,10 +1951,10 @@ class YamlBlockParser {
 			let folded = "";
 			let pendingBlank = 0;
 			let hasContent = false;
-			for (const line of collected) {
+			each(collected, line => {
 				if (line === "") {
 					pendingBlank++;
-					continue;
+					return;
 				}
 				if (hasContent) {
 					if (pendingBlank > 0) folded += "\n".repeat(pendingBlank);
@@ -1614,7 +1963,7 @@ class YamlBlockParser {
 				folded += line;
 				hasContent = true;
 				pendingBlank = 0;
-			}
+			});
 			content = folded;
 		}
 		const stripped = content.replace(/\n+$/, "");
@@ -1626,15 +1975,15 @@ class YamlBlockParser {
 	#assignKey(target: Record<string, unknown>, key: string, value: unknown): void {
 		if (key === "<<") {
 			const sources = Array.isArray(value) ? value : [value];
-			for (const source of sources) {
+			each(sources, source => {
 				if (source && typeof source === "object") {
-					for (const sourceKey in source) {
+					each(forInKeys(source), sourceKey => {
 						if (Object.hasOwn(source, sourceKey) && !Object.hasOwn(target, sourceKey)) {
 							assignSafe(target, sourceKey, Reflect.get(source, sourceKey));
 						}
-					}
+					});
 				}
-			}
+			});
 			return;
 		}
 		assignSafe(target, key, value);
@@ -1681,15 +2030,20 @@ class YamlBlockParser {
 
 	#parseMapping(indent: number): Record<string, unknown> {
 		const result: Record<string, unknown> = {};
-		while (true) {
-			this.#skipIgnorable();
-			if (this.#index >= this.#lines.length) break;
-			const info = yamlLineInfo(this.#lines[this.#index]!);
-			if (info.indent !== indent) break;
-			if (info.content === "-" || info.content.startsWith("- ")) break;
-			if (yamlFindMappingColon(info.content) < 0) break;
-			this.#index++;
-			this.#parseEntryContent(result, info.content, indent);
+		{
+			const spin40 = (budget40: number): Break | undefined => {
+				this.#skipIgnorable();
+				if (this.#index >= this.#lines.length) return BREAK;
+				const info = yamlLineInfo(this.#lines[this.#index]!);
+				if (info.indent !== indent) return BREAK;
+				if (info.content === "-" || info.content.startsWith("- ")) return BREAK;
+				if (yamlFindMappingColon(info.content) < 0) return BREAK;
+				this.#index++;
+				this.#parseEntryContent(result, info.content, indent);
+
+				return budget40 === 0 ? undefined : spin40(budget40 - 1);
+			};
+			unfold(() => spin40(64));
 		}
 		return result;
 	}
@@ -1697,56 +2051,66 @@ class YamlBlockParser {
 	#parseMappingWithFirst(firstContent: string, firstIndent: number, parentIndent: number): Record<string, unknown> {
 		const result: Record<string, unknown> = {};
 		this.#parseEntryContent(result, firstContent, firstIndent);
-		while (true) {
-			this.#skipIgnorable();
-			if (this.#index >= this.#lines.length) break;
-			const info = yamlLineInfo(this.#lines[this.#index]!);
-			if (info.indent <= parentIndent || info.indent < firstIndent) break;
-			if (info.content === "-" || info.content.startsWith("- ")) break;
-			if (yamlFindMappingColon(info.content) < 0) break;
-			this.#index++;
-			this.#parseEntryContent(result, info.content, info.indent);
+		{
+			const spin41 = (budget41: number): Break | undefined => {
+				this.#skipIgnorable();
+				if (this.#index >= this.#lines.length) return BREAK;
+				const info = yamlLineInfo(this.#lines[this.#index]!);
+				if (info.indent <= parentIndent || info.indent < firstIndent) return BREAK;
+				if (info.content === "-" || info.content.startsWith("- ")) return BREAK;
+				if (yamlFindMappingColon(info.content) < 0) return BREAK;
+				this.#index++;
+				this.#parseEntryContent(result, info.content, info.indent);
+
+				return budget41 === 0 ? undefined : spin41(budget41 - 1);
+			};
+			unfold(() => spin41(64));
 		}
 		return result;
 	}
 
 	#parseSequence(indent: number): unknown[] {
 		const result: unknown[] = [];
-		while (true) {
-			this.#skipIgnorable();
-			if (this.#index >= this.#lines.length) break;
-			const info = yamlLineInfo(this.#lines[this.#index]!);
-			if (info.indent !== indent) break;
-			const content = info.content;
-			if (!(content === "-" || content.startsWith("- "))) break;
-			this.#index++;
-			const afterDash = content.slice(1);
-			const spacesAfter = /^[ \t]*/.exec(afterDash)?.[0].length ?? 0;
-			const rest = afterDash.slice(spacesAfter);
-			const itemIndent = indent + 1 + spacesAfter;
-			if (rest.trim() === "" || rest.trim().startsWith("#")) {
+		{
+			const spin42 = (budget42: number): Break | undefined => {
 				this.#skipIgnorable();
-				if (this.#index < this.#lines.length) {
-					const nextLine = yamlLineInfo(this.#lines[this.#index]!);
-					if (nextLine.indent > indent) {
-						result.push(this.#parseNode(nextLine.indent));
-						continue;
+				if (this.#index >= this.#lines.length) return BREAK;
+				const info = yamlLineInfo(this.#lines[this.#index]!);
+				if (info.indent !== indent) return BREAK;
+				const content = info.content;
+				if (!(content === "-" || content.startsWith("- "))) return BREAK;
+				this.#index++;
+				const afterDash = content.slice(1);
+				const spacesAfter = /^[ \t]*/.exec(afterDash)?.[0].length ?? 0;
+				const rest = afterDash.slice(spacesAfter);
+				const itemIndent = indent + 1 + spacesAfter;
+				if (rest.trim() === "" || rest.trim().startsWith("#")) {
+					this.#skipIgnorable();
+					if (this.#index < this.#lines.length) {
+						const nextLine = yamlLineInfo(this.#lines[this.#index]!);
+						if (nextLine.indent > indent) {
+							result.push(this.#parseNode(nextLine.indent));
+							return budget42 === 0 ? undefined : spin42(budget42 - 1);
+						}
 					}
+					result.push(null);
+					return budget42 === 0 ? undefined : spin42(budget42 - 1);
 				}
-				result.push(null);
-				continue;
-			}
-			const restClean = yamlStripComment(rest).trim();
-			const scalarHeader = yamlBlockScalarHeader(restClean);
-			if (scalarHeader) {
-				result.push(this.#parseBlockScalar(restClean, indent));
-				continue;
-			}
-			if (yamlFindMappingColon(rest) >= 0) {
-				result.push(this.#parseMappingWithFirst(rest, itemIndent, indent));
-				continue;
-			}
-			result.push(this.#parseInline(rest, indent));
+				const restClean = yamlStripComment(rest).trim();
+				const scalarHeader = yamlBlockScalarHeader(restClean);
+				if (scalarHeader) {
+					result.push(this.#parseBlockScalar(restClean, indent));
+					return budget42 === 0 ? undefined : spin42(budget42 - 1);
+				}
+				if (yamlFindMappingColon(rest) >= 0) {
+					result.push(this.#parseMappingWithFirst(rest, itemIndent, indent));
+					return budget42 === 0 ? undefined : spin42(budget42 - 1);
+				}
+				result.push(this.#parseInline(rest, indent));
+
+				return budget42 === 0 ? undefined : spin42(budget42 - 1);
+			};
+			unfold(() => spin42(64));
 		}
 		return result;
 	}
@@ -1778,7 +2142,7 @@ function splitYamlDocuments(text: string): string[] {
 	let current: string[] = [];
 	let started = false;
 	let hasContent = false;
-	for (const line of lines) {
+	each(lines, line => {
 		const trimmed = line.trim();
 		if (trimmed === "---") {
 			if (hasContent || started) {
@@ -1787,19 +2151,19 @@ function splitYamlDocuments(text: string): string[] {
 			}
 			started = true;
 			hasContent = false;
-			continue;
+			return;
 		}
 		if (trimmed === "...") {
 			if (hasContent || current.length > 0) documents.push(current.join("\n"));
 			current = [];
 			started = false;
 			hasContent = false;
-			continue;
+			return;
 		}
-		if (!started && trimmed.startsWith("%")) continue;
+		if (!started && trimmed.startsWith("%")) return;
 		current.push(line);
 		if (trimmed !== "" && !trimmed.startsWith("#")) hasContent = true;
-	}
+	});
 	if (hasContent || current.some(line => line.trim() !== "")) documents.push(current.join("\n"));
 	return documents;
 }
@@ -1855,61 +2219,73 @@ function yamlEmit(value: unknown, indent: number, seen: WeakSet<object>): string
 		if (Array.isArray(value)) {
 			if (value.length === 0) return [`${pad}[]`];
 			const lines: string[] = [];
-			for (const item of value) {
+			each(value, item => {
 				if (!yamlIsContainer(item)) {
 					lines.push(`${pad}- ${yamlScalarText(item)}`);
-					continue;
+					return;
 				}
 				if (Array.isArray(item) && item.length === 0) {
 					lines.push(`${pad}- []`);
-					continue;
+					return;
 				}
 				if (!Array.isArray(item) && Object.keys(item).length === 0) {
 					lines.push(`${pad}- {}`);
-					continue;
+					return;
 				}
 				if (Array.isArray(item)) {
 					lines.push(`${pad}-`);
 					lines.push(...yamlEmit(item, indent + 2, seen));
-					continue;
+					return;
 				}
 				const nested = yamlEmit(item, indent + 2, seen);
 				if (nested.length === 0) {
 					lines.push(`${pad}- {}`);
-					continue;
+					return;
 				}
 				const first = nested[0]!;
 				const firstContent = first.slice(indent + 2);
 				lines.push(`${pad}- ${firstContent}`);
-				for (let i = 1; i < nested.length; i++) lines.push(nested[i]!);
-			}
+				{
+					let cursor2 = 1;
+					const spin43 = (i: number, budget43: number): Break | undefined => {
+						if (!(i < nested.length)) return BREAK;
+						lines.push(nested[i]!);
+						if (budget43 === 0) {
+							cursor2 = i + 1;
+							return;
+						}
+						return spin43(i + 1, budget43 - 1);
+					};
+					unfold(() => spin43(cursor2, 64));
+				}
+			});
 			return lines;
 		}
 		const object = value as Record<string, unknown>;
 		const keys: string[] = [];
-		for (const key in object) {
+		each(forInKeys(object), key => {
 			if (Object.hasOwn(object, key)) keys.push(key);
-		}
+		});
 		if (keys.length === 0) return [`${pad}{}`];
 		const lines: string[] = [];
-		for (const key of keys) {
+		each(keys, key => {
 			const keyText = yamlNeedsQuote(key) ? JSON.stringify(key) : key;
 			const entry = Reflect.get(object, key);
 			if (!yamlIsContainer(entry)) {
 				lines.push(`${pad}${keyText}: ${yamlScalarText(entry)}`);
-				continue;
+				return;
 			}
 			if (Array.isArray(entry) && entry.length === 0) {
 				lines.push(`${pad}${keyText}: []`);
-				continue;
+				return;
 			}
 			if (!Array.isArray(entry) && Object.keys(entry).length === 0) {
 				lines.push(`${pad}${keyText}: {}`);
-				continue;
+				return;
 			}
 			lines.push(`${pad}${keyText}:`);
 			lines.push(...yamlEmit(entry, indent + 2, seen));
-		}
+		});
 		return lines;
 	} finally {
 		seen.delete(value);
@@ -1943,17 +2319,28 @@ class TomlParser {
 	}
 
 	#skipWhitespace(includeNewlines: boolean): void {
-		while (this.#index < this.#text.length) {
-			const ch = this.#text[this.#index]!;
-			if (ch === " " || ch === "\t" || (includeNewlines && (ch === "\n" || ch === "\r"))) {
-				this.#index++;
-				continue;
-			}
-			if (ch === "#") {
-				while (this.#index < this.#text.length && this.#text[this.#index] !== "\n") this.#index++;
-				continue;
-			}
-			break;
+		{
+			const spin45 = (budget44: number): Break | undefined => {
+				if (!(this.#index < this.#text.length)) return BREAK;
+				const ch = this.#text[this.#index]!;
+				if (ch === " " || ch === "\t" || (includeNewlines && (ch === "\n" || ch === "\r"))) {
+					this.#index++;
+					return budget44 === 0 ? undefined : spin45(budget44 - 1);
+				}
+				if (ch === "#") {
+					{
+						const spin44 = (budget45: number): Break | undefined => {
+							if (!(this.#index < this.#text.length && this.#text[this.#index] !== "\n")) return BREAK;
+							this.#index++;
+							return budget45 === 0 ? undefined : spin44(budget45 - 1);
+						};
+						unfold(() => spin44(64));
+					}
+					return budget44 === 0 ? undefined : spin45(budget44 - 1);
+				}
+				return BREAK;
+			};
+			unfold(() => spin45(64));
 		}
 	}
 
@@ -1967,63 +2354,79 @@ class TomlParser {
 		if (multiline && this.#text[this.#index] === "\r" && this.#text[this.#index + 1] === "\n") this.#index += 2;
 		else if (multiline && this.#text[this.#index] === "\n") this.#index++;
 		let out = "";
-		while (this.#index < this.#text.length) {
-			if (multiline && this.#text.startsWith('"""', this.#index)) {
-				this.#index += 3;
-				return out;
-			}
-			const ch = this.#text[this.#index]!;
-			if (!multiline && ch === '"') {
-				this.#index++;
-				return out;
-			}
-			if (ch === "\n" && !multiline) throw new SyntaxError("Unterminated TOML basic string");
-			this.#index++;
-			if (ch !== "\\") {
-				out += ch;
-				continue;
-			}
-			const esc = this.#text[this.#index];
-			if (esc === undefined) throw new SyntaxError("Unterminated TOML escape");
-			if (multiline && (esc === "\n" || esc === "\r" || esc === " " || esc === "\t")) {
-				while (this.#index < this.#text.length && /[\s]/.test(this.#text[this.#index]!)) this.#index++;
-				continue;
-			}
-			this.#index++;
-			switch (esc) {
-				case "b":
-					out += "\b";
-					break;
-				case "t":
-					out += "\t";
-					break;
-				case "n":
-					out += "\n";
-					break;
-				case "f":
-					out += "\f";
-					break;
-				case "r":
-					out += "\r";
-					break;
-				case '"':
-					out += '"';
-					break;
-				case "\\":
-					out += "\\";
-					break;
-				case "u":
-				case "U": {
-					const length = esc === "u" ? 4 : 8;
-					const hex = this.#text.slice(this.#index, this.#index + length);
-					if (!new RegExp(`^[0-9a-fA-F]{${length}}$`).test(hex))
-						throw new SyntaxError("Invalid unicode escape in TOML string");
-					out += String.fromCodePoint(Number.parseInt(hex, 16));
-					this.#index += length;
-					break;
+		{
+			const spin47 = (budget46: number): Returned<string> | Break | undefined => {
+				if (!(this.#index < this.#text.length)) return BREAK;
+				if (multiline && this.#text.startsWith('"""', this.#index)) {
+					this.#index += 3;
+					return returning(out);
 				}
-				default:
-					throw new SyntaxError(`Invalid escape sequence \\${esc} in TOML string`);
+				const ch = this.#text[this.#index]!;
+				if (!multiline && ch === '"') {
+					this.#index++;
+					return returning(out);
+				}
+				if (ch === "\n" && !multiline) throw new SyntaxError("Unterminated TOML basic string");
+				this.#index++;
+				if (ch !== "\\") {
+					out += ch;
+					return budget46 === 0 ? undefined : spin47(budget46 - 1);
+				}
+				const esc = this.#text[this.#index];
+				if (esc === undefined) throw new SyntaxError("Unterminated TOML escape");
+				if (multiline && (esc === "\n" || esc === "\r" || esc === " " || esc === "\t")) {
+					{
+						const spin46 = (budget47: number): Break | undefined => {
+							if (!(this.#index < this.#text.length && /[\s]/.test(this.#text[this.#index]!))) return BREAK;
+							this.#index++;
+							return budget47 === 0 ? undefined : spin46(budget47 - 1);
+						};
+						unfold(() => spin46(64));
+					}
+					return budget46 === 0 ? undefined : spin47(budget46 - 1);
+				}
+				this.#index++;
+				switch (esc) {
+					case "b":
+						out += "\b";
+						break;
+					case "t":
+						out += "\t";
+						break;
+					case "n":
+						out += "\n";
+						break;
+					case "f":
+						out += "\f";
+						break;
+					case "r":
+						out += "\r";
+						break;
+					case '"':
+						out += '"';
+						break;
+					case "\\":
+						out += "\\";
+						break;
+					case "u":
+					case "U": {
+						const length = esc === "u" ? 4 : 8;
+						const hex = this.#text.slice(this.#index, this.#index + length);
+						if (!new RegExp(`^[0-9a-fA-F]{${length}}$`).test(hex))
+							throw new SyntaxError("Invalid unicode escape in TOML string");
+						out += String.fromCodePoint(Number.parseInt(hex, 16));
+						this.#index += length;
+						break;
+					}
+					default:
+						throw new SyntaxError(`Invalid escape sequence \\${esc} in TOML string`);
+				}
+
+				return budget46 === 0 ? undefined : spin47(budget46 - 1);
+			};
+			{
+				const walked10 = unfold(() => spin47(64));
+				if (walked10 !== undefined && walked10 !== BREAK) return walked10.value;
 			}
 		}
 		throw new SyntaxError("Unterminated TOML basic string");
@@ -2055,20 +2458,23 @@ class TomlParser {
 
 	#parseKeyPath(stopAtEquals: boolean): string[] {
 		const parts: string[] = [];
-		while (true) {
-			this.#skipWhitespace(false);
-			parts.push(this.#parseKeySegment());
-			this.#skipWhitespace(false);
-			const ch = this.#peek();
-			if (ch === ".") {
-				this.#index++;
-				continue;
-			}
-			if (stopAtEquals && ch === "=") {
-				this.#index++;
-				break;
-			}
-			break;
+		{
+			const spin48 = (budget48: number): Break | undefined => {
+				this.#skipWhitespace(false);
+				parts.push(this.#parseKeySegment());
+				this.#skipWhitespace(false);
+				const ch = this.#peek();
+				if (ch === ".") {
+					this.#index++;
+					return budget48 === 0 ? undefined : spin48(budget48 - 1);
+				}
+				if (stopAtEquals && ch === "=") {
+					this.#index++;
+					return BREAK;
+				}
+				return BREAK;
+			};
+			unfold(() => spin48(64));
 		}
 		return parts;
 	}
@@ -2084,7 +2490,14 @@ class TomlParser {
 			return dateMatch[0];
 		}
 		let end = this.#index;
-		while (end < this.#text.length && !/[\s,\]}#]/.test(this.#text[end]!)) end++;
+		{
+			const spin49 = (budget49: number): Break | undefined => {
+				if (!(end < this.#text.length && !/[\s,\]}#]/.test(this.#text[end]!))) return BREAK;
+				end++;
+				return budget49 === 0 ? undefined : spin49(budget49 - 1);
+			};
+			unfold(() => spin49(64));
+		}
 		const token = this.#text.slice(this.#index, end);
 		this.#index = end;
 		if (token === "true") return true;
@@ -2119,47 +2532,53 @@ class TomlParser {
 		if (ch === "[") {
 			this.#index++;
 			const items: unknown[] = [];
-			while (true) {
-				this.#skipWhitespace(true);
-				if (this.#peek() === "]") {
-					this.#index++;
-					return items;
-				}
-				items.push(this.#parseValue());
-				this.#skipWhitespace(true);
-				if (this.#peek() === ",") {
-					this.#index++;
-					continue;
-				}
-				if (this.#peek() === "]") {
-					this.#index++;
-					return items;
-				}
-				throw new SyntaxError(`Expected ',' or ']' in TOML array at position ${this.#index}`);
+			{
+				const spin50 = (budget50: number): Returned<unknown> | undefined => {
+					this.#skipWhitespace(true);
+					if (this.#peek() === "]") {
+						this.#index++;
+						return returning(items);
+					}
+					items.push(this.#parseValue());
+					this.#skipWhitespace(true);
+					if (this.#peek() === ",") {
+						this.#index++;
+						return budget50 === 0 ? undefined : spin50(budget50 - 1);
+					}
+					if (this.#peek() === "]") {
+						this.#index++;
+						return returning(items);
+					}
+					throw new SyntaxError(`Expected ',' or ']' in TOML array at position ${this.#index}`);
+				};
+				return unfold(() => spin50(64)).value;
 			}
 		}
 		if (ch === "{") {
 			this.#index++;
 			const table: Record<string, unknown> = {};
-			while (true) {
-				this.#skipWhitespace(false);
-				if (this.#peek() === "}") {
-					this.#index++;
-					return table;
-				}
-				const path = this.#parseKeyPath(true);
-				const value = this.#parseValue();
-				this.#assignPath(table, path, value);
-				this.#skipWhitespace(false);
-				if (this.#peek() === ",") {
-					this.#index++;
-					continue;
-				}
-				if (this.#peek() === "}") {
-					this.#index++;
-					return table;
-				}
-				throw new SyntaxError(`Expected ',' or '}' in TOML inline table at position ${this.#index}`);
+			{
+				const spin51 = (budget51: number): Returned<unknown> | undefined => {
+					this.#skipWhitespace(false);
+					if (this.#peek() === "}") {
+						this.#index++;
+						return returning(table);
+					}
+					const path = this.#parseKeyPath(true);
+					const value = this.#parseValue();
+					this.#assignPath(table, path, value);
+					this.#skipWhitespace(false);
+					if (this.#peek() === ",") {
+						this.#index++;
+						return budget51 === 0 ? undefined : spin51(budget51 - 1);
+					}
+					if (this.#peek() === "}") {
+						this.#index++;
+						return returning(table);
+					}
+					throw new SyntaxError(`Expected ',' or '}' in TOML inline table at position ${this.#index}`);
+				};
+				return unfold(() => spin51(64)).value;
 			}
 		}
 		return this.#parseDateTimeOrNumberToken();
@@ -2167,87 +2586,144 @@ class TomlParser {
 
 	#assignPath(target: Record<string, unknown>, path: string[], value: unknown): void {
 		let current = target;
-		for (let i = 0; i < path.length - 1; i++) {
-			const part = path[i]!;
-			let next = current[part];
-			if (Array.isArray(next)) next = next[next.length - 1];
-			if (next === null || typeof next !== "object") {
-				next = {};
-				assignSafe(current, part, next);
-			}
-			current = next as Record<string, unknown>;
+		{
+			let cursor3 = 0;
+			const spin52 = (i: number, budget52: number): Break | undefined => {
+				if (!(i < path.length - 1)) return BREAK;
+				const part = path[i]!;
+				let next = current[part];
+				if (Array.isArray(next)) next = next[next.length - 1];
+				if (next === null || typeof next !== "object") {
+					next = {};
+					assignSafe(current, part, next);
+				}
+				current = next as Record<string, unknown>;
+
+				if (budget52 === 0) {
+					cursor3 = i + 1;
+					return;
+				}
+				return spin52(i + 1, budget52 - 1);
+			};
+			unfold(() => spin52(cursor3, 64));
 		}
 		assignSafe(current, path[path.length - 1]!, value);
 	}
 
 	#resolveTableContainer(path: string[], arrayOfTables: boolean): Record<string, unknown> {
 		let current: Record<string, unknown> = this.#root;
-		for (let i = 0; i < path.length; i++) {
-			const part = path[i]!;
-			const isLast = i === path.length - 1;
-			let next = current[part];
-			if (isLast && arrayOfTables) {
-				let list: Record<string, unknown>[];
-				if (Array.isArray(next)) list = next as Record<string, unknown>[];
-				else {
-					list = [];
-					assignSafe(current, part, list);
+		{
+			let cursor4 = 0;
+			const spin53 = (i: number, budget53: number): Returned<Record<string, unknown>> | Break | undefined => {
+				if (!(i < path.length)) return BREAK;
+				const part = path[i]!;
+				const isLast = i === path.length - 1;
+				let next = current[part];
+				if (isLast && arrayOfTables) {
+					let list: Record<string, unknown>[];
+					if (Array.isArray(next)) list = next as Record<string, unknown>[];
+					else {
+						list = [];
+						assignSafe(current, part, list);
+					}
+					const item: Record<string, unknown> = {};
+					list.push(item);
+					return returning(item);
 				}
-				const item: Record<string, unknown> = {};
-				list.push(item);
-				return item;
+				if (Array.isArray(next)) {
+					const last = next[next.length - 1];
+					if (last === null || typeof last !== "object")
+						throw new SyntaxError(`Invalid TOML table path at ${part}`);
+					current = last as Record<string, unknown>;
+					{
+						if (budget53 === 0) {
+							cursor4 = i + 1;
+							return;
+						}
+						return spin53(i + 1, budget53 - 1);
+					}
+				}
+				if (next === null || typeof next !== "object") {
+					next = {};
+					assignSafe(current, part, next);
+				}
+				current = next as Record<string, unknown>;
+
+				if (budget53 === 0) {
+					cursor4 = i + 1;
+					return;
+				}
+				return spin53(i + 1, budget53 - 1);
+			};
+			{
+				const walked11 = unfold(() => spin53(cursor4, 64));
+				if (walked11 !== undefined && walked11 !== BREAK) return walked11.value;
 			}
-			if (Array.isArray(next)) {
-				const last = next[next.length - 1];
-				if (last === null || typeof last !== "object") throw new SyntaxError(`Invalid TOML table path at ${part}`);
-				current = last as Record<string, unknown>;
-				continue;
-			}
-			if (next === null || typeof next !== "object") {
-				next = {};
-				assignSafe(current, part, next);
-			}
-			current = next as Record<string, unknown>;
 		}
 		return current;
 	}
 
 	parse(): Record<string, unknown> {
-		while (true) {
-			this.#skipWhitespace(true);
-			if (this.#index >= this.#text.length) return this.#root;
-			const ch = this.#peek();
-			if (ch === "[") {
-				const arrayOfTables = this.#text[this.#index + 1] === "[";
-				this.#index += arrayOfTables ? 2 : 1;
-				const path = this.#parseKeyPath(false);
-				this.#skipWhitespace(false);
-				const closing = arrayOfTables ? "]]" : "]";
-				if (!this.#text.startsWith(closing, this.#index))
-					throw new SyntaxError(`Expected '${closing}' in TOML table header`);
-				this.#index += closing.length;
-				while (this.#index < this.#text.length && this.#text[this.#index] !== "\n") {
-					if (this.#peek() === "#") {
-						while (this.#index < this.#text.length && this.#text[this.#index] !== "\n") this.#index++;
-						break;
+		{
+			const spin57 = (budget54: number): Returned<Record<string, unknown>> | undefined => {
+				this.#skipWhitespace(true);
+				if (this.#index >= this.#text.length) return returning(this.#root);
+				const ch = this.#peek();
+				if (ch === "[") {
+					const arrayOfTables = this.#text[this.#index + 1] === "[";
+					this.#index += arrayOfTables ? 2 : 1;
+					const path = this.#parseKeyPath(false);
+					this.#skipWhitespace(false);
+					const closing = arrayOfTables ? "]]" : "]";
+					if (!this.#text.startsWith(closing, this.#index))
+						throw new SyntaxError(`Expected '${closing}' in TOML table header`);
+					this.#index += closing.length;
+					{
+						const spin55 = (budget55: number): Break | undefined => {
+							if (!(this.#index < this.#text.length && this.#text[this.#index] !== "\n")) return BREAK;
+							if (this.#peek() === "#") {
+								{
+									const spin54 = (budget56: number): Break | undefined => {
+										if (!(this.#index < this.#text.length && this.#text[this.#index] !== "\n")) return BREAK;
+										this.#index++;
+										return budget56 === 0 ? undefined : spin54(budget56 - 1);
+									};
+									unfold(() => spin54(64));
+								}
+								return BREAK;
+							}
+							if (this.#peek() !== "\r" && this.#peek() !== " ")
+								throw new SyntaxError("Unexpected trailing content after TOML table header");
+							this.#index++;
+
+							return budget55 === 0 ? undefined : spin55(budget55 - 1);
+						};
+						unfold(() => spin55(64));
 					}
-					if (this.#peek() !== "\r" && this.#peek() !== " ")
-						throw new SyntaxError("Unexpected trailing content after TOML table header");
-					this.#index++;
+					this.#current = this.#resolveTableContainer(path, arrayOfTables);
+					return budget54 === 0 ? undefined : spin57(budget54 - 1);
 				}
-				this.#current = this.#resolveTableContainer(path, arrayOfTables);
-				continue;
-			}
-			const path = this.#parseKeyPath(true);
-			const value = this.#parseValue();
-			this.#assignPath(this.#current, path, value);
-			this.#skipWhitespace(false);
-			if (this.#peek() === "#") {
-				while (this.#index < this.#text.length && this.#text[this.#index] !== "\n") this.#index++;
-			}
-			if (this.#index < this.#text.length && this.#peek() !== "\n" && this.#peek() !== "\r") {
-				throw new SyntaxError(`Unexpected trailing content after TOML value at position ${this.#index}`);
-			}
+				const path = this.#parseKeyPath(true);
+				const value = this.#parseValue();
+				this.#assignPath(this.#current, path, value);
+				this.#skipWhitespace(false);
+				if (this.#peek() === "#") {
+					{
+						const spin56 = (budget57: number): Break | undefined => {
+							if (!(this.#index < this.#text.length && this.#text[this.#index] !== "\n")) return BREAK;
+							this.#index++;
+							return budget57 === 0 ? undefined : spin56(budget57 - 1);
+						};
+						unfold(() => spin56(64));
+					}
+				}
+				if (this.#index < this.#text.length && this.#peek() !== "\n" && this.#peek() !== "\r") {
+					throw new SyntaxError(`Unexpected trailing content after TOML value at position ${this.#index}`);
+				}
+
+				return budget54 === 0 ? undefined : spin57(budget54 - 1);
+			};
+			return unfold(() => spin57(64)).value;
 		}
 	}
 }
@@ -2297,12 +2773,26 @@ class XmlParser {
 	}
 
 	#skipWhitespace(): void {
-		while (this.#index < this.#text.length && /\s/.test(this.#text[this.#index]!)) this.#index++;
+		{
+			const spin58 = (budget58: number): Break | undefined => {
+				if (!(this.#index < this.#text.length && /\s/.test(this.#text[this.#index]!))) return BREAK;
+				this.#index++;
+				return budget58 === 0 ? undefined : spin58(budget58 - 1);
+			};
+			unfold(() => spin58(64));
+		}
 	}
 
 	#readName(): string {
 		const start = this.#index;
-		while (this.#index < this.#text.length && !/[\s/>=]/.test(this.#text[this.#index]!)) this.#index++;
+		{
+			const spin59 = (budget59: number): Break | undefined => {
+				if (!(this.#index < this.#text.length && !/[\s/>=]/.test(this.#text[this.#index]!))) return BREAK;
+				this.#index++;
+				return budget59 === 0 ? undefined : spin59(budget59 - 1);
+			};
+			unfold(() => spin59(64));
+		}
 		if (this.#index === start) throw new SyntaxError(`Expected XML name at position ${this.#index}`);
 		return this.#text.slice(start, this.#index);
 	}
@@ -2322,26 +2812,36 @@ class XmlParser {
 	#skipDoctype(): void {
 		let depth = 0;
 		this.#index += 2;
-		while (this.#index < this.#text.length) {
-			const ch = this.#text[this.#index]!;
-			if (ch === "[") depth++;
-			else if (ch === "]") depth--;
-			else if (ch === ">" && depth <= 0) {
+		{
+			const walked12 = unfold(() => {
+				if (!(this.#index < this.#text.length)) return BREAK;
+				const ch = this.#text[this.#index]!;
+				if (ch === "[") depth++;
+				else if (ch === "]") depth--;
+				else if (ch === ">" && depth <= 0) {
+					this.#index++;
+					return returning(undefined);
+				}
 				this.#index++;
-				return;
-			}
-			this.#index++;
+			});
+			if (walked12 !== undefined && walked12 !== BREAK) return walked12.value;
 		}
 		throw new SyntaxError("Unterminated XML doctype");
 	}
 
 	#skipProlog(): void {
-		while (this.#index < this.#text.length) {
-			this.#skipWhitespace();
-			if (this.#startsWith("<?")) this.#skipProcessingInstruction();
-			else if (this.#startsWith("<!--")) this.#skipComment();
-			else if (this.#startsWith("<!DOCTYPE") || this.#startsWith("<!doctype")) this.#skipDoctype();
-			else break;
+		{
+			const spin60 = (budget60: number): Break | undefined => {
+				if (!(this.#index < this.#text.length)) return BREAK;
+				this.#skipWhitespace();
+				if (this.#startsWith("<?")) this.#skipProcessingInstruction();
+				else if (this.#startsWith("<!--")) this.#skipComment();
+				else if (this.#startsWith("<!DOCTYPE") || this.#startsWith("<!doctype")) this.#skipDoctype();
+				else return BREAK;
+
+				return budget60 === 0 ? undefined : spin60(budget60 - 1);
+			};
+			unfold(() => spin60(64));
 		}
 	}
 
@@ -2351,76 +2851,91 @@ class XmlParser {
 		const name = this.#readName();
 		const attributes: Record<string, string> = {};
 		let selfClosing = false;
-		while (this.#index < this.#text.length) {
-			this.#skipWhitespace();
-			if (this.#startsWith("/>")) {
-				this.#index += 2;
-				selfClosing = true;
-				break;
-			}
-			if (this.#text[this.#index] === ">") {
+		{
+			const spin61 = (budget61: number): Break | undefined => {
+				if (!(this.#index < this.#text.length)) return BREAK;
+				this.#skipWhitespace();
+				if (this.#startsWith("/>")) {
+					this.#index += 2;
+					selfClosing = true;
+					return BREAK;
+				}
+				if (this.#text[this.#index] === ">") {
+					this.#index++;
+					return BREAK;
+				}
+				const attributeName = this.#readName();
+				this.#skipWhitespace();
+				if (this.#text[this.#index] !== "=")
+					throw new SyntaxError(`Expected '=' after XML attribute ${attributeName}`);
 				this.#index++;
-				break;
-			}
-			const attributeName = this.#readName();
-			this.#skipWhitespace();
-			if (this.#text[this.#index] !== "=")
-				throw new SyntaxError(`Expected '=' after XML attribute ${attributeName}`);
-			this.#index++;
-			this.#skipWhitespace();
-			const quote = this.#text[this.#index];
-			if (quote !== '"' && quote !== "'") throw new SyntaxError("Expected quote for XML attribute value");
-			this.#index++;
-			const valueStart = this.#index;
-			const valueEnd = this.#text.indexOf(quote, valueStart);
-			if (valueEnd < 0) throw new SyntaxError("Unterminated XML attribute value");
-			const rawValue = this.#text.slice(valueStart, valueEnd);
-			attributes[attributeName] = decodeXmlEntities(rawValue);
-			this.#index = valueEnd + 1;
+				this.#skipWhitespace();
+				const quote = this.#text[this.#index];
+				if (quote !== '"' && quote !== "'") throw new SyntaxError("Expected quote for XML attribute value");
+				this.#index++;
+				const valueStart = this.#index;
+				const valueEnd = this.#text.indexOf(quote, valueStart);
+				if (valueEnd < 0) throw new SyntaxError("Unterminated XML attribute value");
+				const rawValue = this.#text.slice(valueStart, valueEnd);
+				attributes[attributeName] = decodeXmlEntities(rawValue);
+				this.#index = valueEnd + 1;
+
+				return budget61 === 0 ? undefined : spin61(budget61 - 1);
+			};
+			unfold(() => spin61(64));
 		}
 		const children: Array<string | XmlNode> = [];
 		if (selfClosing) return { name, attributes, children };
-		while (this.#index < this.#text.length) {
-			if (this.#text[this.#index] === "<") {
-				if (this.#startsWith("</")) {
-					this.#index += 2;
-					const closingName = this.#readName();
-					this.#skipWhitespace();
-					if (this.#text[this.#index] !== ">")
-						throw new SyntaxError(`Expected '>' closing XML element ${closingName}`);
-					this.#index++;
-					if (closingName !== name)
-						throw new SyntaxError(`Mismatched XML closing tag </${closingName}> for <${name}>`);
-					return { name, attributes, children };
+		{
+			const spin62 = (budget62: number): Returned<XmlNode> | Break | undefined => {
+				if (!(this.#index < this.#text.length)) return BREAK;
+				if (this.#text[this.#index] === "<") {
+					if (this.#startsWith("</")) {
+						this.#index += 2;
+						const closingName = this.#readName();
+						this.#skipWhitespace();
+						if (this.#text[this.#index] !== ">")
+							throw new SyntaxError(`Expected '>' closing XML element ${closingName}`);
+						this.#index++;
+						if (closingName !== name)
+							throw new SyntaxError(`Mismatched XML closing tag </${closingName}> for <${name}>`);
+						return returning({ name, attributes, children });
+					}
+					if (this.#startsWith("<!--")) {
+						this.#skipComment();
+						return budget62 === 0 ? undefined : spin62(budget62 - 1);
+					}
+					if (this.#startsWith("<![CDATA[")) {
+						const end = this.#text.indexOf("]]>", this.#index + 9);
+						if (end < 0) throw new SyntaxError("Unterminated XML CDATA section");
+						const cdata = this.#text.slice(this.#index + 9, end);
+						if (cdata.length > 0) children.push(cdata);
+						this.#index = end + 3;
+						return budget62 === 0 ? undefined : spin62(budget62 - 1);
+					}
+					if (this.#startsWith("<?")) {
+						this.#skipProcessingInstruction();
+						return budget62 === 0 ? undefined : spin62(budget62 - 1);
+					}
+					if (this.#startsWith("<!")) {
+						this.#skipDoctype();
+						return budget62 === 0 ? undefined : spin62(budget62 - 1);
+					}
+					children.push(this.#parseElement());
+					return budget62 === 0 ? undefined : spin62(budget62 - 1);
 				}
-				if (this.#startsWith("<!--")) {
-					this.#skipComment();
-					continue;
-				}
-				if (this.#startsWith("<![CDATA[")) {
-					const end = this.#text.indexOf("]]>", this.#index + 9);
-					if (end < 0) throw new SyntaxError("Unterminated XML CDATA section");
-					const cdata = this.#text.slice(this.#index + 9, end);
-					if (cdata.length > 0) children.push(cdata);
-					this.#index = end + 3;
-					continue;
-				}
-				if (this.#startsWith("<?")) {
-					this.#skipProcessingInstruction();
-					continue;
-				}
-				if (this.#startsWith("<!")) {
-					this.#skipDoctype();
-					continue;
-				}
-				children.push(this.#parseElement());
-				continue;
+				const textStart = this.#index;
+				const nextTag = this.#text.indexOf("<", this.#index);
+				this.#index = nextTag < 0 ? this.#text.length : nextTag;
+				const rawText = this.#text.slice(textStart, this.#index);
+				if (rawText.length > 0) children.push(decodeXmlEntities(rawText));
+
+				return budget62 === 0 ? undefined : spin62(budget62 - 1);
+			};
+			{
+				const walked13 = unfold(() => spin62(64));
+				if (walked13 !== undefined && walked13 !== BREAK) return walked13.value;
 			}
-			const textStart = this.#index;
-			const nextTag = this.#text.indexOf("<", this.#index);
-			this.#index = nextTag < 0 ? this.#text.length : nextTag;
-			const rawText = this.#text.slice(textStart, this.#index);
-			if (rawText.length > 0) children.push(decodeXmlEntities(rawText));
 		}
 		throw new SyntaxError(`Unclosed XML element <${name}>`);
 	}
@@ -2440,26 +2955,26 @@ class XmlParser {
 function compactXmlElement(node: XmlNode): unknown {
 	let text = "";
 	const elementChildren: XmlNode[] = [];
-	for (const child of node.children) {
+	each(node.children, child => {
 		if (typeof child === "string") {
 			if (child.trim() !== "") text += child;
 		} else {
 			elementChildren.push(child);
 		}
-	}
+	});
 	const attributeKeys: string[] = [];
-	for (const key in node.attributes) {
+	each(forInKeys(node.attributes), key => {
 		if (Object.hasOwn(node.attributes, key)) attributeKeys.push(key);
-	}
+	});
 	if (attributeKeys.length === 0 && elementChildren.length === 0) {
 		return text;
 	}
 	const result: Record<string, unknown> = {};
-	for (const key of attributeKeys) {
+	each(attributeKeys, key => {
 		result[`@${key}`] = node.attributes[key];
-	}
+	});
 	if (text !== "") result["#text"] = text;
-	for (const child of elementChildren) {
+	each(elementChildren, child => {
 		const value = compactXmlElement(child);
 		if (Object.hasOwn(result, child.name)) {
 			const existing = result[child.name];
@@ -2468,7 +2983,7 @@ function compactXmlElement(node: XmlNode): unknown {
 		} else {
 			result[child.name] = value;
 		}
-	}
+	});
 	return result;
 }
 
