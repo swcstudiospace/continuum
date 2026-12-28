@@ -241,6 +241,12 @@ class AsyncSteps<T, R> {
 		return this;
 	}
 }
+// Sharing %AsyncIteratorPrototype%, two links above an async generator's own prototype, keeps any iterator
+// helpers on it working too.
+Object.setPrototypeOf(
+	AsyncSteps.prototype,
+	Object.getPrototypeOf(Object.getPrototypeOf(Object.getPrototypeOf((async function* () {})()))),
+);
 
 /** An asynchronous {@link generate}; each step starts after the previous `next` settled. */
 export function generateAsync<T, R = void>(

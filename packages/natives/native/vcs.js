@@ -17,8 +17,6 @@ function runCommand(command, args, options = {}) {
 		env: options.env,
 		stdio: ["ignore", "pipe", "pipe"],
 	});
-	// A process that never started (missing cwd or executable) has no exit status to report: fail loudly.
-	if (result.error && !result.pid) throw result.error;
 	return {
 		exitCode: result.status ?? (result.error ? 1 : 0),
 		stdout: result.stdout ?? Buffer.alloc(0),
@@ -199,6 +197,8 @@ export async function copyGitObjects(isolationRoot, sourceRoot) {
  * null old HEAD and branch-switch flag as `git worktree add`.
  */
 export async function runPostCheckoutHook(worktreeRoot, head) {
+	// In a removed worktree git never starts, leaving no exit status worth reporting: fail loudly.
+	await fs.promises.access(worktreeRoot);
 	const nullOid = "0".repeat(head.length);
 	if (await gitPredatesHookRun()) return runPostCheckoutHookFile(worktreeRoot, nullOid, head);
 	const result = runCommand("git", ["hook", "run", "--ignore-missing", "post-checkout", "--", nullOid, head, "1"], {

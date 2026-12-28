@@ -17,13 +17,13 @@ import { ts } from "ts-morph";
 const ROOT = path.resolve(import.meta.dir, "../..");
 const BASELINE = path.join(import.meta.dir, "loop-baseline.json");
 const SOURCES = [
-	"packages/*/src/**/*.{ts,tsx,mts,js,mjs,cjs,rs,py}",
-	"packages/*/scripts/**/*.{ts,mjs,js}",
-	"packages/*/*.{ts,mjs,js}",
+	"packages/*/src/**/*.{ts,tsx,mts,cts,js,mjs,cjs,rs,py}",
+	"packages/*/scripts/**/*.{ts,tsx,mts,cts,mjs,js}",
+	"packages/*/*.{ts,tsx,mts,cts,mjs,js}",
 	"packages/browser-relay/extension/**/*.{ts,tsx,js}",
 	"packages/natives/native/**/*.{js,mjs,cjs}",
 	"packages/metaharness/{adapters,agent}/**/*.{ts,py}",
-	"scripts/**/*.{ts,mjs,js,py}",
+	"scripts/**/*.{ts,tsx,mts,cts,mjs,js,py}",
 	"crates/*/src/**/*.rs",
 	"crates/*/{tools,scripts}/**/*.{ts,py}",
 	"sdk/**/src/**/*.{ts,rs,py}",

@@ -141,16 +141,22 @@ jobs:
          - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
            with:
               fetch-depth: 2
-         # HEAD^1 is the PR's base (merge commit) or the previous main.
+         # HEAD^1 is the PR's base (merge commit); a push may hold several commits, so it diffs from before them.
          - name: Did Rust change?
            id: changed
+           env:
+              BEFORE: ${{ github.event.before }}
            run: |
-              if git diff --quiet HEAD^1 -- scripts/continuum/rust-codemod crates/continuum; then
+              base=HEAD^1
+              if [ "$GITHUB_EVENT_NAME" = push ] && git fetch -q --depth=1 origin "$BEFORE"; then
+                 base=$BEFORE
+              fi
+              if git diff --quiet "$base" HEAD -- scripts/continuum/rust-codemod crates/continuum; then
                  echo "codemod=false" >> "$GITHUB_OUTPUT"
               else
                  echo "codemod=true" >> "$GITHUB_OUTPUT"
               fi
-              if git diff --quiet HEAD^1 -- crates sdk/rust Cargo.toml Cargo.lock rust-toolchain.toml rustfmt.toml .config/nextest.toml; then
+              if git diff --quiet "$base" HEAD -- crates sdk/rust Cargo.toml Cargo.lock rust-toolchain.toml rustfmt.toml .config/nextest.toml; then
                  echo "rust=false" >> "$GITHUB_OUTPUT"
               else
                  echo "rust=true" >> "$GITHUB_OUTPUT"
