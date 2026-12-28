@@ -55,6 +55,17 @@ import {
 
 import { cfgUpdateChannel } from "../modes/settings";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import {
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first,
+	firstAsync,
+	forAwait,
+	iterateAsync,
+	returning,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 export { isSourceCheckout };
 
@@ -249,13 +260,19 @@ async function getNpmGlobalBinDir(): Promise<string | undefined> {
 
 async function getHomebrewFormulaPrefix(): Promise<string | undefined> {
 	if (!$which("brew")) return undefined;
-	for (const formula of [HOMEBREW_FORMULA, APP_NAME]) {
-		try {
-			const result = await $`brew --prefix ${formula}`.quiet().nothrow();
-			if (result.exitCode !== 0) continue;
-			const output = result.text().trim();
-			if (output.length > 0) return output;
-		} catch {}
+	{
+		const walked = await firstAsync(
+			[HOMEBREW_FORMULA, APP_NAME],
+			async (formula): Promise<Returned<string | undefined> | undefined> => {
+				try {
+					const result = await $`brew --prefix ${formula}`.quiet().nothrow();
+					if (result.exitCode !== 0) return;
+					const output = result.text().trim();
+					if (output.length > 0) return returning(output);
+				} catch {}
+			},
+		);
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -310,10 +327,16 @@ async function getMiseTool(ompPath: string, launcher: string): Promise<string | 
 	const active = which.exitCode === 0 ? which.text().trim() : "";
 	if (isShim) return active || undefined;
 	// With several tools providing omp, PATH can select a different install than `mise which`.
-	for (const tool of new Set([active, MISE_SHORTHAND, MISE_TOOL])) {
-		if (!tool) continue;
-		const dirs = await getMiseBinDirs(tool);
-		if (dirs.some(dir => isPathInDirectory(ompPath, dir))) return tool;
+	{
+		const walked1 = await firstAsync(
+			new Set([active, MISE_SHORTHAND, MISE_TOOL]),
+			async (tool): Promise<Returned<string | undefined> | undefined> => {
+				if (!tool) return;
+				const dirs = await getMiseBinDirs(tool);
+				if (dirs.some(dir => isPathInDirectory(ompPath, dir))) return returning(tool);
+			},
+		);
+		if (walked1) return walked1.value;
 	}
 	return undefined;
 }
@@ -790,15 +813,20 @@ export async function getLatestRelease(
 	const visited = new Set([packages.pkg]);
 	let registry = registries(packages.pkg);
 	let latest = await fetchLatestManifest(packages.pkg, registry, timeoutMs, channel);
-	for (let hop = 0; hop < MAX_RENAME_HOPS; hop++) {
-		const rename = resolveReleaseRename(latest.manifest);
-		if (!rename || visited.has(rename.pkg)) break;
-		visited.add(rename.pkg);
-		packages.pkg = rename.pkg;
-		if (rename.natives) packages.natives = rename.natives;
-		registry = registries(packages.pkg);
-		latest = await fetchLatestManifest(packages.pkg, registry, timeoutMs, channel);
-	}
+	await iterateAsync(
+		0 as number,
+		hop => hop < MAX_RENAME_HOPS,
+		hop => hop + 1,
+		async () => {
+			const rename = resolveReleaseRename(latest.manifest);
+			if (!rename || visited.has(rename.pkg)) return BREAK;
+			visited.add(rename.pkg);
+			packages.pkg = rename.pkg;
+			if (rename.natives) packages.natives = rename.natives;
+			registry = registries(packages.pkg);
+			latest = await fetchLatestManifest(packages.pkg, registry, timeoutMs, channel);
+		},
+	);
 
 	return {
 		tag: `v${latest.version}`,
@@ -883,10 +911,10 @@ async function addBunCacheMarkerDir(
 	const markerEntries = await readdirIfExists(markerDir);
 	const group = getBunCacheGroup(groups, packageName);
 	group.markerDir = markerDir;
-	for (const entry of markerEntries) {
+	each(markerEntries, entry => {
 		const cacheVersion = stripBunCacheVersionSuffix(entry.name);
 		addVersionPath(group.markerEntries, cacheVersion, path.join(markerDir, entry.name));
-	}
+	});
 }
 
 async function collectBunCacheGroups(
@@ -894,12 +922,12 @@ async function collectBunCacheGroups(
 	packageNames: Set<string> | undefined,
 ): Promise<Map<string, BunCachePackageGroup>> {
 	const groups = new Map<string, BunCachePackageGroup>();
-	for (const entry of await readdirIfExists(cacheDir)) {
-		if (!entry.isDirectory()) continue;
+	await eachAsync(await readdirIfExists(cacheDir), async entry => {
+		if (!entry.isDirectory()) return;
 		const entryPath = path.join(cacheDir, entry.name);
 		if (entry.name.startsWith("@")) {
-			for (const scopedEntry of await readdirIfExists(entryPath)) {
-				if (!scopedEntry.isDirectory()) continue;
+			await eachAsync(await readdirIfExists(entryPath), async scopedEntry => {
+				if (!scopedEntry.isDirectory()) return;
 				const scopedEntryPath = path.join(entryPath, scopedEntry.name);
 				const versionSeparator = scopedEntry.name.lastIndexOf("@");
 				if (versionSeparator === -1) {
@@ -907,8 +935,8 @@ async function collectBunCacheGroups(
 				} else {
 					await addBunCacheActualDir(groups, scopedEntryPath, packageNames);
 				}
-			}
-			continue;
+			});
+			return;
 		}
 		const versionSeparator = entry.name.lastIndexOf("@");
 		if (versionSeparator === -1) {
@@ -916,14 +944,14 @@ async function collectBunCacheGroups(
 		} else {
 			await addBunCacheActualDir(groups, entryPath, packageNames);
 		}
-	}
+	});
 	return groups;
 }
 
 async function removeCacheEntries(paths: string[]): Promise<number> {
-	for (const entryPath of paths) {
+	await eachAsync(paths, async entryPath => {
 		await fs.promises.rm(entryPath, { recursive: true, force: true });
-	}
+	});
 	return paths.length;
 }
 
@@ -943,21 +971,21 @@ export async function pruneBunInstallCache(
 	const groups = await collectBunCacheGroups(cacheDir, packageNames);
 	let scannedPackages = 0;
 	let removedEntries = 0;
-	for (const group of groups.values()) {
-		if (group.actualDirs.size === 0) continue;
+	await eachAsync(groups.values(), async group => {
+		if (group.actualDirs.size === 0) return;
 		scannedPackages++;
 		let latestVersion: string | undefined;
-		for (const version of group.actualDirs.keys()) {
+		each(group.actualDirs.keys(), version => {
 			if (!latestVersion || compareVersions(version, latestVersion) > 0) latestVersion = version;
-		}
-		if (!latestVersion) continue;
-		for (const [version, paths] of group.actualDirs) {
+		});
+		if (!latestVersion) return;
+		await eachAsync(group.actualDirs, async ([version, paths]) => {
 			if (version !== latestVersion) removedEntries += await removeCacheEntries(paths);
-		}
-		for (const [version, paths] of group.markerEntries) {
+		});
+		await eachAsync(group.markerEntries, async ([version, paths]) => {
 			if (version !== latestVersion) removedEntries += await removeCacheEntries(paths);
-		}
-	}
+		});
+	});
 	return { scannedPackages, removedEntries };
 }
 
@@ -1013,16 +1041,16 @@ async function resolveBunGlobalNodeModulesDir(cacheDir: string): Promise<string 
 
 async function collectInstalledPackageNames(nodeModulesDir: string): Promise<Set<string>> {
 	const packageNames = new Set<string>();
-	for (const entry of await readdirIfExists(nodeModulesDir)) {
-		if (!entry.isDirectory() || entry.name === ".bin") continue;
+	await eachAsync(await readdirIfExists(nodeModulesDir), async entry => {
+		if (!entry.isDirectory() || entry.name === ".bin") return;
 		if (entry.name.startsWith("@")) {
-			for (const scopedEntry of await readdirIfExists(path.join(nodeModulesDir, entry.name))) {
+			each(await readdirIfExists(path.join(nodeModulesDir, entry.name)), scopedEntry => {
 				if (scopedEntry.isDirectory()) packageNames.add(`${entry.name}/${scopedEntry.name}`);
-			}
-			continue;
+			});
+			return;
 		}
 		packageNames.add(entry.name);
-	}
+	});
 	return packageNames;
 }
 
@@ -1210,11 +1238,14 @@ async function executableAppearsUnused(filePath: string): Promise<boolean> {
 		// Never realpath the mounts: stat on an unreachable share can block.
 		const target = await fs.promises.realpath(filePath);
 		let warned = false;
-		for (const line of result.stderr.trimEnd().split("\n")) {
-			if (warned && /^\s/.test(line)) continue;
-			const mount = LSOF_UNSTATTABLE_MOUNT.exec(line)?.[1];
-			if (mount === undefined || pathIsWithinLexical(mount, target)) return false;
-			warned = true;
+		{
+			const walked2 = first(result.stderr.trimEnd().split("\n"), (line): Returned<boolean> | undefined => {
+				if (warned && /^\s/.test(line)) return;
+				const mount = LSOF_UNSTATTABLE_MOUNT.exec(line)?.[1];
+				if (mount === undefined || pathIsWithinLexical(mount, target)) return returning(false);
+				warned = true;
+			});
+			if (walked2) return walked2.value;
 		}
 		return true;
 	} catch {
@@ -1280,8 +1311,8 @@ export async function sweepStaleUpdateArtifacts(targetPath: string): Promise<voi
 		return;
 	}
 	const now = Date.now();
-	for (const entry of entries) {
-		if (!entry.startsWith(`${base}.`)) continue;
+	await eachAsync(entries, async entry => {
+		if (!entry.startsWith(`${base}.`)) return;
 		const suffix = entry.endsWith(".bak")
 			? ".bak"
 			: entry.endsWith(".new")
@@ -1289,12 +1320,12 @@ export async function sweepStaleUpdateArtifacts(targetPath: string): Promise<voi
 				: entry.endsWith(".patch")
 					? ".patch"
 					: undefined;
-		if (!suffix) continue;
+		if (!suffix) return;
 		// Legacy "<base><suffix>" → empty middle; new "<base>.<timestamp>.<pid><suffix>"
 		// → dot-separated numeric run. Anything else is an unrelated file; patches
 		// never had a legacy name, so a bare "<base>.patch" is not ours either.
 		const middle = entry.slice(base.length + 1, entry.length - suffix.length);
-		if (middle.length > 0 ? !/^\d+(\.\d+)*$/.test(middle) : suffix === ".patch") continue;
+		if (middle.length > 0 ? !/^\d+(\.\d+)*$/.test(middle) : suffix === ".patch") return;
 		const full = path.join(dir, entry);
 		if (suffix !== ".bak") {
 			// A temp file may belong to a concurrent update still downloading, so
@@ -1303,12 +1334,12 @@ export async function sweepStaleUpdateArtifacts(targetPath: string): Promise<voi
 			try {
 				mtimeMs = (await fs.promises.stat(full)).mtimeMs;
 			} catch {
-				continue;
+				return;
 			}
-			if (now - mtimeMs < BUILD_DOWNLOAD_TIMEOUT_MS) continue;
+			if (now - mtimeMs < BUILD_DOWNLOAD_TIMEOUT_MS) return;
 		}
 		await removeBackupBestEffort(full);
-	}
+	});
 }
 
 /**
@@ -1508,19 +1539,25 @@ async function readHomebrewInventory(brew: string): Promise<HomebrewInventory | 
 		return undefined;
 	}
 	const versions = new Set<string>();
-	for (const entry of formula.installed as unknown[]) {
-		if (!isRecord(entry) || typeof entry.version !== "string") return undefined;
-		const version = entry.version;
-		if (
-			!version ||
-			version === "." ||
-			version === ".." ||
-			path.basename(version) !== version ||
-			versions.has(version)
-		) {
-			return undefined;
-		}
-		versions.add(version);
+	{
+		const walked3 = first(
+			formula.installed as unknown[],
+			(entry): Returned<HomebrewInventory | undefined> | undefined => {
+				if (!isRecord(entry) || typeof entry.version !== "string") return returning(undefined);
+				const version = entry.version;
+				if (
+					!version ||
+					version === "." ||
+					version === ".." ||
+					path.basename(version) !== version ||
+					versions.has(version)
+				) {
+					return returning(undefined);
+				}
+				versions.add(version);
+			},
+		);
+		if (walked3) return walked3.value;
 	}
 	const linked = formula.linked_keg;
 	return typeof linked === "string" && versions.has(linked) ? { linked, versions } : undefined;
@@ -1528,11 +1565,17 @@ async function readHomebrewInventory(brew: string): Promise<HomebrewInventory | 
 
 async function homebrewRackMatches(rack: string, versions: Set<string>): Promise<boolean> {
 	let count = 0;
-	for (const entry of await fs.promises.readdir(rack, { withFileTypes: true })) {
-		if (entry.isSymbolicLink()) return false;
-		if (!entry.isDirectory()) continue;
-		if (!versions.has(entry.name)) return false;
-		count++;
+	{
+		const walked4 = first(
+			await fs.promises.readdir(rack, { withFileTypes: true }),
+			(entry): Returned<boolean> | undefined => {
+				if (entry.isSymbolicLink()) return returning(false);
+				if (!entry.isDirectory()) return;
+				if (!versions.has(entry.name)) return returning(false);
+				count++;
+			},
+		);
+		if (walked4) return walked4.value;
 	}
 	return count === versions.size;
 }
@@ -1567,17 +1610,23 @@ export async function cleanupUnusedHomebrewKegs(brewPath?: string): Promise<void
 		if (!cellar.ok) return;
 		const rack = cellar.stdout.trim();
 		if (!path.isAbsolute(rack) || !(await homebrewRackMatches(rack, inventory.versions))) return;
-		for (const version of inventory.versions) {
-			const image = path.join(rack, version, "bin", APP_NAME);
-			if (!(await Bun.file(image).exists())) return;
-			if (version !== inventory.linked && !(await executableAppearsUnused(image))) return;
+		{
+			const walked5 = await firstAsync(inventory.versions, async version => {
+				const image = path.join(rack, version, "bin", APP_NAME);
+				if (!(await Bun.file(image).exists())) return returning(undefined);
+				if (version !== inventory.linked && !(await executableAppearsUnused(image))) return returning(undefined);
+			});
+			if (walked5) return walked5.value;
 		}
 
 		// A manager operation may have changed the linked keg during the probes.
 		const latest = await readHomebrewInventory(brew);
 		if (!latest || latest.linked !== inventory.linked || latest.versions.size !== inventory.versions.size) return;
-		for (const version of latest.versions) {
-			if (!inventory.versions.has(version)) return;
+		{
+			const walked6 = first(latest.versions, version => {
+				if (!inventory.versions.has(version)) return returning(undefined);
+			});
+			if (walked6) return walked6.value;
 		}
 		if (!(await homebrewRackMatches(rack, latest.versions))) return;
 		console.log(chalk.dim("Cleaning unused Homebrew versions..."));
@@ -1689,13 +1738,13 @@ function packageManagerMigrationSteps(manager: "bun" | "npm", release: ReleaseIn
 			// when any name is absent (e.g. the platform leaf on an old install),
 			// which would skip the agent package that actually owns the bin.
 			let agentExit = 0;
-			for (const pkg of buildRenameCleanupPackages(release.packages, nativeTag)) {
+			await eachAsync(buildRenameCleanupPackages(release.packages, nativeTag), async pkg => {
 				const result =
 					manager === "bun"
 						? await $`bun remove -g ${pkg}`.quiet().nothrow()
 						: await $`npm uninstall -g ${pkg}`.quiet().nothrow();
 				if (pkg === PACKAGE) agentExit = result.exitCode;
-			}
+			});
 			return agentExit;
 		},
 		verify: () => verifyInstalledVersion(release.version),
@@ -1989,11 +2038,11 @@ export interface BuildDownloadOptions {
 async function fileDigest(filePath: string): Promise<{ size: number; sha256: string }> {
 	const hash = new Bun.SHA256();
 	let size = 0;
-	for await (const chunk of fs.createReadStream(filePath)) {
+	await forAwait(fs.createReadStream(filePath), async chunk => {
 		const bytes = chunk as Buffer;
 		hash.update(bytes);
 		size += bytes.byteLength;
-	}
+	});
 	return { size, sha256: hash.digest("hex") };
 }
 
@@ -2194,14 +2243,14 @@ export async function updateViaShimTakeover(
 		// so one can succeed where the other fails.
 		const backupSuffix = `${attempt}.bak`;
 		const retired: Array<{ launcher: string; backup: string }> = [];
-		for (const ext of ["", ".cmd", ".ps1", ".bat"]) {
+		await eachAsync(["", ".cmd", ".ps1", ".bat"], async ext => {
 			const launcher = path.join(launcherDir, `${APP_NAME}${ext}`);
 			const backup = `${launcher}.${backupSuffix}`;
 			try {
 				await fs.promises.rename(launcher, backup);
 				retired.push({ launcher, backup });
 			} catch (err) {
-				if (isEnoent(err)) continue;
+				if (isEnoent(err)) return;
 				try {
 					const original = await Bun.file(launcher).text();
 					await Bun.write(launcher, SHIM_FORWARDERS[ext]);
@@ -2210,7 +2259,7 @@ export async function updateViaShimTakeover(
 					stuck.push(launcher);
 				}
 			}
-		}
+		});
 
 		// Verify the exe by its explicit path: $which cached the shim path when
 		// the update target was resolved, and the shim was just renamed away, so
@@ -2218,40 +2267,40 @@ export async function updateViaShimTakeover(
 		const verify = options.verifyBinary ?? verifyBinaryAtPath;
 		const verification = await verify(exePath, build.version);
 		if (!verification.ok) {
-			for (const { launcher, backup } of retired) {
+			await eachAsync(retired, async ({ launcher, backup }) => {
 				try {
 					await fs.promises.rename(backup, launcher);
 				} catch {}
-			}
-			for (const { launcher, original } of forwarded) {
+			});
+			await eachAsync(forwarded, async ({ launcher, original }) => {
 				try {
 					await Bun.write(launcher, original);
 				} catch {}
-			}
+			});
 			await unlinkIfExists(exePath);
 			throw new Error(
 				`${formatVerificationFailure(verification, build.version)}; restored previous ${APP_NAME} launcher`,
 			);
 		}
-		for (const { backup } of retired) {
+		await eachAsync(retired, async ({ backup }) => {
 			await removeBackupBestEffort(backup);
-		}
+		});
 		// Reclaim exe backups and retired-shim leftovers from earlier attempts.
-		for (const ext of [".exe", "", ".cmd", ".ps1", ".bat"]) {
+		await eachAsync([".exe", "", ".cmd", ".ps1", ".bat"], async ext => {
 			await sweepStaleUpdateArtifacts(path.join(launcherDir, `${APP_NAME}${ext}`));
-		}
+		});
 		return verification;
 	});
-	for (const { launcher } of forwarded) {
+	each(forwarded, ({ launcher }) => {
 		console.log(chalk.dim(`Converted ${launcher} to a forwarder (it could not be removed).`));
-	}
-	for (const launcher of stuck) {
+	});
+	each(stuck, launcher => {
 		console.log(
 			chalk.yellow(
 				`Could not retire ${launcher}; shells that prefer it may keep launching the old version until it is deleted manually.`,
 			),
 		);
-	}
+	});
 	await finishVerifiedUpdate({ ...verification, path: exePath }, build.version);
 	console.log(chalk.dim(`Restart ${APP_NAME} to use the new version`));
 }

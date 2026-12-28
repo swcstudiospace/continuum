@@ -17,6 +17,7 @@ import type { SpotlightRequest } from "../../spotlight/client";
 import type { SpotlightThinking } from "../../spotlight/types";
 import { type Passage, plainContent } from "./passages";
 import { type FileEntry, renderTree } from "./tree";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One template per request shape; its rubric rides in the state's `criteria`. */
 const QUESTIONS = judgeQuestions(questionFile);
@@ -71,16 +72,29 @@ export function passageKey(k: number): string {
 /** Copy of `record` with keys in lexicographic order. */
 function sorted<T extends JsonValue>(record: Record<string, T>): Record<string, T> {
 	const out: Record<string, T> = {};
-	for (const key of Object.keys(record).sort()) out[key] = record[key]!;
+	each(Object.keys(record).sort(), key => {
+		out[key] = record[key]!;
+	});
 	return out;
 }
 
 /** One noul per file over a shared tree-rendered listing of the batch. */
 export function nameBatch(project: string, query: string, entries: readonly FileEntry[]): Request {
 	const questions: Record<string, NoulQuestion> = {};
-	for (let i = 0; i < entries.length; i++) {
-		const key = entryKey(i);
-		questions[key] = renderQuestion(QUESTIONS.name, { key });
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < entries.length)) return BREAK;
+			const key = entryKey(i);
+			questions[key] = renderQuestion(QUESTIONS.name, { key });
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return {
 		state: {
@@ -115,9 +129,20 @@ export function spotlightNameCount(
 ): number {
 	const frameBytes = Buffer.byteLength(JSON.stringify(request));
 	let safeBytes = SPOTLIGHT_CONTEXT_TOKENS - FRAME_HEADROOM - frameBytes;
-	for (let i = 0; i < ranked.length; i++) {
-		safeBytes -= Buffer.byteLength(entries[ranked[i]!.node]!.rel) + 1;
-		if (safeBytes < 0) break;
+	{
+		let cursor2 = 0;
+		const spin2 = (i: number, budget2: number): Break | undefined => {
+			if (!(i < ranked.length)) return BREAK;
+			safeBytes -= Buffer.byteLength(entries[ranked[i]!.node]!.rel) + 1;
+			if (safeBytes < 0) return BREAK;
+
+			if (budget2 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
 	}
 	if (safeBytes >= 0) return ranked.length;
 
@@ -129,21 +154,61 @@ export function spotlightNameCount(
 	let tokens = SPOTLIGHT_CONTEXT_TOKENS - FRAME_HEADROOM - stateTokens;
 	let bytes = MAX_SPOTLIGHT_BODY_BYTES - FRAME_HEADROOM - frameBytes;
 	// Batch the native counts, stopping at the first full budget without encoding the rest of the tree.
-	for (let start = 0; start < ranked.length; start += 256) {
-		const paths: string[] = [];
-		const end = Math.min(ranked.length, start + 256);
-		for (let i = start; i < end; i++) paths.push(entries[ranked[i]!.node]!.rel);
-		const pathTokens = countTokens(paths, encoding) + paths.length;
-		const pathBytes = Buffer.byteLength(JSON.stringify(paths)) - 1; // JSON strings and their separators
-		if (pathTokens > tokens || pathBytes > bytes) {
-			for (let i = 0; i < paths.length; i++) {
-				tokens -= countTokens(paths[i]!, encoding) + 1;
-				bytes -= Buffer.byteLength(JSON.stringify(paths[i]!)) + 1;
-				if (tokens < 0 || bytes < 0) return start + i;
+	{
+		let cursor3 = 0;
+		const spin5 = (start: number, budget3: number): Returned<number> | Break | undefined => {
+			if (!(start < ranked.length)) return BREAK;
+			const paths: string[] = [];
+			const end = Math.min(ranked.length, start + 256);
+			{
+				let cursor4 = start;
+				const spin3 = (i: number, budget4: number): Break | undefined => {
+					if (!(i < end)) return BREAK;
+					paths.push(entries[ranked[i]!.node]!.rel);
+					if (budget4 === 0) {
+						cursor4 = i + 1;
+						return;
+					}
+					return spin3(i + 1, budget4 - 1);
+				};
+				unfold(() => spin3(cursor4, 64));
 			}
-		} else {
-			tokens -= pathTokens;
-			bytes -= pathBytes;
+			const pathTokens = countTokens(paths, encoding) + paths.length;
+			const pathBytes = Buffer.byteLength(JSON.stringify(paths)) - 1; // JSON strings and their separators
+			if (pathTokens > tokens || pathBytes > bytes) {
+				{
+					let cursor5 = 0;
+					const spin4 = (i: number, budget5: number): Returned<number> | Break | undefined => {
+						if (!(i < paths.length)) return BREAK;
+						tokens -= countTokens(paths[i]!, encoding) + 1;
+						bytes -= Buffer.byteLength(JSON.stringify(paths[i]!)) + 1;
+						if (tokens < 0 || bytes < 0) return returning(start + i);
+
+						if (budget5 === 0) {
+							cursor5 = i + 1;
+							return;
+						}
+						return spin4(i + 1, budget5 - 1);
+					};
+					{
+						const walked = unfold(() => spin4(cursor5, 64));
+						if (walked !== undefined && walked !== BREAK) return walked;
+					}
+				}
+			} else {
+				tokens -= pathTokens;
+				bytes -= pathBytes;
+			}
+
+			if (budget3 === 0) {
+				cursor3 = start + 256;
+				return;
+			}
+			return spin5(start + 256, budget3 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin5(cursor3, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
 	}
 	return ranked.length;

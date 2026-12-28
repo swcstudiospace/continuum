@@ -8,6 +8,7 @@ import type {
 	ShellVizPreferences,
 	ShellVizPresentation,
 } from "@oh-my-pi/pi-wire";
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Native live-run or restored-trace owner; the UI never holds shell syntax. */
 export type ShellVisualizationSource = RunTrace | ShellVisualization;
@@ -70,26 +71,46 @@ export function persistedShellTrace(trace: ShellTrace): ShellTrace | undefined {
 	if (trace.units.some(unit => unit.runner !== undefined)) return undefined;
 	let bytes = Buffer.byteLength(trace.script);
 	const units: ShellTraceUnit[] = [];
-	for (const unit of trace.units) {
-		const kept = unit.nodes.some(nodeHasValues) ? { ...unit, nodes: unit.nodes.map(nodeWithoutValues) } : unit;
-		bytes += Buffer.byteLength(JSON.stringify(kept));
-		if (bytes > PERSISTED_TRACE_BYTES) return undefined;
-		units.push(kept);
+	{
+		const walked = first(trace.units, (unit): Returned<ShellTrace | undefined> | undefined => {
+			const kept = unit.nodes.some(nodeHasValues) ? { ...unit, nodes: unit.nodes.map(nodeWithoutValues) } : unit;
+			bytes += Buffer.byteLength(JSON.stringify(kept));
+			if (bytes > PERSISTED_TRACE_BYTES) return returning(undefined);
+			units.push(kept);
+		});
+		if (walked) return walked.value;
 	}
 	let history: ShellTraceHistoryEvent[] | undefined;
 	let evicted = false;
 	if (trace.history) {
 		history = [];
 		let budget = PERSISTED_HISTORY_BYTES;
-		for (let index = trace.history.length - 1; index >= 0; index--) {
-			const entry = historyEventWithoutValues(trace.history[index]!);
-			if (!entry) continue;
-			budget -= Buffer.byteLength(JSON.stringify(entry));
-			if (budget < 0) {
-				evicted = true;
-				break;
-			}
-			history.push(entry);
+		{
+			let cursor = trace.history.length - 1;
+			const spin = (index: number, budget2: number): Break | undefined => {
+				if (!(index >= 0)) return BREAK;
+				const entry = historyEventWithoutValues(trace.history![index]!);
+				if (!entry) {
+					if (budget2 === 0) {
+						cursor = index - 1;
+						return;
+					}
+					return spin(index - 1, budget2 - 1);
+				}
+				budget -= Buffer.byteLength(JSON.stringify(entry));
+				if (budget < 0) {
+					evicted = true;
+					return BREAK;
+				}
+				history!.push(entry);
+
+				if (budget2 === 0) {
+					cursor = index - 1;
+					return;
+				}
+				return spin(index - 1, budget2 - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 		history.reverse();
 	}

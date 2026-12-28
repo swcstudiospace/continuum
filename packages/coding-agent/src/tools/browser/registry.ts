@@ -41,6 +41,7 @@ import { TernSocketClient } from "./tern/wire";
 import type { UnitLease } from "./unit-lease";
 import { WebKitHost } from "./webkit/host";
 import type { WebKitKind } from "./webkit/kind";
+import { type Returned, each, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 export type PuppeteerBrowserKind =
 	| {
@@ -170,11 +171,11 @@ async function killSpawnedApp(app: ParkedSpawnedApp): Promise<void> {
  */
 export async function killParkedSpawnedApps(ownerId?: string): Promise<number> {
 	const doomed: ParkedSpawnedApp[] = [];
-	for (const [key, app] of parkedSpawnedApps) {
-		if (ownerId !== undefined && app.ownerId !== ownerId) continue;
+	each(parkedSpawnedApps, ([key, app]) => {
+		if (ownerId !== undefined && app.ownerId !== ownerId) return;
 		parkedSpawnedApps.delete(key);
 		if (!hasExited(app.subprocess)) doomed.push(app);
-	}
+	});
 	if (parkedSpawnedApps.size === 0) {
 		cancelParkedAppsExitCleanup?.();
 		cancelParkedAppsExitCleanup = undefined;
@@ -254,56 +255,60 @@ function isConnected(handle: BrowserHandle): boolean {
 export async function acquireBrowser(kind: BrowserKind, opts: AcquireBrowserOptions): Promise<BrowserHandle> {
 	if (kind.kind === "spawned") kind = { ...kind, args: normalizeAppArgs(kind.path, kind.args, opts.cwd) };
 	const key = browserKey(kind);
-	for (;;) {
-		const existing = browsers.get(key);
-		if (existing) {
-			if (isConnected(existing)) return existing;
-			browsers.delete(key);
-			await disposeBrowserHandle(existing, { kill: false });
-			continue;
-		}
-		// The tool wrapper's `untilAborted` only rejects its outer promise on abort; without this check the open would
-		// still fire and its result would land in `browsers` below.
-		if (opts.signal?.aborted) throw new ToolAbortError("Browser open aborted");
+	{
+		return (
+			await unfoldAsync(async (): Promise<Returned<BrowserHandle> | undefined> => {
+				const existing = browsers.get(key);
+				if (existing) {
+					if (isConnected(existing)) return returning(existing);
+					browsers.delete(key);
+					await disposeBrowserHandle(existing, { kill: false });
+					return;
+				}
+				// The tool wrapper's `untilAborted` only rejects its outer promise on abort; without this check the open would
+				// still fire and its result would land in `browsers` below.
+				if (opts.signal?.aborted) throw new ToolAbortError("Browser open aborted");
 
-		// Single-flight per key: N simultaneous opens would each launch a Chromium and leak all but the last.
-		const pending = pendingOpens.get(key);
-		if (pending) {
-			await untilAborted(opts.signal, () => pending.settled);
-			continue;
-		}
-		const open = openBrowserHandle(kind, opts);
-		const settled = Promise.withResolvers<void>();
-		const entry = { settled: settled.promise };
-		// An open whose caller aborted stops being this key's single flight at once, so waiters start a fresh attempt
-		// instead of waiting out a launch that may never return; only the registered entry is removed. A spawned app
-		// keeps its key until its abandoned open is disposed: that kills the app a fresh attempt could otherwise adopt.
-		const clearEntry = () => {
-			opts.signal?.removeEventListener("abort", clearEntry);
-			if (pendingOpens.get(key) === entry) pendingOpens.delete(key);
-			settled.resolve();
-		};
-		if (kind.kind !== "spawned") opts.signal?.addEventListener("abort", clearEntry, { once: true });
-		pendingOpens.set(key, entry);
-		let handle: BrowserHandle;
-		try {
-			handle = await open;
-		} catch (error) {
-			clearEntry();
-			throw error;
-		}
-		// The launch may resolve after the caller aborted; published, the handle would sit at refCount 0 forever and its
-		// process survive to exit (issue #3963).
-		if (opts.signal?.aborted) {
-			await disposeBrowserHandle(handle, { kill: kind.kind === "spawned" }).catch(err => {
-				logger.debug("Failed to dispose orphan browser after abort", { error: errorMessage(err) });
-			});
-			clearEntry();
-			throw new ToolAbortError("Browser open aborted");
-		}
-		browsers.set(key, handle);
-		clearEntry();
-		return handle;
+				// Single-flight per key: N simultaneous opens would each launch a Chromium and leak all but the last.
+				const pending = pendingOpens.get(key);
+				if (pending) {
+					await untilAborted(opts.signal, () => pending.settled);
+					return;
+				}
+				const open = openBrowserHandle(kind, opts);
+				const settled = Promise.withResolvers<void>();
+				const entry = { settled: settled.promise };
+				// An open whose caller aborted stops being this key's single flight at once, so waiters start a fresh attempt
+				// instead of waiting out a launch that may never return; only the registered entry is removed. A spawned app
+				// keeps its key until its abandoned open is disposed: that kills the app a fresh attempt could otherwise adopt.
+				const clearEntry = () => {
+					opts.signal?.removeEventListener("abort", clearEntry);
+					if (pendingOpens.get(key) === entry) pendingOpens.delete(key);
+					settled.resolve();
+				};
+				if (kind.kind !== "spawned") opts.signal?.addEventListener("abort", clearEntry, { once: true });
+				pendingOpens.set(key, entry);
+				let handle: BrowserHandle;
+				try {
+					handle = await open;
+				} catch (error) {
+					clearEntry();
+					throw error;
+				}
+				// The launch may resolve after the caller aborted; published, the handle would sit at refCount 0 forever and its
+				// process survive to exit (issue #3963).
+				if (opts.signal?.aborted) {
+					await disposeBrowserHandle(handle, { kill: kind.kind === "spawned" }).catch(err => {
+						logger.debug("Failed to dispose orphan browser after abort", { error: errorMessage(err) });
+					});
+					clearEntry();
+					throw new ToolAbortError("Browser open aborted");
+				}
+				browsers.set(key, handle);
+				clearEntry();
+				return returning(handle);
+			})
+		).value;
 	}
 }
 

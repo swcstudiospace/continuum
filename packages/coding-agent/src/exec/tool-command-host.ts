@@ -19,6 +19,7 @@ import {
 import { throwIfAborted } from "../tools/tool-errors";
 import { encodeTerminalImage } from "../utils/terminal-graphics";
 import { requestsToolHelp, runToolCli, type ToolCliHost } from "./tool-cli";
+import { type Returned, each, eachAsync, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Argument names whose values are filesystem paths (`path`, `paths`, `file_path`, `filePath`, `cwd`, …). */
 const PATH_ARGUMENT = /(?:^|_)(?:paths?|files?|dirs?|directory|cwd)$|[a-z](?:Paths?|Files?|Dirs?|Directory|Cwd)$/;
@@ -29,9 +30,12 @@ const PATH_ARGUMENT = /(?:^|_)(?:paths?|files?|dirs?|directory|cwd)$|[a-z](?:Pat
  */
 function mayHoldPath(schema: unknown): boolean {
 	if (!isRecord(schema)) return true;
-	for (const key of ["anyOf", "oneOf"] as const) {
-		const variants = schema[key];
-		if (Array.isArray(variants) && !variants.some(mayHoldPath)) return false;
+	{
+		const walked = first(["anyOf", "oneOf"] as const, (key): Returned<boolean> | undefined => {
+			const variants = schema[key];
+			if (Array.isArray(variants) && !variants.some(mayHoldPath)) return returning(false);
+		});
+		if (walked) return walked.value;
 	}
 	const allOf = schema.allOf;
 	if (Array.isArray(allOf) && !allOf.every(mayHoldPath)) return false;
@@ -52,18 +56,27 @@ function cwdRelativePathArgument(
 	properties: Record<string, unknown> | undefined,
 ): string | undefined {
 	const keys = properties ? new Set([...Object.keys(properties), ...Object.keys(args)]) : Object.keys(args);
-	for (const key of keys) {
-		if (!PATH_ARGUMENT.test(key)) continue;
-		const property = properties?.[key];
-		if (isRecord(property) && property["x-omp-path"] === false) continue;
-		if (!mayHoldPath(property)) continue;
-		const value = args[key];
-		if (value === undefined) return `--${key} (omitted)`;
-		for (const item of Array.isArray(value) ? value : [value]) {
-			if (typeof item !== "string" || item === "" || path.isAbsolute(item) || item.startsWith("~")) continue;
-			if (/^[^/\\]*:/.test(item) || InternalUrlRouter.instance().canHandle(item)) continue;
-			return `--${key} ${item}`;
-		}
+	{
+		const walked2 = first(keys, (key): Returned<string | undefined> | undefined => {
+			if (!PATH_ARGUMENT.test(key)) return;
+			const property = properties?.[key];
+			if (isRecord(property) && property["x-omp-path"] === false) return;
+			if (!mayHoldPath(property)) return;
+			const value = args[key];
+			if (value === undefined) return returning(`--${key} (omitted)`);
+			{
+				const walked1 = first(
+					Array.isArray(value) ? value : [value],
+					(item): Returned<string | undefined> | undefined => {
+						if (typeof item !== "string" || item === "" || path.isAbsolute(item) || item.startsWith("~")) return;
+						if (/^[^/\\]*:/.test(item) || InternalUrlRouter.instance().canHandle(item)) return;
+						return returning(`--${key} ${item}`);
+					},
+				);
+				if (walked1) return walked1;
+			}
+		});
+		if (walked2) return walked2.value;
 	}
 	return undefined;
 }
@@ -127,9 +140,15 @@ export function toolCommandNames(session: ToolSession): string[] {
 	const commands = mountedMCPCommands(state);
 	const grouped = new Set(commands.flatMap(command => mcpCommandTools(command).map(tool => tool.name)));
 	const names = new Set<string>();
-	for (const name of state.mountedNames) if (!grouped.has(name)) names.add(name);
-	for (const command of commands) names.add(command.name);
-	for (const special of specialToolCommands(session)) names.add(special.name);
+	each(state.mountedNames, name => {
+		if (!grouped.has(name)) names.add(name);
+	});
+	each(commands, command => {
+		names.add(command.name);
+	});
+	each(specialToolCommands(session), special => {
+		names.add(special.name);
+	});
 	return [...names];
 }
 
@@ -154,14 +173,14 @@ function appendLine(output: string, text: string): string {
 async function renderToolResult(result: AgentToolResult<unknown>): Promise<ShellCommandResult> {
 	let text = "";
 	let images = "";
-	for (const block of result.content) {
+	await eachAsync(result.content, async block => {
 		if (block.type === "text") text = appendLine(text, block.text);
 		else if (block.type === "image") images = appendLine(images, await encodeTerminalImage(block));
 		else if (block.type === "video" && block.preview)
 			images = appendLine(images, await encodeTerminalImage(block.preview));
 		else if (block.type === "audio") text = appendLine(text, `[audio: ${block.mimeType}]`);
 		else if (block.type === "video") text = appendLine(text, `[video: ${block.videoId}]`);
-	}
+	});
 	if (result.isError) return { stdout: images, stderr: text, exitCode: 1 };
 	return { stdout: text + images, stderr: "", exitCode: 0 };
 }

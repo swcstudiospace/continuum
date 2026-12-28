@@ -8,6 +8,16 @@ import * as path from "node:path";
 import { chromiumExit, chromiumProcesses } from "@oh-my-pi/pi-natives";
 import { isRecord } from "@oh-my-pi/pi-utils";
 import type { RelayBrowserId, RelayBrowserPreference } from "../settings";
+import {
+	type Returned,
+	each,
+	eachAsync,
+	first,
+	firstAsync,
+	forInKeys,
+	returning,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** A supported Chromium browser; directories are `/`-separated and relative to each platform's base. */
 interface BrowserDefinition {
@@ -173,12 +183,12 @@ export async function findUnpackedInstalls(
 	preference: RelayBrowserPreference = "auto",
 ): Promise<ChromiumProfileInstall[]> {
 	const found: ChromiumProfileInstall[] = [];
-	for (const { definition, dir } of userDataDirs(options)) {
-		if (preference !== "auto" && definition.id !== preference) continue;
+	await eachAsync(userDataDirs(options), async ({ definition, dir }) => {
+		if (preference !== "auto" && definition.id !== preference) return;
 		const browser = definition.name;
 		const profiles = jsonAt(await readJson(path.join(dir, "Local State")), "profile", "info_cache");
-		if (!isRecord(profiles)) continue;
-		for (const profileDir in profiles) {
+		if (!isRecord(profiles)) return;
+		await eachAsync(forInKeys(profiles), async profileDir => {
 			const name = jsonAt(profiles, profileDir, "name");
 			found.push(
 				await readProfileInstall(
@@ -188,8 +198,8 @@ export async function findUnpackedInstalls(
 					typeof name === "string" ? name : profileDir,
 				),
 			);
-		}
-	}
+		});
+	});
 	return found;
 }
 
@@ -244,9 +254,12 @@ async function readProfileInstall(
 
 /** The value at `keys` inside nested JSON objects, or undefined where the path breaks. */
 function jsonAt(value: unknown, ...keys: string[]): unknown {
-	for (const key of keys) {
-		if (!isRecord(value)) return undefined;
-		value = value[key];
+	{
+		const walked = first(keys, (key): Returned<unknown> | undefined => {
+			if (!isRecord(value)) return returning(undefined);
+			value = value[key];
+		});
+		if (walked) return walked.value;
 	}
 	return value;
 }
@@ -292,9 +305,15 @@ async function browserExecutable(
 	userDataDir: string,
 ): Promise<string | undefined> {
 	if (platform === "linux") {
-		for (const command of browser.linuxCommands ?? [browser.linux]) {
-			const executable = Bun.which(command);
-			if (executable) return executable;
+		{
+			const walked1 = first(
+				browser.linuxCommands ?? [browser.linux],
+				(command): Returned<string | undefined> | undefined => {
+					const executable = Bun.which(command);
+					if (executable) return returning(executable);
+				},
+			);
+			if (walked1) return walked1.value;
 		}
 		return undefined;
 	}
@@ -311,8 +330,14 @@ async function browserExecutable(
 			path.join(path.dirname(userDataDir), "Application", browser.winExe),
 		];
 	}
-	for (const candidate of candidates) {
-		if (await Bun.file(candidate).exists()) return candidate;
+	{
+		const walked2 = await firstAsync(
+			candidates,
+			async (candidate): Promise<Returned<string | undefined> | undefined> => {
+				if (await Bun.file(candidate).exists()) return returning(candidate);
+			},
+		);
+		if (walked2) return walked2.value;
 	}
 	return undefined;
 }
@@ -321,9 +346,9 @@ async function browserExecutable(
 export async function installedChromiumBrowsers(options: ChromiumLocations = {}): Promise<ChromiumBrowser[]> {
 	const platform = options.platform ?? process.platform;
 	const installed: ChromiumBrowser[] = [];
-	for (const { definition, dir } of userDataDirs(options)) {
+	await eachAsync(userDataDirs(options), async ({ definition, dir }) => {
 		const executable = await browserExecutable(definition, platform, dir);
-		if (!executable || !(await Bun.file(path.join(dir, "Local State")).exists())) continue;
+		if (!executable || !(await Bun.file(path.join(dir, "Local State")).exists())) return;
 		installed.push({
 			id: definition.id,
 			name: definition.name,
@@ -335,7 +360,7 @@ export async function installedChromiumBrowsers(options: ChromiumLocations = {})
 			keychain: definition.keychain,
 			resourceDirs: platform === "darwin" ? [] : [path.dirname(executable)],
 		});
-	}
+	});
 	return installed;
 }
 
@@ -384,10 +409,14 @@ const KILL_GRACE_MS = 2_000;
 /** Waits up to `ms` for every process of `browser` to exit; returns whether they all did. */
 async function browserExited(browser: ChromiumBrowser, ms: number): Promise<boolean> {
 	const deadline = Date.now() + ms;
-	for (;;) {
-		if (chromiumProcesses(browser.executable, browser.linuxExe).length === 0) return true;
-		if (Date.now() >= deadline) return false;
-		await Bun.sleep(150);
+	{
+		return (
+			await unfoldAsync(async (): Promise<Returned<boolean> | undefined> => {
+				if (chromiumProcesses(browser.executable, browser.linuxExe).length === 0) return returning(true);
+				if (Date.now() >= deadline) return returning(false);
+				await Bun.sleep(150);
+			})
+		).value;
 	}
 }
 
@@ -401,13 +430,13 @@ export async function stopBrowser(browser: ChromiumBrowser): Promise<boolean> {
 	if (chromiumProcesses(browser.executable, browser.linuxExe).length === 0) return false;
 	chromiumExit(browser.executable, browser.linuxExe);
 	if (await browserExited(browser, QUIT_GRACE_MS)) return true;
-	for (const { pid } of chromiumProcesses(browser.executable, browser.linuxExe)) {
+	each(chromiumProcesses(browser.executable, browser.linuxExe), ({ pid }) => {
 		try {
 			process.kill(pid, "SIGKILL");
 		} catch {
 			// Exited since the listing.
 		}
-	}
+	});
 	await browserExited(browser, KILL_GRACE_MS);
 	return true;
 }
@@ -431,26 +460,29 @@ export async function seedPaks(browser: ChromiumBrowser): Promise<string[]> {
 	const dirs = [...browser.resourceDirs];
 	if (process.platform === "darwin") {
 		const frameworks = path.join(path.dirname(browser.executable), "..", "Frameworks");
-		for (const version of await listDir(frameworks)) {
+		await eachAsync(await listDir(frameworks), async version => {
 			const resources = path.join(frameworks, version, "Resources");
 			if (await Bun.file(path.join(resources, "resources.pak")).exists()) dirs.push(resources);
-		}
+		});
 	}
 	const paks: string[] = [];
 	const addPaks = async (dir: string): Promise<void> => {
-		for (const name of await listDir(dir)) {
+		each(await listDir(dir), name => {
 			if (name === "resources.pak" || /^chrome_(100|200)_percent\.pak$/.test(name)) paks.push(path.join(dir, name));
-		}
-		for (const file of [path.join(dir, "en.lproj", "locale.pak"), path.join(dir, "locales", "en-US.pak")]) {
-			if (await Bun.file(file).exists()) paks.push(file);
-		}
+		});
+		await eachAsync(
+			[path.join(dir, "en.lproj", "locale.pak"), path.join(dir, "locales", "en-US.pak")],
+			async file => {
+				if (await Bun.file(file).exists()) paks.push(file);
+			},
+		);
 	};
-	for (const dir of dirs) {
+	await eachAsync(dirs, async dir => {
 		await addPaks(dir);
 		// Windows keeps each build's packs one level down, beside chrome.exe's versioned directory.
-		for (const version of await listDir(dir)) {
+		await eachAsync(await listDir(dir), async version => {
 			if (/^\d+\./.test(version)) await addPaks(path.join(dir, version));
-		}
-	}
+		});
+	});
 	return paks;
 }

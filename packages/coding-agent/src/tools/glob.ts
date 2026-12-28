@@ -35,6 +35,7 @@ import { ToolError } from "./tool-errors";
 import { toolResult } from "./tool-result";
 
 import { cfgTaskDisabledAgents } from "../task/settings";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const findSchema = type({
 	"path?": "string",
@@ -259,10 +260,10 @@ export class GlobTool implements AgentTool<typeof findSchema, GlobToolDetails> {
 			// A file or folder whose name really starts with `!` is still globbed.
 			const exclusions: string[] = [];
 			const includeInputs: string[] = [];
-			for (const input of rawPatternInputs) {
+			each(rawPatternInputs, input => {
 				if (isExclusionEntry(input, this.session.cwd)) exclusions.push(input.slice(1));
 				else includeInputs.push(input);
-			}
+			});
 			const rawPatterns = (includeInputs.length > 0 ? includeInputs : ["."]).map(input =>
 				normalizePathLikeInput(input).replace(/\\/g, "/"),
 			);
@@ -496,13 +497,13 @@ export class GlobTool implements AgentTool<typeof findSchema, GlobToolDetails> {
 				);
 				const seen = new Set<string>();
 				const merged: string[] = [];
-				for (const group of perTarget) {
-					for (const entry of group) {
-						if (seen.has(entry)) continue;
+				each(perTarget, group => {
+					each(group, entry => {
+						if (seen.has(entry)) return;
 						seen.add(entry);
 						merged.push(entry);
-					}
-				}
+					});
+				});
 				if (customTimedOut) {
 					// Roots that finished before the deadline still count: report them
 					// as incomplete rather than throwing the partial work away.
@@ -642,10 +643,10 @@ export class GlobTool implements AgentTool<typeof findSchema, GlobToolDetails> {
 					);
 					throwIfAborted(signal);
 					const out: Array<{ path: string; mtime: number }> = [];
-					for (const match of result.matches) {
-						if (!match.path) continue;
+					each(result.matches, match => {
+						if (!match.path) return;
 						out.push({ path: formatTargetMatch(match), mtime: match.mtime ?? 0 });
-					}
+					});
 					return out;
 				} catch (error) {
 					const nativeAbort =
@@ -690,13 +691,13 @@ export class GlobTool implements AgentTool<typeof findSchema, GlobToolDetails> {
 			// plus dedup yields the correct top-N across all roots.
 			const seen = new Set<string>();
 			const merged: Array<{ path: string; mtime: number }> = [];
-			for (const group of perTarget) {
-				for (const entry of group) {
-					if (seen.has(entry.path)) continue;
+			each(perTarget, group => {
+				each(group, entry => {
+					if (seen.has(entry.path)) return;
 					seen.add(entry.path);
 					merged.push(entry);
-				}
-			}
+				});
+			});
 			merged.sort((a, b) => b.mtime - a.mtime);
 			return buildResult(merged.map(entry => entry.path));
 		});

@@ -51,6 +51,7 @@ import { toGitlabIsoDateBound } from "./gl-search";
 import type { GitlabInput, GlBridgeApi, GlJobApi, GlMrApi, GlPipelineApi, GlPipelineSummaryApi } from "./gl-types";
 import type { ToolSession } from ".";
 import { throwIfAborted, ToolAbortError, ToolError } from "./tool-errors";
+import { type Break, type Returned, BREAK, each, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const JOB_LOG_TAIL_DEFAULT = 200;
 const JOB_LOG_TAIL_MAX = 2000;
@@ -276,14 +277,14 @@ export async function executePipelineList(
 	pushLine(lines, "Scope", scopeNote);
 	pushLine(lines, "Count", pipelines.length);
 	if (pipelines.length === 0) lines.push("", "No pipelines found.");
-	for (const pipeline of pipelines) {
+	each(pipelines, pipeline => {
 		lines.push("", `- #${pipeline.id ?? "?"} [${pipeline.status ?? "unknown"}]`);
 		pushLine(lines, "  Ref", pipeline.ref);
 		pushLine(lines, "  Commit", formatShortSha(pipeline.sha));
 		pushLine(lines, "  Source", pipeline.source);
 		pushLine(lines, "  Updated", pipeline.updated_at ?? pipeline.created_at);
 		pushLine(lines, "  URL", pipeline.web_url);
-	}
+	});
 
 	return buildGlTextResult(lines.join("\n").trim(), `https://${ref.host}/${ref.path}/-/pipelines`, {
 		repo: ref.full,
@@ -324,29 +325,32 @@ function formatPipelineReport(repo: string, snapshot: PipelineSnapshot, fallback
 		if (verbose) lines.push("", "## Jobs", "", "No jobs reported.");
 	} else {
 		lines.push("", `## Jobs (${jobs.length})`);
-		for (const [stage, stageJobs] of Map.groupBy(jobs, job => job.stage ?? "default")) {
-			lines.push("", `### Stage: ${stage}`, "");
-			for (const job of stageJobs) {
-				const dur = getJobDurationSeconds(job, nowMs);
-				let line = `- [${job.status ?? "unknown"}] ${job.name ?? "job"}${dur !== undefined ? ` (${dur}s)` : ""}${allowBadge(job)}`;
-				if (verbose) {
-					if (job.failure_reason) line += ` — ${job.failure_reason}`;
-					if (job.id !== undefined) line += `  id:${job.id}`;
-				}
-				lines.push(line);
-				if (verbose && job.web_url) pushLine(lines, "  URL", job.web_url);
-			}
-		}
+		each(
+			Map.groupBy(jobs, job => job.stage ?? "default"),
+			([stage, stageJobs]) => {
+				lines.push("", `### Stage: ${stage}`, "");
+				each(stageJobs, job => {
+					const dur = getJobDurationSeconds(job, nowMs);
+					let line = `- [${job.status ?? "unknown"}] ${job.name ?? "job"}${dur !== undefined ? ` (${dur}s)` : ""}${allowBadge(job)}`;
+					if (verbose) {
+						if (job.failure_reason) line += ` — ${job.failure_reason}`;
+						if (job.id !== undefined) line += `  id:${job.id}`;
+					}
+					lines.push(line);
+					if (verbose && job.web_url) pushLine(lines, "  URL", job.web_url);
+				});
+			},
+		);
 	}
 
 	if (bridges.length > 0) {
 		lines.push("", `## Downstream Bridges (${bridges.length})`, "");
-		for (const bridge of bridges) {
+		each(bridges, bridge => {
 			const allow = verbose ? "" : allowBadge(bridge);
 			lines.push(
 				`- [${bridge.status ?? "unknown"}] ${bridge.name ?? "bridge"} (${bridge.stage ?? "default"})${allow}${downstreamSuffix(bridge, true)}`,
 			);
-		}
+		});
 	}
 	return lines;
 }
@@ -433,14 +437,14 @@ function formatWatchSnapshotText(
 	pushLine(lines, "Commit", formatShortSha(pipeline.sha));
 	if (note) lines.push(note);
 	if (jobs.length > 0 || bridges.length > 0) lines.push("");
-	for (const job of jobs) {
+	each(jobs, job => {
 		lines.push(`- [${job.status ?? "unknown"}] ${job.stage ?? "default"}/${job.name ?? "job"}${allowBadge(job)}`);
-	}
-	for (const bridge of bridges) {
+	});
+	each(bridges, bridge => {
 		lines.push(
 			`- [${bridge.status ?? "unknown"}] ${bridge.stage ?? "default"}/${bridge.name ?? "trigger"} [trigger]${allowBadge(bridge)}${downstreamSuffix(bridge, false)}`,
 		);
-	}
+	});
 	return lines.join("\n").trim();
 }
 
@@ -499,7 +503,7 @@ function formatWatchFinalResult(
 ): string {
 	const lines = formatPipelineReport(project, snapshot, "?", false);
 	if (failedTraces.length > 0) lines.push("", "## Failed Jobs", "");
-	for (const entry of failedTraces) {
+	each(failedTraces, entry => {
 		lines.push(`### ${entry.job.name ?? "job"} [${entry.job.status ?? "failed"}]`);
 		pushLine(lines, "Stage", entry.job.stage);
 		pushLine(lines, "Job ID", entry.job.id);
@@ -519,7 +523,7 @@ function formatWatchFinalResult(
 			if (entry.unavailableReason) pushLine(lines, "Reason", entry.unavailableReason);
 		}
 		lines.push("");
-	}
+	});
 	return lines.join("\n").trim();
 }
 
@@ -565,26 +569,40 @@ export async function executePipelineWatch(
 	};
 	const resolveTarget = () => resolvePipelineTarget(session.cwd, projectRef, params, signal);
 	let polled = await poll(resolveTarget);
-	while (!polled) polled = await poll(resolveTarget);
-	let target = polled.value;
-	while (!target) {
-		throwIfAborted(signal);
-		if (Date.now() - watchStartMs >= RUN_WATCH_NO_RUNS_GIVE_UP_MS) {
-			const elapsedSec = Math.round((Date.now() - watchStartMs) / 1000);
-			return buildGlTextResult(
-				`No pipelines found for ${repo} after ${elapsedSec}s (${pollCount} polls). Pass \`pipeline\`, \`mr\`, or \`ref\` explicitly.`,
-				undefined,
-				{ repo, watch: buildWatchDetails(repo, undefined, { state: "completed", pollCount, ref: paramsRef }) },
-				{ useless: true },
-			);
-		}
-		pollCount += 1;
-		emit(undefined, undefined, "Waiting for pipeline to appear...");
-		await waitInterval();
-		target = (await poll(resolveTarget))?.value;
+	await unfoldAsync(async () => {
+		if (polled) return BREAK;
+		polled = await poll(resolveTarget);
+	});
+	let target = polled!.value;
+	{
+		const walked = await unfoldAsync(
+			async (): Promise<Returned<AgentToolResult<GlToolDetails>> | Break | undefined> => {
+				if (target) return BREAK;
+				throwIfAborted(signal);
+				if (Date.now() - watchStartMs >= RUN_WATCH_NO_RUNS_GIVE_UP_MS) {
+					const elapsedSec = Math.round((Date.now() - watchStartMs) / 1000);
+					return returning(
+						buildGlTextResult(
+							`No pipelines found for ${repo} after ${elapsedSec}s (${pollCount} polls). Pass \`pipeline\`, \`mr\`, or \`ref\` explicitly.`,
+							undefined,
+							{
+								repo,
+								watch: buildWatchDetails(repo, undefined, { state: "completed", pollCount, ref: paramsRef }),
+							},
+							{ useless: true },
+						),
+					);
+				}
+				pollCount += 1;
+				emit(undefined, undefined, "Waiting for pipeline to appear...");
+				await waitInterval();
+				target = (await poll(resolveTarget))?.value;
+			},
+		);
+		if (walked !== undefined && walked !== BREAK) return walked.value;
 	}
 
-	const { pipelineId, projectApiId } = target;
+	const { pipelineId, projectApiId } = target!;
 	const fetchSnapshot = () => fetchPipeline(session.cwd, projectRef.host, { pipelineId, projectApiId }, signal);
 	const assess = (snapshot: PipelineSnapshot) => {
 		const failedJobs = snapshot.jobs.filter(isRealFailure);
@@ -598,78 +616,82 @@ export async function executePipelineWatch(
 		};
 	};
 
-	while (true) {
-		throwIfAborted(signal);
-		pollCount += 1;
+	return (
+		await unfoldAsync(async (): Promise<Returned<AgentToolResult<GlToolDetails>> | undefined> => {
+			throwIfAborted(signal);
+			pollCount += 1;
 
-		const fetched = await poll(fetchSnapshot);
-		if (!fetched) continue;
-		let snapshot = fetched.value;
-		emit(snapshot, pipelineId);
+			const fetched = await poll(fetchSnapshot);
+			if (!fetched) return;
+			let snapshot = fetched.value;
+			emit(snapshot, pipelineId);
 
-		let state = assess(snapshot);
-		if (state.failing && !state.isTerminal) {
-			const note = `Failure detected. Waiting ${RUN_WATCH_GRACE_DEFAULT}s to capture concurrent failures before fetching logs.`;
-			emit(snapshot, pipelineId, note);
-			await scheduler.wait(RUN_WATCH_GRACE_DEFAULT * 1000, { signal });
-			try {
-				// Always adopt the fresher snapshot: if an auto-retry replaced the failed attempt,
-				// refetched failures drop to 0 and we must resume watching or report the new status.
-				snapshot = await fetchSnapshot();
-				state = assess(snapshot);
-			} catch (err) {
-				if (signal?.aborted) throw err;
-				if (isRateLimitedGhError(err)) {
-					await pollFailures.handle(err);
-					continue;
+			let state = assess(snapshot);
+			if (state.failing && !state.isTerminal) {
+				const note = `Failure detected. Waiting ${RUN_WATCH_GRACE_DEFAULT}s to capture concurrent failures before fetching logs.`;
+				emit(snapshot, pipelineId, note);
+				await scheduler.wait(RUN_WATCH_GRACE_DEFAULT * 1000, { signal });
+				try {
+					// Always adopt the fresher snapshot: if an auto-retry replaced the failed attempt,
+					// refetched failures drop to 0 and we must resume watching or report the new status.
+					snapshot = await fetchSnapshot();
+					state = assess(snapshot);
+				} catch (err) {
+					if (signal?.aborted) throw err;
+					if (isRateLimitedGhError(err)) {
+						await pollFailures.handle(err);
+						return;
+					}
 				}
 			}
-		}
 
-		if (!state.failing && !state.isTerminal) {
-			await waitInterval();
-			continue;
-		}
-		const { pipeline } = snapshot;
-		const details = summaryDetails(repo, pipeline, pipelineId);
-		if (!state.failing) {
-			return buildGlTextResult(formatWatchFinalResult(repo, snapshot, [], tail, "tail"), pipeline.web_url, {
-				...details,
-				watch: buildWatchDetails(repo, snapshot, { state: "completed", pollCount }),
-			});
-		}
-		const { failedJobs, failedBridges } = state;
-		const failedTraces = await fetchFailedJobTraces(failedJobs, failedBridges, tail, jobId =>
-			fetchTrace(session.cwd, projectRef.host, `projects/${projectApiId}/jobs/${jobId}`, signal),
-		);
-		const failedLogs: GlPipelineWatchFailedLogDetails[] = failedTraces.map(({ job, ...entry }) => ({
-			pipelineId,
-			jobId: job.id ?? 0,
-			jobName: job.name ?? `job-${job.id ?? "?"}`,
-			stage: job.stage,
-			status: job.status,
-			tail: entry.tail,
-			available: entry.available,
-			unavailableReason: entry.unavailableReason,
-		}));
-		const watch = buildWatchDetails(repo, snapshot, { state: "completed", pollCount, failedLogs });
-		const fullReport = formatWatchFinalResult(repo, snapshot, failedTraces, tail, "full");
-		const artifactId = await saveArtifactText(session, fullReport);
-		const prefix = failedTraces.some(entry => entry.truncated === true)
-			? "Partial log (capture truncated after 8 MiB)"
-			: "Full log";
-		const artifactLabel =
-			failedTraces.length === 1
-				? `${prefix} for failed job '${failedTraces[0]!.job.name ?? failedTraces[0]!.job.id}'`
-				: `${prefix}s for ${failedTraces.length} failed jobs`;
-		const failedNames = [
-			...failedJobs.map(job => job.name ?? String(job.id ?? "job")),
-			...failedBridges.map(bridge => `${bridge.name ?? String(bridge.id ?? "trigger")} [trigger]`),
-		];
-		const report = formatWatchFinalResult(repo, snapshot, failedTraces, tail, "tail");
-		const resultDetails = { ...details, failedJobs: failedNames, artifactId, watch };
-		return buildGlTextResult(report, pipeline.web_url, resultDetails, { artifactId, artifactLabel });
-	}
+			if (!state.failing && !state.isTerminal) {
+				await waitInterval();
+				return;
+			}
+			const { pipeline } = snapshot;
+			const details = summaryDetails(repo, pipeline, pipelineId);
+			if (!state.failing) {
+				return returning(
+					buildGlTextResult(formatWatchFinalResult(repo, snapshot, [], tail, "tail"), pipeline.web_url, {
+						...details,
+						watch: buildWatchDetails(repo, snapshot, { state: "completed", pollCount }),
+					}),
+				);
+			}
+			const { failedJobs, failedBridges } = state;
+			const failedTraces = await fetchFailedJobTraces(failedJobs, failedBridges, tail, jobId =>
+				fetchTrace(session.cwd, projectRef.host, `projects/${projectApiId}/jobs/${jobId}`, signal),
+			);
+			const failedLogs: GlPipelineWatchFailedLogDetails[] = failedTraces.map(({ job, ...entry }) => ({
+				pipelineId,
+				jobId: job.id ?? 0,
+				jobName: job.name ?? `job-${job.id ?? "?"}`,
+				stage: job.stage,
+				status: job.status,
+				tail: entry.tail,
+				available: entry.available,
+				unavailableReason: entry.unavailableReason,
+			}));
+			const watch = buildWatchDetails(repo, snapshot, { state: "completed", pollCount, failedLogs });
+			const fullReport = formatWatchFinalResult(repo, snapshot, failedTraces, tail, "full");
+			const artifactId = await saveArtifactText(session, fullReport);
+			const prefix = failedTraces.some(entry => entry.truncated === true)
+				? "Partial log (capture truncated after 8 MiB)"
+				: "Full log";
+			const artifactLabel =
+				failedTraces.length === 1
+					? `${prefix} for failed job '${failedTraces[0]!.job.name ?? failedTraces[0]!.job.id}'`
+					: `${prefix}s for ${failedTraces.length} failed jobs`;
+			const failedNames = [
+				...failedJobs.map(job => job.name ?? String(job.id ?? "job")),
+				...failedBridges.map(bridge => `${bridge.name ?? String(bridge.id ?? "trigger")} [trigger]`),
+			];
+			const report = formatWatchFinalResult(repo, snapshot, failedTraces, tail, "tail");
+			const resultDetails = { ...details, failedJobs: failedNames, artifactId, watch };
+			return returning(buildGlTextResult(report, pipeline.web_url, resultDetails, { artifactId, artifactLabel }));
+		})
+	).value;
 }
 
 export async function executeJobLog(

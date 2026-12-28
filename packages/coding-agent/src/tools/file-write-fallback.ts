@@ -123,6 +123,7 @@ import { assertNotHeldOpen } from "@oh-my-pi/pi-utils/held-file";
 import type { BunFile } from "bun";
 import type { ExtensionContext } from "../extensibility/extensions/types";
 import { resolveSyscallTarget } from "./path-utils";
+import { BREAK, firstAsync, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A denied write, captured for a registered fallback to retry through a privileged channel. */
 export interface FileWriteFallbackRequest {
@@ -335,15 +336,18 @@ export async function deleteFileWithFallback(dst: string, file?: BunFile): Promi
 		const sessionId = mutationSessionStorage.getStore();
 		// Snapshot: a concurrent session shutdown splices the live array, and
 		// iterating it directly would skip whichever handler shifted into the hole.
-		for (const handler of Array.from(deleteFallbackHandlers)) {
-			try {
-				if (await handler({ dst: target, cause: error, confirmedFile, sessionId })) return;
-			} catch (handlerError) {
-				logger.warn("File delete fallback handler threw; trying next handler", {
-					dst: target,
-					error: handlerError instanceof Error ? handlerError.message : String(handlerError),
-				});
-			}
+		{
+			const walked = await firstAsync(Array.from(deleteFallbackHandlers), async handler => {
+				try {
+					if (await handler({ dst: target, cause: error, confirmedFile, sessionId })) return returning(undefined);
+				} catch (handlerError) {
+					logger.warn("File delete fallback handler threw; trying next handler", {
+						dst: target,
+						error: handlerError instanceof Error ? handlerError.message : String(handlerError),
+					});
+				}
+			});
+			if (walked) return walked.value;
 		}
 		// Always the ORIGINAL error, never a handler's, so behaviour matches a host
 		// with no fallback registered.
@@ -361,64 +365,79 @@ export async function writeFileWithFallback(dst: string, content: string, file?:
 	// The native lock check is Linux-only; don't load the addon elsewhere.
 	if (process.platform === "linux") assertNotHeldOpen(dst);
 	const pathBacked = !file || file.name === dst;
-	for (let attempt = 0; ; attempt++) {
-		try {
-			if (!pathBacked) {
-				// A descriptor or an external writer cannot be reopened by path.
-				await file.write(content);
-			} else if (content.length < WRITE_CHUNK_LENGTH) {
-				await fs.writeFile(dst, content, attempt === 0 ? SMALL_WRITE_OPTIONS : undefined);
-			} else {
-				// Even async writeFile encodes a whole string on the calling thread.
-				// Open first (no encoding on denial) and yield between bounded,
-				// surrogate-safe chunks on the same descriptor.
-				await using handle = await fs.open(dst, "w");
-				for (let offset = 0; offset < content.length;) {
-					const chunk = truncate(content.slice(offset), WRITE_CHUNK_LENGTH, "");
-					await handle.writeFile(chunk);
-					offset += chunk.length;
-				}
-			}
-			return;
-		} catch (error) {
-			let cause = error;
-			// Match Bun.write's parent creation, without probing existing parents
-			// or repeating a denied mkdir to recover its errno. A supplied writer
-			// can also hide a mkdir denial behind ENOENT when a broker is present.
-			if (attempt === 0 && (pathBacked || hasFileWriteFallback()) && isEnoent(error)) {
+	{
+		let attempt = 0;
+		return (
+			await unfoldAsync(async () => {
 				try {
-					await fs.mkdir(path.dirname(dst), { recursive: true });
-					continue;
-				} catch (mkdirError) {
-					cause = mkdirError;
-				}
-			}
-			// Bun's empty-file path reports mkdir failures directly; nonempty
-			// writes surface the original open error instead.
-			const original = pathBacked && content.length === 0 ? cause : error;
-			if (!hasFileWriteFallback() || !isPermissionDeniedError(cause)) throw original;
-
-			// A privileged handler must see where open() would actually land,
-			// never a lexical path that can escape its allowlist through a link.
-			const target = await resolveSyscallTarget(dst, true);
-			if (target !== null) {
-				const sessionId = mutationSessionStorage.getStore();
-				// Session shutdown can splice the live array while a handler awaits.
-				for (const handler of Array.from(fallbackHandlers)) {
-					try {
-						if (await handler({ dst: target, content, cause, sessionId })) return;
-					} catch (handlerError) {
-						logger.warn("File write fallback handler threw; trying next handler", {
-							dst: target,
-							error: handlerError instanceof Error ? handlerError.message : String(handlerError),
-						});
+					if (!pathBacked) {
+						// A descriptor or an external writer cannot be reopened by path.
+						await file.write(content);
+					} else if (content.length < WRITE_CHUNK_LENGTH) {
+						await fs.writeFile(dst, content, attempt === 0 ? SMALL_WRITE_OPTIONS : undefined);
+					} else {
+						// Even async writeFile encodes a whole string on the calling thread.
+						// Open first (no encoding on denial) and yield between bounded,
+						// surrogate-safe chunks on the same descriptor.
+						await using handle = await fs.open(dst, "w");
+						{
+							let offset = 0;
+							await unfoldAsync(async () => {
+								if (!(offset < content.length)) return BREAK;
+								const chunk = truncate(content.slice(offset), WRITE_CHUNK_LENGTH, "");
+								await handle.writeFile(chunk);
+								offset += chunk.length;
+							});
+						}
 					}
+					return returning(undefined);
+				} catch (error) {
+					let cause = error;
+					// Match Bun.write's parent creation, without probing existing parents
+					// or repeating a denied mkdir to recover its errno. A supplied writer
+					// can also hide a mkdir denial behind ENOENT when a broker is present.
+					if (attempt === 0 && (pathBacked || hasFileWriteFallback()) && isEnoent(error)) {
+						try {
+							await fs.mkdir(path.dirname(dst), { recursive: true });
+							{
+								attempt++;
+								return;
+							}
+						} catch (mkdirError) {
+							cause = mkdirError;
+						}
+					}
+					// Bun's empty-file path reports mkdir failures directly; nonempty
+					// writes surface the original open error instead.
+					const original = pathBacked && content.length === 0 ? cause : error;
+					if (!hasFileWriteFallback() || !isPermissionDeniedError(cause)) throw original;
+
+					// A privileged handler must see where open() would actually land,
+					// never a lexical path that can escape its allowlist through a link.
+					const target = await resolveSyscallTarget(dst, true);
+					if (target !== null) {
+						const sessionId = mutationSessionStorage.getStore();
+						// Session shutdown can splice the live array while a handler awaits.
+						{
+							const walked1 = await firstAsync(Array.from(fallbackHandlers), async handler => {
+								try {
+									if (await handler({ dst: target, content, cause, sessionId })) return returning(undefined);
+								} catch (handlerError) {
+									logger.warn("File write fallback handler threw; trying next handler", {
+										dst: target,
+										error: handlerError instanceof Error ? handlerError.message : String(handlerError),
+									});
+								}
+							});
+							if (walked1) return walked1;
+						}
+					}
+					// Never replace the original error with a handler's. Preserve a
+					// recovered mkdir denial as the cause of the otherwise opaque ENOENT.
+					if (cause !== original && original instanceof Error && original.cause == null) original.cause = cause;
+					throw original;
 				}
-			}
-			// Never replace the original error with a handler's. Preserve a
-			// recovered mkdir denial as the cause of the otherwise opaque ENOENT.
-			if (cause !== original && original instanceof Error && original.cause == null) original.cause = cause;
-			throw original;
-		}
+			})
+		).value;
 	}
 }

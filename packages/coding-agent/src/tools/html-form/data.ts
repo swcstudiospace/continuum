@@ -11,6 +11,7 @@ import {
 	spansText,
 	type TextField,
 } from "./parse";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Submitted value of one control: text, a number for `number`/`range` inputs, a group's checked values, or a
@@ -152,15 +153,17 @@ function compilePattern(pattern: string): RegExp | undefined {
 export function defaultFormData(form: HtmlForm): HtmlFormData {
 	// A null prototype keeps a control named `__proto__` an ordinary key instead of hitting the inherited setter.
 	const data: HtmlFormData = Object.create(null);
-	for (const [name, value] of form.hidden) data[name] = value;
-	for (const field of form.fields) {
-		if (!field.name) continue;
+	each(form.hidden, ([name, value]) => {
+		data[name] = value;
+	});
+	each(form.fields, field => {
+		if (!field.name) return;
 		const value =
 			field.kind === "text"
 				? textValue(field, field.value)
 				: choiceValue(field, new Set(field.options.flatMap((option, index) => (option.checked ? [index] : []))));
 		if (value !== undefined) data[field.name] = value;
-	}
+	});
 	return data;
 }
 
@@ -171,10 +174,10 @@ export function defaultFormData(form: HtmlForm): HtmlFormData {
  */
 export function fieldQuestions(form: HtmlForm): Map<FormField, string> {
 	const questions = new Map<FormField, string>();
-	for (const section of form.sections) {
+	each(form.sections, section => {
 		const title = spansText(section.title);
 		let caption = "";
-		for (const block of section.blocks) {
+		each(section.blocks, block => {
 			if (block.kind === "field") {
 				const field = block.field;
 				const own = spansText(field.label);
@@ -182,11 +185,11 @@ export function fieldQuestions(form: HtmlForm): Map<FormField, string> {
 					field.kind === "choice" && field.options.length === 1 ? spansText(field.options[0]!.label) : "";
 				questions.set(field, flattenLine(own || caption || title || lone || field.name));
 				caption = "";
-				continue;
+				return;
 			}
 			caption = block.kind === "text" ? spansText(block.spans) : "";
-		}
-	}
+		});
+	});
 	return questions;
 }
 
@@ -199,8 +202,11 @@ export function cardTitle(card: SwipeCard): number {
 export function cardQuestion(card: SwipeCard): string {
 	const title = card.blocks[cardTitle(card)];
 	if (title?.kind === "text") return flattenLine(spansText(title.spans));
-	for (const block of card.blocks) {
-		if ((block.kind === "image" || block.kind === "svg") && block.alt) return flattenLine(block.alt);
+	{
+		const walked = first(card.blocks, (block): Returned<string> | undefined => {
+			if ((block.kind === "image" || block.kind === "svg") && block.alt) return returning(flattenLine(block.alt));
+		});
+		if (walked) return walked.value;
 	}
 	return card.name;
 }
@@ -248,13 +254,15 @@ export function blockText(block: FormBlock): string | undefined {
  */
 export function formContext(form: HtmlForm): string[] {
 	const questions = new Set<string>();
-	for (const [field, question] of fieldQuestions(form)) if (field.name) questions.add(question);
+	each(fieldQuestions(form), ([field, question]) => {
+		if (field.name) questions.add(question);
+	});
 	const parts: string[] = [];
-	for (const section of form.sections) {
-		for (const text of [spansText(section.title).trim(), ...section.blocks.map(blockText)]) {
+	each(form.sections, section => {
+		each([spansText(section.title).trim(), ...section.blocks.map(blockText)], text => {
 			if (text?.trim() && !questions.has(flattenLine(text))) parts.push(text);
-		}
-	}
+		});
+	});
 	return parts;
 }
 
@@ -271,16 +279,16 @@ export function fieldContexts(form: HtmlForm): Map<FormField, string> {
 	const parts = new Map<FormField, string[]>();
 	let pending: string[] = [];
 	let last: string[] | undefined;
-	for (const section of form.sections) {
+	each(form.sections, section => {
 		const title = spansText(section.title).trim();
 		if (title) pending.push(title);
 		// A radio/checkbox group with text between its options keeps that text until `ownerEnd`, unless a named
 		// field sits among those options: the text then stays with the field it precedes.
 		let owner: string[] | undefined;
 		let ownerEnd = 0;
-		for (const [index, block] of section.blocks.entries()) {
+		each(section.blocks.entries(), ([index, block]) => {
 			if (block.kind === "field") {
-				if (!block.field.name) continue;
+				if (!block.field.name) return;
 				const question = questions.get(block.field);
 				const own = pending.filter(part => flattenLine(part) !== question);
 				parts.set(block.field, own);
@@ -292,17 +300,19 @@ export function fieldContexts(form: HtmlForm): Map<FormField, string> {
 					(later, at) => at > index && at < end && later.kind === "field" && later.field.name,
 				);
 				ownerEnd = intervening ? 0 : end;
-				continue;
+				return;
 			}
 			const text = blockText(block);
-			if (!text?.trim()) continue;
+			if (!text?.trim()) return;
 			if (owner && index < ownerEnd) owner.push(text);
 			else pending.push(text);
-		}
-	}
+		});
+	});
 	last?.push(...pending);
 	const contexts = new Map<FormField, string>();
-	for (const [field, own] of parts) contexts.set(field, own.join("\n\n"));
+	each(parts, ([field, own]) => {
+		contexts.set(field, own.join("\n\n"));
+	});
 	return contexts;
 }
 
@@ -313,24 +323,24 @@ export function fieldContexts(form: HtmlForm): Map<FormField, string> {
 export function formAnswers(form: HtmlForm, data: HtmlFormData): FormAnswer[] {
 	const questions = fieldQuestions(form);
 	const answers: FormAnswer[] = [];
-	for (const field of form.fields) {
-		if (!field.name) continue;
+	each(form.fields, field => {
+		if (!field.name) return;
 		const value = data[field.name];
 		answers.push({
 			name: field.name,
 			question: questions.get(field) ?? field.name,
 			answer: answerText(field, value),
 		});
-	}
-	for (const card of form.cards) {
-		if (!card.name) continue;
+	});
+	each(form.cards, card => {
+		if (!card.name) return;
 		const value = data[card.name];
 		answers.push({
 			name: card.name,
 			question: cardQuestion(card),
 			answer: value === true ? card.yes : value === false ? card.no : "",
 		});
-	}
+	});
 	return answers;
 }
 

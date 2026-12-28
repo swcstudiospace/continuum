@@ -1,6 +1,7 @@
 import { parseFlag } from "@oh-my-pi/pi-utils";
 import { ToolError } from "../../tool-errors";
 import type { Observation, ObservationEntry } from "../tab-protocol";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** cmux could not host a browser here: its socket refused the connection, or it opened no browser split. */
 export class CmuxUnavailableError extends ToolError {}
@@ -67,12 +68,12 @@ export function cmuxSnapshotToObservation(
 	geometry: CmuxGeometry,
 ): Observation {
 	const elements: ObservationEntry[] = [];
-	for (const [ref, value] of Object.entries(result.refs ?? {})) {
-		if (!value) continue;
+	each(Object.entries(result.refs ?? {}), ([ref, value]) => {
+		if (!value) return;
 		const id = Number.parseInt(ref.replace(/^@?e/, ""), 10);
-		if (Number.isNaN(id)) continue;
+		if (Number.isNaN(id)) return;
 		elements.push({ id, role: nonEmpty(value.role) ?? "generic", name: nonEmpty(value.name), states: [] });
-	}
+	});
 	elements.sort((a, b) => a.id - b.id);
 	const url = nonEmpty(result.url) ?? nonEmpty(result.page?.url) ?? "about:blank";
 	const title = nonEmpty(result.title) ?? nonEmpty(result.page?.title);

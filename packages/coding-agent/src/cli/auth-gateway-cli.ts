@@ -60,6 +60,7 @@ import { GATEWAY_MODEL_KINDS, runAuthGatewayStdio } from "./auth-gateway-stdio";
 import { type AuthServiceExtensionFlags, authServiceExtensionDiscovery } from "./auth-service-extensions";
 import { untilShutdownSignal } from "./shutdown-signal";
 import { ensureTokenFile, printTokenFile, readTokenFile } from "./token-file";
+import { type Returned, BREAK, each, first, firstAsync, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 export type AuthGatewayAction = "serve" | "stdio" | "token" | "status" | "check";
 
@@ -221,7 +222,9 @@ export async function loadGatewayExtensionProviders(
 /** Every registry model of a kind the gateway can route, bundled catalog order within each kind. */
 export function gatewayRoutableModels(registry: ModelRegistry): Model<Api>[] {
 	const models: Model<Api>[] = [];
-	for (const kind of GATEWAY_MODEL_KINDS) models.push(...registry.getAll(kind));
+	each(GATEWAY_MODEL_KINDS, kind => {
+		models.push(...registry.getAll(kind));
+	});
 	return models;
 }
 
@@ -232,9 +235,9 @@ export function gatewayRoutableModels(registry: ModelRegistry): Model<Api>[] {
 export function gatewayRoutableProviders(storage: AuthStorage, settings: Settings): Set<string> {
 	const disabled = new Set(cfgDisabledProviders.get(settings));
 	const providers = new Set<string>();
-	for (const entry of storage.credentials.snapshot().credentials) {
+	each(storage.credentials.snapshot().credentials, entry => {
 		if (!disabled.has(entry.provider)) providers.add(entry.provider);
-	}
+	});
 	return providers;
 }
 
@@ -246,11 +249,11 @@ export function gatewayRoutableProviders(storage: AuthStorage, settings: Setting
 function gatewayAccounts(storage: AuthStorage, settings: Settings): Set<string> {
 	const disabled = new Set(cfgDisabledProviders.get(settings));
 	const accounts = new Set<string>();
-	for (const entry of storage.credentials.snapshot().credentials) {
-		if (disabled.has(entry.provider)) continue;
+	each(storage.credentials.snapshot().credentials, entry => {
+		if (disabled.has(entry.provider)) return;
 		const accountKey = entry.credential.type === "oauth" ? oauthAccountKey(entry.credential) : undefined;
 		accounts.add(`${entry.id} ${entry.identityKey} ${accountKey}`);
-	}
+	});
 	return accounts;
 }
 
@@ -293,25 +296,25 @@ export function indexModelsByRequestId(
 	const rankOf = (model: Model<Api>): number => priority.get(model.provider.toLowerCase()) ?? Number.POSITIVE_INFINITY;
 	const qualified = new Map<string, Model<Api>>();
 	const byId = new Map<string, Model<Api>[]>();
-	for (const model of served) {
+	each(served, model => {
 		qualified.set(`${model.provider}/${model.id}`, model);
 		const sameId = byId.get(model.id);
 		if (sameId) sameId.push(model);
 		else byId.set(model.id, [model]);
-	}
+	});
 	const bare = new Map<string, Model<Api>[][]>();
-	for (const [id, candidates] of byId) {
+	each(byId, ([id, candidates]) => {
 		candidates.sort((a, b) => rankOf(a) - rankOf(b) || a.provider.localeCompare(b.provider));
 		const tiers: Model<Api>[][] = [];
 		let tierRank: number | undefined;
-		for (const model of candidates) {
+		each(candidates, model => {
 			const rank = rankOf(model);
 			if (rank === tierRank) tiers[tiers.length - 1].push(model);
 			else tiers.push([model]);
 			tierRank = rank;
-		}
+		});
 		bare.set(id, tiers);
-	}
+	});
 	return { models: served, qualified, bare };
 }
 
@@ -345,9 +348,12 @@ export function resolveGatewayModel(
 	if (settings && role) {
 		return resolveRoleChain(role, settings, index.models).find(({ model }) => accepts(model))?.model;
 	}
-	for (const tier of index.bare.get(id) ?? []) {
-		const admitted = tier.filter(accepts);
-		if (admitted.length > 0) return admitted.find(model => model.api === options?.api) ?? admitted[0];
+	{
+		const walked = first(index.bare.get(id) ?? [], (tier): Returned<Model<Api> | undefined> | undefined => {
+			const admitted = tier.filter(accepts);
+			if (admitted.length > 0) return returning(admitted.find(model => model.api === options?.api) ?? admitted[0]);
+		});
+		if (walked) return walked.value;
 	}
 	const prefix = "openrouter/";
 	if (!id.startsWith(prefix)) return undefined;
@@ -375,10 +381,11 @@ export function createSerializedRebuilder(run: (force: boolean) => Promise<void>
 		inFlight = (async () => {
 			try {
 				await run(force);
-				while (forcedQueued) {
+				await unfoldAsync(async () => {
+					if (!forcedQueued) return BREAK;
 					forcedQueued = false;
 					await run(true);
-				}
+				});
 			} finally {
 				inFlight = null;
 				forcedQueued = false;
@@ -806,22 +813,28 @@ export function createStrictCompletionProbe(): CompletionProbe {
 		const apiKey = composeProbeApiKey(input.provider, input.credential);
 		const oauthIdentity = input.credential.type === "oauth" ? { accountId: input.credential.accountId } : undefined;
 		let lastFailure: CredentialCompletionResult | undefined;
-		for (const model of candidates) {
-			if (input.signal.aborted) {
-				return {
-					ok: false,
-					reason: "aborted",
-					modelId: model.id,
-				};
-			}
-			const result = await probeOneModel(model, apiKey, input.signal, oauthIdentity);
-			if (result.ok === true) return result;
-			lastFailure = result;
-			if (!RETRYABLE_MODEL_ERROR_RE.test(result.reason ?? "")) {
-				// Non-model error (401, 403, 5xx, network) — the credential is the
-				// issue, not the catalog. Stop walking.
-				return result;
-			}
+		{
+			const walked1 = await firstAsync(
+				candidates,
+				async (model): Promise<Returned<CredentialCompletionResult> | undefined> => {
+					if (input.signal.aborted) {
+						return returning({
+							ok: false,
+							reason: "aborted",
+							modelId: model.id,
+						});
+					}
+					const result = await probeOneModel(model, apiKey, input.signal, oauthIdentity);
+					if (result.ok === true) return returning(result);
+					lastFailure = result;
+					if (!RETRYABLE_MODEL_ERROR_RE.test(result.reason ?? "")) {
+						// Non-model error (401, 403, 5xx, network) — the credential is the
+						// issue, not the catalog. Stop walking.
+						return returning(result);
+					}
+				},
+			);
+			if (walked1) return walked1.value;
 		}
 		return (
 			lastFailure ?? {
@@ -875,17 +888,17 @@ async function runCheck(flags: AuthGatewayCommandArgs["flags"]): Promise<void> {
 			);
 		} else {
 			const grouped = new Map<string, typeof results>();
-			for (const row of results) {
+			each(results, row => {
 				const list = grouped.get(row.provider) ?? [];
 				list.push(row);
 				grouped.set(row.provider, list);
-			}
+			});
 			const providers = [...grouped.keys()].sort();
 			process.stdout.write(`broker: ${brokerConfig.url}${flags.strict ? chalk.dim(" [strict]") : ""}\n`);
-			for (const provider of providers) {
+			each(providers, provider => {
 				const rows = grouped.get(provider) ?? [];
 				process.stdout.write(`\n${chalk.bold(provider)} (${rows.length})\n`);
-				for (const row of rows) {
+				each(rows, row => {
 					const status =
 						row.ok === true
 							? chalk.green("ok      ")
@@ -907,8 +920,8 @@ async function runCheck(flags: AuthGatewayCommandArgs["flags"]): Promise<void> {
 					process.stdout.write(
 						`  ${status}${chat} id=${row.id.toString().padStart(3)} ${row.type.padEnd(7)} ${identity}${remote}${reason}\n`,
 					);
-				}
-			}
+				});
+			});
 			const failed = results.filter(row => row.ok === false).length;
 			const unverifiable = results.filter(row => row.ok === null).length;
 			const passing = results.filter(row => row.ok === true).length;

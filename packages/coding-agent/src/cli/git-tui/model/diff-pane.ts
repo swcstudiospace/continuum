@@ -1,6 +1,7 @@
 import type { DiffStreamResult } from "@oh-my-pi/pi-natives";
 import { structuredPatchHunks } from "@oh-my-pi/pi-natives";
 import { DIFF_CONTEXT_LINES } from "./state";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Column ranges (inclusive start, exclusive end) carrying intraline emphasis. */
 type MarkRanges = readonly (readonly [number, number])[];
@@ -104,29 +105,40 @@ export function buildLineSelectionPatch(
 	if (!doc.canPatch) return null;
 	const target: string[] = [];
 	let touched = false;
-	for (let i = 0; i < doc.rows.length; i++) {
-		const row = doc.rows[i];
-		const selected = i >= from && i <= to;
-		if (selected && row.kind !== "context") touched = true;
-		const useNew = intent === "apply" ? selected : !selected;
-		switch (row.kind) {
-			case "context": {
-				// Formatting-demoted rows can be one-sided or differ across
-				// sides; the target must mirror the patch base outside changes.
-				const line = intent === "apply" ? row.oldRaw : row.newRaw;
-				if (line !== undefined) target.push(line);
-				break;
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < doc.rows.length)) return BREAK;
+			const row = doc.rows[i];
+			const selected = i >= from && i <= to;
+			if (selected && row.kind !== "context") touched = true;
+			const useNew = intent === "apply" ? selected : !selected;
+			switch (row.kind) {
+				case "context": {
+					// Formatting-demoted rows can be one-sided or differ across
+					// sides; the target must mirror the patch base outside changes.
+					const line = intent === "apply" ? row.oldRaw : row.newRaw;
+					if (line !== undefined) target.push(line);
+					break;
+				}
+				case "change":
+					target.push((useNew ? row.newRaw : row.oldRaw) ?? "");
+					break;
+				case "del":
+					if (!useNew) target.push(row.oldRaw ?? "");
+					break;
+				case "add":
+					if (useNew) target.push(row.newRaw ?? "");
+					break;
 			}
-			case "change":
-				target.push((useNew ? row.newRaw : row.oldRaw) ?? "");
-				break;
-			case "del":
-				if (!useNew) target.push(row.oldRaw ?? "");
-				break;
-			case "add":
-				if (useNew) target.push(row.newRaw ?? "");
-				break;
-		}
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	if (!touched) return null;
 	const base = intent === "apply" ? doc.rawOld : doc.rawNew;

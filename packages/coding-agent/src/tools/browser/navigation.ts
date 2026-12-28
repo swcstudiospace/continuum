@@ -3,6 +3,7 @@ import { ToolError } from "../tool-errors";
 import type { Frame, Page, WaitForOptions } from "puppeteer-core";
 import { puppeteerTimeoutError } from "./launch";
 import { urlPattern } from "./network";
+import { type Returned, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Whether `requested` is the address `current` already shows (`https://a.test` is `https://a.test/`). */
 export function sameAddress(requested: string, current: string): boolean {
@@ -123,18 +124,22 @@ export async function awaitBody<T>(wait: BodyWait, look: () => Promise<T | undef
 	const timeoutMs = wait.remainingMs();
 	const deadline = Date.now() + timeoutMs;
 	const expired = new ToolError(`${wait.label} timed out after ${timeoutMs}ms`);
-	for (;;) {
-		await untilAborted(wait.signal, () =>
-			Bun.sleep(Math.min(MAIN_FRAME_POLL_MS, Math.max(0, deadline - Date.now()))),
-		);
-		const remaining = deadline - Date.now();
-		if (remaining <= 0) throw expired;
-		try {
-			value = await withTimeout(look(), remaining, expired, wait.signal);
-		} catch (error) {
-			if (!isNavigatedContextError(error)) throw error;
-		}
-		if (value !== undefined) return value;
+	{
+		return (
+			await unfoldAsync(async (): Promise<Returned<T> | undefined> => {
+				await untilAborted(wait.signal, () =>
+					Bun.sleep(Math.min(MAIN_FRAME_POLL_MS, Math.max(0, deadline - Date.now()))),
+				);
+				const remaining = deadline - Date.now();
+				if (remaining <= 0) throw expired;
+				try {
+					value = await withTimeout(look(), remaining, expired, wait.signal);
+				} catch (error) {
+					if (!isNavigatedContextError(error)) throw error;
+				}
+				if (value !== undefined) return returning(value);
+			})
+		).value;
 	}
 }
 
@@ -170,31 +175,35 @@ export async function waitForMainFrameDocument(
 ): Promise<boolean> {
 	if (!contextLost && !navigating()) return true;
 	const deadline = Date.now() + timeoutMs;
-	for (;;) {
-		let remaining = deadline - Date.now();
-		if (navigating()) {
-			if (remaining <= 0) return false;
-			await untilAborted(signal, () => Bun.sleep(Math.min(MAIN_FRAME_POLL_MS, remaining)));
-			continue;
-		}
-		if (remaining <= 0) return true;
-		let state: string;
-		try {
-			state = await withTimeout(
-				page.evaluate(readyStateInPage),
-				remaining,
-				"document state probe timed out",
-				signal,
-			);
-		} catch (error) {
-			if (signal.aborted) throw error;
-			if (!isNavigatedContextError(error)) return true;
-			state = "loading";
-		}
-		remaining = deadline - Date.now();
-		if (state !== "loading" && !navigating()) return true;
-		if (remaining <= 0) return !navigating();
-		await untilAborted(signal, () => Bun.sleep(Math.min(MAIN_FRAME_POLL_MS, remaining)));
+	{
+		return (
+			await unfoldAsync(async (): Promise<Returned<boolean> | undefined> => {
+				let remaining = deadline - Date.now();
+				if (navigating()) {
+					if (remaining <= 0) return returning(false);
+					await untilAborted(signal, () => Bun.sleep(Math.min(MAIN_FRAME_POLL_MS, remaining)));
+					return;
+				}
+				if (remaining <= 0) return returning(true);
+				let state: string;
+				try {
+					state = await withTimeout(
+						page.evaluate(readyStateInPage),
+						remaining,
+						"document state probe timed out",
+						signal,
+					);
+				} catch (error) {
+					if (signal.aborted) throw error;
+					if (!isNavigatedContextError(error)) return returning(true);
+					state = "loading";
+				}
+				remaining = deadline - Date.now();
+				if (state !== "loading" && !navigating()) return returning(true);
+				if (remaining <= 0) return returning(!navigating());
+				await untilAborted(signal, () => Bun.sleep(Math.min(MAIN_FRAME_POLL_MS, remaining)));
+			})
+		).value;
 	}
 }
 
@@ -236,15 +245,19 @@ export async function navigateMainFrame(
 	const deadline = Date.now() + timeout;
 	await untilAborted(signal, () => navigate({ waitUntil: [], timeout }));
 	const event = MAIN_FRAME_LIFECYCLE_EVENTS[waitUntil];
-	for (;;) {
-		if (page.isClosed() || !page.browser().connected || page.mainFrame().detached) {
-			throw new Error("Navigating frame was detached");
-		}
-		if (page.mainFrame()._lifecycleEvents.has(event)) return;
-		const remaining = deadline - Date.now();
-		if (remaining <= 0) throw puppeteerTimeoutError(`Navigation timeout of ${timeout} ms exceeded`);
-		// The last read lands on the deadline, so an event that arrives after it is a timeout.
-		await untilAborted(signal, () => Bun.sleep(Math.min(MAIN_FRAME_POLL_MS, remaining)));
+	{
+		return (
+			await unfoldAsync(async () => {
+				if (page.isClosed() || !page.browser().connected || page.mainFrame().detached) {
+					throw new Error("Navigating frame was detached");
+				}
+				if (page.mainFrame()._lifecycleEvents.has(event)) return returning(undefined);
+				const remaining = deadline - Date.now();
+				if (remaining <= 0) throw puppeteerTimeoutError(`Navigation timeout of ${timeout} ms exceeded`);
+				// The last read lands on the deadline, so an event that arrives after it is a timeout.
+				await untilAborted(signal, () => Bun.sleep(Math.min(MAIN_FRAME_POLL_MS, remaining)));
+			})
+		).value;
 	}
 }
 

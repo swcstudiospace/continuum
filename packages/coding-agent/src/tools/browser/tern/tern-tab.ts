@@ -214,6 +214,21 @@ import {
 import { parseTernSelector, type TernSelector } from "./selectors";
 import { listTernBlocks, type TernBlockEntry } from "./blocks";
 import { TernError, TernPageUnfinishedError, type TernSocketClient } from "./wire";
+import {
+	BREAK,
+	each,
+	eachAsync,
+	firstAsync,
+	forInKeys,
+	iterateAsync,
+	returning,
+	unfold,
+	unfoldAsync,
+	drain,
+	type Returned,
+	type Break,
+	first as firstKernel,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 type WaitUntil = "load" | "domcontentloaded" | "networkidle0" | "networkidle2";
 type DragTarget = string | { readonly x: number; readonly y: number; readonly css?: boolean };
@@ -511,7 +526,14 @@ function cookieMatchesUrl(cookie: BrowserCookie, url: URL): boolean {
  */
 function withoutTrailingUndefined(args: unknown[]): unknown[] {
 	let end = args.length;
-	while (end > 0 && args[end - 1] === undefined) end--;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(end > 0 && args[end - 1] === undefined)) return BREAK;
+			end--;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
 	return end === args.length ? args : args.slice(0, end);
 }
 
@@ -1071,25 +1093,29 @@ export class TernTab implements InProcessRunTab {
 		const watch = new AbortController();
 		this.#dialogWatch = watch;
 		try {
-			while (!watch.signal.aborted && this.#dialogWaiters.size > 0) {
-				let answer: unknown;
-				try {
-					answer = await this.#client.request(
-						{ op: "events", block: this.block, after: this.#cursor, wait: true },
-						{ timeoutMs: DIALOG_WATCH_TIMEOUT_MS, signal: watch.signal },
-					);
-				} catch (error) {
-					// A quiet page: ask again.
-					if (error instanceof TernError && error.kind === "timeout") continue;
-					throw error;
-				}
-				this.#ingestEvents(answer);
-			}
+			await drain(
+				() => !watch.signal.aborted && this.#dialogWaiters.size > 0,
+				async () => {
+					let answer: unknown;
+					try {
+						answer = await this.#client.request(
+							{ op: "events", block: this.block, after: this.#cursor, wait: true },
+							{ timeoutMs: DIALOG_WATCH_TIMEOUT_MS, signal: watch.signal },
+						);
+					} catch (error) {
+						// A quiet page: ask again.
+						if (error instanceof TernError && error.kind === "timeout") return;
+						throw error;
+					}
+					this.#ingestEvents(answer);
+				},
+				() => {
+					if (this.#dialogWatch === watch) this.#dialogWatch = undefined;
+				},
+			);
 		} catch (error) {
 			if (!watch.signal.aborted)
 				logger.debug("Watching a browser block for dialogs failed", { error: String(error) });
-		} finally {
-			if (this.#dialogWatch === watch) this.#dialogWatch = undefined;
 		}
 	}
 
@@ -1115,19 +1141,27 @@ export class TernTab implements InProcessRunTab {
 
 	/** Call a kit method in `frame`'s isolated world, installing the kit when the document lacks it. */
 	async #kit<T>(method: keyof TernKitApi, args: unknown[], frame: FramePath = null): Promise<T> {
-		for (let attempt = 0; attempt < 2; attempt++) {
-			let result: unknown;
-			try {
-				result = await this.#eval(KIT_CALL, [method, args], "isolated", frame);
-			} catch (error) {
-				if (error instanceof TernError && error.kind === "js") throw new ToolError(kitErrorText(error));
-				throw error;
-			}
-			if (isRecord(result) && result.missing === true) {
-				await this.#eval(`function () {\n${TERN_KIT_SOURCE}\n}`, [], "isolated", frame);
-				continue;
-			}
-			return (isRecord(result) ? result.value : undefined) as T;
+		{
+			const walked = await iterateAsync(
+				0 as number,
+				attempt => attempt < 2,
+				attempt => attempt + 1,
+				async (): Promise<Returned<T> | undefined> => {
+					let result: unknown;
+					try {
+						result = await this.#eval(KIT_CALL, [method, args], "isolated", frame);
+					} catch (error) {
+						if (error instanceof TernError && error.kind === "js") throw new ToolError(kitErrorText(error));
+						throw error;
+					}
+					if (isRecord(result) && result.missing === true) {
+						await this.#eval(`function () {\n${TERN_KIT_SOURCE}\n}`, [], "isolated", frame);
+						return;
+					}
+					return returning((isRecord(result) ? result.value : undefined) as T);
+				},
+			);
+			if (walked) return walked.value;
 		}
 		throw new ToolError(`The ${this.product} page kit could not be installed in this document`);
 	}
@@ -1176,14 +1210,14 @@ export class TernTab implements InProcessRunTab {
 	#ingestEvents(answer: unknown): void {
 		if (!isRecord(answer) || !Array.isArray(answer.events)) return;
 		const read = this.#cursor;
-		for (const raw of answer.events) {
-			if (!isRecord(raw) || typeof raw.seq !== "number" || typeof raw.type !== "string") continue;
-			if (raw.seq <= this.#cursor) continue;
+		each(answer.events, raw => {
+			if (!isRecord(raw) || typeof raw.seq !== "number" || typeof raw.type !== "string") return;
+			if (raw.seq <= this.#cursor) return;
 			this.#cursor = raw.seq;
 			const event: TernEvent = { ...raw, seq: raw.seq, type: raw.type };
 			this.#events.push(event);
 			this.#ingest(event);
-		}
+		});
 		if (this.#events.length > EVENT_LOG_LIMIT) {
 			const dropped = this.#events.splice(0, this.#events.length - EVENT_LOG_LIMIT);
 			// A page with thousands of requests is still loading then: its load is told by its commit.
@@ -1227,7 +1261,9 @@ export class TernTab implements InProcessRunTab {
 						...(event.kind === "prompt" ? { defaultValue: stringOr(event.default, "") } : {}),
 					};
 					const held = this.#dialogState();
-					for (const notify of this.#dialogWaiters) notify(held);
+					each(this.#dialogWaiters, notify => {
+						notify(held);
+					});
 				}
 				return;
 			case "download":
@@ -1353,9 +1389,15 @@ export class TernTab implements InProcessRunTab {
 	#pushConsole(entry: CaptureEntry): void {
 		entry.seq = this.#consoleSeq++;
 		this.#console.push(entry);
-		while (this.#console.length > CONSOLE_LIMIT) {
-			this.#console.shift();
-			this.#consoleDropped++;
+		{
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(this.#console.length > CONSOLE_LIMIT)) return BREAK;
+				this.#console.shift();
+				this.#consoleDropped++;
+
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
 		}
 	}
 
@@ -1412,36 +1454,40 @@ export class TernTab implements InProcessRunTab {
 		const waitForEvents = opts.pull === "wait" && this.#client.waitsForEvents;
 		let delay = 25;
 		if (opts.pull) await this.#pull();
-		for (;;) {
-			const value = await check();
-			if (value !== undefined) return value;
-			const left = deadline - Date.now();
-			if (left <= 0) {
-				const note = opts.timeoutNote ? `: ${opts.timeoutNote()}` : "";
-				const message = `${label} timed out after ${timeoutMs}ms${note}`;
-				throw opts.timeoutError?.(message) ?? new ToolError(message);
-			}
-			const interval = Math.min(delay, left);
-			if (waitForEvents) {
-				try {
-					// Bypass #op's timeout diagnostics: silence is normal here, and a quiet page still needs
-					// periodic checks for readyState, network idle and navigations without their own events.
-					this.#ingestEvents(
-						await this.#client.request(
-							{ op: "events", block: this.block, after: this.#cursor, wait: true },
-							{ timeoutMs: interval, signal: this.#signal },
-						),
-					);
-				} catch (error) {
-					if (!(error instanceof TernError && error.kind === "timeout")) throw error;
-					// Catch any event that arrived just as the waiting request expired.
-					await this.#pull();
-				}
-			} else {
-				await untilAborted(this.#signal, () => Bun.sleep(interval));
-				if (opts.pull) await this.#pull();
-			}
-			delay = Math.min(100, Math.round(delay * 1.5));
+		{
+			return (
+				await unfoldAsync(async (): Promise<Returned<T> | undefined> => {
+					const value = await check();
+					if (value !== undefined) return returning(value);
+					const left = deadline - Date.now();
+					if (left <= 0) {
+						const note = opts.timeoutNote ? `: ${opts.timeoutNote()}` : "";
+						const message = `${label} timed out after ${timeoutMs}ms${note}`;
+						throw opts.timeoutError?.(message) ?? new ToolError(message);
+					}
+					const interval = Math.min(delay, left);
+					if (waitForEvents) {
+						try {
+							// Bypass #op's timeout diagnostics: silence is normal here, and a quiet page still needs
+							// periodic checks for readyState, network idle and navigations without their own events.
+							this.#ingestEvents(
+								await this.#client.request(
+									{ op: "events", block: this.block, after: this.#cursor, wait: true },
+									{ timeoutMs: interval, signal: this.#signal },
+								),
+							);
+						} catch (error) {
+							if (!(error instanceof TernError && error.kind === "timeout")) throw error;
+							// Catch any event that arrived just as the waiting request expired.
+							await this.#pull();
+						}
+					} else {
+						await untilAborted(this.#signal, () => Bun.sleep(interval));
+						if (opts.pull) await this.#pull();
+					}
+					delay = Math.min(100, Math.round(delay * 1.5));
+				})
+			).value;
 		}
 	}
 
@@ -1488,9 +1534,9 @@ export class TernTab implements InProcessRunTab {
 		}
 		if (opts.insecure) await this.#op("insecure", { value: true });
 		if (opts.downloadsPath !== undefined) await this.#enableDownloads(opts.downloadsPath);
-		for (const source of opts.initScripts ?? []) {
+		each(opts.initScripts ?? [], source => {
 			this.#initScripts.push({ id: `tern-init-${this.#nextInitScript++}`, source });
-		}
+		});
 	}
 
 	/**
@@ -1584,14 +1630,14 @@ export class TernTab implements InProcessRunTab {
 		const installer = needed ? TERN_CAPTURE_INSTALLER : TERN_CAPTURE_UPDATER;
 		const config = { routes: this.#network.rules(), emulation: this.#pageEmulation };
 		const children = await this.#kit<TernFrameInfo[]>("frames", []).catch(() => []);
-		for (const frame of [null, ...children.map(child => child.path)]) {
+		await eachAsync([null, ...children.map(child => child.path)], async frame => {
 			await this.#eval(installer, [config], "page", frame).catch(error => {
 				logger.debug("Tern capture update skipped for a frame", {
 					frame,
 					error: error instanceof Error ? error.message : String(error),
 				});
 			});
-		}
+		});
 	}
 
 	// ─── Navigation ───────────────────────────────────────────────────────
@@ -1967,17 +2013,22 @@ export class TernTab implements InProcessRunTab {
 		const indices = frame.split(".");
 		let x = 0;
 		let y = 0;
-		for (let depth = 0; depth < indices.length; depth++) {
-			const parent = depth === 0 ? null : indices.slice(0, depth).join(".");
-			const origin = await this.#kit<{ x: number; y: number } | null>(
-				"frameOrigin",
-				[Number(indices[depth])],
-				parent,
-			);
-			if (!origin) throw new ToolError(`Frame ${frame} is no longer in the page`);
-			x += origin.x;
-			y += origin.y;
-		}
+		await iterateAsync(
+			0 as number,
+			depth => depth < indices.length,
+			depth => depth + 1,
+			async (depth: number) => {
+				const parent = depth === 0 ? null : indices.slice(0, depth).join(".");
+				const origin = await this.#kit<{ x: number; y: number } | null>(
+					"frameOrigin",
+					[Number(indices[depth])],
+					parent,
+				);
+				if (!origin) throw new ToolError(`Frame ${frame} is no longer in the page`);
+				x += origin.x;
+				y += origin.y;
+			},
+		);
 		return { x, y };
 	}
 
@@ -2003,27 +2054,37 @@ export class TernTab implements InProcessRunTab {
 		const deadline = started + timeoutMs;
 		let delay = 30;
 		let last: TargetFailure | undefined;
-		while (Date.now() < deadline) {
-			let target: TernTarget;
-			try {
-				target = await this.#kit<TernTarget>("target", [spec, action], frame);
-			} catch (error) {
-				rethrowTargetReadFailure(error, last, deadline, this.#signal);
-				break;
-			}
-			if (target.ok) {
-				const offset = await this.#frameOffset(frame);
-				if (Date.now() >= deadline) break;
-				return { x: target.x + offset.x, y: target.y + offset.y, width: target.width, height: target.height };
-			}
-			last = target;
-			const elapsed = Date.now() - started;
-			// A round starting at the deadline has no budget left for its reads: under a
-			// binding cell budget they would only time out.
-			if (elapsed + delay >= timeoutMs) break;
-			if (last.reason === "missing" && explicitTimeout === undefined && elapsed >= ZERO_MATCH_FAIL_FAST_MS) break;
-			await untilAborted(this.#signal, () => Bun.sleep(delay));
-			delay = Math.min(250, Math.round(delay * 1.5));
+		{
+			const walked1 = await unfoldAsync(async (): Promise<Returned<BoundingBox> | Break | undefined> => {
+				if (!(Date.now() < deadline)) return BREAK;
+				let target: TernTarget;
+				try {
+					target = await this.#kit<TernTarget>("target", [spec, action], frame);
+				} catch (error) {
+					rethrowTargetReadFailure(error, last, deadline, this.#signal);
+					return BREAK;
+				}
+				if (target.ok) {
+					const offset = await this.#frameOffset(frame);
+					if (Date.now() >= deadline) return BREAK;
+					return returning({
+						x: target.x + offset.x,
+						y: target.y + offset.y,
+						width: target.width,
+						height: target.height,
+					});
+				}
+				last = target;
+				const elapsed = Date.now() - started;
+				// A round starting at the deadline has no budget left for its reads: under a
+				// binding cell budget they would only time out.
+				if (elapsed + delay >= timeoutMs) return BREAK;
+				if (last.reason === "missing" && explicitTimeout === undefined && elapsed >= ZERO_MATCH_FAIL_FAST_MS)
+					return BREAK;
+				await untilAborted(this.#signal, () => Bun.sleep(delay));
+				delay = Math.min(250, Math.round(delay * 1.5));
+			});
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
 		throw targetTimeout(label, Date.now() - started, last);
 	}
@@ -2078,12 +2139,12 @@ export class TernTab implements InProcessRunTab {
 		const tokens = await this.#kit<string[]>("markAll", [{ engine: "pierce", query: "iframe,frame" }], parent);
 		let owner: DomRef | null = null;
 		try {
-			for (const token of tokens) {
+			await firstAsync(tokens, async token => {
 				const hosted = await this.#kit<string | null>("frameOf", [{ engine: "handle", token }], parent);
-				if (hosted !== index) continue;
+				if (hosted !== index) return;
 				owner = await this.#refOfToken(token);
-				break;
-			}
+				return BREAK;
+			});
 		} finally {
 			if (tokens.length > 0) await this.#kit("unmark", [tokens], parent).catch(() => undefined);
 		}
@@ -2201,10 +2262,10 @@ export class TernTab implements InProcessRunTab {
 			if (label) labels.add(label);
 		};
 		const addButtons = (result: DomMatches | undefined): void => {
-			for (const button of result?.nodes ?? []) {
-				if (labels.size === 5) break;
+			firstKernel(result?.nodes ?? [], button => {
+				if (labels.size === 5) return BREAK;
 				addLabel(button);
-			}
+			});
 		};
 		if (
 			full?.tag === "button" ||
@@ -2265,109 +2326,115 @@ export class TernTab implements InProcessRunTab {
 			let last: TargetFailure | undefined;
 			let coveredBy: DomNode | undefined;
 			let target = spec;
-			while (Date.now() < deadline) {
-				let found: { ref: DomRef; count: number } | null;
-				let resolved: DomResolved | undefined;
-				try {
-					found = await this.#locate(target, frame);
-					if (found) {
-						const remaining = deadline - Date.now();
-						if (remaining <= 0) break;
-						resolved = await this.#dom({
-							read: "resolve",
-							ref: found.ref,
-							action: resolveAction,
-							// A wheel omp just sent may still be moving the page under a read that checks nothing else.
-							stable: resolveAction !== "none" || wheels > 0 ? RESOLVE_STABLE_UPDATES : 0,
-							timeout: Math.min(RESOLVE_SETTLE_MS, remaining),
-						});
-					}
-				} catch (error) {
-					rethrowTargetReadFailure(error, last, deadline, this.#signal);
-					break;
-				}
-				if (!found || !resolved) {
-					last = { reason: "missing", count: 0 };
-				} else if (resolved.state === "ok") {
-					if (!resolved.point || !resolved.node) {
-						throw new TernError(
-							"protocol",
-							`${this.product} answered dom resolve \`ok\` without a point and node`,
-						);
-					}
-					if (!enabled || !resolved.node.states?.includes("disabled")) {
-						if (Date.now() >= deadline) break;
-						return {
-							x: resolved.point[0],
-							y: resolved.point[1],
-							width: resolved.node.rect[2],
-							height: resolved.node.rect[3],
-							ref: found.ref,
-							node: resolved.node,
-						};
-					}
-					last = { reason: "disabled", count: found.count };
-				} else if (resolved.state === "detached") {
-					if (spec.engine === "id") throw staleId(spec.id);
-					last = { reason: "missing", count: 0 };
-					// A dead ref never names an element again.
-					if (spec.engine === "ref") break;
-				} else {
-					// The hit test lands on an element that contains the target (a `pointer-events: none`
-					// label or icon inside a link or button): clicking there is the click a user makes on it.
-					if (
-						resolved.state === "covered" &&
-						resolved.point &&
-						resolved.node &&
-						(await this.#hitsAncestor({ engine: "ref", ref: found.ref }, resolved.point, frame))
-					) {
-						return {
-							x: resolved.point[0],
-							y: resolved.point[1],
-							width: resolved.node.rect[2],
-							height: resolved.node.rect[3],
-							ref: found.ref,
-							node: resolved.node,
-						};
-					}
-					// A hidden radio or checkbox the page draws through its label: act on the label instead.
-					if (resolved.state === "hidden" && (action === "click" || action === "check") && target === spec) {
-						const label = await this.#visibleLabel({ engine: "ref", ref: found.ref }, frame);
-						if (label !== undefined) {
-							target = { engine: "ref", ref: label };
-							continue;
+			{
+				const walked2 = await unfoldAsync(async () => {
+					if (!(Date.now() < deadline)) return BREAK;
+					{
+						let found: { ref: DomRef; count: number } | null;
+						let resolved: DomResolved | undefined;
+						try {
+							found = await this.#locate(target, frame);
+							if (found) {
+								const remaining = deadline - Date.now();
+								if (remaining <= 0) return BREAK;
+								resolved = await this.#dom({
+									read: "resolve",
+									ref: found.ref,
+									action: resolveAction,
+									// A wheel omp just sent may still be moving the page under a read that checks nothing else.
+									stable: resolveAction !== "none" || wheels > 0 ? RESOLVE_STABLE_UPDATES : 0,
+									timeout: Math.min(RESOLVE_SETTLE_MS, remaining),
+								});
+							}
+						} catch (error) {
+							rethrowTargetReadFailure(error, last, deadline, this.#signal);
+							return BREAK;
 						}
+						if (!found || !resolved) {
+							last = { reason: "missing", count: 0 };
+						} else if (resolved.state === "ok") {
+							if (!resolved.point || !resolved.node) {
+								throw new TernError(
+									"protocol",
+									`${this.product} answered dom resolve \`ok\` without a point and node`,
+								);
+							}
+							if (!enabled || !resolved.node.states?.includes("disabled")) {
+								if (Date.now() >= deadline) return BREAK;
+								return returning({
+									x: resolved.point[0],
+									y: resolved.point[1],
+									width: resolved.node.rect[2],
+									height: resolved.node.rect[3],
+									ref: found.ref,
+									node: resolved.node,
+								});
+							}
+							last = { reason: "disabled", count: found.count };
+						} else if (resolved.state === "detached") {
+							if (spec.engine === "id") throw staleId(spec.id);
+							last = { reason: "missing", count: 0 };
+							// A dead ref never names an element again.
+							if (spec.engine === "ref") return BREAK;
+						} else {
+							// The hit test lands on an element that contains the target (a `pointer-events: none`
+							// label or icon inside a link or button): clicking there is the click a user makes on it.
+							if (
+								resolved.state === "covered" &&
+								resolved.point &&
+								resolved.node &&
+								(await this.#hitsAncestor({ engine: "ref", ref: found.ref }, resolved.point, frame))
+							) {
+								return returning({
+									x: resolved.point[0],
+									y: resolved.point[1],
+									width: resolved.node.rect[2],
+									height: resolved.node.rect[3],
+									ref: found.ref,
+									node: resolved.node,
+								});
+							}
+							// A hidden radio or checkbox the page draws through its label: act on the label instead.
+							if (resolved.state === "hidden" && (action === "click" || action === "check") && target === spec) {
+								const label = await this.#visibleLabel({ engine: "ref", ref: found.ref }, frame);
+								if (label !== undefined) {
+									target = { engine: "ref", ref: label };
+									return;
+								}
+							}
+							last = { reason: resolved.state, count: found.count };
+							if (resolved.state === "covered") {
+								coveredBy = resolved.coveredBy;
+								if (coveredBy) last.detail = describeDomNode(coveredBy);
+							}
+							if (
+								resolved.scroll &&
+								(resolved.state === "offViewport"
+									? wheels < SCROLL_WHEEL_LIMIT
+									: resolved.state === "covered" && !recentred)
+							) {
+								if (Date.now() >= deadline) return BREAK;
+								if (resolved.state === "covered") recentred = true;
+								wheels++;
+								const { at, dx, dy } = resolved.scroll;
+								await this.#input([{ type: "wheel", x: at[0], y: at[1], dx, dy, mods: [] }]);
+								return;
+							}
+						}
+						const now = Date.now();
+						if (now + delay >= deadline) return BREAK;
+						if (
+							last.reason === "missing" &&
+							explicitTimeout === undefined &&
+							now - started >= ZERO_MATCH_FAIL_FAST_MS
+						) {
+							return BREAK;
+						}
+						await untilAborted(this.#signal, () => Bun.sleep(delay));
+						delay = Math.min(250, Math.round(delay * 1.5));
 					}
-					last = { reason: resolved.state, count: found.count };
-					if (resolved.state === "covered") {
-						coveredBy = resolved.coveredBy;
-						if (coveredBy) last.detail = describeDomNode(coveredBy);
-					}
-					if (
-						resolved.scroll &&
-						(resolved.state === "offViewport"
-							? wheels < SCROLL_WHEEL_LIMIT
-							: resolved.state === "covered" && !recentred)
-					) {
-						if (Date.now() >= deadline) break;
-						if (resolved.state === "covered") recentred = true;
-						wheels++;
-						const { at, dx, dy } = resolved.scroll;
-						await this.#input([{ type: "wheel", x: at[0], y: at[1], dx, dy, mods: [] }]);
-						continue;
-					}
-				}
-				const now = Date.now();
-				if (now + delay >= deadline) break;
-				if (
-					last.reason === "missing" &&
-					explicitTimeout === undefined &&
-					now - started >= ZERO_MATCH_FAIL_FAST_MS
-				) {
-					break;
-				}
-				await untilAborted(this.#signal, () => Bun.sleep(delay));
-				delay = Math.min(250, Math.round(delay * 1.5));
+				});
+				if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
 			}
 			if (last?.reason === "covered" && coveredBy) {
 				const cover = coveredBy;
@@ -2479,9 +2546,15 @@ export class TernTab implements InProcessRunTab {
 		const own = await markIn(frame);
 		if (own) return { token: own, frame };
 		if (frame === null) {
-			for (const child of await this.#kit<TernFrameInfo[]>("frames", [])) {
-				const token = await markIn(child.path).catch(() => undefined);
-				if (token) return { token, frame: child.path };
+			{
+				const walked3 = await firstAsync(
+					await this.#kit<TernFrameInfo[]>("frames", []),
+					async (child): Promise<Returned<{ token: string; frame: FramePath }> | undefined> => {
+						const token = await markIn(child.path).catch(() => undefined);
+						if (token) return returning({ token, frame: child.path });
+					},
+				);
+				if (walked3) return walked3.value;
 			}
 		}
 		throw new UnreachableKitElementError(
@@ -2562,8 +2635,19 @@ export class TernTab implements InProcessRunTab {
 	/** Trusted clicks at `point` (`count` clicks, the last one with click count `count`). */
 	async #clickAt(point: { x: number; y: number }, button: "left" | "right" | "middle", count: number): Promise<void> {
 		const steps: TernInputStep[] = [this.#mouseStep("move", point, button, 0)];
-		for (let click = 1; click <= count; click++) {
-			steps.push(this.#mouseStep("down", point, button, click), this.#mouseStep("up", point, button, click));
+		{
+			let cursor2 = 1;
+			const spin3 = (click: number, budget3: number): Break | undefined => {
+				if (!(click <= count)) return BREAK;
+				steps.push(this.#mouseStep("down", point, button, click), this.#mouseStep("up", point, button, click));
+
+				if (budget3 === 0) {
+					cursor2 = click + 1;
+					return;
+				}
+				return spin3(click + 1, budget3 - 1);
+			};
+			unfold(() => spin3(cursor2, 64));
 		}
 		this.#pointer = { ...point };
 		await this.#input(steps);
@@ -2791,9 +2875,23 @@ export class TernTab implements InProcessRunTab {
 		const steps = Math.max(1, Math.floor(opts?.steps ?? 1));
 		const held = [...this.#buttons][0] ?? "left";
 		const events: TernInputStep[] = [];
-		for (let step = 1; step <= steps; step++) {
-			const point = { x: from.x + ((to.x - from.x) * step) / steps, y: from.y + ((to.y - from.y) * step) / steps };
-			events.push(this.#mouseStep("move", point, held, 0));
+		{
+			let cursor3 = 1;
+			const spin4 = (step: number, budget4: number): Break | undefined => {
+				if (!(step <= steps)) return BREAK;
+				const point = {
+					x: from.x + ((to.x - from.x) * step) / steps,
+					y: from.y + ((to.y - from.y) * step) / steps,
+				};
+				events.push(this.#mouseStep("move", point, held, 0));
+
+				if (budget4 === 0) {
+					cursor3 = step + 1;
+					return;
+				}
+				return spin4(step + 1, budget4 - 1);
+			};
+			unfold(() => spin4(cursor3, 64));
 		}
 		this.#pointer = to;
 		await this.#input(events);
@@ -2874,9 +2972,23 @@ export class TernTab implements InProcessRunTab {
 			this.#mouseStep("move", start, "left", 0),
 			this.#mouseStep("down", start, "left", 1),
 		];
-		for (let step = 1; step <= 10; step++) {
-			const point = { x: start.x + ((end.x - start.x) * step) / 10, y: start.y + ((end.y - start.y) * step) / 10 };
-			steps.push(this.#mouseStep("move", point, "left", 0));
+		{
+			let cursor4 = 1;
+			const spin5 = (step: number, budget5: number): Break | undefined => {
+				if (!(step <= 10)) return BREAK;
+				const point = {
+					x: start.x + ((end.x - start.x) * step) / 10,
+					y: start.y + ((end.y - start.y) * step) / 10,
+				};
+				steps.push(this.#mouseStep("move", point, "left", 0));
+
+				if (budget5 === 0) {
+					cursor4 = step + 1;
+					return;
+				}
+				return spin5(step + 1, budget5 - 1);
+			};
+			unfold(() => spin5(cursor4, 64));
 		}
 		steps.push(this.#mouseStep("up", end, "left", 1));
 		this.#pointer = { ...end };
@@ -2948,13 +3060,13 @@ export class TernTab implements InProcessRunTab {
 		if (filePaths.length === 0) throw new ToolError("tab.uploadFile() requires at least one file path");
 		const cwd = this.#requireRunContext("tab.uploadFile()").session.cwd;
 		const absolute = filePaths.map(filePath => resolveToCwd(filePath, cwd));
-		for (const file of absolute) {
+		await eachAsync(absolute, async file => {
 			try {
 				await fs.promises.access(file);
 			} catch {
 				throw new ToolError(`tab.uploadFile() cannot read ${file}`);
 			}
-		}
+		});
 		const spec = this.#spec(selector);
 		const label = `tab.uploadFile(${describe(selector)})`;
 		// A file input is filled through the chooser, not clicked: styled pages hide it behind a
@@ -3301,15 +3413,19 @@ export class TernTab implements InProcessRunTab {
 	): Promise<unknown> {
 		const interval = typeof opts?.polling === "number" && opts.polling > 0 ? opts.polling : 100;
 		const deadline = Date.now() + resolveWaitTimeout(this.#cellMs, opts?.timeout);
-		for (;;) {
-			const value = await this.#evalUser("page.waitForFunction()", fn, args, null);
-			if (value) return value;
-			if (Date.now() >= deadline) {
-				throw new ToolError(
-					`page.waitForFunction() timed out after ${resolveWaitTimeout(this.#cellMs, opts?.timeout)}ms`,
-				);
-			}
-			await untilAborted(this.#signal, () => Bun.sleep(interval));
+		{
+			return (
+				await unfoldAsync(async (): Promise<Returned<unknown> | undefined> => {
+					const value = await this.#evalUser("page.waitForFunction()", fn, args, null);
+					if (value) return returning(value);
+					if (Date.now() >= deadline) {
+						throw new ToolError(
+							`page.waitForFunction() timed out after ${resolveWaitTimeout(this.#cellMs, opts?.timeout)}ms`,
+						);
+					}
+					await untilAborted(this.#signal, () => Bun.sleep(interval));
+				})
+			).value;
 		}
 	}
 
@@ -3550,10 +3666,12 @@ export class TernTab implements InProcessRunTab {
 		return await this.#onKit(spec, frame, async (kitSpec, kitFrame) => {
 			if (await this.#evaluateOnKitElement(kitSpec, positioned, [], kitFrame, "isolated")) return true;
 			const indices = kitFrame?.split(".") ?? [];
-			while (indices.length > 0) {
-				const index = Number(indices.pop());
-				const found = await this.#eval(
-					`function (index) {
+			{
+				const walked4 = await unfoldAsync(async () => {
+					if (!(indices.length > 0)) return BREAK;
+					const index = Number(indices.pop());
+					const found = await this.#eval(
+						`function (index) {
 						const child = window[index];
 						if (!child) return true;
 						const owner = root => {
@@ -3569,11 +3687,13 @@ export class TernTab implements InProcessRunTab {
 						const element = owner(document);
 						return !element || (${positioned})(element);
 					}`,
-					[index],
-					"isolated",
-					indices.join(".") || null,
-				);
-				if (found) return true;
+						[index],
+						"isolated",
+						indices.join(".") || null,
+					);
+					if (found) return returning(true);
+				});
+				if (walked4 !== undefined && walked4 !== BREAK) return walked4.value;
 			}
 			return false;
 		}).catch(error => {
@@ -3734,10 +3854,10 @@ export class TernTab implements InProcessRunTab {
 				targets = observation.elements.map(element => element.id);
 			}
 			annotation = await this.#kit<TernAnnotation>("annotate", [targets]);
-			for (const box of annotation.boxes) {
+			each(annotation.boxes, box => {
 				const element = observation.elements.find(candidate => candidate.id === box.id);
 				legend.push({ ...box, role: element?.role ?? "generic", name: element?.name });
-			}
+			});
 		}
 		let comparison: Buffer | undefined;
 		let buffer: Buffer;
@@ -3987,9 +4107,9 @@ export class TernTab implements InProcessRunTab {
 			this.#emulation.offline = options.offline;
 			pageChanged = true;
 		}
-		for (const key of ["timezone", "headers", "cpuThrottling", "network"] as const) {
+		each(["timezone", "headers", "cpuThrottling", "network"] as const, key => {
 			if (options[key] !== undefined) Object.assign(this.#emulation, { [key]: options[key] });
-		}
+		});
 		if (pageChanged) await this.#applyCapture();
 		return structuredClone(this.#emulation);
 	}
@@ -4039,19 +4159,19 @@ export class TernTab implements InProcessRunTab {
 			throw new ToolError("tab.cookies() expects urls to be an array");
 		}
 		const urls: URL[] = [];
-		for (const raw of options.urls?.length ? options.urls : [this.#url]) {
+		each(options.urls?.length ? options.urls : [this.#url], raw => {
 			try {
 				urls.push(new URL(raw));
 			} catch {
 				throw new ToolError(`tab.cookies() received an invalid URL ${JSON.stringify(raw)}`);
 			}
-		}
+		});
 		return (await this.#allCookies()).filter(cookie => urls.some(url => cookieMatchesUrl(cookie, url)));
 	}
 
 	/** Store cookies (objects, Cookie headers, cURL dumps, JSON arrays). */
 	async setCookies(...args: unknown[]): Promise<void> {
-		for (const cookie of normalizeCookieArguments(args)) {
+		await eachAsync(normalizeCookieArguments(args), async cookie => {
 			let domain = cookie.domain;
 			let cookiePath = cookie.path;
 			let secure = cookie.secure;
@@ -4081,7 +4201,7 @@ export class TernTab implements InProcessRunTab {
 					sameSite: cookie.sameSite ?? null,
 				},
 			});
-		}
+		});
 	}
 
 	/** Delete the current page's cookies (or only `names`). */
@@ -4090,10 +4210,10 @@ export class TernTab implements InProcessRunTab {
 			throw new ToolError("tab.clearCookies() expects names to be an array");
 		}
 		const wanted = options.names ? new Set(options.names) : undefined;
-		for (const cookie of await this.cookies()) {
-			if (wanted && !wanted.has(cookie.name)) continue;
+		await eachAsync(await this.cookies(), async cookie => {
+			if (wanted && !wanted.has(cookie.name)) return;
 			await this.#op("deleteCookie", { name: cookie.name, domain: cookie.domain, path: cookie.path });
-		}
+		});
 	}
 
 	/** One Web Storage area of the current origin, or one key. */
@@ -4144,14 +4264,14 @@ export class TernTab implements InProcessRunTab {
 		} catch {}
 		const loadedOrigins: string[] = [];
 		const skippedOrigins: string[] = [];
-		for (const origin of state.origins) {
+		await eachAsync(state.origins, async origin => {
 			if (origin.origin === currentOrigin) {
 				await this.#evalUser("tab.loadState()", restoreOriginStorageInPage, [origin], null);
 				loadedOrigins.push(origin.origin);
 			} else {
 				skippedOrigins.push(origin.origin);
 			}
-		}
+		});
 		return { loadedOrigins, skippedOrigins };
 	}
 
@@ -4221,11 +4341,11 @@ export class TernTab implements InProcessRunTab {
 			() => {
 				const ready = this.#unclaimedDownloads.shift();
 				if (ready) return { ...ready };
-				for (const [id, entry] of this.#downloads) {
+				each(this.#downloads, ([id, entry]) => {
 					if (entry.state === "failed" && !failedBefore.has(id)) {
 						throw new ToolError(`Download of ${entry.url} failed: ${entry.error ?? "unknown error"}`);
 					}
-				}
+				});
 				return undefined;
 			},
 			{ pull: true },
@@ -4397,11 +4517,14 @@ export class TernTab implements InProcessRunTab {
 			"tab.waitForResponse()",
 			resolveWaitTimeout(this.#cellMs, opts?.timeout ?? resolveOpTimeouts(this.#cellMs).budgetBound),
 			async () => {
-				for (const record of this.#network.settledAfter(cursor)) {
-					cursor = record.settledSeq ?? cursor;
-					if (record.status === undefined) continue;
-					const response = new TernResponse(record, this);
-					if (await test(response)) return response;
+				{
+					const walked5 = await firstAsync(this.#network.settledAfter(cursor), async record => {
+						cursor = record.settledSeq ?? cursor;
+						if (record.status === undefined) return;
+						const response = new TernResponse(record, this);
+						if (await test(response)) return returning(response);
+					});
+					if (walked5) return walked5.value;
 				}
 				return undefined;
 			},
@@ -4430,7 +4553,9 @@ export class TernTab implements InProcessRunTab {
 		);
 		if (!isRecord(value)) throw new ToolError("tab.metrics() could not read navigation timing");
 		const result: Record<string, number> = {};
-		for (const key in value) result[key] = numberOr(value[key], 0);
+		each(forInKeys(value), key => {
+			result[key] = numberOr(value[key], 0);
+		});
 		return { ...result, domContentLoaded: result.domContentLoaded ?? 0, load: result.load ?? 0 };
 	}
 
@@ -4532,23 +4657,28 @@ export class TernTab implements InProcessRunTab {
 				active = true;
 				const intervalMs = Math.max(33, (params.everyNthFrame ?? 2) * (1000 / 60));
 				loop = (async () => {
-					while (active) {
-						const startedAt = Date.now();
-						try {
-							const data = await tab.#client.request(
-								{ op: "capture", block: tab.block, format: "jpeg", quality: params.quality, scale: 1 },
-								{ timeoutMs: 10_000 },
-							);
-							if (active && isRecord(data) && typeof data.data === "string") {
-								await params.onFrame({ data: Buffer.from(data.data, "base64"), timestampMs: startedAt });
+					{
+						const walked6 = await unfoldAsync(async () => {
+							if (!active) return BREAK;
+							const startedAt = Date.now();
+							try {
+								const data = await tab.#client.request(
+									{ op: "capture", block: tab.block, format: "jpeg", quality: params.quality, scale: 1 },
+									{ timeoutMs: 10_000 },
+								);
+								if (active && isRecord(data) && typeof data.data === "string") {
+									await params.onFrame({ data: Buffer.from(data.data, "base64"), timestampMs: startedAt });
+								}
+							} catch (error) {
+								logger.debug("Tern recording frame capture failed", {
+									error: error instanceof Error ? error.message : String(error),
+								});
+								if (error instanceof TernError && (error.kind === "closed" || error.kind === "not_found"))
+									return returning(undefined);
 							}
-						} catch (error) {
-							logger.debug("Tern recording frame capture failed", {
-								error: error instanceof Error ? error.message : String(error),
-							});
-							if (error instanceof TernError && (error.kind === "closed" || error.kind === "not_found")) return;
-						}
-						await Bun.sleep(Math.max(0, intervalMs - (Date.now() - startedAt)));
+							await Bun.sleep(Math.max(0, intervalMs - (Date.now() - startedAt)));
+						});
+						if (walked6 !== undefined && walked6 !== BREAK) return walked6.value;
 					}
 				})();
 			},

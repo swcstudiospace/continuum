@@ -34,6 +34,7 @@ import {
 	STENCIL_RELEASE_KEYS,
 	verifyBuildManifest,
 } from "./build-manifest";
+import { forAwait } from "@oh-my-pi/pi-continuum/unfold";
 
 export type UpdateChannel = "stable" | "canary";
 
@@ -338,11 +339,11 @@ async function fetchSmallFile(url: string, maxBytes: number, fetchImpl: Fetch, t
 	}
 	const chunks: Uint8Array[] = [];
 	let size = 0;
-	for await (const chunk of response.body) {
+	await forAwait(response.body, async chunk => {
 		size += chunk.byteLength;
 		if (size > maxBytes) throw new Error(`${url} is larger than ${maxBytes} bytes`);
 		chunks.push(chunk);
-	}
+	});
 	return Buffer.concat(chunks, size);
 }
 

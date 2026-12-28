@@ -1,6 +1,7 @@
 import { formatBytes, spillUrl } from "@oh-my-pi/pi-utils";
 import { formatGroupedFiles } from "./grouped-file-output";
 import type { OutputArtifactError } from "./streaming-output";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 type LineRange = { start: number; end: number };
 
@@ -87,17 +88,17 @@ const DIAG_PATH_RE = /^(.+?):(\d+:\d+\s+.*)$/;
 export function formatGroupedDiagnosticMessages(messages: string[]): string {
 	const byFile = new Map<string, string[]>();
 	const ungrouped: string[] = [];
-	for (const msg of messages) {
+	each(messages, msg => {
 		const match = DIAG_PATH_RE.exec(msg);
 		if (!match) {
 			ungrouped.push(msg);
-			continue;
+			return;
 		}
 		const filePath = match[1].replace(/\\/g, "/");
 		const diagnostics = byFile.get(filePath);
 		if (diagnostics) diagnostics.push(`  ${match[2]}`);
 		else byFile.set(filePath, [`  ${match[2]}`]);
-	}
+	});
 	if (byFile.size === 0) return ungrouped.join("\n");
 	const lines = formatGroupedFiles([...byFile.keys()], filePath => ({ modelLines: byFile.get(filePath) ?? [] })).model;
 	if (ungrouped.length > 0) lines.push("", ...ungrouped);

@@ -38,6 +38,7 @@ import {
 	verifyInstalledVersion,
 } from "./update-cli";
 import { AUTO_UPDATE_WORKER_ARG } from "./worker-selectors";
+import { BREAK, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Env var carrying the version the spawning launch's check offered. */
 const TARGET_ENV = "OMP_AUTO_UPDATE_TARGET";
@@ -239,10 +240,11 @@ async function follow(
 	};
 	if (spawned) show({ phase: "updating", version: spawned.target });
 	// The worker stops itself at its deadline; the margin covers its final write.
-	while (Date.now() - since < WORKER_DEADLINE_MS + 60_000) {
+	await unfoldAsync(async () => {
+		if (!(Date.now() - since < WORKER_DEADLINE_MS + 60_000)) return BREAK;
 		const held = isFileLockHeld(file);
 		// Free lock and no spawned worker still starting up: the run is over.
-		if (!held && exited) break;
+		if (!held && exited) return BREAK;
 		const state = held ? await readState(file) : undefined;
 		// Under a held lock a final status is either the previous run's (the
 		// worker has not written yet) or this run's just before release.
@@ -251,7 +253,7 @@ async function follow(
 			show(describeAutoUpdate(state));
 		}
 		await Bun.sleep(POLL_MS);
-	}
+	});
 	const final = await readState(file);
 	let outcome: VersionUpdate | null;
 	if (final && PHASE_IS_FINAL[final.phase] && (live || final.at >= since)) {

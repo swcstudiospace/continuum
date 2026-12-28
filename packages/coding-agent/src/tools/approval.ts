@@ -48,6 +48,7 @@ import {
 	approvalTreeSearchFolderKey,
 } from "./approval-targets";
 import { expandTilde, resolveToCwd } from "./path-utils";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export type { ToolApproval, ToolApprovalDecision, ToolTier } from "@oh-my-pi/pi-agent-core";
 
@@ -195,10 +196,13 @@ export const TIER_RANK: Readonly<Record<ToolTier, number>> = {
  */
 export function strictestApproval(decisions: Iterable<ToolApprovalDecision>): ToolApprovalDecision {
 	let tier: ToolTier = "read";
-	for (const decision of decisions) {
-		if (typeof decision !== "string" && decision.policy === "deny") return decision;
-		const decisionTier = typeof decision === "string" ? decision : decision.tier;
-		if (TIER_RANK[decisionTier] > TIER_RANK[tier]) tier = decisionTier;
+	{
+		const walked = first(decisions, (decision): Returned<ToolApprovalDecision> | undefined => {
+			if (typeof decision !== "string" && decision.policy === "deny") return returning(decision);
+			const decisionTier = typeof decision === "string" ? decision : decision.tier;
+			if (TIER_RANK[decisionTier] > TIER_RANK[tier]) tier = decisionTier;
+		});
+		if (walked) return walked.value;
 	}
 	return tier;
 }
@@ -274,10 +278,16 @@ export function approvalFolderCandidate(
 	args: unknown,
 ): { key: string; label: string } | undefined {
 	let key: string | undefined;
-	for (const target of approvalCacheTargets(tool, args)) {
-		const folder = coveringFolderKey(target);
-		if (folder === undefined || (key !== undefined && folder !== key)) return undefined;
-		key = folder;
+	{
+		const walked1 = first(
+			approvalCacheTargets(tool, args),
+			(target): Returned<{ key: string; label: string } | undefined> | undefined => {
+				const folder = coveringFolderKey(target);
+				if (folder === undefined || (key !== undefined && folder !== key)) return returning(undefined);
+				key = folder;
+			},
+		);
+		if (walked1) return walked1.value;
 	}
 	if (key === undefined) return undefined;
 	// A filesystem root keeps its separator: stripping it would leave POSIX "" or drive-relative "C:".
@@ -303,11 +313,11 @@ export function recordApprovalGrant(
 		grants.record(approvalGrantKey(capability, folder.key), tool.name, tier);
 		return;
 	}
-	for (const target of approvalCacheTargets(tool, args)) {
+	each(approvalCacheTargets(tool, args), target => {
 		grants.record(approvalGrantKey(capability, target), tool.name, tier);
 		const folderKey = approvalTreeSearchFolderKey(target);
 		if (folderKey !== undefined) grants.record(approvalGrantKey(capability, folderKey), tool.name, tier);
-	}
+	});
 }
 
 const DEFAULT_PROMPT_TRUNCATE_CHARS = 2000;
@@ -570,14 +580,14 @@ function restrictionSubjects(
 	const targets = approvalCacheTargets(tool, args);
 	if (targets.length > 0) {
 		const subjects: { path: string; recursive: boolean }[] = [];
-		for (const target of targets) {
+		each(targets, target => {
 			const treeFolder = approvalTreeSearchFolderKey(target);
 			const subject = treeFolder ?? target;
 			// Re-keyed: the path resolves symlinks and drops a directory key's trailing separator.
 			if (path.isAbsolute(subject)) {
 				subjects.push({ path: approvalCacheKeyForPath(subject), recursive: treeFolder !== undefined });
 			}
-		}
+		});
 		return subjects;
 	}
 	const subjects = (tool.approvalRestrictionPaths?.(args) ?? [])
@@ -613,18 +623,27 @@ export function restrictedFolderReason(
 	const base = restrictions.cwd ?? process.cwd();
 	// Compared by key, shown as configured: a Windows key is case-folded.
 	const folders: { key: string; label: string }[] = [];
-	for (const entry of restrictions.restrictedFolders) {
-		if (typeof entry !== "string" || entry.trim().length === 0) continue;
+	each(restrictions.restrictedFolders, entry => {
+		if (typeof entry !== "string" || entry.trim().length === 0) return;
 		const label = path.resolve(base, expandTilde(entry.trim()));
 		folders.push({ key: approvalCacheKeyForPath(label), label });
-	}
+	});
 	if (folders.length === 0) return undefined;
-	for (const subject of restrictionSubjects(tool, args, restrictions.cwd)) {
-		for (const { key, label } of folders) {
-			if (isWithinFolder(key, subject.path) || (subject.recursive && isWithinFolder(subject.path, key))) {
-				return `Restricted folder: ${sanitizeText(shortenPath(label))}`;
-			}
-		}
+	{
+		const walked3 = first(
+			restrictionSubjects(tool, args, restrictions.cwd),
+			(subject): Returned<string | undefined> | undefined => {
+				{
+					const walked2 = first(folders, ({ key, label }): Returned<string | undefined> | undefined => {
+						if (isWithinFolder(key, subject.path) || (subject.recursive && isWithinFolder(subject.path, key))) {
+							return returning(`Restricted folder: ${sanitizeText(shortenPath(label))}`);
+						}
+					});
+					if (walked2) return walked2;
+				}
+			},
+		);
+		if (walked3) return walked3.value;
 	}
 	return undefined;
 }
@@ -719,13 +738,24 @@ function formatPayloadValue(value: unknown, indent: number): string {
 		const entries = Object.entries(value);
 		if (entries.length === 0) return "{}";
 		const lines: string[] = ["{"];
-		for (let i = 0; i < entries.length; i++) {
-			const [key, entryValue] = entries[i]!;
-			const isLast = i === entries.length - 1;
-			const keyStr = sanitizeText(JSON.stringify(key));
-			const keyIndent = " ".repeat(indent + 2);
-			const formatted = formatPayloadValue(entryValue, indent + 2);
-			lines.push(`${keyIndent}${keyStr}: ${formatted}${isLast ? "" : ","}`);
+		{
+			let cursor = 0;
+			const spin = (i: number, budget: number): Break | undefined => {
+				if (!(i < entries.length)) return BREAK;
+				const [key, entryValue] = entries[i]!;
+				const isLast = i === entries.length - 1;
+				const keyStr = sanitizeText(JSON.stringify(key));
+				const keyIndent = " ".repeat(indent + 2);
+				const formatted = formatPayloadValue(entryValue, indent + 2);
+				lines.push(`${keyIndent}${keyStr}: ${formatted}${isLast ? "" : ","}`);
+
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 		lines.push(" ".repeat(indent) + "}");
 		return lines.join("\n");
@@ -1281,9 +1311,12 @@ export function approvalAnswerForChoice(
 	if (choice === undefined) return "deny";
 	if (choice === approvalOnceLabel(prompt)) return "once";
 	if (prompt.session && choice === prompt.session) return "session";
-	for (const grant of prompt.grants ?? []) {
-		if (choice === grant.label) return { grant: grant.scope, always: false };
-		if (choice === grant.alwaysLabel) return { grant: grant.scope, always: true };
+	{
+		const walked4 = first(prompt.grants ?? [], (grant): Returned<ExtensionApprovalAnswer> | undefined => {
+			if (choice === grant.label) return returning({ grant: grant.scope, always: false });
+			if (choice === grant.alwaysLabel) return returning({ grant: grant.scope, always: true });
+		});
+		if (walked4) return walked4.value;
 	}
 	return "deny";
 }

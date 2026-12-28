@@ -10,6 +10,7 @@ import type { SessionEntry, SessionHeader } from "../session/session-entries";
 import { loadSessionFile } from "../session/session-loader";
 import { resolveSessionFileArg } from "./session-arg";
 import { CliUsageError } from "./usage-error";
+import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface AnonymizeCommandArgs {
 	/** Session file path or id prefix (default: most recent for cwd). */
@@ -69,16 +70,19 @@ export async function runAnonymizeCommand(args: AnonymizeCommandArgs): Promise<v
 	if (existing.length > 0) {
 		throw new CliUsageError(`--out ${outDir} is not empty; choose a new or empty directory`);
 	}
-	for (const [name, content] of result.files) await Bun.write(path.join(outDir, name), content);
+	await eachAsync(result.files, async ([name, content]) => {
+		await Bun.write(path.join(outDir, name), content);
+	});
 
 	const count = result.files.length;
 	process.stdout.write(`Anonymized ${count} transcript${count === 1 ? "" : "s"} → ${outDir}\n`);
 	if (result.subagentError) process.stdout.write(`Subagent transcripts unavailable: ${result.subagentError}\n`);
-	for (const [member, skipped] of result.malformed) {
+	each(result.malformed, ([member, skipped]) => {
 		process.stdout.write(`Skipped ${skipped} malformed record${skipped === 1 ? "" : "s"} in ${member}\n`);
-	}
-	for (const member of result.unreadable)
+	});
+	each(result.unreadable, member => {
 		process.stdout.write(`Not exported (no readable session header): ${member}\n`);
+	});
 	process.stdout.write(`${ANONYMIZED_REVIEW_NOTE}\n`);
 }
 

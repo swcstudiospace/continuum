@@ -31,6 +31,7 @@ import {
 	unresolvedLookAlikes,
 	withinParent,
 } from "./candidates";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const QUESTIONS = judgeQuestions(questionFile);
 
@@ -212,10 +213,10 @@ export async function pickTarget(
 	const byRef = new Map(shortlist.map(candidate => [candidate.ref, candidate]));
 	const criteria: ChoiceQuestion["criteria"] = { ...QUESTIONS.target.criteria };
 	const listed: Record<string, Omit<ActCandidate, "ref" | "box" | "hidden">> = {};
-	for (const { ref, box: _box, hidden: _hidden, ...fields } of shortlist) {
+	each(shortlist, ({ ref, box: _box, hidden: _hidden, ...fields }) => {
 		criteria[ref] = null;
 		listed[ref] = fields;
-	}
+	});
 	const target: ChoiceQuestion = { ...QUESTIONS.target, criteria };
 	const state = { intent, page: request.page, candidates: listed };
 	const threshold = request.threshold ?? ACT_THRESHOLD;
@@ -223,9 +224,9 @@ export async function pickTarget(
 	const weigh = (answer: ChoiceAnswer): Weighed => {
 		const ranked = Object.entries(answer.probabilities).sort((a, b) => b[1] - a[1]);
 		const choices: ActAlternative[] = [];
-		for (const [ref, probability] of ranked) {
+		each(ranked, ([ref, probability]) => {
 			const candidate = byRef.get(ref);
-			if (!candidate) continue;
+			if (!candidate) return;
 			const { role, label, near, menu } = candidate;
 			choices.push({
 				ref,
@@ -235,7 +236,7 @@ export async function pickTarget(
 				...(near === undefined ? {} : { near }),
 				...(menu === undefined ? {} : { menu }),
 			});
-		}
+		});
 		const best = choices[0];
 		if (!best) throw new ToolError(`${call}: the judge answered none of the ${shortlist.length} candidates`);
 		const pick = byRef.get(best.ref)!;
@@ -244,13 +245,13 @@ export async function pickTarget(
 		const destination = destinationOf(pick);
 		let probability = 0;
 		const rivals: ActAlternative[] = [];
-		for (const choice of choices) {
+		each(choices, choice => {
 			if (choice === best || (destination !== undefined && destinationOf(byRef.get(choice.ref)!) === destination)) {
 				probability += choice.probability;
 			} else {
 				rivals.push(choice);
 			}
-		}
+		});
 		const none = answer.probabilities.none ?? 0;
 		const decision: ActDecision = {
 			...best,

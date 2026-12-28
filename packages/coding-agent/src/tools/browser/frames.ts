@@ -33,6 +33,7 @@ import {
 	diffAriaSnapshot,
 } from "./snapshot-plus";
 import { optionalSelectorArgs, pressArgs } from "./tab-arguments";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** JSON-safe metadata for one document frame. */
 export interface BrowserFrameInfo {
@@ -124,7 +125,7 @@ export function devtoolsFrameId(frame: Frame): string {
 /** List the page's current main and child frames with stable DevTools identifiers. */
 export async function listFrames(page: Page, signal?: AbortSignal): Promise<BrowserFrameInfo[]> {
 	const result: BrowserFrameInfo[] = [];
-	for (const frame of page.frames()) {
+	await eachAsync(page.frames(), async frame => {
 		const parent = frame.parentFrame();
 		const info: BrowserFrameInfo = {
 			id: devtoolsFrameId(frame),
@@ -156,7 +157,7 @@ export async function listFrames(page: Page, signal?: AbortSignal): Promise<Brow
 			}
 		}
 		result.push(info);
-	}
+	});
 	return result;
 }
 

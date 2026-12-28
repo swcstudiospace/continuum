@@ -18,6 +18,7 @@ import { approvalTargetKey } from "./approval-targets";
 import { resolveTernPane } from "./browser/tern/kind";
 import { truncateHead, truncateTail } from "./streaming-output";
 import { ToolError } from "./tool-errors";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const TERN_TIMEOUT_MS = 15_000;
 
@@ -96,20 +97,37 @@ export function parseSideTernCommand(text: string, actions: boolean): string[] {
 	if (command.adds && !actions)
 		return refuse("Opening blocks from a side turn is off (`btw.ternActions` in /settings).");
 	let positionals = 0;
-	for (let index = command.words.length; index < args.length; index++) {
-		const arg = args[index]!;
-		if (!arg.startsWith("-")) {
-			// `sideTernApprovalTargets` could not key a URL to the folder it names.
-			if (command.words[0] === "open" && /^[a-z][a-z0-9+.-]+:\//i.test(arg))
-				return refuse("Open takes file paths, not URLs.");
-			positionals++;
-			continue;
+	{
+		let index = command.words.length;
+		const spin = (budget: number): Returned<string[]> | Break | undefined => {
+			if (!(index < args.length)) return BREAK;
+			const arg = args[index]!;
+			if (!arg.startsWith("-")) {
+				// `sideTernApprovalTargets` could not key a URL to the folder it names.
+				if (command.words[0] === "open" && /^[a-z][a-z0-9+.-]+:\//i.test(arg))
+					return returning(refuse("Open takes file paths, not URLs."));
+				positionals++;
+				{
+					index++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			// Also what stops `-- COMMAND`, which would launch a program in the new block.
+			if (!Object.hasOwn(command.flags, arg)) refuse(`"${arg}" is not allowed.`);
+			if (!command.flags[arg]) {
+				index++;
+				return budget === 0 ? undefined : spin(budget - 1);
+			}
+			const value = args[++index];
+			if (!value || value.startsWith("-")) refuse(`"${arg}" needs a value.`);
+
+			index++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
-		// Also what stops `-- COMMAND`, which would launch a program in the new block.
-		if (!Object.hasOwn(command.flags, arg)) refuse(`"${arg}" is not allowed.`);
-		if (!command.flags[arg]) continue;
-		const value = args[++index];
-		if (!value || value.startsWith("-")) refuse(`"${arg}" needs a value.`);
 	}
 	const [min, max] = command.positionals;
 	if (positionals < min || positionals > max) refuse(`Wrong number of arguments for "${command.usage}".`);
@@ -130,13 +148,21 @@ export function sideTernApprovalTargets(text: string, cwd: string): string[] {
 	}
 	const targets: (string | undefined)[] = [];
 	const opens = args[0] === "open";
-	for (let index = 1; index < args.length; index++) {
-		const arg = args[index]!;
-		if (arg === "--cwd") {
-			const key = approvalTargetKey(cwd, args[++index]!);
-			targets.push(key && approvalDirectoryKey(key));
-		} else if (arg === "--split") index++;
-		else if (opens && !arg.startsWith("-")) targets.push(approvalTargetKey(cwd, arg.replace(/(:\d+){1,2}$/, "")));
+	{
+		let index = 1;
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(index < args.length)) return BREAK;
+			const arg = args[index]!;
+			if (arg === "--cwd") {
+				const key = approvalTargetKey(cwd, args[++index]!);
+				targets.push(key && approvalDirectoryKey(key));
+			} else if (arg === "--split") index++;
+			else if (opens && !arg.startsWith("-")) targets.push(approvalTargetKey(cwd, arg.replace(/(:\d+){1,2}$/, "")));
+
+			index++;
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	return targets.filter(target => target !== undefined);
 }

@@ -2,6 +2,7 @@ import { isLocalOrMetadataHost } from "@oh-my-pi/pi-ai/utils/proxy";
 import { toError } from "@oh-my-pi/pi-utils";
 import type { Protocol } from "devtools-protocol";
 import type { CDPSession, ConsoleMessage, HTTPRequest, Page } from "puppeteer-core";
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Console levels accepted by the browser console query. */
 export type BrowserConsoleLevel = "log" | "info" | "warn" | "error" | "debug";
@@ -164,9 +165,12 @@ function consoleLocation(message: ConsoleMessage): string | undefined {
 function errorLocation(error: Error): string | undefined {
 	const stack = error.stack;
 	if (!stack) return undefined;
-	for (const line of stack.split("\n").slice(1)) {
-		const match = /(?:at .*?\()?(.+):(\d+):(\d+)\)?$/.exec(line.trim());
-		if (match) return `${match[1]}:${match[2]}:${match[3]}`;
+	{
+		const walked = first(stack.split("\n").slice(1), (line): Returned<string | undefined> | undefined => {
+			const match = /(?:at .*?\()?(.+):(\d+):(\d+)\)?$/.exec(line.trim());
+			if (match) return returning(`${match[1]}:${match[2]}:${match[3]}`);
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -637,9 +641,15 @@ export class PageConsoleCapture {
 			const index = this.#entries.findIndex(existing => existing.seq > entry.seq);
 			this.#entries.splice(index < 0 ? this.#entries.length : index, 0, entry);
 		}
-		while (this.#entries.length > this.#limit) {
-			this.#entries.shift();
-			this.#dropped += 1;
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(this.#entries.length > this.#limit)) return BREAK;
+				this.#entries.shift();
+				this.#dropped += 1;
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 	}
 

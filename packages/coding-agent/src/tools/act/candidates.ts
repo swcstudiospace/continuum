@@ -9,6 +9,8 @@
  */
 
 /** One node of an accessibility tree rendered as indented `- role "name" [ref=eN]` lines. */
+import { type Break, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 export interface ActNode {
 	/** Lowercased role (`button`, `textfield`), or a `/`-prefixed property (`/url`, `/placeholder`). */
 	role: string;
@@ -26,11 +28,11 @@ export interface ActNode {
 /** Indentation width of a tree line: spaces count one, tabs two. */
 export function lineIndent(line: string): number {
 	let width = 0;
-	for (const char of line) {
+	first(line, char => {
 		if (char === " ") width++;
 		else if (char === "\t") width += 2;
-		else break;
-	}
+		else return BREAK;
+	});
 	return width;
 }
 
@@ -41,17 +43,24 @@ export function nestIndentedLines<T extends { children: T[] }>(
 ): T[] {
 	const roots: T[] = [];
 	const stack: { indent: number; node: T }[] = [];
-	for (const line of text.split("\n")) {
-		if (!line.trim()) continue;
+	each(text.split("\n"), line => {
+		if (!line.trim()) return;
 		const node = parse(line);
-		if (!node) continue;
+		if (!node) return;
 		const indent = lineIndent(line);
-		while (stack.length > 0 && stack[stack.length - 1]!.indent >= indent) stack.pop();
+		{
+			const spin = (budget2: number): Break | undefined => {
+				if (!(stack.length > 0 && stack[stack.length - 1]!.indent >= indent)) return BREAK;
+				stack.pop();
+				return budget2 === 0 ? undefined : spin(budget2 - 1);
+			};
+			unfold(() => spin(64));
+		}
 		const parent = stack[stack.length - 1]?.node;
 		if (parent) parent.children.push(node);
 		else roots.push(node);
 		stack.push({ indent, node });
-	}
+	});
 	return roots;
 }
 
@@ -215,13 +224,15 @@ function collectText(
 	budget: { left: number },
 ): void {
 	if (budget.left <= 0 || skip?.has(node) || node.role.startsWith("/") || POSITION_ROLES[node.role]) return;
-	for (const value of [node.name, node.text]) {
+	each([node.name, node.text], value => {
 		const text = value.replace(/\s+/g, " ").trim();
-		if (!text || into.at(-1) === text) continue;
+		if (!text || into.at(-1) === text) return;
 		into.push(text);
 		budget.left -= text.length;
-	}
-	for (const child of node.children) collectText(child, into, skip, budget);
+	});
+	each(node.children, child => {
+		collectText(child, into, skip, budget);
+	});
 }
 
 /**
@@ -266,15 +277,19 @@ function shownName(node: ActNode): string {
 			IMAGE_ROLES[child.role] === true &&
 			/^nav(?:igation)?[\s_-]*(?:arrow|chevron)(?:[\s_-]*(?:left|right|up|down))?$/i.test(child.name.trim());
 		const inPicture = context.decorative || decorative;
-		for (const value of [child.name, child.text]) {
+		each([child.name, child.text], value => {
 			const text = value.replace(/\s+/g, " ").trim();
-			if (!text || all.at(-1) === text) continue;
+			if (!text || all.at(-1) === text) return;
 			all.push(text);
 			if (!inPicture) shown.push(text);
-		}
-		for (const grandchild of child.children) visit(grandchild, inPicture ? decorativeContext : plainContext);
+		});
+		each(child.children, grandchild => {
+			visit(grandchild, inPicture ? decorativeContext : plainContext);
+		});
 	};
-	for (const child of node.children) visit(child, plainContext);
+	each(node.children, child => {
+		visit(child, plainContext);
+	});
 	const squashed = (text: string) => text.replace(/\s+/g, "");
 	const fromContent = squashed(all.join("")) === squashed(node.name);
 	return fromContent && shown.length > 0 && shown.length < all.length ? shown.join(" ") : node.name;
@@ -293,11 +308,15 @@ export function actCandidates(roots: readonly ActNode[], roles: ActRoles): ActCa
 	const holdsControl = new Set<ActNode>();
 	const markControls = (node: ActNode): boolean => {
 		let found = false;
-		for (const child of node.children) found = markControls(child) || found;
+		each(node.children, child => {
+			found = markControls(child) || found;
+		});
 		if (found) holdsControl.add(node);
 		return found || roles.control(node);
 	};
-	for (const root of roots) markControls(root);
+	each(roots, root => {
+		markControls(root);
+	});
 
 	const picked = new Set<ActNode>();
 	const pick = (node: ActNode, inside: boolean): void => {
@@ -307,9 +326,13 @@ export function actCandidates(roots: readonly ActNode[], roles: ActRoles): ActCa
 			!wrapper &&
 			(roles.control(node) || (!inside && roles.clickable?.(node) === true && !holdsControl.has(node)));
 		if (chosen) picked.add(node);
-		for (const child of node.children) pick(child, inside || chosen);
+		each(node.children, child => {
+			pick(child, inside || chosen);
+		});
 	};
-	for (const root of roots) pick(root, false);
+	each(roots, root => {
+		pick(root, false);
+	});
 
 	const candidates: ActCandidate[] = [];
 	const ancestors: ActNode[] = [];
@@ -322,10 +345,14 @@ export function actCandidates(roots: readonly ActNode[], roles: ActRoles): ActCa
 		}
 		if (picked.has(node)) candidates.push(describe(node, ancestors, picked, heading));
 		ancestors.push(node);
-		for (const child of node.children) visit(child);
+		each(node.children, child => {
+			visit(child);
+		});
 		ancestors.pop();
 	};
-	for (const root of roots) visit(root);
+	each(roots, root => {
+		visit(root);
+	});
 	return candidates;
 }
 
@@ -349,38 +376,82 @@ function describe(
 	// The closest text around the element: a card's title or a field's label just before it, else what follows it.
 	// It stays inside the element's named container: past a sidebar, the text is the pane beside it, not its own.
 	let branch = node;
-	for (let level = ancestors.length - 1; level >= Math.max(0, ancestors.length - NEAR_DEPTH); level--) {
-		if (branch !== node && SCOPE_ROLES[branch.role] && branch.name) break;
-		const siblings = ancestors[level]!.children;
-		const at = siblings.indexOf(branch);
-		const texts: string[] = [];
-		for (let index = at - 1; index >= 0 && texts.length === 0; index--) {
-			collectText(siblings[index]!, texts, picked, { left: NEAR_MAX });
-		}
-		for (let index = at + 1; index < siblings.length && texts.length === 0; index++) {
-			collectText(siblings[index]!, texts, picked, { left: NEAR_MAX });
-		}
-		if (texts.length > 0) {
-			candidate.near = clip(texts.join(" · "), NEAR_MAX);
-			break;
-		}
-		branch = ancestors[level]!;
+	{
+		let cursor = ancestors.length - 1;
+		const spin4 = (level: number, budget3: number): Break | undefined => {
+			if (!(level >= Math.max(0, ancestors.length - NEAR_DEPTH))) return BREAK;
+			if (branch !== node && SCOPE_ROLES[branch.role] && branch.name) return BREAK;
+			const siblings = ancestors[level]!.children;
+			const at = siblings.indexOf(branch);
+			const texts: string[] = [];
+			{
+				let cursor2 = at - 1;
+				const spin2 = (index: number, budget4: number): Break | undefined => {
+					if (!(index >= 0 && texts.length === 0)) return BREAK;
+					collectText(siblings[index]!, texts, picked, { left: NEAR_MAX });
+
+					if (budget4 === 0) {
+						cursor2 = index - 1;
+						return;
+					}
+					return spin2(index - 1, budget4 - 1);
+				};
+				unfold(() => spin2(cursor2, 64));
+			}
+			{
+				let cursor3 = at + 1;
+				const spin3 = (index: number, budget5: number): Break | undefined => {
+					if (!(index < siblings.length && texts.length === 0)) return BREAK;
+					collectText(siblings[index]!, texts, picked, { left: NEAR_MAX });
+
+					if (budget5 === 0) {
+						cursor3 = index + 1;
+						return;
+					}
+					return spin3(index + 1, budget5 - 1);
+				};
+				unfold(() => spin3(cursor3, 64));
+			}
+			if (texts.length > 0) {
+				candidate.near = clip(texts.join(" · "), NEAR_MAX);
+				return BREAK;
+			}
+			branch = ancestors[level]!;
+
+			if (budget3 === 0) {
+				cursor = level - 1;
+				return;
+			}
+			return spin4(level - 1, budget3 - 1);
+		};
+		unfold(() => spin4(cursor, 64));
 	}
-	for (let level = ancestors.length - 1; level >= 0; level--) {
-		const container = ancestors[level]!;
-		if (SCOPE_ROLES[container.role] && container.name) {
-			candidate.in = `${container.role} "${clip(container.name, FIELD_MAX)}"`;
-			break;
-		}
+	{
+		let cursor4 = ancestors.length - 1;
+		const spin5 = (level: number, budget6: number): Break | undefined => {
+			if (!(level >= 0)) return BREAK;
+			const container = ancestors[level]!;
+			if (SCOPE_ROLES[container.role] && container.name) {
+				candidate.in = `${container.role} "${clip(container.name, FIELD_MAX)}"`;
+				return BREAK;
+			}
+
+			if (budget6 === 0) {
+				cursor4 = level - 1;
+				return;
+			}
+			return spin5(level - 1, budget6 - 1);
+		};
+		unfold(() => spin5(cursor4, 64));
 	}
 	const menu = menuPath(node, ancestors, picked);
 	if (menu) candidate.menu = menu;
 	if (under && under !== candidate.label) candidate.under = under;
 	if (node.name && node.text && node.text !== node.name) candidate.value = clip(node.text, FIELD_MAX);
-	for (const child of node.children) {
+	each(node.children, child => {
 		if (child.role === "/url" && node.role === "link" && child.text) candidate.url = clip(child.text, FIELD_MAX);
 		else if (child.role === "/placeholder" && child.text) candidate.placeholder = clip(child.text, FIELD_MAX);
-	}
+	});
 	const states = node.attributes.filter(attribute => !DECORATION.test(attribute));
 	if (states.length > 0) candidate.states = states;
 	if (showsImage(node)) candidate.image = true;
@@ -413,22 +484,44 @@ function menuPath(node: ActNode, ancestors: readonly ActNode[], picked: Readonly
 		const text = clip(name.replace(/\s+/g, " ").trim(), FIELD_MAX);
 		if (text && levels.at(-1) !== text) levels.push(text);
 	};
-	for (let level = ancestors.length - 1; level >= 0; level--) {
-		const holder = ancestors[level]!;
-		const branch = ancestors[level + 1] ?? node;
-		if (branch !== node && MENU_HOLDERS[holder.role] && SUBMENU_ROLES[branch.role]) {
-			const siblings = holder.children;
-			for (let index = siblings.indexOf(branch) - 1; index >= 0; index--) {
-				const sibling = siblings[index]!;
-				if (picked.has(sibling) && sibling.name) {
-					add(shownName(sibling));
-					break;
+	{
+		let cursor5 = ancestors.length - 1;
+		const spin7 = (level: number, budget7: number): Break | undefined => {
+			if (!(level >= 0)) return BREAK;
+			const holder = ancestors[level]!;
+			const branch = ancestors[level + 1] ?? node;
+			if (branch !== node && MENU_HOLDERS[holder.role] && SUBMENU_ROLES[branch.role]) {
+				const siblings = holder.children;
+				{
+					let cursor6 = siblings.indexOf(branch) - 1;
+					const spin6 = (index: number, budget8: number): Break | undefined => {
+						if (!(index >= 0)) return BREAK;
+						const sibling = siblings[index]!;
+						if (picked.has(sibling) && sibling.name) {
+							add(shownName(sibling));
+							return BREAK;
+						}
+						if (holdsText(sibling)) return BREAK;
+
+						if (budget8 === 0) {
+							cursor6 = index - 1;
+							return;
+						}
+						return spin6(index - 1, budget8 - 1);
+					};
+					unfold(() => spin6(cursor6, 64));
 				}
-				if (holdsText(sibling)) break;
 			}
-		}
-		if (picked.has(holder) && holder.name && MENU_ITEM_ROLES[holder.role]) add(shownName(holder));
-		else if (holder.role === "menu" && holder.name) add(holder.name);
+			if (picked.has(holder) && holder.name && MENU_ITEM_ROLES[holder.role]) add(shownName(holder));
+			else if (holder.role === "menu" && holder.name) add(holder.name);
+
+			if (budget7 === 0) {
+				cursor5 = level - 1;
+				return;
+			}
+			return spin7(level - 1, budget7 - 1);
+		};
+		unfold(() => spin7(cursor5, 64));
 	}
 	return levels.length > 0 ? levels.reverse().join(MENU_SEPARATOR) : undefined;
 }
@@ -591,26 +684,43 @@ export function shortlistCandidates(
 		return (quoted ? QUOTED_LABEL : 0) + (namesRole ? 1 : 0) + (namesImage ? 1 : 0);
 	});
 	const weights: number[] = Array.from({ length: candidates.length }, () => 0);
-	for (const word of intentWords) {
+	each(intentWords, word => {
 		let found = 0;
-		for (let index = 0; index < candidates.length; index++) {
-			let best = 0;
-			for (const [fieldWords, weight] of fields[index]!) {
-				// Equal words, or one a prefix of the other at four letters or more: "checkout" finds "check-out".
-				const named = fieldWords.some(
-					other =>
-						other === word ||
-						(other.length >= 4 && word.length >= 4 && (other.startsWith(word) || word.startsWith(other))),
-				);
-				if (weight > best && named) best = weight;
-			}
-			weights[index] = best;
-			if (best > 0) found++;
+		{
+			let index = 0;
+			const spin8 = (budget9: number): Break | undefined => {
+				if (!(index < candidates.length)) return BREAK;
+				let best = 0;
+				each(fields[index]!, ([fieldWords, weight]) => {
+					// Equal words, or one a prefix of the other at four letters or more: "checkout" finds "check-out".
+					const named = fieldWords.some(
+						other =>
+							other === word ||
+							(other.length >= 4 && word.length >= 4 && (other.startsWith(word) || word.startsWith(other))),
+					);
+					if (weight > best && named) best = weight;
+				});
+				weights[index] = best;
+				if (best > 0) found++;
+
+				index++;
+				return budget9 === 0 ? undefined : spin8(budget9 - 1);
+			};
+			unfold(() => spin8(64));
 		}
-		if (found === 0) continue;
+		if (found === 0) return;
 		const rarity = Math.log(1 + candidates.length / found);
-		for (let index = 0; index < candidates.length; index++) scores[index]! += weights[index]! * rarity;
-	}
+		{
+			let index = 0;
+			const spin9 = (budget10: number): Break | undefined => {
+				if (!(index < candidates.length)) return BREAK;
+				scores[index]! += weights[index]! * rarity;
+				index++;
+				return budget10 === 0 ? undefined : spin9(budget10 - 1);
+			};
+			unfold(() => spin9(64));
+		}
+	});
 	return candidates
 		.map((candidate, index) => ({ candidate, index }))
 		.sort((a, b) => scores[b.index]! - scores[a.index]! || a.index - b.index)
@@ -675,7 +785,12 @@ export function unresolvedLookAlikes(
 		if (candidate === pick || (destination !== undefined && destinationOf(candidate) === destination)) return false;
 		const other = new Set(words(candidate.label));
 		if (other.size !== label.size) return false;
-		for (const word of other) if (!label.has(word)) return false;
+		{
+			const walked = first(other, word => {
+				if (!label.has(word)) return returning(false);
+			});
+			if (walked) return walked.value;
+		}
 		return true;
 	});
 	if (twins.length === 0) return [];

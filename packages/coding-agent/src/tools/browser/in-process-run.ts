@@ -22,6 +22,7 @@ import { ToolAbortError, ToolError, throwIfAborted } from "../tool-errors";
 import { cloneSafe, describeThrown, RunOutput } from "./run-output";
 import { materializeTabCallArgs, type ParsedTabCall, parseTabCall, type TabCallStep } from "./tab-call";
 import type { RunResultOk, ScreenshotResult, SessionSnapshot } from "./tab-protocol";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** What a tab facade may use while one run is active. */
 export interface InProcessRunContext {
@@ -93,13 +94,13 @@ const recentRunFiles = new Set<string>();
 function lastInStack(stack: string, names: Iterable<string>): string | undefined {
 	let found: string | undefined;
 	let foundIndex = -1;
-	for (const name of names) {
+	each(names, name => {
 		const index = stack.lastIndexOf(name);
 		if (index > foundIndex) {
 			foundIndex = index;
 			found = name;
 		}
-	}
+	});
 	return found;
 }
 
@@ -426,9 +427,9 @@ export async function runInProcessTab(tab: InProcessRunTab, opts: RunInProcessOp
 		await Bun.sleep(0);
 		if (hasFloatingFailure && !runFailed) await floatingFailure;
 		if (runFailed) {
-			for (const reason of activeRun.floatingRejections) {
+			each(activeRun.floatingRejections, reason => {
 				logger.warn("Unhandled rejection accompanied a failed in-process browser run", { filename, error: reason });
-			}
+			});
 			throw runError instanceof Error ? runError : new Error(describeThrown(runError), { cause: runError });
 		}
 		if (activeRun.floatingRejections.length > 0) {

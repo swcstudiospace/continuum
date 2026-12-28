@@ -20,6 +20,7 @@ import { selectStandaloneItem } from "../ui/apps/standalone-picker";
 
 import { cfgPythonInterpreter } from "../eval/settings";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 export type SetupComponent = "python" | "speech";
 
@@ -217,11 +218,11 @@ async function handleSpeechSetup(flags: { json?: boolean; check?: boolean }): Pr
 	if (flags.json) {
 		const report: Record<string, { ready: boolean; status: string }> = {};
 		let allReady = true;
-		for (const component of components) {
+		await eachAsync(components, async component => {
 			const ready = await component.isReady();
 			if (!ready) allReady = false;
 			report[component.name] = { ready, status: await component.status() };
-		}
+		});
 		console.log(JSON.stringify(report, null, 2));
 		if (!allReady) process.exit(1);
 		return;
@@ -230,24 +231,24 @@ async function handleSpeechSetup(flags: { json?: boolean; check?: boolean }): Pr
 	if (flags.check) {
 		console.log(chalk.bold("Speech dependencies:"));
 		let allReady = true;
-		for (const component of components) {
+		await eachAsync(components, async component => {
 			const ready = await component.isReady();
 			if (!ready) allReady = false;
 			const mark = ready ? chalk.green("[ok]") : chalk.yellow("[missing]");
 			console.log(`  ${mark} ${component.name}: ${await component.status()}`);
-		}
+		});
 		if (!allReady) process.exit(1);
 		return;
 	}
 
 	const interactive = Boolean(process.stdout.isTTY);
-	for (const component of components) {
+	await eachAsync(components, async component => {
 		if (interactive && component.pick) {
 			await component.pick();
 		}
 		if (await component.isReady()) {
 			console.log(chalk.green(`${currentTheme().symbols.symbol("status.success")} ${component.name} ready`));
-			continue;
+			return;
 		}
 		console.log(chalk.dim(`Preparing ${component.name}...`));
 		try {
@@ -262,7 +263,7 @@ async function handleSpeechSetup(flags: { json?: boolean; check?: boolean }): Pr
 			console.error(chalk.red(`${currentTheme().symbols.symbol("status.error")} ${msg}`));
 			process.exit(1);
 		}
-	}
+	});
 
 	console.log(chalk.green(`\n${currentTheme().symbols.symbol("status.success")} Speech is ready`));
 	console.log(

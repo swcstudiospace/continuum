@@ -15,6 +15,7 @@ import type { ToolSession } from "../sdk";
 import { formatPathRelativeToCwd, resolveReadPath } from "./path-utils";
 import { buildInMemorySelectorResult } from "./read-format";
 import type { ParsedSelector } from "./read-selector";
+import { type Break, type Returned, BREAK, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** disassembler view rendered by the worker's `view` method. */
 export type BinaryViewKind = "overview" | "pseudocode" | "asm" | "imports" | "exports" | "strings" | "xrefs";
@@ -62,11 +63,23 @@ export async function resolveBinaryViewPath(session: ToolSession, readPath: stri
 	const backend = cfgDisasmBackend.get(session.settings);
 	if (!readPath.includes(":")) return null;
 	if (await isFile(await resolveReadPath(readPath, session.cwd))) return null;
-	for (let i = readPath.lastIndexOf(":"); i > 0; i = readPath.lastIndexOf(":", i - 1)) {
-		const absolutePath = await resolveReadPath(readPath.slice(0, i), session.cwd);
-		if (!(await isFile(absolutePath))) continue;
-		if (databaseOwner(absolutePath) || (await isExecutableFile(absolutePath))) {
-			return { backend, absolutePath, ...splitSliceView(readPath.slice(i + 1)) };
+	{
+		let i = readPath.lastIndexOf(":");
+		{
+			const walked = await unfoldAsync(async (): Promise<Returned<BinaryViewTarget | null> | Break | undefined> => {
+				if (!(i > 0)) return BREAK;
+				const absolutePath = await resolveReadPath(readPath.slice(0, i), session.cwd);
+				if (!(await isFile(absolutePath))) {
+					i = readPath.lastIndexOf(":", i - 1);
+					return;
+				}
+				if (databaseOwner(absolutePath) || (await isExecutableFile(absolutePath))) {
+					return returning({ backend, absolutePath, ...splitSliceView(readPath.slice(i + 1)) });
+				}
+
+				i = readPath.lastIndexOf(":", i - 1);
+			});
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 	}
 	return null;

@@ -2,6 +2,7 @@ import { sanitizeDisplayLine } from "../../extensibility/inventory/display-text"
 import { formatShortSha, pushLine } from "../gh-format";
 import type { OutputMeta } from "../output-meta-format";
 import type { IsoBackendKind } from "@oh-my-pi/pi-natives";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const FAILURE_CONCLUSIONS = new Set(["failure", "timed_out", "cancelled", "action_required", "startup_failure"]);
 
@@ -159,7 +160,7 @@ export function renderJobsSection(jobs: GhRunJobSnapshot[]): string[] {
 	}
 
 	const lines: string[] = [`## Jobs (${jobs.length})`, ""];
-	for (const job of jobs) {
+	each(jobs, job => {
 		lines.push(`- [${formatJobState(job)}] ${job.name}`);
 		const failedStep = findFailedStep(job.steps);
 		if (failedStep) pushLine(lines, "  Failed step", `#${failedStep.number} ${sanitizeDisplayLine(failedStep.name)}`);
@@ -172,7 +173,7 @@ export function renderJobsSection(jobs: GhRunJobSnapshot[]): string[] {
 		if (job.url) {
 			pushLine(lines, "  URL", job.url);
 		}
-	}
+	});
 	return lines;
 }
 
@@ -186,7 +187,7 @@ export function renderFailedJobLogs(
 	}
 
 	const lines: string[] = ["## Failed Jobs", ""];
-	for (const entry of failedJobLogs) {
+	each(failedJobLogs, entry => {
 		lines.push(`### ${entry.job.name} [${entry.job.conclusion ?? "failed"}]`);
 		pushLine(lines, "Run", `#${entry.run.id}`);
 		pushLine(lines, "Workflow", entry.run.workflowName ?? undefined);
@@ -219,7 +220,7 @@ export function renderFailedJobLogs(
 			if (entry.unavailableReason) pushLine(lines, "Reason", entry.unavailableReason);
 		}
 		lines.push("");
-	}
+	});
 
 	return lines;
 }

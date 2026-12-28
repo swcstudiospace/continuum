@@ -18,6 +18,7 @@ import {
 import { providerDisplayName, providerLoginNotice, providerManageUrl } from "@oh-my-pi/pi-catalog/compat/auth";
 import { APP_NAME } from "@oh-my-pi/pi-utils";
 import { openPath } from "../utils/open";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Interactive `readline` prompt that cleanly tears down on Ctrl-C / Escape so
@@ -104,8 +105,19 @@ export function promptLine(rl: readline.Interface, question: string, signal?: Ab
  */
 export async function pickIndex(rl: readline.Interface, title: string, labels: readonly string[]): Promise<number> {
 	process.stdout.write(`${title}\n\n`);
-	for (let i = 0; i < labels.length; i++) {
-		process.stdout.write(`  ${i + 1}. ${labels[i]}\n`);
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < labels.length)) return BREAK;
+			process.stdout.write(`  ${i + 1}. ${labels[i]}\n`);
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	process.stdout.write("\n");
 	const choice = await promptLine(rl, `Enter number (1-${labels.length}): `);

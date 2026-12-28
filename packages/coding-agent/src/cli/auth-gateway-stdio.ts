@@ -20,6 +20,7 @@ import { Settings } from "../config/settings";
 import { claimRpcInput } from "../modes/rpc/rpc-input";
 import { discoverAuthStorage, loadCliExtensionProviders } from "../sdk";
 import { expandOnlineTinyModelFallbacks } from "../tiny/online-candidates";
+import { type Returned, first, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Names the caller in the gateway's logs. */
 const STDIO_PEER = "stdio";
@@ -63,17 +64,22 @@ export function selectorCandidates(
 		getAvailable: () => available,
 		hasProvider: registry.hasProvider?.bind(registry),
 	};
-	for (const pattern of normalizeModelPatternList(selector)) {
-		const { model, configuredRole } = resolveCliModel({ cliModel: pattern, modelRegistry: scoped, settings });
-		if (!model) continue;
-		const chain = expandOnlineTinyModelFallbacks(model, settings, available, configuredRole);
-		const seen = new Set<string>();
-		return [model, ...chain].filter(candidate => {
-			const key = formatModelStringWithRouting(candidate);
-			if (seen.has(key)) return false;
-			seen.add(key);
-			return true;
+	{
+		const walked = first(normalizeModelPatternList(selector), (pattern): Returned<Model<Api>[]> | undefined => {
+			const { model, configuredRole } = resolveCliModel({ cliModel: pattern, modelRegistry: scoped, settings });
+			if (!model) return;
+			const chain = expandOnlineTinyModelFallbacks(model, settings, available, configuredRole);
+			const seen = new Set<string>();
+			return returning(
+				[model, ...chain].filter(candidate => {
+					const key = formatModelStringWithRouting(candidate);
+					if (seen.has(key)) return false;
+					seen.add(key);
+					return true;
+				}),
+			);
 		});
+		if (walked) return walked.value;
 	}
 	return [];
 }
@@ -127,18 +133,21 @@ export async function runAuthGatewayStdio(): Promise<void> {
 			{ error: { message: `No available model matches "${selector}"`, type: "invalid_request_error" } },
 			{ status: 404 },
 		);
-		for (const model of candidates) {
-			const key = formatModelStringWithRouting(model);
-			routed.set(key, model);
-			const attempt = new Request(req.url, {
-				method: req.method,
-				headers: req.headers,
-				body: JSON.stringify({ ...body, model: key }),
+		{
+			const walked1 = await firstAsync(candidates, async (model): Promise<Returned<Response> | undefined> => {
+				const key = formatModelStringWithRouting(model);
+				routed.set(key, model);
+				const attempt = new Request(req.url, {
+					method: req.method,
+					headers: req.headers,
+					body: JSON.stringify({ ...body, model: key }),
+				});
+				response = await router.route(attempt, STDIO_PEER);
+				// 400 is the request's own fault and 499 its caller's: another model would fare no better.
+				if (response.status <= 400 || response.status === 499) return returning(response);
+				logger.warn("auth-gateway stdio attempt failed", { selector, model: key, status: response.status });
 			});
-			response = await router.route(attempt, STDIO_PEER);
-			// 400 is the request's own fault and 499 its caller's: another model would fare no better.
-			if (response.status <= 400 || response.status === 499) return response;
-			logger.warn("auth-gateway stdio attempt failed", { selector, model: key, status: response.status });
+			if (walked1) return walked1.value;
 		}
 		return response;
 	};

@@ -12,6 +12,7 @@ import { formatRepoRef, parsePositiveDecimalInt } from "./gh-common";
 import { invalidateAllForNumber, invalidateAllForRepo, invalidatePullRequestsForRepo } from "./github-cache";
 import { isGitlabHostSegment } from "../utils/gitlab";
 import { tokenizeShellSegments } from "./shell-tokenize";
+import { type Break, type Returned, BREAK, each, eachAsync, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 function words(list: string): string[] {
 	return list.trim().split(/\s+/);
@@ -123,38 +124,58 @@ function invalidateForMutation(cli: ForgeCli, tokens: readonly string[]): void {
 
 	// Scan repo flags independently: a value-taking flag may be boolean for this subcommand (`gh pr review -c`).
 	let repo: string | undefined;
-	for (let i = start + 3; i < tokens.length; i++) {
-		const token = tokens[i];
-		if (token === "-R" || token === "--repo") {
-			const next = tokens[++i];
-			if (next) repo = cli.repoFlag(next);
-		} else if (token.startsWith("--repo=")) {
-			repo = cli.repoFlag(token.slice("--repo=".length));
-		}
+	{
+		let i = start + 3;
+		const spin = (budget: number): Break | undefined => {
+			if (!(i < tokens.length)) return BREAK;
+			const token = tokens[i];
+			if (token === "-R" || token === "--repo") {
+				const next = tokens[++i];
+				if (next) repo = cli.repoFlag(next);
+			} else if (token.startsWith("--repo=")) {
+				repo = cli.repoFlag(token.slice("--repo=".length));
+			}
+
+			i++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	const targets: { number: number; urlRepo?: string }[] = [];
-	for (let i = start + 3; i < tokens.length; i++) {
-		const token = tokens[i];
-		if (token === "-R" || token === "--repo" || cli.valueFlags.has(token)) {
+	{
+		let i = start + 3;
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(i < tokens.length)) return BREAK;
+			const token = tokens[i];
+			if (token === "-R" || token === "--repo" || cli.valueFlags.has(token)) {
+				i++;
+			} else if (!token.startsWith("-") && (cli.allTargets || targets.length === 0)) {
+				const id = cli.id.exec(token);
+				const url = id ? null : spec.url.exec(token);
+				const number = parsePositiveDecimalInt(id ? id[1] : url?.[3]);
+				if (number !== undefined) targets.push({ number, urlRepo: url ? cli.urlRepo(url[1], url[2]) : undefined });
+			}
+
 			i++;
-		} else if (!token.startsWith("-") && (cli.allTargets || targets.length === 0)) {
-			const id = cli.id.exec(token);
-			const url = id ? null : spec.url.exec(token);
-			const number = parsePositiveDecimalInt(id ? id[1] : url?.[3]);
-			if (number !== undefined) targets.push({ number, urlRepo: url ? cli.urlRepo(url[1], url[2]) : undefined });
-		}
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	// `--repo` applies wherever it sits relative to the identifier; a URL's own repo wins over it.
 	if (targets.length === 0) invalidateAllForRepo(repo);
-	for (const target of targets) invalidateAllForNumber(target.number, target.urlRepo ?? repo);
+	each(targets, target => {
+		invalidateAllForNumber(target.number, target.urlRepo ?? repo);
+	});
 }
 
 /** Drop `github-cache` rows for any `gh`/`glab` issue/PR mutation embedded in `command`; no-op otherwise. */
 export function invalidateGithubCacheForBashCommand(command: string): void {
 	if (!command || (!command.includes("gh") && !command.includes("glab"))) return;
-	for (const segment of tokenizeShellSegments(command)) {
-		for (const cli of FORGE_CLIS) invalidateForMutation(cli, segment);
-	}
+	each(tokenizeShellSegments(command), segment => {
+		each(FORGE_CLIS, cli => {
+			invalidateForMutation(cli, segment);
+		});
+	});
 }
 
 /** Options of `git push` that consume the next argv token. */
@@ -167,25 +188,43 @@ const REDIRECT = /^\d*[<>]/;
 async function pushedRepo(tokens: readonly string[], cwd: string): Promise<string | undefined> {
 	if (path.basename(tokens[0]) !== "git") return undefined;
 	let i = 1;
-	for (; i < tokens.length; i++) {
-		const token = tokens[i];
-		if (token === "-C") cwd = path.resolve(cwd, tokens[++i] ?? "");
-		else if (token.startsWith("-C")) cwd = path.resolve(cwd, token.slice(2));
-		else if (token !== "--no-pager" && token !== "--paginate") break;
+	{
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(i < tokens.length)) return BREAK;
+			const token = tokens[i];
+			if (token === "-C") cwd = path.resolve(cwd, tokens[++i] ?? "");
+			else if (token.startsWith("-C")) cwd = path.resolve(cwd, token.slice(2));
+			else if (token !== "--no-pager" && token !== "--paginate") return BREAK;
+
+			i++;
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 	if (tokens[i] !== "push") return undefined;
 	let positional: string | undefined;
 	let repoFlag: string | undefined;
-	for (i++; i < tokens.length && !REDIRECT.test(tokens[i]); i++) {
-		const token = tokens[i];
-		if (token === "--dry-run" || /^-[^-]*n/.test(token)) return undefined;
-		if (token === "--repo") repoFlag = tokens[++i];
-		else if (token.startsWith("--repo=")) repoFlag = token.slice("--repo=".length);
-		else if (PUSH_VALUE_FLAGS.has(token)) i++;
-		else if (token === "--") {
-			positional ??= tokens[i + 1];
-			break;
-		} else if (!token.startsWith("-")) positional ??= token;
+	{
+		i++;
+		const spin4 = (budget4: number): Returned<string | undefined> | Break | undefined => {
+			if (!(i < tokens.length && !REDIRECT.test(tokens[i]))) return BREAK;
+			const token = tokens[i];
+			if (token === "--dry-run" || /^-[^-]*n/.test(token)) return returning(undefined);
+			if (token === "--repo") repoFlag = tokens[++i];
+			else if (token.startsWith("--repo=")) repoFlag = token.slice("--repo=".length);
+			else if (PUSH_VALUE_FLAGS.has(token)) i++;
+			else if (token === "--") {
+				positional ??= tokens[i + 1];
+				return BREAK;
+			} else if (!token.startsWith("-")) positional ??= token;
+
+			i++;
+			return budget4 === 0 ? undefined : spin4(budget4 - 1);
+		};
+		{
+			const walked = unfold(() => spin4(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	// Git's precedence: the positional repository wins over `--repo`.
 	let remote = positional ?? repoFlag;
@@ -220,12 +259,12 @@ export async function invalidateGithubCacheForBashResult(
 	result: { exitCode?: number },
 ): Promise<void> {
 	if (result.exitCode !== 0 || !command.includes("push")) return;
-	for (const tokens of tokenizeShellSegments(command)) {
+	await eachAsync(tokenizeShellSegments(command), async tokens => {
 		try {
 			const repo = await pushedRepo(tokens, cwd);
 			if (repo) invalidatePullRequestsForRepo(repo);
 		} catch (err) {
 			logger.debug("github cache: push destination lookup failed", { err: String(err) });
 		}
-	}
+	});
 }

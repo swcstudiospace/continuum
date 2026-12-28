@@ -22,6 +22,7 @@ import { embeddedRelayExtensionBuild } from "./embedded-extension";
 import { isSourceCheckout } from "../../../cli/managed-install";
 import { refreshRelayNativeHost, relayLauncherHeldByAnother } from "./native-host-manifest";
 import { isOlderOmpVersion, type PanelInstall, RELAY_RECHECK_PATH } from "./protocol";
+import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Managed extension directory and the last asset version omp wrote there. */
 export interface RelayInstall {
@@ -122,7 +123,7 @@ export async function readRelayInstallRegistry(
 	if (!isRecord(data) || !Array.isArray(data.installs))
 		throw new Error(`Invalid browser relay install registry: ${file}`);
 	const installs = new Map<string, RelayInstall>();
-	for (const row of data.installs) {
+	each(data.installs, row => {
 		if (
 			!isRecord(row) ||
 			typeof row.dir !== "string" ||
@@ -130,7 +131,7 @@ export async function readRelayInstallRegistry(
 			(row.ompVersion !== null && typeof row.ompVersion !== "string") ||
 			typeof row.writtenAt !== "number"
 		) {
-			continue;
+			return;
 		}
 		const dir = path.normalize(row.dir);
 		const key = installKey(dir);
@@ -138,7 +139,7 @@ export async function readRelayInstallRegistry(
 		if (!existing || row.writtenAt >= existing.writtenAt) {
 			installs.set(key, { dir, ompVersion: row.ompVersion, writtenAt: row.writtenAt });
 		}
-	}
+	});
 	return {
 		installs: [...installs.values()],
 		lastSynced: typeof data.lastSynced === "string" ? data.lastSynced : undefined,
@@ -281,9 +282,9 @@ export async function syncRelayInstalls(options: RelayInstallSyncOptions = {}): 
 		if (mode === "startup" && registry.lastSynced === stamp) return [];
 		let changed = await adoptDefaultInstall(registry, defaultDir);
 		const results: RelayInstallSyncResult[] = [];
-		for (const row of registry.installs) {
+		await eachAsync(registry.installs, async row => {
 			if (await syncInstall(row, mode, load, results)) changed = true;
-		}
+		});
 		if (mode !== "relay") {
 			try {
 				const failures = await refreshRelayNativeHost(
@@ -296,9 +297,9 @@ export async function syncRelayInstalls(options: RelayInstallSyncOptions = {}): 
 					registry.lastSynced = stamp;
 					changed = true;
 				}
-				for (const { manifest, error } of failures) {
+				each(failures, ({ manifest, error }) => {
 					results.push({ dir: manifest, status: "failed", error: errorMessage(error) });
-				}
+				});
 			} catch (error) {
 				logger.warn("browser relay native host refresh failed", { error: String(error) });
 			}
@@ -315,9 +316,9 @@ export async function syncRelayInstalls(options: RelayInstallSyncOptions = {}): 
 export function syncRelayInstallsOnStartup(): void {
 	void syncRelayInstalls({ mode: "startup" })
 		.then(results => {
-			for (const result of results) {
+			each(results, result => {
 				if (result.status === "failed") logger.warn("browser relay install sync failed", result);
-			}
+			});
 		})
 		.catch(error => logger.warn("browser relay install sync failed", { error: String(error) }));
 }

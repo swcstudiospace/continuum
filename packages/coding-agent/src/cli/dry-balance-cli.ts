@@ -25,6 +25,7 @@ import { Settings } from "../config/settings";
 import { installDaemonProviderSlotBroker } from "../daemon/modules/provider-slots";
 import { type BenchOutputDeps, createDefaultBenchRuntime, drainBenchStream, resolveBenchOutput } from "./bench-runtime";
 import dryBalanceBenchPrompt from "../prompts/dry-balance-bench.md" with { type: "text" };
+import { type Returned, each, firstAsync, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const DEFAULT_SAMPLE_COUNT = 100;
 const DEFAULT_CONCURRENCY = 32;
@@ -463,9 +464,9 @@ async function resolveBenchTargets(
 	});
 	const targets: DryBalanceBenchTarget[] = [];
 	const seen = new Set<string>();
-	for (const entry of resolved) {
+	each(resolved, entry => {
 		const key = getBenchTargetKey(entry);
-		if (seen.has(key)) continue;
+		if (seen.has(key)) return;
 		seen.add(key);
 		const account = extractAccount(entry);
 		if (entry.ok) {
@@ -473,7 +474,7 @@ async function resolveBenchTargets(
 		} else {
 			targets.push({ ok: false, account, error: entry.error });
 		}
-	}
+	});
 	return targets;
 }
 
@@ -538,9 +539,15 @@ async function resolveDryBalanceModel(
 		return { model: defaultRoleSpec.model, warning: defaultRoleSpec.warning };
 	}
 
-	for (const candidate of allowedModels) {
-		const apiKey = await modelRegistry.getApiKey(candidate);
-		if (apiKey) return { model: candidate };
+	{
+		const walked = await firstAsync(
+			allowedModels,
+			async (candidate): Promise<Returned<{ model: Model<Api>; warning?: string }> | undefined> => {
+				const apiKey = await modelRegistry.getApiKey(candidate);
+				if (apiKey) return returning({ model: candidate });
+			},
+		);
+		if (walked) return walked.value;
 	}
 
 	return {
@@ -583,12 +590,14 @@ async function mapConcurrent<T, R>(
 	const workerCount = Math.min(concurrency, items.length);
 	await Promise.all(
 		Array.from({ length: workerCount }, async () => {
-			while (true) {
-				const index = nextIndex;
-				nextIndex += 1;
-				if (index >= items.length) return;
-				results[index] = await fn(items[index], index);
-			}
+			return (
+				await unfoldAsync(async () => {
+					const index = nextIndex;
+					nextIndex += 1;
+					if (index >= items.length) return returning(undefined);
+					results[index] = await fn(items[index], index);
+				})
+			).value;
 		}),
 	);
 	return results;
@@ -607,11 +616,11 @@ function summarizeBenchResults(results: DryBalanceBenchResult[]): DryBalanceBenc
 	if (results.length === 0) return undefined;
 	const successes = results.filter(isBenchSuccess);
 	const failureReasons = new Map<string, number>();
-	for (const result of results) {
+	each(results, result => {
 		if (!result.ok) {
 			failureReasons.set(result.error, (failureReasons.get(result.error) ?? 0) + 1);
 		}
-	}
+	});
 	const average = (values: number[]): number | null =>
 		values.length === 0 ? null : values.reduce((sum, value) => sum + value, 0) / values.length;
 	return {
@@ -641,13 +650,13 @@ function summarizeResults(
 ): DryBalanceSummary {
 	const accounts = new Map<string, number>();
 	const reasons = new Map<string, number>();
-	for (const result of results) {
+	each(results, result => {
 		if (result.ok) {
 			accounts.set(result.account, (accounts.get(result.account) ?? 0) + 1);
 		} else {
 			reasons.set(result.reason, (reasons.get(result.reason) ?? 0) + 1);
 		}
-	}
+	});
 	const accountStats: DryBalanceAccountStat[] = sortedStats(accounts, samples).map(stat => ({
 		account: stat.label,
 		count: stat.count,

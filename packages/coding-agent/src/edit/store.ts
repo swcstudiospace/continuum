@@ -8,6 +8,7 @@
 import { EditStore } from "@oh-my-pi/pi-natives";
 import type { ToolSession } from "../tools";
 import { getToolConversationState } from "../tools/tool-state";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The session's store, created on first use. */
 export function getEditStore(session: ToolSession): EditStore {
@@ -55,7 +56,7 @@ export interface OutputRows {
  * text, whether a later cut left it whole; without it nothing was cut.
  */
 export function recordOutputRows(store: EditStore, files: readonly OutputRows[], kept?: readonly boolean[]): void {
-	for (const { path, tag, body, at, lines, cutLines } of files) {
+	each(files, ({ path, tag, body, at, lines, cutLines }) => {
 		if (lines) {
 			store.recordSeenLines(path, tag, kept ? lines.filter((_, i) => kept[at + i]) : lines);
 		} else if (!kept && !cutLines?.size) {
@@ -68,5 +69,5 @@ export function recordOutputRows(store: EditStore, files: readonly OutputRows[],
 			});
 			store.recordSeenLinesFromBody(path, tag, whole.join("\n"));
 		}
-	}
+	});
 }

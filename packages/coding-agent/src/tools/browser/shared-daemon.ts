@@ -26,6 +26,7 @@ import { findProfileLockOwner, probeCdpStatus } from "./attach";
 import { discardOwnedProfileSessions, resolveSharedBrowserLaunchSpec, seedOwnedProfilePreferences } from "./launch";
 import type { SharedTargetScope } from "./orphan-registry";
 import { describeUnit, isLiveUnit, type UnitIdentity, UnitLease } from "./unit-lease";
+import { type Break, type Returned, BREAK, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Chrome prints this on stderr once the CDP listener is up; the daemon's ready check captures the line. */
 const READY_LOG_PATTERN = String.raw`DevTools listening on ws://\S+`;
@@ -255,10 +256,15 @@ async function endpointAnswers(
 	signal?: AbortSignal,
 ): Promise<boolean> {
 	const deadline = Date.now() + (fresh ? FRESH_ANSWER_WAIT_MS : 0);
-	while (!(await probeEndpoint(wsEndpoint))) {
-		throwIfAborted(signal);
-		if (Date.now() >= deadline || !isLiveUnit(await describeUnit(client, unit.id, signal))) return false;
-		await Bun.sleep(FRESH_ANSWER_RETRY_MS);
+	{
+		const walked = await unfoldAsync(async (): Promise<Returned<boolean> | Break | undefined> => {
+			if (await probeEndpoint(wsEndpoint)) return BREAK;
+			throwIfAborted(signal);
+			if (Date.now() >= deadline || !isLiveUnit(await describeUnit(client, unit.id, signal)))
+				return returning(false);
+			await Bun.sleep(FRESH_ANSWER_RETRY_MS);
+		});
+		if (walked !== undefined && walked !== BREAK) return walked.value;
 	}
 	return true;
 }

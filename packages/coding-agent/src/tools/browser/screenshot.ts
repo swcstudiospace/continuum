@@ -28,6 +28,7 @@ import { untilAbortedOrReleased } from "./op-timeouts";
 import type { PointerFrame, PointerSpace } from "./pointer-space";
 import type { RunOutput } from "./run-output";
 import type { ScreenshotLimits, ScreenshotResult, SessionSnapshot } from "./tab-protocol";
+import { type Break, BREAK, each, forInKeys, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Options accepted by tab.screenshot(). */
 export interface ScreenshotOptions {
@@ -78,15 +79,15 @@ export function validatePageScreenshotOptions(
 	backend: string,
 	extraOption?: string,
 ): void {
-	for (const [key, value] of Object.entries(opts)) {
+	each(Object.entries(opts), ([key, value]) => {
 		// Puppeteer treats an option set to undefined as omitted.
-		if (value === undefined || key === extraOption) continue;
+		if (value === undefined || key === extraOption) return;
 		if (!PAGE_SCREENSHOT_OPTION_KEYS.some(option => option === key)) {
 			throw new ToolError(
 				`page.screenshot() option ${JSON.stringify(key)} is not supported on the ${backend} backend`,
 			);
 		}
-	}
+	});
 	if (opts.encoding !== undefined && opts.encoding !== "binary" && opts.encoding !== "base64") {
 		throw new ToolError('page.screenshot() encoding must be "binary" or "base64"');
 	}
@@ -122,13 +123,13 @@ export function screenshotMime(format: ScreenshotFormat): ScreenshotCapture["mim
 
 /** Refuse a screenshot option the capture would silently ignore (an unknown key or format). */
 export function validateScreenshotOptions(opts: ScreenshotOptions): void {
-	for (const key in opts) {
+	each(forInKeys(opts), key => {
 		if (!(SCREENSHOT_OPTION_KEYS as readonly string[]).includes(key)) {
 			throw new ToolError(
 				`tab.screenshot() has no ${JSON.stringify(key)} option; it takes ${SCREENSHOT_OPTION_KEYS.join(", ")}`,
 			);
 		}
-	}
+	});
 	if (opts.format !== undefined && !SCREENSHOT_FORMATS.includes(opts.format)) {
 		throw new ToolError(`tab.screenshot() format must be one of ${SCREENSHOT_FORMATS.join(", ")}`);
 	}
@@ -648,7 +649,7 @@ export function installAnnotationOverlayInPage(payload: {
 	const root = doc.createElement("div");
 	root.setAttribute("data-omp-screenshot-annotations", payload.token);
 	root.style.cssText = "position:absolute;left:0;top:0;z-index:2147483647;pointer-events:none";
-	for (const target of payload.targets) {
+	payload.targets.forEach(target => {
 		const outline = doc.createElement("div");
 		outline.style.cssText = `position:absolute;left:${target.x}px;top:${target.y}px;width:${target.width}px;height:${target.height}px;box-sizing:border-box;border:2px solid #ff2bd6;background:rgba(255,43,214,.08)`;
 		const label = doc.createElement("span");
@@ -657,7 +658,7 @@ export function installAnnotationOverlayInPage(payload: {
 			"position:absolute;left:-2px;top:-20px;padding:1px 4px;border:1px solid #111;border-radius:3px;background:#ffeb3b;color:#111;font:700 13px/16px ui-monospace,monospace;white-space:nowrap";
 		outline.appendChild(label);
 		root.appendChild(outline);
-	}
+	});
 	doc.documentElement.appendChild(root);
 }
 
@@ -707,22 +708,29 @@ export async function decodePng(buffer: Uint8Array): Promise<RgbaPixels> {
 	let samples: Uint8Array | undefined;
 	let written = 33;
 	let hasData = false;
-	for (let offset = 33; offset + 12 <= buffer.length;) {
-		const end = offset + 12 + chunks.getUint32(offset);
-		if (end > buffer.length) throw new ToolError("PNG chunk extends beyond the input");
-		const type = chunks.getUint32(offset + 4);
-		const idat = type === 0x49444154;
-		const iend = type === 0x49454e44;
-		if (idat || iend) {
-			hasData ||= idat;
-			samples?.set(buffer.subarray(offset, end), written);
-			written += end - offset;
-		} else if (!samples) {
-			samples = new Uint8Array(buffer.length);
-			samples.set(buffer.subarray(0, offset));
-		}
-		if (iend) break;
-		offset = end;
+	{
+		let offset = 33;
+		const spin = (budget: number): Break | undefined => {
+			if (!(offset + 12 <= buffer.length)) return BREAK;
+			const end = offset + 12 + chunks.getUint32(offset);
+			if (end > buffer.length) throw new ToolError("PNG chunk extends beyond the input");
+			const type = chunks.getUint32(offset + 4);
+			const idat = type === 0x49444154;
+			const iend = type === 0x49454e44;
+			if (idat || iend) {
+				hasData ||= idat;
+				samples?.set(buffer.subarray(offset, end), written);
+				written += end - offset;
+			} else if (!samples) {
+				samples = new Uint8Array(buffer.length);
+				samples.set(buffer.subarray(0, offset));
+			}
+			if (iend) return BREAK;
+			offset = end;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	if (!hasData) throw new ToolError("PNG is missing required image data");
 	const input = samples?.subarray(0, written) ?? buffer;
@@ -742,33 +750,61 @@ function comparePixels(before: RgbaPixels, after: RgbaPixels, diff?: Uint8Array)
 	const width = Math.max(before.width, after.width);
 	const height = Math.max(before.height, after.height);
 	let changed = 0;
-	for (let y = 0, out = 0; y < height; y++) {
-		for (let x = 0; x < width; x++, out += 4) {
-			const a = y < before.height && x < before.width ? (y * before.width + x) * 4 : -4;
-			const b = y < after.height && x < after.width ? (y * after.width + x) * 4 : -4;
-			let different = false;
-			for (let c = 0; c < 4; c++) {
-				if (Math.abs((before.pixels[a + c] ?? 0) - (after.pixels[b + c] ?? 0)) > 2) {
-					different = true;
-					break;
-				}
+	{
+		let y = 0,
+			out = 0;
+		const spin4 = (budget2: number): Break | undefined => {
+			if (!(y < height)) return BREAK;
+			{
+				let x = 0;
+				const spin3 = (budget3: number): Break | undefined => {
+					if (!(x < width)) return BREAK;
+					const a = y < before.height && x < before.width ? (y * before.width + x) * 4 : -4;
+					const b = y < after.height && x < after.width ? (y * after.width + x) * 4 : -4;
+					let different = false;
+					{
+						let cursor = 0;
+						const spin2 = (c: number, budget4: number): Break | undefined => {
+							if (!(c < 4)) return BREAK;
+							if (Math.abs((before.pixels[a + c] ?? 0) - (after.pixels[b + c] ?? 0)) > 2) {
+								different = true;
+								return BREAK;
+							}
+
+							if (budget4 === 0) {
+								cursor = c + 1;
+								return;
+							}
+							return spin2(c + 1, budget4 - 1);
+						};
+						unfold(() => spin2(cursor, 64));
+					}
+					if (different) changed++;
+					if (diff) {
+						if (different) {
+							diff[out] = 255;
+							diff[out + 2] = 180;
+							diff[out + 3] = 255;
+						} else {
+							const gray =
+								b < 0 ? 0 : Math.round((after.pixels[b]! + after.pixels[b + 1]! + after.pixels[b + 2]!) / 3);
+							diff[out] = gray;
+							diff[out + 1] = gray;
+							diff[out + 2] = gray;
+							diff[out + 3] = 128;
+						}
+					}
+
+					(x++, (out += 4));
+					return budget3 === 0 ? undefined : spin3(budget3 - 1);
+				};
+				unfold(() => spin3(64));
 			}
-			if (different) changed++;
-			if (diff) {
-				if (different) {
-					diff[out] = 255;
-					diff[out + 2] = 180;
-					diff[out + 3] = 255;
-				} else {
-					const gray =
-						b < 0 ? 0 : Math.round((after.pixels[b]! + after.pixels[b + 1]! + after.pixels[b + 2]!) / 3);
-					diff[out] = gray;
-					diff[out + 1] = gray;
-					diff[out + 2] = gray;
-					diff[out + 3] = 128;
-				}
-			}
-		}
+
+			y++;
+			return budget2 === 0 ? undefined : spin4(budget2 - 1);
+		};
+		unfold(() => spin4(64));
 	}
 	return changed / (width * height);
 }

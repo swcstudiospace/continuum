@@ -1,5 +1,6 @@
 import { ToolError } from "../../tool-errors";
 import { assertSupportedSelector, parseAriaRefSelector } from "../aria/aria-snapshot";
+import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Semantic selector engines resolved in-page by the exported Chromium query handlers. */
 export type TernSemanticEngine = "label" | "placeholder" | "testid" | "alt" | "title" | "role";
@@ -71,8 +72,11 @@ export function parseTernSelector(selector: string): TernSelector {
 		throw new ToolError(`Invalid ARIA ref selector ${JSON.stringify(selector)}; expected e.g. "aria-ref=e5".`);
 	}
 	if (selector.startsWith("aria/")) return parseAriaQuery(selector.slice("aria/".length));
-	for (const engine of PREFIXED_ENGINES) {
-		if (selector.startsWith(`${engine}/`)) return { engine, query: selector.slice(engine.length + 1) };
+	{
+		const walked = first(PREFIXED_ENGINES, (engine): Returned<TernSelector> | undefined => {
+			if (selector.startsWith(`${engine}/`)) return returning({ engine, query: selector.slice(engine.length + 1) });
+		});
+		if (walked) return walked.value;
 	}
 	return { engine: "css", query: selector };
 }

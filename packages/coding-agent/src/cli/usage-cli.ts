@@ -85,6 +85,7 @@ import {
 import { formatRemaining } from "../slash-commands/helpers/usage-amounts";
 
 import { cfgRetryUsageReservePct } from "../session/settings";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const BAR_WIDTH = 28;
 
@@ -134,44 +135,53 @@ export function buildRedactionMap(values: Iterable<string>): Map<string, string>
 	const unique = [...new Set(values)];
 	const map = new Map<string, string>();
 	const byAnchor = new Map<string, string[]>();
-	for (const value of unique) {
+	each(unique, value => {
 		const anchor = value.slice(0, 2);
 		const list = byAnchor.get(anchor) ?? [];
 		list.push(value);
 		byAnchor.set(anchor, list);
-	}
-	for (const value of unique) {
+	});
+	each(unique, value => {
 		const anchor = value.slice(0, 2);
 		const peers = (byAnchor.get(anchor) ?? []).filter(other => other !== value);
 		if (peers.length === 0) {
 			map.set(value, `${anchor}*`);
-			continue;
+			return;
 		}
 		const infix = findDistinguishingInfix(value, peers);
 		map.set(value, infix === undefined ? `${anchor}*` : `${anchor}*${infix}*`);
-	}
+	});
 	// Residual collisions (a value whose every substring also occurs in a
 	// peer gets the bare anchor mask) fall back to prefix extension.
 	const byMask = new Map<string, string[]>();
-	for (const value of unique) {
+	each(unique, value => {
 		const mask = map.get(value)!;
 		const list = byMask.get(mask) ?? [];
 		list.push(value);
 		byMask.set(mask, list);
-	}
-	for (const collided of byMask.values()) {
-		if (collided.length < 2) continue;
-		for (const value of collided) {
+	});
+	each(byMask.values(), collided => {
+		if (collided.length < 2) return;
+		each(collided, value => {
 			let length = Math.min(2, value.length);
-			while (
-				length < value.length &&
-				collided.some(other => other !== value && other.startsWith(value.slice(0, length)))
-			) {
-				length++;
+			{
+				const spin = (budget: number): Break | undefined => {
+					if (
+						!(
+							length < value.length &&
+							collided.some(other => other !== value && other.startsWith(value.slice(0, length)))
+						)
+					)
+						return BREAK;
+					length++;
+
+					return budget === 0 ? undefined : spin(budget - 1);
+				};
+				unfold(() => spin(64));
 			}
 			map.set(value, `${value.slice(0, length)}*`);
-		}
-	}
+		});
+	});
 	return map;
 }
 
@@ -185,15 +195,46 @@ export function buildRedactionMap(values: Iterable<string>): Map<string, string>
 function findDistinguishingInfix(value: string, peers: string[]): string | undefined {
 	const start = Math.min(2, value.length);
 	const center = value.length / 2;
-	for (let length = 1; length <= value.length - start; length++) {
-		let best: { infix: string; distance: number } | undefined;
-		for (let pos = start; pos + length <= value.length; pos++) {
-			const candidate = value.slice(pos, pos + length);
-			if (peers.some(peer => peer.includes(candidate))) continue;
-			const distance = Math.abs(pos + length / 2 - center);
-			if (!best || distance < best.distance) best = { infix: candidate, distance };
+	{
+		let cursor = 1;
+		const spin3 = (length: number, budget2: number): Returned<string | undefined> | Break | undefined => {
+			if (!(length <= value.length - start)) return BREAK;
+			let best: { infix: string; distance: number } | undefined;
+			{
+				let cursor2 = start;
+				const spin2 = (pos: number, budget3: number): Break | undefined => {
+					if (!(pos + length <= value.length)) return BREAK;
+					const candidate = value.slice(pos, pos + length);
+					if (peers.some(peer => peer.includes(candidate))) {
+						if (budget3 === 0) {
+							cursor2 = pos + 1;
+							return;
+						}
+						return spin2(pos + 1, budget3 - 1);
+					}
+					const distance = Math.abs(pos + length / 2 - center);
+					if (!best || distance < best.distance) best = { infix: candidate, distance };
+
+					if (budget3 === 0) {
+						cursor2 = pos + 1;
+						return;
+					}
+					return spin2(pos + 1, budget3 - 1);
+				};
+				unfold(() => spin2(cursor2, 64));
+			}
+			if (best) return returning(best.infix);
+
+			if (budget2 === 0) {
+				cursor = length + 1;
+				return;
+			}
+			return spin3(length + 1, budget2 - 1);
+		};
+		{
+			const walked = unfold(() => spin3(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
-		if (best) return best.infix;
 	}
 	return undefined;
 }
@@ -208,33 +249,33 @@ function collectIdentityStrings(
 	const add = (value: unknown): void => {
 		if (typeof value === "string" && value) values.push(value);
 	};
-	for (const report of reports) {
+	each(reports, report => {
 		const meta = report.metadata ?? {};
 		add(meta.email);
 		add(meta.accountId);
 		add(meta.projectId);
 		add(meta.orgId);
 		add(meta.orgName);
-		for (const limit of report.limits) {
+		each(report.limits, limit => {
 			add(limit.scope.accountId);
 			add(limit.scope.projectId);
 			add(limit.scope.orgId);
-		}
-	}
-	for (const account of accounts) {
+		});
+	});
+	each(accounts, account => {
 		add(account.email);
 		add(account.accountId);
 		add(account.projectId);
 		add(account.orgId);
 		add(account.orgName);
 		add(account.enterpriseUrl);
-	}
-	for (const summary of disabled) {
+	});
+	each(disabled, summary => {
 		add(summary.email);
 		add(summary.accountId);
 		add(summary.orgId);
 		add(summary.orgName);
-	}
+	});
 	return values;
 }
 
@@ -334,13 +375,19 @@ function limitTitle(limit: UsageLimit): string {
 
 function reportAccountLabel(report: UsageReport, index: number): string {
 	const meta = report.metadata ?? {};
-	for (const key of ["email", "accountId", "projectId"] as const) {
-		const value = meta[key];
-		if (typeof value === "string" && value) return value;
+	{
+		const walked1 = first(["email", "accountId", "projectId"] as const, (key): Returned<string> | undefined => {
+			const value = meta[key];
+			if (typeof value === "string" && value) return returning(value);
+		});
+		if (walked1) return walked1.value;
 	}
-	for (const limit of report.limits) {
-		const scoped = limit.scope.accountId ?? limit.scope.projectId;
-		if (scoped) return scoped;
+	{
+		const walked2 = first(report.limits, (limit): Returned<string> | undefined => {
+			const scoped = limit.scope.accountId ?? limit.scope.projectId;
+			if (scoped) return returning(scoped);
+		});
+		if (walked2) return walked2.value;
 	}
 	return `account ${index + 1}`;
 }
@@ -434,7 +481,9 @@ function formatLimitLine(limit: UsageLimit, labelWidth: number, nowMs: number): 
 		details.push(`${limit.window?.resetLabel ?? "resets"} in ${formatDuration(resetsAt - nowMs)}`);
 	}
 	const lines = [`      ${color("●")} ${padded}  ${renderBar(limit, color)}  ${chalk.dim(details.join(" · "))}`];
-	for (const line of formatModelShares(limit)) lines.push(`        ${chalk.dim(line)}`);
+	each(formatModelShares(limit), line => {
+		lines.push(`        ${chalk.dim(line)}`);
+	});
 	if (limit.notes && limit.notes.length > 0) {
 		lines.push(`        ${chalk.dim(limit.notes.join(" · "))}`);
 	}
@@ -458,14 +507,14 @@ function meterKey(limit: UsageLimit): string {
 
 function createLimitRowKey(reports: UsageReport[]): (limit: UsageLimit) => string {
 	const tiered = new Set<string>();
-	for (const report of reports) {
+	each(reports, report => {
 		const seen = new Set<string>();
-		for (const limit of report.limits) {
+		each(report.limits, limit => {
 			const key = meterKey(limit);
 			if (seen.has(key)) tiered.add(key);
 			seen.add(key);
-		}
-	}
+		});
+	});
 	return limit => {
 		const key = meterKey(limit);
 		return tiered.has(key) ? `${key}|${limit.scope.tier ?? ""}` : key;
@@ -477,21 +526,21 @@ function collectProviderLimitTemplates(
 	rowKey: (limit: UsageLimit) => string,
 ): ProviderLimitTemplate[] {
 	const templates: ProviderLimitTemplate[] = [];
-	for (const report of reports) {
+	each(reports, report => {
 		// A row first seen in a later report goes right after its predecessor in that report,
 		// so each account keeps its own row order.
 		let insertAt = 0;
-		for (const limit of report.limits) {
+		each(report.limits, limit => {
 			const key = rowKey(limit);
 			const existing = templates.findIndex(template => template.key === key);
 			if (existing >= 0) {
 				insertAt = existing + 1;
-				continue;
+				return;
 			}
 			templates.splice(insertAt, 0, { key, title: limitTitle(limit) });
 			insertAt++;
-		}
-	}
+		});
+	});
 	return templates;
 }
 
@@ -543,11 +592,11 @@ function meterForLimit(report: UsageReport, limit: UsageLimit): string | undefin
  */
 export function computeProviderWindowStats(reports: UsageReport[]): ProviderWindowStat[] {
 	const buckets = new Map<string, { window: string; durationMs?: number; meter?: string; fractions: number[] }>();
-	for (const report of reports) {
+	each(reports, report => {
 		const accountMax = new Map<string, number>();
-		for (const limit of report.limits) {
+		each(report.limits, limit => {
 			const fraction = resolveUsedFraction(limit);
-			if (fraction === undefined) continue;
+			if (fraction === undefined) return;
 			const durationMs = limit.window?.durationMs;
 			const windowKey =
 				durationMs !== undefined ? `d:${durationMs}` : (limit.scope.windowId ?? limit.window?.label ?? limit.label);
@@ -562,9 +611,11 @@ export function computeProviderWindowStats(reports: UsageReport[]): ProviderWind
 						: (limit.window?.label ?? limit.scope.windowId ?? limit.label);
 				buckets.set(key, { window, durationMs, meter, fractions: [] });
 			}
-		}
-		for (const [key, fraction] of accountMax) buckets.get(key)!.fractions.push(fraction);
-	}
+		});
+		each(accountMax, ([key, fraction]) => {
+			buckets.get(key)!.fractions.push(fraction);
+		});
+	});
 	return [...buckets.values()]
 		.sort((a, b) => {
 			const duration = (a.durationMs ?? Number.POSITIVE_INFINITY) - (b.durationMs ?? Number.POSITIVE_INFINITY);
@@ -708,14 +759,14 @@ function policyEnabledProviders(
 ): Set<string> {
 	const providers = new Set<string>();
 	if (!options) return providers;
-	for (const account of accounts) {
+	each(accounts, account => {
 		if (account.type === "oauth" && options.getAccountPolicy(account.provider, accountOAuthIdentity(account))) {
 			providers.add(account.provider);
 		}
-	}
-	for (const report of reports) {
+	});
+	each(reports, report => {
 		if (options.getAccountPolicy(report.provider, usageReportIdentity(report))) providers.add(report.provider);
-	}
+	});
 	return providers;
 }
 
@@ -918,25 +969,25 @@ export function formatUsageBreakdown(
 ): string {
 	const displayReports = collapseSharedUsageReports(reports);
 	const reportsByProvider = new Map<string, UsageReport[]>();
-	for (const report of displayReports) {
+	each(displayReports, report => {
 		const list = reportsByProvider.get(report.provider) ?? [];
 		list.push(report);
 		reportsByProvider.set(report.provider, list);
-	}
+	});
 	const unreported = collectUnreportedAccounts(displayReports, accounts);
 	const policyProviders = policyEnabledProviders(displayReports, accounts, policyOptions);
 	const unreportedByProvider = new Map<string, UsageAccountIdentity[]>();
-	for (const account of unreported) {
+	each(unreported, account => {
 		const list = unreportedByProvider.get(account.provider) ?? [];
 		list.push(account);
 		unreportedByProvider.set(account.provider, list);
-	}
+	});
 	const disabledByProvider = new Map<string, DisabledCredentialSummary[]>();
-	for (const summary of disabled) {
+	each(disabled, summary => {
 		const list = disabledByProvider.get(summary.provider) ?? [];
 		list.push(summary);
 		disabledByProvider.set(summary.provider, list);
-	}
+	});
 
 	const providers = [
 		...new Set([...reportsByProvider.keys(), ...unreportedByProvider.keys(), ...disabledByProvider.keys()]),
@@ -954,7 +1005,7 @@ export function formatUsageBreakdown(
 		lines.push("", ...formatResetExpiryBanner(expiring, reportsByProvider, nowMs, redaction, resetOptions));
 	}
 
-	for (const provider of providers) {
+	each(providers, provider => {
 		const providerReports = reportsByProvider.get(provider) ?? [];
 		const providerUnreported = unreportedByProvider.get(provider) ?? [];
 		const accountCount = providerReports.length + providerUnreported.length;
@@ -964,8 +1015,9 @@ export function formatUsageBreakdown(
 		);
 		// Provider-wide disclaimers render once per provider, not per limit.
 		const providerNotes = [...new Set(providerReports.flatMap(report => report.notes ?? []))];
-		for (const note of providerNotes)
+		each(providerNotes, note => {
 			lines.push(`  ${chalk.dim(sanitizeText(note.replace(/[\r\n]+/g, " ").replace(/\t/g, "  ")))}`);
+		});
 
 		const limitRowKey = createLimitRowKey(providerReports);
 		const providerLimitTemplates = collectProviderLimitTemplates(providerReports, limitRowKey);
@@ -988,17 +1040,19 @@ export function formatUsageBreakdown(
 				return;
 			}
 			const limitsByKey = Map.groupBy(report.limits, limitRowKey);
-			for (const template of providerLimitTemplates) {
+			each(providerLimitTemplates, template => {
 				const limits = limitsByKey.get(template.key);
 				if (!limits) {
 					lines.push(formatMissingLimitLine(template, labelWidth));
-					continue;
+					return;
 				}
-				for (const limit of limits) lines.push(...formatLimitLine(limit, labelWidth, nowMs));
-			}
+				each(limits, limit => {
+					lines.push(...formatLimitLine(limit, labelWidth, nowMs));
+				});
+			});
 		});
 
-		for (const account of providerUnreported) {
+		each(providerUnreported, account => {
 			const label = accountIdentityLabel(account, redaction);
 			const rejected = usageAuthRejectedHint(account);
 			lines.push(
@@ -1011,21 +1065,21 @@ export function formatUsageBreakdown(
 					`      ${chalk.dim(formatPolicyLine(computePolicyDiagnostics(provider, accountOAuthIdentity(account), undefined, policyOptions)))}`,
 				);
 			}
-		}
+		});
 
-		for (const summary of disabledByProvider.get(provider) ?? []) {
+		each(disabledByProvider.get(provider) ?? [], summary => {
 			const label = disabledIdentityLabel(summary, redaction);
 			const ago = summary.disabledAtMs !== undefined ? ` ${formatDuration(nowMs - summary.disabledAtMs)} ago` : "";
 			lines.push(
 				`  ${chalk.red(`✗ ${label} — disabled${ago}: ${sanitizeText(shortDisableCause(summary.cause))}`)} ${chalk.dim("(re-login to restore)")}`,
 			);
-		}
+		});
 
-		for (const account of accounts) {
-			if (account.provider !== provider) continue;
+		each(accounts, account => {
+			if (account.provider !== provider) return;
 			const warning = formatReloginDeadline(account, nowMs, redaction);
 			if (warning) lines.push(warning);
-		}
+		});
 
 		const stats = computeProviderWindowStats(providerReports);
 		if (stats.length > 0) {
@@ -1037,7 +1091,7 @@ export function formatUsageBreakdown(
 			});
 			lines.push(`  ${chalk.dim(`capacity: ${parts.join(" · ")}`)}`);
 		}
-	}
+	});
 
 	return lines.join("\n");
 }
@@ -1110,11 +1164,11 @@ function renderHistorySparkline(entries: UsageHistoryEntry[], sinceMs: number, n
 /** Identity strings a history rendering could surface — input for {@link buildRedactionMap}. */
 export function collectHistoryIdentityStrings(entries: UsageHistoryEntry[]): string[] {
 	const values: string[] = [];
-	for (const entry of entries) {
+	each(entries, entry => {
 		if (entry.email) values.push(entry.email);
 		if (entry.accountId) values.push(entry.accountId);
 		values.push(entry.accountKey);
-	}
+	});
 	return values;
 }
 
@@ -1129,7 +1183,7 @@ export function formatUsageHistory(
 	redaction?: Map<string, string>,
 ): string {
 	const providers = new Map<string, Map<string, HistoryAccount>>();
-	for (const entry of entries) {
+	each(entries, entry => {
 		let accounts = providers.get(entry.provider);
 		if (!accounts) {
 			accounts = new Map();
@@ -1148,46 +1202,52 @@ export function formatUsageHistory(
 		// Labels can change across snapshots (provider renames); latest wins.
 		series.title = historySeriesTitle(entry);
 		series.entries.push(entry);
-	}
+	});
 
 	const lines: string[] = [];
 	lines.push(
 		`${chalk.bold("Usage history")}${chalk.dim(` · last ${formatDuration(nowMs - sinceMs)} · peak per bucket`)}`,
 	);
 
-	for (const provider of [...providers.keys()].sort((a, b) => a.localeCompare(b))) {
-		const accounts = providers.get(provider) ?? new Map<string, HistoryAccount>();
-		lines.push("");
-		lines.push(
-			`${chalk.bold.cyan(providerDisplayName(provider))} ${chalk.dim(`— ${accounts.size} ${accounts.size === 1 ? "account" : "accounts"}`)}`,
-		);
-		const sortedAccounts = [...accounts.values()].sort((a, b) => a.label.localeCompare(b.label));
-		const reports = provider === "openai-codex" ? sortedAccounts.map(historyIdentityReport) : undefined;
-		for (const [index, account] of sortedAccounts.entries()) {
-			const identity = reports
-				? formatQualifiedIdentity(reports[index], reports, account.label, redaction)
-				: chalk.bold(redaction?.get(account.label) ?? account.label);
-			lines.push(`  ${identity}`);
-			const labelWidth = [...account.series.values()].reduce((max, series) => Math.max(max, series.title.length), 0);
-			const sortedSeries = [...account.series.values()].sort((a, b) => a.title.localeCompare(b.title));
-			for (const series of sortedSeries) {
-				const fractions = series.entries
-					.map(entry => entry.usedFraction)
-					.filter((fraction): fraction is number => fraction !== undefined);
-				const latestEntry = series.entries[series.entries.length - 1];
-				const latestFraction = fractions.length > 0 ? fractions[fractions.length - 1] : undefined;
-				const peakFraction = fractions.length > 0 ? Math.max(...fractions) : undefined;
-				const status = historyStatus(latestFraction, latestEntry?.status);
-				const details: string[] = [];
-				if (latestFraction !== undefined) details.push(`latest ${(latestFraction * 100).toFixed(1)}%`);
-				if (peakFraction !== undefined) details.push(`peak ${(peakFraction * 100).toFixed(1)}%`);
-				details.push(`${series.entries.length} snapshot${series.entries.length === 1 ? "" : "s"}`);
-				lines.push(
-					`      ${STATUS_COLOR[status]("●")} ${series.title.padEnd(labelWidth)}  ${renderHistorySparkline(series.entries, sinceMs, nowMs)}  ${chalk.dim(details.join(" · "))}`,
+	each(
+		[...providers.keys()].sort((a, b) => a.localeCompare(b)),
+		provider => {
+			const accounts = providers.get(provider) ?? new Map<string, HistoryAccount>();
+			lines.push("");
+			lines.push(
+				`${chalk.bold.cyan(providerDisplayName(provider))} ${chalk.dim(`— ${accounts.size} ${accounts.size === 1 ? "account" : "accounts"}`)}`,
+			);
+			const sortedAccounts = [...accounts.values()].sort((a, b) => a.label.localeCompare(b.label));
+			const reports = provider === "openai-codex" ? sortedAccounts.map(historyIdentityReport) : undefined;
+			each(sortedAccounts.entries(), ([index, account]) => {
+				const identity = reports
+					? formatQualifiedIdentity(reports[index], reports, account.label, redaction)
+					: chalk.bold(redaction?.get(account.label) ?? account.label);
+				lines.push(`  ${identity}`);
+				const labelWidth = [...account.series.values()].reduce(
+					(max, series) => Math.max(max, series.title.length),
+					0,
 				);
-			}
-		}
-	}
+				const sortedSeries = [...account.series.values()].sort((a, b) => a.title.localeCompare(b.title));
+				each(sortedSeries, series => {
+					const fractions = series.entries
+						.map(entry => entry.usedFraction)
+						.filter((fraction): fraction is number => fraction !== undefined);
+					const latestEntry = series.entries[series.entries.length - 1];
+					const latestFraction = fractions.length > 0 ? fractions[fractions.length - 1] : undefined;
+					const peakFraction = fractions.length > 0 ? Math.max(...fractions) : undefined;
+					const status = historyStatus(latestFraction, latestEntry?.status);
+					const details: string[] = [];
+					if (latestFraction !== undefined) details.push(`latest ${(latestFraction * 100).toFixed(1)}%`);
+					if (peakFraction !== undefined) details.push(`peak ${(peakFraction * 100).toFixed(1)}%`);
+					details.push(`${series.entries.length} snapshot${series.entries.length === 1 ? "" : "s"}`);
+					lines.push(
+						`      ${STATUS_COLOR[status]("●")} ${series.title.padEnd(labelWidth)}  ${renderHistorySparkline(series.entries, sinceMs, nowMs)}  ${chalk.dim(details.join(" · "))}`,
+					);
+				});
+			});
+		},
+	);
 
 	return lines.join("\n");
 }
@@ -1244,9 +1304,9 @@ function collectOrgPolicyRejectedAccounts(
 			.map(block => [block.credentialId, block]),
 	);
 	const rejected: OrgPolicyRejectedAccount[] = [];
-	for (const { id, provider: rowProvider, credential } of oauthRows) {
+	each(oauthRows, ({ id, provider: rowProvider, credential }) => {
 		const block = blocks.get(id);
-		if (credential.type !== "oauth" || block?.providerKey !== `${rowProvider}:oauth`) continue;
+		if (credential.type !== "oauth" || block?.providerKey !== `${rowProvider}:oauth`) return;
 		const { email, accountId, projectId, enterpriseUrl, orgId, orgName } = credential;
 		rejected.push({
 			provider: rowProvider,
@@ -1261,7 +1321,7 @@ function collectOrgPolicyRejectedAccounts(
 			eligible: false,
 			blockedUntilMs: block.blockedUntilMs,
 		});
-	}
+	});
 	return rejected;
 }
 
@@ -1317,10 +1377,10 @@ function redactReportForJson(
 	let metadata = report.metadata;
 	if (metadata) {
 		metadata = { ...metadata };
-		for (const key of IDENTITY_METADATA_KEYS) {
-			const value = metadata[key];
-			if (typeof value === "string") metadata[key] = redaction.get(value) ?? value;
-		}
+		each(IDENTITY_METADATA_KEYS, key => {
+			const value = metadata![key];
+			if (typeof value === "string") metadata![key] = redaction.get(value) ?? value;
+		});
 	}
 	const limits = report.limits.map(limit => ({
 		...limit,
@@ -1352,7 +1412,7 @@ export function formatClientUsage(clients: ClientUsageClientSummary[], sinceMs: 
 	const lines: string[] = [];
 	lines.push(chalk.bold(`Per-client token burn since ${new Date(sinceMs).toISOString().slice(0, 10)}`));
 	const headers = ["app", "provider", "requests", "input", "output", "cache r", "cache w", "total", "est cost"];
-	for (const client of clients) {
+	each(clients, client => {
 		const label = client.hostname ?? client.installId;
 		const idNote = client.hostname ? ` · ${client.installId.slice(0, 8)}` : "";
 		const lastSeen = `last seen ${formatDuration(Math.max(0, nowMs - client.lastSeen))} ago`;
@@ -1360,7 +1420,7 @@ export function formatClientUsage(clients: ClientUsageClientSummary[], sinceMs: 
 		lines.push(`${chalk.cyan(label)}${chalk.dim(idNote)} ${chalk.dim(`· ${lastSeen}`)}`);
 		if (client.providers.length === 0) {
 			lines.push(chalk.dim("  no usage in this window"));
-			continue;
+			return;
 		}
 		const rows: string[][] = client.providers.map(usage => [
 			usage.app ?? "—",
@@ -1397,11 +1457,11 @@ export function formatClientUsage(clients: ClientUsageClientSummary[], sinceMs: 
 		const renderRow = (cells: string[]): string =>
 			`  ${cells.map((cell, column) => (column < 2 ? cell.padEnd(widths[column]) : cell.padStart(widths[column]))).join("  ")}`;
 		lines.push(chalk.dim(renderRow(headers)));
-		for (const [index, row] of rows.entries()) {
+		each(rows.entries(), ([index, row]) => {
 			const rendered = renderRow(row);
 			lines.push(index === rows.length - 1 ? chalk.bold(rendered) : rendered);
-		}
-	}
+		});
+	});
 	return lines.join("\n");
 }
 
@@ -1428,15 +1488,15 @@ interface OAuthIdentityKeyRow {
  */
 function collectOAuthIdentityKeys(authStorage: AuthStorage, provider: string | undefined): OAuthIdentityKeyRow[] {
 	const rows: OAuthIdentityKeyRow[] = [];
-	for (const { provider: rowProvider, credential } of authStorage.credentials.list(provider)) {
-		if (credential.type !== "oauth") continue;
+	each(authStorage.credentials.list(provider), ({ provider: rowProvider, credential }) => {
+		if (credential.type !== "oauth") return;
 		const identityKey = resolveCredentialIdentityKey(rowProvider, credential);
 		rows.push(
 			credential.orgName
 				? { provider: rowProvider, identityKey, orgName: credential.orgName }
 				: { provider: rowProvider, identityKey },
 		);
-	}
+	});
 	return rows;
 }
 
@@ -1445,18 +1505,18 @@ function formatOAuthIdentityKeys(rows: readonly OAuthIdentityKeyRow[]): string {
 	const width = Math.max(...rows.map(row => row.identityKey?.length ?? 0));
 	const lines: string[] = [];
 	let provider: string | undefined;
-	for (const row of rows) {
+	each(rows, row => {
 		if (row.provider !== provider) {
 			provider = row.provider;
 			lines.push(chalk.bold(provider));
 		}
 		if (row.identityKey === null) {
 			lines.push(chalk.dim("  (no identity key: no pool can name this account)"));
-			continue;
+			return;
 		}
 		const orgName = row.orgName ? sanitizeText(row.orgName.replace(/[\r\n\t]+/g, " ")) : undefined;
 		lines.push(orgName ? `  ${row.identityKey.padEnd(width)}  ${chalk.dim(orgName)}` : `  ${row.identityKey}`);
-	}
+	});
 	return lines.join("\n");
 }
 
@@ -1904,11 +1964,11 @@ export async function runUsageCommand(cmd: UsageCommandArgs): Promise<void> {
 				unreportedAccounts = unreportedAccounts.map(account => redactUsageAccountForJson(account, redaction));
 			}
 			const capacity: Record<string, ProviderWindowStat[]> = {};
-			for (const report of filteredReports) {
-				if (capacity[report.provider]) continue;
+			each(filteredReports, report => {
+				if (capacity[report.provider]) return;
 				const stats = computeProviderWindowStats(filteredReports.filter(peer => peer.provider === report.provider));
 				if (stats.length > 0) capacity[report.provider] = stats;
-			}
+			});
 			let disabledForJson = disabled;
 			if (redaction) {
 				disabledForJson = disabledForJson.map(summary => ({

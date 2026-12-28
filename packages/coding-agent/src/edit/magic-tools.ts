@@ -2,6 +2,7 @@ import { type } from "@oh-my-pi/omptype";
 import type { Tool } from "@oh-my-pi/pi-ai";
 import { fileLines, numberedLines } from "./magic-view";
 import { normalizeToLF } from "./normalize";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const MAX_READ_LINES = 160;
 const MAX_TEXT_CHARS = 8_000;
@@ -61,7 +62,16 @@ export function spliceReplacement(text: string, edit: AppliedReplace, onMatch?: 
 /** Count pre-edit newlines before `offset` to report a 1-based line number. */
 function lineNumberAt(text: string, offset: number): number {
 	let line = 1;
-	for (let nl = text.indexOf("\n"); nl >= 0 && nl < offset; nl = text.indexOf("\n", nl + 1)) line++;
+	{
+		let nl = text.indexOf("\n");
+		const spin = (budget: number): Break | undefined => {
+			if (!(nl >= 0 && nl < offset)) return BREAK;
+			line++;
+			nl = text.indexOf("\n", nl + 1);
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
 	return line;
 }
 
@@ -106,10 +116,24 @@ function whitespaceLead(text: string, old: string): string | undefined {
 	const lines = fileLines(text);
 	let offset = 0;
 	let from = 0;
-	for (let i = 0; i < lines.length; i++) {
-		offset += lines[i].replace(/\s+/g, "").length;
-		if (from === 0 && offset > at) from = i + 1;
-		if (offset >= at + compact.length) return draftAnchor(lines, from, i + 1);
+	{
+		let cursor = 0;
+		const spin2 = (i: number, budget2: number): Returned<string | undefined> | Break | undefined => {
+			if (!(i < lines.length)) return BREAK;
+			offset += lines[i].replace(/\s+/g, "").length;
+			if (from === 0 && offset > at) from = i + 1;
+			if (offset >= at + compact.length) return returning(draftAnchor(lines, from, i + 1));
+
+			if (budget2 === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget2 - 1);
+		};
+		{
+			const walked = unfold(() => spin2(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return undefined;
 }
@@ -141,9 +165,15 @@ function replaceAllWithLocations(text: string, step: AppliedReplace): { content:
 	const content = spliceReplacement(text, step, offset => {
 		count++;
 		if (lines.length > MAX_REPLACE_MATCH_LINES) return;
-		while (newline >= 0 && newline < offset) {
-			line++;
-			newline = text.indexOf("\n", newline + 1);
+		{
+			const spin3 = (budget3: number): Break | undefined => {
+				if (!(newline >= 0 && newline < offset)) return BREAK;
+				line++;
+				newline = text.indexOf("\n", newline + 1);
+
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			};
+			unfold(() => spin3(64));
 		}
 		if (lines.at(-1) !== line) lines.push(line);
 	});
@@ -164,19 +194,41 @@ function replacementPreview(content: string, step: AppliedReplace): string {
 	const cropped = at - editedLineStart > MAX_REPLACE_PREVIEW_CHARS / 2;
 	let from = cropped ? at - MAX_REPLACE_PREVIEW_CHARS / 4 : editedLineStart;
 	let first = line - 1;
-	for (let i = 0; i < REPLACE_CONTEXT_LINES && from > 0 && !cropped; i++) {
-		const previous = from > 1 ? content.lastIndexOf("\n", from - 2) + 1 : 0;
-		if (editedLineStart - previous > MAX_REPLACE_PREVIEW_CHARS / 3) break;
-		from = previous;
-		first--;
+	{
+		let cursor2 = 0;
+		const spin4 = (i: number, budget4: number): Break | undefined => {
+			if (!(i < REPLACE_CONTEXT_LINES && from > 0 && !cropped)) return BREAK;
+			const previous = from > 1 ? content.lastIndexOf("\n", from - 2) + 1 : 0;
+			if (editedLineStart - previous > MAX_REPLACE_PREVIEW_CHARS / 3) return BREAK;
+			from = previous;
+			first--;
+
+			if (budget4 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin4(i + 1, budget4 - 1);
+		};
+		unfold(() => spin4(cursor2, 64));
 	}
 	let to = from;
 	let after = 0;
 	const limit = Math.min(content.length, from + MAX_REPLACE_PREVIEW_CHARS + 1);
-	for (let i = 0; i < MAX_REPLACE_PREVIEW_LINES && to < limit; i++) {
-		if (to > at && to >= at + replacement.length && after++ >= REPLACE_CONTEXT_LINES) break;
-		const newline = content.indexOf("\n", to);
-		to = newline < 0 ? limit : Math.min(newline + 1, limit);
+	{
+		let cursor3 = 0;
+		const spin5 = (i: number, budget5: number): Break | undefined => {
+			if (!(i < MAX_REPLACE_PREVIEW_LINES && to < limit)) return BREAK;
+			if (to > at && to >= at + replacement.length && after++ >= REPLACE_CONTEXT_LINES) return BREAK;
+			const newline = content.indexOf("\n", to);
+			to = newline < 0 ? limit : Math.min(newline + 1, limit);
+
+			if (budget5 === 0) {
+				cursor3 = i + 1;
+				return;
+			}
+			return spin5(i + 1, budget5 - 1);
+		};
+		unfold(() => spin5(cursor3, 64));
 	}
 	const lines = fileLines(content.slice(from, to));
 	if (cropped && lines.length > 0) lines[0] = `…${lines[0]}`;
@@ -240,15 +292,38 @@ export function searchBuffer(text: string, args: Record<string, unknown>): { tex
 	const lines = fileLines(text);
 	const matches: string[] = [];
 	let total = 0;
-	for (let i = 0; i < lines.length; i++) {
-		const line = lines[i];
-		const at = line.indexOf(input.query);
-		if (at < 0) continue;
-		total++;
-		if (matches.length >= MAX_SEARCH_HITS) continue;
-		const from = Math.max(0, at - 100);
-		const to = Math.min(line.length, from + 300);
-		matches.push(`${i + 1}│${from > 0 ? "…" : ""}${line.slice(from, to)}${to < line.length ? "…" : ""}`);
+	{
+		let cursor4 = 0;
+		const spin6 = (i: number, budget6: number): Break | undefined => {
+			if (!(i < lines.length)) return BREAK;
+			const line = lines[i];
+			const at = line.indexOf(input.query);
+			if (at < 0) {
+				if (budget6 === 0) {
+					cursor4 = i + 1;
+					return;
+				}
+				return spin6(i + 1, budget6 - 1);
+			}
+			total++;
+			if (matches.length >= MAX_SEARCH_HITS) {
+				if (budget6 === 0) {
+					cursor4 = i + 1;
+					return;
+				}
+				return spin6(i + 1, budget6 - 1);
+			}
+			const from = Math.max(0, at - 100);
+			const to = Math.min(line.length, from + 300);
+			matches.push(`${i + 1}│${from > 0 ? "…" : ""}${line.slice(from, to)}${to < line.length ? "…" : ""}`);
+
+			if (budget6 === 0) {
+				cursor4 = i + 1;
+				return;
+			}
+			return spin6(i + 1, budget6 - 1);
+		};
+		unfold(() => spin6(cursor4, 64));
 	}
 	return { text: total ? `${total} matches:\n${matches.join("\n")}` : "No matches." };
 }
@@ -262,9 +337,20 @@ export function diagnoseBufferSyntax(
 ): string {
 	let draft = original;
 	let lastGood = -1;
-	for (let i = 0; i + 1 < applied.length; i++) {
-		draft = spliceReplacement(draft, applied[i]);
-		if (parses(draft)) lastGood = i;
+	{
+		let cursor5 = 0;
+		const spin7 = (i: number, budget7: number): Break | undefined => {
+			if (!(i + 1 < applied.length)) return BREAK;
+			draft = spliceReplacement(draft, applied[i]);
+			if (parses(draft)) lastGood = i;
+
+			if (budget7 === 0) {
+				cursor5 = i + 1;
+				return;
+			}
+			return spin7(i + 1, budget7 - 1);
+		};
+		unfold(() => spin7(cursor5, 64));
 	}
 	const step = applied[lastGood + 1];
 	const lines = fileLines(working);

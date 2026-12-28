@@ -9,6 +9,7 @@ import type { GhToolDetails } from "./details/github";
 import type { GhLabel, GhUser } from "./gh-types";
 import { ToolError } from "./tool-errors";
 import { toolResult } from "./tool-result";
+import { type Returned, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 function normalizeNewlinesAndTabs(value: string | null | undefined): string {
 	return (value ?? "").replaceAll("\r\n", "\n").replaceAll("\r", "\n").replaceAll("\t", "    ");
@@ -173,8 +174,11 @@ async function unrelatedOrigin(cwd: string, picked: string, signal?: AbortSignal
 	const outranksOrigin = (name: string) => ["upstream", "github"].includes(name.toLowerCase());
 	if (!remotes.includes("origin") || !remotes.some(outranksOrigin)) return undefined;
 	// `gh repo set-default` marks the chosen remote `gh-resolved`.
-	for (const name of remotes) {
-		if (await repository.configGet(`remote.${name}.gh-resolved`, signal)) return undefined;
+	{
+		const walked = await firstAsync(remotes, async (name): Promise<Returned<string | undefined> | undefined> => {
+			if (await repository.configGet(`remote.${name}.gh-resolved`, signal)) return returning(undefined);
+		});
+		if (walked) return walked.value;
 	}
 	const origin = await viewOriginRepo(repository, cwd, signal);
 	if (!origin || githubRepoSlugEquals(origin.repo, picked)) return undefined;

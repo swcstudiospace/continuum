@@ -9,6 +9,7 @@ import type {
 } from "puppeteer-core";
 import { puppeteerTimeoutError } from "./launch";
 import { isNavigatedContextError } from "./navigation";
+import { BREAK, each, eachAsync, forInKeys, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Root node Puppeteer passes to a custom query handler (the document for page-level queries). */
 type QueryNode = Parameters<NonNullable<CustomQueryHandler["queryAll"]>>[0];
@@ -39,8 +40,8 @@ export function queryByLabel(node: QueryNode, selector: string): Element[] {
 			result.push(element);
 		}
 	};
-	for (const label of root.querySelectorAll("label")) {
-		if (!matches(label.textContent)) continue;
+	Array.from(root.querySelectorAll("label")).forEach(label => {
+		if (!matches(label.textContent)) return;
 		const htmlFor = label.getAttribute("for");
 		if (htmlFor) {
 			const target = label.ownerDocument?.getElementById(htmlFor) ?? null;
@@ -56,17 +57,17 @@ export function queryByLabel(node: QueryNode, selector: string): Element[] {
 			) as unknown as Element | null;
 			add(control);
 		}
-	}
-	for (const element of elements) {
+	});
+	elements.forEach(element => {
 		if (matches(element.getAttribute("aria-label"))) add(element);
 		const labelledBy = element.getAttribute("aria-labelledby");
-		if (!labelledBy) continue;
+		if (!labelledBy) return;
 		const labelText = labelledBy
 			.split(/\s+/)
 			.map(id => element.ownerDocument?.getElementById(id)?.textContent ?? "")
 			.join(" ");
 		if (matches(labelText)) add(element);
-	}
+	});
 	return result;
 }
 
@@ -142,13 +143,22 @@ function queryByShownText(node: QueryNode, selector: string): Element[] {
 				element.ownerDocument.defaultView.getComputedStyle(child).getPropertyValue("display") === "table-cell",
 		);
 	// `innerText` stops at shadow roots, so every element is visited for its own; text is read only below a match.
+	// Calls `step` until it returns false, on a flat stack however many siblings there are.
+	const repeat = (step: () => boolean): void => {
+		const next = (): IteratorResult<number> => (step() ? { done: false, value: 0 } : { done: true, value: 0 });
+		Array.from({ [Symbol.iterator]: () => ({ next }) });
+	};
 	const visit = (root: QueryNode, within: boolean): boolean => {
 		const element = isElement(root) ? root : undefined;
 		const shown = !element || (within && shows(element));
 		let found = false;
-		for (let child: QueryNode | null = root.firstChild; child; child = child.nextSibling) {
+		let child: QueryNode | null = root.firstChild;
+		repeat(() => {
+			if (!child) return false;
 			if (isElement(child) && visit(child, shown)) found = true;
-		}
+			child = child.nextSibling;
+			return true;
+		});
 		if (element?.shadowRoot && visit(element.shadowRoot, true)) found = true;
 		if (found || !element || !shown || joinsCells(element)) return found;
 		result.push(element);
@@ -194,7 +204,8 @@ export function roleRules(): RoleRules {
 		return node.parentElement ?? node.getRootNode().host ?? null;
 	};
 	const isScoped = (element: Element, includeMain: boolean): boolean => {
-		for (let parent = parentAcrossShadowRoot(element); parent; parent = parentAcrossShadowRoot(parent)) {
+		const scopedFrom = (parent: Element | null): boolean => {
+			if (!parent) return false;
 			const explicit = parent.getAttribute("role")?.trim().split(/\s+/)[0]?.toLowerCase();
 			if (!explicit && parent.tagName.toLowerCase() === "section") return true;
 			// Browser ancestors have the same element interface as the queried node.
@@ -208,8 +219,9 @@ export function roleRules(): RoleRules {
 			) {
 				return true;
 			}
-		}
-		return false;
+			return scopedFrom(parentAcrossShadowRoot(parent));
+		};
+		return scopedFrom(parentAcrossShadowRoot(element));
 	};
 	const computeImplicitRole = (element: Element): string | null => {
 		const tag = element.tagName.toLowerCase();
@@ -357,18 +369,18 @@ export function roleRules(): RoleRules {
 	): string => {
 		let text = "";
 		const walk = (element: Pick<Element, "childNodes">, visibility: unknown): void => {
-			for (const child of Array.from(element.childNodes)) {
+			Array.from(element.childNodes).forEach(child => {
 				// 3 = Node.TEXT_NODE, 1 = Node.ELEMENT_NODE
 				if (child.nodeType === 3 && (visibility === "visible" || visibility === "any")) {
 					text += child.nodeValue ?? "";
 				}
-				if (child.nodeType !== 1 || child === skip) continue;
+				if (child.nodeType !== 1 || child === skip) return;
 				const childElement = child as Element;
 				const tag = childElement.tagName.toLowerCase();
-				if (["script", "style", "template", "noscript"].includes(tag)) continue;
-				if (visibility !== "any" && childElement.getAttribute("aria-hidden") === "true") continue;
+				if (["script", "style", "template", "noscript"].includes(tag)) return;
+				if (visibility !== "any" && childElement.getAttribute("aria-hidden") === "true") return;
 				const style = getComputedStyle(childElement);
-				if (style.display === "none" && visibility !== "any") continue;
+				if (style.display === "none" && visibility !== "any") return;
 				const gap = style.display === "inline" || style.display === "contents" ? "" : " ";
 				const shown = visibility === "any" || style.visibility === "visible";
 				const label = normalizeSpace(childElement.getAttribute("aria-label") ?? "");
@@ -423,7 +435,7 @@ export function roleRules(): RoleRules {
 					walk(slotted ?? host.shadowRoot ?? childElement, visibility === "any" ? "any" : style.visibility);
 				}
 				text += gap;
-			}
+			});
 		};
 		walk(start.shadowRoot ?? start, visibility);
 		return text;
@@ -470,8 +482,9 @@ export function roleRules(): RoleRules {
 						// has no box of its own, so the nearest ancestor with one decides whether it is rendered.
 						const targetStyle = getComputedStyle(target);
 						// Browser ancestors have the same element interface as the target.
-						let box = target as Element | null;
-						while (box && getComputedStyle(box).display === "contents") box = box.parentElement as Element | null;
+						const boxed = (el: Element | null): Element | null =>
+							el && getComputedStyle(el).display === "contents" ? boxed(el.parentElement as Element | null) : el;
+						const box = boxed(target as Element | null);
 						const rendered = box as unknown as { checkVisibility?: () => boolean } | null;
 						const hidden =
 							targetStyle.visibility !== "visible" ||
@@ -568,11 +581,11 @@ export function roleRules(): RoleRules {
 		const exact = flagInQuotes || parsed[5]?.toLowerCase() === "exact";
 		const elements: Element[] = [];
 		const visit = (scope: QueryRoot): void => {
-			for (const element of Array.from(scope.querySelectorAll("*"))) {
+			Array.from(scope.querySelectorAll("*")).forEach(element => {
 				elements.push(element);
 				const shadow = (element as unknown as { shadowRoot?: QueryRoot | null }).shadowRoot;
 				if (shadow) visit(shadow);
-			}
+			});
 		};
 		// A shadow host is searched through its own shadow tree too.
 		const rootShadow = (node as unknown as { shadowRoot?: QueryRoot | null }).shadowRoot;
@@ -771,10 +784,10 @@ function collectCandidates(root: unknown, selector: string, includeDocument: boo
 	type Candidate = Scope & { localName: string; matches(selector: string): boolean };
 	const found: Scope[] = [];
 	const visit = (scope: Scope): void => {
-		for (const element of scope.querySelectorAll("*")) {
+		Array.from(scope.querySelectorAll("*")).forEach(element => {
 			if (element.localName.includes("-") || element.matches(selector)) found.push(element);
 			if (element.shadowRoot) visit(element.shadowRoot);
-		}
+		});
 	};
 	const scope = root as Scope;
 	if (includeDocument && scope.nodeType === 9) found.push(scope);
@@ -806,70 +819,72 @@ async function queryRoleInAXTree(root: ElementHandle, query: RoleQuery, limit: n
 	try {
 		const count = await list.evaluate(found => found.length);
 		let batch = limit === 1 ? ROLE_PROBE_FIRST : ROLE_PROBE_MAX;
-		for (
+		{
 			let next = 0;
-			next < count && matches.length < limit;
-			next += batch, batch = Math.min(batch * 2, ROLE_PROBE_MAX)
-		) {
-			const slice = await list.evaluateHandle((found, start, end) => found.slice(start, end), next, next + batch);
-			const probed: ElementHandle[] = [];
-			try {
-				for (const property of (await slice.getProperties()).values()) {
-					const element = property.asElement();
-					if (element) probed.push(element);
-					else await property.dispose();
-				}
-			} finally {
-				await slice.dispose();
-			}
-			let probeFailed = false;
-			const nodes = await Promise.all(
-				probed.map(candidate =>
-					client
-						.send("Accessibility.getPartialAXTree", {
-							objectId: candidate.remoteObject().objectId,
-							fetchRelatives: false,
-						})
-						// A candidate the page removed meanwhile matches nothing.
-						.then(
-							({ nodes }) => nodes[0],
-							() => {
-								probeFailed = true;
-								return undefined;
-							},
-						),
-				),
-			);
-			if (probeFailed) {
+			await unfoldAsync(async () => {
+				if (!(next < count && matches.length < limit)) return BREAK;
+				const slice = await list.evaluateHandle((found, start, end) => found.slice(start, end), next, next + batch);
+				const probed: ElementHandle[] = [];
 				try {
-					// A removed candidate may be skipped, but a replaced document must reach the navigation retry.
-					await root.evaluate(() => undefined);
-				} catch (error) {
-					await Promise.all(probed.map(candidate => candidate.dispose()));
-					throw error;
+					await eachAsync((await slice.getProperties()).values(), async property => {
+						const element = property.asElement();
+						if (element) probed.push(element);
+						else await property.dispose();
+					});
+				} finally {
+					await slice.dispose();
 				}
-			}
-			const rejected: ElementHandle[] = [];
-			for (const [index, candidate] of probed.entries()) {
-				const node = nodes[index];
-				let matched =
-					matches.length < limit &&
-					node !== undefined &&
-					// Chrome spells roles outside ARIA in CamelCase (`DescriptionList`), as `observe()` shows them.
-					reported.includes(String(node.role?.value ?? "").toLowerCase()) &&
-					(!node.ignored ||
-						(role === "none" &&
-							(node.ignoredReasons ?? []).every(reason => lookup(PRESENTATIONAL_REASONS, reason.name))));
-				if (matched && query.name !== undefined) {
-					const name = String(node!.name?.value ?? "")
-						.replace(/\s+/g, " ")
-						.trim()
-						.toLowerCase();
-					matched = query.exact ? name === query.name : name.includes(query.name);
+				let probeFailed = false;
+				const nodes = await Promise.all(
+					probed.map(candidate =>
+						client
+							.send("Accessibility.getPartialAXTree", {
+								objectId: candidate.remoteObject().objectId,
+								fetchRelatives: false,
+							})
+							// A candidate the page removed meanwhile matches nothing.
+							.then(
+								({ nodes }) => nodes[0],
+								() => {
+									probeFailed = true;
+									return undefined;
+								},
+							),
+					),
+				);
+				if (probeFailed) {
+					try {
+						// A removed candidate may be skipped, but a replaced document must reach the navigation retry.
+						await root.evaluate(() => undefined);
+					} catch (error) {
+						await Promise.all(probed.map(candidate => candidate.dispose()));
+						throw error;
+					}
 				}
-				(matched ? matches : rejected).push(candidate);
-			}
-			await Promise.all(rejected.map(candidate => candidate.dispose()));
+				const rejected: ElementHandle[] = [];
+				each(probed.entries(), ([index, candidate]) => {
+					const node = nodes[index];
+					let matched =
+						matches.length < limit &&
+						node !== undefined &&
+						// Chrome spells roles outside ARIA in CamelCase (`DescriptionList`), as `observe()` shows them.
+						reported.includes(String(node.role?.value ?? "").toLowerCase()) &&
+						(!node.ignored ||
+							(role === "none" &&
+								(node.ignoredReasons ?? []).every(reason => lookup(PRESENTATIONAL_REASONS, reason.name))));
+					if (matched && query.name !== undefined) {
+						const name = String(node!.name?.value ?? "")
+							.replace(/\s+/g, " ")
+							.trim()
+							.toLowerCase();
+						matched = query.exact ? name === query.name : name.includes(query.name);
+					}
+					(matched ? matches : rejected).push(candidate);
+				});
+				await Promise.all(rejected.map(candidate => candidate.dispose()));
+
+				((next += batch), (batch = Math.min(batch * 2, ROLE_PROBE_MAX)));
+			});
 		}
 	} catch (error) {
 		await Promise.all(matches.map(match => match.dispose()));
@@ -901,37 +916,40 @@ async function waitForRole(
 	const pending = (async () => {
 		const element = "frame" in elementOrFrame ? await realm.adoptHandle(elementOrFrame) : null;
 		try {
-			while (true) {
-				signal?.throwIfAborted();
-				let found: ElementHandle | undefined;
-				try {
-					// A navigation replaces the document, so read it anew on each poll.
-					const root = element ?? ((await realm.evaluateHandle(() => document)) as unknown as ElementHandle);
+			return (
+				await unfoldAsync(async () => {
+					signal?.throwIfAborted();
+					let found: ElementHandle | undefined;
 					try {
-						[found] = await queryRoleInAXTree(root, query, 1);
-					} finally {
-						if (root !== element) await root.dispose();
-					}
-					const documentRoot =
-						found &&
-						query.role === "rootwebarea" &&
-						(visible || hidden) &&
-						(await found.evaluate(node => node.nodeType === 9));
-					if (found && !hidden && (!visible || documentRoot || (await found.isVisible()))) return found;
-					if (hidden && (!found || (!documentRoot && (await found.isHidden())))) {
+						// A navigation replaces the document, so read it anew on each poll.
+						const root = element ?? ((await realm.evaluateHandle(() => document)) as unknown as ElementHandle);
+						try {
+							[found] = await queryRoleInAXTree(root, query, 1);
+						} finally {
+							if (root !== element) await root.dispose();
+						}
+						const documentRoot =
+							found &&
+							query.role === "rootwebarea" &&
+							(visible || hidden) &&
+							(await found.evaluate(node => node.nodeType === 9));
+						if (found && !hidden && (!visible || documentRoot || (await found.isVisible())))
+							return returning(found);
+						if (hidden && (!found || (!documentRoot && (await found.isHidden())))) {
+							await found?.dispose();
+							return returning(null);
+						}
+					} catch (error) {
 						await found?.dispose();
-						return null;
+						// A replaced document leaves nothing to report until the next poll.
+						if (element || !isNavigatedContextError(error)) throw error;
 					}
-				} catch (error) {
 					await found?.dispose();
-					// A replaced document leaves nothing to report until the next poll.
-					if (element || !isNavigatedContextError(error)) throw error;
-				}
-				await found?.dispose();
-				const remaining = deadline - Date.now();
-				if (remaining <= 0) throw timeoutError;
-				await sleepLong(Math.min(ROLE_POLL_MS, remaining), signal);
-			}
+					const remaining = deadline - Date.now();
+					if (remaining <= 0) throw timeoutError;
+					await sleepLong(Math.min(ROLE_POLL_MS, remaining), signal);
+				})
+			).value;
 		} finally {
 			await element?.dispose();
 		}
@@ -971,21 +989,23 @@ interface PageTextQueries {
 export function registerSemanticQueryHandlers(puppeteer: typeof PuppeteerInstance): void {
 	const Puppeteer = puppeteer.constructor as typeof PuppeteerClass;
 	const registered = new Set(Puppeteer.customQueryHandlerNames());
-	for (const name in SEMANTIC_QUERY_HANDLERS) {
+	each(forInKeys(SEMANTIC_QUERY_HANDLERS), name => {
 		const queryAll = SEMANTIC_QUERY_HANDLERS[name as keyof typeof SEMANTIC_QUERY_HANDLERS];
 		if (!registered.has(name)) Puppeteer.registerCustomQueryHandler(name, { queryAll });
-	}
+	});
 	const registry = Reflect.get(Puppeteer, "customQueryHandlers") as QueryHandlerRegistry;
 	if (!registered.has("text")) {
 		Puppeteer.registerCustomQueryHandler("text", { queryAll: queryByShownText });
 		Object.assign(registry.get("text")!, {
 			*querySelectorAll(node: QueryNode, selector: string, util: PageTextQueries): Iterable<Element> {
-				let found = false;
-				for (const element of util.textQuerySelectorAll(node, selector)) {
-					found = true;
-					yield element;
+				const matches = util.textQuerySelectorAll(node, selector)[Symbol.iterator]();
+				const head = matches.next();
+				if (head.done) {
+					yield* util.customQuerySelectors.get("text").querySelectorAll(node, selector);
+					return;
 				}
-				if (!found) yield* util.customQuerySelectors.get("text").querySelectorAll(node, selector);
+				yield head.value;
+				yield* { [Symbol.iterator]: () => matches };
 			},
 			// Puppeteer derives the single match from `querySelectorAll`.
 			querySelector: undefined,

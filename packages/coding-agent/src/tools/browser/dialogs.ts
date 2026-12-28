@@ -1,5 +1,6 @@
 import type { Dialog, Frame, Page } from "puppeteer-core";
 import { ToolError } from "../tool-errors";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Automatic JavaScript-dialog policy. */
 export type DialogPolicy = "accept" | "dismiss";
@@ -147,7 +148,9 @@ export class RuntimeDialogController {
 			}
 			this.#pending = dialog;
 			const state = this.state();
-			for (const notify of this.#waiters) notify(state);
+			each(this.#waiters, notify => {
+				notify(state);
+			});
 		});
 	};
 

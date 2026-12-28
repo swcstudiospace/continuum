@@ -7,6 +7,7 @@ import { type AnySetting, lookup } from "../config/registry";
 import { Settings, settings } from "../config/settings";
 import { initXdg } from "./commands/init-xdg";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 export type ConfigAction = "list" | "get" | "set" | "reset" | "path" | "init-xdg";
 
@@ -70,7 +71,9 @@ function typeDisplay(setting: AnySetting): string {
 /** Value `setting` holds in a raw settings layer, without defaults or other layers. */
 function layerValue(layer: unknown, setting: AnySetting): unknown {
 	let value = layer;
-	for (const segment of setting.segments) value = isRecord(value) ? value[segment] : undefined;
+	each(setting.segments, segment => {
+		value = isRecord(value) ? value[segment] : undefined;
+	});
 	return value;
 }
 
@@ -87,17 +90,17 @@ function writeStdout(text: string): Promise<void> {
 async function printEntries(entries: [AnySetting, unknown][], json: boolean | undefined): Promise<void> {
 	if (json) {
 		const result: Record<string, { value?: unknown; redacted?: true; type: string; description: string }> = {};
-		for (const [setting, value] of entries) {
+		each(entries, ([setting, value]) => {
 			const meta = { type: setting.type, description: setting.ui?.description ?? "" };
 			result[setting.id] = isRedacted(setting, value) ? { redacted: true, ...meta } : { value, ...meta };
-		}
+		});
 		await writeStdout(`${JSON.stringify(result, null, 2)}\n`);
 		return;
 	}
-	for (const [setting, value] of entries) {
+	each(entries, ([setting, value]) => {
 		const valueStr = isRedacted(setting, value) ? REDACTED : formatValue(value);
 		console.log(`  ${chalk.white(setting.id)} = ${valueStr} ${chalk.dim(typeDisplay(setting))}`);
-	}
+	});
 }
 
 export async function runConfigCommand(cmd: ConfigCommandArgs): Promise<void> {
@@ -134,11 +137,14 @@ async function handleList(json: boolean | undefined): Promise<void> {
 
 	console.log(chalk.bold("Settings:\n"));
 	const groups = Map.groupBy(entries, ([setting]) => setting.ui?.tab ?? "internal");
-	for (const group of [...groups.keys()].sort((a, b) => a.localeCompare(b))) {
-		console.log(chalk.bold.blue(`[${group}]`));
-		await printEntries(groups.get(group) ?? [], false);
-		console.log("");
-	}
+	await eachAsync(
+		[...groups.keys()].sort((a, b) => a.localeCompare(b)),
+		async group => {
+			console.log(chalk.bold.blue(`[${group}]`));
+			await printEntries(groups.get(group) ?? [], false);
+			console.log("");
+		},
+	);
 }
 
 /**
@@ -149,10 +155,10 @@ async function handleList(json: boolean | undefined): Promise<void> {
 async function handleListLayer(scope: ConfigScope, json: boolean | undefined): Promise<void> {
 	const layer = scope === "project" ? settings.getProjectSettings() : settings.getGlobalSettings();
 	const entries: [AnySetting, unknown][] = [];
-	for (const setting of orderedSettings()) {
+	each(orderedSettings(), setting => {
 		const value = layerValue(layer, setting);
 		if (value !== undefined) entries.push([setting, value]);
-	}
+	});
 	if (!json) console.log(chalk.bold(`Settings in the ${scope} layer:\n`));
 	await printEntries(entries, json);
 }

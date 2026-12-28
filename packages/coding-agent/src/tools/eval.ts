@@ -69,6 +69,7 @@ import { cfgTaskMaxRecursionDepth, perCallModelEnabled } from "../task/settings"
 import { getPerCallModelAdvertisement } from "../task/model-approval";
 import { shapeToolResult } from "../spotlight";
 import { cfgToolsMaxTimeout } from "./settings";
+import { BREAK, each, eachAsync, first, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Language tokens the eval tool accepts, in stable display order. */
 type EvalLanguageToken = "py" | "js";
@@ -142,13 +143,13 @@ export function getEvalToolDescription(options: EvalToolDescriptionOptions = {})
 	const definitions: EvalToolDescriptionOptions["preludes"] = options.inlineTopics
 		? options.preludes?.map(({ name, documentation, summary, topics }) => ({ name, documentation, summary, topics }))
 		: options.preludes;
-	for (const prelude of definitions ?? []) {
+	each(definitions ?? [], prelude => {
 		const summary = evalPreludeSummary(prelude);
-		if (summary === undefined) continue;
+		if (summary === undefined) return;
 		// Without `read` every topic is inlined in full, so a first-call guide changes nothing there.
 		const firstCall = options.firstCallGuides && !options.inlineTopics && hasEvalPreludeGuide(prelude);
 		(firstCall ? firstCallPreludes : preludes).push({ name: prelude.name, summary });
-	}
+	});
 	const inlineTopics = options.inlineTopics ? getEvalDocTopics({ ...options, preludes: definitions }) : undefined;
 	const description = prompt.doc(evalDescription, {
 		...evalTemplateContext(options),
@@ -157,7 +158,9 @@ export function getEvalToolDescription(options: EvalToolDescriptionOptions = {})
 		toolNames: options.toolNames,
 		inlineTopics: inlineTopics !== undefined,
 	});
-	for (const name in inlineTopics) description.block("inlineTopics").append(inlineTopics[name]);
+	each(forInKeys(inlineTopics), name => {
+		description.block("inlineTopics").append(inlineTopics![name]);
+	});
 	return description.render();
 }
 
@@ -606,12 +609,12 @@ export class EvalTool implements AgentTool<typeof evalSchema> {
 			};
 			if (backgroundJobIds) {
 				let backgroundJobs: { id: string; label: string }[] | undefined;
-				for (const id of backgroundJobIds) {
+				each(backgroundJobIds, id => {
 					const job = session.asyncJobManager?.getJob(id);
 					if (job?.type === "bash" && job.status === "running") {
 						(backgroundJobs ??= []).push({ id, label: job.label });
 					}
-				}
+				});
 				if (backgroundJobs) details.backgroundJobs = backgroundJobs;
 			}
 			if (live && images.length > 0) details.images = images;
@@ -683,9 +686,9 @@ export class EvalTool implements AgentTool<typeof evalSchema> {
 							if (typeof event.shellJobNotice === "string") shellNotices.push(event.shellJobNotice);
 							// Display events are bounded; recovery must keep handles from earlier bridge calls too.
 							if (Array.isArray(event.backgroundJobIds)) {
-								for (const id of event.backgroundJobIds) {
+								each(event.backgroundJobIds, id => {
 									if (typeof id === "string") (backgroundJobIds ??= new Set()).add(id);
-								}
+								});
 							}
 						}
 						if (event.op === "log" && journal) journal.push(`${String(event.message ?? "")}\n`);
@@ -705,12 +708,12 @@ export class EvalTool implements AgentTool<typeof evalSchema> {
 			const cellViews = keptViews(result.displayOutputs);
 			const imageNotes: string[] = [];
 			let loggedLines = 0;
-			for (const output of result.displayOutputs) {
+			await eachAsync(result.displayOutputs, async output => {
 				if (output.type === "image") {
 					// Computer frames keep their native input coordinate space: no display resizing.
 					if (output.detail === "original") {
 						images.push(output);
-						continue;
+						return;
 					}
 					const resized = await resizeImage(output, { excludeWebP });
 					images.push({
@@ -730,7 +733,7 @@ export class EvalTool implements AgentTool<typeof evalSchema> {
 					// Kept on the cell only: a call-level copy doubled every persisted event.
 					recordStatusEvent(cellStatus, resolveStatusEvent(output.event));
 				}
-			}
+			});
 
 			const runtimeOutput = result.output.trim();
 			const stdoutTrimmed =
@@ -784,9 +787,9 @@ export class EvalTool implements AgentTool<typeof evalSchema> {
 
 			// A cell need not print sh()'s return value. Its new jobs must still be addressable
 			// from the cell result, without repeating a notice the caller did print.
-			for (const promoted of shellNotices) {
+			each(shellNotices, promoted => {
 				if (!outputText.includes(promoted)) outputText += `\n\n${promoted}`;
-			}
+			});
 			const summary = summarizeFinal(cellOutput, await finalizeOutput());
 			const details = buildDetails(false);
 			// Transcripts draw changed files only after the settled cell.
@@ -842,24 +845,24 @@ function buildBackgroundStartResult(
 function keptViews(outputs: readonly EvalDisplayOutput[]): EvalViewEntry[] {
 	const sized: { entry: EvalViewEntry; small: boolean; site?: string; chars: number }[] = [];
 	const sites = new Set<string>();
-	for (const output of outputs) {
-		if (output.type !== "view") continue;
+	each(outputs, output => {
+		if (output.type !== "view") return;
 		const chars = JSON.stringify(output.view).length;
-		if (chars > MAX_VIEW_JSON_CHARS) continue;
+		if (chars > MAX_VIEW_JSON_CHARS) return;
 		const text = sanitizeText(output.text).trim();
-		if (!text) continue;
+		if (!text) return;
 		const small = output.small === true;
 		sized.push({ entry: { text, view: output.view }, small, site: output.site, chars });
 		if (!small && output.site !== undefined) sites.add(output.site);
-	}
+	});
 	const kept: EvalViewEntry[] = [];
 	let budget = MAX_CELL_VIEW_JSON_CHARS;
-	for (const { entry, small, site, chars } of sized) {
-		if (small && (site === undefined || !sites.has(site))) continue;
+	first(sized, ({ entry, small, site, chars }) => {
+		if (small && (site === undefined || !sites.has(site))) return;
 		budget -= chars;
-		if (budget < 0) break;
+		if (budget < 0) return BREAK;
 		kept.push(entry);
-	}
+	});
 	return kept;
 }
 

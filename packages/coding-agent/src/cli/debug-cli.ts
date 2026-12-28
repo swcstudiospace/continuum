@@ -17,6 +17,7 @@ import {
 	validateProfileSeconds,
 } from "../debug/debug-request";
 import { writeFileAtomically } from "../utils/atomic-file";
+import { type Break, type Returned, BREAK, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Wait for a non-profile action, and beyond the window for `profile`, when `--timeout` is not given. */
 const DEFAULT_TIMEOUT_SECONDS = 60;
@@ -79,17 +80,21 @@ export async function requestDebugAction(args: DebugCommandArgs, dir?: string): 
 	}
 
 	const deadline = Date.now() + timeoutSeconds * 1000;
-	while (Date.now() < deadline) {
-		const result = await readResult(doneFile, id);
-		if (result) {
-			await fs.rm(doneFile, { force: true });
-			return result;
-		}
-		if (!isPidAlive(pid)) {
-			await fs.rm(requestFile, { force: true });
-			throw new Error(`pid ${pid} exited before answering`);
-		}
-		await Bun.sleep(POLL_MS);
+	{
+		const walked = await unfoldAsync(async (): Promise<Returned<DebugResult> | Break | undefined> => {
+			if (!(Date.now() < deadline)) return BREAK;
+			const result = await readResult(doneFile, id);
+			if (result) {
+				await fs.rm(doneFile, { force: true });
+				return returning(result);
+			}
+			if (!isPidAlive(pid)) {
+				await fs.rm(requestFile, { force: true });
+				throw new Error(`pid ${pid} exited before answering`);
+			}
+			await Bun.sleep(POLL_MS);
+		});
+		if (walked !== undefined && walked !== BREAK) return walked.value;
 	}
 	// A request still on disk was never consumed.
 	if (await ownsRequest(requestFile, id)) {

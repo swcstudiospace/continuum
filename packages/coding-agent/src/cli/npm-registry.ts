@@ -19,6 +19,16 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { isEnoent, isRecord } from "@oh-my-pi/pi-utils";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	firstAsync,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Public npm registry; used when no user configuration names another one. */
 export const DEFAULT_NPM_REGISTRY = "https://registry.npmjs.org/";
@@ -140,18 +150,32 @@ function toRegistry(entry: RegistryEntry, npmrc?: Map<string, string>): NpmRegis
  */
 function npmrcAuthorization(npmrc: Map<string, string>, url: URL): string | undefined {
 	const segments = url.pathname.split("/").filter(Boolean);
-	for (let n = segments.length; n >= 0; n--) {
-		const prefix = `//${url.host}/${segments
-			.slice(0, n)
-			.map(s => `${s}/`)
-			.join("")}`;
-		const token = npmrc.get(`${prefix}:_authToken`);
-		if (token) return `Bearer ${token}`;
-		const basic = npmrc.get(`${prefix}:_auth`);
-		if (basic) return `Basic ${basic}`;
-		const username = npmrc.get(`${prefix}:username`);
-		const password = npmrc.get(`${prefix}:_password`);
-		if (username && password) return `Basic ${btoa(`${username}:${atob(password)}`)}`;
+	{
+		let cursor = segments.length;
+		const spin = (n: number, budget: number): Returned<string | undefined> | Break | undefined => {
+			if (!(n >= 0)) return BREAK;
+			const prefix = `//${url.host}/${segments
+				.slice(0, n)
+				.map(s => `${s}/`)
+				.join("")}`;
+			const token = npmrc.get(`${prefix}:_authToken`);
+			if (token) return returning(`Bearer ${token}`);
+			const basic = npmrc.get(`${prefix}:_auth`);
+			if (basic) return returning(`Basic ${basic}`);
+			const username = npmrc.get(`${prefix}:username`);
+			const password = npmrc.get(`${prefix}:_password`);
+			if (username && password) return returning(`Basic ${btoa(`${username}:${atob(password)}`)}`);
+
+			if (budget === 0) {
+				cursor = n - 1;
+				return;
+			}
+			return spin(n - 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return undefined;
 }
@@ -159,18 +183,18 @@ function npmrcAuthorization(npmrc: Map<string, string>, url: URL): string | unde
 /** Parse `.npmrc` ini: `key = value` lines, `;`/`#` comments, npm-style `${VAR}` expansion. */
 export function parseNpmrc(text: string, env: Env, source = ".npmrc"): Map<string, string> {
 	const config = new Map<string, string>();
-	for (const raw of text.split(/\r?\n/)) {
+	each(text.split(/\r?\n/), raw => {
 		const line = raw.trim();
-		if (!line || line.startsWith(";") || line.startsWith("#") || line.startsWith("[")) continue;
+		if (!line || line.startsWith(";") || line.startsWith("#") || line.startsWith("[")) return;
 		const eq = line.indexOf("=");
-		if (eq <= 0) continue;
+		if (eq <= 0) return;
 		const key = expandNpmrcEnv(line.slice(0, eq).trim(), env, source);
 		let value = line.slice(eq + 1).trim();
 		if (value.length >= 2 && (value[0] === '"' || value[0] === "'") && value.at(-1) === value[0]) {
 			value = value.slice(1, -1);
 		}
 		config.set(key, expandNpmrcEnv(value, env, source));
-	}
+	});
 	return config;
 }
 
@@ -195,24 +219,33 @@ async function readGlobalBunfig(env: Env, homeDir: string): Promise<BunfigRegist
 	const xdg = envLookup(env, "XDG_CONFIG_HOME");
 	if (xdg) candidates.push(path.join(xdg, ".bunfig.toml"));
 	candidates.push(path.join(homeDir, ".bunfig.toml"));
-	for (const file of candidates) {
-		const text = await readOptional(file);
-		if (text === undefined) continue;
-		let parsed: unknown;
-		try {
-			parsed = Bun.TOML.parse(text);
-		} catch (err) {
-			throw new Error(`Failed to parse ${file}: ${err instanceof Error ? err.message : String(err)}`);
-		}
-		const install = isRecord(parsed) && isRecord(parsed.install) ? parsed.install : undefined;
-		const scopes = new Map<string, RegistryEntry>();
-		if (install && isRecord(install.scopes)) {
-			for (const [name, value] of Object.entries(install.scopes)) {
-				const entry = bunfigRegistryEntry(value, env, file);
-				if (entry) scopes.set(name.startsWith("@") ? name : `@${name}`, entry);
-			}
-		}
-		return { registry: install ? bunfigRegistryEntry(install.registry, env, file) : undefined, scopes };
+	{
+		const walked1 = await firstAsync(
+			candidates,
+			async (file): Promise<Returned<BunfigRegistries | undefined> | undefined> => {
+				const text = await readOptional(file);
+				if (text === undefined) return;
+				let parsed: unknown;
+				try {
+					parsed = Bun.TOML.parse(text);
+				} catch (err) {
+					throw new Error(`Failed to parse ${file}: ${err instanceof Error ? err.message : String(err)}`);
+				}
+				const install = isRecord(parsed) && isRecord(parsed.install) ? parsed.install : undefined;
+				const scopes = new Map<string, RegistryEntry>();
+				if (install && isRecord(install.scopes)) {
+					each(Object.entries(install.scopes), ([name, value]) => {
+						const entry = bunfigRegistryEntry(value, env, file);
+						if (entry) scopes.set(name.startsWith("@") ? name : `@${name}`, entry);
+					});
+				}
+				return returning({
+					registry: install ? bunfigRegistryEntry(install.registry, env, file) : undefined,
+					scopes,
+				});
+			},
+		);
+		if (walked1) return walked1.value;
 	}
 	return undefined;
 }
@@ -243,8 +276,11 @@ function envLookup(env: Env, name: string): string | undefined {
 	const exact = env[name];
 	if (exact) return exact;
 	const lower = name.toLowerCase();
-	for (const [key, value] of Object.entries(env)) {
-		if (value && key.toLowerCase() === lower) return value;
+	{
+		const walked2 = first(Object.entries(env), ([key, value]): Returned<string | undefined> | undefined => {
+			if (value && key.toLowerCase() === lower) return returning(value);
+		});
+		if (walked2) return walked2.value;
 	}
 	return undefined;
 }

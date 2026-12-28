@@ -50,6 +50,7 @@ import { REPORT_ISSUE_COMMAND_NAME } from "./report-issue-command";
 import { truncateHeadBytes } from "./streaming-output";
 
 import { cfgDevAutoqa, cfgDevAutoqaConsent, cfgDevAutoqaPushEndpoint, cfgDevAutoqaPushToken } from "./settings";
+import { BREAK, each, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Accepted `report` shapes, appended to format errors. */
 const REPORT_ISSUE_USAGE =
@@ -85,10 +86,10 @@ function redactUserIdentity(text: string): string {
 	// same home in any case (`c:\users\will`), and over-matching another
 	// casing only hides more.
 	if (home.length > 1) {
-		for (const form of new Set([home, home.replaceAll("\\", "/")])) {
+		each(new Set([home, home.replaceAll("\\", "/")]), form => {
 			const pattern = `(?<![\\p{L}\\p{N}_.-])${RegExp.escape(form)}(?![\\p{L}\\p{N}_-]|\\.[\\p{L}\\p{N}])`;
 			redacted = redacted.replace(new RegExp(pattern, "giu"), "~");
-		}
+		});
 	}
 	let user: string | undefined;
 	try {
@@ -160,7 +161,9 @@ const IDENTIFIER_RULES: ReadonlyArray<readonly [RegExp, (match: string) => strin
  */
 function redactIdentifiers(text: string): string {
 	let redacted = text;
-	for (const [pattern, replace] of IDENTIFIER_RULES) redacted = redacted.replace(pattern, replace);
+	each(IDENTIFIER_RULES, ([pattern, replace]) => {
+		redacted = redacted.replace(pattern, replace);
+	});
 	return redacted;
 }
 
@@ -650,20 +653,22 @@ async function performFlush(db: Database, config: PushConfig, options: FlushOpti
 	};
 
 	let ok = true;
-	for (;;) {
-		const rows = selectStmt.all(FLUSH_BATCH_SIZE) as GrievanceRow[];
-		if (rows.length === 0) break;
-		if (!(await shipBatch(rows))) {
-			lastFailureAt = Date.now();
-			logger.warn("autoqa push failed", {
-				endpoint: config.endpoint,
-				error: lastError,
-				batchSize: rows.length,
-				pushedSoFar: totalPushed,
-			});
-			ok = false;
-			break;
-		}
+	{
+		await unfoldAsync(async () => {
+			const rows = selectStmt.all(FLUSH_BATCH_SIZE) as GrievanceRow[];
+			if (rows.length === 0) return BREAK;
+			if (!(await shipBatch(rows))) {
+				lastFailureAt = Date.now();
+				logger.warn("autoqa push failed", {
+					endpoint: config.endpoint,
+					error: lastError,
+					batchSize: rows.length,
+					pushedSoFar: totalPushed,
+				});
+				ok = false;
+				return BREAK;
+			}
+		});
 	}
 	return {
 		pushed: totalPushed,

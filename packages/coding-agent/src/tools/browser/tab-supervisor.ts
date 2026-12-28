@@ -79,6 +79,7 @@ import type * as Tern from "./tern/tern-tab";
 import { TernError, TernPageUnfinishedError } from "./tern/wire";
 import { newUploadStagingDir, removeUploadStaging, sweepUploadStaging } from "./upload-files";
 import { WebKitUnavailableError } from "./webkit/host";
+import { type Returned, each, eachAsync, first, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 // Coding-agent binary/bundle workers route through the CLI entrypoint with a
 // hidden argv mode, so compiled/npm builds only need one JavaScript entry.
@@ -404,12 +405,12 @@ function noteHiddenFrames(tab: WorkerTabSession, frames: HiddenFrame[] | undefin
 function takeHiddenFramesNotice(tab: TabSession | undefined): string | undefined {
 	if (tab?.backend !== "worker" || !tab.hiddenFrames) return undefined;
 	const frames = new Map<string, { extensionId: string; path: string; title?: string }>();
-	for (const { extensionId, path, title } of tab.hiddenFrames) {
+	each(tab.hiddenFrames, ({ extensionId, path, title }) => {
 		// Quoted: the path is the page's text and the title the other extension's, which the notice labels as such
 		// rather than as a name Chrome vouches for.
 		const frame = { extensionId, path: JSON.stringify(path), ...(title ? { title: JSON.stringify(title) } : {}) };
 		frames.set(JSON.stringify(frame), frame);
-	}
+	});
 	tab.hiddenFrames = undefined;
 	const named = [...frames.values()].slice(0, MAX_HIDDEN_FRAMES_NAMED);
 	return prompt
@@ -540,10 +541,10 @@ async function waitForTabCleanup<T>(
 /** The live worker tabs whose browser can raise native popups, for `browser.chromeDialogs()`. */
 export function popupTabs(): PopupTab[] {
 	const found: PopupTab[] = [];
-	for (const [name, tab] of tabs) {
-		if (tab.backend !== "worker" || tab.state !== "alive") continue;
+	each(tabs, ([name, tab]) => {
+		if (tab.backend !== "worker" || tab.state !== "alive") return;
 		found.push({ name, window: tab.nativeWindow, browserPid: tab.browser.pid });
-	}
+	});
 	return found;
 }
 
@@ -570,15 +571,15 @@ export interface ManagedTabInfo {
 /** List the currently alive tabs in the managed-tab registry. */
 export function listTabs(): ManagedTabInfo[] {
 	const live: TabSession[] = [];
-	for (const tab of tabs.values()) {
-		if (tab.state !== "alive") continue;
+	each(tabs.values(), tab => {
+		if (tab.state !== "alive") return;
 		if (!workerTargetGone(tab)) {
 			live.push(tab);
-			continue;
+			return;
 		}
 		// The browser no longer lists the tab's page: release the name rather than list a tab every call fails on.
 		void forceKillTab(tab.name, `Tab ${JSON.stringify(tab.name)}'s page closed outside omp`).catch(() => undefined);
-	}
+	});
 	return live.map(tab => ({
 		name: tab.name,
 		url: tab.info.url,
@@ -1177,9 +1178,9 @@ async function acquireCmuxTab(
  */
 export function ternBlocksTaken(except?: string): Map<number, string> {
 	const taken = new Map<number, string>();
-	for (const [name, tab] of tabs) {
+	each(tabs, ([name, tab]) => {
 		if (name !== except && tab.backend === "tern" && tab.state === "alive") taken.set(tab.ternTab.block, name);
-	}
+	});
 	return taken;
 }
 
@@ -1322,9 +1323,9 @@ async function acquireWebKitTab(
 	const { TernTab } = await import("./tern/tern-tab");
 	const startedAt = opts.deadlineStartMs ?? performance.now();
 	let firstTab = true;
-	for (const tab of tabs.values()) {
+	each(tabs.values(), tab => {
 		if (tab.browser === browser && tab.state === "alive") firstTab = false;
-	}
+	});
 	let ternTab: Tern.TernTab;
 	try {
 		ternTab = await TernTab.open(browser.webkit.client, {
@@ -1415,14 +1416,14 @@ async function setWebKitTabShown(tab: WebKitTabSession, shown: boolean): Promise
 export async function setWebKitTabsShown(shown: boolean): Promise<void> {
 	let failure: unknown;
 	// oxlint-disable-next-line unicorn/no-useless-spread -- snapshot: the loop body may add or remove tabs
-	for (const tab of [...tabs.values()]) {
-		if (tab.backend !== "webkit" || tab.state !== "alive" || !tab.browser.webkit.canShow) continue;
+	await eachAsync([...tabs.values()], async tab => {
+		if (tab.backend !== "webkit" || tab.state !== "alive" || !tab.browser.webkit.canShow) return;
 		try {
 			await setWebKitTabShown(tab, shown);
 		} catch (error) {
 			failure ??= error;
 		}
-	}
+	});
 	if (failure !== undefined) throw failure;
 }
 
@@ -1715,7 +1716,9 @@ async function dispatchRun(
 	let abortTimer: Timer | undefined;
 	const abort = (): void => {
 		safeSend(tab, { type: "abort", id });
-		for (const ctrl of pending.toolCalls.values()) ctrl.abort(opts.signal?.reason);
+		each(pending.toolCalls.values(), ctrl => {
+			ctrl.abort(opts.signal?.reason);
+		});
 		abortTimer = setTimeout(() => cancellation.abort(new ToolAbortError()), GRACE_MS);
 	};
 	if (opts.signal?.aborted) abort();
@@ -1786,7 +1789,9 @@ async function dispatchRun(
 				const landed =
 					error.when === "during" ? "; input this call sent before the detach may already have landed" : "";
 				// Host tool calls the detached run started would otherwise keep running, and reply to the new worker.
-				for (const ctrl of pending.toolCalls.values()) ctrl.abort(error);
+				each(pending.toolCalls.values(), ctrl => {
+					ctrl.abort(error);
+				});
 				// Both paths below kill an inline worker's tab. Close its core first: the close finalizes an active
 				// recording, which the kill's `terminate()` (it only drops the relay connection) would leave unfinished.
 				if (tab.worker.mode === "inline" && tabs.get(name) === tab && tab.state === "alive") {
@@ -1851,7 +1856,9 @@ async function dispatchRun(
 				return result;
 			}
 			if (error instanceof PageSessionLostError) {
-				for (const ctrl of pending.toolCalls.values()) ctrl.abort(error);
+				each(pending.toolCalls.values(), ctrl => {
+					ctrl.abort(error);
+				});
 				// A connection-scoped page that closed was closed outside omp: release the tab, as `listTabs` does for a
 				// page the target list no longer shows, instead of re-creating it.
 				if (error.closed && tab.connectionScoped) {
@@ -2104,13 +2111,15 @@ async function releaseTabInner(tab: TabSession, name: string, opts: ReleaseTabOp
 	const wasAlive = tab.state === "alive";
 	tab.state = "dead";
 	const closeError = postmortem.markExpectedCleanupError(new ToolError(`Tab ${JSON.stringify(name)} was closed`));
-	for (const [id, pending] of tab.pending) {
+	each(tab.pending, ([id, pending]) => {
 		if (tab.backend === "worker") {
 			try {
 				tab.worker.send({ type: "abort", id, expectedCleanup: true });
 			} catch {}
 		}
-		for (const ctrl of pending.toolCalls.values()) ctrl.abort(closeError);
+		each(pending.toolCalls.values(), ctrl => {
+			ctrl.abort(closeError);
+		});
 		// Propagate the closure into the in-process run's abort signal so
 		// `wait(...)`, in-flight backend socket calls, and the facade proxies
 		// unwind promptly. Firing this BEFORE `pending.reject` means
@@ -2122,7 +2131,7 @@ async function releaseTabInner(tab: TabSession, name: string, opts: ReleaseTabOp
 		// unblocked the caller (issue #4499 review feedback).
 		pending.closeAc?.abort(closeError);
 		pending.reject(closeError);
-	}
+	});
 	tab.pending.clear();
 	const timeoutMs = opts.timeoutMs ?? DEFAULT_TAB_CLOSE_TIMEOUT_MS;
 	if (tab.backend === "tern" || tab.backend === "webkit") {
@@ -2245,16 +2254,18 @@ async function releaseTabInner(tab: TabSession, name: string, opts: ReleaseTabOp
 export async function releaseAllTabs(opts: ReleaseTabOptions = {}): Promise<number> {
 	const names = [...tabs.keys()];
 	let count = 0;
-	for (const name of names) {
+	await eachAsync(names, async name => {
 		if (await releaseTab(name, opts)) count++;
-	}
+	});
 	if (opts.kill) await killParkedSpawnedApps();
 	return count;
 }
 
 export async function dropHeadlessTabs(): Promise<void> {
 	const names = [...tabs.values()].filter(tab => tab.kindTag === "headless").map(tab => tab.name);
-	for (const name of names) await releaseTab(name);
+	await eachAsync(names, async name => {
+		await releaseTab(name);
+	});
 }
 
 /**
@@ -2278,12 +2289,12 @@ export async function releaseTabsForOwner(ownerId: string, opts: ReleaseTabOptio
 	if (!ownerId) return 0;
 	const names = [...tabs.values()].filter(tab => tab.ownerSessionId === ownerId).map(tab => tab.name);
 	let count = 0;
-	for (const name of names) {
+	await eachAsync(names, async name => {
 		// Read right before `releaseTab` looks the name up, so the choice is made for the tab it releases.
 		const tab = tabs.get(name);
 		const keepPage = tab?.persist === true && tab.kindTag === "relay";
 		if (await releaseTab(name, { ...opts, keepPage })) count++;
-	}
+	});
 	// Apps this owner spawned and left running after their last tab close die with it too (issue #15953).
 	if (opts.kill) await killParkedSpawnedApps(ownerId);
 	return count;
@@ -2302,14 +2313,14 @@ export async function releaseTabsForOwner(ownerId: string, opts: ReleaseTabOptio
 export function demotePersistTabsForOwner(ownerId: string): number {
 	if (!ownerId) return 0;
 	let demoted = 0;
-	for (const tab of tabs.values()) {
-		if (tab.ownerSessionId !== ownerId || tab.persist !== true) continue;
-		if (tab.kindTag !== "headless" && tab.kindTag !== "webkit" && tab.kindTag !== "tern") continue;
+	each(tabs.values(), tab => {
+		if (tab.ownerSessionId !== ownerId || tab.persist !== true) return;
+		if (tab.kindTag !== "headless" && tab.kindTag !== "webkit" && tab.kindTag !== "tern") return;
 		// An adopted Tern block is the user's own PiP: releasing it hands the block back, it is not ours to reap.
-		if (tab.backend === "tern" && tab.ternTab.adopted !== undefined) continue;
+		if (tab.backend === "tern" && tab.ternTab.adopted !== undefined) return;
 		tab.persist = false;
 		demoted++;
-	}
+	});
 	return demoted;
 }
 
@@ -2348,9 +2359,15 @@ function isIdleManaged(tab: TabSession): boolean {
  * otherwise. Returns undefined when the target is already gone.
  */
 async function findTargetForTab(tab: WorkerTabSession): Promise<Target | undefined> {
-	for (const target of tab.browser.browser.targets()) {
-		if ((await targetIdForTarget(target, { allowEmpty: true }).catch(() => "")) !== tab.targetId) continue;
-		return target;
+	{
+		const walked = await firstAsync(
+			tab.browser.browser.targets(),
+			async (target): Promise<Returned<Target | undefined> | undefined> => {
+				if ((await targetIdForTarget(target, { allowEmpty: true }).catch(() => "")) !== tab.targetId) return;
+				return returning(target);
+			},
+		);
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -2494,10 +2511,10 @@ export function unfreezeTabSessionForTest(tab: TabSession): Promise<boolean> {
 export async function freezeTabsForOwner(ownerId: string): Promise<number> {
 	if (!ownerId) return 0;
 	let count = 0;
-	for (const tab of tabs.values()) {
-		if (tab.ownerSessionId !== ownerId) continue;
+	await eachAsync(tabs.values(), async tab => {
+		if (tab.ownerSessionId !== ownerId) return;
 		if (await setTabFrozen(tab, true).catch(() => false)) count++;
-	}
+	});
 	return count;
 }
 /**
@@ -2534,12 +2551,12 @@ export async function releaseIdleTabsForOwner(
 	// the re-arm below, so disabling mid-sweep cannot resurrect the deadline.
 	const sweepSeq = ++idleCloseSeq;
 	try {
-		for (const name of names) {
+		await eachAsync(names, async name => {
 			// Revalidate immediately before closing: an earlier close in this
 			// loop awaits worker cleanup, during which a later candidate may
 			// have been reused or started a run.
 			const current = tabs.get(name);
-			if (!current || !isIdleCloseCandidate(current, ownerId, Date.now(), opts.idleMs)) continue;
+			if (!current || !isIdleCloseCandidate(current, ownerId, Date.now(), opts.idleMs)) return;
 			try {
 				if (await releaseTab(name, opts)) count++;
 			} catch (error) {
@@ -2551,7 +2568,7 @@ export async function releaseIdleTabsForOwner(
 					error: error instanceof Error ? error.message : String(error),
 				});
 			}
-		}
+		});
 	} finally {
 		// Leave the next deadline armed even when a close threw — unless
 		// cancelled mid-sweep. Sweeps only fire on turns, opens, and timer
@@ -2587,11 +2604,14 @@ const IDLE_DUE_RETRY_MS = 30_000;
 export function earliestIdleCloseInMs(ownerId: string, idleMs: number, nowMs: number = Date.now()): number | undefined {
 	if (!ownerId || !(idleMs > 0)) return undefined;
 	let earliest: number | undefined;
-	for (const tab of tabs.values()) {
-		if (tab.ownerSessionId !== ownerId || !isIdleManaged(tab)) continue;
-		const remaining = idleMs - (nowMs - tab.lastActivityAt);
-		if (remaining <= 0) return 0;
-		earliest = earliest === undefined ? remaining : Math.min(earliest, remaining);
+	{
+		const walked1 = first(tabs.values(), (tab): Returned<number | undefined> | undefined => {
+			if (tab.ownerSessionId !== ownerId || !isIdleManaged(tab)) return;
+			const remaining = idleMs - (nowMs - tab.lastActivityAt);
+			if (remaining <= 0) return returning(0);
+			earliest = earliest === undefined ? remaining : Math.min(earliest, remaining);
+		});
+		if (walked1) return walked1.value;
 	}
 	return earliest;
 }
@@ -2663,7 +2683,9 @@ function sweepClosedTabUploads(): void {
 	if (now - lastUploadSweep < UPLOAD_SWEEP_INTERVAL_MS) return;
 	lastUploadSweep = now;
 	const live = new Set<string>();
-	for (const tab of tabs.values()) if (tab.backend === "worker") live.add(tab.uploadDir);
+	each(tabs.values(), tab => {
+		if (tab.backend === "worker") live.add(tab.uploadDir);
+	});
 	void sweepUploadStaging(live, now).catch(() => undefined);
 }
 
@@ -2777,22 +2799,22 @@ function adoptEndpoint(endpoint: string, browser: PuppeteerBrowserHandle, target
  * `target`, which another live tab already drives, fails, naming that tab.
  */
 function assertTargetUnbound(browser: PuppeteerBrowserHandle, targetId: string): void {
-	for (const tab of tabs.values()) {
+	each(tabs.values(), tab => {
 		if (tab.backend !== "worker" || tab.browser !== browser || tab.state !== "alive" || tab.targetId !== targetId)
-			continue;
+			return;
 		throw new ToolError(
 			`Tab ${JSON.stringify(tab.name)} already drives that page (${targetId}). Reuse that name, pass target to share or pick a page (browser.targets() lists them), or close ${JSON.stringify(tab.name)} first.`,
 		);
-	}
+	});
 }
 
 /** The tab most recently used on `browser`, for a new relay tab to open beside. */
 function lastUsedTargetOn(browser: PuppeteerBrowserHandle): string | undefined {
 	let last: WorkerTabSession | undefined;
-	for (const tab of tabs.values()) {
-		if (tab.backend !== "worker" || tab.browser !== browser || tab.state !== "alive") continue;
+	each(tabs.values(), tab => {
+		if (tab.backend !== "worker" || tab.browser !== browser || tab.state !== "alive") return;
 		if (!last || tab.lastActivityAt > last.lastActivityAt) last = tab;
-	}
+	});
 	return last?.targetId;
 }
 
@@ -3053,10 +3075,12 @@ function attachTabWorker(tab: WorkerTabSession, worker: WorkerHandle): void {
 		const error = postmortem.markExpectedCleanupError(new ToolError(reason));
 		// Host tool calls the dead run started would otherwise keep running, and reply to a replacement worker.
 		const idle = tab.pending.size === 0;
-		for (const pending of tab.pending.values()) {
-			for (const ctrl of pending.toolCalls.values()) ctrl.abort(error);
+		each(tab.pending.values(), pending => {
+			each(pending.toolCalls.values(), ctrl => {
+				ctrl.abort(error);
+			});
 			pending.reject(error);
-		}
+		});
 		if (looping) {
 			forceKillTab(tab.name, reason).catch(logCleanupFailure);
 			return;
@@ -3185,7 +3209,9 @@ async function forceKillTab(name: string, reason: string): Promise<void> {
 	killedTabs.set(name, reason);
 	tab.state = "dead";
 	const error = postmortem.markExpectedCleanupError(new ToolError(reason));
-	for (const pending of tab.pending.values()) pending.reject(error);
+	each(tab.pending.values(), pending => {
+		pending.reject(error);
+	});
 	tab.pending.clear();
 	// Published before the first await so a release landing during the close
 	// below joins instead of tearing the same tab down a second time. The
@@ -3558,7 +3584,9 @@ async function spawnInlineWorker(): Promise<WorkerHandle> {
 			queueMicrotask(() => {
 				// A terminated worker thread reports nothing more; neither does a terminated core.
 				if (terminated) return;
-				for (const listener of hostListeners) listener(msg as WorkerOutbound);
+				each(hostListeners, listener => {
+					listener(msg as WorkerOutbound);
+				});
 			}),
 		onMessage: handler => {
 			const typed = handler as (message: WorkerInbound) => void;
@@ -3573,7 +3601,9 @@ async function spawnInlineWorker(): Promise<WorkerHandle> {
 		mode: "inline",
 		send: msg =>
 			queueMicrotask(() => {
-				for (const listener of workerListeners) listener(msg);
+				each(workerListeners, listener => {
+					listener(msg);
+				});
 			}),
 		onMessage: handler => {
 			hostListeners.add(handler);

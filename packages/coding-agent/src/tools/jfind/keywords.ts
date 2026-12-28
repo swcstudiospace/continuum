@@ -3,6 +3,8 @@
  * alphanumeric tokens minus stopwords, cheaply stemmed and deduplicated.
  */
 
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 const STOPWORDS: Record<string, true> = Object.fromEntries(
 	[
 		"the",
@@ -118,11 +120,14 @@ const STOPWORDS: Record<string, true> = Object.fromEntries(
 
 /** Cheap stem so a substring match covers inflections: spawned→spawn, compacted→compact. */
 function stem(token: string): string {
-	for (const suffix of ["ing", "ed", "es", "s"]) {
-		if (token.endsWith(suffix)) {
-			const base = token.slice(0, -suffix.length);
-			if (base.length >= 4) return base;
-		}
+	{
+		const walked = first(["ing", "ed", "es", "s"], (suffix): Returned<string> | undefined => {
+			if (token.endsWith(suffix)) {
+				const base = token.slice(0, -suffix.length);
+				if (base.length >= 4) return returning(base);
+			}
+		});
+		if (walked) return walked.value;
 	}
 	return token;
 }
@@ -136,44 +141,64 @@ export function keywordsFromQuery(query: string): string[] {
 	const out: string[] = [];
 	let rest = "";
 	const chars = Array.from(query);
-	for (let i = 0; i < chars.length; i++) {
-		const c = chars[i]!;
-		if (c !== '"' && c !== "'") {
-			rest += c;
-			continue;
-		}
-		let phrase = "";
-		let closed = false;
-		while (++i < chars.length) {
-			if (chars[i] === c) {
-				closed = true;
-				break;
+	{
+		let i = 0;
+		const spin2 = (budget: number): Break | undefined => {
+			if (!(i < chars.length)) return BREAK;
+			const c = chars[i]!;
+			if (c !== '"' && c !== "'") {
+				rest += c;
+				{
+					i++;
+					return budget === 0 ? undefined : spin2(budget - 1);
+				}
 			}
-			phrase += chars[i];
-		}
-		phrase = phrase.trim().toLowerCase();
-		if (closed && Buffer.byteLength(phrase) >= 3) {
-			out.push(phrase);
-			rest += " ";
-			continue;
-		}
-		rest += `${phrase} `;
+			let phrase = "";
+			let closed = false;
+			{
+				const spin = (budget2: number): Break | undefined => {
+					if (!(++i < chars.length)) return BREAK;
+					if (chars[i] === c) {
+						closed = true;
+						return BREAK;
+					}
+					phrase += chars[i];
+
+					return budget2 === 0 ? undefined : spin(budget2 - 1);
+				};
+				unfold(() => spin(64));
+			}
+			phrase = phrase.trim().toLowerCase();
+			if (closed && Buffer.byteLength(phrase) >= 3) {
+				out.push(phrase);
+				rest += " ";
+				{
+					i++;
+					return budget === 0 ? undefined : spin2(budget - 1);
+				}
+			}
+			rest += `${phrase} `;
+
+			i++;
+			return budget === 0 ? undefined : spin2(budget - 1);
+		};
+		unfold(() => spin2(64));
 	}
-	for (const token of rest.split(TOKEN_RE)) {
+	each(rest.split(TOKEN_RE), token => {
 		const lower = token.toLowerCase();
-		if (Buffer.byteLength(lower) < 3 || Object.hasOwn(STOPWORDS, lower) || DIGITS_RE.test(lower)) continue;
+		if (Buffer.byteLength(lower) < 3 || Object.hasOwn(STOPWORDS, lower) || DIGITS_RE.test(lower)) return;
 		const stemmed = stem(lower);
 		if (!out.includes(stemmed)) out.push(stemmed);
-	}
+	});
 	return out;
 }
 
 /** {@link keywordsFromQuery} plus the caller's extra keywords, lowercased and deduplicated. */
 export function keywords(query: string, extra: readonly string[]): string[] {
 	const out = keywordsFromQuery(query);
-	for (const raw of extra) {
+	each(extra, raw => {
 		const keyword = raw.trim().toLowerCase();
 		if (keyword.length > 0 && !out.includes(keyword)) out.push(keyword);
-	}
+	});
 	return out;
 }

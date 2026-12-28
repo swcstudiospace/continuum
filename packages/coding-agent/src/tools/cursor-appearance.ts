@@ -3,6 +3,7 @@ import { hexToOklch, hueDistance } from "@oh-my-pi/pi-utils";
 import { MAIN_AGENT_ID } from "../registry/agent-hub-types";
 import { agentPalette, agentSlot } from "../ui/tools/agent-identity";
 import palettes from "./cursor-palettes.generated.json" with { type: "json" };
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface CursorAppearance {
 	readonly dark: boolean;
@@ -31,11 +32,28 @@ function matchPalettes(slots: readonly string[]): number[] {
 			return;
 		}
 		const row = costs[order.length]!;
-		for (let i = 0; i < candidates.length; i++) {
-			if (used & (1 << i)) continue;
-			order.push(i);
-			assign(used | (1 << i), cost + row[i]!);
-			order.pop();
+		{
+			let cursor = 0;
+			const spin = (i: number, budget: number): Break | undefined => {
+				if (!(i < candidates.length)) return BREAK;
+				if (used & (1 << i)) {
+					if (budget === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin(i + 1, budget - 1);
+				}
+				order.push(i);
+				assign(used | (1 << i), cost + row[i]!);
+				order.pop();
+
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 	}
 	assign(0, 0);

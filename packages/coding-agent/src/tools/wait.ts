@@ -44,6 +44,17 @@ import type { CoordinationDetails } from "./details/wait";
 import { throwIfAborted } from "./tool-errors";
 
 import { cfgLaunchEnabled, type WaitIdleTimeout, waitIdleTimeout } from "./settings";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const waitSchema = type({});
 /**
@@ -126,12 +137,23 @@ function handOffMail(messaging: WaitMessaging, woke?: IrcMessage): Promise<void>
 	if (!inbox) return undefined;
 	const bus = IrcBus.global();
 	const mail = woke ? [woke] : [];
-	for (let msg = bus.take(messaging.senderId); msg; msg = bus.take(messaging.senderId)) mail.push(msg);
+	{
+		let msg = bus.take(messaging.senderId);
+		const spin = (budget: number): Break | undefined => {
+			if (!msg) return BREAK;
+			mail.push(msg);
+			msg = bus.take(messaging.senderId);
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
 	if (mail.length === 0) return inbox.hasIrcInterrupts() ? Promise.resolve() : undefined;
 	// Bus ids are snowflakes: they order messages sent within one millisecond.
 	mail.sort((a, b) => a.ts - b.ts || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 	return (async () => {
-		for (const msg of mail) await inbox.deliverIrcMessage(msg);
+		await eachAsync(mail, async msg => {
+			await inbox.deliverIrcMessage(msg);
+		});
 	})();
 }
 
@@ -189,18 +211,18 @@ function pendingReplies(messaging: WaitMessaging): PendingReplies {
 	const since = registry.get(senderId)?.session?.runStartedAt ?? 0;
 	const asked = new Set<string>();
 	const mesh = agentMesh();
-	for (const { to, sentAt, promised } of IrcBus.global().unansweredSends(senderId, since)) {
+	each(IrcBus.global().unansweredSends(senderId, since), ({ to, sentAt, promised }) => {
 		asked.add(to);
 		const peer = mesh && parsePeerAddress(to);
 		if (mesh && peer && !registry.get(to) && mesh.peer(peer.pid)) {
 			// Another instance's agent: its state is not visible here, so a live instance can still answer.
 			replies.from.push(to);
-			continue;
+			return;
 		}
 		const ref = registry.get(to);
 		if (ref?.runsElsewhere) {
 			replies.elsewhere.push(to);
-			continue;
+			return;
 		}
 		const session = ref?.session;
 		const via = session ? registry.awaits.blockedVia(to, senderId, sentAt) : undefined;
@@ -211,7 +233,7 @@ function pendingReplies(messaging: WaitMessaging): PendingReplies {
 		else if (!promised) replies.stopped.push(to);
 		else if (session.hasPendingWake) replies.from.push(to);
 		else (ref.kind === "main" ? replies.onUser : replies.stalled).push(to);
-	}
+	});
 	const parent = liveParent(messaging);
 	const parentRef = parent ? registry.get(parent) : undefined;
 	if (parent && parentRef && !asked.has(parent)) {
@@ -250,9 +272,12 @@ function watchedAgentBlockedOnCaller(messaging: WaitMessaging, jobs: readonly As
 	if (agents.length === 0 || agents.length !== jobs.length) return undefined;
 	const { registry, senderId } = messaging;
 	const bus = IrcBus.global();
-	for (const id of agents) {
-		const via = registry.awaits.blockedVia(id, senderId, bus.lastMessageAt(senderId, id) ?? 0);
-		if (via) return { id, via };
+	{
+		const walked = first(agents, (id): Returned<BlockedOnCaller | undefined> | undefined => {
+			const via = registry.awaits.blockedVia(id, senderId, bus.lastMessageAt(senderId, id) ?? 0);
+			if (via) return returning({ id, via });
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -369,24 +394,36 @@ async function nextReport(read: () => readonly AsyncJob[], signal: AbortSignal):
 	const onAbort = () => stopped.resolve(true);
 	signal.addEventListener("abort", onAbort, { once: true });
 	try {
-		for (let rows = waitedJobs(read()); rows.length > 0 && !signal.aborted; rows = waitedJobs(read())) {
-			const running = new Set(rows.filter(stillRunning).map(job => job.id));
-			const hold = holdLeg(rows);
-			try {
-				const released = await Promise.race([
-					...settleLegs(rows).map(leg => leg.then(() => false)),
-					hold.promise.then(() => true),
-					stopped.promise,
-				]);
-				if (released) return;
-			} finally {
-				hold.clear();
-			}
-			const now = Date.now();
-			const current = new Map(read().map(job => [job.id, job]));
-			for (const id of running) {
-				const job = current.get(id);
-				if (!job || (!stillRunning(job) && !waveHeld(job, now))) return;
+		{
+			let rows = waitedJobs(read());
+			{
+				const walked2 = await unfoldAsync(async () => {
+					if (!(rows.length > 0 && !signal.aborted)) return BREAK;
+					const running = new Set(rows.filter(stillRunning).map(job => job.id));
+					const hold = holdLeg(rows);
+					try {
+						const released = await Promise.race([
+							...settleLegs(rows).map(leg => leg.then(() => false)),
+							hold.promise.then(() => true),
+							stopped.promise,
+						]);
+						if (released) return returning(undefined);
+					} finally {
+						hold.clear();
+					}
+					const now = Date.now();
+					const current = new Map(read().map(job => [job.id, job]));
+					{
+						const walked1 = first(running, id => {
+							const job = current.get(id);
+							if (!job || (!stillRunning(job) && !waveHeld(job, now))) return returning(undefined);
+						});
+						if (walked1) return walked1;
+					}
+
+					rows = waitedJobs(read());
+				});
+				if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
 			}
 		}
 		await stopped.promise;
@@ -716,9 +753,9 @@ export class WaitTool implements AgentTool<typeof waitSchema, CoordinationDetail
 			};
 			unsubscribers.push(messaging.registry.awaits.onChange(checkReplies));
 			unsubscribers.push(messaging.registry.onChange(checkReplies));
-			for (const id of asked) {
+			each(asked, id => {
 				const session = messaging.registry.get(id)?.session;
-				if (!session) continue;
+				if (!session) return;
 				// Every turn settles idle just ahead of its `agent_end`. Unlike `subscribe`, this does not
 				// make an agent homed on another thread stream its whole event feed and view here.
 				unsubscribers.push(
@@ -726,7 +763,7 @@ export class WaitTool implements AgentTool<typeof waitSchema, CoordinationDetail
 						if (state === "idle") void session.waitForIrcReplies().then(checkReplies);
 					}),
 				);
-			}
+			});
 		}
 		// A wait that only these subagents' results can end blocks the caller on
 		// them, and a reply or parent wait on the agents that can still answer (a
@@ -847,7 +884,9 @@ export class WaitTool implements AgentTool<typeof waitSchema, CoordinationDetail
 			busAbort.abort();
 			serviceAbort.abort();
 			reportAbort.abort();
-			for (const unsubscribe of unsubscribers) unsubscribe();
+			each(unsubscribers, unsubscribe => {
+				unsubscribe();
+			});
 			releaseHold?.();
 			signal?.removeEventListener("abort", onAbort);
 		}
@@ -963,11 +1002,11 @@ export class WaitTool implements AgentTool<typeof waitSchema, CoordinationDetail
 
 		// Spend every watched credit on admission, even if a streak or endTurn already makes the wait long.
 		let tookCredit = false;
-		for (const job of jobs) {
-			if (job.foregroundWindowSpent !== true) continue;
+		each(jobs, job => {
+			if (job.foregroundWindowSpent !== true) return;
 			job.foregroundWindowSpent = false;
 			tookCredit = true;
-		}
+		});
 		const long = Boolean(streak) || (this.#endTurn && jobs.length > 0) || tookCredit;
 		const topMs = waitTopMs(this.session.getPromptCacheEntry?.());
 		return { ms: long ? topMs : WAIT_SHORT_MS, topMs, kind: long ? "long" : "short" };

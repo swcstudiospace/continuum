@@ -4,6 +4,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { ToolTier } from "@oh-my-pi/pi-agent-core";
 import { getAgentDir, logger, resolveEquivalentPath } from "@oh-my-pi/pi-utils";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export const APPROVAL_CACHE_FILENAME = "approval-cache.db";
 
@@ -94,7 +95,9 @@ export class ApprovalGrants implements ApprovalGrantStore {
 
 	present(keys: readonly string[]): ReadonlySet<string> {
 		const found = new Set(keys.filter(key => this.session.has(key)));
-		for (const key of this.global.present(keys.filter(key => !found.has(key)))) found.add(key);
+		each(this.global.present(keys.filter(key => !found.has(key))), key => {
+			found.add(key);
+		});
 		return found;
 	}
 
@@ -152,6 +155,8 @@ export function getApprovalGrants(agentDir: string = getAgentDir(), sessionId?: 
 /** Forget every remembered approval under an agent directory: the database and every session tier. */
 export function clearApprovalGrants(agentDir: string = getAgentDir()): void {
 	const { cache, sessions } = dirTiers(agentDir);
-	for (const session of sessions.values()) session.clear();
+	each(sessions.values(), session => {
+		session.clear();
+	});
 	cache.clear();
 }

@@ -21,6 +21,7 @@ import {
 	processInfo,
 	type TaggedProcess,
 } from "@oh-my-pi/pi-natives";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Environment variable naming the agent session whose bash tool call started a process. */
 export const BASH_SESSION_ENV = "OMP_BASH_SESSION";
@@ -67,9 +68,13 @@ export function listLeftoverProcesses(
 	if (unseen.length > 0) procs.push(...processInfo(unseen));
 	const detached = new Set(held.filter(proc => proc.detached).map(proc => proc.pid));
 	const excluded = new Set(excludedPids);
-	for (const pid of excludedAfterScan()) excluded.add(pid);
+	each(excludedAfterScan(), pid => {
+		excluded.add(pid);
+	});
 	const ownTag = bashSessionTag(sessionId);
-	for (const proc of procs) if (detachedItself(proc, ownTag)) excluded.add(proc.pid);
+	each(procs, proc => {
+		if (detachedItself(proc, ownTag)) excluded.add(proc.pid);
+	});
 	// Real ppids for pids the env scan misses (macOS hides the env of Apple-signed binaries),
 	// resolved in batched snapshots so the walk costs a couple of scans, not one per ancestor.
 	const realPpids = new Map<number, number>();
@@ -77,15 +82,25 @@ export function listLeftoverProcesses(
 		const known = new Map(procs.map(proc => [proc.pid, proc.ppid]));
 		const attempted = new Set<number>();
 		let frontier = new Set<number>(excluded);
-		for (const ppid of known.values()) if (ppid > 1 && !known.has(ppid)) frontier.add(ppid);
-		while (frontier.size > 0) {
-			frontier = new Set([...frontier].filter(pid => !attempted.has(pid)));
-			for (const pid of frontier) attempted.add(pid);
-			for (const proc of processInfo([...frontier])) {
-				known.set(proc.pid, proc.ppid);
-				realPpids.set(proc.pid, proc.ppid);
-				if (proc.ppid > 1 && proc.ppid !== proc.pid && !known.has(proc.ppid)) frontier.add(proc.ppid);
-			}
+		each(known.values(), ppid => {
+			if (ppid > 1 && !known.has(ppid)) frontier.add(ppid);
+		});
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(frontier.size > 0)) return BREAK;
+				frontier = new Set([...frontier].filter(pid => !attempted.has(pid)));
+				each(frontier, pid => {
+					attempted.add(pid);
+				});
+				each(processInfo([...frontier]), proc => {
+					known.set(proc.pid, proc.ppid);
+					realPpids.set(proc.pid, proc.ppid);
+					if (proc.ppid > 1 && proc.ppid !== proc.pid && !known.has(proc.ppid)) frontier.add(proc.ppid);
+				});
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 	}
 	return leftoverRoots(procs, excluded, detached, realPpids);
@@ -119,10 +134,10 @@ export function ownedTagged(
 		return /^[1-9]\d*$/.test(owner) ? Number(owner) : undefined;
 	};
 	const foreign = new Set<number>();
-	for (const proc of tagged) {
+	each(tagged, proc => {
 		const owner = ownerOf(proc);
 		if (owner !== undefined && owner !== process.pid) foreign.add(owner);
-	}
+	});
 	const holders = new Map(foreign.size > 0 ? lookup([...foreign]).map(proc => [proc.pid, proc]) : []);
 	return tagged.filter(proc => {
 		const owner = ownerOf(proc);
@@ -150,44 +165,63 @@ export function leftoverRoots(
 	const ppidOf = (pid: number): number => byPid.get(pid)?.ppid ?? realPpids.get(pid) ?? 0;
 	const roots: LeftoverProcess[] = [];
 	if (excluded.size === 0) {
-		for (const proc of tagged) {
-			if (byPid.has(proc.ppid)) continue;
+		each(tagged, proc => {
+			if (byPid.has(proc.ppid)) return;
 			roots.push({
 				pid: proc.pid,
 				command: proc.command,
 				startedAt: proc.startedAt,
 				kind: proc.ignoresHangup || detached.has(proc.pid) ? "nohup" : "&",
 			});
-		}
+		});
 		return roots;
 	}
 	// The root above an excluded pid owns it: killing that root's family would take it down.
 	const excludedRoots = new Set<number>();
-	for (const pid of excluded) {
+	each(excluded, pid => {
 		let top: number | undefined;
-		for (let cur = pid; cur > 1; cur = ppidOf(cur)) {
-			if (byPid.has(cur)) top = cur;
-			if (ppidOf(cur) === cur) break;
+		{
+			let cur = pid;
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(cur > 1)) return BREAK;
+				if (byPid.has(cur)) top = cur;
+				if (ppidOf(cur) === cur) return BREAK;
+
+				cur = ppidOf(cur);
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
 		}
 		if (top !== undefined) excludedRoots.add(top);
-	}
+	});
 	/** A tagged process is under an excluded pid when its real parent chain reaches one: the
 	 * env scan misses Apple-signed intermediates (macOS), so the tagged chain alone is not enough. */
 	const underExcluded = (proc: TaggedProcess): boolean => {
-		for (let cur = proc.ppid; cur > 1; cur = ppidOf(cur)) {
-			if (excluded.has(cur) || ppidOf(cur) === cur) return excluded.has(cur);
+		{
+			let cur = proc.ppid;
+			const spin3 = (budget3: number): Returned<boolean> | Break | undefined => {
+				if (!(cur > 1)) return BREAK;
+				if (excluded.has(cur) || ppidOf(cur) === cur) return returning(excluded.has(cur));
+
+				cur = ppidOf(cur);
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			};
+			{
+				const walked = unfold(() => spin3(64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
+			}
 		}
 		return false;
 	};
-	for (const proc of tagged) {
-		if (byPid.has(proc.ppid) || excludedRoots.has(proc.pid) || underExcluded(proc)) continue;
+	each(tagged, proc => {
+		if (byPid.has(proc.ppid) || excludedRoots.has(proc.pid) || underExcluded(proc)) return;
 		roots.push({
 			pid: proc.pid,
 			command: proc.command,
 			startedAt: proc.startedAt,
 			kind: proc.ignoresHangup || detached.has(proc.pid) ? "nohup" : "&",
 		});
-	}
+	});
 	return roots;
 }
 

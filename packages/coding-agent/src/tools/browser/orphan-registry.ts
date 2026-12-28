@@ -11,6 +11,7 @@ import * as path from "node:path";
 import { errorMessage, getDaemonRuntimeDir, isEnoent, isPidAlive, logger, untilAborted } from "@oh-my-pi/pi-utils";
 import type { Browser, CDPSession, Connection } from "puppeteer-core";
 import { browserConnection } from "./launch";
+import { BREAK, eachAsync, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Identifies one shared-browser daemon's target registry. */
 export interface SharedTargetScope {
@@ -164,21 +165,21 @@ export async function collectOrphanTargets(
 	}
 	const owners: OrphanOwner[] = [];
 	const nowMs = (opts.now ?? Date.now)();
-	for (const entry of entries) {
-		if (!entry.endsWith(".json")) continue;
+	await eachAsync(entries, async entry => {
+		if (!entry.endsWith(".json")) return;
 		const file = path.join(dir, entry);
 		let record: OwnershipFile;
 		try {
 			record = (await Bun.file(file).json()) as OwnershipFile;
 		} catch {
-			continue; // torn or malformed file; a live owner will rewrite it
+			return; // torn or malformed file; a live owner will rewrite it
 		}
-		if (typeof record?.pid !== "number" || !Array.isArray(record.targets)) continue;
-		if (record.pid === process.pid || isAlive(record.pid)) continue;
-		if (nowMs - (record.updatedAt ?? 0) < graceMs) continue;
+		if (typeof record?.pid !== "number" || !Array.isArray(record.targets)) return;
+		if (record.pid === process.pid || isAlive(record.pid)) return;
+		if (nowMs - (record.updatedAt ?? 0) < graceMs) return;
 		const targetIds = record.targets.filter(id => typeof id === "string");
 		owners.push({ file, pid: record.pid, updatedAt: record.updatedAt, targetIds });
-	}
+	});
 	return { owners };
 }
 
@@ -277,17 +278,22 @@ export async function closeSharedTargetUntilGone(
 	const stop = AbortSignal.timeout(opts.budgetMs ?? RECLOSE_BUDGET_MS);
 	return await withDestroyWatch(browser, targetId, async (connection, destroyed) => {
 		// A closed connection rejects every send at once; stop rather than spin to the budget.
-		while (!stop.aborted && browser.connected) {
-			const round = AbortSignal.any([stop, AbortSignal.timeout(intervalMs)]);
-			// Sent outright, not under `round`: a stalled Chromium outlasts rounds, and a skipped send never closes.
-			// The reply proves nothing: success can leave the page open; an error may mean it went.
-			void connection.send("Target.closeTarget", { targetId }).catch(() => {});
-			// Answered after the close, so it also settles a target already gone, or one whose event was missed.
-			const unlisted = connection.send("Target.getTargets").then(
-				reply => (reply.targetInfos.some(info => info.targetId === targetId) ? destroyed.promise : true),
-				() => (browser.connected ? destroyed.promise : false),
-			);
-			if (await untilAborted(round, Promise.race([destroyed.promise, unlisted])).catch(() => false)) return true;
+		{
+			const walked = await unfoldAsync(async () => {
+				if (!(!stop.aborted && browser.connected)) return BREAK;
+				const round = AbortSignal.any([stop, AbortSignal.timeout(intervalMs)]);
+				// Sent outright, not under `round`: a stalled Chromium outlasts rounds, and a skipped send never closes.
+				// The reply proves nothing: success can leave the page open; an error may mean it went.
+				void connection.send("Target.closeTarget", { targetId }).catch(() => {});
+				// Answered after the close, so it also settles a target already gone, or one whose event was missed.
+				const unlisted = connection.send("Target.getTargets").then(
+					reply => (reply.targetInfos.some(info => info.targetId === targetId) ? destroyed.promise : true),
+					() => (browser.connected ? destroyed.promise : false),
+				);
+				if (await untilAborted(round, Promise.race([destroyed.promise, unlisted])).catch(() => false))
+					return returning(true);
+			});
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 		return false;
 	});
@@ -317,14 +323,14 @@ async function retryUnclosed(browser: Browser, scope: SharedTargetScope, dir: st
 	let closed = 0;
 	// Iterate live, not a snapshot: overlapping searches share this run, so ids they mark mid-sweep
 	// must be tried too. Set iteration reaches entries added during it and skips forgotten ones.
-	for (const targetId of pending) {
+	await eachAsync(pending, async targetId => {
 		if (!(await closeSharedTargetUntilGone(browser, targetId, { budgetMs: RETRY_CLOSE_BUDGET_MS }))) {
 			logger.debug("Shared-browser target still open after retried close", { targetId });
-			continue;
+			return;
 		}
 		closed++;
 		await forgetSharedTarget(scope, targetId);
-	}
+	});
 	if (closed > 0) logger.debug("Closed lingering shared-browser targets", { count: closed, daemon: scope.daemonName });
 	return closed;
 }
@@ -343,17 +349,17 @@ export async function reapOrphanSharedTargets(browser: Browser, scope: SharedTar
 		return 0;
 	}
 	let closed = 0;
-	for (const owner of scan.owners) {
+	await eachAsync(scan.owners, async owner => {
 		const retained: string[] = [];
-		for (const targetId of owner.targetIds) {
+		await eachAsync(owner.targetIds, async targetId => {
 			if (await closeCdpTarget(browser, targetId)) {
 				closed++;
 			} else {
 				retained.push(targetId);
 				logger.debug("Retaining orphaned shared-browser target for retry", { targetId, ownerPid: owner.pid });
 			}
-		}
-		if (retained.length === owner.targetIds.length) continue;
+		});
+		if (retained.length === owner.targetIds.length) return;
 		try {
 			if (retained.length === 0) await fs.rm(owner.file, { force: true });
 			else await writeOwnershipFile(owner.file, { pid: owner.pid, updatedAt: owner.updatedAt, targets: retained });
@@ -363,7 +369,7 @@ export async function reapOrphanSharedTargets(browser: Browser, scope: SharedTar
 				error: errorMessage(err),
 			});
 		}
-	}
+	});
 	if (closed > 0) logger.debug("Reaped orphaned shared-browser targets", { count: closed, daemon: scope.daemonName });
 	return closed;
 }

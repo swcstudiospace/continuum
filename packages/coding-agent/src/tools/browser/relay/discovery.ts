@@ -3,6 +3,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { getBrowserRelayInstallRegistryFile } from "@oh-my-pi/pi-utils/dirs";
 import { getWslNetworkingMode } from "./wsl-networking";
+import { type Returned, each, eachAsync, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 function discoveryDir(): string {
 	return path.join(path.dirname(getBrowserRelayInstallRegistryFile()), "endpoints");
@@ -19,23 +20,26 @@ export async function publishRelayEndpoint(port: number): Promise<() => Promise<
 // record belongs to a Linux relay: both namespaces can assign the same PID.
 async function wslLoopbackListeners(): Promise<Map<number, string>> {
 	const listeners = new Map<number, string>();
-	for (const row of (await fs.readFile("/proc/net/tcp", "utf8")).split("\n")) {
+	each((await fs.readFile("/proc/net/tcp", "utf8")).split("\n"), row => {
 		const [, address, , state, , , , , , inode] = row.trim().split(/\s+/, 10);
 		if (state === "0A" && address?.startsWith("0100007F:") && inode) {
 			listeners.set(Number.parseInt(address.slice(9), 16), `socket:[${inode}]`);
 		}
-	}
+	});
 	return listeners;
 }
 
 async function ownsListener(pid: number, socket: string): Promise<boolean> {
 	const dir = `/proc/${pid}/fd`;
-	for (const fd of await fs.readdir(dir)) {
-		try {
-			if ((await fs.readlink(path.join(dir, fd))) === socket) return true;
-		} catch {
-			// A descriptor can close between readdir and readlink.
-		}
+	{
+		const walked = await firstAsync(await fs.readdir(dir), async (fd): Promise<Returned<boolean> | undefined> => {
+			try {
+				if ((await fs.readlink(path.join(dir, fd))) === socket) return returning(true);
+			} catch {
+				// A descriptor can close between readdir and readlink.
+			}
+		});
+		if (walked) return walked.value;
 	}
 	return false;
 }
@@ -57,16 +61,16 @@ export async function discoverRelayEndpoints(): Promise<string[]> {
 		return [];
 	}
 	const live: { port: number; started: number }[] = [];
-	for (const name of names) {
+	await eachAsync(names, async name => {
 		const match = /^(\d+)-(\d+)$/.exec(name);
-		if (!match) continue;
+		if (!match) return;
 		const pid = Number(match[1]);
 		const port = Number(match[2]);
-		if (pid < 1 || port < 1 || port > 65535) continue;
+		if (pid < 1 || port < 1 || port > 65535) return;
 		try {
 			if (listeners) {
 				const socket = listeners.get(port);
-				if (!socket || !(await ownsListener(pid, socket))) continue;
+				if (!socket || !(await ownsListener(pid, socket))) return;
 			} else {
 				process.kill(pid, 0);
 			}
@@ -74,7 +78,7 @@ export async function discoverRelayEndpoints(): Promise<string[]> {
 		} catch {
 			// The host may have exited or retired its record.
 		}
-	}
+	});
 	return live.sort((a, b) => b.started - a.started).map(({ port }) => `http://127.0.0.1:${port}`);
 }
 

@@ -41,6 +41,8 @@ import { buildSessionContext } from "../session/session-context";
 import type { FileEntry, RawFileEntry, SessionEntry } from "../session/session-entries";
 import { migrateToCurrentVersion } from "../session/session-migrations";
 import { type FileSessionStorage, sessionStagingPath } from "../session/session-storage";
+import { emit, end, generateAsync } from "@oh-my-pi/pi-continuum/generate";
+import { type Break, type Returned, BREAK, each, forAwait, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const GZIP_SUFFIX = ".gz";
 /** Keys only replay data uses: a line without one has nothing to strip. */
@@ -88,11 +90,11 @@ function isContentCache(payload: unknown): boolean {
 /** Delete `keys` from `target`; whether any was present. */
 function drop(target: Record<string, unknown>, keys: readonly string[]): boolean {
 	let dropped = false;
-	for (const key of keys) {
-		if (!Object.hasOwn(target, key)) continue;
+	each(keys, key => {
+		if (!Object.hasOwn(target, key)) return;
 		delete target[key];
 		dropped = true;
-	}
+	});
 	return dropped;
 }
 
@@ -144,9 +146,9 @@ function stripRecord(record: unknown): boolean {
 		message.content = content;
 		changed = true;
 	}
-	for (const block of content) {
+	each(content, block => {
 		if (isRecord(block)) changed = stripBlock(block) || changed;
-	}
+	});
 	return changed;
 }
 
@@ -195,37 +197,97 @@ function protectedTurnLines(entries: SessionEntry[]): Set<number> | undefined {
 	);
 	if (lastAssistant < 0) return keep;
 	let firstAssistant = lastAssistant;
-	for (let i = lastAssistant - 1; i >= 0; i--) {
-		const { message } = converted[i]!;
-		if (message.role === "assistant") {
-			if (isSurvivingAssistant(message)) firstAssistant = i;
-		} else if (message.role === "toolResult") {
-			continue;
-		} else if (isReplayTurnBoundary(message)) {
-			break;
-		}
+	{
+		let cursor = lastAssistant - 1;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			const { message } = converted[i]!;
+			if (message.role === "assistant") {
+				if (isSurvivingAssistant(message)) firstAssistant = i;
+			} else if (message.role === "toolResult") {
+				{
+					if (budget === 0) {
+						cursor = i - 1;
+						return;
+					}
+					return spin(i - 1, budget - 1);
+				}
+			} else if (isReplayTurnBoundary(message)) {
+				return BREAK;
+			}
+
+			if (budget === 0) {
+				cursor = i - 1;
+				return;
+			}
+			return spin(i - 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	let turnEnd = lastAssistant;
-	while (turnEnd + 1 < converted.length && converted[turnEnd + 1]!.message.role === "toolResult") {
-		turnEnd += 1;
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(turnEnd + 1 < converted.length && converted[turnEnd + 1]!.message.role === "toolResult")) return BREAK;
+			turnEnd += 1;
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
-	for (let i = firstAssistant; i <= turnEnd; i++) {
-		const { message, sourceIndex } = converted[i]!;
-		if (message.role !== "assistant" && message.role !== "toolResult") continue;
-		if (message.role === "assistant" && !isSurvivingAssistant(message)) continue;
-		const lineIndex = (context.messages[sourceIndex] as TaggedMessage | undefined)?.[LINE_INDEX];
-		if (lineIndex === undefined) return undefined;
-		keep.add(lineIndex);
+	{
+		let cursor2 = firstAssistant;
+		const spin3 = (i: number, budget3: number): Returned<Set<number> | undefined> | Break | undefined => {
+			if (!(i <= turnEnd)) return BREAK;
+			const { message, sourceIndex } = converted[i]!;
+			if (message.role !== "assistant" && message.role !== "toolResult") {
+				if (budget3 === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin3(i + 1, budget3 - 1);
+			}
+			if (message.role === "assistant" && !isSurvivingAssistant(message)) {
+				if (budget3 === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin3(i + 1, budget3 - 1);
+			}
+			const lineIndex = (context.messages[sourceIndex] as TaggedMessage | undefined)?.[LINE_INDEX];
+			if (lineIndex === undefined) return returning(undefined);
+			keep.add(lineIndex);
+
+			if (budget3 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin3(i + 1, budget3 - 1);
+		};
+		{
+			const walked = unfold(() => spin3(cursor2, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return keep;
 }
 
 /** Decoded lines of a transcript, gunzipped for an archived `.jsonl.gz`. */
-async function* transcriptLines(file: string): AsyncGenerator<{ bytes: Uint8Array; text: string }> {
+function transcriptLines(file: string): AsyncGenerator<{ bytes: Uint8Array; text: string }> {
 	const decoder = new TextDecoder();
-	const source = Bun.file(file).stream();
-	const stream = file.endsWith(GZIP_SUFFIX) ? source.pipeThrough(new DecompressionStream("gzip")) : source;
-	for await (const bytes of readLines(stream)) yield { bytes, text: decoder.decode(bytes) };
+	let lines: AsyncIterator<Uint8Array> | undefined;
+	const open = (): AsyncIterator<Uint8Array> => {
+		const source = Bun.file(file).stream();
+		const stream = file.endsWith(GZIP_SUFFIX) ? source.pipeThrough(new DecompressionStream("gzip")) : source;
+		return readLines(stream)[Symbol.asyncIterator]();
+	};
+	return generateAsync(
+		async () => {
+			lines ??= open();
+			const next = await lines.next();
+			return next.done ? end() : emit({ bytes: next.value, text: decoder.decode(next.value) });
+		},
+		() => lines?.return?.(),
+	);
 }
 
 /**
@@ -240,16 +302,16 @@ export async function planStrip(file: string, idleBeforeMs: number): Promise<Str
 	const candidates: Array<{ index: number; byteLength: number; record: Record<string, unknown> }> = [];
 	let index = -1;
 
-	for await (const { bytes, text } of transcriptLines(file)) {
+	await forAwait(transcriptLines(file), async ({ bytes, text }) => {
 		index += 1;
 		const entry = parseFileEntry(text, index);
-		if (!entry) continue;
+		if (!entry) return;
 		fileEntries.push(entry);
 		if (entry.type === "message" && REPLAY_KEY_RE.test(text)) {
 			const record = parseRecord(text);
 			if (isRecord(record)) candidates.push({ index, byteLength: bytes.length, record });
 		}
-	}
+	});
 	if (candidates.length === 0) return undefined;
 	migrateToCurrentVersion(fileEntries);
 	const entries = fileEntries.filter((entry): entry is SessionEntry => entry.type !== "session");
@@ -258,32 +320,41 @@ export async function planStrip(file: string, idleBeforeMs: number): Promise<Str
 
 	const strip = new Set<number>();
 	const plan: StripPlan = { file, stat, strip, records: 0, bytes: 0 };
-	for (const { index: lineIndex, byteLength, record } of candidates) {
-		if (keep.has(lineIndex) || !stripRecord(record)) continue;
+	each(candidates, ({ index: lineIndex, byteLength, record }) => {
+		if (keep.has(lineIndex) || !stripRecord(record)) return;
 		strip.add(lineIndex);
 		plan.records += 1;
 		plan.bytes += byteLength - Buffer.byteLength(JSON.stringify(record));
-	}
+	});
 	return plan.records > 0 ? plan : undefined;
 }
 
 /** The planned file's lines, stripped, batched into write-sized chunks. */
-async function* strippedChunks(plan: StripPlan): AsyncGenerator<Buffer> {
+function strippedChunks(plan: StripPlan): AsyncGenerator<Buffer> {
+	const lines = transcriptLines(plan.file);
 	const parts: Uint8Array[] = [];
 	let size = 0;
 	let index = -1;
-	for await (const { bytes, text } of transcriptLines(plan.file)) {
-		index += 1;
-		const record = plan.strip.has(index) ? parseRecord(text) : undefined;
-		const line = stripRecord(record) ? Buffer.from(JSON.stringify(record)) : bytes;
-		parts.push(line, NEWLINE);
-		size += line.length + 1;
-		if (size < WRITE_CHUNK_BYTES) continue;
-		yield Buffer.concat(parts, size);
+	const flush = () => {
+		const chunk = Buffer.concat(parts, size);
 		parts.length = 0;
 		size = 0;
-	}
-	if (size > 0) yield Buffer.concat(parts, size);
+		return emit(chunk);
+	};
+	return generateAsync(
+		async () => {
+			const next = await lines.next();
+			if (next.done) return size > 0 ? flush() : end();
+			const { bytes, text } = next.value;
+			index += 1;
+			const record = plan.strip.has(index) ? parseRecord(text) : undefined;
+			const line = stripRecord(record) ? Buffer.from(JSON.stringify(record)) : bytes;
+			parts.push(line, NEWLINE);
+			size += line.length + 1;
+			return size < WRITE_CHUNK_BYTES ? undefined : flush();
+		},
+		() => lines.return(undefined),
+	);
 }
 
 /** The planned file is still the one scanned: same inode, size, and mtime, and still its only link. */

@@ -27,6 +27,7 @@
  * so the release scripts can import it.
  */
 import * as crypto from "node:crypto";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Prefix of every signed message, so a manifest signature can never stand for another kind of signature. */
 export const BUILD_MANIFEST_CONTEXT = "stencil.build-manifest.v1\n";
@@ -139,7 +140,7 @@ function parseManifest(bytes: Uint8Array): BuildManifest {
 	const singletons = new Map<string, string>();
 	const files: BuildManifestFile[] = [];
 	const names = new Set<string>();
-	for (const line of text.slice(0, -1).split("\n")) {
+	each(text.slice(0, -1).split("\n"), line => {
 		const fields = line.split(" ");
 		if (fields.some(field => field === "")) throw new Error("manifest has an empty field or line");
 		const [key, ...values] = fields;
@@ -164,7 +165,7 @@ function parseManifest(bytes: Uint8Array): BuildManifest {
 			files.push({ name, target, size: Number(size), sha256 });
 		}
 		// Any other key is a later addition this reader does not need.
-	}
+	});
 	const product = singletons.get("product");
 	const version = singletons.get("version");
 	const channel = singletons.get("channel");

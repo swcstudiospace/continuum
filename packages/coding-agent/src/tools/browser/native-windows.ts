@@ -4,6 +4,7 @@ import { isRecord, prompt, withTimeout } from "@oh-my-pi/pi-utils";
 import type { Browser, Page } from "puppeteer-core";
 import nativeWindowNotice from "../../prompts/tools/browser-native-window.md" with { type: "text" };
 import { probeCdpResponse } from "./attach";
+import { each, eachAsync, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Longest a call waits to read where the tab's window is on screen, or for the tab list. */
 const READ_TIMEOUT_MS = 300;
@@ -333,13 +334,13 @@ export class NativeWindowWatch {
 		const roster = this.#readRoster();
 		if (!roster) return;
 		let fresh = false;
-		for (const window of roster) {
-			if (this.#seen.has(window.id) || this.#beforeIds.has(window.id)) continue;
+		each(roster, window => {
+			if (this.#seen.has(window.id) || this.#beforeIds.has(window.id)) return;
 			const key = `${window.id}:${window.alpha > 0 && window.width >= 2 && window.height >= 2}`;
-			if (this.#sampled.has(key)) continue;
+			if (this.#sampled.has(key)) return;
 			this.#sampled.add(key);
 			fresh = true;
-		}
+		});
 		if (!fresh) return;
 		this.#polling = this.#announce(roster, this.#calls).finally(() => {
 			this.#polling = undefined;
@@ -355,11 +356,16 @@ export class NativeWindowWatch {
 			const pageDialog = this.#call.pageDialog?.() === true;
 			await this.#locateTab(roster, pageDialog ? undefined : await this.#readFrame());
 			const raised = (await this.#raised(roster)).filter(window => !(pageDialog && window.layer === 0));
-			for (const window of raised) this.#seen.add(window.id);
-			for (const window of raised) {
-				const text = await this.#notice(window, false);
-				if (call !== this.#calls) return;
-				if (this.#call.notice?.(text) !== true) this.#undelivered.push(text);
+			each(raised, window => {
+				this.#seen.add(window.id);
+			});
+			{
+				const walked = await firstAsync(raised, async window => {
+					const text = await this.#notice(window, false);
+					if (call !== this.#calls) return returning(undefined);
+					if (this.#call.notice?.(text) !== true) this.#undelivered.push(text);
+				});
+				if (walked) return walked.value;
 			}
 		} catch {
 			// A failed sample names nothing; the call's end looks again.
@@ -395,11 +401,14 @@ export class NativeWindowWatch {
 		const shown = (window: DesktopRosterWindow) => !(pageDialog && window.layer === 0);
 		const onScreen = new Set(after.map(window => window.id));
 		const lines = undelivered;
-		for (const window of late)
+		await eachAsync(late, async window => {
 			if (onScreen.has(window.id) && shown(window)) lines.push(await this.#notice(window, true));
+		});
 		const raised = (await this.#raised(after)).filter(shown);
 		this.#remember(after);
-		for (const window of raised) lines.push(await this.#notice(window, false));
+		await eachAsync(raised, async window => {
+			lines.push(await this.#notice(window, false));
+		});
 		this.#tailTimer = setTimeout(() => {
 			this.#catchingUp = this.#catchUp(this.#readRoster());
 		}, TAIL_MS);
@@ -466,7 +475,9 @@ export class NativeWindowWatch {
 	#remember(roster: DesktopRosterWindow[] | undefined): void {
 		if (!roster) return;
 		if (this.#seen.size > SEEN_LIMIT) this.#seen = new Set();
-		for (const window of roster) this.#seen.add(window.id);
+		each(roster, window => {
+			this.#seen.add(window.id);
+		});
 	}
 
 	/** The ordinary windows at `frame`, of the browser's process when that is known. */
@@ -627,7 +638,7 @@ export function popupContent(nodes: readonly AxNode[]): PopupContent {
 	const title = clean(root?.title || root?.description, TITLE_CHARS);
 	const buttons: string[] = [];
 	const lines: string[] = [];
-	for (const node of rest) {
+	each(rest, node => {
 		if (node.role === "button") {
 			const label = clean(node.title || node.description, LABEL_CHARS);
 			if (label && !buttons.includes(label) && buttons.length < MAX_BUTTONS) buttons.push(label);
@@ -635,7 +646,7 @@ export function popupContent(nodes: readonly AxNode[]): PopupContent {
 			const line = clean(node.value || node.title || node.description, TEXT_CHARS);
 			if (line && line !== title && !lines.includes(line)) lines.push(line);
 		}
-	}
+	});
 	return {
 		title,
 		text: clean(lines.join(" "), TEXT_CHARS),
@@ -682,19 +693,19 @@ export function chromePopups(
 ): { window: DesktopRosterWindow; tab?: string }[] {
 	const pids = new Set<number>();
 	const byWindow = new Map<string, { name: string; front: boolean }[]>();
-	for (const tab of tabs) {
+	each(tabs, tab => {
 		if (tab.browserPid !== undefined) pids.add(tab.browserPid);
-		if (!tab.window) continue;
+		if (!tab.window) return;
 		pids.add(tab.window.pid);
 		const named = byWindow.get(tab.window.id) ?? [];
 		named.push({ name: tab.name, front: tab.window.front });
 		byWindow.set(tab.window.id, named);
-	}
+	});
 	const hosts = roster.filter(window => window.layer === 0 && window.alpha > 0 && pids.has(window.pid));
 	const popups: { window: DesktopRosterWindow; tab?: string }[] = [];
-	for (const window of roster) {
-		if (!pids.has(window.pid) || window.alpha <= 0 || window.width < 2 || window.height < 2) continue;
-		if (byWindow.has(window.id)) continue;
+	each(roster, window => {
+		if (!pids.has(window.pid) || window.alpha <= 0 || window.width < 2 || window.height < 2) return;
+		if (byWindow.has(window.id)) return;
 		// Front to back: the frontmost browser window the popup sits on.
 		const host = hosts.find(
 			other =>
@@ -702,10 +713,10 @@ export function chromePopups(
 				other.pid === window.pid &&
 				(window.layer >= FLOATING_LAYER ? intersects(window, other) : window.layer === 0 && within(window, other)),
 		);
-		if (!host) continue;
+		if (!host) return;
 		const named = byWindow.get(host.id);
 		const tab = named?.length === 1 ? named[0] : named?.find(entry => entry.front);
 		popups.push(tab ? { window, tab: tab.name } : { window });
-	}
+	});
 	return popups;
 }

@@ -7,6 +7,7 @@ import evalJudgeTopic from "../prompts/tools/eval-judge.md" with { type: "text" 
 import type { PerCallModelAdvertisement } from "../task/model-approval";
 import { resolveSpawnPolicy } from "../task/spawn-policy";
 import { clampTimeout, TOOL_TIMEOUTS } from "./tool-timeouts";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface EvalToolDescriptionOptions {
 	py?: boolean;
@@ -71,14 +72,14 @@ export function getEvalDocTopics(options: EvalToolDescriptionOptions = {}): Reco
 		helpers: prompt.render(evalHelpersTopic, context),
 	};
 	if (context.spawns) topics.agents = prompt.render(evalAgentsTopic, context);
-	for (const prelude of options.preludes ?? []) {
+	each(options.preludes ?? [], prelude => {
 		const doc = prelude.documentation.trim();
 		if (doc) topics[prelude.name] = doc;
 		const extra = prelude.topics;
-		for (const key in extra) {
-			const sub = extra[key].trim();
+		each(forInKeys(extra), key => {
+			const sub = extra![key].trim();
 			if (sub) topics[`${prelude.name}.${key}`] = sub;
-		}
-	}
+		});
+	});
 	return topics;
 }

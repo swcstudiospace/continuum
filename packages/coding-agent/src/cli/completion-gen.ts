@@ -9,6 +9,7 @@
  */
 import type { ArgDescriptor, CliConfig, CommandMetadata, FlagDescriptor } from "@oh-my-pi/pi-utils/cli";
 import { BUILTIN_TOOL_NAMES } from "../tools/builtin-names";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 export type Shell = "bash" | "zsh" | "fish";
 
@@ -88,7 +89,7 @@ function flagValue(name: string, desc: FlagDescriptor): ValueSource {
 function buildFlags(command: CommandMetadata): CompletionFlag[] {
 	const out: CompletionFlag[] = [];
 	const flags = command.flags ?? {};
-	for (const name in flags) {
+	each(forInKeys(flags), name => {
 		const desc = flags[name];
 		out.push({
 			name,
@@ -97,17 +98,17 @@ function buildFlags(command: CommandMetadata): CompletionFlag[] {
 			value: flagValue(name, desc),
 			repeatable: Boolean(desc.multiple),
 		});
-	}
+	});
 	return out;
 }
 
 function buildArgs(command: CommandMetadata): CompletionArg[] {
 	const out: CompletionArg[] = [];
 	const args = command.args ?? {};
-	for (const name in args) {
+	each(forInKeys(args), name => {
 		const desc = args[name];
 		out.push({ name, description: desc.description ?? "", value: optionsValue(desc) ?? { kind: "file" } });
-	}
+	});
 	return out;
 }
 
@@ -122,7 +123,7 @@ export function buildSpec(
 ): CompletionSpec {
 	const commands: CompletionCommand[] = [];
 	let root: CompletionSpec["root"] = { flags: [], args: [] };
-	for (const [name, Cmd] of config.commands) {
+	each(config.commands, ([name, Cmd]) => {
 		const flags = buildFlags(Cmd);
 		const args = buildArgs(Cmd);
 		if (name === rootName) {
@@ -130,7 +131,7 @@ export function buildSpec(
 		} else if (!Cmd.hidden) {
 			commands.push({ name, aliases: aliasMap.get(name) ?? [], description: Cmd.description ?? "", flags, args });
 		}
-	}
+	});
 	commands.sort((a, b) => a.name.localeCompare(b.name));
 	return { bin: config.bin, root, commands };
 }
@@ -456,30 +457,34 @@ function generateFish(spec: CompletionSpec): string {
 end`,
 		"",
 	];
-	for (const c of spec.commands) {
-		for (const token of commandTokens(c)) {
+	each(spec.commands, c => {
+		each(commandTokens(c), token => {
 			lines.push(`complete -c ${bin} -f -n '${rootCond}' -a '${token}' -d '${shellDesc(c.description)}'`);
-		}
-	}
+		});
+	});
 	lines.push("");
-	for (const f of spec.root.flags) lines.push(fishFlagLine(bin, rootCond, f));
+	each(spec.root.flags, f => {
+		lines.push(fishFlagLine(bin, rootCond, f));
+	});
 	lines.push("");
-	for (const c of spec.commands) {
+	each(spec.commands, c => {
 		const cond = `__fish_seen_subcommand_from ${commandTokens(c).join(" ")}`;
-		for (const f of c.flags) lines.push(fishFlagLine(bin, cond, f));
+		each(c.flags, f => {
+			lines.push(fishFlagLine(bin, cond, f));
+		});
 		// fish conditions can't gate on position: emit enum candidates if any, otherwise one file
 		// completion — never both, never duplicated across file-typed positionals.
 		const enumArgs = c.args.filter(a => a.value.kind === "enum");
-		for (const a of enumArgs) {
-			if (a.value.kind !== "enum") continue;
+		each(enumArgs, a => {
+			if (a.value.kind !== "enum") return;
 			lines.push(
 				`complete -c ${bin} -f -n '${cond}' -a '${a.value.values.join(" ")}' -d '${shellDesc(a.description)}'`,
 			);
-		}
+		});
 		if (enumArgs.length === 0 && c.args.some(a => a.value.kind === "file")) {
 			lines.push(`complete -c ${bin} -F -n '${cond}'`);
 		}
-	}
+	});
 	lines.push("");
 	return `${lines.join("\n")}\n`;
 }

@@ -45,6 +45,7 @@ import { toolResult } from "./tool-result";
 import { clampTimeout } from "./tool-timeouts";
 
 import { cfgDebugEnabled, cfgToolsMaxTimeout } from "./settings";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * DAP debug actions that only read program state (no mutation, no execution).
@@ -173,11 +174,11 @@ function formatBreakpoints(filePath: string, breakpoints: DapBreakpointRecord[])
 		lines.push("(none)");
 		return lines.join("\n");
 	}
-	for (const breakpoint of breakpoints) {
+	each(breakpoints, breakpoint => {
 		lines.push(
 			`- line ${breakpoint.line}: ${breakpoint.verified ? "verified" : "pending"}${breakpoint.condition ? ` if ${breakpoint.condition}` : ""}${breakpoint.message ? ` (${breakpoint.message})` : ""}`,
 		);
-	}
+	});
 	return lines.join("\n");
 }
 
@@ -187,11 +188,11 @@ function formatFunctionBreakpoints(breakpoints: DapFunctionBreakpointRecord[]): 
 		lines.push("(none)");
 		return lines.join("\n");
 	}
-	for (const breakpoint of breakpoints) {
+	each(breakpoints, breakpoint => {
 		lines.push(
 			`- ${breakpoint.name}: ${breakpoint.verified ? "verified" : "pending"}${breakpoint.condition ? ` if ${breakpoint.condition}` : ""}${breakpoint.message ? ` (${breakpoint.message})` : ""}`,
 		);
-	}
+	});
 	return lines.join("\n");
 }
 
@@ -201,12 +202,12 @@ function formatStackFrames(frames: DapStackFrame[]): string {
 		lines.push("(empty)");
 		return lines.join("\n");
 	}
-	for (const frame of frames) {
+	each(frames, frame => {
 		const location = frame.source?.path
 			? `${frame.source.path}:${frame.line}:${frame.column}`
 			: `<unknown>:${frame.line}:${frame.column}`;
 		lines.push(`- #${frame.id} ${frame.name} @ ${location}`);
-	}
+	});
 	return lines.join("\n");
 }
 
@@ -216,9 +217,9 @@ function formatThreads(threads: DapThread[]): string {
 		lines.push("(none)");
 		return lines.join("\n");
 	}
-	for (const thread of threads) {
+	each(threads, thread => {
 		lines.push(`- ${thread.id}: ${thread.name}`);
-	}
+	});
 	return lines.join("\n");
 }
 
@@ -228,11 +229,11 @@ function formatScopes(scopes: DapScope[]): string {
 		lines.push("(none)");
 		return lines.join("\n");
 	}
-	for (const scope of scopes) {
+	each(scopes, scope => {
 		lines.push(
 			`- ${scope.name}: ref=${scope.variablesReference}, expensive=${scope.expensive ? "yes" : "no"}${scope.presentationHint ? `, hint=${scope.presentationHint}` : ""}`,
 		);
-	}
+	});
 	return lines.join("\n");
 }
 
@@ -242,11 +243,11 @@ function formatVariables(variables: DapVariable[]): string {
 		lines.push("(none)");
 		return lines.join("\n");
 	}
-	for (const variable of variables) {
+	each(variables, variable => {
 		lines.push(
 			`- ${variable.name} = ${variable.value}${variable.type ? ` (${variable.type})` : ""}${variable.variablesReference > 0 ? ` [ref=${variable.variablesReference}]` : ""}`,
 		);
-	}
+	});
 	return lines.join("\n");
 }
 
@@ -269,7 +270,7 @@ function formatDisassembly(instructions: DapDisassembledInstruction[]): string {
 	}
 	const addressWidth = Math.max(...instructions.map(instruction => instruction.address.length));
 	const bytesWidth = Math.max(...instructions.map(instruction => instruction.instructionBytes?.length ?? 0), 2);
-	for (const instruction of instructions) {
+	each(instructions, instruction => {
 		const location = formatSourceLabel(instruction.location, instruction.line, instruction.column);
 		const parts = [
 			instruction.address.padEnd(addressWidth),
@@ -288,7 +289,7 @@ function formatDisassembly(instructions: DapDisassembledInstruction[]): string {
 				.join("  ")
 				.trimEnd(),
 		);
-	}
+	});
 	return lines.join("\n");
 }
 
@@ -298,13 +299,26 @@ function formatMemoryRead(address: string, data: string | undefined, unreadableB
 	if (buffer.length === 0) {
 		lines.push("(no readable bytes)");
 	} else {
-		for (let offset = 0; offset < buffer.length; offset += 16) {
-			const chunk = buffer.subarray(offset, offset + 16);
-			const hex = Array.from(chunk, byte => byte.toString(16).padStart(2, "0")).join(" ");
-			const ascii = Array.from(chunk, byte => (byte >= 32 && byte < 127 ? String.fromCharCode(byte) : ".")).join("");
-			lines.push(
-				`${(offset === 0 ? address : `+0x${offset.toString(16)}`).padEnd(18)} ${hex.padEnd(47)} |${ascii}|`,
-			);
+		{
+			let cursor = 0;
+			const spin = (offset: number, budget: number): Break | undefined => {
+				if (!(offset < buffer.length)) return BREAK;
+				const chunk = buffer.subarray(offset, offset + 16);
+				const hex = Array.from(chunk, byte => byte.toString(16).padStart(2, "0")).join(" ");
+				const ascii = Array.from(chunk, byte => (byte >= 32 && byte < 127 ? String.fromCharCode(byte) : ".")).join(
+					"",
+				);
+				lines.push(
+					`${(offset === 0 ? address : `+0x${offset.toString(16)}`).padEnd(18)} ${hex.padEnd(47)} |${ascii}|`,
+				);
+
+				if (budget === 0) {
+					cursor = offset + 16;
+					return;
+				}
+				return spin(offset + 16, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 	}
 	if (unreadableBytes !== undefined && unreadableBytes > 0) {
@@ -346,10 +360,10 @@ function formatLoadedSources(sources: DapSource[]): string {
 		lines.push("(none)");
 		return lines.join("\n");
 	}
-	for (const source of sources) {
+	each(sources, source => {
 		const label = source.path ?? source.name ?? "<unknown>";
 		lines.push(`- ${label}${source.sourceReference !== undefined ? ` [ref=${source.sourceReference}]` : ""}`);
-	}
+	});
 	return lines.join("\n");
 }
 
@@ -359,12 +373,12 @@ function formatInstructionBreakpoints(breakpoints: DapInstructionBreakpointRecor
 		lines.push("(none)");
 		return lines.join("\n");
 	}
-	for (const breakpoint of breakpoints) {
+	each(breakpoints, breakpoint => {
 		const location = `${breakpoint.instructionReference}${breakpoint.offset !== undefined ? `+${breakpoint.offset}` : ""}`;
 		lines.push(
 			`- ${location}: ${breakpoint.verified ? "verified" : "pending"}${breakpoint.condition ? ` if ${breakpoint.condition}` : ""}${breakpoint.hitCondition ? ` after ${breakpoint.hitCondition}` : ""}${breakpoint.message ? ` (${breakpoint.message})` : ""}`,
 		);
-	}
+	});
 	return lines.join("\n");
 }
 
@@ -386,11 +400,11 @@ function formatDataBreakpoints(breakpoints: DapDataBreakpointRecord[]): string {
 		lines.push("(none)");
 		return lines.join("\n");
 	}
-	for (const breakpoint of breakpoints) {
+	each(breakpoints, breakpoint => {
 		lines.push(
 			`- ${breakpoint.dataId}: ${breakpoint.verified ? "verified" : "pending"}${breakpoint.accessType ? ` (${breakpoint.accessType})` : ""}${breakpoint.condition ? ` if ${breakpoint.condition}` : ""}${breakpoint.hitCondition ? ` after ${breakpoint.hitCondition}` : ""}${breakpoint.message ? ` (${breakpoint.message})` : ""}`,
 		);
-	}
+	});
 	return lines.join("\n");
 }
 

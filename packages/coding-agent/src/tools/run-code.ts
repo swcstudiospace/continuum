@@ -1,4 +1,5 @@
 import { ToolError } from "./tool-errors";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 const NON_SERIALIZABLE_RUN_ARGUMENT = "Run argument is not JSON-serializable; pass plain data";
 
@@ -69,10 +70,10 @@ function foldRunArg<T>(input: unknown, fold: RunArgFold<T>, seen: Set<object>): 
 			return fold.array(value.map(item => (item === undefined ? fold.hole : foldRunArg(item, fold, seen))));
 		}
 		const members: [string, T][] = [];
-		for (const key in value) {
+		each(forInKeys(value), key => {
 			const item = value[key];
 			if (item !== undefined) members.push([key, foldRunArg(item, fold, seen)]);
-		}
+		});
 		return fold.object(members);
 	} finally {
 		seen.delete(value);
@@ -88,9 +89,9 @@ const MATERIALIZE: RunArgFold<unknown> = {
 	object: members => {
 		const out: Record<string, unknown> = {};
 		// Plain assignment to `__proto__` would set the prototype instead of an own member.
-		for (const [key, value] of members) {
+		each(members, ([key, value]) => {
 			Object.defineProperty(out, key, { value, writable: true, enumerable: true, configurable: true });
-		}
+		});
 		return out;
 	},
 	leaf: value => {

@@ -1,4 +1,5 @@
 import type { PipeStreamInfo, PipeStreams } from "@oh-my-pi/pi-natives";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Bytes off a stream's end a view reads: screens of text, not the megabyte a stream keeps. */
 const STREAM_TAIL_BYTES = 64 * 1024;
@@ -104,7 +105,7 @@ export function outputSources(own: OwnOutput, streams: readonly ShellStream[]): 
 			tail: () => own.text,
 		},
 	];
-	for (const stream of streams) {
+	each(streams, stream => {
 		sources.push({
 			id: stream.id,
 			label: stream.kind === "file" ? stream.consumer : `${stream.producer} | ${stream.consumer}`,
@@ -115,7 +116,7 @@ export function outputSources(own: OwnOutput, streams: readonly ShellStream[]): 
 			node: stream.node,
 			tail: () => stream.tail(),
 		});
-	}
+	});
 	return sources;
 }
 
@@ -130,10 +131,27 @@ export function liveSource(sources: readonly OutputSource[], now: number): Outpu
 	const own = sources[0]!;
 	if (own.modified !== undefined && now - own.modified < FLOW_WINDOW_MS) return own;
 	let live: OutputSource | undefined;
-	for (let i = 1; i < sources.length; i++) {
-		const source = sources[i]!;
-		if (!source.open && (source.empty || !own.empty)) continue;
-		if (!live || (source.modified ?? 0) > (live.modified ?? 0)) live = source;
+	{
+		let cursor = 1;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < sources.length)) return BREAK;
+			const source = sources[i]!;
+			if (!source.open && (source.empty || !own.empty)) {
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			}
+			if (!live || (source.modified ?? 0) > (live.modified ?? 0)) live = source;
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	if (!live || (!own.empty && (live.modified ?? 0) <= (own.modified ?? 0))) return own;
 	return live;

@@ -2,6 +2,7 @@
 import { FileChanges } from "../../tools/file-changes";
 import { fileChangeCalls } from "../../session/transcript/file-change-calls";
 import type { GalleryFixture } from "./types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** What `sed -i` and a Python script changed, as a bash result lists it (`details.changes`). */
 function galleryFileChanges(extraRoutes: readonly string[] = []) {
@@ -18,13 +19,13 @@ function galleryFileChanges(extraRoutes: readonly string[] = []) {
 		after: "export function login(): Response {\n\treturn new Response(null, { status: 204 });\n}\n",
 	});
 	changes.add({ path: "src/generated/legacy.ts", before: "export const legacy = true;\n", after: null });
-	for (const route of extraRoutes) {
+	each(extraRoutes, route => {
 		changes.add({
 			path: `src/generated/handlers/${route}.ts`,
 			before: null,
 			after: `export const route = "/${route}";\n`,
 		});
-	}
+	});
 	return changes.details();
 }
 

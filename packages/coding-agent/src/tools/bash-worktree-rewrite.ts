@@ -1,4 +1,5 @@
 import { extractFlatShellCommandSegments, tokenizeShellSegments } from "./shell-tokenize";
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const SHELL_EXPANSION = /[$`~*?[\]{}<>]/;
 const BARE_SAFE = /^[A-Za-z0-9_./:@%+=,-]+$/;
@@ -29,17 +30,26 @@ function rewriteSegment(text: string, ompCmd: readonly string[]): string | undef
 	let quiet = false;
 	let flagsEnded = false;
 	const positionals: string[] = [];
-	while (index < tokens.length) {
-		const token = tokens[index++];
-		if (flagsEnded || !token.startsWith("-")) positionals.push(token);
-		else if (token === "--") flagsEnded = true;
-		else if (token === "-b" || token === "-B") {
-			const value = tokens[index++];
-			if (branch || !value) return undefined;
-			branch = [token, value];
-		} else if (token === "--detach" || token === "-d") detach = true;
-		else if (token === "-q" || token === "--quiet") quiet = true;
-		else return undefined;
+	{
+		const spin = (budget: number): Returned<string | undefined> | Break | undefined => {
+			if (!(index < tokens.length)) return BREAK;
+			const token = tokens[index++];
+			if (flagsEnded || !token.startsWith("-")) positionals.push(token);
+			else if (token === "--") flagsEnded = true;
+			else if (token === "-b" || token === "-B") {
+				const value = tokens[index++];
+				if (branch || !value) return returning(undefined);
+				branch = [token, value];
+			} else if (token === "--detach" || token === "-d") detach = true;
+			else if (token === "-q" || token === "--quiet") quiet = true;
+			else return returning(undefined);
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	if (positionals.length < 1 || positionals.length > 2) return undefined;
 
@@ -59,12 +69,15 @@ export function rewriteGitWorktreeAdd(command: string, ompCmd: readonly string[]
 
 	let cursor = 0;
 	let result = "";
-	for (const segment of segments) {
-		const start = command.indexOf(segment.text, cursor);
-		if (start < 0) return command;
-		result += command.slice(cursor, start);
-		result += rewriteSegment(segment.text, ompCmd) ?? segment.text;
-		cursor = start + segment.text.length;
+	{
+		const walked1 = first(segments, (segment): Returned<string> | undefined => {
+			const start = command.indexOf(segment.text, cursor);
+			if (start < 0) return returning(command);
+			result += command.slice(cursor, start);
+			result += rewriteSegment(segment.text, ompCmd) ?? segment.text;
+			cursor = start + segment.text.length;
+		});
+		if (walked1) return walked1.value;
 	}
 	return result + command.slice(cursor);
 }

@@ -36,6 +36,7 @@ import {
 import { searchApprovalCacheTargets, searchApprovalDetails } from "./search-approval-targets";
 import { ToolError } from "./tool-errors";
 import { toolResult } from "./tool-result";
+import { type Break, BREAK, each, eachAsync, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const astGrepSchema = type({
 	pat: type("string").describe("ast pattern"),
@@ -66,8 +67,19 @@ function retainAstFindMatch(matches: AstFindMatch[], capacity: number, candidate
 		return;
 	}
 	let worstIndex = 0;
-	for (let index = 1; index < matches.length; index++) {
-		if (compareAstFindMatch(matches[index]!, matches[worstIndex]!) > 0) worstIndex = index;
+	{
+		let cursor = 1;
+		const spin = (index: number, budget: number): Break | undefined => {
+			if (!(index < matches.length)) return BREAK;
+			if (compareAstFindMatch(matches[index]!, matches[worstIndex]!) > 0) worstIndex = index;
+
+			if (budget === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	if (compareAstFindMatch(candidate, matches[worstIndex]!) < 0) matches[worstIndex] = candidate;
 }
@@ -87,7 +99,7 @@ async function runMultiTargetAstGrep(
 	let filesWithMatches = 0;
 	let filesSearched = 0;
 	let limitReached = false;
-	for (const target of targets) {
+	await eachAsync(targets, async target => {
 		const targetResult = await astGrep({
 			...base,
 			path: target.basePath,
@@ -100,12 +112,14 @@ async function runMultiTargetAstGrep(
 		filesSearched += targetResult.filesSearched;
 		limitReached ||= targetResult.limitReached;
 		if (targetResult.parseErrors) parseErrors.push(...targetResult.parseErrors);
-		for (const language of targetResult.missingGrammars ?? []) missingGrammars.add(language);
-		for (const match of targetResult.matches) {
+		each(targetResult.missingGrammars ?? [], language => {
+			missingGrammars.add(language);
+		});
+		each(targetResult.matches, match => {
 			const rebased = relativeSearchResultPath(commonBasePath, resolveTargetResultPath(target, match.path));
 			retainAstFindMatch(collected, capacity, { ...match, path: rebased });
-		}
-	}
+		});
+	});
 	const visible = collected.sort(compareAstFindMatch).slice(skip);
 	return {
 		matches: visible.slice(0, DEFAULT_AST_LIMIT),
@@ -221,11 +235,11 @@ export class AstGrepTool implements AgentTool<typeof astGrepSchema, AstGrepToolD
 			const normalizedParseErrors = (result.parseErrors ?? []).map(error => {
 				let issue = error.match(/^.+: (.+: parse error \(syntax tree contains error nodes\))$/)?.[1] ?? error;
 				// Native names a file target by its basename, first or after `pattern: `.
-				for (const [file, name] of pageNames) {
+				each(pageNames, ([file, name]) => {
 					const base = `${path.basename(file)}: `;
 					if (issue.startsWith(base)) issue = `${name}: ${issue.slice(base.length)}`;
 					else issue = issue.replace(`: ${base}`, () => `: ${name}: `);
-				}
+				});
 				return issue;
 			});
 			const { errors: cappedParseErrors, total: parseErrorsTotal } = capParseErrors(normalizedParseErrors);
@@ -277,13 +291,30 @@ export class AstGrepTool implements AgentTool<typeof astGrepSchema, AstGrepToolD
 					),
 				);
 				const store = getEditStore(this.session);
-				for (let index = 0; index < fileList.length; index++) {
-					const snapshotPath = snapshotPaths[index];
-					if (snapshotPath === undefined) continue;
-					// Whole-file content tag: any anchor validates while the file is
-					// unchanged; over-cap / unreadable files get no tag (plain output).
-					const tag = recordUnseenSnapshot(store, snapshotPath);
-					if (tag) hashContexts.set(fileList[index], { tag, path: snapshotPath });
+				{
+					let cursor2 = 0;
+					const spin2 = (index: number, budget2: number): Break | undefined => {
+						if (!(index < fileList.length)) return BREAK;
+						const snapshotPath = snapshotPaths[index];
+						if (snapshotPath === undefined) {
+							if (budget2 === 0) {
+								cursor2 = index + 1;
+								return;
+							}
+							return spin2(index + 1, budget2 - 1);
+						}
+						// Whole-file content tag: any anchor validates while the file is
+						// unchanged; over-cap / unreadable files get no tag (plain output).
+						const tag = recordUnseenSnapshot(store, snapshotPath);
+						if (tag) hashContexts.set(fileList[index], { tag, path: snapshotPath });
+
+						if (budget2 === 0) {
+							cursor2 = index + 1;
+							return;
+						}
+						return spin2(index + 1, budget2 - 1);
+					};
+					unfold(() => spin2(cursor2, 64));
 				}
 			}
 			const renderMatchesForFile = (relativePath: string): FileMatchSection => {
@@ -295,7 +326,7 @@ export class AstGrepTool implements AgentTool<typeof astGrepSchema, AstGrepToolD
 					(width, match) => Math.max(width, String(match.startLine + match.text.split("\n").length - 1).length),
 					0,
 				);
-				for (const match of fileMatches) {
+				each(fileMatches, match => {
 					match.text.split("\n").forEach((line, index) => {
 						const lineNumber = match.startLine + index;
 						const isMatch = index === 0;
@@ -313,7 +344,7 @@ export class AstGrepTool implements AgentTool<typeof astGrepSchema, AstGrepToolD
 						// renderer can tell it from the match's code frames and file headers.
 						display.push(`  meta: ${singleLine(serializedMeta)}`);
 					}
-				}
+				});
 				return { model, display, tag: hashContext?.tag };
 			};
 
@@ -327,8 +358,12 @@ export class AstGrepTool implements AgentTool<typeof astGrepSchema, AstGrepToolD
 			}
 			details.fileMatches = fileList.map(path => ({ path, count: matchesByFile.get(path)!.length }));
 			details.displayContent = matchOutput.display.join("\n");
-			for (const [file, name] of pageNames) (details.displayTargets ??= {})[name] = file;
-			for (const note of notes) outputLines.push("", note);
+			each(pageNames, ([file, name]) => {
+				(details.displayTargets ??= {})[name] = file;
+			});
+			each(notes, note => {
+				outputLines.push("", note);
+			});
 
 			const output = toolResult(details).text(outputLines.join("\n")).done();
 			creditOutputRows(this, output, getEditStore(this.session), rows);

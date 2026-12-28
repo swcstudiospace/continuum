@@ -40,6 +40,7 @@ import {
 import type { GitlabInput, GlMrApi, GlProjectApi } from "./gl-types";
 import type { ToolSession } from ".";
 import { ToolError } from "./tool-errors";
+import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const MR_FETCH_TIMEOUT_MS = 30 * 60 * 1000;
 
@@ -84,10 +85,16 @@ function findMatchingRemote(
 	if (originUrl && remoteMatchesProject(originUrl, expectedProjectFull, sourceProject)) {
 		return { name: "origin", url: originUrl };
 	}
-	for (const [remoteName, url] of remotes) {
-		if (remoteMatchesProject(url, expectedProjectFull, sourceProject)) {
-			return { name: remoteName, url };
-		}
+	{
+		const walked = first(
+			remotes,
+			([remoteName, url]): Returned<{ name: string; url: string } | undefined> | undefined => {
+				if (remoteMatchesProject(url, expectedProjectFull, sourceProject)) {
+					return returning({ name: remoteName, url });
+				}
+			},
+		);
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -123,8 +130,11 @@ async function ensureMrRemoteWithRepo(
 		throw new ToolError(`Could not determine a clone URL for ${sourceProject.path_with_namespace ?? "MR source"}.`);
 	}
 
-	for (const [remoteName, url] of remotes) {
-		if (url === remoteUrl) return { name: remoteName, url };
+	{
+		const walked1 = first(remotes, ([remoteName, url]): Returned<{ name: string; url: string }> | undefined => {
+			if (url === remoteUrl) return returning({ name: remoteName, url });
+		});
+		if (walked1) return walked1.value;
 	}
 
 	return addForkRemote(

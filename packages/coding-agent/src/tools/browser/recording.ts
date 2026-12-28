@@ -12,6 +12,7 @@ import { buildChangedFrameContactSheetPng, requireMediaBinary, runFfmpeg } from 
 import { resolveToCwd } from "../path-utils";
 import { readPageViewport } from "./launch";
 import type { RunOutput } from "./run-output";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const DEFAULT_FPS = 30;
 const DEFAULT_QUALITY = 80;
@@ -374,19 +375,30 @@ async function encodeRecording(active: ActiveRecording, durationMs: number, sign
 	const encodedDurationMs = Math.max(durationMs, framePeriodMs);
 	const offsets: number[] = [];
 	let previous = 0;
-	for (const [index, frame] of frames.entries()) {
+	each(frames.entries(), ([index, frame]) => {
 		const observed = index === 0 ? 0 : Math.max(0, frame.timestampMs - firstTimestamp);
 		const clamped = Math.min(encodedDurationMs, Math.max(previous, observed));
 		offsets.push(clamped);
 		previous = clamped;
-	}
+	});
 	const concatLines: string[] = [];
-	for (let index = 0; index < frames.length; index++) {
-		const frame = frames[index]!;
-		const current = offsets[index]!;
-		const next = index + 1 < frames.length ? offsets[index + 1]! : encodedDurationMs;
-		concatLines.push(`file '${concatPath(path.resolve(frame.path))}'`);
-		concatLines.push(`duration ${(Math.max(1, next - current) / 1_000).toFixed(6)}`);
+	{
+		let cursor2 = 0;
+		const spin = (index: number, budget: number): Break | undefined => {
+			if (!(index < frames.length)) return BREAK;
+			const frame = frames[index]!;
+			const current = offsets[index]!;
+			const next = index + 1 < frames.length ? offsets[index + 1]! : encodedDurationMs;
+			concatLines.push(`file '${concatPath(path.resolve(frame.path))}'`);
+			concatLines.push(`duration ${(Math.max(1, next - current) / 1_000).toFixed(6)}`);
+
+			if (budget === 0) {
+				cursor2 = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		unfold(() => spin(cursor2, 64));
 	}
 	concatLines.push(`file '${concatPath(path.resolve(frames.at(-1)!.path))}'`);
 	const concatFile = active.spool.join("frames.concat");

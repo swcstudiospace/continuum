@@ -5,6 +5,7 @@ import { hasFsCode, untilAborted, withTimeout } from "@oh-my-pi/pi-utils";
 import { throwIfAborted, ToolError } from "../tool-errors";
 import type { BunFile } from "bun";
 import type { ElementHandle, Page } from "puppeteer-core";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 declare module "puppeteer-core" {
 	interface Frame {
@@ -76,10 +77,10 @@ export async function openUploadSource(absolute: string): Promise<UploadSource> 
 /** Open every file of one upload, in order. */
 export async function openUploadSources(absolutePaths: string[], signal?: AbortSignal): Promise<UploadSource[]> {
 	const sources: UploadSource[] = [];
-	for (const absolute of absolutePaths) {
+	await eachAsync(absolutePaths, async absolute => {
 		throwIfAborted(signal);
 		sources.push(await openUploadSource(absolute));
-	}
+	});
 	return sources;
 }
 
@@ -97,10 +98,10 @@ export async function readFilePayloads(absolutePaths: string[], signal?: AbortSi
 	const sources = await openUploadSources(absolutePaths, signal);
 	refuseFolders(sources);
 	const payloads: FilePayload[] = [];
-	for (const { path: source, info } of sources) {
+	await eachAsync(sources, async ({ path: source, info }) => {
 		throwIfAborted(signal);
 		payloads.push({ ...info, data: (await fs.readFile(source)).toString("base64") });
-	}
+	});
 	return payloads;
 }
 
@@ -183,15 +184,15 @@ function processAlive(pid: number): boolean {
  */
 export async function sweepUploadStaging(live: ReadonlySet<string>, now = Date.now()): Promise<void> {
 	const root = os.tmpdir();
-	for (const name of await fs.readdir(root).catch(() => [])) {
+	await eachAsync(await fs.readdir(root).catch(() => []), async name => {
 		const owner = STAGING_FOLDER.exec(name);
 		const directory = path.join(root, name);
-		if (!owner || live.has(directory)) continue;
+		if (!owner || live.has(directory)) return;
 		const pid = Number(owner[1]);
-		if (pid !== process.pid && processAlive(pid)) continue;
+		if (pid !== process.pid && processAlive(pid)) return;
 		const stat = await fs.stat(directory).catch(() => null);
 		if (stat && now - stat.mtimeMs >= STAGING_KEPT_MS) await removeUploadStaging(directory);
-	}
+	});
 }
 
 /**
@@ -216,9 +217,9 @@ async function copyFollowingLinks(
 	if (ancestors.has(real)) return;
 	await fs.mkdir(target);
 	const inside = new Set(ancestors).add(real);
-	for (const entry of await fs.readdir(source)) {
+	await eachAsync(await fs.readdir(source), async entry => {
 		await copyFollowingLinks(path.join(source, entry), path.join(target, entry), inside, signal);
-	}
+	});
 	// Last, since adding its entries moved it.
 	await fs.utimes(target, stats.atime, stats.mtime);
 }
@@ -269,7 +270,7 @@ export class UploadStaging {
 		const directory = await this.#ensureDirectory();
 		const staged: string[] = [];
 		let reusedAny = false;
-		for (const source of sources) {
+		await eachAsync(sources, async source => {
 			throwIfAborted(signal);
 			// A folder's own revision misses changes deeper in it, so only files are reused.
 			const key = source.directory ? undefined : `${source.path}\0${source.revision}`;
@@ -277,7 +278,7 @@ export class UploadStaging {
 			if (reused) {
 				reusedAny = true;
 				staged.push(reused);
-				continue;
+				return;
 			}
 			const folder = await fs.mkdtemp(path.join(directory, "f-"));
 			const copy = path.join(folder, source.info.name);
@@ -285,7 +286,7 @@ export class UploadStaging {
 			await copyFollowingLinks(source.path, copy, new Set(), signal);
 			if (key !== undefined) this.#copies.set(key, copy);
 			staged.push(copy);
-		}
+		});
 		// The sweep keeps a folder a day past its mtime; a reuse writes nothing, so it marks the folder used itself.
 		if (reusedAny) {
 			const now = new Date();

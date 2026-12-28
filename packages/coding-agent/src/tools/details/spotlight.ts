@@ -1,4 +1,5 @@
 import { isRecord } from "@oh-my-pi/pi-utils";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Original lines a result's heat and the sheet cover; later lines are shown in neither. */
 export const SPOTLIGHT_VIEW_LINES = 5_000;
@@ -107,9 +108,20 @@ const RANK_LEVELS = 36 * 36 - 1;
 export function encodeRankPart(values: readonly number[], max: number): string {
 	const n = Math.min(values.length, SPOTLIGHT_VIEW_LINES);
 	let out = "";
-	for (let i = 0; i < n; i++) {
-		const level = max > 0 ? Math.round(Math.min(1, Math.max(0, values[i] / max)) * RANK_LEVELS) : 0;
-		out += level.toString(36).padStart(2, "0");
+	{
+		let cursor = 0;
+		const spin = (i: number, budget2: number): Break | undefined => {
+			if (!(i < n)) return BREAK;
+			const level = max > 0 ? Math.round(Math.min(1, Math.max(0, values[i] / max)) * RANK_LEVELS) : 0;
+			out += level.toString(36).padStart(2, "0");
+
+			if (budget2 === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget2 - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return out;
 }
@@ -202,18 +214,53 @@ export function spotlightDetails(details: unknown): SpotlightDetails | undefined
  */
 export function heatRanks(scores: readonly (number | null)[]): (number | null)[] {
 	const order: { score: number; line: number }[] = [];
-	for (let line = 0; line < scores.length; line++) {
-		const score = scores[line];
-		if (score !== null && score !== undefined) order.push({ score, line });
+	{
+		let cursor2 = 0;
+		const spin2 = (line: number, budget3: number): Break | undefined => {
+			if (!(line < scores.length)) return BREAK;
+			const score = scores[line];
+			if (score !== null && score !== undefined) order.push({ score, line });
+
+			if (budget3 === 0) {
+				cursor2 = line + 1;
+				return;
+			}
+			return spin2(line + 1, budget3 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
 	}
 	order.sort((a, b) => a.score - b.score);
 	const ranks = Array.from<number | null>({ length: scores.length }).fill(null);
-	for (let i = 0; i < order.length;) {
-		let j = i;
-		while (j + 1 < order.length && order[j + 1].score === order[i].score) j++;
-		const rank = order.length > 1 ? (i + j) / 2 / (order.length - 1) : 1;
-		for (let k = i; k <= j; k++) ranks[order[k].line] = rank;
-		i = j + 1;
+	{
+		let i = 0;
+		const spin5 = (budget4: number): Break | undefined => {
+			if (!(i < order.length)) return BREAK;
+			{
+				let j = i;
+				{
+					const spin3 = (budget5: number): Break | undefined => {
+						if (!(j + 1 < order.length && order[j + 1].score === order[i].score)) return BREAK;
+						j++;
+						return budget5 === 0 ? undefined : spin3(budget5 - 1);
+					};
+					unfold(() => spin3(64));
+				}
+				const rank = order.length > 1 ? (i + j) / 2 / (order.length - 1) : 1;
+				{
+					let k = i;
+					const spin4 = (budget6: number): Break | undefined => {
+						if (!(k <= j)) return BREAK;
+						ranks[order[k].line] = rank;
+						k++;
+						return budget6 === 0 ? undefined : spin4(budget6 - 1);
+					};
+					unfold(() => spin4(64));
+				}
+				i = j + 1;
+			}
+			return budget4 === 0 ? undefined : spin5(budget4 - 1);
+		};
+		unfold(() => spin5(64));
 	}
 	return ranks;
 }
@@ -222,19 +269,40 @@ export function heatRanks(scores: readonly (number | null)[]): (number | null)[]
 export function encodeHeat(scores: readonly (number | null)[], maxLines = scores.length): string {
 	const ranks = heatRanks(scores.length > maxLines ? scores.slice(0, maxLines) : scores);
 	let heat = "";
-	for (const rank of ranks) heat += rank === null ? "-" : String(Math.round(rank * 9));
+	each(ranks, rank => {
+		heat += rank === null ? "-" : String(Math.round(rank * 9));
+	});
 	return heat.replace(/-+$/, "");
 }
 
 /** {@link SpotlightOriginal.kept} of a per-line kept mask. */
 export function keptRanges(kept: readonly boolean[]): [number, number][] {
 	const out: [number, number][] = [];
-	for (let i = 0; i < kept.length; i++) {
-		if (!kept[i]) continue;
-		let j = i;
-		while (j + 1 < kept.length && kept[j + 1]) j++;
-		out.push([i + 1, j + 1]);
-		i = j;
+	{
+		let i = 0;
+		const spin7 = (budget7: number): Break | undefined => {
+			if (!(i < kept.length)) return BREAK;
+			{
+				if (!kept[i]) {
+					i++;
+					return budget7 === 0 ? undefined : spin7(budget7 - 1);
+				}
+				let j = i;
+				{
+					const spin6 = (budget8: number): Break | undefined => {
+						if (!(j + 1 < kept.length && kept[j + 1])) return BREAK;
+						j++;
+						return budget8 === 0 ? undefined : spin6(budget8 - 1);
+					};
+					unfold(() => spin6(64));
+				}
+				out.push([i + 1, j + 1]);
+				i = j;
+			}
+			i++;
+			return budget7 === 0 ? undefined : spin7(budget7 - 1);
+		};
+		unfold(() => spin7(64));
 	}
 	return out;
 }

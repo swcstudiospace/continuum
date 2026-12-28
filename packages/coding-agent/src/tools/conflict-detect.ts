@@ -23,6 +23,17 @@ import type { ToolSession } from "./index";
 import { getToolConversationState } from "./tool-state";
 import { hasFsCode, isEnoent } from "@oh-my-pi/pi-utils";
 import { ToolError } from "./tool-errors";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first,
+	forAwait,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const OURS_PREFIX = "<<<<<<<";
 const BASE_PREFIX = "|||||||";
@@ -53,71 +64,118 @@ export function scanConflictLines(lines: readonly string[], firstLineNumber: num
 		theirsLines?: string[];
 	} | null = null;
 
-	for (let i = 0; i < lines.length; i++) {
-		// Strip a trailing \r so CRLF checkouts match the same markers; stored
-		// section lines are LF-normalized (splice re-applies \r on write).
-		const line = stripTrailingCr(lines[i]);
-		const ln = firstLineNumber + i;
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < lines.length)) return BREAK;
+			// Strip a trailing \r so CRLF checkouts match the same markers; stored
+			// section lines are LF-normalized (splice re-applies \r on write).
+			const line = stripTrailingCr(lines[i]);
+			const ln = firstLineNumber + i;
 
-		const oursLabel = matchMarker(line, OURS_PREFIX);
-		if (oursLabel !== null) {
-			partial = { startLine: ln, oursLabel: oursLabel || undefined, oursLines: [] };
-			phase = "ours";
-			continue;
-		}
+			const oursLabel = matchMarker(line, OURS_PREFIX);
+			if (oursLabel !== null) {
+				partial = { startLine: ln, oursLabel: oursLabel || undefined, oursLines: [] };
+				phase = "ours";
+				{
+					if (budget === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin(i + 1, budget - 1);
+				}
+			}
 
-		if (phase === "idle" || partial === null) continue;
+			if (phase === "idle" || partial === null) {
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			}
 
-		const baseLabel = matchMarker(line, BASE_PREFIX);
-		if (baseLabel !== null) {
-			if (phase !== "ours") {
+			const baseLabel = matchMarker(line, BASE_PREFIX);
+			if (baseLabel !== null) {
+				if (phase !== "ours") {
+					partial = null;
+					phase = "idle";
+					{
+						if (budget === 0) {
+							cursor = i + 1;
+							return;
+						}
+						return spin(i + 1, budget - 1);
+					}
+				}
+				partial.baseLine = ln;
+				partial.baseLabel = baseLabel || undefined;
+				partial.baseLines = [];
+				phase = "base";
+				{
+					if (budget === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin(i + 1, budget - 1);
+				}
+			}
+
+			if (line === SEPARATOR) {
+				if (phase === "ours" || phase === "base") {
+					partial.separatorLine = ln;
+					partial.theirsLines = [];
+					phase = "theirs";
+				} else {
+					partial = null;
+					phase = "idle";
+				}
+				{
+					if (budget === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin(i + 1, budget - 1);
+				}
+			}
+
+			const theirsLabel = matchMarker(line, THEIRS_PREFIX);
+			if (theirsLabel !== null) {
+				if (phase === "theirs" && partial.separatorLine !== undefined && partial.theirsLines) {
+					blocks.push({
+						startLine: partial.startLine,
+						separatorLine: partial.separatorLine,
+						endLine: ln,
+						baseLine: partial.baseLine,
+						oursLabel: partial.oursLabel,
+						baseLabel: partial.baseLabel,
+						theirsLabel: theirsLabel || undefined,
+						oursLines: partial.oursLines,
+						baseLines: partial.baseLines,
+						theirsLines: partial.theirsLines,
+					});
+				}
 				partial = null;
 				phase = "idle";
-				continue;
+				{
+					if (budget === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin(i + 1, budget - 1);
+				}
 			}
-			partial.baseLine = ln;
-			partial.baseLabel = baseLabel || undefined;
-			partial.baseLines = [];
-			phase = "base";
-			continue;
-		}
 
-		if (line === SEPARATOR) {
-			if (phase === "ours" || phase === "base") {
-				partial.separatorLine = ln;
-				partial.theirsLines = [];
-				phase = "theirs";
-			} else {
-				partial = null;
-				phase = "idle";
+			if (phase === "ours") partial.oursLines.push(line);
+			else if (phase === "base" && partial.baseLines) partial.baseLines.push(line);
+			else if (phase === "theirs" && partial.theirsLines) partial.theirsLines.push(line);
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
 			}
-			continue;
-		}
-
-		const theirsLabel = matchMarker(line, THEIRS_PREFIX);
-		if (theirsLabel !== null) {
-			if (phase === "theirs" && partial.separatorLine !== undefined && partial.theirsLines) {
-				blocks.push({
-					startLine: partial.startLine,
-					separatorLine: partial.separatorLine,
-					endLine: ln,
-					baseLine: partial.baseLine,
-					oursLabel: partial.oursLabel,
-					baseLabel: partial.baseLabel,
-					theirsLabel: theirsLabel || undefined,
-					oursLines: partial.oursLines,
-					baseLines: partial.baseLines,
-					theirsLines: partial.theirsLines,
-				});
-			}
-			partial = null;
-			phase = "idle";
-			continue;
-		}
-
-		if (phase === "ours") partial.oursLines.push(line);
-		else if (phase === "base" && partial.baseLines) partial.baseLines.push(line);
-		else if (phase === "theirs" && partial.theirsLines) partial.theirsLines.push(line);
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 
 	return blocks;
@@ -187,16 +245,19 @@ export class ConflictHistory {
 	 * relocates unchanged blocks first; a changed block never inherits an old id.
 	 */
 	register(input: Omit<ConflictEntry, "id">): ConflictEntry {
-		for (const existing of this.#entries.values()) {
-			if (existing.absolutePath === input.absolutePath && existing.startLine === input.startLine) {
-				if (!conflictRegionsEqual(existing, input)) {
-					this.#entries.delete(existing.id);
-					continue;
+		{
+			const walked = first(this.#entries.values(), (existing): Returned<ConflictEntry> | undefined => {
+				if (existing.absolutePath === input.absolutePath && existing.startLine === input.startLine) {
+					if (!conflictRegionsEqual(existing, input)) {
+						this.#entries.delete(existing.id);
+						return;
+					}
+					const merged: ConflictEntry = { ...input, id: existing.id };
+					this.#entries.set(existing.id, merged);
+					return returning(merged);
 				}
-				const merged: ConflictEntry = { ...input, id: existing.id };
-				this.#entries.set(existing.id, merged);
-				return merged;
-			}
+			});
+			if (walked) return walked.value;
 		}
 		const id = this.#nextId++;
 		const entry: ConflictEntry = { ...input, id };
@@ -214,38 +275,38 @@ export class ConflictHistory {
 		const entries = this.entries().filter(entry => entry.absolutePath === absolutePath);
 		const available = new Set(scan.blocks);
 		const matched = new Map<ConflictEntry, ConflictBlock>();
-		for (const entry of entries) {
-			for (const block of available) {
+		each(entries, entry => {
+			first(available, block => {
 				if (block.startLine === entry.startLine && conflictRegionsEqual(entry, block)) {
 					matched.set(entry, block);
 					available.delete(block);
-					break;
+					return BREAK;
 				}
-			}
-		}
-		for (const entry of entries) {
-			if (matched.has(entry)) continue;
+			});
+		});
+		each(entries, entry => {
+			if (matched.has(entry)) return;
 			let nearest: ConflictBlock | undefined;
 			let distance = Number.POSITIVE_INFINITY;
-			for (const block of available) {
+			each(available, block => {
 				const delta = Math.abs(block.startLine - entry.startLine);
 				if (delta < distance && conflictRegionsEqual(entry, block)) {
 					nearest = block;
 					distance = delta;
 				}
-			}
+			});
 			if (nearest) {
 				matched.set(entry, nearest);
 				available.delete(nearest);
 			}
-		}
-		for (const entry of entries) {
+		});
+		each(entries, entry => {
 			const block = matched.get(entry);
 			if (block) this.#entries.set(entry.id, { ...entry, ...block });
 			else if (scan.truncatedAtLine === undefined || entry.endLine < scan.truncatedAtLine) {
 				this.#entries.delete(entry.id);
 			}
-		}
+		});
 	}
 
 	get(id: number): ConflictEntry | undefined {
@@ -264,11 +325,11 @@ export class ConflictHistory {
 
 	/** Drop every entry referencing `absolutePath`. Used after a successful resolve. */
 	invalidatePath(absolutePath: string): void {
-		for (const [id, entry] of this.#entries) {
+		each(this.#entries, ([id, entry]) => {
 			if (entry.absolutePath === absolutePath) {
 				this.#entries.delete(id);
 			}
-		}
+		});
 	}
 }
 
@@ -284,14 +345,16 @@ async function findRegisteredBlocks(absolutePath: string, entries: readonly Conf
 	const unconfirmed = new Map<number, string>();
 	let maxLines = 0;
 	let maxLineBytes = 0;
-	for (const entry of entries) {
+	each(entries, entry => {
 		const region = buildRecordedRegion(entry);
 		const key = region.join("\n");
 		regions.add(key);
 		unconfirmed.set(entry.startLine, key);
 		maxLines = Math.max(maxLines, region.length);
-		for (const line of region) maxLineBytes = Math.max(maxLineBytes, Buffer.byteLength(line));
-	}
+		each(region, line => {
+			maxLineBytes = Math.max(maxLineBytes, Buffer.byteLength(line));
+		});
+	});
 	maxLineBytes += 1; // trailing CR
 
 	const found: ConflictBlock[] = [];
@@ -337,16 +400,32 @@ async function findRegisteredBlocks(absolutePath: string, entries: readonly Conf
 		lineByteLimit = maxLineBytes;
 		return line;
 	};
-	for await (const chunk of Bun.file(absolutePath).stream()) {
-		let start = 0;
-		for (let end = chunk.indexOf(10); ; end = chunk.indexOf(10, start)) {
-			const segment = chunk.subarray(start, end === -1 ? chunk.length : end);
-			lineBytes += segment.length;
-			if (lineBytes <= lineByteLimit) parts.push(segment);
-			if (end === -1) break;
-			if (feed(takeLine(), lineNumber++)) return found;
-			start = end + 1;
-		}
+	{
+		const walked2 = await forAwait(
+			Bun.file(absolutePath).stream(),
+			async (chunk): Promise<Returned<ConflictBlock[]> | undefined> => {
+				let start = 0;
+				{
+					let end = chunk.indexOf(10);
+					const spin2 = (budget2: number): Returned<ConflictBlock[]> | Break | undefined => {
+						const segment = chunk.subarray(start, end === -1 ? chunk.length : end);
+						lineBytes += segment.length;
+						if (lineBytes <= lineByteLimit) parts.push(segment);
+						if (end === -1) return BREAK;
+						if (feed(takeLine(), lineNumber++)) return returning(found);
+						start = end + 1;
+
+						end = chunk.indexOf(10, start);
+						return budget2 === 0 ? undefined : spin2(budget2 - 1);
+					};
+					{
+						const walked1 = unfold(() => spin2(64));
+						if (walked1 !== undefined && walked1 !== BREAK) return walked1;
+					}
+				}
+			},
+		);
+		if (walked2) return walked2.value;
 	}
 	if (lineBytes > 0) feed(takeLine(), lineNumber);
 	return found;
@@ -362,14 +441,14 @@ export async function reconcileRegisteredConflicts(history: ConflictHistory, abs
 		history.entries().filter(entry => absolutePath === undefined || entry.absolutePath === absolutePath),
 		entry => entry.absolutePath,
 	);
-	for (const [file, entries] of byPath) {
+	await eachAsync(byPath, async ([file, entries]) => {
 		try {
 			history.reconcilePath(file, { blocks: await findRegisteredBlocks(file, entries) });
 		} catch (error) {
 			if (!isEnoent(error) && !hasFsCode(error, "ENOTDIR")) throw error;
 			history.invalidatePath(file);
 		}
-	}
+	});
 }
 
 /** The session's `ConflictHistory`, created on first use. */
@@ -546,13 +625,24 @@ const MAX_ECHO_LINES = 12;
  */
 function delimiterBalance(lines: readonly string[]): number {
 	let balance = 0;
-	for (const line of lines) {
-		for (let i = 0; i < line.length; i++) {
-			const ch = line.charCodeAt(i);
-			if (ch === 123 /* { */ || ch === 40 /* ( */ || ch === 91 /* [ */) balance++;
-			else if (ch === 125 /* } */ || ch === 41 /* ) */ || ch === 93 /* ] */) balance--;
+	each(lines, line => {
+		{
+			let cursor2 = 0;
+			const spin3 = (i: number, budget3: number): Break | undefined => {
+				if (!(i < line.length)) return BREAK;
+				const ch = line.charCodeAt(i);
+				if (ch === 123 /* { */ || ch === 40 /* ( */ || ch === 91 /* [ */) balance++;
+				else if (ch === 125 /* } */ || ch === 41 /* ) */ || ch === 93 /* ] */) balance--;
+
+				if (budget3 === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin3(i + 1, budget3 - 1);
+			};
+			unfold(() => spin3(cursor2, 64));
 		}
-	}
+	});
 	return balance;
 }
 
@@ -583,30 +673,74 @@ function trimBoundaryEcho(
 	let lines: readonly string[] = replacement.lines;
 	let trailing = 0;
 	const after: string[] = [];
-	for (let i = match.endIdx + 1; i < fileLines.length && after.length < MAX_ECHO_LINES; i++) {
-		after.push(stripTrailingCr(fileLines[i]!));
+	{
+		let cursor3 = match.endIdx + 1;
+		const spin4 = (i: number, budget4: number): Break | undefined => {
+			if (!(i < fileLines.length && after.length < MAX_ECHO_LINES)) return BREAK;
+			after.push(stripTrailingCr(fileLines[i]!));
+
+			if (budget4 === 0) {
+				cursor3 = i + 1;
+				return;
+			}
+			return spin4(i + 1, budget4 - 1);
+		};
+		unfold(() => spin4(cursor3, 64));
 	}
-	for (let k = Math.min(after.length, lines.length - 1, replacement.typedTrailing); k >= 1; k--) {
-		if (!after.slice(0, k).every((line, i) => lines[lines.length - k + i] === line)) continue;
-		if (k >= 2 || singleEchoJustified(lines, lines.slice(0, -1))) {
-			trailing = k;
-			lines = lines.slice(0, lines.length - k);
-		}
-		break;
+	{
+		let cursor4 = Math.min(after.length, lines.length - 1, replacement.typedTrailing);
+		const spin5 = (k: number, budget5: number): Break | undefined => {
+			if (!(k >= 1)) return BREAK;
+			if (!after.slice(0, k).every((line, i) => lines[lines.length - k + i] === line)) {
+				if (budget5 === 0) {
+					cursor4 = k - 1;
+					return;
+				}
+				return spin5(k - 1, budget5 - 1);
+			}
+			if (k >= 2 || singleEchoJustified(lines, lines.slice(0, -1))) {
+				trailing = k;
+				lines = lines.slice(0, lines.length - k);
+			}
+			return BREAK;
+		};
+		unfold(() => spin5(cursor4, 64));
 	}
 
 	let leading = 0;
 	const before: string[] = [];
-	for (let i = match.startIdx - 1; i >= 0 && before.length < MAX_ECHO_LINES; i--) {
-		before.unshift(stripTrailingCr(fileLines[i]!));
+	{
+		let cursor5 = match.startIdx - 1;
+		const spin6 = (i: number, budget6: number): Break | undefined => {
+			if (!(i >= 0 && before.length < MAX_ECHO_LINES)) return BREAK;
+			before.unshift(stripTrailingCr(fileLines[i]!));
+
+			if (budget6 === 0) {
+				cursor5 = i - 1;
+				return;
+			}
+			return spin6(i - 1, budget6 - 1);
+		};
+		unfold(() => spin6(cursor5, 64));
 	}
-	for (let k = Math.min(before.length, lines.length - 1, replacement.typedLeading); k >= 1; k--) {
-		if (!before.slice(before.length - k).every((line, i) => lines[i] === line)) continue;
-		if (k >= 2 || singleEchoJustified(lines, lines.slice(1))) {
-			leading = k;
-			lines = lines.slice(k);
-		}
-		break;
+	{
+		let cursor6 = Math.min(before.length, lines.length - 1, replacement.typedLeading);
+		const spin7 = (k: number, budget7: number): Break | undefined => {
+			if (!(k >= 1)) return BREAK;
+			if (!before.slice(before.length - k).every((line, i) => lines[i] === line)) {
+				if (budget7 === 0) {
+					cursor6 = k - 1;
+					return;
+				}
+				return spin7(k - 1, budget7 - 1);
+			}
+			if (k >= 2 || singleEchoJustified(lines, lines.slice(1))) {
+				leading = k;
+				lines = lines.slice(k);
+			}
+			return BREAK;
+		};
+		unfold(() => spin7(cursor6, 64));
 	}
 
 	return { lines, leading, trailing };
@@ -635,8 +769,22 @@ export function conflictRegionsEqual(a: ConflictBlock, b: ConflictBlock): boolea
 	const ra = buildRecordedRegion(a);
 	const rb = buildRecordedRegion(b);
 	if (ra.length !== rb.length) return false;
-	for (let i = 0; i < ra.length; i++) {
-		if (ra[i] !== rb[i]) return false;
+	{
+		let cursor7 = 0;
+		const spin8 = (i: number, budget8: number): Returned<boolean> | Break | undefined => {
+			if (!(i < ra.length)) return BREAK;
+			if (ra[i] !== rb[i]) return returning(false);
+
+			if (budget8 === 0) {
+				cursor7 = i + 1;
+				return;
+			}
+			return spin8(i + 1, budget8 - 1);
+		};
+		{
+			const walked3 = unfold(() => spin8(cursor7, 64));
+			if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
+		}
 	}
 	return true;
 }
@@ -659,13 +807,30 @@ function locateRegion(
 	let best: number | null = null;
 	let bestDist = Number.POSITIVE_INFINITY;
 	const limit = lines.length - expected.length;
-	for (let i = 0; i <= limit; i++) {
-		if (!matchesAt(lines, i, expected)) continue;
-		const dist = Math.abs(i - preferredIdx);
-		if (dist < bestDist) {
-			best = i;
-			bestDist = dist;
-		}
+	{
+		let cursor8 = 0;
+		const spin9 = (i: number, budget9: number): Break | undefined => {
+			if (!(i <= limit)) return BREAK;
+			if (!matchesAt(lines, i, expected)) {
+				if (budget9 === 0) {
+					cursor8 = i + 1;
+					return;
+				}
+				return spin9(i + 1, budget9 - 1);
+			}
+			const dist = Math.abs(i - preferredIdx);
+			if (dist < bestDist) {
+				best = i;
+				bestDist = dist;
+			}
+
+			if (budget9 === 0) {
+				cursor8 = i + 1;
+				return;
+			}
+			return spin9(i + 1, budget9 - 1);
+		};
+		unfold(() => spin9(cursor8, 64));
 	}
 	if (best === null) return null;
 	return { startIdx: best, endIdx: best + expected.length - 1 };
@@ -673,9 +838,23 @@ function locateRegion(
 
 function matchesAt(lines: readonly string[], startIdx: number, expected: readonly string[]): boolean {
 	if (startIdx < 0 || startIdx + expected.length > lines.length) return false;
-	for (let i = 0; i < expected.length; i++) {
-		// Recorded lines are LF-normalized; tolerate CRLF on-disk lines.
-		if (stripTrailingCr(lines[startIdx + i]!) !== expected[i]) return false;
+	{
+		let cursor9 = 0;
+		const spin10 = (i: number, budget10: number): Returned<boolean> | Break | undefined => {
+			if (!(i < expected.length)) return BREAK;
+			// Recorded lines are LF-normalized; tolerate CRLF on-disk lines.
+			if (stripTrailingCr(lines[startIdx + i]!) !== expected[i]) return returning(false);
+
+			if (budget10 === 0) {
+				cursor9 = i + 1;
+				return;
+			}
+			return spin10(i + 1, budget10 - 1);
+		};
+		{
+			const walked4 = unfold(() => spin10(cursor9, 64));
+			if (walked4 !== undefined && walked4 !== BREAK) return walked4.value;
+		}
 	}
 	return true;
 }
@@ -721,7 +900,7 @@ export function expandContentTokens(content: string, entry: ConflictEntry): Conf
 		out.push(...section);
 		lastExpandedEnd = out.length;
 	};
-	for (const rawLine of normalizeTrailingNewline(content).split("\n")) {
+	each(normalizeTrailingNewline(content).split("\n"), rawLine => {
 		const line = stripTrailingCr(rawLine);
 		switch (line) {
 			case "@ours":
@@ -746,7 +925,7 @@ export function expandContentTokens(content: string, entry: ConflictEntry): Conf
 				out.push(line);
 				break;
 		}
-	}
+	});
 	return {
 		lines: out,
 		typedLeading: firstExpanded < 0 ? out.length : firstExpanded,
@@ -833,7 +1012,7 @@ export function formatConflictWarning(
 		"Resolve each block faithfully: keep one side (`@ours`/`@theirs`), or combine them when both intents apply — never invent content beyond the recorded sides, and never stack both sides of competing edits. Resolve several conflicts in a single turn by issuing multiple `write` calls at once; ids stay valid as earlier blocks are resolved.",
 	);
 
-	for (const entry of entries) {
+	each(entries, entry => {
 		const range = entry.startLine === entry.endLine ? `L${entry.startLine}` : `L${entry.startLine}-${entry.endLine}`;
 		out.push("");
 		out.push(`──── #${entry.id}  ${range} ────`);
@@ -862,7 +1041,7 @@ export function formatConflictWarning(
 			out.push(">>> theirs");
 			appendBody(out, entry.theirsLines);
 		}
-	}
+	});
 	return out.join("\n");
 }
 
@@ -897,12 +1076,12 @@ export function formatConflictSummary(
 	);
 	lines.push("");
 	const idWidth = String(entries[entries.length - 1]?.id ?? 1).length;
-	for (const entry of entries) {
+	each(entries, entry => {
 		const range = entry.startLine === entry.endLine ? `L${entry.startLine}` : `L${entry.startLine}-${entry.endLine}`;
 		const idCell = `#${String(entry.id).padStart(idWidth, " ")}`;
 		const kind = entry.baseLines !== undefined ? "  (3-way)" : "";
 		lines.push(`${idCell}  ${range}${kind}`);
-	}
+	});
 	return lines.join("\n");
 }
 
@@ -910,17 +1089,34 @@ function pickLabel(
 	entries: readonly ConflictEntry[],
 	get: (e: ConflictEntry) => string | undefined,
 ): string | undefined {
-	for (const e of entries) {
-		const label = get(e);
-		if (label && label.trim().length > 0) return label;
+	{
+		const walked5 = first(entries, (e): Returned<string | undefined> | undefined => {
+			const label = get(e);
+			if (label && label.trim().length > 0) return returning(label);
+		});
+		if (walked5) return walked5.value;
 	}
 	return undefined;
 }
 
 function sectionsEqual(a: readonly string[], b: readonly string[]): boolean {
 	if (a.length !== b.length) return false;
-	for (let i = 0; i < a.length; i++) {
-		if (a[i] !== b[i]) return false;
+	{
+		let cursor10 = 0;
+		const spin11 = (i: number, budget11: number): Returned<boolean> | Break | undefined => {
+			if (!(i < a.length)) return BREAK;
+			if (a[i] !== b[i]) return returning(false);
+
+			if (budget11 === 0) {
+				cursor10 = i + 1;
+				return;
+			}
+			return spin11(i + 1, budget11 - 1);
+		};
+		{
+			const walked6 = unfold(() => spin11(cursor10, 64));
+			if (walked6 !== undefined && walked6 !== BREAK) return walked6.value;
+		}
 	}
 	return true;
 }
@@ -931,7 +1127,9 @@ function appendBody(out: string[], section: readonly string[]): void {
 		return;
 	}
 	const shown = section.slice(0, PREVIEW_SIDE_LINES);
-	for (const line of shown) out.push(line);
+	each(shown, line => {
+		out.push(line);
+	});
 	const hidden = section.length - shown.length;
 	if (hidden > 0) out.push(`… (${hidden} more line${hidden === 1 ? "" : "s"})`);
 }

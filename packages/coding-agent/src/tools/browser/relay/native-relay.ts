@@ -9,6 +9,7 @@ import type { RelaySocket } from "./bridge";
 import { publishRelayEndpoint } from "./discovery";
 import { type FromNativeHost, isOlderOmpVersion, type ToNativeHost } from "./protocol";
 import { type RelayServer, startRelayServer } from "./server";
+import { BREAK, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** First pause before electing again when neither leading nor following worked. */
 const RELINK_MIN_MS = 250;
@@ -114,9 +115,15 @@ export async function serveRelayLink(port: RelayLinkPort): Promise<void> {
 	// Extension → relay until the port closes. Messages between links are dropped: the extension says hello again on
 	// the next `linked`.
 	void (async () => {
-		for (let message = await port.next(); message !== null; message = await port.next()) {
-			if (message.t === "relay") upstream?.send(message.line);
-			else port.log(`ignoring ${message.t} on a relay link`);
+		{
+			let message = await port.next();
+			await unfoldAsync(async () => {
+				if (!(message !== null)) return BREAK;
+				if (message.t === "relay") upstream?.send(message.line);
+				else port.log(`ignoring ${message.t} on a relay link`);
+
+				message = await port.next();
+			});
 		}
 		gone = true;
 		upstream?.close();
@@ -124,17 +131,18 @@ export async function serveRelayLink(port: RelayLinkPort): Promise<void> {
 	})();
 
 	let pause = RELINK_MIN_MS;
-	while (!gone && !restarting) {
+	await unfoldAsync(async () => {
+		if (!(!gone && !restarting)) return BREAK;
 		const link = lead() ?? (port.port === 0 ? null : await follow());
 		if (link === null) {
 			await Promise.race([Bun.sleep(pause), left.promise]);
 			pause = Math.min(pause * 2, RELINK_MAX_MS);
-			continue;
+			return;
 		}
 		// The extension may have left while the link was forming.
 		if (gone) {
 			link.close();
-			break;
+			return BREAK;
 		}
 		pause = RELINK_MIN_MS;
 		upstream = link;
@@ -149,8 +157,8 @@ export async function serveRelayLink(port: RelayLinkPort): Promise<void> {
 		const reason = await link.ended;
 		await unpublish?.();
 		upstream = undefined;
-		if (gone || restarting) break;
+		if (gone || restarting) return BREAK;
 		port.send({ t: "unlinked", reason });
-	}
+	});
 	server?.stop();
 }

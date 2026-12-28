@@ -54,6 +54,16 @@ import { clampTimeout } from "./tool-timeouts";
 
 import { cfgFetchEnabled, cfgToolsMaxTimeout } from "./settings";
 import { cfgProvidersFetch, cfgProvidersWebKeyless } from "../session/settings";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	firstAsync,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const FETCH_DEFAULT_MAX_LINES = 300;
 // One MIME per markit converter (pdf, docx, pptx, xlsx, epub), with the extension markit dispatches on.
@@ -262,10 +272,24 @@ function shouldSkipBodyDownload(contentType: string, url: string, wanted: FetchM
 function sampleLooksBinary(text: string): boolean {
 	const limit = Math.min(text.length, BINARY_SAMPLE_CHARS);
 	let replacementCount = 0;
-	for (let index = 0; index < limit; index++) {
-		const code = text.charCodeAt(index);
-		if (code === 0) return true;
-		if (code === 0xfffd) replacementCount++;
+	{
+		let cursor = 0;
+		const spin = (index: number, budget: number): Returned<boolean> | Break | undefined => {
+			if (!(index < limit)) return BREAK;
+			const code = text.charCodeAt(index);
+			if (code === 0) return returning(true);
+			if (code === 0xfffd) replacementCount++;
+
+			if (budget === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return replacementCount >= 3 && replacementCount / limit > 0.01;
 }
@@ -330,7 +354,9 @@ async function siteReaderOptions(url: string, { session, signal, timeout }: Rend
 			{ key: "x.provider", value: x.provider },
 			{ key: "x.baseUrl", value: x.baseUrl },
 		);
-		for (const name in x.headers) siteSettings.push({ key: `x.header.${name}`, value: x.headers[name] });
+		each(forInKeys(x.headers), name => {
+			siteSettings.push({ key: `x.header.${name}`, value: x.headers[name] });
+		});
 	}
 	return { siteCredentials, siteSettings };
 }
@@ -349,27 +375,30 @@ async function resolveXReader(url: string, session: ToolSession, signal: AbortSi
 	if (!target || target.kind === "unsupported") return undefined;
 	const offline = cfgOffline.get(settings);
 	const sessionProvider = session.getActiveModel?.()?.provider;
-	for (const model of xaiModelChain(modelRegistry, settings)) {
-		if (model.provider !== "xai" && model.provider !== "xai-oauth") continue;
-		if (offline && model.provider !== sessionProvider) continue;
-		const customEndpoint = model.baseUrl.replace(/\/+$/, "") !== XAI_DEFAULT_BASE_URL;
-		const origin = modelRegistry.authStorage.keys.source(model.provider)?.kind;
-		const officialOAuthCredential =
-			model.provider === "xai-oauth" &&
-			!modelRegistry.hasCommandBackedApiKey(model.provider) &&
-			(origin === "oauth" || origin === "env");
-		if (customEndpoint && officialOAuthCredential) continue;
-		try {
-			const token = await resolveApiKeyOnce(modelRegistry.resolver(model), signal);
-			if (!token) continue;
-			const baseUrl = officialOAuthCredential
-				? model.baseUrl
-				: (resolveXaiBaseUrl(model.provider, model.baseUrl, token) ?? model.baseUrl);
-			const headers = (await modelRegistry.resolveModelHeaders(model, signal)) ?? {};
-			return { token, model: model.id, provider: model.provider, baseUrl, headers };
-		} catch {
-			if (signal?.aborted) throw new ToolAbortError();
-		}
+	{
+		const walked1 = await firstAsync(xaiModelChain(modelRegistry, settings), async model => {
+			if (model.provider !== "xai" && model.provider !== "xai-oauth") return;
+			if (offline && model.provider !== sessionProvider) return;
+			const customEndpoint = model.baseUrl.replace(/\/+$/, "") !== XAI_DEFAULT_BASE_URL;
+			const origin = modelRegistry.authStorage.keys.source(model.provider)?.kind;
+			const officialOAuthCredential =
+				model.provider === "xai-oauth" &&
+				!modelRegistry.hasCommandBackedApiKey(model.provider) &&
+				(origin === "oauth" || origin === "env");
+			if (customEndpoint && officialOAuthCredential) return;
+			try {
+				const token = await resolveApiKeyOnce(modelRegistry.resolver(model), signal);
+				if (!token) return;
+				const baseUrl = officialOAuthCredential
+					? model.baseUrl
+					: (resolveXaiBaseUrl(model.provider, model.baseUrl, token) ?? model.baseUrl);
+				const headers = (await modelRegistry.resolveModelHeaders(model, signal)) ?? {};
+				return returning({ token, model: model.id, provider: model.provider, baseUrl, headers });
+			} catch {
+				if (signal?.aborted) throw new ToolAbortError();
+			}
+		});
+		if (walked1) return walked1.value;
 	}
 	return undefined;
 }

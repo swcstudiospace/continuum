@@ -14,6 +14,7 @@
 import * as net from "node:net";
 import { errorMessage } from "@oh-my-pi/pi-utils";
 import { ToolError } from "../../tool-errors";
+import { type Break, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Frames larger than this are a protocol error (the daemon's own cap). */
 const MAX_FRAME_BYTES = 256 << 20;
@@ -142,22 +143,27 @@ export class TernFrameReader {
 			this.#buffered += chunk.length;
 		}
 		const payloads: Uint8Array[] = [];
-		for (;;) {
-			if (this.#length === undefined) {
-				if (this.#buffered < 4) break;
-				const header = this.#take(4);
-				const length = new DataView(header.buffer, header.byteOffset, 4).getUint32(0, true);
-				if (length > MAX_FRAME_BYTES) {
-					throw new TernError(
-						"protocol",
-						`${this.product} sent a ${length}-byte frame (limit ${MAX_FRAME_BYTES})`,
-					);
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (this.#length === undefined) {
+					if (this.#buffered < 4) return BREAK;
+					const header = this.#take(4);
+					const length = new DataView(header.buffer, header.byteOffset, 4).getUint32(0, true);
+					if (length > MAX_FRAME_BYTES) {
+						throw new TernError(
+							"protocol",
+							`${this.product} sent a ${length}-byte frame (limit ${MAX_FRAME_BYTES})`,
+						);
+					}
+					this.#length = length;
 				}
-				this.#length = length;
-			}
-			if (this.#buffered < this.#length) break;
-			payloads.push(this.#take(this.#length));
-			this.#length = undefined;
+				if (this.#buffered < this.#length) return BREAK;
+				payloads.push(this.#take(this.#length));
+				this.#length = undefined;
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 		return payloads;
 	}
@@ -167,22 +173,28 @@ export class TernFrameReader {
 		this.#buffered -= count;
 		let out: Uint8Array | undefined;
 		let filled = 0;
-		while (filled < count) {
-			const chunk = this.#chunks[0]!;
-			const end = Math.min(chunk.length, this.#head + count - filled);
-			const part = chunk.subarray(this.#head, end);
-			if (!out && part.length === count) {
-				out = part;
-			} else {
-				out ??= new Uint8Array(count);
-				out.set(part, filled);
-			}
-			filled += part.length;
-			this.#head = end;
-			if (end === chunk.length) {
-				this.#chunks.shift();
-				this.#head = 0;
-			}
+		{
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(filled < count)) return BREAK;
+				const chunk = this.#chunks[0]!;
+				const end = Math.min(chunk.length, this.#head + count - filled);
+				const part = chunk.subarray(this.#head, end);
+				if (!out && part.length === count) {
+					out = part;
+				} else {
+					out ??= new Uint8Array(count);
+					out.set(part, filled);
+				}
+				filled += part.length;
+				this.#head = end;
+				if (end === chunk.length) {
+					this.#chunks.shift();
+					this.#head = 0;
+				}
+
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
 		}
 		return out ?? new Uint8Array(0);
 	}
@@ -505,22 +517,25 @@ export class TernSocketClient {
 			this.#fail(error as TernError);
 			return;
 		}
-		for (const payload of payloads) {
-			let reply: TernReply;
-			try {
-				reply = decodeTernReply(payload, this.product);
-			} catch (error) {
-				this.#fail(error as TernError);
-				return;
-			}
-			if (reply.type === "welcome") {
-				this.#ops = new Set(reply.ops);
-				this.#revision = reply.revision ?? 0;
-				this.#welcomed = true;
-				this.#greeting?.resolve();
-			} else if (reply.type !== "other") {
-				this.#onAnswer(reply.type, reply.id, reply.answer);
-			}
+		{
+			const walked = first(payloads, payload => {
+				let reply: TernReply;
+				try {
+					reply = decodeTernReply(payload, this.product);
+				} catch (error) {
+					this.#fail(error as TernError);
+					return returning(undefined);
+				}
+				if (reply.type === "welcome") {
+					this.#ops = new Set(reply.ops);
+					this.#revision = reply.revision ?? 0;
+					this.#welcomed = true;
+					this.#greeting?.resolve();
+				} else if (reply.type !== "other") {
+					this.#onAnswer(reply.type, reply.id, reply.answer);
+				}
+			});
+			if (walked) return walked.value;
 		}
 	}
 
@@ -582,7 +597,9 @@ export class TernSocketClient {
 		this.#abandoned.clear();
 		this.#greeting?.reject(error);
 		// Taking deletes the entry; a Map's iteration skips deleted entries safely.
-		for (const id of this.#pending.keys()) this.#take(id)?.reject(error);
+		each(this.#pending.keys(), id => {
+			this.#take(id)?.reject(error);
+		});
 		this.#transport.close();
 	}
 }

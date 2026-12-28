@@ -12,6 +12,16 @@ import {
 import { isRecord } from "@oh-my-pi/pi-utils";
 import { LRUCache } from "@oh-my-pi/pi-utils/lru";
 import { jtdToJsonSchema, normalizeSchema } from "./jtd-to-json-schema";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 type SchemaRecord = Record<string, unknown>;
 
@@ -90,13 +100,14 @@ function buildOutputValidatorUncached(schema: unknown): BuildOutputValidatorResu
 	// Array sections submit one element, so they validate against the items schema.
 	const sectionSchemas = new Map<string, unknown>();
 	const validateSection = new Map<string, (value: unknown) => JsonSchemaValidationResult>();
-	if (isRecord(labelSchema.properties)) {
-		for (const label in labelSchema.properties) {
-			const raw = labelSchema.properties[label];
+	const labelProperties = labelSchema.properties;
+	if (isRecord(labelProperties)) {
+		each(forInKeys(labelProperties), label => {
+			const raw = labelProperties[label];
 			const sectionSchema = isRecord(raw) && raw.type === "array" && raw.items != null ? raw.items : raw;
 			sectionSchemas.set(label, sectionSchema);
 			validateSection.set(label, value => validateJsonSchemaValue(sectionSchema, value));
-		}
+		});
 	}
 
 	// The unknown-label gate engages for a closed conjunct (root or recursive `allOf` child with
@@ -109,9 +120,12 @@ function buildOutputValidatorUncached(schema: unknown): BuildOutputValidatorResu
 	const acceptedByAll = (conjuncts: readonly SchemaRecord[], label: string): boolean =>
 		conjuncts.every(conjunct => schemaAcceptsSectionLabel(conjunct, label));
 	const labels = new Set<string>();
-	for (const conjunct of [...closedConjuncts, ...closedUnions.flat(2)]) {
-		if (isRecord(conjunct.properties)) for (const label in conjunct.properties) labels.add(label);
-	}
+	each([...closedConjuncts, ...closedUnions.flat(2)], conjunct => {
+		if (isRecord(conjunct.properties))
+			each(forInKeys(conjunct.properties), label => {
+				labels.add(label);
+			});
+	});
 	return {
 		normalized,
 		jsonSchema,
@@ -140,49 +154,72 @@ function normalizeStrictOutput(value: unknown, schema: unknown): unknown {
 		if (isRecord(second) && second.type === "null") return normalizeStrictOutput(value, first);
 	}
 	if (Array.isArray(schema.allOf)) {
-		for (const branch of schema.allOf) value = normalizeStrictOutput(value, branch);
+		each(schema.allOf, branch => {
+			value = normalizeStrictOutput(value, branch);
+		});
 	}
 	// For unions, accept a candidate only when it satisfies the entire original schema.
-	for (const keyword of ["oneOf", "anyOf"]) {
-		const branches = schema[keyword];
-		if (!Array.isArray(branches)) continue;
-		if (validateJsonSchemaValue(schema, value).success) return value;
-		for (const branch of branches) {
-			const candidate = normalizeStrictOutput(value, branch);
-			if (candidate !== value && validateJsonSchemaValue(schema, candidate).success) return candidate;
-		}
+	{
+		const walked1 = firstKernel(["oneOf", "anyOf"], (keyword): Returned<unknown> | undefined => {
+			const branches = schema[keyword];
+			if (!Array.isArray(branches)) return;
+			if (validateJsonSchemaValue(schema, value).success) return returning(value);
+			{
+				const walked = firstKernel(branches, (branch): Returned<unknown> | undefined => {
+					const candidate = normalizeStrictOutput(value, branch);
+					if (candidate !== value && validateJsonSchemaValue(schema, candidate).success)
+						return returning(candidate);
+				});
+				if (walked) return walked;
+			}
+		});
+		if (walked1) return walked1.value;
 	}
 	const prefixItems = Array.isArray(schema.prefixItems) ? schema.prefixItems : undefined;
 	if (Array.isArray(value) && (prefixItems !== undefined || schema.items !== undefined)) {
 		let normalized: unknown[] | undefined;
-		for (let index = 0; index < value.length; index++) {
-			const itemSchema = prefixItems && index < prefixItems.length ? prefixItems[index] : schema.items;
-			const item = normalizeStrictOutput(value[index], itemSchema);
-			if (item === value[index]) continue;
-			normalized ??= value.slice();
-			normalized[index] = item;
+		const array: unknown[] = value;
+		{
+			let index = 0;
+			const spin = (budget: number): Break | undefined => {
+				if (!(index < array.length)) return BREAK;
+				const itemSchema = prefixItems && index < prefixItems.length ? prefixItems[index] : schema.items;
+				const item = normalizeStrictOutput(array[index], itemSchema);
+				if (item === array[index]) {
+					index++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+				normalized ??= array.slice();
+				normalized![index] = item;
+
+				index++;
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 		return normalized ?? value;
 	}
-	if (!isRecord(value) || !isRecord(schema.properties)) return value;
+	const { properties } = schema;
+	if (!isRecord(value) || !isRecord(properties)) return value;
+	const record = value;
 	let normalized: SchemaRecord | undefined;
-	for (const key in schema.properties) {
-		if (!Object.hasOwn(value, key)) continue;
-		const propertySchema = schema.properties[key];
+	each(forInKeys(properties), key => {
+		if (!Object.hasOwn(record, key)) return;
+		const propertySchema = properties[key];
 		if (
-			value[key] === null &&
+			record[key] === null &&
 			!(Array.isArray(schema.required) && schema.required.includes(key)) &&
 			!validateJsonSchemaValue(propertySchema, null).success
 		) {
-			normalized ??= { ...value };
-			delete normalized[key];
-			continue;
+			normalized ??= { ...record };
+			delete normalized![key];
+			return;
 		}
-		const property = normalizeStrictOutput(value[key], propertySchema);
-		if (property === value[key]) continue;
-		normalized ??= { ...value };
-		normalized[key] = property;
-	}
+		const property = normalizeStrictOutput(record[key], propertySchema);
+		if (property === record[key]) return;
+		normalized ??= { ...record };
+		normalized![key] = property;
+	});
 	return normalized ?? value;
 }
 
@@ -201,24 +238,30 @@ function collectClosedTopLevelSchemas(jsonSchema: SchemaRecord): SchemaRecord[] 
  */
 function collectClosedTopLevelUnions(jsonSchema: SchemaRecord): SchemaRecord[][][] {
 	const unions: SchemaRecord[][][] = [];
-	for (const key of ["oneOf", "anyOf"]) {
+	each(["oneOf", "anyOf"], key => {
 		const rawVariants = jsonSchema[key];
-		if (!Array.isArray(rawVariants) || rawVariants.length === 0) continue;
+		if (!Array.isArray(rawVariants) || rawVariants.length === 0) return;
 		const variants = rawVariants.map(raw => (isRecord(raw) ? collectClosedTopLevelSchemas(raw) : []));
 		if (variants.every(conjuncts => conjuncts.length > 0)) unions.push(variants);
-	}
+	});
 	return unions.concat(allOfRecords(jsonSchema).flatMap(collectClosedTopLevelUnions));
 }
 
 function schemaAcceptsSectionLabel(jsonSchema: SchemaRecord, label: string): boolean {
 	if (isRecord(jsonSchema.properties) && label in jsonSchema.properties) return true;
 	if (isRecord(jsonSchema.patternProperties)) {
-		for (const pattern in jsonSchema.patternProperties) {
-			try {
-				if (new RegExp(pattern).test(label)) return true;
-			} catch {
-				// `isValidJsonSchema` already rejected malformed regexes; ignore any unexpected runtime mismatch.
-			}
+		{
+			const walked2 = firstKernel(
+				forInKeys(jsonSchema.patternProperties),
+				(pattern): Returned<boolean> | undefined => {
+					try {
+						if (new RegExp(pattern).test(label)) return returning(true);
+					} catch {
+						// `isValidJsonSchema` already rejected malformed regexes; ignore any unexpected runtime mismatch.
+					}
+				},
+			);
+			if (walked2) return walked2.value;
 		}
 	}
 	return jsonSchema.additionalProperties !== false;

@@ -7,6 +7,7 @@
 import { getSSHConfigPath } from "@oh-my-pi/pi-utils";
 import chalk from "@oh-my-pi/pi-utils/chalk";
 import { addSSHHost, readSSHConfigFile, removeSSHHost, type SSHHostConfig } from "../ssh/config-writer";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 // =============================================================================
 // Types
@@ -168,12 +169,12 @@ async function handleList(cmd: SSHCommandArgs): Promise<void> {
 // =============================================================================
 
 function printHosts(hosts: Record<string, SSHHostConfig>): void {
-	for (const [name, config] of Object.entries(hosts)) {
+	each(Object.entries(hosts), ([name, config]) => {
 		const parts = [chalk.cyan(name), config.host];
 		if (config.username) parts.push(chalk.dim(config.username));
 		if (config.port && config.port !== 22) parts.push(chalk.dim(`port:${config.port}`));
 		if (config.keyPath) parts.push(chalk.dim(config.keyPath));
 		if (config.description) parts.push(chalk.dim(`- ${config.description}`));
 		process.stdout.write(`  ${parts.join("  ")}\n`);
-	}
+	});
 }

@@ -26,8 +26,7 @@ def _make_computer():
 
     def _arguments(args, kwargs):
         values = list(args)
-        while values and values[-1] is None:
-            values.pop()
+        del values[next((end for end in range(len(values), 0, -1) if values[end - 1] is not None), 0) :]
         values = [_encode_arg(value) for value in values]
         options = {
             key: _encode_arg(value)
@@ -145,8 +144,9 @@ def _make_computer():
         __slots__ = ("ref", "role", "nativeRole", "title", "description", "enabled", "focused", "childCount")
 
         def __init__(self, snapshot):
-            for field in self.__slots__:
-                setattr(self, field, snapshot.get(field))
+            collections.deque(
+                map(lambda field: setattr(self, field, snapshot.get(field)), self.__slots__), maxlen=0
+            )
 
         def __repr__(self):
             return f"<computer.Element ref={self.ref!r} role={self.role!r}>"
@@ -337,8 +337,13 @@ def _make_computer():
         __slots__ = ("id", "app", "title", "pid", "bounds", "focused", "menu")
 
         def __init__(self, snapshot):
-            for field in ("id", "app", "title", "pid", "bounds", "focused"):
-                setattr(self, field, snapshot.get(field))
+            collections.deque(
+                map(
+                    lambda field: setattr(self, field, snapshot.get(field)),
+                    ("id", "app", "title", "pid", "bounds", "focused"),
+                ),
+                maxlen=0,
+            )
             self.menu = _Menu(self, "menu")
 
         async def canvasBasis(self):

@@ -15,6 +15,7 @@ import {
 	smolLmWeightsReady,
 } from "../predict/smollm-weights";
 import { shutdownTinyTitleClient, tinyTitleClient, tinyWorkerUsesMlx } from "../tiny/title-client";
+import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** CLI key for the word-completion model (`spelling.autocomplete` `auto`/`smollm`). */
 const SMOLLM_KEY = "smollm";
@@ -98,11 +99,11 @@ async function listModels(json: boolean | undefined): Promise<void> {
 		return;
 	}
 	writeLine(chalk.bold("Tiny local models"));
-	for (const spec of TINY_LOCAL_MODELS) {
+	each(TINY_LOCAL_MODELS, spec => {
 		const defaultMark = spec.key === DEFAULT_TINY_TITLE_LOCAL_MODEL_KEY ? chalk.cyan(" default") : "";
 		writeLine(`${chalk.cyan(spec.key)}${defaultMark}`);
 		writeLine(`  ${spec.label} — ${spec.description}`);
-	}
+	});
 	const status = wordCompletion.ready ? chalk.green("downloaded") : chalk.dim("not downloaded");
 	writeLine(`${chalk.cyan(SMOLLM_KEY)}`);
 	writeLine(`  ${SMOLLM_LABEL} — ${wordCompletion.description}, ${formatBytes(SMOLLM_TOTAL_BYTES)}, ${status}`);
@@ -196,9 +197,9 @@ export async function runTinyModelsCommand(command: TinyModelsCommandArgs): Prom
 	const models = command.model === SMOLLM_KEY ? [] : resolveModels(command.model);
 	const results: DownloadResult[] = [];
 	try {
-		for (const model of models) {
+		await eachAsync(models, async model => {
 			results.push(await downloadOne(model, command.flags.json));
-		}
+		});
 	} finally {
 		await shutdownTinyTitleClient();
 	}

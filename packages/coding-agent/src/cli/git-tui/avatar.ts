@@ -13,6 +13,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import * as vcs from "@oh-my-pi/pi-natives/vcs";
 import { getAvatarCacheDir, logger } from "@oh-my-pi/pi-utils";
+import { BREAK, firstAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const AVATAR_PX = 64;
 const FETCH_TIMEOUT_MS = 5_000;
@@ -115,10 +116,10 @@ export class AvatarLoader {
 
 		const urls = [...noreplyUrls(email), `https://www.gravatar.com/avatar/${key}.png?d=404&s=${AVATAR_PX * 2}`];
 		let bytes: Uint8Array | null = null;
-		for (const url of urls) {
+		await firstAsync(urls, async url => {
 			bytes = await fetchBytes(url);
-			if (bytes) break;
-		}
+			if (bytes) return BREAK;
+		});
 		if (!bytes) {
 			const apiUrl = await githubApiAvatarUrl(cwd, email);
 			if (apiUrl) bytes = await fetchBytes(apiUrl);

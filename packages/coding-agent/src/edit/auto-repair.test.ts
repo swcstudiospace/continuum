@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { parseCodeStatus } from "@oh-my-pi/pi-natives";
 import { computeRepairRegion, repairParseRegression } from "./auto-repair";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const PATH = "/repo/src/sample.ts";
 
@@ -57,13 +58,30 @@ describe("repairParseRegression", () => {
 		before.push("export const unchangedTail = 1;");
 		const after = [...before];
 		const repaired = [...before];
-		for (let i = 0; i < count; i++) {
-			after[i * 5 + 1] = i < count - 2 ? `\treturn ${i} + 1;` : `\treturn (${i} + 1;`;
-			repaired[i * 5 + 1] = i < count - 2 ? `\treturn ${i} + 1;` : `\treturn (${i} + 1);`;
+		{
+			let i = 0;
+			const spin = (budget: number): Break | undefined => {
+				if (!(i < count)) return BREAK;
+				after[i * 5 + 1] = i < count - 2 ? `\treturn ${i} + 1;` : `\treturn (${i} + 1;`;
+				repaired[i * 5 + 1] = i < count - 2 ? `\treturn ${i} + 1;` : `\treturn (${i} + 1);`;
+
+				i++;
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 		const bStart = (count - 3) * 5;
 		const reference = [...after];
-		for (let i = count - 2; i < count; i++) reference[i * 5 + 1] = before[i * 5 + 1];
+		{
+			let i = count - 2;
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(i < count)) return BREAK;
+				reference[i * 5 + 1] = before[i * 5 + 1];
+				i++;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
+		}
 		let completions = 0;
 		const repair = await repairParseRegression(
 			{ path: PATH, prev: before.join("\n"), next: after.join("\n") },

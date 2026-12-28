@@ -30,6 +30,7 @@ import type { LiveBoardOutput } from "../modes/view-model/chrome/live-board";
 import type { AuthStorage } from "../session/auth-storage";
 import { discoverAuthStorage, loadCliExtensionProviders } from "../sdk";
 import { concreteThinkingLevel, resolveThinkingLevelForModel } from "../thinking/levels";
+import { type Returned, BREAK, each, forAwait, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Process output hooks a benchmark command writes through; tests override them to capture output. */
 export interface BenchOutputDeps {
@@ -128,10 +129,11 @@ export async function runWithConcurrency<T>(
 	const results = new Array<T>(count);
 	let next = 0;
 	const worker = async (): Promise<void> => {
-		while (next < count) {
+		await unfoldAsync(async () => {
+			if (!(next < count)) return BREAK;
 			const index = next++;
 			results[index] = await run(index);
-		}
+		});
 	};
 	await Promise.all(Array.from({ length: Math.min(count, concurrency) }, worker));
 	return results;
@@ -152,16 +154,19 @@ export async function drainBenchStream(
 ): Promise<DrainedBenchStream> {
 	let firstTokenAt: number | undefined;
 	let message: AssistantMessage | undefined;
-	for await (const event of stream) {
-		if (firstTokenAt === undefined && isFirstToken?.(event)) {
-			firstTokenAt = now();
-		}
-		if (event.type === "error") {
-			return { ok: false, error: event.error.errorMessage ?? "request failed" };
-		}
-		if (event.type === "done") {
-			message = event.message;
-		}
+	{
+		const walked = await forAwait(stream, async (event): Promise<Returned<DrainedBenchStream> | undefined> => {
+			if (firstTokenAt === undefined && isFirstToken?.(event)) {
+				firstTokenAt = now();
+			}
+			if (event.type === "error") {
+				return returning({ ok: false, error: event.error.errorMessage ?? "request failed" });
+			}
+			if (event.type === "done") {
+				message = event.message;
+			}
+		});
+		if (walked) return walked.value;
 	}
 	message ??= await stream.result();
 	if (message.stopReason === "error" || message.errorMessage) {
@@ -269,9 +274,9 @@ function resolveAuthenticatedAlternative(
 		if (modelRegistry.hasConfiguredAuth?.(candidate)) authenticated.push(candidate);
 	};
 	// Same-id fallback for equivalent entries under providers with configured auth.
-	for (const candidate of modelRegistry.getAll()) {
+	each(modelRegistry.getAll(), candidate => {
 		if (candidate.id === model.id) consider(candidate);
-	}
+	});
 	return pickHighestPriorityProvider(authenticated, providerOrder);
 }
 
@@ -359,7 +364,9 @@ export async function resolveBenchTargets(
 		// targets on the same snapshot.
 		outcomes = resolvePass();
 	}
-	for (const text of warnings.values()) writeStderr(`${chalk.yellow(`Warning: ${text}`)}\n`);
+	each(warnings.values(), text => {
+		writeStderr(`${chalk.yellow(`Warning: ${text}`)}\n`);
+	});
 	const errors = outcomes.filter((outcome): outcome is string => typeof outcome === "string");
 	if (errors.length > 0) {
 		throw new Error(`Could not resolve ${errors.length === 1 ? "model" : "models"}:\n${errors.join("\n")}`);

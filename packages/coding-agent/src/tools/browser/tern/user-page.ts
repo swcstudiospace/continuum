@@ -11,6 +11,7 @@ import { isRecord, logger } from "@oh-my-pi/pi-utils";
 import { redactUrlForLog } from "../../../utils/redact-url";
 import { resolveTernPane } from "./kind";
 import { TernError, TernSocketClient } from "./wire";
+import { returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Where {@link openTernPage} docks the page by omp's pane: Tern's `how`. */
 export type TernPagePlacement = "beside" | "below" | "over";
@@ -39,13 +40,17 @@ export class TernPage {
 	 * waiting, since the block outlives both.
 	 */
 	async closed(): Promise<void> {
-		for (;;) {
-			await Bun.sleep(POLL_MS);
-			try {
-				await this.#request({ op: "state", block: this.block });
-			} catch (error) {
-				if (error instanceof TernError && error.kind === "not_found") return;
-			}
+		{
+			return (
+				await unfoldAsync(async () => {
+					await Bun.sleep(POLL_MS);
+					try {
+						await this.#request({ op: "state", block: this.block });
+					} catch (error) {
+						if (error instanceof TernError && error.kind === "not_found") return returning(undefined);
+					}
+				})
+			).value;
 		}
 	}
 

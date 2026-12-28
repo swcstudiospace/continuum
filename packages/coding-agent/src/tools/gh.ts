@@ -33,6 +33,7 @@ import { type GithubInput, githubSchema } from "./gh-types";
 import { executeRepoView } from "./gh-view";
 
 import { ToolError } from "./tool-errors";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export { formatRepoRef, parsePositiveDecimalInt, resolveDefaultRepoMemoized } from "./gh-common";
 export {
@@ -137,9 +138,20 @@ function sliceFileLines(text: string, range: FileLineRange): string {
 	}
 	const endIdx = range.end !== undefined ? Math.min(total, range.end) - 1 : total - 1;
 	const out: string[] = [];
-	for (let i = startIdx; i <= endIdx; i++) {
-		const line = lines[i]!;
-		out.push(`${i + 1}|${line.endsWith("\r") ? line.slice(0, -1) : line}`);
+	{
+		let cursor = startIdx;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i <= endIdx)) return BREAK;
+			const line = lines[i]!;
+			out.push(`${i + 1}|${line.endsWith("\r") ? line.slice(0, -1) : line}`);
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	if (startIdx > 0 || endIdx < total - 1) out.push("", `[Showing lines ${startIdx + 1}-${endIdx + 1} of ${total}]`);
 	return out.join("\n");
@@ -164,10 +176,10 @@ function formatDirectoryListing(
 		lines.push("_Empty directory._");
 		return lines.join("\n").trim();
 	}
-	for (const entry of entries) {
+	each(entries, entry => {
 		const kind = entry.type && Object.hasOwn(GITHUB_ENTRY_KINDS, entry.type) ? entry.type : "file";
 		lines.push(`- [${kind}] ${entry.name ?? entry.path ?? "(unknown)"}${kind === "dir" ? "/" : ""}`);
-	}
+	});
 	if (truncated) {
 		lines.push(
 			"",

@@ -63,6 +63,7 @@ import { describeAttachedImagesForTextModel, shouldDescribeImagesForTextModel } 
 import type { ToolSession } from ".";
 import { ToolAbortError } from "./tool-errors";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { type Returned, each, first, firstAsync, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Returned to a headless fork's model instead of aborting its run. */
 const HEADLESS_FORK_ASK_ERROR = prompt.render(askHeadlessForkMessage);
@@ -100,26 +101,35 @@ export function recoverAskHtml(toolCallArguments: unknown): string | undefined {
 
 function legacyQuestionsHtml(questions: unknown[]): string | undefined {
 	const fieldsets: string[] = [];
-	for (const [index, item] of questions.entries()) {
-		if (!isRecord(item) || typeof item.question !== "string") return undefined;
-		const name = Bun.escapeHTML(typeof item.id === "string" && item.id ? item.id : `q${index + 1}`);
-		const kind = item.multi === true ? "checkbox" : "radio";
-		const options = Array.isArray(item.options) ? item.options : [];
-		const inputs: string[] = [];
-		for (const [optionIndex, option] of options.entries()) {
-			const label = isRecord(option) ? option.label : option;
-			if (typeof label !== "string") return undefined;
-			const description =
-				isRecord(option) && typeof option.description === "string"
-					? ` — ${Bun.escapeHTML(option.description)}`
-					: "";
-			const checked = item.recommended === optionIndex ? " checked" : "";
-			inputs.push(
-				`<label><input type="${kind}" name="${name}" value="${Bun.escapeHTML(label)}"${checked}> ${Bun.escapeHTML(label)}${description}</label>`,
-			);
-		}
-		const control = inputs.length > 0 ? inputs.join("") : `<textarea name="${name}"></textarea>`;
-		fieldsets.push(`<fieldset><legend>${Bun.escapeHTML(item.question)}</legend>${control}</fieldset>`);
+	{
+		const walked1 = first(questions.entries(), ([index, item]): Returned<string | undefined> | undefined => {
+			if (!isRecord(item) || typeof item.question !== "string") return returning(undefined);
+			const name = Bun.escapeHTML(typeof item.id === "string" && item.id ? item.id : `q${index + 1}`);
+			const kind = item.multi === true ? "checkbox" : "radio";
+			const options = Array.isArray(item.options) ? item.options : [];
+			const inputs: string[] = [];
+			{
+				const walked = first(
+					options.entries(),
+					([optionIndex, option]): Returned<string | undefined> | undefined => {
+						const label = isRecord(option) ? option.label : option;
+						if (typeof label !== "string") return returning(undefined);
+						const description =
+							isRecord(option) && typeof option.description === "string"
+								? ` — ${Bun.escapeHTML(option.description)}`
+								: "";
+						const checked = item.recommended === optionIndex ? " checked" : "";
+						inputs.push(
+							`<label><input type="${kind}" name="${name}" value="${Bun.escapeHTML(label)}"${checked}> ${Bun.escapeHTML(label)}${description}</label>`,
+						);
+					},
+				);
+				if (walked) return walked;
+			}
+			const control = inputs.length > 0 ? inputs.join("") : `<textarea name="${name}"></textarea>`;
+			fieldsets.push(`<fieldset><legend>${Bun.escapeHTML(item.question)}</legend>${control}</fieldset>`);
+		});
+		if (walked1) return walked1.value;
 	}
 	return `<form>${fieldsets.join("")}</form>`;
 }
@@ -132,17 +142,17 @@ function legacyQuestionsHtml(questions: unknown[]): string | undefined {
  */
 function splitRadioFieldsets(form: HtmlForm): { legend: string; names: string[] }[] {
 	const split: { legend: string; names: string[] }[] = [];
-	for (const section of form.sections) {
-		if (!section.fieldset) continue;
+	each(form.sections, section => {
+		if (!section.fieldset) return;
 		const names: string[] = [];
-		for (const block of section.blocks) {
-			if (block.kind !== "field") continue;
+		each(section.blocks, block => {
+			if (block.kind !== "field") return;
 			const field = block.field;
-			if (field.kind !== "choice" || field.multi || field.select) continue;
+			if (field.kind !== "choice" || field.multi || field.select) return;
 			if (field.name && field.options.length === 1) names.push(field.name);
-		}
+		});
 		if (names.length > 1) split.push({ legend: spansText(section.title), names });
-	}
+	});
 	return split;
 }
 
@@ -157,10 +167,10 @@ function deckProblems(form: HtmlForm): { fields: string[]; unnamed: string[]; du
 	const unnamed = form.cards.flatMap((card, index) => (card.name ? [] : [cardQuestion(card) || `card ${index + 1}`]));
 	const seen = new Set<string>();
 	const duplicates = new Set<string>();
-	for (const { name } of form.cards) {
+	each(form.cards, ({ name }) => {
 		if (name && seen.has(name)) duplicates.add(name);
 		seen.add(name);
-	}
+	});
 	if (fields.length === 0 && unnamed.length === 0 && duplicates.size === 0) return undefined;
 	return { fields, unnamed, duplicates: [...duplicates] };
 }
@@ -295,29 +305,34 @@ async function askChoice(
 			0,
 			options.findIndex(option => preselected.has(option.index)),
 		);
-		while (true) {
-			const outcome = await promptWithTimeout(ui, timeout, signal, dialogOptions =>
-				ui.select(promptTitle(text, question), choiceRows, {
-					...dialogOptions,
-					initialIndex,
-					outline: true,
-					helpText,
-					selectionMarker: "radio",
-				}),
-			);
-			if (otherRow !== undefined && outcome.value === otherRow) {
-				const typed = await promptWithTimeout(ui, timeout, signal, dialogOptions =>
-					ui.input(promptTitle(text, question), undefined, dialogOptions),
+		return (
+			await unfoldAsync(async (): Promise<Returned<PromptOutcome<ChoiceAnswer>> | undefined> => {
+				const outcome = await promptWithTimeout(ui, timeout, signal, dialogOptions =>
+					ui.select(promptTitle(text, question), choiceRows, {
+						...dialogOptions,
+						initialIndex,
+						outline: true,
+						helpText,
+						selectionMarker: "radio",
+					}),
 				);
-				if (typed.timedOut) return { value: undefined, timedOut: true };
-				initialIndex = labels.length;
-				if (!typed.value?.trim()) continue;
-				return { value: { checked: new Set(), other: typed.value }, timedOut: false };
-			}
-			const picked = outcome.value === undefined ? -1 : labels.indexOf(outcome.value);
-			const option = options[picked];
-			return { value: option ? { checked: new Set([option.index]) } : undefined, timedOut: outcome.timedOut };
-		}
+				if (otherRow !== undefined && outcome.value === otherRow) {
+					const typed = await promptWithTimeout(ui, timeout, signal, dialogOptions =>
+						ui.input(promptTitle(text, question), undefined, dialogOptions),
+					);
+					if (typed.timedOut) return returning({ value: undefined, timedOut: true });
+					initialIndex = labels.length;
+					if (!typed.value?.trim()) return;
+					return returning({ value: { checked: new Set(), other: typed.value }, timedOut: false });
+				}
+				const picked = outcome.value === undefined ? -1 : labels.indexOf(outcome.value);
+				const option = options[picked];
+				return returning({
+					value: option ? { checked: new Set([option.index]) } : undefined,
+					timedOut: outcome.timedOut,
+				});
+			})
+		).value;
 	}
 
 	const doneLabel = disambiguateDisplayLabels(
@@ -330,49 +345,51 @@ async function askChoice(
 		0,
 		options.findIndex(option => checked.has(option.index)),
 	);
-	while (true) {
-		const answered = checked.size + (other === undefined ? 0 : 1);
-		const canFinish = !field.required || answered > 0;
-		const rows: ExtensionUISelectItem[] = canFinish ? [...choiceRows, doneLabel] : [...choiceRows];
-		const checkedIndices = options.flatMap((option, row) => (checked.has(option.index) ? [row] : []));
-		if (other !== undefined) checkedIndices.push(labels.length);
-		const prefix = answered > 0 ? `(${answered} selected) ` : "";
-		const outcome = await promptWithTimeout(ui, timeout, signal, dialogOptions =>
-			ui.select(promptTitle(text, `${prefix}${question}`), rows, {
-				...dialogOptions,
-				initialIndex: cursor,
-				outline: true,
-				helpText,
-				selectionMarker: "checkbox",
-				checkedIndices,
-				markableCount: choiceRows.length,
-			}),
-		);
-		// A deadline keeps whatever the user had checked so far.
-		if (outcome.timedOut) return { value: { checked, other }, timedOut: true };
-		if (outcome.value === undefined) return { value: undefined, timedOut: false };
-		if (outcome.value === doneLabel) return { value: { checked, other }, timedOut: false };
-		if (otherRow !== undefined && outcome.value === otherRow) {
-			cursor = labels.length;
-			if (other !== undefined) {
-				other = undefined;
-				continue;
-			}
-			const typed = await promptWithTimeout(ui, timeout, signal, dialogOptions =>
-				ui.input(promptTitle(text, question), undefined, dialogOptions),
+	return (
+		await unfoldAsync(async (): Promise<Returned<PromptOutcome<ChoiceAnswer>> | undefined> => {
+			const answered = checked.size + (other === undefined ? 0 : 1);
+			const canFinish = !field.required || answered > 0;
+			const rows: ExtensionUISelectItem[] = canFinish ? [...choiceRows, doneLabel] : [...choiceRows];
+			const checkedIndices = options.flatMap((option, row) => (checked.has(option.index) ? [row] : []));
+			if (other !== undefined) checkedIndices.push(labels.length);
+			const prefix = answered > 0 ? `(${answered} selected) ` : "";
+			const outcome = await promptWithTimeout(ui, timeout, signal, dialogOptions =>
+				ui.select(promptTitle(text, `${prefix}${question}`), rows, {
+					...dialogOptions,
+					initialIndex: cursor,
+					outline: true,
+					helpText,
+					selectionMarker: "checkbox",
+					checkedIndices,
+					markableCount: choiceRows.length,
+				}),
 			);
-			if (typed.timedOut) return { value: { checked }, timedOut: true };
-			// A blank or cancelled answer leaves Other unchecked.
-			if (typed.value?.trim()) other = typed.value;
-			continue;
-		}
-		const row = labels.indexOf(outcome.value);
-		const option = options[row];
-		if (!option) continue;
-		cursor = row;
-		if (checked.has(option.index)) checked.delete(option.index);
-		else checked.add(option.index);
-	}
+			// A deadline keeps whatever the user had checked so far.
+			if (outcome.timedOut) return returning({ value: { checked, other }, timedOut: true });
+			if (outcome.value === undefined) return returning({ value: undefined, timedOut: false });
+			if (outcome.value === doneLabel) return returning({ value: { checked, other }, timedOut: false });
+			if (otherRow !== undefined && outcome.value === otherRow) {
+				cursor = labels.length;
+				if (other !== undefined) {
+					other = undefined;
+					return;
+				}
+				const typed = await promptWithTimeout(ui, timeout, signal, dialogOptions =>
+					ui.input(promptTitle(text, question), undefined, dialogOptions),
+				);
+				if (typed.timedOut) return returning({ value: { checked }, timedOut: true });
+				// A blank or cancelled answer leaves Other unchecked.
+				if (typed.value?.trim()) other = typed.value;
+				return;
+			}
+			const row = labels.indexOf(outcome.value);
+			const option = options[row];
+			if (!option) return;
+			cursor = row;
+			if (checked.has(option.index)) checked.delete(option.index);
+			else checked.add(option.index);
+		})
+	).value;
 }
 
 /**
@@ -391,26 +408,28 @@ async function askText(
 	const useEditor = field.multiline || field.value !== "";
 	let error: string | undefined;
 	let current = field.value;
-	while (true) {
-		const title = promptTitle(text, error ? `${text.question} (${error})` : text.question);
-		let outcome: PromptOutcome<string>;
-		if (useEditor) {
-			// The editor has no countdown: typing a long answer must not race a deadline.
-			const prefill = current;
-			const value = await untilAborted(signal, () =>
-				ui.editor(title, prefill, { signal }, field.multiline ? undefined : { promptStyle: true }),
-			);
-			outcome = { value, timedOut: false };
-		} else {
-			outcome = await promptWithTimeout(ui, timeout, signal, dialogOptions =>
-				ui.input(title, field.placeholder || undefined, dialogOptions),
-			);
-		}
-		if (outcome.value === undefined) return outcome;
-		error = fieldError(field, outcome.value);
-		if (!error) return outcome;
-		current = outcome.value;
-	}
+	return (
+		await unfoldAsync(async (): Promise<Returned<PromptOutcome<string>> | undefined> => {
+			const title = promptTitle(text, error ? `${text.question} (${error})` : text.question);
+			let outcome: PromptOutcome<string>;
+			if (useEditor) {
+				// The editor has no countdown: typing a long answer must not race a deadline.
+				const prefill = current;
+				const value = await untilAborted(signal, () =>
+					ui.editor(title, prefill, { signal }, field.multiline ? undefined : { promptStyle: true }),
+				);
+				outcome = { value, timedOut: false };
+			} else {
+				outcome = await promptWithTimeout(ui, timeout, signal, dialogOptions =>
+					ui.input(title, field.placeholder || undefined, dialogOptions),
+				);
+			}
+			if (outcome.value === undefined) return returning(outcome);
+			error = fieldError(field, outcome.value);
+			if (!error) return returning(outcome);
+			current = outcome.value;
+		})
+	).value;
 }
 
 /** A card's verdict through one select of its two sides and Skip: `true`/`false`, or `null` when skipped. */
@@ -448,34 +467,46 @@ async function askFieldByField(
 	const data = defaultFormData(form);
 	const questions = fieldQuestions(form);
 	const contexts = fieldContexts(form);
-	for (const field of form.fields) {
-		if (!field.name) continue;
-		const text = { question: questions.get(field) ?? field.name, context: contexts.get(field) ?? "" };
-		if (field.kind === "choice") {
-			const outcome = await askChoice(ui, field, text, timeout, signal);
-			if (outcome.value !== undefined) {
-				const value = choiceValue(field, outcome.value.checked, outcome.value.other);
-				if (value === undefined) delete data[field.name];
-				else data[field.name] = value;
-			}
-			if (outcome.timedOut) return { data, timedOut: true };
-			if (outcome.value === undefined) return undefined;
-			continue;
-		}
-		const outcome = await askText(ui, field, text, timeout, signal);
-		if (outcome.timedOut) return { data, timedOut: true };
-		if (outcome.value === undefined) return undefined;
-		data[field.name] = textValue(field, outcome.value);
+	{
+		const walked2 = await firstAsync(
+			form.fields,
+			async (field): Promise<Returned<{ data: HtmlFormData; timedOut: boolean } | undefined> | undefined> => {
+				if (!field.name) return;
+				const text = { question: questions.get(field) ?? field.name, context: contexts.get(field) ?? "" };
+				if (field.kind === "choice") {
+					const outcome = await askChoice(ui, field, text, timeout, signal);
+					if (outcome.value !== undefined) {
+						const value = choiceValue(field, outcome.value.checked, outcome.value.other);
+						if (value === undefined) delete data[field.name];
+						else data[field.name] = value;
+					}
+					if (outcome.timedOut) return returning({ data, timedOut: true });
+					if (outcome.value === undefined) return returning(undefined);
+					return;
+				}
+				const outcome = await askText(ui, field, text, timeout, signal);
+				if (outcome.timedOut) return returning({ data, timedOut: true });
+				if (outcome.value === undefined) return returning(undefined);
+				data[field.name] = textValue(field, outcome.value);
+			},
+		);
+		if (walked2) return walked2.value;
 	}
 	let intro = formContext(form).join("\n\n");
-	for (const card of form.cards) {
-		if (!card.name) continue;
-		const context = [intro, cardContext(card)].filter(Boolean).join("\n\n");
-		intro = "";
-		const outcome = await askCard(ui, card, { question: cardQuestion(card), context }, timeout, signal);
-		if (typeof outcome.value === "boolean") data[card.name] = outcome.value;
-		if (outcome.timedOut) return { data, timedOut: true };
-		if (outcome.value === undefined) return undefined;
+	{
+		const walked3 = await firstAsync(
+			form.cards,
+			async (card): Promise<Returned<{ data: HtmlFormData; timedOut: boolean } | undefined> | undefined> => {
+				if (!card.name) return;
+				const context = [intro, cardContext(card)].filter(Boolean).join("\n\n");
+				intro = "";
+				const outcome = await askCard(ui, card, { question: cardQuestion(card), context }, timeout, signal);
+				if (typeof outcome.value === "boolean") data[card.name] = outcome.value;
+				if (outcome.timedOut) return returning({ data, timedOut: true });
+				if (outcome.value === undefined) return returning(undefined);
+			},
+		);
+		if (walked3) return walked3.value;
 	}
 	return { data, timedOut: false };
 }
@@ -562,13 +593,13 @@ export class AskTool implements AgentTool<typeof askSchema, AskToolDetails>, Fil
 			}
 		}
 		const blocks: Array<TextContent | ImageContent> = [];
-		for (const [index, image] of images.entries()) {
+		each(images.entries(), ([index, image]) => {
 			const notice = renderAttachmentSourceNotice(image, index + 1, { askAnswer: true });
 			if (notice) blocks.push({ type: "text", text: notice.content });
 			blocks.push({ type: "image", data: image.data, mimeType: image.mimeType });
 			const description = descriptions?.[index];
 			if (description) blocks.push(description);
-		}
+		});
 		return blocks;
 	}
 
@@ -703,23 +734,23 @@ export class AskTool implements AgentTool<typeof askSchema, AskToolDetails>, Fil
 		// indexes every result image, in the order the images ride along in `content`.
 		const answerImages: ImageContent[] = [];
 		const resultNotes: OptionNote[] = [];
-		for (const { images, ...note } of notes ?? []) {
+		each(notes ?? [], ({ images, ...note }) => {
 			resultNotes.push({ ...note, text: shiftImageMarkers(note.text, answerImages.length, images?.length ?? 0) });
 			if (images) answerImages.push(...images);
-		}
+		});
 		const data: HtmlFormData = { ...answered.data };
-		for (const [name, images] of answered.images ?? []) {
+		each(answered.images ?? [], ([name, images]) => {
 			const offset = answerImages.length;
 			answerImages.push(...images);
 			const value = data[name];
-			if (value === undefined) continue;
+			if (value === undefined) return;
 			// A checkbox group's Other answer is one entry of the array; shift every string the markers could sit in.
 			data[name] = Array.isArray(value)
 				? value.map(entry => (typeof entry === "string" ? shiftImageMarkers(entry, offset, images.length) : entry))
 				: typeof value === "string"
 					? shiftImageMarkers(value, offset, images.length)
 					: value;
-		}
+		});
 		const details: AskToolDetails = {
 			answers: formAnswers(form, data),
 			...(notes ? { notes: resultNotes } : {}),
