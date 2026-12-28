@@ -190,6 +190,22 @@ function capturedByClosure(body: ts.Node, names: ReadonlySet<string>): boolean {
 	return captured;
 }
 
+/**
+ * Whether a self-call emitted inside `body` would run later turns inside this
+ * turn's `try` or `using` scope. Such a loop is walked without recursion.
+ */
+function holdsTurn(body: ts.Statement): boolean {
+	let held = false;
+	const scan = (node: ts.Node, inTry: boolean, inLoop: boolean): void => {
+		if (held || ts.isFunctionLike(node) || ts.isClassLike(node)) return;
+		if (ts.isContinueStatement(node) && !node.label && inTry && !inLoop) held = true;
+		if (ts.isVariableDeclarationList(node) && node.flags & ts.NodeFlags.Using) held = true;
+		node.forEachChild(child => scan(child, inTry || ts.isTryStatement(node), inLoop || isLoop(node)));
+	};
+	scan(body, false, false);
+	return held;
+}
+
 /** Names declared directly in a loop body. */
 function bodyDeclarations(body: ts.Statement): Set<string> {
 	const names = new Set<string>();
@@ -571,8 +587,8 @@ function emitLoop(edit: Edit, loop: ts.IterationStatement, ctx: Ctx): string {
 				? ""
 				: textOf(edit, declaration.name) + (declaration.type ? `: ${textOf(edit, declaration.type)}` : "");
 		} else {
-			params = `walkedItem`;
-			prefix = `\n${textOf(edit, initializer)} = walkedItem;`;
+			params = fresh(edit, "walkedItem");
+			prefix = `\n${textOf(edit, initializer)} = ${params};`;
 		}
 		const expression = emit(edit, loop.expression, ctx).trim();
 		const items = ts.isForInStatement(loop) ? `${use(edit, "forInKeys")}(${expression})` : expression;
@@ -598,7 +614,7 @@ function emitLoop(edit: Edit, loop: ts.IterationStatement, ctx: Ctx): string {
 	// A condition checked after a body that always jumps is never reached.
 	const exits = !forever && !(atEnd && jumps);
 	const stops: Facts = { ...facts, breaks: facts.breaks || exits };
-	const type = facts.awaits ? undefined : spinType(edit, stops, annotation, stops.breaks);
+	const type = facts.awaits || holdsTurn(loop.statement) ? undefined : spinType(edit, stops, annotation, stops.breaks);
 	const budget = type === undefined ? "" : fresh(edit, "budget");
 	// "\u0000" stands for the recursive step's name, chosen when the step is assembled.
 	const again = `return ${budget} === 0 ? undefined : \u0000(${budget} - 1);`;
@@ -626,11 +642,14 @@ function emitFor(edit: Edit, loop: ts.ForStatement, ctx: Ctx, facts: Facts, anno
 	const counter = condition ? counterOf(edit, loop) : undefined;
 	if (counter) {
 		const test = textOf(edit, condition!);
-		if (facts.awaits) {
+		if (facts.awaits || holdsTurn(statement)) {
 			edit.converted++;
+			let statements = statementsOf(edit, statement, inside);
+			// The counter is a parameter here, so a body that redeclares its name needs its own scope.
+			if (bodyDeclarations(statement).has(counter.name)) statements = `\n{${statements}\n}`;
 			const visit = callback(edit, facts, annotation, {
 				params: references(statement, counter.name) ? counter.param : "",
-				body: statementsOf(edit, statement, inside),
+				body: statements,
 			});
 			// A literal seed would pin the counter to its literal type.
 			const tested = references(condition!, counter.name) ? counter.name : "()";
@@ -679,12 +698,17 @@ function emitFor(edit: Edit, loop: ts.ForStatement, ctx: Ctx, facts: Facts, anno
 	}
 	const update = incrementor ? `${textOf(edit, incrementor)};` : "";
 	const stops: Facts = { ...facts, breaks: facts.breaks || condition !== undefined };
-	const type = facts.awaits ? undefined : spinType(edit, stops, annotation, stops.breaks);
+	const held = holdsTurn(statement);
+	const type = facts.awaits || held ? undefined : spinType(edit, stops, annotation, stops.breaks);
 	const budget = type === undefined ? "" : fresh(edit, "budget");
 	const recurse = `return ${budget} === 0 ? undefined : \u0000(${budget} - 1);`;
+	// An update after a body that always jumps would be dead code.
+	const jumps = alwaysJumps(statement);
+	// Under a `try` or `using`, the update runs at the start of the next turn, after the scope has closed.
+	const started = held && update && (facts.continues || !jumps) ? fresh(edit, "started") : undefined;
 	const again =
 		type === undefined
-			? update
+			? update && !started
 				? `{\n${update}\nreturn;\n}`
 				: undefined
 			: update
@@ -695,10 +719,9 @@ function emitFor(edit: Edit, loop: ts.ForStatement, ctx: Ctx, facts: Facts, anno
 	if ((condition && mentions(condition, declared)) || (incrementor && mentions(incrementor, declared))) {
 		statements = `\n{${statements}\n}`;
 	}
-	const guard = condition ? `\nif (${negate(edit, condition)}) return ${use(edit, "BREAK")};` : "";
+	const advance = started ? `\nif (${started}) ${update}\nelse ${started} = true;` : "";
+	const guard = advance + (condition ? `\nif (${negate(edit, condition)}) return ${use(edit, "BREAK")};` : "");
 	edit.converted++;
-	// An update after a body that always jumps would be dead code.
-	const jumps = alwaysJumps(statement);
 	let walkStatement: string;
 	if (type !== undefined) {
 		const tail = jumps ? "" : `${update ? `\n${update}` : ""}\n${recurse}`;
@@ -707,10 +730,11 @@ function emitFor(edit: Edit, loop: ts.ForStatement, ctx: Ctx, facts: Facts, anno
 		const generic = !facts.returns && !stops.breaks ? "<never>" : "";
 		const body = callback(edit, stops, annotation, {
 			params: "",
-			body: `${guard}${statements}${update && !jumps ? `\n${update}` : ""}`,
+			body: `${guard}${statements}${update && !jumps && !started ? `\n${update}` : ""}`,
 		});
 		const call = `${asynchronous}${use(edit, `unfold${suffix}`)}${generic}(${body})`;
 		walkStatement = facts.returns ? conclude(edit, ctx, stops, call, stops.breaks) : `${call};`;
+		if (started) walkStatement = `let ${started} = false;\n${walkStatement}`;
 	}
 	if (!initializer) return wrap(walkStatement);
 	const dropped = jumps && !facts.continues ? incrementor : undefined;
@@ -725,6 +749,13 @@ interface Counter {
 	readonly next: string;
 }
 
+/** Whether `node` shows a bigint: a literal, a `bigint` annotation or a `BigInt(…)` call. */
+function mentionsBigInt(node: ts.Node): boolean {
+	if (node.kind === ts.SyntaxKind.BigIntLiteral || node.kind === ts.SyntaxKind.BigIntKeyword) return true;
+	if (ts.isIdentifier(node) && node.text === "BigInt") return true;
+	return node.forEachChild(child => (mentionsBigInt(child) ? true : undefined)) === true;
+}
+
 /** `for (let i = a; …; i++)` with a numeric counter the body never assigns. */
 function counterOf(edit: Edit, loop: ts.ForStatement): Counter | undefined {
 	const { initializer, incrementor } = loop;
@@ -733,6 +764,8 @@ function counterOf(edit: Edit, loop: ts.ForStatement): Counter | undefined {
 	const declaration = initializer.declarations[0]!;
 	if (!ts.isIdentifier(declaration.name) || !declaration.initializer) return undefined;
 	const name = declaration.name.text;
+	// `i + 1` is a type error on a bigint; the general rewrite keeps the update as written.
+	if ([declaration, incrementor, loop.condition].some(node => node && mentionsBigInt(node))) return undefined;
 	let next: string | undefined;
 	if (
 		(ts.isPrefixUnaryExpression(incrementor) || ts.isPostfixUnaryExpression(incrementor)) &&
@@ -765,7 +798,7 @@ function counterOf(edit: Edit, loop: ts.ForStatement): Counter | undefined {
 	};
 }
 
-/** `for (const x of xs) yield x;` becomes `yield* xs;`. */
+/** `for (const x of xs) yield x;` becomes `yield* relay(xs);`, which keeps the loop's generator protocol. */
 function delegation(edit: Edit, loop: ts.ForOfStatement, ctx: Ctx): string | undefined {
 	const body = ts.isBlock(loop.statement) ? loop.statement.statements : [loop.statement];
 	const only = body.length === 1 ? body[0] : undefined;
@@ -777,7 +810,8 @@ function delegation(edit: Edit, loop: ts.ForOfStatement, ctx: Ctx): string | und
 	if (!name || !ts.isIdentifier(name) || !ts.isIdentifier(expression.expression)) return undefined;
 	if (expression.expression.text !== name.text) return undefined;
 	edit.converted++;
-	return `yield* ${emit(edit, loop.expression, ctx).trim()};`;
+	const relay = use(edit, loop.awaitModifier ? "relayAsync" : "relay");
+	return `yield* ${relay}(${emit(edit, loop.expression, ctx).trim()});`;
 }
 
 function importLine(edit: Edit): string {

@@ -94,6 +94,25 @@ describe("first", () => {
 		expect(seen).toEqual([1, 2, 3, 4]);
 	});
 
+	it("visits the holes of a sparse array, like for…of", () => {
+		// Holes are the subject.
+		// oxlint-disable-next-line no-sparse-arrays
+		const sparse: (number | undefined)[] = [, 1, ,];
+		const loop: [number, number | undefined][] = [];
+		for (const item of sparse) loop.push([loop.length, item]);
+		const viaFirst: [number, number | undefined][] = [];
+		first(sparse, (item, index) => {
+			viaFirst.push([index, item]);
+		});
+		const viaEach: [number, number | undefined][] = [];
+		each(sparse, (item, index) => {
+			viaEach.push([index, item]);
+		});
+		expect(loop.map(([index]) => index)).toEqual([0, 1, 2]);
+		expect(viaFirst).toEqual(loop);
+		expect(viaEach).toEqual(loop);
+	});
+
 	it("returns the first defined visit result and closes the iterator", () => {
 		const closed = { value: false };
 		const found = first(numbers(10, closed), value => (value === 3 ? `at ${value}` : undefined));

@@ -286,7 +286,8 @@ async function resolve(context: Context, change: Change, manual: string[]): Prom
 		return { action: "skip", conflict: `${name}: changed upstream, deleted here` };
 	}
 	const moved = source !== to;
-	const kept = moved ? take(ours, "rename") : { action: "unchanged" };
+	// A mode-only upstream change still has to reach the file.
+	const kept = moved ? take(ours, "rename") : executable === undefined ? { action: "unchanged" } : take(ours, "mode");
 	if (ours.equals(theirs.converted)) return kept;
 	if (ours.equals(theirs.raw)) return take(theirs.converted, "update");
 	if (base && theirs.converted.equals(base.converted)) return kept;
