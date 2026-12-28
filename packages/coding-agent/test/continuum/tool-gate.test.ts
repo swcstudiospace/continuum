@@ -43,7 +43,12 @@ function harness(settings: Record<string, unknown>, answer = "Approve") {
 		settings: Settings.isolated({ "tools.approvalMode": "yolo", ...settings }),
 	} as unknown as AgentToolContext;
 	const execute = vi.fn(async () => ({ content: [{ type: "text" as const, text: "done" }] }));
-	const run = (name: string, tier: ToolTier, id = `${name}-1`) => {
+	const run = (
+		name: string,
+		tier: ToolTier,
+		id = `${name}-1`,
+		overrides?: { tool?: Partial<AgentTool>; context?: Record<string, unknown> },
+	) => {
 		const tool: AgentTool = {
 			name,
 			label: name,
@@ -51,8 +56,12 @@ function harness(settings: Record<string, unknown>, answer = "Approve") {
 			parameters: {} as never,
 			approval: tier,
 			execute,
+			...overrides?.tool,
 		};
-		return new ExtensionToolWrapper(tool, runner).execute(id, { path: "a" }, undefined, undefined, context);
+		return new ExtensionToolWrapper(tool, runner).execute(id, { path: "a" }, undefined, undefined, {
+			...context,
+			...overrides?.context,
+		} as AgentToolContext);
 	};
 	const records = () => transitionRecords(session.getEntries());
 	return { run, execute, records, select, session };
@@ -121,6 +130,31 @@ describe("Wanda and Cosmo at the tool gate", () => {
 			"GATE_APPROVE",
 			"LAND",
 		]);
+	});
+
+	it("asks even when ACP already approved the same arguments", async () => {
+		const { run, execute, select } = harness({ "continuum.rules": { bash: "ask" } }, "Deny");
+		await expect(run("bash", "exec", "a", { context: { acpApprovedArgs: { path: "a" } } })).rejects.toThrow(
+			"denied by user",
+		);
+		expect(select).toHaveBeenCalledTimes(1);
+		expect(execute).not.toHaveBeenCalled();
+	});
+
+	it("masks secrets in the recorded reason of a failed call", async () => {
+		const { run, records } = harness({ "continuum.record": true });
+		const toolSecrets = {
+			sanitizeText: (text: string) => text.replaceAll("s3cret", "#"),
+			sanitizeArguments: (args: Record<string, unknown>) => args,
+			prepareArguments: (args: Record<string, unknown>) => args,
+		};
+		const bindApprovalTargets = () => {
+			throw new Error("cannot open s3cret");
+		};
+		await expect(
+			run("write", "write", "a", { tool: { bindApprovalTargets }, context: { toolSecrets } }),
+		).rejects.toThrow();
+		expect(records().at(-1)).toMatchObject({ event: "BLOCK", data: { reason: "cannot open #" } });
 	});
 
 	it("keeps a rejected call from running", async () => {

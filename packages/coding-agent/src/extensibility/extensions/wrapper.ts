@@ -278,7 +278,7 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
 			continuum.settle(result);
 			return result;
 		} catch (error) {
-			continuum.fail(error);
+			continuum.fail(error, context?.toolSecrets?.sanitizeText);
 			throw error;
 		}
 	}
@@ -510,7 +510,7 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
 			throw denyError(resolved, this.tool.name);
 		}
 		// Wanda judges the arguments that will run. `ask` joins omp's own approval below; it is
-		// answered per call, so no approval mode or remembered grant covers it.
+		// answered per call, so no approval mode, remembered grant or ACP approval covers it.
 		const verdict = continuum?.judge(this.tool, effectiveParams, resolved.tier);
 		if (verdict?.decision === "deny") {
 			cancelPreflight();
@@ -541,7 +541,8 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
 		const approvalCheck = {
 			required:
 				pendingSafetyChecks.length > 0 ||
-				((wandaAsks || (resolved.policy === "prompt" && !sessionApproved)) && !acpBypass),
+				wandaAsks ||
+				(resolved.policy === "prompt" && !acpBypass && !sessionApproved),
 			reason: approvalReason === undefined ? undefined : (secrets?.sanitizeText(approvalReason) ?? approvalReason),
 		};
 		const checkApprovalContext = () => {

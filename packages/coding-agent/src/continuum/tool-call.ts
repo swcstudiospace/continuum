@@ -62,12 +62,13 @@ export class ContinuumToolCall {
 		else this.#node.advance("LAND", data, receipt);
 	}
 
-	/** The call threw: blocked before the tool ran, held after. */
-	fail(error: unknown): void {
+	/** The call threw: blocked before the tool ran, held after. `redact` masks secrets in the recorded reason. */
+	fail(error: unknown, redact?: (text: string) => string): void {
 		if (!this.#node || this.#node.phase === "held") return;
+		const reason = error instanceof Error ? error.message : String(error);
 		this.#node.advance(this.#ran ? "HOLD" : "BLOCK", {
 			...this.#judgement(),
-			reason: error instanceof Error ? error.message : String(error),
+			reason: redact?.(reason) ?? reason,
 		});
 	}
 
