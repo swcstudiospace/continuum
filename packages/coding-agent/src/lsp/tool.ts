@@ -145,6 +145,7 @@ import {
 	returning,
 	unfoldAsync,
 } from "@oh-my-pi/pi-continuum/unfold";
+import { flatMapLazy } from "@oh-my-pi/pi-continuum/generate";
 
 const MAX_RENAME_PAIRS = 1000;
 /** Minimum remaining call budget kept for `textDocument/codeAction` after an optional diagnostics wait. */
@@ -345,19 +346,20 @@ async function offTargetNote(
 
 type CheckoutAnswer = Location[] | WorkspaceEdit | (CodeAction | Command)[];
 
-function answerFileUris(answer: CheckoutAnswer): string[] {
+/** Lazy: the caller stops at the first proving file, before later entries are read. */
+function answerFileUris(answer: CheckoutAnswer): Iterable<string> {
 	if (Array.isArray(answer)) {
-		return answer.flatMap(item => {
+		return flatMapLazy<Location | CodeAction | Command, string>(answer, item => {
 			if ("uri" in item) return [item.uri];
 			return "edit" in item && item.edit ? answerFileUris(item.edit) : [];
 		});
 	}
 	const { changes, documentChanges } = answer;
-	const changed = changes ? forInKeys(changes).filter(uri => changes[uri]!.length > 0) : [];
-	const documents = (documentChanges ?? []).flatMap(change =>
+	const changed = flatMapLazy(changes ? forInKeys(changes) : [], uri => (changes![uri]!.length > 0 ? [uri] : []));
+	const documents = flatMapLazy(documentChanges ?? [], change =>
 		"textDocument" in change && change.edits.length > 0 ? [change.textDocument.uri] : [],
 	);
-	return changed.concat(documents);
+	return flatMapLazy([changed, documents], uris => uris);
 }
 
 /** Opening one document is not evidence of indexing the checkout; answering from another file is. */
