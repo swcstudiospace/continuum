@@ -145,7 +145,12 @@ jobs:
          - name: Did Rust change?
            id: changed
            run: |
-              if git diff --quiet HEAD^1 -- crates sdk/rust scripts/continuum/rust-codemod Cargo.toml Cargo.lock rust-toolchain.toml rustfmt.toml .config/nextest.toml; then
+              if git diff --quiet HEAD^1 -- scripts/continuum/rust-codemod crates/continuum; then
+                 echo "codemod=false" >> "$GITHUB_OUTPUT"
+              else
+                 echo "codemod=true" >> "$GITHUB_OUTPUT"
+              fi
+              if git diff --quiet HEAD^1 -- crates sdk/rust Cargo.toml Cargo.lock rust-toolchain.toml rustfmt.toml .config/nextest.toml; then
                  echo "rust=false" >> "$GITHUB_OUTPUT"
               else
                  echo "rust=true" >> "$GITHUB_OUTPUT"
@@ -180,10 +185,10 @@ jobs:
            run: |
               bun run check:rs
               bun run test:rs
-              # The codemod's equivalence test builds against the kernel crate.
-              if [ -f crates/continuum/Cargo.toml ]; then
-                 cargo test --manifest-path scripts/continuum/rust-codemod/Cargo.toml
-              fi
+         # The codemod's equivalence test builds against the kernel crate.
+         - name: Test the Rust codemod
+           if: steps.changed.outputs.codemod == 'true' && hashFiles('crates/continuum/Cargo.toml') != ''
+           run: cargo test --manifest-path scripts/continuum/rust-codemod/Cargo.toml
 
    test:
       name: Test ${{ matrix.bucket.name }}
