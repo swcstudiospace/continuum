@@ -26,6 +26,7 @@ import { formatQuery, GOOGLE_QUERY_SYNTAX, parseSearchQuery, type StructuredQuer
 import type { SearchParams } from "./base";
 import { SearchProvider } from "./base";
 import { classifyProviderHttpError, withHardTimeout } from "./utils";
+import { each, forAwait } from "@oh-my-pi/pi-continuum/unfold";
 
 const MAX_RETRIES = 3;
 const BASE_DELAY_MS = 1000;
@@ -152,21 +153,21 @@ async function parseGeminiSearchStream(
 	let model = fallbackModel;
 	let usage: SearchUsage | undefined;
 
-	for await (const responseData of readSseJsonOrText<GeminiModelResponse>(body)) {
+	await forAwait(readSseJsonOrText<GeminiModelResponse>(body), async responseData => {
 		// A malformed frame must not discard grounded results from later events.
-		if (!responseData || typeof responseData !== "object") continue;
+		if (!responseData || typeof responseData !== "object") return;
 
 		const candidate = responseData.candidates?.[0];
 		if (candidate?.content?.parts) {
-			for (const part of candidate.content.parts) {
+			each(candidate.content.parts, part => {
 				if (part.text) answerParts.push(part.text);
-			}
+			});
 		}
 
 		const groundingMetadata = candidate?.groundingMetadata;
 		if (groundingMetadata) {
 			if (groundingMetadata.groundingChunks) {
-				for (const grChunk of groundingMetadata.groundingChunks) {
+				each(groundingMetadata.groundingChunks, grChunk => {
 					if (grChunk.web?.uri) {
 						const sourceUrl = grChunk.web.uri;
 						if (!seenUrls.has(sourceUrl)) {
@@ -177,16 +178,16 @@ async function parseGeminiSearchStream(
 							});
 						}
 					}
-				}
+				});
 			}
 
 			if (groundingMetadata.groundingSupports && groundingMetadata.groundingChunks) {
-				for (const support of groundingMetadata.groundingSupports) {
+				each(groundingMetadata.groundingSupports, support => {
 					const citedText = support.segment?.text;
 					const chunkIndices = support.groundingChunkIndices ?? [];
 
-					for (const idx of chunkIndices) {
-						const grChunk = groundingMetadata.groundingChunks[idx];
+					each(chunkIndices, idx => {
+						const grChunk = groundingMetadata.groundingChunks![idx];
 						if (grChunk?.web?.uri) {
 							citations.push({
 								url: grChunk.web.uri,
@@ -194,14 +195,14 @@ async function parseGeminiSearchStream(
 								citedText,
 							});
 						}
-					}
-				}
+					});
+				});
 			}
 
 			if (groundingMetadata.webSearchQueries) {
-				for (const q of groundingMetadata.webSearchQueries) {
+				each(groundingMetadata.webSearchQueries, q => {
 					if (!searchQueries.includes(q)) searchQueries.push(q);
-				}
+				});
 			}
 		}
 
@@ -214,7 +215,7 @@ async function parseGeminiSearchStream(
 		}
 
 		if (responseData.modelVersion) model = responseData.modelVersion;
-	}
+	});
 
 	return {
 		answer: answerParts.join(""),
@@ -267,12 +268,12 @@ async function finalizeGeminiSearchResult(
 	}
 
 	const redirectUrls = new Set<string>();
-	for (const source of result.sources) {
+	each(result.sources, source => {
 		if (isGroundingRedirectUrl(source.url)) redirectUrls.add(source.url);
-	}
-	for (const citation of result.citations) {
+	});
+	each(result.citations, citation => {
 		if (isGroundingRedirectUrl(citation.url)) redirectUrls.add(citation.url);
-	}
+	});
 	if (redirectUrls.size === 0) return result;
 
 	signal?.throwIfAborted();
@@ -281,20 +282,20 @@ async function finalizeGeminiSearchResult(
 	);
 	signal?.throwIfAborted();
 	const resolvedUrls = new Map(resolvedEntries);
-	for (const source of result.sources) {
+	each(result.sources, source => {
 		source.url = resolvedUrls.get(source.url) ?? source.url;
-	}
-	for (const citation of result.citations) {
+	});
+	each(result.citations, citation => {
 		citation.url = resolvedUrls.get(citation.url) ?? citation.url;
-	}
+	});
 
 	const seenUrls = new Set<string>();
 	let writeIndex = 0;
-	for (const source of result.sources) {
-		if (seenUrls.has(source.url)) continue;
+	each(result.sources, source => {
+		if (seenUrls.has(source.url)) return;
 		seenUrls.add(source.url);
 		result.sources[writeIndex++] = source;
-	}
+	});
 	result.sources.length = writeIndex;
 	return result;
 }
@@ -448,7 +449,7 @@ async function parseInteractionsSearchStream(
 	let model = fallbackModel;
 	let usage: SearchUsage | undefined;
 	let completed = false;
-	for await (const event of readSseJson<InteractionSearchEvent>(body, signal)) {
+	await forAwait(readSseJson<InteractionSearchEvent>(body, signal), async event => {
 		if (event.event_type === "error") {
 			const code = event.error?.code;
 			throw new SearchProviderError(
@@ -470,21 +471,23 @@ async function parseInteractionsSearchStream(
 					...(searches === undefined ? {} : { searchRequests: searches }),
 				};
 			}
-			continue;
+			return;
 		}
 		const delta = event.delta;
-		if (event.event_type !== "step.delta" || !delta) continue;
+		if (event.event_type !== "step.delta" || !delta) return;
 		const step = event.index ?? 0;
 		if (delta.type === "text" && delta.text) {
 			texts.set(step, (texts.get(step) ?? "") + delta.text);
 		} else if (delta.type === "google_search_call" && Array.isArray(delta.arguments?.queries)) {
-			for (const query of delta.arguments.queries) {
+			each(delta.arguments.queries, query => {
 				if (typeof query === "string" && !searchQueries.includes(query)) searchQueries.push(query);
-			}
+			});
 		} else if (delta.type === "text_annotation_delta" && delta.annotations) {
-			for (const annotation of delta.annotations) annotations.push({ step, annotation });
+			each(delta.annotations, annotation => {
+				annotations.push({ step, annotation });
+			});
 		}
-	}
+	});
 	if (!completed) {
 		throw new SearchProviderError("gemini", "Gemini stream ended before the interaction completed", 502);
 	}
@@ -495,9 +498,9 @@ async function parseInteractionsSearchStream(
 	const stepBytes = new Map<number, Uint8Array>();
 	const encoder = new TextEncoder();
 	const decoder = new TextDecoder();
-	for (const { step, annotation } of annotations) {
+	each(annotations, ({ step, annotation }) => {
 		const { url } = annotation;
-		if (annotation.type !== "url_citation" || !url) continue;
+		if (annotation.type !== "url_citation" || !url) return;
 		const title = annotation.title || url;
 		if (!seenUrls.has(url)) {
 			seenUrls.add(url);
@@ -513,7 +516,7 @@ async function parseInteractionsSearchStream(
 			citedText = decoder.decode(bytes.subarray(annotation.start_index, annotation.end_index)) || undefined;
 		}
 		citations.push({ url, title, citedText });
-	}
+	});
 	return { answer: [...texts.values()].join(""), sources, citations, searchQueries, model, usage };
 }
 

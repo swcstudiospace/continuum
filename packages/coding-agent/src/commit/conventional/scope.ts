@@ -1,6 +1,7 @@
 import * as path from "node:path";
 import type { NumstatEntry } from "../types";
 import type { ConventionalGenerationConfig } from "./config";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const PLACEHOLDER_DIRS: Record<string, true> = {
 	src: true,
@@ -51,7 +52,9 @@ export class ScopeAnalyzer {
 	/** Build an analyzer from raw `git diff --numstat` output. */
 	static fromNumstat(numstat: string, config: ConventionalGenerationConfig): ScopeAnalyzer {
 		const analyzer = new ScopeAnalyzer();
-		for (const line of numstat.split(/\r?\n/)) analyzer.processNumstatLine(line, config);
+		each(numstat.split(/\r?\n/), line => {
+			analyzer.processNumstatLine(line, config);
+		});
 		return analyzer;
 	}
 
@@ -74,7 +77,7 @@ export class ScopeAnalyzer {
 		let hasPackageJson = false;
 		let errors = 0;
 		let types = 0;
-		for (const file of paths) {
+		each(paths, file => {
 			const lower = file.toLowerCase();
 			const suffix = path.extname(file).toLowerCase();
 			if (suffix === ".md") markdown += 1;
@@ -86,7 +89,7 @@ export class ScopeAnalyzer {
 			if (file.includes("package.json")) hasPackageJson = true;
 			if (lower.includes("error") || lower.includes("exception") || lower.includes("fail")) errors += 1;
 			if (lower.includes("type") || lower.includes("struct") || lower.includes("enum")) types += 1;
-		}
+		});
 		const total = paths.length;
 		if (hasCargoToml || hasPackageJson) return "deps";
 		if ((markdown * 100) / total > 70) return "docs";
@@ -108,23 +111,23 @@ export class ScopeAnalyzer {
 		const file = extractPathFromRename(parts.slice(2).join("\t"));
 		if (config.excludedFiles.some(pattern => file.endsWith(pattern))) return;
 		this.totalLines += changed;
-		for (const component of extractComponentsFromPath(file)) {
-			if (component.split("/").some(segment => segment.includes("."))) continue;
+		each(extractComponentsFromPath(file), component => {
+			if (component.split("/").some(segment => segment.includes("."))) return;
 			this.componentLines.set(component, (this.componentLines.get(component) ?? 0) + changed);
-		}
+		});
 	}
 
 	/** Return candidates sorted by confidence descending. */
 	buildScopeCandidates(): ScopeCandidate[] {
 		if (this.totalLines === 0) return [];
 		const candidates: ScopeCandidate[] = [];
-		for (const [candidatePath, lines] of this.componentLines) {
-			if (!candidatePath.includes("/") && PLACEHOLDER_DIRS[candidatePath]) continue;
+		each(this.componentLines, ([candidatePath, lines]) => {
+			if (!candidatePath.includes("/") && PLACEHOLDER_DIRS[candidatePath]) return;
 			const percentage = (lines / this.totalLines) * 100;
 			const twoSegment = candidatePath.includes("/");
 			const confidence = twoSegment ? (percentage > 60 ? percentage * 1.2 : percentage * 0.8) : percentage;
 			candidates.push({ path: candidatePath, percentage, confidence });
-		}
+		});
 		return candidates.sort((left, right) => right.confidence - left.confidence);
 	}
 }
@@ -152,12 +155,12 @@ export function extractScopeCandidates(
 		};
 	}
 	const parts: string[] = [];
-	for (const candidate of candidates.slice(0, 5)) {
-		if (candidate.percentage < 10) continue;
+	each(candidates.slice(0, 5), candidate => {
+		if (candidate.percentage < 10) return;
 		const confidence =
 			candidate.path.includes("/") && candidate.percentage > 60 ? "high confidence" : "moderate confidence";
 		parts.push(`${candidate.path} (${candidate.percentage.toFixed(0)}%, ${confidence})`);
-	}
+	});
 	if (parts.length === 0) return { scopeCandidates: "(none - unclear component)", isWide: false };
 	let scopeCandidates = parts.join(", ");
 	if (candidates.slice(0, 5).some(candidate => candidate.path.includes("/") && candidate.percentage > 60)) {
@@ -188,17 +191,46 @@ export function extractPathFromRename(pathPart: string): string {
 export function extractComponentsFromPath(file: string): string[] {
 	const segments = file.replaceAll("\\", "/").split("/").filter(Boolean);
 	const meaningful: string[] = [];
-	for (let index = 0; index < segments.length; index += 1) {
-		const segment = segments[index] ?? "";
-		if (PLACEHOLDER_DIRS[segment]) {
-			if (segments.length > index + 1) continue;
-			break;
-		}
-		if (segment.includes(".") && !segment.startsWith(".") && segment.lastIndexOf(".") > 0) continue;
-		if (SKIP_DIRS[segment]) continue;
-		const dot = segment.lastIndexOf(".");
-		const stripped = dot >= 0 ? segment.slice(0, dot) : segment;
-		if (stripped && !stripped.startsWith(".")) meaningful.push(stripped);
+	{
+		let cursor = 0;
+		const spin = (index: number, budget: number): Break | undefined => {
+			if (!(index < segments.length)) return BREAK;
+			const segment = segments[index] ?? "";
+			if (PLACEHOLDER_DIRS[segment]) {
+				if (segments.length > index + 1) {
+					if (budget === 0) {
+						cursor = index + 1;
+						return;
+					}
+					return spin(index + 1, budget - 1);
+				}
+				return BREAK;
+			}
+			if (segment.includes(".") && !segment.startsWith(".") && segment.lastIndexOf(".") > 0) {
+				if (budget === 0) {
+					cursor = index + 1;
+					return;
+				}
+				return spin(index + 1, budget - 1);
+			}
+			if (SKIP_DIRS[segment]) {
+				if (budget === 0) {
+					cursor = index + 1;
+					return;
+				}
+				return spin(index + 1, budget - 1);
+			}
+			const dot = segment.lastIndexOf(".");
+			const stripped = dot >= 0 ? segment.slice(0, dot) : segment;
+			if (stripped && !stripped.startsWith(".")) meaningful.push(stripped);
+
+			if (budget === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	if (meaningful.length === 0) return [];
 	return meaningful.length >= 2 ? [meaningful[0] ?? "", `${meaningful[0]}/${meaningful[1]}`] : [meaningful[0] ?? ""];

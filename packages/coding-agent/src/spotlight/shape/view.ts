@@ -1,4 +1,5 @@
 import { indentOfFirst } from "./lines";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** File lines [first, last] (1-based, inclusive) a shown line stands for; null for a line of no file. */
 export type Span = [number, number] | null;
@@ -28,21 +29,27 @@ export function rebasePeaks(peaks: SourcePeak[], folds: readonly LineRun[], offs
 	const row = (i: number) => {
 		let lo = 0,
 			hi = cuts.length;
-		while (lo < hi) {
-			const mid = (lo + hi) >>> 1;
-			if (cuts[mid].to < i) lo = mid + 1;
-			else hi = mid;
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(lo < hi)) return BREAK;
+				const mid = (lo + hi) >>> 1;
+				if (cuts[mid].to < i) lo = mid + 1;
+				else hi = mid;
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 		return lo < cuts.length && i >= cuts[lo].from ? -1 : i - (lo ? cuts[lo - 1].removed : 0);
 	};
 	let kept = 0;
-	for (const peak of peaks) {
+	each(peaks, peak => {
 		const line = row(peak.line),
 			head = row(peak.head),
 			headEnd = row(peak.headEnd);
-		if (line < 0 || head < 0 || headEnd - head !== peak.headEnd - peak.head) continue;
+		if (line < 0 || head < 0 || headEnd - head !== peak.headEnd - peak.head) return;
 		peaks[kept++] = { line, head, headEnd, score: peak.score };
-	}
+	});
 	peaks.length = kept;
 }
 
@@ -66,11 +73,28 @@ export function readCall(target: string, from: number, to: number): string {
 export function runSpan(spans: readonly Span[], i: number, j: number): [number, number] | null {
 	let from = 0;
 	let to = 0;
-	for (let k = i; k < j; k++) {
-		const s = spans[k];
-		if (!s) continue;
-		if (!from) from = s[0];
-		to = s[1];
+	{
+		let cursor = i;
+		const spin2 = (k: number, budget2: number): Break | undefined => {
+			if (!(k < j)) return BREAK;
+			const s = spans[k];
+			if (!s) {
+				if (budget2 === 0) {
+					cursor = k + 1;
+					return;
+				}
+				return spin2(k + 1, budget2 - 1);
+			}
+			if (!from) from = s[0];
+			to = s[1];
+
+			if (budget2 === 0) {
+				cursor = k + 1;
+				return;
+			}
+			return spin2(k + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor, 64));
 	}
 	return from ? [from, to] : null;
 }
@@ -94,21 +118,33 @@ export function renderFolds(
 	const lines: string[] = [];
 	const spans: Span[] = [];
 	let i = 0;
-	for (const f of folds) {
-		while (i < f.from) {
-			lines.push(shown[i]);
-			spans.push([first + i, first + i]);
-			i++;
+	each(folds, f => {
+		{
+			const spin3 = (budget3: number): Break | undefined => {
+				if (!(i < f.from)) return BREAK;
+				lines.push(shown[i]);
+				spans.push([first + i, first + i]);
+				i++;
+
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			};
+			unfold(() => spin3(64));
 		}
 		const pad = indent ? indentOfFirst(content, f.from, f.to + 1) : "";
 		lines.push(`${pad}… [lines ${first + f.from}-${first + f.to}]`);
 		spans.push([first + f.from, first + f.to]);
 		i = f.to + 1;
-	}
-	while (i < shown.length) {
-		lines.push(shown[i]);
-		spans.push([first + i, first + i]);
-		i++;
+	});
+	{
+		const spin4 = (budget4: number): Break | undefined => {
+			if (!(i < shown.length)) return BREAK;
+			lines.push(shown[i]);
+			spans.push([first + i, first + i]);
+			i++;
+
+			return budget4 === 0 ? undefined : spin4(budget4 - 1);
+		};
+		unfold(() => spin4(64));
 	}
 	return { lines, spans };
 }

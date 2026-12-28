@@ -12,6 +12,16 @@ import {
 	plainValue,
 	writtenSlack,
 } from "./table-data";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Which way a measure improves: `higher` (pass rate, throughput, speedup) or
@@ -719,7 +729,7 @@ export function tableTakeaways(
 		plan.transpose
 	);
 	const facts: Fact[] = [];
-	for (const rivals of contests) {
+	each(contests, rivals => {
 		const drawn = buildChart(table, { ...plan, rivals });
 		if (drawn) facts.push(...chartFacts(drawn));
 		let beside: readonly TableColumn[] = [];
@@ -735,7 +745,7 @@ export function tableTakeaways(
 			beside.length >= 2 &&
 			buildChart(table, { ...plan, rivals: contest, kind: "grouped", series: beside.map(column => column.index) });
 		if (side) facts.push(...chartFacts(side));
-	}
+	});
 	return rankFacts(facts);
 }
 
@@ -757,7 +767,9 @@ function sideBySide(spec: ChartSpec): boolean {
  */
 export function drawnNames(spec: ChartSpec): Set<string> {
 	const names = new Set(spec.series.map(entry => entry.name));
-	for (const name of [spec.x?.name, spec.whole?.name, spec.baseline]) if (name && name !== spec.axis) names.add(name);
+	each([spec.x?.name, spec.whole?.name, spec.baseline], name => {
+		if (name && name !== spec.axis) names.add(name);
+	});
 	return names;
 }
 
@@ -779,18 +791,18 @@ export function guessMeaning(
 		plan.kind === "stat" ||
 		(plan.kind !== "scorecard" && table.columns.some(column => BEFORE.test(column.header)));
 	const polarity: Record<number, Polarity> = {};
-	for (const column of table.columns) {
-		if (column === label || column.role !== "measure") continue;
+	each(table.columns, column => {
+		if (column === label || column.role !== "measure") return;
 		const guessed = plan.kind === "scatter" ? tradeoffPolarity(column) : measurePolarity(column, change);
 		if (guessed) polarity[column.index] = guessed;
-	}
+	});
 	const rowPolarity: Record<number, Polarity> = {};
 	if (label && rowsAreMetrics(table, plan))
-		for (const row of [...table.rows, ...table.totals]) {
+		each([...table.rows, ...table.totals], row => {
 			const first = plan.series.map(index => table.columns[index]!.cells[row]).find(isNumber);
 			const guessed = first && dimPolarity(first.dim, first.unit, change, false);
 			if (guessed) rowPolarity[row] = guessed;
-		}
+		});
 	return {
 		polarity,
 		rowPolarity,
@@ -1077,12 +1089,15 @@ function guessShape(table: TableAnalysis): ChartPlan | undefined {
 			!derivedTradeoff(first, second, rows)
 		) {
 			let pairs = 0;
-			for (const row of rows) {
-				if (!columnCellFits(first.cells[row], first, true) || !columnCellFits(second.cells[row], second, true))
-					continue;
-				// Put a burden on x (time, spend, footprint) and the outcome on y (throughput, score).
-				if (++pairs >= MIN_TRADEOFF_ROWS)
-					return plan("scatter", a === "higher" && b === "lower" ? [second, first] : measures);
+			{
+				const walked = firstKernel(rows, (row): Returned<ChartPlan | undefined> | undefined => {
+					if (!columnCellFits(first.cells[row], first, true) || !columnCellFits(second.cells[row], second, true))
+						return;
+					// Put a burden on x (time, spend, footprint) and the outcome on y (throughput, score).
+					if (++pairs >= MIN_TRADEOFF_ROWS)
+						return returning(plan("scatter", a === "higher" && b === "lower" ? [second, first] : measures));
+				});
+				if (walked) return walked.value;
 			}
 		}
 	}
@@ -1109,22 +1124,25 @@ function derivedTradeoff(a: TableColumn, b: TableColumn, rows: readonly number[]
 	let lo = 0;
 	let hi = Number.POSITIVE_INFINITY;
 	let paired = 0;
-	for (const row of rows) {
-		const x = plainValue(amount, row);
-		const y = plainValue(share, row);
-		if (!x || !y) continue;
-		if (x.value <= 0 || y.value <= 0) {
-			if (x.value === 0 && y.value === 0) continue;
-			return false;
-		}
-		// Rounded estimates can be coarser than their last digit. Intersect the possible scales,
-		// rather than requiring exact normalization over an incomplete list of parts.
-		const dx = writtenSlack(x) + (x.approx ? x.value * 0.05 : 0);
-		const dy = writtenSlack(y) + (y.approx ? y.value * 0.05 : 0);
-		lo = Math.max(lo, (y.value - dy) / (x.value + dx));
-		hi = Math.min(hi, (y.value + dy) / (x.value - dx));
-		if (lo > hi) return false;
-		paired++;
+	{
+		const walked1 = firstKernel(rows, (row): Returned<boolean> | undefined => {
+			const x = plainValue(amount, row);
+			const y = plainValue(share, row);
+			if (!x || !y) return;
+			if (x.value <= 0 || y.value <= 0) {
+				if (x.value === 0 && y.value === 0) return;
+				return returning(false);
+			}
+			// Rounded estimates can be coarser than their last digit. Intersect the possible scales,
+			// rather than requiring exact normalization over an incomplete list of parts.
+			const dx = writtenSlack(x) + (x.approx ? x.value * 0.05 : 0);
+			const dy = writtenSlack(y) + (y.approx ? y.value * 0.05 : 0);
+			lo = Math.max(lo, (y.value - dy) / (x.value + dx));
+			hi = Math.min(hi, (y.value + dy) / (x.value - dx));
+			if (lo > hi) return returning(false);
+			paired++;
+		});
+		if (walked1) return walked1.value;
 	}
 	return paired >= MIN_TRADEOFF_ROWS;
 }
@@ -1157,11 +1175,14 @@ function shareColumn(
 	if (share) {
 		let positive = 0;
 		let sum = 0;
-		for (const row of rows) {
-			const value = additiveValue(share, row)?.value ?? -1;
-			if (value < 0) return undefined;
-			if (value > 0) positive++;
-			sum += value;
+		{
+			const walked2 = firstKernel(rows, (row): Returned<TableColumn | undefined> | undefined => {
+				const value = additiveValue(share, row)?.value ?? -1;
+				if (value < 0) return returning(undefined);
+				if (value > 0) positive++;
+				sum += value;
+			});
+			if (walked2) return walked2.value;
 		}
 		if (sum >= 97 && sum <= 103 && positive >= 2) {
 			if (rows.length <= MAX_SHARE_PARTS) return share;
@@ -1205,11 +1226,14 @@ function matchesShare(amount: TableColumn, share: TableColumn, rows: readonly nu
 	if (!partAmount(amount)) return false;
 	let positive = 0;
 	let total = 0;
-	for (const row of rows) {
-		const cell = additiveValue(amount, row);
-		if (!cell || cell.value < 0) return false;
-		if (cell.value > 0) positive++;
-		total += cell.value;
+	{
+		const walked3 = firstKernel(rows, (row): Returned<boolean> | undefined => {
+			const cell = additiveValue(amount, row);
+			if (!cell || cell.value < 0) return returning(false);
+			if (cell.value > 0) positive++;
+			total += cell.value;
+		});
+		if (walked3) return walked3.value;
 	}
 	if (positive < 2 || !Number.isFinite(total)) return false;
 	return rows.every(row => {
@@ -1242,24 +1266,31 @@ function splitsTotal(table: TableAnalysis, label: TableColumn | undefined, colum
 	const cells: NumberCell[] = [];
 	let positive = 0;
 	let sum = 0;
-	for (const row of rows) {
-		const cell = additiveValue(column, row);
-		if (!cell || cell.value < 0) return false;
-		if (cell.value > 0) positive++;
-		sum += cell.value;
-		cells.push(cell);
+	{
+		const walked4 = firstKernel(rows, (row): Returned<boolean> | undefined => {
+			const cell = additiveValue(column, row);
+			if (!cell || cell.value < 0) return returning(false);
+			if (cell.value > 0) positive++;
+			sum += cell.value;
+			cells.push(cell);
+		});
+		if (walked4) return walked4.value;
 	}
 	if (positive < 2 || !Number.isFinite(sum)) return false;
 	const names = rows.map(row => label.cells[row]!.text);
 	if (names.some(name => TOTAL_NAME.test(name)) || nested(cells, names)) return false;
-	for (const row of table.totals) {
-		if (!TOTAL_NAME.test(label.cells[row]!.text)) continue;
-		const total = additiveValue(column, row);
-		if (total)
-			return (
-				addsUp(cells, total) ||
-				((total.approx || cells.some(cell => cell.approx)) && Math.abs(total.value - sum) <= APPROX_SUM * sum)
-			);
+	{
+		const walked5 = firstKernel(table.totals, (row): Returned<boolean> | undefined => {
+			if (!TOTAL_NAME.test(label.cells[row]!.text)) return;
+			const total = additiveValue(column, row);
+			if (total)
+				return returning(
+					addsUp(cells, total) ||
+						((total.approx || cells.some(cell => cell.approx)) &&
+							Math.abs(total.value - sum) <= APPROX_SUM * sum),
+				);
+		});
+		if (walked5) return walked5.value;
 	}
 	if (column.dim === "count" && !column.unit && (!column.header || COUNT_HEADER.test(column.header)))
 		return (
@@ -1332,12 +1363,14 @@ function guessFlow(
 ): Flow | undefined {
 	const { rows } = table;
 	if (label?.role !== "label" || rows.length < 3) return undefined;
-	if (rows.length <= MAX_SEGMENTS)
-		for (const offsets of table.columns) {
-			if (offsets === label || !OFFSET_HEADER.test(offsets.header)) continue;
+	if (rows.length <= MAX_SEGMENTS) {
+		const walked6 = firstKernel(table.columns, (offsets): Returned<Flow | undefined> | undefined => {
+			if (offsets === label || !OFFSET_HEADER.test(offsets.header)) return;
 			const size = measures.find(column => column !== offsets && laidOut(offsets, column, rows));
-			if (size) return { kind: "timeline", column: size, offsets: offsets.index };
-		}
+			if (size) return returning({ kind: "timeline", column: size, offsets: offsets.index });
+		});
+		if (walked6) return walked6.value;
+	}
 	// A running column beside its steps (`Time | Cumulative`) restates them, within the precision written.
 	let steps = measures.filter(column => !measures.some(other => other !== column && endsOf(column, other, rows)));
 	// Beside counts of things (`Files`), the leading amount that builds up (`Lines`, `$`, bytes) is the run — when
@@ -1357,18 +1390,21 @@ function guessFlow(
 	if (!column.dim || !FLOW_DIMS[column.dim] || column.scores || column.mixed || PER_UNIT.test(column.header))
 		return undefined;
 	const cells: NumberCell[] = [];
-	for (const row of rows) {
-		const cell = additiveValue(column, row);
-		if (!cell) return undefined;
-		cells.push(cell);
+	{
+		const walked7 = firstKernel(rows, (row): Returned<Flow | undefined> | undefined => {
+			const cell = additiveValue(column, row);
+			if (!cell) return returning(undefined);
+			cells.push(cell);
+		});
+		if (walked7) return walked7.value;
 	}
 	const values = cells.map(cell => cell.value);
 	const negative = values.some(value => value < 0);
 	let total: NumberCell | undefined;
-	for (const row of table.totals) {
+	firstKernel(table.totals, row => {
 		total = additiveValue(column, row);
-		if (total) break;
-	}
+		if (total) return BREAK;
+	});
 	const sums = total !== undefined && addsUp(cells, total);
 	// A total the rows miss is a subset or overlapping parts, not one run.
 	if ((total !== undefined || led) && !sums) return undefined;
@@ -1430,9 +1466,18 @@ function nested(cells: readonly NumberCell[], names: readonly string[]): boolean
 			WHOLE_NAME.test(names[at] ?? "") &&
 			[1, -1].some(direction => {
 				const run: NumberCell[] = [];
-				for (let next = at + direction; next >= 0 && next < cells.length; next += direction) {
-					run.push(cells[next]!);
-					if (run.length >= 2 && addsUp(run, parent)) return true;
+				{
+					let next = at + direction;
+					{
+						const walked8 = unfold(() => {
+							if (!(next >= 0 && next < cells.length)) return BREAK;
+							run.push(cells[next]!);
+							if (run.length >= 2 && addsUp(run, parent)) return returning(true);
+
+							next += direction;
+						});
+						if (walked8 !== undefined && walked8 !== BREAK) return walked8.value;
+					}
 				}
 				return false;
 			}),
@@ -1458,11 +1503,25 @@ function laidOut(offsets: TableColumn, size: TableColumn, rows: readonly number[
 	const sizes = rows.map(row => plainValue(size, row));
 	if (starts.some(cell => !cell) || sizes.some(cell => !cell || cell.value < 0)) return false;
 	let contiguous = 0;
-	for (let at = 1; at < rows.length; at++) {
-		const end = starts[at - 1]!.value + sizes[at - 1]!.value;
-		const slack = writtenSlack(starts[at]!) + writtenSlack(sizes[at - 1]!) + writtenSlack(starts[at - 1]!);
-		if (starts[at]!.value < starts[at - 1]!.value) return false;
-		if (Math.abs(starts[at]!.value - end) <= slack) contiguous++;
+	{
+		let cursor = 1;
+		const spin = (at: number, budget: number): Returned<boolean> | Break | undefined => {
+			if (!(at < rows.length)) return BREAK;
+			const end = starts[at - 1]!.value + sizes[at - 1]!.value;
+			const slack = writtenSlack(starts[at]!) + writtenSlack(sizes[at - 1]!) + writtenSlack(starts[at - 1]!);
+			if (starts[at]!.value < starts[at - 1]!.value) return returning(false);
+			if (Math.abs(starts[at]!.value - end) <= slack) contiguous++;
+
+			if (budget === 0) {
+				cursor = at + 1;
+				return;
+			}
+			return spin(at + 1, budget - 1);
+		};
+		{
+			const walked9 = unfold(() => spin(cursor, 64));
+			if (walked9 !== undefined && walked9 !== BREAK) return walked9.value;
+		}
 	}
 	return contiguous >= CONTIGUOUS * (rows.length - 1);
 }
@@ -1470,11 +1529,14 @@ function laidOut(offsets: TableColumn, size: TableColumn, rows: readonly number[
 /** `running` totals `step` row by row, each row's value its end (`Cumulative` 8, 25, 35 beside `Duration` 8, 17, 10). */
 function endsOf(running: TableColumn, step: TableColumn, rows: readonly number[]): boolean {
 	let sum = 0;
-	for (const row of rows) {
-		const [total, by] = [plainValue(running, row), plainValue(step, row)];
-		if (!total || !by) return false;
-		sum += by.value;
-		if (Math.abs(total.value - sum) > writtenSlack(total) + 1e-9 * Math.abs(sum)) return false;
+	{
+		const walked10 = firstKernel(rows, (row): Returned<boolean> | undefined => {
+			const [total, by] = [plainValue(running, row), plainValue(step, row)];
+			if (!total || !by) return returning(false);
+			sum += by.value;
+			if (Math.abs(total.value - sum) > writtenSlack(total) + 1e-9 * Math.abs(sum)) return returning(false);
+		});
+		if (walked10) return walked10.value;
 	}
 	return true;
 }
@@ -1528,38 +1590,44 @@ export function findTarget(table: TableAnalysis): TargetColumns | undefined {
 	const rows = [...table.rows, ...table.totals];
 	const bounded = (column: TableColumn, written: readonly number[]) =>
 		written.filter(row => BOUND.test(column.cells[row]!.text)).length >= BOUND_SHARE * written.length;
-	for (const target of table.columns) {
-		const word = TARGET_HEADER.exec(target.header)?.groups?.word;
-		if (!word || target === table.label || target.index === 0) continue;
-		const written = rows.filter(row => target.cells[row]!.kind !== "missing");
-		const stated = written.filter(row => targetCell(target.cells[row]!.text)).length;
-		if (written.length < 2 || stated * 2 < written.length) continue;
-		if (!(TARGET_WORD.test(word) || bounded(target, written))) continue;
-		const distance = (column: TableColumn) =>
-			column.index < target.index ? target.index - column.index : table.columns.length + column.index;
-		const candidates = table.columns
-			.filter(
-				column =>
-					column !== target &&
-					column !== table.label &&
-					// Measurements written with their context (`0.048 ms mean, 2.5 ms worst`) read as text columns.
-					(column.role === "measure" || column.role === "label") &&
-					!TARGET_HEADER.test(column.header) &&
-					!bounded(column, written),
-			)
-			.sort((a, b) => distance(a) - distance(b));
-		for (const measured of candidates) {
-			let both = 0;
-			let alike = 0;
-			for (const row of rows) {
-				const value = measuredCell(measured.cells[row]);
-				const goal = targetCell(target.cells[row]!.text);
-				if (!value || !goal) continue;
-				both++;
-				if (comparable(value, goal.cell)) alike++;
+	{
+		const walked12 = firstKernel(table.columns, (target): Returned<TargetColumns | undefined> | undefined => {
+			const word = TARGET_HEADER.exec(target.header)?.groups?.word;
+			if (!word || target === table.label || target.index === 0) return;
+			const written = rows.filter(row => target.cells[row]!.kind !== "missing");
+			const stated = written.filter(row => targetCell(target.cells[row]!.text)).length;
+			if (written.length < 2 || stated * 2 < written.length) return;
+			if (!(TARGET_WORD.test(word) || bounded(target, written))) return;
+			const distance = (column: TableColumn) =>
+				column.index < target.index ? target.index - column.index : table.columns.length + column.index;
+			const candidates = table.columns
+				.filter(
+					column =>
+						column !== target &&
+						column !== table.label &&
+						// Measurements written with their context (`0.048 ms mean, 2.5 ms worst`) read as text columns.
+						(column.role === "measure" || column.role === "label") &&
+						!TARGET_HEADER.test(column.header) &&
+						!bounded(column, written),
+				)
+				.sort((a, b) => distance(a) - distance(b));
+			{
+				const walked11 = firstKernel(candidates, (measured): Returned<TargetColumns | undefined> | undefined => {
+					let both = 0;
+					let alike = 0;
+					each(rows, row => {
+						const value = measuredCell(measured.cells[row]);
+						const goal = targetCell(target.cells[row]!.text);
+						if (!value || !goal) return;
+						both++;
+						if (comparable(value, goal.cell)) alike++;
+					});
+					if (alike >= 2 && alike * 2 >= rows.length && alike * 2 >= both) return returning({ measured, target });
+				});
+				if (walked11) return walked11;
 			}
-			if (alike >= 2 && alike * 2 >= rows.length && alike * 2 >= both) return { measured, target };
-		}
+		});
+		if (walked12) return walked12.value;
 	}
 	return undefined;
 }
@@ -1655,7 +1723,7 @@ function bulletChart(
 	const notes: (string | undefined)[] = [];
 	const targets: (ChartTarget | null)[] = [];
 	let lead: NumberCell | undefined;
-	for (const row of rows) {
+	each(rows, row => {
 		const cell = measured.cells[row];
 		const value = measuredCell(cell);
 		const goal = targetCell(target.cells[row]!.text);
@@ -1663,7 +1731,7 @@ function bulletChart(
 			points.push(null);
 			targets.push(null);
 			notes.push(cell && cell.kind !== "missing" ? cell.text : undefined);
-			continue;
+			return;
 		}
 		lead ??= value;
 		const implied = plan.rowPolarity?.[row] ?? polarity;
@@ -1677,7 +1745,7 @@ function bulletChart(
 		const text = goal.bound || !bound ? goal.text : `${bound === "max" ? "≤" : "≥"} ${goal.text}`;
 		targets.push({ ...point(goal.cell), text, bound });
 		notes.push(undefined);
-	}
+	});
 	if (!lead || points.filter(Boolean).length < 2) return undefined;
 	const naming = nameRows(namers, group, rows, true);
 	return withMeaning(
@@ -1715,11 +1783,11 @@ function bulletChart(
 export function proseLed(table: TableAnalysis, columns: readonly TableColumn[]): boolean {
 	const { rows } = table;
 	let prose = 0;
-	for (const column of table.columns) {
-		if (column.role !== "label" || column === table.label) continue;
+	each(table.columns, column => {
+		if (column.role !== "label" || column === table.label) return;
 		const lengths = rows.map(row => column.cells[row]!.text.length).sort((a, b) => a - b);
 		prose += lengths[lengths.length >> 1] ?? 0;
-	}
+	});
 	return (
 		prose >= PROSE_CELL &&
 		columns.every(column =>
@@ -1744,7 +1812,12 @@ export function buildChart(table: TableAnalysis, plan: ChartPlan): ChartSpec | u
 function holdsInfinity(value: unknown): boolean {
 	if (typeof value === "number") return value === Number.POSITIVE_INFINITY || value === Number.NEGATIVE_INFINITY;
 	if (typeof value !== "object" || value === null) return false;
-	for (const key in value) if (holdsInfinity(Reflect.get(value, key))) return true;
+	{
+		const walked13 = firstKernel(forInKeys(value), (key): Returned<boolean> | undefined => {
+			if (holdsInfinity(Reflect.get(value, key))) return returning(true);
+		});
+		if (walked13) return walked13.value;
+	}
 	return false;
 }
 
@@ -2165,25 +2238,28 @@ function calendarRows(
 	let first = Infinity;
 	let last = -Infinity;
 	let measured = 0;
-	for (const row of rows) {
-		const day = calendarDay(label.cells[row]!);
-		if (day === undefined || byDay.has(day)) return undefined;
-		const cell = column.cells[row]!;
-		if (isNumber(cell)) {
-			if (
-				cell.dim !== "count" ||
-				cell.value < 0 ||
-				cell.to !== undefined ||
-				cell.upper !== undefined ||
-				cell.error !== undefined ||
-				cell.values !== undefined
-			)
-				return undefined;
-			measured++;
-		}
-		byDay.set(day, row);
-		first = Math.min(first, day);
-		last = Math.max(last, day);
+	{
+		const walked14 = firstKernel(rows, (row): Returned<Map<number, number> | undefined> | undefined => {
+			const day = calendarDay(label.cells[row]!);
+			if (day === undefined || byDay.has(day)) return returning(undefined);
+			const cell = column.cells[row]!;
+			if (isNumber(cell)) {
+				if (
+					cell.dim !== "count" ||
+					cell.value < 0 ||
+					cell.to !== undefined ||
+					cell.upper !== undefined ||
+					cell.error !== undefined ||
+					cell.values !== undefined
+				)
+					return returning(undefined);
+				measured++;
+			}
+			byDay.set(day, row);
+			first = Math.min(first, day);
+			last = Math.max(last, day);
+		});
+		if (walked14) return walked14.value;
 	}
 	return last - first + 1 >= 28 && measured >= 2 ? byDay : undefined;
 }
@@ -2234,19 +2310,24 @@ const NON_FLOW_AMOUNT =
 /** A flow table names both ends of every route, in one arrow label or two text columns. */
 function sankeyRoutes(table: TableAnalysis, source: TableColumn, target?: TableColumn): SankeyRoutes | undefined {
 	const routes: SankeyRoutes = new Map();
-	for (const row of table.rows) {
-		const start = source.cells[row]!;
-		const end = target?.cells[row];
-		if (isNumber(start) || start.kind === "missing" || isNumber(end) || end?.kind === "missing") return undefined;
-		const ends = end ? [start.text, end.text] : start.text.split(ARROW);
-		const from = ends[0]?.trim();
-		const to = ends[1]?.trim();
-		if (ends.length !== 2 || !from || !to || !FLOW_STATE.test(from) || !FLOW_STATE.test(to)) return undefined;
-		let targets = routes.get(from);
-		if (!targets) routes.set(from, (targets = new Map()));
-		let rows = targets.get(to);
-		if (!rows) targets.set(to, (rows = []));
-		rows.push(row);
+	{
+		const walked15 = firstKernel(table.rows, (row): Returned<SankeyRoutes | undefined> | undefined => {
+			const start = source.cells[row]!;
+			const end = target?.cells[row];
+			if (isNumber(start) || start.kind === "missing" || isNumber(end) || end?.kind === "missing")
+				return returning(undefined);
+			const ends = end ? [start.text, end.text] : start.text.split(ARROW);
+			const from = ends[0]?.trim();
+			const to = ends[1]?.trim();
+			if (ends.length !== 2 || !from || !to || !FLOW_STATE.test(from) || !FLOW_STATE.test(to))
+				return returning(undefined);
+			let targets = routes.get(from);
+			if (!targets) routes.set(from, (targets = new Map()));
+			let rows = targets.get(to);
+			if (!rows) targets.set(to, (rows = []));
+			rows.push(row);
+		});
+		if (walked15) return walked15.value;
 	}
 	return routes;
 }
@@ -2266,15 +2347,18 @@ export function sankeyShape(table: TableAnalysis): ChartPlan | undefined {
 	if (!source) return undefined;
 	const routes = paired ?? sankeyRoutes(table, source);
 	if (!routes) return undefined;
-	for (const amount of table.columns) {
-		if (amount.role === "measure" && sankeyMeasure(amount, routes))
-			return {
-				kind: "sankey",
-				label: source.index,
-				destination: paired ? to?.index : undefined,
-				series: [amount.index],
-				transpose: false,
-			};
+	{
+		const walked16 = firstKernel(table.columns, (amount): Returned<ChartPlan | undefined> | undefined => {
+			if (amount.role === "measure" && sankeyMeasure(amount, routes))
+				return returning({
+					kind: "sankey",
+					label: source.index,
+					destination: paired ? to?.index : undefined,
+					series: [amount.index],
+					transpose: false,
+				});
+		});
+		if (walked16) return walked16.value;
 	}
 	return undefined;
 }
@@ -2292,28 +2376,37 @@ function sankeyMeasure(column: TableColumn, routes: SankeyRoutes): boolean {
 	let size = 0;
 	let linked = false;
 	const states = new Set<string>();
-	for (const [source, destinations] of routes) {
-		for (const [target, rows] of destinations) {
-			let active = false;
-			for (const row of rows) {
-				const cell = additiveValue(column, row);
-				if (
-					!cell ||
-					!Number.isFinite(cell.value) ||
-					cell.value < 0 ||
-					cell.denominator !== undefined ||
-					cell.values ||
-					!sameChartUnit(cell, column)
-				)
-					return false;
-				active ||= cell.value > 0;
+	{
+		const walked19 = firstKernel(routes, ([source, destinations]): Returned<boolean> | undefined => {
+			{
+				const walked18 = firstKernel(destinations, ([target, rows]): Returned<boolean> | undefined => {
+					let active = false;
+					{
+						const walked17 = firstKernel(rows, (row): Returned<boolean> | undefined => {
+							const cell = additiveValue(column, row);
+							if (
+								!cell ||
+								!Number.isFinite(cell.value) ||
+								cell.value < 0 ||
+								cell.denominator !== undefined ||
+								cell.values ||
+								!sameChartUnit(cell, column)
+							)
+								return returning(false);
+							active ||= cell.value > 0;
+						});
+						if (walked17) return walked17;
+					}
+					if (!active) return;
+					size++;
+					linked ||= states.has(source) || states.has(target);
+					states.add(source);
+					states.add(target);
+				});
+				if (walked18) return walked18;
 			}
-			if (!active) continue;
-			size++;
-			linked ||= states.has(source) || states.has(target);
-			states.add(source);
-			states.add(target);
-		}
+		});
+		if (walked19) return walked19.value;
 	}
 	return size >= 3 && linked;
 }
@@ -2338,24 +2431,24 @@ function sankeyChart(table: TableAnalysis, plan: ChartPlan): ChartSpec | undefin
 	const targets: SankeyNode[] = [];
 	const incoming = new Map<string, ChartPoint[]>();
 	const edges: { source: number; target: string; point: ChartPoint }[] = [];
-	for (const [name, outgoing] of routes) {
+	each(routes, ([name, outgoing]) => {
 		const points: ChartPoint[] = [];
-		for (const [target, rows] of outgoing) {
+		each(outgoing, ([target, rows]) => {
 			const values: ChartPoint[] = [];
-			for (const row of rows) {
+			each(rows, row => {
 				const cell = plainValue(amount, row)!;
 				if (cell.value > 0) values.push(point(cell));
-			}
-			if (!values.length) continue;
+			});
+			if (!values.length) return;
 			const flow = combine(values);
 			points.push(flow);
 			edges.push({ source: sources.length, target, point: flow });
 			let arrivals = incoming.get(target);
 			if (!arrivals) incoming.set(target, (arrivals = []));
 			arrivals.push(flow);
-		}
+		});
 		if (points.length) sources.push({ name, total: combine(points) });
-	}
+	});
 	// A state appearing on both sides stays in the same relative order; this keeps its self-loop
 	// from crossing other states' self-loops just because it happened to be named later on the right.
 	const targetIndex = new Map<string, number>();
@@ -2365,8 +2458,12 @@ function sankeyChart(table: TableAnalysis, plan: ChartPlan): ChartSpec | undefin
 		targetIndex.set(name, targets.length);
 		targets.push({ name, total: combine(points) });
 	};
-	for (const source of sources) addTarget(source.name);
-	for (const name of incoming.keys()) addTarget(name);
+	each(sources, source => {
+		addTarget(source.name);
+	});
+	each(incoming.keys(), name => {
+		addTarget(name);
+	});
 	const flows = edges
 		.map(edge => ({ ...edge, target: targetIndex.get(edge.target)! }))
 		.sort((a, b) => a.source - b.source || a.target - b.target);
@@ -2477,7 +2574,14 @@ function quantileRank(word: string): number {
 	let rank = Number(lower.slice(1));
 	// `p` and hundreds of nines overflow: dividing Infinity never gets under 100.
 	if (rank === Number.POSITIVE_INFINITY) return 100;
-	while (rank > 100) rank /= 10;
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(rank > 100)) return BREAK;
+			rank /= 10;
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
+	}
 	return rank;
 }
 
@@ -2512,7 +2616,7 @@ function ladderSubject(rest: string): { name: string; scale?: readonly [Dimensio
 export function quantileLadders(measures: readonly TableColumn[], rows: readonly number[]): Ladder[] | undefined {
 	const drafts: { name: string; rungs: Rung[] }[] = [];
 	let previous: { name: string; rungs: Rung[] } | undefined;
-	for (const column of measures) {
+	each(measures, column => {
 		const list = QUANTILE_LIST.exec(column.header);
 		const words = list?.[1]!.split(/\s*\/\s*/) ?? [];
 		if (list && words.some(word => QUANTILE_ITEM.test(word))) {
@@ -2529,12 +2633,12 @@ export function quantileLadders(measures: readonly TableColumn[], rows: readonly
 				})),
 			});
 			previous = undefined;
-			continue;
+			return;
 		}
 		const found = [...column.header.matchAll(QUANTILE_HEADER)];
 		if (found.length !== 1) {
 			previous = undefined;
-			continue;
+			return;
 		}
 		const word = found[0]![1]!;
 		const subject = ladderSubject(column.header.replace(word, " "));
@@ -2546,23 +2650,23 @@ export function quantileLadders(measures: readonly TableColumn[], rows: readonly
 		if (draft) draft.rungs.push(rung);
 		else drafts.push({ name: subject.name, rungs: [rung] });
 		previous = draft ?? drafts.at(-1);
-	}
+	});
 	const ladders: Ladder[] = [];
-	for (const draft of drafts) {
+	each(drafts, draft => {
 		const rungs = draft.rungs.toSorted((a, b) => a.rank - b.rank);
-		if (rungs.length < 2 || new Set(rungs.map(rung => rung.rank)).size < rungs.length) continue;
+		if (rungs.length < 2 || new Set(rungs.map(rung => rung.rank)).size < rungs.length) return;
 		// `Min | Max` alone bound a setting (`Default | Min | Max` timeouts); a distribution names a middle or a tail.
-		if (rungs.every(rung => rung.rank === 0 || rung.rank === 100)) continue;
+		if (rungs.every(rung => rung.rank === 0 || rung.rank === 100)) return;
 		const read = rows.map(row => rungs.map(rung => rungValue(rung, row)));
 		const dims = new Set(read.flat().flatMap(value => (value ? [`${value.dim}:${value.unit}`] : [])));
-		if (dims.size !== 1) continue;
+		if (dims.size !== 1) return;
 		const held = read.map(values => values.flatMap(value => (value ? [value.point.value] : [])));
 		const full = held.filter(values => values.length >= 2);
 		const ordered = full.filter(values => values.every((value, at) => at === 0 || value >= values[at - 1]!));
-		if (full.length < 2 || ordered.length < ORDERED_SHARE * full.length) continue;
+		if (full.length < 2 || ordered.length < ORDERED_SHARE * full.length) return;
 		const first = read.flat().find(value => value !== undefined)!;
 		ladders.push({ name: draft.name, rungs, dim: first.dim, unit: first.unit });
-	}
+	});
 	const kept = ladders.filter(ladder => ladder.dim === ladders[0]?.dim && ladder.unit === ladders[0]?.unit);
 	return kept.length ? kept.slice(0, MAX_LADDERS) : undefined;
 }
@@ -2628,9 +2732,9 @@ function ladderChart(
 	const naming = nameRows(namers, group, rows, true);
 	const series: ChartSeries[] = [];
 	const drawn: ChartLadder[] = [];
-	for (const ladder of ladders) {
+	each(ladders, ladder => {
 		const start = series.length;
-		for (const rung of ladder.rungs)
+		each(ladder.rungs, rung => {
 			series.push({
 				name: rung.name,
 				dim: ladder.dim,
@@ -2639,8 +2743,9 @@ function ladderChart(
 				notes: rows.map(() => undefined),
 				polarity: plan.polarity?.[rung.column.index],
 			});
+		});
 		drawn.push({ name: ladder.name, series: ladder.rungs.map((_, at) => start + at) });
-	}
+	});
 	const present = rows.filter((_, at) => series.some(entry => entry.points[at]));
 	if (present.length < 2) return undefined;
 	const columns = [...new Set(ladders.flatMap(ladder => ladder.rungs.map(rung => rung.column)))];
@@ -2700,12 +2805,26 @@ export function binRows(column: TableColumn, rows: readonly number[]): number[] 
 	const order = ascending ? [...rows] : rows.toReversed();
 	const sorted = ascending ? bins : bins.toReversed();
 	const whole = sorted.every(bin => bin!.every(end => !Number.isFinite(end) || Number.isInteger(end)));
-	for (let at = 1; at < sorted.length; at++) {
-		const [[low, high], [nextLow]] = [sorted[at - 1]!, sorted[at]!];
-		const cell = column.cells[order[at]!];
-		const step = whole ? 1 : isNumber(cell) ? 2 * writtenSlack(cell) : 0;
-		const gap = nextLow - high;
-		if (!(nextLow > low) || !(gap >= 0) || gap > step + 1e-9 * Math.abs(high)) return undefined;
+	{
+		let cursor2 = 1;
+		const spin3 = (at: number, budget3: number): Returned<number[] | undefined> | Break | undefined => {
+			if (!(at < sorted.length)) return BREAK;
+			const [[low, high], [nextLow]] = [sorted[at - 1]!, sorted[at]!];
+			const cell = column.cells[order[at]!];
+			const step = whole ? 1 : isNumber(cell) ? 2 * writtenSlack(cell) : 0;
+			const gap = nextLow - high;
+			if (!(nextLow > low) || !(gap >= 0) || gap > step + 1e-9 * Math.abs(high)) return returning(undefined);
+
+			if (budget3 === 0) {
+				cursor2 = at + 1;
+				return;
+			}
+			return spin3(at + 1, budget3 - 1);
+		};
+		{
+			const walked20 = unfold(() => spin3(cursor2, 64));
+			if (walked20 !== undefined && walked20 !== BREAK) return walked20.value;
+		}
 	}
 	return order;
 }
@@ -2937,16 +3056,16 @@ function leadingColumn(
 	if (plan.rivals !== "columns" || !polarity || columns.some(column => plan.polarity?.[column.index] !== polarity))
 		return undefined;
 	const wins = new Map<TableColumn, number>();
-	for (const row of table.rows) {
+	each(table.rows, row => {
 		let best: { column: TableColumn; value: number } | undefined;
-		for (const column of columns) {
+		each(columns, column => {
 			const cell = column.cells[row];
-			if (!isNumber(cell)) continue;
+			if (!isNumber(cell)) return;
 			if (!best || (polarity === "lower" ? cell.value < best.value : cell.value > best.value))
 				best = { column, value: cell.value };
-		}
+		});
 		if (best) wins.set(best.column, (wins.get(best.column) ?? 0) + 1);
-	}
+	});
 	const ranked = [...wins].sort((a, b) => b[1] - a[1]);
 	return ranked[0] && ranked[0][1] > (ranked[1]?.[1] ?? 0) ? ranked[0][0] : undefined;
 }
@@ -3009,12 +3128,15 @@ function foldEstimate(series: readonly ChartSeries[]): { series: ChartSeries[]; 
 	const inside = (entry: ChartSeries) => {
 		if (entry === ranged || entry.dim !== ranged.dim || entry.unit !== ranged.unit) return false;
 		let held = 0;
-		for (const [at, point] of entry.points.entries()) {
-			const span = ranged.points[at];
-			if (!point) continue;
-			if (point.upper !== undefined || !span?.upper || point.value < span.value || point.value > span.upper)
-				return false;
-			held++;
+		{
+			const walked21 = firstKernel(entry.points.entries(), ([at, point]) => {
+				const span = ranged.points[at];
+				if (!point) return;
+				if (point.upper !== undefined || !span?.upper || point.value < span.value || point.value > span.upper)
+					return returning(false);
+				held++;
+			});
+			if (walked21) return walked21.value;
 		}
 		return held >= 2;
 	};
@@ -3049,14 +3171,14 @@ function statedReferences(
 	else if (parity >= 0) marks.push({ kind: "reference", value: 1, label: "1×", series: parity });
 	const headers = new Set(table.columns.map(column => column.header));
 	const texts = [...headers, ...table.columns.flatMap(column => table.rows.map(row => column.cells[row]?.text ?? ""))];
-	for (const source of texts) {
+	each(texts, source => {
 		const match = STATED_REFERENCE.exec(source);
 		const figure = (match?.groups?.after ?? match?.groups?.before)?.trim();
-		if (!match || !figure) continue;
+		if (!match || !figure) return;
 		// A cell's `110 ms vs 51 ms` compares its own row; only a header's `vs $200` frames the column.
-		if (/^(?:vs\.?|versus)$/i.test(match.groups?.lead ?? "") && !headers.has(source)) continue;
+		if (/^(?:vs\.?|versus)$/i.test(match.groups?.lead ?? "") && !headers.has(source)) return;
 		const cell = parseCell(figure);
-		if (!isNumber(cell) || cell.fit !== "pure" || cell.value <= 0) continue;
+		if (!isNumber(cell) || cell.fit !== "pure" || cell.value <= 0) return;
 		const at = series.findIndex(
 			entry => entry.dim === cell.dim && (entry.dim !== "currency" || entry.unit === cell.unit),
 		);
@@ -3067,12 +3189,14 @@ function statedReferences(
 			cell.value > Math.max(...values) * REFERENCE_REACH ||
 			marks.some(mark => mark.series === at && mark.value === cell.value)
 		)
-			continue;
+			return;
 		const word = match.groups?.word ?? match.groups?.lead ?? "";
 		const label = /^(?:vs\.?|versus)$/i.test(word) ? cell.figure : `${cell.figure} ${word.toLowerCase()}`;
 		marks.push({ kind: "reference", value: cell.value, label, series: at });
-		for (const entry of series) if (entry.dim === "ratio" && entry.name === source) restating.push(entry.name);
-	}
+		each(series, entry => {
+			if (entry.dim === "ratio" && entry.name === source) restating.push(entry.name);
+		});
+	});
 	return { marks, restating };
 }
 
@@ -3269,11 +3393,11 @@ function rank(
 		return isNumber(cell) && cell.dim === column.dim ? cell.value : Number.NaN;
 	};
 	const runs: number[][] = [];
-	for (const row of rows) {
+	each(rows, row => {
 		const last = runs.at(-1);
 		if (last && (!group || nameCell(group, last[0]!) === nameCell(group, row))) last.push(row);
 		else runs.push([row]);
-	}
+	});
 	return runs.flatMap(run =>
 		run.toSorted((a, b) => {
 			const [x, y] = [value(a), value(b)];
@@ -3298,12 +3422,15 @@ function referenceRows(
 	if (!reference || !column) return undefined;
 	const marked: number[] = [];
 	const seen = new Set<string>();
-	for (const [at, row] of rows.entries()) {
-		if (nameCell(column, row) !== reference.value) continue;
-		const run = group ? nameCell(group, row) : "";
-		if (seen.has(run)) return undefined;
-		seen.add(run);
-		marked.push(at);
+	{
+		const walked22 = firstKernel(rows.entries(), ([at, row]): Returned<readonly number[] | undefined> | undefined => {
+			if (nameCell(column, row) !== reference.value) return;
+			const run = group ? nameCell(group, row) : "";
+			if (seen.has(run)) return returning(undefined);
+			seen.add(run);
+			marked.push(at);
+		});
+		if (walked22) return walked22.value;
 	}
 	return marked.length ? marked : undefined;
 }
@@ -3408,19 +3535,22 @@ function metricPairs(measures: readonly TableColumn[]): [TableColumn, TableColum
 			.split(/[^a-z0-9.]+/)
 			.filter(Boolean);
 	const pairs: [TableColumn, TableColumn][] = [];
-	for (const before of measures) {
-		if (!BEFORE.test(before.header)) continue;
-		const subject = words(before.header).filter(word => !BEFORE.test(word));
-		if (subject.length === 0) continue;
-		const partners = measures.filter(column => {
-			if (column === before || column.dim !== before.dim || BEFORE.test(column.header)) return false;
-			const own = words(column.header);
-			const extra = own.filter(word => !subject.includes(word));
-			return subject.every(word => own.includes(word)) && extra.length >= 1 && extra.length <= 2;
+	{
+		const walked23 = firstKernel(measures, (before): Returned<[TableColumn, TableColumn][]> | undefined => {
+			if (!BEFORE.test(before.header)) return;
+			const subject = words(before.header).filter(word => !BEFORE.test(word));
+			if (subject.length === 0) return;
+			const partners = measures.filter(column => {
+				if (column === before || column.dim !== before.dim || BEFORE.test(column.header)) return false;
+				const own = words(column.header);
+				const extra = own.filter(word => !subject.includes(word));
+				return subject.every(word => own.includes(word)) && extra.length >= 1 && extra.length <= 2;
+			});
+			if (partners.length > 1) return returning([]);
+			const after = partners[0];
+			if (after && !pairs.some(([, taken]) => taken === after)) pairs.push([before, after]);
 		});
-		if (partners.length > 1) return [];
-		const after = partners[0];
-		if (after && !pairs.some(([, taken]) => taken === after)) pairs.push([before, after]);
+		if (walked23) return walked23.value;
 	}
 	return pairs;
 }
@@ -3510,26 +3640,33 @@ export function stageColumns(measures: readonly TableColumn[], rows: readonly nu
 			.sort((a, b) => a - b);
 		return ratios.length > 0 && ratios[ratios.length >> 1]! < QUANTITY_SPREAD;
 	};
-	for (const [at, first] of measures.entries()) {
-		if (!BEFORE.test(first.header) || first.mixed || DELTA.test(first.header) || first.arrowShare >= 0.6) continue;
-		const run = [first];
-		for (const next of measures.slice(at + 1)) {
-			if (run.length === MAX_STAGES || next.index !== run.at(-1)!.index + 1) break;
-			if (
-				next.dim !== first.dim ||
-				next.unit !== first.unit ||
-				next.mixed ||
-				next.arrowShare >= 0.6 ||
-				BEFORE.test(next.header) ||
-				DELTA.test(next.header) ||
-				AGGREGATE.test(next.header) ||
-				!STAGE_HEADER.test(next.header) ||
-				!near(first, next)
-			)
-				break;
-			run.push(next);
-		}
-		if (run.length >= 3) return run;
+	{
+		const walked24 = firstKernel(
+			measures.entries(),
+			([at, first]): Returned<TableColumn[] | undefined> | undefined => {
+				if (!BEFORE.test(first.header) || first.mixed || DELTA.test(first.header) || first.arrowShare >= 0.6)
+					return;
+				const run = [first];
+				firstKernel(measures.slice(at + 1), next => {
+					if (run.length === MAX_STAGES || next.index !== run.at(-1)!.index + 1) return BREAK;
+					if (
+						next.dim !== first.dim ||
+						next.unit !== first.unit ||
+						next.mixed ||
+						next.arrowShare >= 0.6 ||
+						BEFORE.test(next.header) ||
+						DELTA.test(next.header) ||
+						AGGREGATE.test(next.header) ||
+						!STAGE_HEADER.test(next.header) ||
+						!near(first, next)
+					)
+						return BREAK;
+					run.push(next);
+				});
+				if (run.length >= 3) return returning(run);
+			},
+		);
+		if (walked24) return walked24.value;
 	}
 	return undefined;
 }
@@ -3551,10 +3688,16 @@ export function opposedColumns(measures: readonly TableColumn[]): [TableColumn, 
 			(!DELTA.test(column.header) || OPPOSED.some(([, gains]) => gains.test(column.header))) &&
 			!AGGREGATE.test(column.header),
 	);
-	for (const [loses, gains] of OPPOSED) {
-		const loss = plain.find(column => loses.test(column.header) && !gains.test(column.header));
-		const gain = plain.find(column => gains.test(column.header) && !loses.test(column.header));
-		if (loss && gain && loss.dim === gain.dim && loss.unit === gain.unit) return [loss, gain];
+	{
+		const walked25 = firstKernel(
+			OPPOSED,
+			([loses, gains]): Returned<[TableColumn, TableColumn] | undefined> | undefined => {
+				const loss = plain.find(column => loses.test(column.header) && !gains.test(column.header));
+				const gain = plain.find(column => gains.test(column.header) && !loses.test(column.header));
+				if (loss && gain && loss.dim === gain.dim && loss.unit === gain.unit) return returning([loss, gain]);
+			},
+		);
+		if (walked25) return walked25.value;
 	}
 	return undefined;
 }
@@ -3661,13 +3804,13 @@ function chartFacts(spec: ChartSpec): Fact[] {
 	const name = (at: number) => categories[at]!;
 	// Dots against a baseline column plot its factors, like a `change`.
 	if (spec.kind === "change" || (spec.kind === "dots" && spec.baseline)) {
-		for (const entry of series.slice(0, TAKEAWAY_SERIES)) {
+		each(series.slice(0, TAKEAWAY_SERIES), entry => {
 			const moves = entry.points.flatMap((point, at) => (point && point.value > 0 ? [{ at, point }] : []));
 			moves.sort((a, b) => Math.abs(Math.log(b.point.value)) - Math.abs(Math.log(a.point.value)));
 			const lead = series.length > 1 ? `${entry.name} ` : "";
-			for (const { at, point } of moves.slice(0, 2)) {
+			each(moves.slice(0, 2), ({ at, point }) => {
 				const move = factorWords(point.value);
-				if (move === "same") continue;
+				if (move === "same") return;
 				const weight = Math.abs(Math.log(point.value));
 				facts.push({
 					key: `move:${entry.name}:${name(at)}`,
@@ -3675,11 +3818,11 @@ function chartFacts(spec: ChartSpec): Fact[] {
 					weight,
 					striking: weight >= Math.log(STRIKING_MOVE),
 				});
-			}
+			});
 			if (spec.rival) {
 				const gap = rivalGap(spec, entry);
 				if (gap) facts.push(gap);
-				continue;
+				return;
 			}
 			const consensus = consensusMove(
 				entry.points.map(point => point?.value),
@@ -3688,7 +3831,7 @@ function chartFacts(spec: ChartSpec): Fact[] {
 				series.length > 1 ? ` on ${entry.name}` : "",
 			);
 			if (consensus) facts.push({ ...consensus, key: `moves:${entry.name}` });
-		}
+		});
 	} else if ((spec.kind === "paired" || spec.kind === "range") && series.length === 2) {
 		const [before, after] = series as [ChartSeries, ChartSeries];
 		// Two rivals on one axis (`in-memory` vs `disk`) make no move: an `a → b` would misstate them.
@@ -3739,10 +3882,10 @@ function chartFacts(spec: ChartSpec): Fact[] {
 			striking: !solePeak,
 		});
 	} else if (spec.kind === "line") {
-		for (const entry of series.slice(0, TAKEAWAY_SERIES)) {
+		each(series.slice(0, TAKEAWAY_SERIES), entry => {
 			const present = entry.points.flatMap((point, at) => (point ? [{ at, point }] : []));
 			const [first, last] = [present[0], present.at(-1)];
-			if (!first || !last || first === last || first.point.value <= 0) continue;
+			if (!first || !last || first === last || first.point.value <= 0) return;
 			const factor = last.point.value / first.point.value;
 			facts.push({
 				key: `trend:${entry.name}`,
@@ -3750,7 +3893,7 @@ function chartFacts(spec: ChartSpec): Fact[] {
 				weight: Math.abs(Math.log(factor)),
 				striking: false,
 			});
-		}
+		});
 		facts.push(...peakFacts(spec));
 	} else if (spec.kind === "stacked") {
 		// Parts of a whole: facts about the wholes, and a part making up most of them.
@@ -3823,7 +3966,9 @@ function chartFacts(spec: ChartSpec): Fact[] {
 	} else {
 		// Earlier columns are what the table leads with: their facts weigh a little more.
 		series.slice(0, TAKEAWAY_SERIES).forEach((entry, index) => {
-			for (const fact of extremes(spec, entry)) facts.push({ ...fact, weight: fact.weight - 0.2 * index });
+			each(extremes(spec, entry), fact => {
+				facts.push({ ...fact, weight: fact.weight - 0.2 * index });
+			});
 		});
 		facts.push(...rivalry(spec));
 		facts.push(...referenceMoves(spec));
@@ -3893,12 +4038,23 @@ function flowFacts(spec: ChartSpec, total: ChartPoint): Fact[] {
 function sankeyFacts({ sources, targets, flows, total }: ChartSankey): Fact[] {
 	let first = flows[0]!;
 	let runnerUp = 0;
-	for (let at = 1; at < flows.length; at++) {
-		const flow = flows[at]!;
-		if (flow.point.value > first.point.value) {
-			runnerUp = first.point.value;
-			first = flow;
-		} else runnerUp = Math.max(runnerUp, flow.point.value);
+	{
+		let cursor3 = 1;
+		const spin4 = (at: number, budget4: number): Break | undefined => {
+			if (!(at < flows.length)) return BREAK;
+			const flow = flows[at]!;
+			if (flow.point.value > first.point.value) {
+				runnerUp = first.point.value;
+				first = flow;
+			} else runnerUp = Math.max(runnerUp, flow.point.value);
+
+			if (budget4 === 0) {
+				cursor3 = at + 1;
+				return;
+			}
+			return spin4(at + 1, budget4 - 1);
+		};
+		unfold(() => spin4(cursor3, 64));
 	}
 	if (first.point.value === runnerUp) return [];
 	const from = sources[first.source]!.name;
@@ -4218,10 +4374,13 @@ const MAJORITY = 0.5;
  */
 function leadingPart(spec: ChartSpec, entry: ChartSeries): Fact | undefined {
 	let total = 0;
-	for (const point of entry.points) {
-		// A part left out (`4.9+ GiB` unread) shrinks the sum it is a share of.
-		if (!point || point.value < 0) return undefined;
-		total += point.value;
+	{
+		const walked26 = firstKernel(entry.points, (point): Returned<Fact | undefined> | undefined => {
+			// A part left out (`4.9+ GiB` unread) shrinks the sum it is a share of.
+			if (!point || point.value < 0) return returning(undefined);
+			total += point.value;
+		});
+		if (walked26) return walked26.value;
 	}
 	if (!(total > 0)) return undefined;
 	const [top, next] = byValue(entry.points);
@@ -4265,7 +4424,7 @@ function peakFacts(spec: ChartSpec): Fact[] {
 		return peak ? [{ ...peak, entry, weight: Math.log(peak.rise) + 1 + (peak.point.emphasis ? 0.5 : 0) }] : [];
 	});
 	const facts: Fact[] = [];
-	for (const at of new Set(peaks.map(peak => peak.at))) {
+	each(new Set(peaks.map(peak => peak.at)), at => {
 		const shared = peaks.filter(peak => peak.at === at);
 		const where = spec.categories[at]!;
 		if (shared.length === 1) {
@@ -4276,7 +4435,7 @@ function peakFacts(spec: ChartSpec): Fact[] {
 				weight,
 				striking,
 			});
-			continue;
+			return;
 		}
 		const named =
 			shared.length === 2
@@ -4290,7 +4449,7 @@ function peakFacts(spec: ChartSpec): Fact[] {
 			weight: Math.max(...shared.map(peak => peak.weight)) + 0.5,
 			striking: shared.some(peak => peak.striking),
 		});
-	}
+	});
 	return facts;
 }
 
@@ -4342,12 +4501,12 @@ function rivalry(spec: ChartSpec): Fact[] {
 	const ranked = scorecard ? series.filter(entry => entry.polarity).length : series.length;
 	const metric = scorecard ? "ranked measures" : "measures";
 	const bests = new Map<number, ChartSeries[]>();
-	for (const entry of series) {
-		if (entry.best === undefined) continue;
+	each(series, entry => {
+		if (entry.best === undefined) return;
 		bests.set(entry.best, [...(bests.get(entry.best) ?? []), entry]);
-	}
-	for (const [at, won] of bests) {
-		if (won.length < 2) continue;
+	});
+	each(bests, ([at, won]) => {
+		if (won.length < 2) return;
 		// The scorecard lists its measures right below the title, so a count can stand in for their names.
 		const measures =
 			won.length <= (scorecard ? 2 : 3)
@@ -4367,26 +4526,34 @@ function rivalry(spec: ChartSpec): Fact[] {
 			weight: conditions ? 1 : RIVALRY_WEIGHT + 0.3 * won.length,
 			striking: !conditions,
 		});
-	}
-	for (const gain of series.filter(entry => entry.polarity === "higher" && entry.best !== undefined)) {
-		const top = gain.best!;
-		for (const price of series.filter(entry => entry.polarity === "lower")) {
-			const costliest = byValue(price.points);
-			if (costliest[0]?.at !== top || costliest[1]?.point.value === costliest[0].point.value) continue;
-			facts.push({
-				key: `tradeoff:${gain.name}:${price.name}`,
-				text: `${categories[top]} has the highest ${gain.name} (${gain.points[top]!.text}) but also the highest ${price.name} (${price.points[top]!.text})`,
-				// Above a two-measure sweep (often one measure twice: `pass` and `pass%`), below a wider one.
-				weight: RIVALRY_WEIGHT + 0.7,
-				striking: true,
-			});
-		}
-	}
+	});
+	each(
+		series.filter(entry => entry.polarity === "higher" && entry.best !== undefined),
+		gain => {
+			const top = gain.best!;
+			each(
+				series.filter(entry => entry.polarity === "lower"),
+				price => {
+					const costliest = byValue(price.points);
+					if (costliest[0]?.at !== top || costliest[1]?.point.value === costliest[0].point.value) return;
+					facts.push({
+						key: `tradeoff:${gain.name}:${price.name}`,
+						text: `${categories[top]} has the highest ${gain.name} (${gain.points[top]!.text}) but also the highest ${price.name} (${price.points[top]!.text})`,
+						// Above a two-measure sweep (often one measure twice: `pass` and `pass%`), below a wider one.
+						weight: RIVALRY_WEIGHT + 0.7,
+						striking: true,
+					});
+				},
+			);
+		},
+	);
 	const leaders = spec.leaders ?? [];
 	const decided = leaders.filter(lead => lead !== undefined);
 	if (decided.length >= 3) {
 		const wins = new Map<number, number>();
-		for (const lead of decided) wins.set(lead, (wins.get(lead) ?? 0) + 1);
+		each(decided, lead => {
+			wins.set(lead, (wins.get(lead) ?? 0) + 1);
+		});
 		const [index, count] = [...wins].sort((a, b) => b[1] - a[1])[0]!;
 		if (count * 3 >= decided.length * 2)
 			facts.push({
@@ -4595,13 +4762,13 @@ function referenceMoves(spec: ChartSpec): Fact[] {
 	if (reference === undefined || (spec.reference?.length ?? 0) < 2) return [];
 	let start = 0;
 	let name = spec.categories[reference]!;
-	for (const group of spec.groups ?? []) {
+	firstKernel(spec.groups ?? [], group => {
 		if (reference < start + group.members.length) {
 			name = group.members[reference - start] || name;
-			break;
+			return BREAK;
 		}
 		start += group.members.length;
-	}
+	});
 	const moves = spec.series.slice(0, TAKEAWAY_SERIES).flatMap(entry => {
 		const fact = consensusMove(
 			referenceFactors(spec, entry),
@@ -4749,17 +4916,35 @@ export function hasEnoughValues({ kind, series, x }: ChartSpec): boolean {
 	if (kind === "scatter" && x) {
 		let pairs = 0;
 		const points = series[0]!.points;
-		for (let at = 0; at < points.length; at++)
-			if (points[at] && Number.isFinite(x.values[at]) && ++pairs >= MIN_TRADEOFF_ROWS) return true;
+		{
+			let cursor4 = 0;
+			const spin5 = (at: number, budget5: number): Returned<boolean> | Break | undefined => {
+				if (!(at < points.length)) return BREAK;
+				if (points[at] && Number.isFinite(x.values[at]) && ++pairs >= MIN_TRADEOFF_ROWS) return returning(true);
+				if (budget5 === 0) {
+					cursor4 = at + 1;
+					return;
+				}
+				return spin5(at + 1, budget5 - 1);
+			};
+			{
+				const walked27 = unfold(() => spin5(cursor4, 64));
+				if (walked27 !== undefined && walked27 !== BREAK) return walked27.value;
+			}
+		}
 		return false;
 	}
 	if (series.length > 1) return true;
 	let points = 0;
 	let intervals = 0;
-	for (const point of series[0]!.points) {
-		if (!point) continue;
-		if (++points >= 3) return true;
-		if (kind === "range" && point.upper !== undefined && point.upper > point.value && ++intervals >= 2) return true;
+	{
+		const walked28 = firstKernel(series[0]!.points, (point): Returned<boolean> | undefined => {
+			if (!point) return;
+			if (++points >= 3) return returning(true);
+			if (kind === "range" && point.upper !== undefined && point.upper > point.value && ++intervals >= 2)
+				return returning(true);
+		});
+		if (walked28) return walked28.value;
 	}
 	return false;
 }
@@ -4845,21 +5030,23 @@ export function worthCharting(spec: ChartSpec): boolean {
 		series.every(entry => {
 			const values = entry.points.flatMap(point => (point ? [point.value] : []));
 			const tally = new Map<number, number>();
-			for (const value of values) tally.set(value, (tally.get(value) ?? 0) + 1);
+			each(values, value => {
+				tally.set(value, (tally.get(value) ?? 0) + 1);
+			});
 			return values.length >= 4 && Math.max(0, ...tally.values()) >= values.length - 1;
 		});
 	if (uniform) return false;
 	let points = 0;
 	let spread = 1;
-	for (const entry of series) {
+	each(series, entry => {
 		const positive: number[] = [];
-		for (const point of entry.points) {
-			if (!point) continue;
+		each(entry.points, point => {
+			if (!point) return;
 			points++;
 			if (point.value > 0) positive.push(point.value);
-		}
+		});
 		if (positive.length >= 2) spread = Math.max(spread, Math.max(...positive) / Math.min(...positive));
-	}
+	});
 	return points >= 9 || spread >= 3;
 }
 
@@ -4881,10 +5068,13 @@ function fitKind(kind: ChartKind, series: readonly ChartSeries[], hasX: boolean)
 		if (points.length > MAX_TREEMAP_PARTS) return "bar";
 		let positive = 0;
 		let sum = 0;
-		for (const point of points) {
-			if (!point || point.value < 0) return "bar";
-			if (point.value > 0) positive++;
-			sum += point.value;
+		{
+			const walked29 = firstKernel(points, (point): Returned<ChartKind> | undefined => {
+				if (!point || point.value < 0) return returning("bar");
+				if (point.value > 0) positive++;
+				sum += point.value;
+			});
+			if (walked29) return walked29.value;
 		}
 		return positive >= 2 && Number.isFinite(sum) ? "treemap" : "bar";
 	}
@@ -5323,12 +5513,12 @@ function nameRows(
 		return nested ? { names: full, axis, groups: nested } : { names: tidyNames(full), axis };
 	}
 	const groups: { name: string; members: string[] }[] = [];
-	for (const row of rows) {
+	each(rows, row => {
 		const name = nameCell(group, row);
 		const last = groups.at(-1);
 		if (last?.name === name) last.members.push(join(rest, row));
 		else groups.push({ name, members: [join(rest, row)] });
-	}
+	});
 	// Runs of one row already name every row once.
 	if (groups.length === rows.length) return { names: tidyNames(full), axis };
 	const heads = tidyNames(groups.map(entry => entry.name));
@@ -5351,11 +5541,11 @@ function nameRows(
 function nestNames(names: readonly string[]): ChartGroup[] | undefined {
 	if (names.length < 3) return undefined;
 	let best: { groups: ChartGroup[]; nested: number } | undefined;
-	for (const separator of NEST_SEPARATORS) {
+	each(NEST_SEPARATORS, separator => {
 		const runs: { head: string | undefined; members: string[]; names: string[] }[] = [];
 		const seen = new Set<string>();
 		let valid = true;
-		for (const name of names) {
+		firstKernel(names, name => {
 			const at = name.indexOf(separator);
 			const split = at >= MIN_NEST_HEAD ? name.slice(at + separator.length).trim() : "";
 			// A head ending in punctuation splits better at it (`Jev, 15 answers`), and a leading number
@@ -5367,35 +5557,35 @@ function nestNames(names: readonly string[]): ChartGroup[] | undefined {
 			if (head !== undefined && member && last?.head === head) {
 				last.members.push(member);
 				last.names.push(name);
-				continue;
+				return;
 			}
 			if (head !== undefined && member) {
 				if (seen.has(head)) {
 					valid = false;
-					break;
+					return BREAK;
 				}
 				seen.add(head);
 			}
 			runs.push({ head: member ? head : undefined, members: [member], names: [name] });
-		}
-		if (!valid) continue;
+		});
+		if (!valid) return;
 		const groups: { name: string; members: string[] }[] = [];
 		let nested = 0;
 		let named = 0;
-		for (const run of runs) {
+		each(runs, run => {
 			if (run.head !== undefined && run.members.length >= 2) {
 				groups.push({ name: run.head, members: tidyNames(run.members) });
 				nested += run.members.length;
 				named++;
-				continue;
+				return;
 			}
 			const last = groups.at(-1);
 			if (last?.name === "") last.members.push(...run.names);
 			else groups.push({ name: "", members: [...run.names] });
-		}
-		if (named === 0 || nested < names.length * NEST_SHARE || (named === 1 && nested === names.length)) continue;
+		});
+		if (named === 0 || nested < names.length * NEST_SHARE || (named === 1 && nested === names.length)) return;
 		if (!best || nested > best.nested) best = { groups, nested };
-	}
+	});
 	return best?.groups;
 }
 
@@ -5442,14 +5632,28 @@ function sharedEdge(names: readonly string[], edge: "start" | "end"): string {
 	const read = (name: string) => (edge === "start" ? name : [...name].reverse().join(""));
 	const first = read(names[0]!);
 	let length = first.length;
-	for (const name of names) {
+	each(names, name => {
 		const other = read(name);
 		let at = 0;
-		while (at < length && at < other.length && other[at] === first[at]) at++;
+		{
+			const spin6 = (budget6: number): Break | undefined => {
+				if (!(at < length && at < other.length && other[at] === first[at])) return BREAK;
+				at++;
+				return budget6 === 0 ? undefined : spin6(budget6 - 1);
+			};
+			unfold(() => spin6(64));
+		}
 		length = at;
-	}
+	});
 	// Back off to a boundary: the shared part ends in a separator, so no word is cut.
-	while (length > 0 && !/[/:_-]/.test(first[length - 1]!)) length--;
+	{
+		const spin7 = (budget7: number): Break | undefined => {
+			if (!(length > 0 && !/[/:_-]/.test(first[length - 1]!))) return BREAK;
+			length--;
+			return budget7 === 0 ? undefined : spin7(budget7 - 1);
+		};
+		unfold(() => spin7(64));
+	}
 	const shared = first.slice(0, length);
 	return edge === "start" ? shared : [...shared].reverse().join("");
 }
@@ -5458,7 +5662,12 @@ function sharedEdge(names: readonly string[], edge: "start" | "end"): string {
 function chronological(rows: readonly number[], label: TableColumn | undefined): readonly number[] {
 	if (label?.role !== "temporal") return rows;
 	const times = new Map(rows.map(row => [row, Date.parse(label.cells[row]!.text)]));
-	for (const time of times.values()) if (!Number.isFinite(time)) return rows;
+	{
+		const walked30 = firstKernel(times.values(), (time): Returned<readonly number[]> | undefined => {
+			if (!Number.isFinite(time)) return returning(rows);
+		});
+		if (walked30) return walked30.value;
+	}
 	return rows.toSorted((a, b) => times.get(a)! - times.get(b)!);
 }
 
@@ -5466,10 +5675,10 @@ function chronological(rows: readonly number[], label: TableColumn | undefined):
 function regroup(rows: readonly number[], group: TableColumn | undefined): readonly number[] {
 	if (!group) return rows;
 	const runs = new Map<string, number>();
-	for (const row of rows) {
+	each(rows, row => {
 		const name = nameCell(group, row);
 		if (!runs.has(name)) runs.set(name, runs.size);
-	}
+	});
 	return rows.toSorted((a, b) => runs.get(nameCell(group, a))! - runs.get(nameCell(group, b))!);
 }
 
@@ -5506,20 +5715,26 @@ export function guessNaming(
 		rows.length - new Set(rows.map(row => columns.map(column => nameCell(column, row)).join("\0"))).size;
 	const namers = [label];
 	let clash = clashes(namers);
-	while (clash > 0) {
-		// Stable sort: equal candidates keep table order.
-		const next = spare
-			.filter(column => !namers.includes(column))
-			.map(column => ({
-				column,
-				clash: clashes([...namers, column]),
-				distinct: new Set(rows.map(row => nameCell(column, row))).size,
-			}))
-			.filter(candidate => candidate.clash < clash)
-			.sort((a, b) => a.clash - b.clash || a.distinct - b.distinct)[0];
-		if (!next) break;
-		namers.push(next.column);
-		clash = next.clash;
+	{
+		const spin8 = (budget8: number): Break | undefined => {
+			if (!(clash > 0)) return BREAK;
+			// Stable sort: equal candidates keep table order.
+			const next = spare
+				.filter(column => !namers.includes(column))
+				.map(column => ({
+					column,
+					clash: clashes([...namers, column]),
+					distinct: new Set(rows.map(row => nameCell(column, row))).size,
+				}))
+				.filter(candidate => candidate.clash < clash)
+				.sort((a, b) => a.clash - b.clash || a.distinct - b.distinct)[0];
+			if (!next) return BREAK;
+			namers.push(next.column);
+			clash = next.clash;
+
+			return budget8 === 0 ? undefined : spin8(budget8 - 1);
+		};
+		unfold(() => spin8(64));
 	}
 	const qualifiers = namers.slice(1).map(column => column.index);
 	if (qualifiers.length === 0) return { qualifiers, group: undefined };
@@ -5542,26 +5757,29 @@ function guessReference(
 ): RowReference | undefined {
 	if (!label) return undefined;
 	const columns = [...qualifiers.toReversed().map(index => table.columns[index]!), label];
-	for (const column of columns) {
-		let best: { value: string; rank: number } | undefined;
-		let tied = false;
-		for (const value of new Set(table.rows.map(row => nameCell(column, row)))) {
-			const word = REFERENCE_ROW.exec(value)?.groups;
-			const name = (word?.lead ?? word?.marked)?.toLowerCase();
-			if (!name) continue;
-			const rank = REFERENCE_WORDS.indexOf(name);
-			if (best && rank === best.rank) tied = true;
-			if (!best || rank < best.rank) {
-				best = { value, rank };
-				tied = false;
-			}
-		}
-		if (!best || tied) continue;
-		const { value } = best;
-		const marked = table.rows.filter(row => nameCell(column, row) === value);
-		const owners = new Set(marked.map(row => nameCell(label, row)));
-		if (column === label ? marked.length === 1 : owners.size === marked.length && owners.size >= 2)
-			return { column: column.index, value };
+	{
+		const walked31 = firstKernel(columns, (column): Returned<RowReference | undefined> | undefined => {
+			let best: { value: string; rank: number } | undefined;
+			let tied = false;
+			each(new Set(table.rows.map(row => nameCell(column, row))), value => {
+				const word = REFERENCE_ROW.exec(value)?.groups;
+				const name = (word?.lead ?? word?.marked)?.toLowerCase();
+				if (!name) return;
+				const rank = REFERENCE_WORDS.indexOf(name);
+				if (best && rank === best.rank) tied = true;
+				if (!best || rank < best.rank) {
+					best = { value, rank };
+					tied = false;
+				}
+			});
+			if (!best || tied) return;
+			const { value } = best;
+			const marked = table.rows.filter(row => nameCell(column, row) === value);
+			const owners = new Set(marked.map(row => nameCell(label, row)));
+			if (column === label ? marked.length === 1 : owners.size === marked.length && owners.size >= 2)
+				return returning({ column: column.index, value });
+		});
+		if (walked31) return walked31.value;
 	}
 	return undefined;
 }
@@ -5602,16 +5820,44 @@ export function guessShading(columns: readonly TableColumn[], rows: readonly num
 function pairSpread(grid: readonly (readonly number[])[]): number {
 	const width = grid[0]?.length ?? 0;
 	let widest = 1;
-	for (let a = 0; a < width; a++) {
-		for (let b = a + 1; b < width; b++) {
-			const ratios = grid
-				.map(values => values[a]! / values[b]!)
-				.filter(Number.isFinite)
-				.sort((x, y) => x - y);
-			if (ratios.length < 2) continue;
-			const middle = ratios[Math.floor(ratios.length / 2)]!;
-			widest = Math.max(widest, middle, 1 / middle);
-		}
+	{
+		let cursor5 = 0;
+		const spin10 = (a: number, budget9: number): Break | undefined => {
+			if (!(a < width)) return BREAK;
+			{
+				let cursor6 = a + 1;
+				const spin9 = (b: number, budget10: number): Break | undefined => {
+					if (!(b < width)) return BREAK;
+					const ratios = grid
+						.map(values => values[a]! / values[b]!)
+						.filter(Number.isFinite)
+						.sort((x, y) => x - y);
+					if (ratios.length < 2) {
+						if (budget10 === 0) {
+							cursor6 = b + 1;
+							return;
+						}
+						return spin9(b + 1, budget10 - 1);
+					}
+					const middle = ratios[Math.floor(ratios.length / 2)]!;
+					widest = Math.max(widest, middle, 1 / middle);
+
+					if (budget10 === 0) {
+						cursor6 = b + 1;
+						return;
+					}
+					return spin9(b + 1, budget10 - 1);
+				};
+				unfold(() => spin9(cursor6, 64));
+			}
+
+			if (budget9 === 0) {
+				cursor5 = a + 1;
+				return;
+			}
+			return spin10(a + 1, budget9 - 1);
+		};
+		unfold(() => spin10(cursor5, 64));
 	}
 	return widest;
 }
@@ -5626,11 +5872,25 @@ function nameCell(column: TableColumn, row: number): string {
 function inRuns(values: readonly string[]): boolean {
 	const seen = new Set<string>();
 	let repeats = false;
-	for (let at = 0; at < values.length; at++) {
-		const value = values[at]!;
-		if (at > 0 && value === values[at - 1]) repeats = true;
-		else if (seen.has(value)) return false;
-		else seen.add(value);
+	{
+		let cursor7 = 0;
+		const spin11 = (at: number, budget11: number): Returned<boolean> | Break | undefined => {
+			if (!(at < values.length)) return BREAK;
+			const value = values[at]!;
+			if (at > 0 && value === values[at - 1]) repeats = true;
+			else if (seen.has(value)) return returning(false);
+			else seen.add(value);
+
+			if (budget11 === 0) {
+				cursor7 = at + 1;
+				return;
+			}
+			return spin11(at + 1, budget11 - 1);
+		};
+		{
+			const walked32 = unfold(() => spin11(cursor7, 64));
+			if (walked32 !== undefined && walked32 !== BREAK) return walked32.value;
+		}
 	}
 	return repeats;
 }
@@ -5695,10 +5955,10 @@ function orderedRows(table: TableAnalysis, label: TableColumn | undefined): bool
 
 function columnValues(column: TableColumn, rows: readonly number[]): number[] {
 	const values: number[] = [];
-	for (const row of rows) {
+	each(rows, row => {
 		const cell = column.cells[row];
 		if (isNumber(cell)) values.push(cell.value);
-	}
+	});
 	return values;
 }
 
@@ -5722,7 +5982,7 @@ function columnSeries(
 ): ChartSeries {
 	const points: (ChartPoint | null)[] = [];
 	const notes: (string | undefined)[] = [];
-	for (const row of rows) {
+	each(rows, row => {
 		const cell = column.cells[row]!;
 		const fits = columnCellFits(cell, column, matchUnits);
 		// A lone `5× → 2×` among plain values is where the row stands now: its end, not its start.
@@ -5739,7 +5999,7 @@ function columnSeries(
 					: null,
 		);
 		notes.push(!fits && cell.kind !== "missing" && (matchUnits || !isNumber(cell)) ? cell.text : undefined);
-	}
+	});
 	return { name, dim: column.dim ?? "count", unit: column.unit, points, notes };
 }
 
@@ -5747,9 +6007,13 @@ function columnSeries(
 function rowSeries(name: string, columns: readonly TableColumn[], row: number): ChartSeries {
 	const cells = columns.map(column => column.cells[row]);
 	const tally = new Map<Dimension, number>();
-	for (const cell of cells) if (isNumber(cell)) tally.set(cell.dim, (tally.get(cell.dim) ?? 0) + 1);
-	let dim: Dimension = "count";
-	for (const [key, count] of tally) if (count > (tally.get(dim) ?? 0)) dim = key;
+	each(cells, cell => {
+		if (isNumber(cell)) tally.set(cell.dim, (tally.get(cell.dim) ?? 0) + 1);
+	});
+	let dim = "count" as Dimension;
+	each(tally, ([key, count]) => {
+		if (count > (tally.get(dim) ?? 0)) dim = key;
+	});
 	const unitCell = cells.find(cell => isNumber(cell) && cell.dim === dim);
 	return {
 		name,

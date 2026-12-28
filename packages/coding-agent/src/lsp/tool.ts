@@ -132,6 +132,19 @@ import { cfgToolsMaxTimeout } from "../tools/settings";
 import { cfgLspRequestTimeout, cfgOperatorLspSources, cfgOperatorLspWorkspaceDiagnostics } from "./settings";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 import { type Theme } from "@oh-my-pi/pi-tui/theme/contract";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first,
+	firstAsync,
+	forInKeys,
+	iterateAsync,
+	returning,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const MAX_RENAME_PAIRS = 1000;
 /** Minimum remaining call budget kept for `textDocument/codeAction` after an optional diagnostics wait. */
@@ -185,13 +198,19 @@ async function enumerateRenamePairs(
 		return { pairs, workspaceProbes: [...probes.values()], exceeded: false };
 	}
 	const entries = await fs.promises.readdir(source, { recursive: true, withFileTypes: true });
-	for (const entry of entries) {
-		if (!entry.isFile()) continue;
-		if (pairs.length >= MAX_RENAME_PAIRS) {
-			return { pairs, workspaceProbes: [...probes.values()], exceeded: true };
-		}
-		const parent = entry.parentPath ?? source;
-		add(path.relative(source, path.join(parent, entry.name)));
+	{
+		const walked = first(
+			entries,
+			(entry): Returned<{ pairs: FileRenamePair[]; workspaceProbes: string[]; exceeded: boolean }> | undefined => {
+				if (!entry.isFile()) return;
+				if (pairs.length >= MAX_RENAME_PAIRS) {
+					return returning({ pairs, workspaceProbes: [...probes.values()], exceeded: true });
+				}
+				const parent = entry.parentPath ?? source;
+				add(path.relative(source, path.join(parent, entry.name)));
+			},
+		);
+		if (walked) return walked.value;
 	}
 	return { pairs, workspaceProbes: [...probes.values()], exceeded: false };
 }
@@ -275,18 +294,24 @@ async function selectClientForAction(
 	const provider = ACTION_PROVIDERS[action];
 	const notes: string[] = [];
 	let fallback: Omit<SelectedClient, "skipped"> | undefined;
-	for (const [name, config] of candidates) {
-		let client: LspClient;
-		try {
-			client = await getClientForFile(config, cwd, filePath, signal);
-		} catch (err) {
-			if (candidates.length === 1 || err instanceof ToolAbortError || signal?.aborted) throw err;
-			notes.push(`${name}: failed to start (${err instanceof Error ? err.message : String(err)})`);
-			continue;
-		}
-		if (clientServes(client, provider)) return { name, config, client, skipped: notes };
-		fallback ??= { name, config, client };
-		notes.push(`${name}: does not implement ${provider!.method}`);
+	{
+		const walked1 = await firstAsync(
+			candidates,
+			async ([name, config]): Promise<Returned<SelectedClient | { unsupported: string[] }> | undefined> => {
+				let client: LspClient;
+				try {
+					client = await getClientForFile(config, cwd, filePath, signal);
+				} catch (err) {
+					if (candidates.length === 1 || err instanceof ToolAbortError || signal?.aborted) throw err;
+					notes.push(`${name}: failed to start (${err instanceof Error ? err.message : String(err)})`);
+					return;
+				}
+				if (clientServes(client, provider)) return returning({ name, config, client, skipped: notes });
+				fallback ??= { name, config, client };
+				notes.push(`${name}: does not implement ${provider!.method}`);
+			},
+		);
+		if (walked1) return walked1.value;
 	}
 	return fallback ? { ...fallback, skipped: notes } : { unsupported: notes };
 }
@@ -320,36 +345,35 @@ async function offTargetNote(
 
 type CheckoutAnswer = Location[] | WorkspaceEdit | (CodeAction | Command)[];
 
-function* answerFileUris(answer: CheckoutAnswer): Iterable<string> {
+function answerFileUris(answer: CheckoutAnswer): string[] {
 	if (Array.isArray(answer)) {
-		for (const item of answer) {
-			if ("uri" in item) yield item.uri;
-			else if ("edit" in item && item.edit) yield* answerFileUris(item.edit);
-		}
-		return;
+		return answer.flatMap(item => {
+			if ("uri" in item) return [item.uri];
+			return "edit" in item && item.edit ? answerFileUris(item.edit) : [];
+		});
 	}
-	if (answer.changes) {
-		for (const uri in answer.changes) {
-			if (answer.changes[uri].length > 0) yield uri;
-		}
-	}
-	if (answer.documentChanges) {
-		for (const change of answer.documentChanges) {
-			if ("textDocument" in change && change.edits.length > 0) yield change.textDocument.uri;
-		}
-	}
+	const { changes, documentChanges } = answer;
+	const changed = changes ? forInKeys(changes).filter(uri => changes[uri]!.length > 0) : [];
+	const documents = (documentChanges ?? []).flatMap(change =>
+		"textDocument" in change && change.edits.length > 0 ? [change.textDocument.uri] : [],
+	);
+	return changed.concat(documents);
 }
 
 /** Opening one document is not evidence of indexing the checkout; answering from another file is. */
 async function answerShowsCheckout(answer: CheckoutAnswer, targetFile: string, checkout: string): Promise<boolean> {
 	const queriedFile = await realPathOf(targetFile);
 	const seen = new Set([targetFile, queriedFile]);
-	for (const uri of answerFileUris(answer)) {
-		const file = uriToFile(uri);
-		if (!path.isAbsolute(file) || seen.has(file)) continue;
-		seen.add(file);
-		const resolved = await realPathOf(file);
-		if (resolved !== queriedFile && (await findRepoRoot(path.dirname(resolved))) === checkout) return true;
+	{
+		const walked2 = await firstAsync(answerFileUris(answer), async (uri): Promise<Returned<boolean> | undefined> => {
+			const file = uriToFile(uri);
+			if (!path.isAbsolute(file) || seen.has(file)) return;
+			seen.add(file);
+			const resolved = await realPathOf(file);
+			if (resolved !== queriedFile && (await findRepoRoot(path.dirname(resolved))) === checkout)
+				return returning(true);
+		});
+		if (walked2) return walked2.value;
 	}
 	return false;
 }
@@ -493,10 +517,10 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 			// getActiveClients() reports `name = client.config.command` (the
 			// unresolved binary name from defaults.json), so match against
 			// `serverConfig.command`, not the resolved path.
-			for (const [name, serverConfig] of Object.entries(config.servers)) {
+			each(Object.entries(config.servers), ([name, serverConfig]) => {
 				const matched = startedClients.find(c => c.name === serverConfig.command);
 				if (matched) startedByConfigName.set(name, matched);
-			}
+			});
 
 			const lines: string[] = [];
 			if (configuredNames.length === 0) {
@@ -598,182 +622,194 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 				);
 			}
 
-			for (const [index, target] of targets.entries()) {
-				if (detailed && timeoutSignal.aborted && !callerSignal?.aborted) {
-					results.push(
-						`${statusSymbol("warning")} Deadline reached; unverified: ${targets.slice(index).join(", ")}`,
-					);
-					break;
-				}
-				throwIfAborted(signal);
-				const resolved = resolveToCwd(target, this.session.cwd);
-				const servers = getServersForFile(config, resolved);
-				if (servers.length === 0) {
-					targetsWithoutServer++;
-					results.push(`${statusSymbol("error")} ${target}: ${describeMissingServers(config, resolved)}`);
-					continue;
-				}
-
-				const documentPath = await workspaceDocumentPath(this.session.cwd, resolved);
-				const uri = fileToUri(documentPath);
-				const relPath = formatPathRelativeToCwd(resolved, this.session.cwd);
-				const allDiagnostics: Diagnostic[] = [];
-				const failedServers: string[] = [];
-				const reportedServers: string[] = [];
-				let succeededServers = 0;
-				// Servers with no fresh report within the wait: the file is unverified, not clean.
-				const unreportedServers: string[] = [];
-				// Servers still importing/indexing the project when they answered, with their progress.
-				const indexingServers = new Map<string, string>();
-
-				// Query all applicable servers for this file
-				for (const [index, [serverName, serverConfig]] of servers.entries()) {
-					allServerNames.add(serverName);
-					totalServerAttempts++;
-					try {
-						throwIfAborted(signal);
-						if (serverConfig.createClient) {
-							const linterClient = getLinterClient(serverName, serverConfig, this.session.cwd);
-							const diagnostics = await linterClient.lint(documentPath, signal);
-							allDiagnostics.push(...diagnostics);
-							succeededServers++;
-							reportedServers.push(serverName);
-							continue;
-						}
-						const client = await getClientForFile(serverConfig, this.session.cwd, resolved, signal);
-						// Sync open dependencies, then make the server compute the target's
-						// diagnostics against current disk state. A report cached from an earlier
-						// call cannot be trusted: a dependency OMP never opened may have changed.
-						await reconcileOpenFilesFromDisk(client, signal, uri);
-						const minVersion = client.diagnosticsVersion;
-						// Set when clangd was asked to rebuild: its report is final only once its
-						// build status settles.
-						let rebuildStatusSeq: number | undefined;
-						if (supportsDocumentDiagnostics(client)) {
-							await reconcileFileFromDisk(client, documentPath, signal);
-						} else if (client.buildStatus) {
-							// clangd with build status: rebuild the main file in place, keeping the
-							// headers it can reuse, rather than paying a full rebuild on reopen.
-							const sinceSeq = client.buildStatusSeq ?? 0;
-							if (await rebuildFile(client, documentPath, signal)) rebuildStatusSeq = sinceSeq;
-						} else if (client.publishesDocumentVersions) {
-							// A push server need not republish unchanged text (clangd does not), but
-							// it does on open, and the echoed version identifies that report at once.
-							await reopenFile(client, documentPath, signal);
-						} else {
-							// Without echoed versions a reopen's report cannot be told apart from the
-							// empty one its close may publish; resend the text instead.
-							await refreshFile(client, documentPath, signal);
-						}
-						const expectedDocumentVersion = client.openFiles.get(uri)?.version;
-						// Project-aware servers (Roslyn, tsserver, …) compute pull diagnostics
-						// on demand; their first response routinely overruns the 3s single-file
-						// budget, which would otherwise surface as a false "OK". An explicit
-						// diagnostics request can afford to wait: `lsp.requestTimeout`, or the
-						// call's `timeout`, bounded by the tool timeout.
-						const waitCapMs = isProjectAwareLspServer(serverConfig) ? waitMs : SINGLE_DIAGNOSTICS_WAIT_TIMEOUT_MS;
-						const timeoutMs = Math.min(waitCapMs, timeoutSec * 1000);
-						const diagnostics =
-							rebuildStatusSeq !== undefined && expectedDocumentVersion !== undefined
-								? await waitForRebuiltDiagnostics(client, uri, {
-										version: expectedDocumentVersion,
-										sinceSeq: rebuildStatusSeq,
-										timeoutMs,
-										signal,
-									})
-								: await waitForDiagnostics(client, uri, {
-										timeoutMs,
-										signal,
-										minVersion,
-										expectedDocumentVersion,
-										// Decided per pull, not above: a server can register pulls after this call began.
-										afterProjectLoad: isProjectAwareLspServer(serverConfig),
-									});
-						if (diagnostics === undefined) {
-							unreportedServers.push(serverName);
-							continue;
-						}
-						// A server mid-import has not analyzed the file yet: an empty report is
-						// unverified, not clean, and a non-empty one may be incomplete.
-						const progress = describeActiveProgress(client);
-						if (progress !== undefined) {
-							indexingServers.set(serverName, progress);
-							if (diagnostics.length === 0) {
-								unreportedServers.push(serverName);
-								continue;
-							}
-						}
-						allDiagnostics.push(...diagnostics);
-						succeededServers++;
-						reportedServers.push(serverName);
-					} catch (err) {
+			{
+				const walked3 = await firstAsync(
+					targets.entries(),
+					async ([index, target]): Promise<Returned<AgentToolResult<LspToolDetails>> | Break | undefined> => {
 						if (detailed && timeoutSignal.aborted && !callerSignal?.aborted) {
-							unreportedServers.push(...servers.slice(index).map(([name]) => name));
-							break;
+							results.push(
+								`${statusSymbol("warning")} Deadline reached; unverified: ${targets.slice(index).join(", ")}`,
+							);
+							return BREAK;
 						}
-						rethrowAbort(err, serverName);
-						// Server failed; record it so a total failure is not reported as clean.
-						failedServers.push(serverName);
-						totalServerFailures++;
-						logger.debug("LSP diagnostics server failed", {
-							server: serverName,
-							file: relPath,
-							error: err instanceof Error ? err.message : String(err),
+						throwIfAborted(signal);
+						const resolved = resolveToCwd(target, this.session.cwd);
+						const servers = getServersForFile(config, resolved);
+						if (servers.length === 0) {
+							targetsWithoutServer++;
+							results.push(`${statusSymbol("error")} ${target}: ${describeMissingServers(config, resolved)}`);
+							return;
+						}
+
+						const documentPath = await workspaceDocumentPath(this.session.cwd, resolved);
+						const uri = fileToUri(documentPath);
+						const relPath = formatPathRelativeToCwd(resolved, this.session.cwd);
+						const allDiagnostics: Diagnostic[] = [];
+						const failedServers: string[] = [];
+						const reportedServers: string[] = [];
+						let succeededServers = 0;
+						// Servers with no fresh report within the wait: the file is unverified, not clean.
+						const unreportedServers: string[] = [];
+						// Servers still importing/indexing the project when they answered, with their progress.
+						const indexingServers = new Map<string, string>();
+
+						// Query all applicable servers for this file
+						await firstAsync(servers.entries(), async ([index, [serverName, serverConfig]]) => {
+							allServerNames.add(serverName);
+							totalServerAttempts++;
+							try {
+								throwIfAborted(signal);
+								if (serverConfig.createClient) {
+									const linterClient = getLinterClient(serverName, serverConfig, this.session.cwd);
+									const diagnostics = await linterClient.lint(documentPath, signal);
+									allDiagnostics.push(...diagnostics);
+									succeededServers++;
+									reportedServers.push(serverName);
+									return;
+								}
+								const client = await getClientForFile(serverConfig, this.session.cwd, resolved, signal);
+								// Sync open dependencies, then make the server compute the target's
+								// diagnostics against current disk state. A report cached from an earlier
+								// call cannot be trusted: a dependency OMP never opened may have changed.
+								await reconcileOpenFilesFromDisk(client, signal, uri);
+								const minVersion = client.diagnosticsVersion;
+								// Set when clangd was asked to rebuild: its report is final only once its
+								// build status settles.
+								let rebuildStatusSeq: number | undefined;
+								if (supportsDocumentDiagnostics(client)) {
+									await reconcileFileFromDisk(client, documentPath, signal);
+								} else if (client.buildStatus) {
+									// clangd with build status: rebuild the main file in place, keeping the
+									// headers it can reuse, rather than paying a full rebuild on reopen.
+									const sinceSeq = client.buildStatusSeq ?? 0;
+									if (await rebuildFile(client, documentPath, signal)) rebuildStatusSeq = sinceSeq;
+								} else if (client.publishesDocumentVersions) {
+									// A push server need not republish unchanged text (clangd does not), but
+									// it does on open, and the echoed version identifies that report at once.
+									await reopenFile(client, documentPath, signal);
+								} else {
+									// Without echoed versions a reopen's report cannot be told apart from the
+									// empty one its close may publish; resend the text instead.
+									await refreshFile(client, documentPath, signal);
+								}
+								const expectedDocumentVersion = client.openFiles.get(uri)?.version;
+								// Project-aware servers (Roslyn, tsserver, …) compute pull diagnostics
+								// on demand; their first response routinely overruns the 3s single-file
+								// budget, which would otherwise surface as a false "OK". An explicit
+								// diagnostics request can afford to wait: `lsp.requestTimeout`, or the
+								// call's `timeout`, bounded by the tool timeout.
+								const waitCapMs = isProjectAwareLspServer(serverConfig)
+									? waitMs
+									: SINGLE_DIAGNOSTICS_WAIT_TIMEOUT_MS;
+								const timeoutMs = Math.min(waitCapMs, timeoutSec * 1000);
+								const diagnostics =
+									rebuildStatusSeq !== undefined && expectedDocumentVersion !== undefined
+										? await waitForRebuiltDiagnostics(client, uri, {
+												version: expectedDocumentVersion,
+												sinceSeq: rebuildStatusSeq,
+												timeoutMs,
+												signal,
+											})
+										: await waitForDiagnostics(client, uri, {
+												timeoutMs,
+												signal,
+												minVersion,
+												expectedDocumentVersion,
+												// Decided per pull, not above: a server can register pulls after this call began.
+												afterProjectLoad: isProjectAwareLspServer(serverConfig),
+											});
+								if (diagnostics === undefined) {
+									unreportedServers.push(serverName);
+									return;
+								}
+								// A server mid-import has not analyzed the file yet: an empty report is
+								// unverified, not clean, and a non-empty one may be incomplete.
+								const progress = describeActiveProgress(client);
+								if (progress !== undefined) {
+									indexingServers.set(serverName, progress);
+									if (diagnostics.length === 0) {
+										unreportedServers.push(serverName);
+										return;
+									}
+								}
+								allDiagnostics.push(...diagnostics);
+								succeededServers++;
+								reportedServers.push(serverName);
+							} catch (err) {
+								if (detailed && timeoutSignal.aborted && !callerSignal?.aborted) {
+									unreportedServers.push(...servers.slice(index).map(([name]) => name));
+									return BREAK;
+								}
+								rethrowAbort(err, serverName);
+								// Server failed; record it so a total failure is not reported as clean.
+								failedServers.push(serverName);
+								totalServerFailures++;
+								logger.debug("LSP diagnostics server failed", {
+									server: serverName,
+									file: relPath,
+									error: err instanceof Error ? err.message : String(err),
+								});
+							}
 						});
-					}
-				}
 
-				const uniqueDiagnostics = uniqueSortedDiagnostics(allDiagnostics);
+						const uniqueDiagnostics = uniqueSortedDiagnostics(allDiagnostics);
 
-				const notes: string[] = [];
-				const silentServers = unreportedServers.filter(name => !indexingServers.has(name));
-				if (silentServers.length > 0) {
-					const hint = "retry once it finishes analyzing";
-					notes.push(
-						`${statusSymbol("warning")} ${relPath}: no diagnostics report yet from ${silentServers.join(", ")}; ${hint}`,
-					);
-				}
-				for (const [name, progress] of indexingServers) {
-					const effect = unreportedServers.includes(name)
-						? "diagnostics not available yet"
-						: "diagnostics may be incomplete";
-					notes.push(
-						`${statusSymbol("warning")} ${relPath}: ${name} is still indexing (${progress}); ${effect}, retry once it finishes`,
-					);
-				}
-				if (failedServers.length > 0 && (succeededServers > 0 || unreportedServers.length > 0)) {
-					notes.push(`${statusSymbol("warning")} ${relPath}: some servers failed (${failedServers.join(", ")})`);
-				}
-				const lines: string[] = [];
-				if (succeededServers === 0 && unreportedServers.length === 0) {
-					lines.push(
-						`${statusSymbol("error")} ${relPath}: all language servers failed (${failedServers.join(", ")})`,
-					);
-				} else if (uniqueDiagnostics.length > 0) {
-					const summary = formatDiagnosticsSummary(uniqueDiagnostics);
-					lines.push(detailed ? `${statusSymbol("error")} ${relPath}: ${summary}` : `${summary}:`);
-					lines.push(formatGroupedDiagnosticMessages(uniqueDiagnostics.map(d => formatDiagnostic(d, relPath))));
-				} else if (succeededServers > 0 && unreportedServers.length > 0) {
-					// Clean so far, but not verified until the pending servers report.
-					const partial = `no issues from ${reportedServers.join(", ")}`;
-					lines.push(detailed ? `${statusSymbol("warning")} ${relPath}: ${partial}` : partial);
-				} else if (succeededServers > 0) {
-					lines.push(detailed ? `${statusSymbol("success")} ${relPath}: no issues` : "OK");
-				}
-				lines.push(...notes);
+						const notes: string[] = [];
+						const silentServers = unreportedServers.filter(name => !indexingServers.has(name));
+						if (silentServers.length > 0) {
+							const hint = "retry once it finishes analyzing";
+							notes.push(
+								`${statusSymbol("warning")} ${relPath}: no diagnostics report yet from ${silentServers.join(", ")}; ${hint}`,
+							);
+						}
+						each(indexingServers, ([name, progress]) => {
+							const effect = unreportedServers.includes(name)
+								? "diagnostics not available yet"
+								: "diagnostics may be incomplete";
+							notes.push(
+								`${statusSymbol("warning")} ${relPath}: ${name} is still indexing (${progress}); ${effect}, retry once it finishes`,
+							);
+						});
+						if (failedServers.length > 0 && (succeededServers > 0 || unreportedServers.length > 0)) {
+							notes.push(
+								`${statusSymbol("warning")} ${relPath}: some servers failed (${failedServers.join(", ")})`,
+							);
+						}
+						const lines: string[] = [];
+						if (succeededServers === 0 && unreportedServers.length === 0) {
+							lines.push(
+								`${statusSymbol("error")} ${relPath}: all language servers failed (${failedServers.join(", ")})`,
+							);
+						} else if (uniqueDiagnostics.length > 0) {
+							const summary = formatDiagnosticsSummary(uniqueDiagnostics);
+							lines.push(detailed ? `${statusSymbol("error")} ${relPath}: ${summary}` : `${summary}:`);
+							lines.push(
+								formatGroupedDiagnosticMessages(uniqueDiagnostics.map(d => formatDiagnostic(d, relPath))),
+							);
+						} else if (succeededServers > 0 && unreportedServers.length > 0) {
+							// Clean so far, but not verified until the pending servers report.
+							const partial = `no issues from ${reportedServers.join(", ")}`;
+							lines.push(detailed ? `${statusSymbol("warning")} ${relPath}: ${partial}` : partial);
+						} else if (succeededServers > 0) {
+							lines.push(detailed ? `${statusSymbol("success")} ${relPath}: no issues` : "OK");
+						}
+						lines.push(...notes);
 
-				if (!detailed) {
-					return {
-						content: [{ type: "text", text: lines.join("\n") }],
-						// Unverified is not failed: success unless every server errored.
-						details: {
-							action,
-							serverName: Array.from(allServerNames).join(", "),
-							success: succeededServers > 0 || unreportedServers.length > 0,
-						},
-					};
-				}
-				results.push(...lines);
+						if (!detailed) {
+							return returning({
+								content: [{ type: "text", text: lines.join("\n") }],
+								// Unverified is not failed: success unless every server errored.
+								details: {
+									action,
+									serverName: Array.from(allServerNames).join(", "),
+									success: succeededServers > 0 || unreportedServers.length > 0,
+								},
+							});
+						}
+						results.push(...lines);
+					},
+				);
+				if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
 			}
 
 			const allServersFailed = totalServerAttempts > 0 && totalServerFailures === totalServerAttempts;
@@ -907,16 +943,16 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 			const allLspServers = getLspServers(config);
 			const relevantNames = new Set<string>();
 			const collectRelevant = (filePath: string) => {
-				for (const [name] of getLspServersForFile(config, filePath)) {
+				each(getLspServersForFile(config, filePath), ([name]) => {
 					relevantNames.add(name);
-				}
+				});
 			};
 			collectRelevant(source);
 			collectRelevant(dest);
-			for (const pair of pairs) {
+			each(pairs, pair => {
 				collectRelevant(uriToFile(pair.oldUri));
 				collectRelevant(uriToFile(pair.newUri));
-			}
+			});
 			const servers = allLspServers.filter(([name]) => relevantNames.has(name));
 			const respondingServers = new Set<string>();
 			const perServerEdits: Array<{ serverName: string; edit: WorkspaceEdit }> = [];
@@ -930,7 +966,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 			// Relevant servers that do not implement workspace/willRenameFiles: they rewrite no imports.
 			const nonRenamingServers: string[] = [];
 
-			for (const [serverName, serverConfig] of servers) {
+			await eachAsync(servers, async ([serverName, serverConfig]) => {
 				throwIfAborted(signal);
 				let client: LspClient;
 				// A server that never received the rename's checkouts answers without them.
@@ -956,7 +992,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 					// this is not a willRenameFiles failure.
 					const msg = err instanceof Error ? err.message : String(err);
 					serverNotes.push(`  ${serverName}: ${msg}`);
-					continue;
+					return;
 				}
 				try {
 					// Edits are computed against the server's documents: sync any changed on disk first.
@@ -992,7 +1028,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 						hardFailures.push(serverName);
 					}
 				}
-			}
+			});
 
 			const sourceLabel = formatPathRelativeToCwd(source, this.session.cwd);
 			const destLabel = formatPathRelativeToCwd(dest, this.session.cwd);
@@ -1017,14 +1053,14 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 				if (perServerEdits.length === 0) {
 					lines.push("  No LSP edits would be applied");
 				} else {
-					for (const { serverName, edit } of perServerEdits) {
+					each(perServerEdits, ({ serverName, edit }) => {
 						const edits = formatWorkspaceEdit(edit, this.session.cwd);
-						if (edits.length === 0) continue;
+						if (edits.length === 0) return;
 						lines.push(`  ${serverName}:`);
-						for (const e of edits) {
+						each(edits, e => {
 							lines.push(`    ${e}`);
-						}
-					}
+						});
+					});
 				}
 				if (serverNotes.length > 0) {
 					lines.push("  Server notes:");
@@ -1077,11 +1113,11 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 				conflictServers: Set<string>;
 			}
 			const acceptedByUri = new Map<string, AcceptedBucket>();
-			for (const { serverName, edit } of perServerEdits) {
+			each(perServerEdits, ({ serverName, edit }) => {
 				const cfg = serverConfigByName.get(serverName);
 				const incomingPrimary = cfg ? isProjectAwareLspServer(cfg) : false;
 				const flat = flattenWorkspaceTextEdits(edit);
-				for (const [uri, edits] of flat) {
+				each(flat, ([uri, edits]) => {
 					const existing = acceptedByUri.get(uri);
 					if (!existing) {
 						acceptedByUri.set(uri, {
@@ -1090,7 +1126,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 							discarded: 0,
 							conflictServers: new Set(),
 						});
-						continue;
+						return;
 					}
 					const existingCfg = serverConfigByName.get(existing.primaryServer);
 					const existingIsPrimary = existingCfg ? isProjectAwareLspServer(existingCfg) : false;
@@ -1098,10 +1134,10 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 						// Promote incoming to primary; keep existing edits that don't overlap.
 						const keptOld: TextEdit[] = [];
 						let discardedOld = 0;
-						for (const oe of existing.edits) {
+						each(existing.edits, oe => {
 							if (edits.some(ne => rangesOverlap(ne.range, oe.range))) discardedOld++;
 							else keptOld.push(oe);
-						}
+						});
 						if (discardedOld > 0) existing.conflictServers.add(existing.primaryServer);
 						existing.discarded += discardedOld;
 						existing.primaryServer = serverName;
@@ -1109,30 +1145,30 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 					} else {
 						// Existing wins; discard incoming edits that overlap any accepted edit.
 						let discardedNew = 0;
-						for (const ne of edits) {
+						each(edits, ne => {
 							if (existing.edits.some(ae => rangesOverlap(ae.range, ne.range))) {
 								discardedNew++;
 							} else {
 								existing.edits.push(ne);
 							}
-						}
+						});
 						if (discardedNew > 0) {
 							existing.conflictServers.add(serverName);
 							existing.discarded += discardedNew;
 						}
 					}
-				}
-			}
+				});
+			});
 
 			// Validate every accepted bucket (overlap + snippet-format rejection)
 			// before writing any file, so a snippet edit in a later URI cannot
 			// leave earlier files half-applied.
-			for (const bucket of acceptedByUri.values()) {
+			each(acceptedByUri.values(), bucket => {
 				sortAndValidateTextEdits(bucket.edits);
-			}
+			});
 
 			const referenceEdits: RenameReferenceEdit[] = [];
-			for (const [uri, bucket] of acceptedByUri) {
+			each(acceptedByUri, ([uri, bucket]) => {
 				const filePath = uriToFile(uri);
 				referenceEdits.push({ filePath, edits: bucket.edits });
 				const rel = formatPathRelativeToCwd(filePath, this.session.cwd);
@@ -1146,7 +1182,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 						`lsp rename_file: discarded ${bucket.discarded} overlapping edit(s) from ${others} on ${rel}; kept ${bucket.primaryServer}`,
 					);
 				}
-			}
+			});
 
 			// Apply the reference edits and move as one unit: a failed move rolls
 			// the reference edits back so the source, destination, and every
@@ -1154,15 +1190,15 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 			await applyEditsThenRename(referenceEdits, renameSource, renameDest, this.session.recordFileChange);
 			summary.push(`  Renamed ${sourceLabel} → ${destLabel}`);
 
-			for (const [serverName, serverConfig] of servers) {
+			await eachAsync(servers, async ([serverName, serverConfig]) => {
 				try {
 					const client = await getOrCreateClient(serverConfig, this.session.cwd, undefined, signal);
-					for (const { oldUri } of pairs) {
+					await eachAsync(pairs, async ({ oldUri }) => {
 						if (client.openFiles.has(oldUri)) {
 							await sendNotification(client, "textDocument/didClose", { textDocument: { uri: oldUri } }, signal);
 							client.openFiles.delete(oldUri);
 						}
-					}
+					});
 					await sendNotification(client, "workspace/didRenameFiles", lspParams, signal);
 				} catch (err) {
 					if (err instanceof ToolAbortError || signal?.aborted) {
@@ -1171,7 +1207,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 					const msg = err instanceof Error ? err.message : String(err);
 					serverNotes.push(`  ${serverName}: ${msg}`);
 				}
-			}
+			});
 
 			if (serverNotes.length > 0) {
 				summary.push("  Server notes:");
@@ -1214,7 +1250,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 
 			const sections: string[] = [];
 			const respondingServers = new Set<string>();
-			for (const [serverName, serverConfig] of serverList) {
+			await eachAsync(serverList, async ([serverName, serverConfig]) => {
 				throwIfAborted(signal);
 				try {
 					const client = await getOrCreateClient(serverConfig, this.session.cwd, undefined, signal);
@@ -1229,7 +1265,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 					const msg = err instanceof Error ? err.message : String(err);
 					sections.push(`${serverName}: failed to start (${msg})`);
 				}
-			}
+			});
 
 			return {
 				content: [{ type: "text", text: sections.join("\n") }],
@@ -1383,7 +1419,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 			const serverFailures: string[] = [];
 			const workspaceSymbolProvider = { capability: "workspaceSymbolProvider", method: "workspace/symbol" };
 			const nonProviders: string[] = [];
-			for (const [workspaceServerName, workspaceServerConfig] of servers) {
+			await eachAsync(servers, async ([workspaceServerName, workspaceServerConfig]) => {
 				throwIfAborted(signal);
 				try {
 					const workspaceClient = await getOrCreateClient(
@@ -1394,7 +1430,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 					);
 					if (!clientServes(workspaceClient, workspaceSymbolProvider)) {
 						nonProviders.push(workspaceServerName);
-						continue;
+						return;
 					}
 					// Results point into every open document, so sync those edited outside OMP first.
 					await reconcileOpenFilesFromDisk(workspaceClient, signal, undefined, "close");
@@ -1415,7 +1451,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 					const message = replaceTabs(err instanceof Error ? err.message : String(err));
 					serverFailures.push(`  ${workspaceServerName}: ${message}`);
 				}
-			}
+			});
 			const serverFailureSection =
 				serverFailures.length > 0 ? `\nServer failures:\n${serverFailures.join("\n")}` : "";
 			if (respondingServers.size === 0) {
@@ -1502,7 +1538,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 			if (stopped.length > 0) {
 				outputs.push(`Stopped ${stopped.length} server(s) with superseded configuration: ${stopped.join(", ")}`);
 			}
-			for (const [workspaceServerName, workspaceServerConfig] of servers) {
+			await eachAsync(servers, async ([workspaceServerName, workspaceServerConfig]) => {
 				throwIfAborted(signal);
 				clearInitializationFailure(workspaceServerConfig, this.session.cwd);
 				try {
@@ -1521,7 +1557,7 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 					const errorMessage = err instanceof Error ? err.message : String(err);
 					outputs.push(`Failed to reload ${workspaceServerName}: ${errorMessage}`);
 				}
-			}
+			});
 			return {
 				content: [{ type: "text", text: outputs.join("\n") }],
 				details: {
@@ -1729,31 +1765,36 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 					break;
 				}
 				case "references": {
-					let result: Location[] | null = null;
-					for (let attempt = 0; attempt <= REFERENCES_RETRY_COUNT; attempt++) {
-						result = (await sendRequest(
-							client,
-							"textDocument/references",
-							{
-								textDocument: { uri },
-								position,
-								context: { includeDeclaration: true },
-							},
-							signal,
-						)) as Location[] | null;
+					let result = null as Location[] | null;
+					await iterateAsync(
+						0 as number,
+						attempt => attempt <= REFERENCES_RETRY_COUNT,
+						attempt => attempt + 1,
+						async (attempt: number) => {
+							result = (await sendRequest(
+								client,
+								"textDocument/references",
+								{
+									textDocument: { uri },
+									position,
+									context: { includeDeclaration: true },
+								},
+								signal,
+							)) as Location[] | null;
 
-						const locations = result ?? [];
-						if (!isProjectAwareLspServer(serverConfig) || attempt === REFERENCES_RETRY_COUNT) {
-							break;
-						}
-						if (locations.length > 0 && !isOnlyQueriedDeclaration(locations, uri, position)) {
-							break;
-						}
+							const locations = result ?? [];
+							if (!isProjectAwareLspServer(serverConfig) || attempt === REFERENCES_RETRY_COUNT) {
+								return BREAK;
+							}
+							if (locations.length > 0 && !isOnlyQueriedDeclaration(locations, uri, position)) {
+								return BREAK;
+							}
 
-						await waitForProjectLoaded(client, signal);
-						throwIfAborted(signal);
-						await untilAborted(signal, () => Bun.sleep(REFERENCES_RETRY_DELAY_MS));
-					}
+							await waitForProjectLoaded(client, signal);
+							throwIfAborted(signal);
+							await untilAborted(signal, () => Bun.sleep(REFERENCES_RETRY_DELAY_MS));
+						},
+					);
 
 					if (!result || result.length === 0) {
 						output = "No references found";
@@ -2022,8 +2063,8 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 					// Ranges for a file the server does not have open come from its index, which
 					// may predate an edit made outside OMP. Open those files and ask again until
 					// every edited file's ranges are computed against its disk text.
-					let result: WorkspaceEdit | null;
-					do {
+					let result!: WorkspaceEdit | null;
+					await unfoldAsync(async () => {
 						result = (await sendRequest(
 							client,
 							"textDocument/rename",
@@ -2034,7 +2075,9 @@ export class LspTool implements AgentTool<typeof lspSchema, LspToolDetails, Them
 							},
 							signal,
 						)) as WorkspaceEdit | null;
-					} while (result && (await openEditedDocuments(client, result, signal)));
+
+						if (!(result && (await openEditedDocuments(client, result, signal)))) return BREAK;
+					});
 
 					if (!result) {
 						output = "Rename returned no edits";

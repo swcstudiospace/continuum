@@ -8,6 +8,7 @@ import changelogUserPrompt from "../../commit/prompts/changelog-user.md" with { 
 import type { ChangelogGenerationResult } from "../../commit/types";
 import { toReasoningEffort } from "../../thinking/levels";
 import { extractTextContent, extractToolCall, parseJsonPayload } from "../utils";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 // Build the changelog entry schema with arktype
 // Each category maps to an optional array of strings
@@ -93,19 +94,19 @@ function parseChangelogResponse(message: AssistantMessage): ChangelogGenerationR
 
 function dedupeEntries(entries: Record<string, string[]>): Record<string, string[]> {
 	const result: Record<string, string[]> = {};
-	for (const [category, values] of Object.entries(entries)) {
+	each(Object.entries(entries), ([category, values]) => {
 		const seen = new Set<string>();
 		const cleaned: string[] = [];
-		for (const value of values) {
+		each(values, value => {
 			const trimmed = value.trim().replace(/\.$/, "");
 			const key = trimmed.toLowerCase();
-			if (!trimmed || seen.has(key)) continue;
+			if (!trimmed || seen.has(key)) return;
 			seen.add(key);
 			cleaned.push(trimmed);
-		}
+		});
 		if (cleaned.length > 0) {
 			result[category] = cleaned;
 		}
-	}
+	});
 	return result;
 }

@@ -4,6 +4,8 @@
  */
 
 /** A line of earlier shaping (fold, gap, dump marker, note): cheap and says what is where, so never hidden or collapsed. */
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 export const MARKER = /^\s*(?:↺ :\d+-\d+\b|… \[|…\[|\[(?:display only|exit code|outline|cut|uniform)|\(\d+ rows\))/;
 
 /** Lines shorter than this (normalised) are too generic to count as already seen, or as hidden by a cut. */
@@ -36,8 +38,12 @@ const STOP = new Set(
 export function words(text: string): Set<string> {
 	const out = new Set<string>();
 	const lower = text.toLowerCase();
-	for (const w of lower.match(/[a-z_][a-z0-9_]{3,}/g) ?? []) if (!STOP.has(w)) out.add(w);
-	for (const w of lower.match(/[a-z0-9_]+(?:[:./-][a-z0-9_]+)+/g) ?? []) if (w.length >= 4) out.add(w);
+	each(lower.match(/[a-z_][a-z0-9_]{3,}/g) ?? [], w => {
+		if (!STOP.has(w)) out.add(w);
+	});
+	each(lower.match(/[a-z0-9_]+(?:[:./-][a-z0-9_]+)+/g) ?? [], w => {
+		if (w.length >= 4) out.add(w);
+	});
 	return out;
 }
 
@@ -48,6 +54,21 @@ export function identifiers(text: string): string[] {
 
 /** Leading whitespace of the first non-blank line of `lines` ("" when all are blank). */
 export function indentOfFirst(lines: readonly string[], from = 0, to = lines.length): string {
-	for (let i = from; i < to; i++) if (lines[i].trim()) return /^\s*/.exec(lines[i])?.[0] ?? "";
+	{
+		let cursor = from;
+		const spin = (i: number, budget: number): Returned<string> | Break | undefined => {
+			if (!(i < to)) return BREAK;
+			if (lines[i].trim()) return returning(/^\s*/.exec(lines[i])?.[0] ?? "");
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
+	}
 	return "";
 }

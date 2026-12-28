@@ -39,6 +39,7 @@ import {
 import { ToolError } from "../tools/tool-errors";
 import { withBridgeTimeoutPause } from "./bridge-timeout";
 import { type EvalCompletionBridgeOptions, evalRequestSlots } from "./completion-bridge";
+import { type Returned, each, first, forInKeys, iterateAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Synthetic bridge name reserved for the `judge()` helper across both runtimes. */
 export const EVAL_JUDGMENT_BRIDGE_NAME = "__judge__";
@@ -62,53 +63,58 @@ export async function loadEvalJudgmentImages(value: unknown, cwd: string): Promi
 	if (!Array.isArray(value)) throw invalidImage("images must be an array of paths or image attachments");
 
 	const images: ImageContent[] = [];
-	for (let index = 0; index < value.length; index++) {
-		const source = value[index];
-		let loaded: LoadedImageInput | null | undefined;
-		let detail: ImageContent["detail"];
-		if (typeof source === "string") {
-			if (source.length === 0) throw invalidImage(`images[${index}] path must not be empty`);
-			try {
-				loaded =
-					(await loadSvgImageInput({ path: source, cwd, autoResize: false })) ??
-					(await loadImageInput({ path: source, cwd, autoResize: false }));
-			} catch (error) {
-				throw invalidImage(
-					`images[${index}] path ${JSON.stringify(source)} could not be loaded: ${error instanceof Error ? error.message : String(error)}`,
-				);
+	await iterateAsync(
+		0 as number,
+		index => index < value.length,
+		index => index + 1,
+		async (index: number) => {
+			const source = value[index];
+			let loaded: LoadedImageInput | null | undefined;
+			let detail: ImageContent["detail"];
+			if (typeof source === "string") {
+				if (source.length === 0) throw invalidImage(`images[${index}] path must not be empty`);
+				try {
+					loaded =
+						(await loadSvgImageInput({ path: source, cwd, autoResize: false })) ??
+						(await loadImageInput({ path: source, cwd, autoResize: false }));
+				} catch (error) {
+					throw invalidImage(
+						`images[${index}] path ${JSON.stringify(source)} could not be loaded: ${error instanceof Error ? error.message : String(error)}`,
+					);
+				}
+				if (!loaded) throw invalidImage(`images[${index}] path ${JSON.stringify(source)} is not a supported image`);
+			} else {
+				if (!isEmbeddedImageContent(source)) {
+					throw invalidImage(
+						`images[${index}] must be a local path or { type: "image", data, mimeType, detail? } with valid base64 data, an image MIME type, and detail auto, low, high, or original`,
+					);
+				}
+				detail = source.detail;
+				try {
+					loaded = await loadImageAttachmentInput({
+						image: { type: "image", data: source.data, mimeType: source.mimeType },
+						label: `eval-${index}`,
+						uri: "eval image attachment",
+						autoResize: false,
+					});
+				} catch (error) {
+					throw invalidImage(
+						`images[${index}] attachment could not be loaded: ${error instanceof Error ? error.message : String(error)}`,
+					);
+				}
+				if (!loaded)
+					throw invalidImage(
+						`images[${index}] attachment has unsupported MIME type ${JSON.stringify(source.mimeType)}`,
+					);
 			}
-			if (!loaded) throw invalidImage(`images[${index}] path ${JSON.stringify(source)} is not a supported image`);
-		} else {
-			if (!isEmbeddedImageContent(source)) {
-				throw invalidImage(
-					`images[${index}] must be a local path or { type: "image", data, mimeType, detail? } with valid base64 data, an image MIME type, and detail auto, low, high, or original`,
-				);
-			}
-			detail = source.detail;
-			try {
-				loaded = await loadImageAttachmentInput({
-					image: { type: "image", data: source.data, mimeType: source.mimeType },
-					label: `eval-${index}`,
-					uri: "eval image attachment",
-					autoResize: false,
-				});
-			} catch (error) {
-				throw invalidImage(
-					`images[${index}] attachment could not be loaded: ${error instanceof Error ? error.message : String(error)}`,
-				);
-			}
-			if (!loaded)
-				throw invalidImage(
-					`images[${index}] attachment has unsupported MIME type ${JSON.stringify(source.mimeType)}`,
-				);
-		}
-		images.push({
-			type: "image",
-			data: loaded.data,
-			mimeType: loaded.mimeType,
-			...(detail === undefined ? {} : { detail }),
-		});
-	}
+			images.push({
+				type: "image",
+				data: loaded.data,
+				mimeType: loaded.mimeType,
+				...(detail === undefined ? {} : { detail }),
+			});
+		},
+	);
 	return images.length > 0 ? images : undefined;
 }
 
@@ -126,8 +132,11 @@ function isJsonValue(value: unknown): value is JsonValue {
 			if (value === null) return true;
 			if (Array.isArray(value)) return value.every(isJsonValue);
 			if (!isRecord(value)) return false;
-			for (const key in value) {
-				if (!isJsonValue(value[key])) return false;
+			{
+				const walked = first(forInKeys(value), (key): Returned<boolean> | undefined => {
+					if (!isJsonValue(value[key])) return returning(false);
+				});
+				if (walked) return walked.value;
 			}
 			return true;
 		default:
@@ -157,14 +166,15 @@ function parseChoice(id: string, value: Record<string, unknown>): ChoiceQuestion
 	if (!isRecord(value.criteria)) throw invalid(`choice question "${id}" needs criteria: { label: rubric | null }`);
 	const criteria: Record<string, string | null> = {};
 	let options = 0;
-	for (const label in value.criteria) {
-		const rubric = value.criteria[label];
+	const rubrics = value.criteria;
+	each(forInKeys(rubrics), label => {
+		const rubric = rubrics[label];
 		if (rubric !== null && typeof rubric !== "string") {
 			throw invalid(`choice question "${id}" criteria "${label}" must be a string or null`);
 		}
 		criteria[label] = rubric;
 		options++;
-	}
+	});
 	if (options < 2) throw invalid(`choice question "${id}" needs at least two options`);
 	return { type: "choice", instructions, criteria };
 }
@@ -175,12 +185,13 @@ function parseBool(id: string, value: Record<string, unknown>): NoulQuestion {
 	if (!isRecord(value.criteria))
 		throw invalid(`bool question "${id}" criteria must be { true?: string, false?: string }`);
 	const criteria: NonNullable<NoulQuestion["criteria"]> = {};
-	for (const side of ["true", "false"] as const) {
-		const description = value.criteria[side];
-		if (description === undefined) continue;
+	const rubrics = value.criteria;
+	each(["true", "false"] as const, side => {
+		const description = rubrics[side];
+		if (description === undefined) return;
 		if (typeof description !== "string") throw invalid(`bool question "${id}" criteria.${side} must be a string`);
 		criteria[side] = description;
-	}
+	});
 	return { type: "noul", instructions, criteria };
 }
 
@@ -225,10 +236,10 @@ export function parseQuestions(value: unknown): Record<string, Question> {
 	if (!isRecord(value)) throw invalid("questions must be an object keyed by question id");
 	const questions: Record<string, Question> = idMap();
 	let count = 0;
-	for (const id in value) {
+	each(forInKeys(value), id => {
 		questions[id] = parseQuestion(id, value[id]);
 		count++;
-	}
+	});
 	if (count === 0) throw invalid("questions must contain at least one question");
 	return questions;
 }
@@ -236,10 +247,10 @@ export function parseQuestions(value: unknown): Record<string, Question> {
 /** Shape a library judgment result into the cell-facing answers and backend label. */
 export function toEvalJudgmentResult(result: JudgmentResult<Questions>): EvalJudgmentResult {
 	const answers: Record<string, CellAnswer> = idMap();
-	for (const id in result.answers) {
+	each(forInKeys(result.answers), id => {
 		const answer = result.answers[id];
 		answers[id] = answer.type === "noul" ? { type: "bool", bool: answer.noul } : answer;
-	}
+	});
 	return { answers, model: `${result.provider}/${result.model}` };
 }
 

@@ -55,6 +55,7 @@ import {
 	cfgProvidersWebSearchProviderChoice,
 	cfgProvidersWebSearchTimeoutSeconds,
 } from "../../session/settings";
+import { type Returned, each, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Web search tool parameters schema */
 export const webSearchSchema = type({
@@ -92,10 +93,10 @@ function searchFamilyOf(model: Model<Api>): string | undefined {
 function webChainFamilies(activeSettings: Settings, modelRegistry: ModelRegistry): string[] {
 	const chain = resolveRoleChain("web", activeSettings, roleCandidatePool("web", activeSettings, modelRegistry));
 	const families = new Set<string>();
-	for (const candidate of chain) {
+	each(chain, candidate => {
 		const family = searchFamilyOf(candidate.model);
 		if (family) families.add(family);
-	}
+	});
 	return [...families];
 }
 
@@ -129,9 +130,9 @@ function formatForLLM(
 	snippets?: readonly (string | undefined)[],
 ): string {
 	const parts: string[] = [];
-	for (const note of notes) {
+	each(notes, note => {
 		parts.push(`Note: ${note}`);
-	}
+	});
 
 	if (response.answer) {
 		parts.push(response.answer);
@@ -141,45 +142,45 @@ function formatForLLM(
 		}
 	}
 
-	for (const [i, src] of response.sources.entries()) {
+	each(response.sources.entries(), ([i, src]) => {
 		const age = formatAge(src.ageSeconds) || src.publishedDate;
 		const agePart = age ? ` (${age})` : "";
 		parts.push(`[${i + 1}] ${src.title}${agePart}\n    ${src.url}`);
 		const passages = snippets?.[i];
 		if (passages) {
 			parts.push(`    ${passages}`);
-			continue;
+			return;
 		}
 		if (src.snippet) {
 			parts.push(`    ${truncate(src.snippet, SNIPPET_CHARS)}`);
 		}
-	}
+	});
 
 	if (response.citations && response.citations.length > 0) {
 		parts.push("\n## Citations");
 		parts.push(formatCount("citation", response.citations.length));
-		for (const [i, citation] of response.citations.entries()) {
+		each(response.citations.entries(), ([i, citation]) => {
 			const title = citation.title || citation.url;
 			parts.push(`[${i + 1}] ${title}\n    ${citation.url}`);
 			if (citation.citedText) {
 				parts.push(`    ${truncate(citation.citedText, 240)}`);
 			}
-		}
+		});
 	}
 
 	if (response.relatedQuestions && response.relatedQuestions.length > 0) {
 		parts.push("\n## Related");
 		parts.push(formatCount("question", response.relatedQuestions.length));
-		for (const q of response.relatedQuestions) {
+		each(response.relatedQuestions, q => {
 			parts.push(`- ${q}`);
-		}
+		});
 	}
 
 	if (response.searchQueries && response.searchQueries.length > 0) {
 		parts.push(`Search queries: ${response.searchQueries.length}`);
-		for (const query of response.searchQueries.slice(0, 3)) {
+		each(response.searchQueries.slice(0, 3), query => {
 			parts.push(`- ${truncate(query, 120)}`);
-		}
+		});
 	}
 
 	return parts.join("\n");
@@ -417,183 +418,198 @@ async function executeSearch(
 	const scopeMisses: { provider: SearchProvider; error: SearchProviderError }[] = [];
 	// The tool result holds the text; this is the only place a search's tokens reach session totals.
 	const journal = journalCompletion(options.usageLedger, { purpose: "web-search", usageOnly: true });
-	for (const candidate of expanded) {
-		if (offline && !offlineEligible(candidate.model, options.sessionModel)) continue;
-		let provider: SearchProvider | undefined;
-		const candidateMeta = { id: candidate.model.id, label: candidate.model.name };
-		lastProvider = candidateMeta;
-		const engineKey = `${candidate.model.provider}/${candidate.model.id}`;
-		const cooldownEnds = rateLimitedUntil.get(engineKey);
-		// Only a one-shot CLI selector retries an engine inside its rate-limit cooldown.
-		if (cooldownEnds !== undefined && selector === undefined) {
-			if (cooldownEnds > Date.now()) {
-				const minutes = RATE_LIMIT_COOLDOWN_MS / 60_000;
-				failures.push({
-					provider: candidateMeta,
-					error: new Error(`skipped: rate-limited (429) within the last ${minutes} minutes`),
-				});
-				continue;
-			}
-			rateLimitedUntil.delete(engineKey);
-		}
-		try {
-			const model = candidate.model;
-			if (isHostedPlaceholder(model)) {
-				if (!candidate.explicit) continue;
-				throw new Error("The session model has no web search grounding.");
-			}
-			if (modelKind(model) === "search") {
-				provider = await getSearchProvider(model.id);
-			} else if (model.webSearch) {
-				provider = await getGroundedSearchProvider(model.webSearch);
-			} else {
-				throw new Error(`Model ${model.provider}/${model.id} does not support web search`);
-			}
-			if (!keylessAllowed && (await provider.isKeyless(authStorage, model))) {
-				keylessSkipped = true;
-				continue;
-			}
-			lastProvider = provider;
-			// An extension may own the request for its provider's grounded models: it can search wherever that provider
-			// has a credential, whatever api the grounding backend itself serves. Standalone engines (`web/*`) keep their
-			// own backend checks.
-			const extensionSearch = modelRegistry.getProviderWebSearch(model.provider);
-			const available =
-				extensionSearch && modelKind(model) !== "search"
-					? authStorage.keys.source(model.provider) !== undefined
-					: candidate.explicit
-						? await provider.isExplicitlyAvailable(authStorage, model)
-						: await provider.isAvailable(authStorage, model);
-			if (!available && !candidate.explicit) continue;
-			if (!available && candidate.explicit) {
-				throw new SearchProviderError(
-					provider.id,
-					`${provider.label} web search is unavailable. Configure its credentials or select the automatic provider chain.`,
-				);
-			}
-			availableProviderCount++;
-			lastProvider = provider;
-
-			const sentAt = Date.now();
-			const searchParams: SearchParams = {
-				query: params.query,
-				parsedQuery,
-				limit: params.limit,
-				recency: params.recency,
-				systemPrompt: webSearchSystemPrompt,
-				maxOutputTokens: params.max_tokens,
-				numSearchResults: params.num_search_results,
-				temperature: params.temperature,
-				signal,
-				timeoutMs,
-				authStorage,
-				model,
-				thinkingLevel: candidate.thinkingLevel,
-				modelRegistry,
-				explicit: candidate.explicit,
-				keylessAllowed,
-				sessionId,
-			};
-			const response = await (extensionSearch ? extensionSearch(searchParams) : provider.search(searchParams));
-			// Before any rejection below: a response a later check discards was still billed.
-			const billed = searchUsageMessage(model, response, Date.now() - sentAt);
-			if (billed) journal?.(billed);
-
-			// A host that silently drops the hosted search tool still answers from the
-			// model's weights; without sources that answer is not a search result.
-			if (modelKind(model) !== "search" && response.sources.length === 0 && !response.citations?.length) {
-				throw new SearchProviderError(
-					provider.id,
-					`${provider.label} returned no sources; ${model.provider}/${model.id} may not support hosted web search.`,
-					204,
-				);
-			}
-
-			// Constraint pass over whatever the provider returned: enforce the
-			// directives the provider could not (or only partially) honor natively.
-			// Scope directives (site:/inurl:/exclusions) hold even when nothing is
-			// left, and also filter citations; intitle:/filetype:/date relax when they
-			// would wipe out every result. Answer text cannot be filtered, so it is
-			// flagged when sources it may draw on were removed.
-			let finalResponse = response;
-			const constraintNotes: string[] = [];
-			if (parsedQuery.hasConstraints && (response.sources.length > 0 || response.citations?.length)) {
-				const filtered = applyQueryConstraints(response.sources, parsedQuery);
-				const citations = scope ? response.citations?.filter(scope.matches) : response.citations;
-				if (filtered.sources.length !== response.sources.length || citations !== response.citations) {
-					finalResponse = {
-						...response,
-						sources: filtered.sources,
-						...(citations === undefined ? {} : { citations }),
-					};
-				}
-				for (const label of filtered.dropped) {
-					constraintNotes.push(`no results matched \`${label}\`; the constraint was relaxed`);
-				}
-				if (scope) {
-					if (filtered.sources.length === 0 && !citations?.length) {
-						const miss = {
-							provider,
-							error: new SearchProviderError(provider.id, `no results inside \`${scope.label}\``, 204),
-						};
-						failures.push(miss);
-						scopeMisses.push(miss);
-						continue;
+	{
+		const walked = await firstAsync(
+			expanded,
+			async (
+				candidate,
+			): Promise<
+				Returned<{ content: Array<{ type: "text"; text: string }>; details: SearchResultDetails }> | undefined
+			> => {
+				if (offline && !offlineEligible(candidate.model, options.sessionModel)) return;
+				let provider: SearchProvider | undefined;
+				const candidateMeta = { id: candidate.model.id, label: candidate.model.name };
+				lastProvider = candidateMeta;
+				const engineKey = `${candidate.model.provider}/${candidate.model.id}`;
+				const cooldownEnds = rateLimitedUntil.get(engineKey);
+				// Only a one-shot CLI selector retries an engine inside its rate-limit cooldown.
+				if (cooldownEnds !== undefined && selector === undefined) {
+					if (cooldownEnds > Date.now()) {
+						const minutes = RATE_LIMIT_COOLDOWN_MS / 60_000;
+						failures.push({
+							provider: candidateMeta,
+							error: new Error(`skipped: rate-limited (429) within the last ${minutes} minutes`),
+						});
+						return;
 					}
-					const offScope =
-						response.sources.filter(source => !scope.matches(source)).length +
-						(response.citations?.length ?? 0) -
-						(citations?.length ?? 0);
-					if (response.answer?.trim() && offScope > 0) {
-						constraintNotes.push(
-							`removed ${formatCount("source", offScope)} outside \`${scope.label}\`; the answer text is unfiltered and may draw on them`,
+					rateLimitedUntil.delete(engineKey);
+				}
+				try {
+					const model = candidate.model;
+					if (isHostedPlaceholder(model)) {
+						if (!candidate.explicit) return;
+						throw new Error("The session model has no web search grounding.");
+					}
+					if (modelKind(model) === "search") {
+						provider = await getSearchProvider(model.id);
+					} else if (model.webSearch) {
+						provider = await getGroundedSearchProvider(model.webSearch);
+					} else {
+						throw new Error(`Model ${model.provider}/${model.id} does not support web search`);
+					}
+					if (!keylessAllowed && (await provider.isKeyless(authStorage, model))) {
+						keylessSkipped = true;
+						return;
+					}
+					lastProvider = provider;
+					// An extension may own the request for its provider's grounded models: it can search wherever that provider
+					// has a credential, whatever api the grounding backend itself serves. Standalone engines (`web/*`) keep their
+					// own backend checks.
+					const extensionSearch = modelRegistry.getProviderWebSearch(model.provider);
+					const available =
+						extensionSearch && modelKind(model) !== "search"
+							? authStorage.keys.source(model.provider) !== undefined
+							: candidate.explicit
+								? await provider.isExplicitlyAvailable(authStorage, model)
+								: await provider.isAvailable(authStorage, model);
+					if (!available && !candidate.explicit) return;
+					if (!available && candidate.explicit) {
+						throw new SearchProviderError(
+							provider.id,
+							`${provider.label} web search is unavailable. Configure its credentials or select the automatic provider chain.`,
 						);
 					}
+					availableProviderCount++;
+					lastProvider = provider;
+
+					const sentAt = Date.now();
+					const searchParams: SearchParams = {
+						query: params.query,
+						parsedQuery,
+						limit: params.limit,
+						recency: params.recency,
+						systemPrompt: webSearchSystemPrompt,
+						maxOutputTokens: params.max_tokens,
+						numSearchResults: params.num_search_results,
+						temperature: params.temperature,
+						signal,
+						timeoutMs,
+						authStorage,
+						model,
+						thinkingLevel: candidate.thinkingLevel,
+						modelRegistry,
+						explicit: candidate.explicit,
+						keylessAllowed,
+						sessionId,
+					};
+					const response = await (extensionSearch ? extensionSearch(searchParams) : provider.search(searchParams));
+					// Before any rejection below: a response a later check discards was still billed.
+					const billed = searchUsageMessage(model, response, Date.now() - sentAt);
+					if (billed) journal?.(billed);
+
+					// A host that silently drops the hosted search tool still answers from the
+					// model's weights; without sources that answer is not a search result.
+					if (modelKind(model) !== "search" && response.sources.length === 0 && !response.citations?.length) {
+						throw new SearchProviderError(
+							provider.id,
+							`${provider.label} returned no sources; ${model.provider}/${model.id} may not support hosted web search.`,
+							204,
+						);
+					}
+
+					// Constraint pass over whatever the provider returned: enforce the
+					// directives the provider could not (or only partially) honor natively.
+					// Scope directives (site:/inurl:/exclusions) hold even when nothing is
+					// left, and also filter citations; intitle:/filetype:/date relax when they
+					// would wipe out every result. Answer text cannot be filtered, so it is
+					// flagged when sources it may draw on were removed.
+					let finalResponse = response;
+					const constraintNotes: string[] = [];
+					if (parsedQuery.hasConstraints && (response.sources.length > 0 || response.citations?.length)) {
+						const filtered = applyQueryConstraints(response.sources, parsedQuery);
+						const citations = scope ? response.citations?.filter(scope.matches) : response.citations;
+						if (filtered.sources.length !== response.sources.length || citations !== response.citations) {
+							finalResponse = {
+								...response,
+								sources: filtered.sources,
+								...(citations === undefined ? {} : { citations }),
+							};
+						}
+						each(filtered.dropped, label => {
+							constraintNotes.push(`no results matched \`${label}\`; the constraint was relaxed`);
+						});
+						if (scope) {
+							if (filtered.sources.length === 0 && !citations?.length) {
+								const miss = {
+									provider,
+									error: new SearchProviderError(provider.id, `no results inside \`${scope.label}\``, 204),
+								};
+								failures.push(miss);
+								scopeMisses.push(miss);
+								return;
+							}
+							const offScope =
+								response.sources.filter(source => !scope.matches(source)).length +
+								(response.citations?.length ?? 0) -
+								(citations?.length ?? 0);
+							if (response.answer?.trim() && offScope > 0) {
+								constraintNotes.push(
+									`removed ${formatCount("source", offScope)} outside \`${scope.label}\`; the answer text is unfiltered and may draw on them`,
+								);
+							}
+						}
+					}
+					if (modelKind(model) !== "search" && finalResponse.answer?.trim()) {
+						constraintNotes.unshift(
+							`synthesized answer by ${model.provider}/${model.id} hosted search, not a result list; check claims against the cited sources`,
+						);
+					}
+
+					if (!hasRenderableSearchContent(finalResponse)) {
+						throw new SearchProviderError(
+							provider.id,
+							`${provider.label} returned no renderable search content.`,
+							204,
+						);
+					}
+
+					const failed = failureDetails(failures);
+					const notes = [...fallbackNotes(failed, provider), ...constraintNotes];
+					const render = (snippets?: readonly (string | undefined)[]) =>
+						formatForLLM(finalResponse, notes, snippets);
+					const ranked = await rankSnippets(
+						options.spotlight,
+						toolCallId,
+						params,
+						finalResponse.sources,
+						render,
+						signal,
+					);
+
+					return returning({
+						content: [{ type: "text" as const, text: ranked?.text ?? render() }],
+						details: {
+							response: finalResponse,
+							...(failed.length > 0 ? { failures: failed } : {}),
+							...(ranked ? { spotlight: ranked.spotlight } : {}),
+						},
+					});
+				} catch (error) {
+					// Surface user-initiated cancellation immediately so the session sees
+					// a clean abort instead of a generic "all providers failed" message.
+					// Without this, an AbortError from `fetch()` is treated as a provider
+					// failure and the loop falls through to the next provider (or to the
+					// summary error), masking the cancellation.
+					throwIfAborted(signal);
+					failedResponseProvider = provider?.id ?? "none";
+					failures.push({ provider: provider ?? candidateMeta, error });
+					if (error instanceof SearchProviderError && error.status === 429) {
+						rateLimitedUntil.set(engineKey, Date.now() + RATE_LIMIT_COOLDOWN_MS);
+					}
 				}
-			}
-			if (modelKind(model) !== "search" && finalResponse.answer?.trim()) {
-				constraintNotes.unshift(
-					`synthesized answer by ${model.provider}/${model.id} hosted search, not a result list; check claims against the cited sources`,
-				);
-			}
-
-			if (!hasRenderableSearchContent(finalResponse)) {
-				throw new SearchProviderError(provider.id, `${provider.label} returned no renderable search content.`, 204);
-			}
-
-			const failed = failureDetails(failures);
-			const notes = [...fallbackNotes(failed, provider), ...constraintNotes];
-			const render = (snippets?: readonly (string | undefined)[]) => formatForLLM(finalResponse, notes, snippets);
-			const ranked = await rankSnippets(
-				options.spotlight,
-				toolCallId,
-				params,
-				finalResponse.sources,
-				render,
-				signal,
-			);
-
-			return {
-				content: [{ type: "text" as const, text: ranked?.text ?? render() }],
-				details: {
-					response: finalResponse,
-					...(failed.length > 0 ? { failures: failed } : {}),
-					...(ranked ? { spotlight: ranked.spotlight } : {}),
-				},
-			};
-		} catch (error) {
-			// Surface user-initiated cancellation immediately so the session sees
-			// a clean abort instead of a generic "all providers failed" message.
-			// Without this, an AbortError from `fetch()` is treated as a provider
-			// failure and the loop falls through to the next provider (or to the
-			// summary error), masking the cancellation.
-			throwIfAborted(signal);
-			failedResponseProvider = provider?.id ?? "none";
-			failures.push({ provider: provider ?? candidateMeta, error });
-			if (error instanceof SearchProviderError && error.status === 429) {
-				rateLimitedUntil.set(engineKey, Date.now() + RATE_LIMIT_COOLDOWN_MS);
-			}
-		}
+			},
+		);
+		if (walked) return walked.value;
 	}
 
 	if (scope && scopeMisses.length > 0) {

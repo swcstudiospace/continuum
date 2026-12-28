@@ -18,6 +18,7 @@ import {
 } from "./client";
 import { getConfig, getServersForFile, type LspConfig, type LspSourcePolicy } from "./config";
 import type { LspClient, ServerConfig } from "./types";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * LSP actions that do not mutate the workspace or language-server state.
@@ -98,25 +99,36 @@ export async function warmupLspServers(
 		}),
 	);
 
-	for (let i = 0; i < results.length; i++) {
-		const result = results[i];
-		const [name, serverConfig] = lspServers[i];
-		if (result.status === "fulfilled") {
-			servers.push({
-				name: result.value.name,
-				status: "ready",
-				fileTypes: result.value.fileTypes,
-			});
-		} else {
-			const errorMsg = result.reason?.message ?? String(result.reason);
-			logger.warn("LSP server failed to start", { server: name, error: errorMsg });
-			servers.push({
-				name,
-				status: "error",
-				fileTypes: serverConfig.fileTypes,
-				error: errorMsg,
-			});
-		}
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < results.length)) return BREAK;
+			const result = results[i];
+			const [name, serverConfig] = lspServers[i];
+			if (result.status === "fulfilled") {
+				servers.push({
+					name: result.value.name,
+					status: "ready",
+					fileTypes: result.value.fileTypes,
+				});
+			} else {
+				const errorMsg = result.reason?.message ?? String(result.reason);
+				logger.warn("LSP server failed to start", { server: name, error: errorMsg });
+				servers.push({
+					name,
+					status: "error",
+					fileTypes: serverConfig.fileTypes,
+					error: errorMsg,
+				});
+			}
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 
 	return { servers };
@@ -208,13 +220,13 @@ export function splitServers(servers: Array<[string, ServerConfig]>): {
 } {
 	const lspServers: Array<[string, ServerConfig]> = [];
 	const customLinterServers: Array<[string, ServerConfig]> = [];
-	for (const entry of servers) {
+	each(servers, entry => {
 		if (isCustomLinter(entry[1])) {
 			customLinterServers.push(entry);
 		} else {
 			lspServers.push(entry);
 		}
-	}
+	});
 	return { lspServers, customLinterServers };
 }
 

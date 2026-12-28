@@ -13,6 +13,7 @@ import { clampNumResults, dateToAgeSeconds } from "../utils";
 import type { SearchParams } from "./base";
 import { SearchProvider } from "./base";
 import { classifyProviderHttpError, siteHosts, withHardTimeout } from "./utils";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const TAVILY_SEARCH_URL = "https://api.tavily.com/search";
 const DEFAULT_NUM_RESULTS = 5;
@@ -50,9 +51,12 @@ function getErrorMessage(value: unknown): string | null {
 	const record = asRecord(value);
 	if (!record) return null;
 
-	for (const key of ["detail", "error", "message"]) {
-		const message = getErrorMessage(record[key]);
-		if (message) return message;
+	{
+		const walked = first(["detail", "error", "message"], (key): Returned<string | null> | undefined => {
+			const message = getErrorMessage(record[key]);
+			if (message) return returning(message);
+		});
+		if (walked) return walked.value;
 	}
 
 	return null;
@@ -129,9 +133,9 @@ function toSearchResponse(response: TavilySearchResponse, numResults: number): S
 	const sources: SearchSource[] = [];
 
 	if (Array.isArray(response.results)) {
-		for (const value of response.results) {
+		each(response.results, value => {
 			const result = asRecord(value);
-			if (!result || typeof result.url !== "string" || !result.url) continue;
+			if (!result || typeof result.url !== "string" || !result.url) return;
 			const title = typeof result.title === "string" && result.title ? result.title : result.url;
 			const snippet = typeof result.content === "string" ? result.content : undefined;
 			const publishedDate = typeof result.published_date === "string" ? result.published_date : undefined;
@@ -142,7 +146,7 @@ function toSearchResponse(response: TavilySearchResponse, numResults: number): S
 				publishedDate,
 				ageSeconds: dateToAgeSeconds(publishedDate),
 			});
-		}
+		});
 	}
 
 	const answer = typeof response.answer === "string" ? response.answer.trim() || undefined : undefined;

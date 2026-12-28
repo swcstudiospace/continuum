@@ -13,6 +13,7 @@ import { clampNumResults, dateToAgeSeconds } from "../utils";
 import type { SearchParams } from "./base";
 import { SearchProvider } from "./base";
 import { classifyProviderHttpError, readLimitedText, withHardTimeout } from "./utils";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const BRAVE_SEARCH_URL = "https://api.search.brave.com/res/v1/web/search";
 const DEFAULT_NUM_RESULTS = 10;
@@ -103,10 +104,10 @@ function buildSnippet(result: object): string | undefined {
 
 	const extras = "extra_snippets" in result ? result.extra_snippets : undefined;
 	if (Array.isArray(extras)) {
-		for (const value of extras) {
+		each(extras, value => {
 			const snippet = normalizeText(value, 8_000);
 			if (snippet) snippets.add(snippet);
-		}
+		});
 	}
 
 	const combined = [...snippets].join("\n");
@@ -177,10 +178,10 @@ export async function searchBrave(params: BraveSearchParams): Promise<SearchResp
 	});
 	const sources: SearchSource[] = [];
 
-	for (const result of webResults(response)) {
-		if (typeof result !== "object" || result === null) continue;
+	each(webResults(response), result => {
+		if (typeof result !== "object" || result === null) return;
 		const url = normalizeUrl("url" in result ? result.url : undefined);
-		if (!url) continue;
+		if (!url) return;
 		const publishedDate = normalizeText("age" in result ? result.age : undefined, 100);
 		sources.push({
 			title: normalizeText("title" in result ? result.title : undefined, 300) ?? url,
@@ -189,7 +190,7 @@ export async function searchBrave(params: BraveSearchParams): Promise<SearchResp
 			publishedDate,
 			ageSeconds: dateToAgeSeconds(publishedDate),
 		});
-	}
+	});
 
 	return {
 		provider: "brave",

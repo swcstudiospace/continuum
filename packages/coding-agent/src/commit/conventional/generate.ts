@@ -24,6 +24,7 @@ import { renderConventionalPrompt } from "./prompts";
 import { extractScopeCandidates, ScopeAnalyzer } from "./scope";
 import { codePointLength, sliceCodePoints } from "./text";
 import { isPastTenseFirstWord, repairSummaryTense, validateCommitMessage, validateSummaryQuality } from "./validation";
+import { type Break, type Returned, BREAK, first, iterateAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Repository context supplied to analysis and final project-scope validation. */
 export interface ConventionalGenerationContext {
@@ -218,13 +219,18 @@ async function messageFromAnalysis(
 	inference: CommitInference,
 ): Promise<ConventionalCommit> {
 	let summary = analysis.summary ?? "";
-	for (let attempt = 0; attempt < Math.max(1, config.maxRetries); attempt += 1) {
-		if (!summary || attempt > 0) {
-			summary = await generateSummaryFromAnalysis(config, analysis, stat, userContext, inference);
-		}
-		if (validateSummaryQuality(summary, analysis.type, stat).ok) break;
-		summary = "";
-	}
+	await iterateAsync(
+		0 as number,
+		attempt => attempt < Math.max(1, config.maxRetries),
+		attempt => attempt + 1,
+		async (attempt: number) => {
+			if (!summary || attempt > 0) {
+				summary = await generateSummaryFromAnalysis(config, analysis, stat, userContext, inference);
+			}
+			if (validateSummaryQuality(summary, analysis.type, stat).ok) return BREAK;
+			summary = "";
+		},
+	);
 	if (!summary) {
 		summary = fallbackSummary(
 			stat,
@@ -286,19 +292,19 @@ export async function generateSummaryFromAnalysis(
 	let chosen = "";
 	let draft = "";
 	let rejection = "";
-	for (const raw of [generated, analysis.summary ?? ""]) {
+	first([generated, analysis.summary ?? ""], raw => {
 		const candidate = stripTypePrefix(raw).trim();
-		if (!candidate) continue;
+		if (!candidate) return;
 		const accepted = acceptSummary(candidate, analysis.type, stat);
 		if (accepted.summary) {
 			chosen = accepted.summary;
-			break;
+			return BREAK;
 		}
 		if (!draft) {
 			draft = candidate;
 			rejection = accepted.rejection ?? "";
 		}
-	}
+	});
 	if (!chosen && draft) {
 		chosen = await rewriteSummaryForCompliance(config, inference, draft, rejection, analysis.type, chars, stat);
 	}
@@ -366,12 +372,12 @@ function fallbackSummaryForCommit(stat: string, details: readonly string[], comm
 	if (validateSummaryQuality(candidate, commitType, stat).ok) return candidate;
 	const firstDetail = details[0]?.trim().replace(/\.+$/g, "") ?? "";
 	let cleaned = firstDetail || stripTypePrefix(candidate).trim();
-	for (const variant of [commitType, `${commitType}ed`, `${commitType}d`]) {
+	first([commitType, `${commitType}ed`, `${commitType}d`], variant => {
 		if (cleaned.toLowerCase().startsWith(`${variant.toLowerCase()} `)) {
 			cleaned = cleaned.slice(variant.length).trim();
-			break;
+			return BREAK;
 		}
-	}
+	});
 	const verb =
 		(
 			{
@@ -405,38 +411,46 @@ async function validateAndProcess(
 ): Promise<ConventionalGenerationResult> {
 	let current = message;
 	let validationError: string | null = null;
-	for (let attempt = 0; attempt < 3; attempt += 1) {
-		current = postProcessCommitMessage(current, config);
-		if (attempt === 0 && firstLineLength(current) > config.summarySoftLimit) {
-			let summary: string;
-			try {
-				summary = await generateSummaryFromAnalysis(
-					config,
-					conventionalAnalysis({ type: current.type, scope: current.scope, details: detailPoints }),
-					stat,
-					userContext,
-					inference,
-				);
-			} catch {
-				summary = fallbackSummary(stat, detailPoints, "", { limit: config.summaryGuideline });
-			}
-			current = postProcessCommitMessage({ ...current, summary }, config);
-			continue;
-		}
-		let report = validateCommitMessage(current, config, { stat, projectNames });
-		if (report.ok) return { commit: current, validationError: null };
-		if (current.scope && report.errors.some(issue => issue.code === "project_name_scope")) {
-			current = postProcessCommitMessage({ ...current, scope: null }, config);
-			report = validateCommitMessage(current, config, { stat, projectNames });
-			if (report.ok) return { commit: current, validationError: null };
-		}
-		validationError = report.errors.map(issue => issue.message).join("; ");
-		if (attempt < 2) {
-			const summary = fallbackSummary(stat, detailPoints, "", { limit: config.summaryGuideline });
-			current = postProcessCommitMessage({ ...current, summary }, config);
-			continue;
-		}
-		break;
+	{
+		const walked = await iterateAsync(
+			0 as number,
+			attempt => attempt < 3,
+			attempt => attempt + 1,
+			async (attempt: number): Promise<Returned<ConventionalGenerationResult> | Break | undefined> => {
+				current = postProcessCommitMessage(current, config);
+				if (attempt === 0 && firstLineLength(current) > config.summarySoftLimit) {
+					let summary: string;
+					try {
+						summary = await generateSummaryFromAnalysis(
+							config,
+							conventionalAnalysis({ type: current.type, scope: current.scope, details: detailPoints }),
+							stat,
+							userContext,
+							inference,
+						);
+					} catch {
+						summary = fallbackSummary(stat, detailPoints, "", { limit: config.summaryGuideline });
+					}
+					current = postProcessCommitMessage({ ...current, summary }, config);
+					return;
+				}
+				let report = validateCommitMessage(current, config, { stat, projectNames });
+				if (report.ok) return returning({ commit: current, validationError: null });
+				if (current.scope && report.errors.some(issue => issue.code === "project_name_scope")) {
+					current = postProcessCommitMessage({ ...current, scope: null }, config);
+					report = validateCommitMessage(current, config, { stat, projectNames });
+					if (report.ok) return returning({ commit: current, validationError: null });
+				}
+				validationError = report.errors.map(issue => issue.message).join("; ");
+				if (attempt < 2) {
+					const summary = fallbackSummary(stat, detailPoints, "", { limit: config.summaryGuideline });
+					current = postProcessCommitMessage({ ...current, summary }, config);
+					return;
+				}
+				return BREAK;
+			},
+		);
+		if (walked !== undefined && walked !== BREAK) return walked.value;
 	}
 	return { commit: current, validationError };
 }

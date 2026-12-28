@@ -4,6 +4,7 @@ import type { HTTPRequest, HTTPResponse, Page } from "puppeteer-core";
 import { applyStealthPatches, applyViewport, isPuppeteerTimeout } from "../tools/browser/launch";
 import { isNavigatedContextError, readyStateInPage } from "../tools/browser/navigation";
 import { withScratchPage } from "../tools/browser/scratch-page";
+import { type Returned, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const DOCUMENT_SETTLE_MS = 2_000;
 
@@ -38,21 +39,26 @@ async function settledDocument(
 			if (!isPuppeteerTimeout(error)) throw error;
 		}),
 	);
-	for (;;) {
-		const url = page.url();
-		const epoch = revision();
-		if (!pending()) {
-			try {
-				const state = await untilAborted(deadline, () => page.evaluate(readyStateInPage));
-				if (state !== "loading") {
-					const html = await untilAborted(deadline, () => page.content());
-					if (html.length && !pending() && epoch === revision() && url === page.url()) return { html, url };
+	{
+		return (
+			await unfoldAsync(async (): Promise<Returned<Pick<LoadedHtmlPage, "html" | "url">> | undefined> => {
+				const url = page.url();
+				const epoch = revision();
+				if (!pending()) {
+					try {
+						const state = await untilAborted(deadline, () => page.evaluate(readyStateInPage));
+						if (state !== "loading") {
+							const html = await untilAborted(deadline, () => page.content());
+							if (html.length && !pending() && epoch === revision() && url === page.url())
+								return returning({ html, url });
+						}
+					} catch (error) {
+						if (!isNavigatedContextError(error)) throw error;
+					}
 				}
-			} catch (error) {
-				if (!isNavigatedContextError(error)) throw error;
-			}
-		}
-		await sleepLong(50, deadline);
+				await sleepLong(50, deadline);
+			})
+		).value;
 	}
 }
 
@@ -130,20 +136,27 @@ export async function browse(
 
 			const attempts = Math.max(1, hooks.attempts ?? 1);
 			const { ready, afterNavigation } = hooks;
-			for (let attempt = 0; ; attempt++) {
-				if (attempt > 0 && hooks.retryDelayMs) await sleepLong(hooks.retryDelayMs, deadline);
-				const response = await navigate(url);
-				if (afterNavigation) await untilAborted(deadline, () => afterNavigation(activePage, deadline));
-				if (ready) {
-					await untilAborted(deadline, () =>
-						activePage.waitForSelector(ready.selector, { timeout: ready.timeoutMs }).catch(() => null),
-					);
-				}
-				const loaded = {
-					...(await readProviderDocument(activePage, deadline)),
-					status: response?.status() ?? 200,
-				};
-				if (!hooks.shouldFallback?.(loaded) || attempt + 1 >= attempts) return loaded;
+			{
+				let attempt = 0;
+				return (
+					await unfoldAsync(async () => {
+						if (attempt > 0 && hooks.retryDelayMs) await sleepLong(hooks.retryDelayMs, deadline);
+						const response = await navigate(url);
+						if (afterNavigation) await untilAborted(deadline, () => afterNavigation(activePage, deadline));
+						if (ready) {
+							await untilAborted(deadline, () =>
+								activePage.waitForSelector(ready.selector, { timeout: ready.timeoutMs }).catch(() => null),
+							);
+						}
+						const loaded = {
+							...(await readProviderDocument(activePage, deadline)),
+							status: response?.status() ?? 200,
+						};
+						if (!hooks.shouldFallback?.(loaded) || attempt + 1 >= attempts) return returning(loaded);
+
+						attempt++;
+					})
+				).value;
 			}
 		});
 		return {

@@ -6,6 +6,17 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { spillUrlIds } from "@oh-my-pi/pi-utils";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first as firstKernel,
+	forAwait,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Source extensions: code windows outline, and reads of these are "source reads". */
 export const SOURCE_PATH =
@@ -48,20 +59,31 @@ export function segments(command: string): string[] {
 	const out: string[] = [];
 	let quote = "";
 	let start = 0;
-	for (let i = 0; i < command.length; i++) {
-		const ch = command[i];
-		if (quote) {
-			if (ch === quote) quote = "";
-			else if (ch === "\\" && quote === '"') i++;
-			continue;
-		}
-		if (ch === "'" || ch === '"') quote = ch;
-		else if (ch === "\\") i++;
-		else if (ch === ";" || ch === "\n" || ((ch === "&" || ch === "|") && command[i + 1] === ch)) {
-			out.push(command.slice(start, i).trim());
-			if (ch === "&" || ch === "|") i++;
-			start = i + 1;
-		}
+	{
+		let i = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(i < command.length)) return BREAK;
+			const ch = command[i];
+			if (quote) {
+				if (ch === quote) quote = "";
+				else if (ch === "\\" && quote === '"') i++;
+				{
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			if (ch === "'" || ch === '"') quote = ch;
+			else if (ch === "\\") i++;
+			else if (ch === ";" || ch === "\n" || ((ch === "&" || ch === "|") && command[i + 1] === ch)) {
+				out.push(command.slice(start, i).trim());
+				if (ch === "&" || ch === "|") i++;
+				start = i + 1;
+			}
+
+			i++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	out.push(command.slice(start).trim());
 	return out;
@@ -143,10 +165,16 @@ const unquote = (s: string) => s.replace(/^['"]|['"]$/g, "");
 /** sed `-n` script of `a,bp` / `Np` commands joined by `;` → ranges; undefined for anything else. */
 function sedRanges(spec: string): [number, number][] | undefined {
 	const out: [number, number][] = [];
-	for (const part of unquote(spec).split(";").filter(Boolean)) {
-		const m = /^(\d+)(?:,(\d+))?p$/.exec(part.trim());
-		if (!m) return undefined;
-		out.push([Number(m[1]), Number(m[2] ?? m[1])]);
+	{
+		const walked = firstKernel(
+			unquote(spec).split(";").filter(Boolean),
+			(part): Returned<[number, number][] | undefined> | undefined => {
+				const m = /^(\d+)(?:,(\d+))?p$/.exec(part.trim());
+				if (!m) return returning(undefined);
+				out.push([Number(m[1]), Number(m[2] ?? m[1])]);
+			},
+		);
+		if (walked) return walked.value;
 	}
 	return out.length ? out : undefined;
 }
@@ -158,47 +186,49 @@ function sedRanges(spec: string): [number, number][] | undefined {
 export function readTargets(command: string): ReadTarget[] {
 	const cds: string[] = [];
 	const targets: ReadTarget[] = [];
-	for (const seg of segments(command)) {
+	each(segments(command), seg => {
 		const cd = /^cd\s+(\S+)\s*$/.exec(seg);
 		if (cd) {
 			cds.push(unquote(cd[1]));
-			continue;
+			return;
 		}
 		const at = [...cds];
 		let m = /^sed\s+-n\s+(\S+)\s+(\S+)$/.exec(seg);
 		if (m) {
 			const ranges = sedRanges(m[1]);
 			if (ranges) targets.push({ arg: unquote(m[2]), numbered: false, cds: at, ranges });
-			continue;
+			return;
 		}
 		m = /^head\s+(?:-n\s*)?-?(\d+)\s+(\S+)$/.exec(seg);
 		if (m) {
 			targets.push({ arg: unquote(m[2]), numbered: false, cds: at, ranges: [[1, Number(m[1])]] });
-			continue;
+			return;
 		}
 		m = /^(?:nl\s+-ba|cat\s+-n)\s+(\S+)\s*\|\s*sed\s+-n\s+(\S+)$/.exec(seg);
 		if (m) {
 			const ranges = sedRanges(m[2]);
 			if (ranges) targets.push({ arg: unquote(m[1]), numbered: true, cds: at, ranges });
-			continue;
+			return;
 		}
 		m = /^cat\s+(\S+)\s*\|\s*head\s+(?:-n\s*)?-?(\d+)$/.exec(seg);
 		if (m) {
 			targets.push({ arg: unquote(m[1]), numbered: false, cds: at, ranges: [[1, Number(m[2])]] });
-			continue;
+			return;
 		}
 		m = /^cat\s+(\S+)\s*\|\s*sed\s+-n\s+(\S+)$/.exec(seg);
 		if (m) {
 			const ranges = sedRanges(m[2]);
 			if (ranges) targets.push({ arg: unquote(m[1]), numbered: false, cds: at, ranges });
-			continue;
+			return;
 		}
-		if (!WHOLE_READ.test(seg)) continue;
+		if (!WHOLE_READ.test(seg)) return;
 		const parts = seg.split(/\s+/);
-		if (parts[0] === "nl" && !/-ba\b|-b\s+a\b/.test(seg)) continue;
+		if (parts[0] === "nl" && !/-ba\b|-b\s+a\b/.test(seg)) return;
 		const numbered = parts[0] === "nl" || /^-[A-Za-z]*n/.test(parts.find(w => w.startsWith("-")) ?? "");
-		for (const w of parts.slice(1)) if (!w.startsWith("-")) targets.push({ arg: unquote(w), numbered, cds: at });
-	}
+		each(parts.slice(1), w => {
+			if (!w.startsWith("-")) targets.push({ arg: unquote(w), numbered, cds: at });
+		});
+	});
 	return targets;
 }
 
@@ -210,7 +240,9 @@ const expandHome = (p: string) => (p === "~" || p.startsWith("~/") ? path.join(o
  */
 export async function resolveTarget(target: ReadTarget, cwd: string): Promise<string[]> {
 	let dir = cwd;
-	for (const cd of target.cds) dir = path.resolve(dir, expandHome(cd));
+	each(target.cds, cd => {
+		dir = path.resolve(dir, expandHome(cd));
+	});
 	const arg = expandHome(target.arg);
 	let names: string[];
 	if (/[*?[]/.test(arg)) {
@@ -220,23 +252,23 @@ export async function resolveTarget(target: ReadTarget, cwd: string): Promise<st
 		const pattern = parts.slice(first).join("/");
 		names = [];
 		try {
-			for await (const hit of new Bun.Glob(pattern).scan({ cwd: path.resolve(dir, base), onlyFiles: true })) {
+			await forAwait(new Bun.Glob(pattern).scan({ cwd: path.resolve(dir, base), onlyFiles: true }), async hit => {
 				names.push(base === "." ? hit : path.join(base, hit));
-			}
+			});
 		} catch {
 			return [];
 		}
 		names.sort();
 	} else names = [arg];
 	const out: string[] = [];
-	for (const name of names) {
+	await eachAsync(names, async name => {
 		try {
 			const abs = await fs.realpath(path.resolve(dir, name));
 			if ((await fs.stat(abs)).isFile()) out.push(abs);
 		} catch {
 			// A path the command named but that does not exist (or is unreadable) prints nothing to match.
 		}
-	}
+	});
 	return out;
 }
 

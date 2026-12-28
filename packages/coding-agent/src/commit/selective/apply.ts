@@ -13,6 +13,7 @@ import * as vcs from "@oh-my-pi/pi-natives/vcs";
 import { shortenPath } from "../../utils/render-utils";
 import { assertNotColocatedJj, type Draft, type SelectedChange } from "./draft";
 import { formatTextPatch } from "./patch";
+import { eachAsync, iterateAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One selected path's patch, also used to diagnose a conflicting HEAD move. */
 interface PathPatch {
@@ -149,10 +150,10 @@ export async function commitSelection(
 	const gitDir = repo.info().gitDir;
 	const message = composeMessage(request);
 	const patches: PathPatch[] = [];
-	for (const change of changes) {
+	await eachAsync(changes, async change => {
 		const patch = await patchFor(repo, change, context.signal);
 		if (patch) patches.push({ path: change.path, patch });
-	}
+	});
 	if (patches.length === 0 && !allowsNoPatch) throw new Error("The selection matches HEAD; nothing to commit.");
 	if (request.amend && draft.head === null) throw new Error("Nothing to amend: the branch has no commits yet.");
 	const joined = vcs.joinPatches(patches.map(entry => entry.patch));
@@ -164,58 +165,63 @@ export async function commitSelection(
 	/** HEAD the commit was built on; on amend, the commit it replaced. */
 	let base = draft.head;
 	try {
-		for (let attempt = 1; committed === undefined; attempt++) {
-			context.signal?.throwIfAborted();
-			const head = (await repo.headSha(context.signal)) ?? null;
-			// An amend replaces exactly the commit the draft named, never one that landed after it.
-			if (request.amend && head !== draft.head) {
-				throw new Error(
-					`HEAD moved from ${shortSha(draft.head)} to ${shortSha(head)} since the draft; build a new draft to amend ${shortSha(head)}.`,
-				);
-			}
-			if (patches.length === 0 && head === null) {
-				throw new Error(
-					"allowEmpty needs an existing HEAD; make the branch's first commit with plain `git commit`.",
-				);
-			}
-			// Hooks see this index; preserve HEAD's sparse exclusions from the shared index.
-			if (head === null) await fs.rm(indexPath, { force: true });
-			else await repo.readTreeKeepingSparse(head, indexPath, context.signal);
-			try {
-				if (patches.length > 0) await repo.applyPatch(joined, { cached: true, indexPath }, context.signal);
-			} catch (error) {
-				if (head === draft.head) throw error;
-				const blocked: string[] = [];
-				for (const entry of patches) {
-					if (!(await repo.canApplyPatch(entry.patch, { cached: true, indexPath }))) blocked.push(entry.path);
+		await iterateAsync(
+			1 as number,
+			() => committed === undefined,
+			attempt => attempt + 1,
+			async (attempt: number) => {
+				context.signal?.throwIfAborted();
+				const head = (await repo.headSha(context.signal)) ?? null;
+				// An amend replaces exactly the commit the draft named, never one that landed after it.
+				if (request.amend && head !== draft.head) {
+					throw new Error(
+						`HEAD moved from ${shortSha(draft.head)} to ${shortSha(head)} since the draft; build a new draft to amend ${shortSha(head)}.`,
+					);
 				}
-				throw new Error(
-					`HEAD moved from ${shortSha(draft.head)} to ${shortSha(head)}, which changed ${blocked.join(", ") || "selected paths"}; build a new draft.`,
-				);
-			}
-			try {
-				const commitOptions = {
-					indexPath,
-					expectedHead: head ?? undefined,
-					amend: request.amend ?? false,
-					noVerify: request.noVerify ?? false,
-					allowEmpty: request.allowEmpty ?? false,
-					hookSession: context.hookSession,
-				};
-				// An empty selection has no patch to reconcile; the private index already holds HEAD's tree.
-				committed =
-					patches.length > 0
-						? await repo.commitReconciled(message, commitOptions, joined, context.signal)
-						: { sha: await repo.commitCreate(message, commitOptions, context.signal), indexNotes: [] };
-				base = head;
-			} catch (error) {
-				if (!(vcs.isVcsError(error) && error.code === "HeadMoved") || attempt >= HEAD_RACE_ATTEMPTS) throw error;
-			}
-		}
+				if (patches.length === 0 && head === null) {
+					throw new Error(
+						"allowEmpty needs an existing HEAD; make the branch's first commit with plain `git commit`.",
+					);
+				}
+				// Hooks see this index; preserve HEAD's sparse exclusions from the shared index.
+				if (head === null) await fs.rm(indexPath, { force: true });
+				else await repo.readTreeKeepingSparse(head, indexPath, context.signal);
+				try {
+					if (patches.length > 0) await repo.applyPatch(joined, { cached: true, indexPath }, context.signal);
+				} catch (error) {
+					if (head === draft.head) throw error;
+					const blocked: string[] = [];
+					await eachAsync(patches, async entry => {
+						if (!(await repo.canApplyPatch(entry.patch, { cached: true, indexPath }))) blocked.push(entry.path);
+					});
+					throw new Error(
+						`HEAD moved from ${shortSha(draft.head)} to ${shortSha(head)}, which changed ${blocked.join(", ") || "selected paths"}; build a new draft.`,
+					);
+				}
+				try {
+					const commitOptions = {
+						indexPath,
+						expectedHead: head ?? undefined,
+						amend: request.amend ?? false,
+						noVerify: request.noVerify ?? false,
+						allowEmpty: request.allowEmpty ?? false,
+						hookSession: context.hookSession,
+					};
+					// An empty selection has no patch to reconcile; the private index already holds HEAD's tree.
+					committed =
+						patches.length > 0
+							? await repo.commitReconciled(message, commitOptions, joined, context.signal)
+							: { sha: await repo.commitCreate(message, commitOptions, context.signal), indexNotes: [] };
+					base = head;
+				} catch (error) {
+					if (!(vcs.isVcsError(error) && error.code === "HeadMoved") || attempt >= HEAD_RACE_ATTEMPTS) throw error;
+				}
+			},
+		);
 	} finally {
 		await fs.rm(indexPath, { force: true });
 	}
-	const { sha, indexNotes } = committed;
+	const { sha, indexNotes } = committed!;
 
 	const selected = patches.map(entry => entry.path);
 	// The commit exists: the reads below describe it and are not cancelled.

@@ -2,6 +2,7 @@ import { encodeRankPart, type SpotlightRank, type SpotlightReason } from "../../
 import type { CallContext, Scorer, ShapeInput, ShapeSink } from "../types";
 import { alignLines, lineIndex } from "./align";
 import type { Seen, ShapeState } from "./state";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One shaping call: its input, the agent's context, the scorer and sink, the session state and the call's counters. */
 export interface Run {
@@ -179,7 +180,19 @@ export function spanShares(
 ): number[] {
 	const best = spans.map(s => {
 		let m = 0;
-		for (let i = s.from; i <= s.to; i++) m = Math.max(m, scores[i] ?? 0);
+		{
+			let cursor = s.from;
+			const spin = (i: number, budget2: number): Break | undefined => {
+				if (!(i <= s.to)) return BREAK;
+				m = Math.max(m, scores[i] ?? 0);
+				if (budget2 === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget2 - 1);
+			};
+			unfold(() => spin(cursor, 64));
+		}
 		return m;
 	});
 	const top = best.reduce((a, b) => Math.max(a, b), 0);

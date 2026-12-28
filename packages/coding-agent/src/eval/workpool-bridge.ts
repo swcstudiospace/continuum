@@ -10,6 +10,7 @@ import { type WorkPoolPeekResult, type WorkPoolStatus, WorkPoolRegistry } from "
 import type { ToolSession } from "../tools";
 import { ToolError } from "../tools/tool-errors";
 import type { JsStatusEvent } from "./js/shared/types";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Synthetic bridge name reserved for eval work pools. */
 export const EVAL_WORKPOOL_BRIDGE_NAME = "__workpool__";
@@ -109,8 +110,14 @@ export async function runEvalWorkpool(args: unknown, options: EvalWorkpoolBridge
 		if (!requestedName) {
 			const base = name;
 			let suffix = 2;
-			while (registry.get(ownerId, name) || options.session.asyncJobManager?.getJob(name)) {
-				name = `${base}-${suffix++}`;
+			{
+				const spin = (budget: number): Break | undefined => {
+					if (!(registry.get(ownerId, name) || options.session.asyncJobManager?.getJob(name))) return BREAK;
+					name = `${base}-${suffix++}`;
+
+					return budget === 0 ? undefined : spin(budget - 1);
+				};
+				unfold(() => spin(64));
 			}
 		}
 		const pool = registry.create(options.session, {

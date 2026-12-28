@@ -1,4 +1,6 @@
 /** Shape shared by the JS and Python prelude snippets synchronized into an eval VM before a cell. */
+import { each } from "@oh-my-pi/pi-continuum/unfold";
+
 export interface PreludeSnippet {
 	name: string;
 	exports: readonly string[];
@@ -15,18 +17,18 @@ export function indexPreludeSnippets<P extends PreludeSnippet>(
 ): Map<string, P> {
 	const desired = new Map<string, P>();
 	const exportOwners = new Map<string, string>();
-	for (const prelude of preludes) {
+	each(preludes, prelude => {
 		if (desired.has(prelude.name)) throw new Error(`Duplicate eval prelude name: ${prelude.name}`);
-		for (const name of prelude.exports) {
+		each(prelude.exports, name => {
 			if (isReserved(name)) {
 				throw new Error(`Eval prelude ${prelude.name} cannot replace reserved global ${name}`);
 			}
 			const owner = exportOwners.get(name);
 			if (owner) throw new Error(`Eval preludes ${owner} and ${prelude.name} both export ${name}`);
 			exportOwners.set(name, prelude.name);
-		}
+		});
 		desired.set(prelude.name, prelude);
-	}
+	});
 	return desired;
 }
 

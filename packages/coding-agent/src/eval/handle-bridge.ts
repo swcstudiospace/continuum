@@ -8,6 +8,7 @@ import { getAgentHandleSnapshot } from "./agent-bridge";
 import { withBridgeTimeoutPause } from "./bridge-timeout";
 import { type CompletionAttempt, getCompletionHandle, type CompletionHandleEntry } from "./completion-bridge";
 import type { JsStatusEvent } from "./js/shared/types";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Synthetic bridge name reserved for waiting on eval handles. */
 export const EVAL_WAIT_BRIDGE_NAME = "__wait__";
@@ -176,11 +177,11 @@ const AGENT_STATUS_STRING_MAX = 256;
  */
 function agentStatusFields(progress: Record<string, unknown>): Record<string, unknown> {
 	const fields: Record<string, unknown> = {};
-	for (const [key, value] of Object.entries(progress)) {
-		if (key === "assignment" || key === "task") continue;
+	each(Object.entries(progress), ([key, value]) => {
+		if (key === "assignment" || key === "task") return;
 		if (typeof value === "string") fields[key] = truncate(value, AGENT_STATUS_STRING_MAX);
 		else if (typeof value === "number" || typeof value === "boolean") fields[key] = value;
-	}
+	});
 	return fields;
 }
 
@@ -259,15 +260,26 @@ export async function runEvalWait(
 	const ownerId = options.session.getAgentId?.() ?? MAIN_AGENT_ID;
 	const resolved: Array<ResolvedHandle | undefined> = [];
 	const unresolvedSnapshots = new Map<number, EvalHandleSnapshot>();
-	for (let index = 0; index < items.length; index++) {
-		const item = items[index]!;
-		try {
-			resolved.push(resolveHandle(item, options));
-		} catch (error) {
-			if (raiseErrors || !(error instanceof ToolError)) throw error;
-			resolved.push(undefined);
-			unresolvedSnapshots.set(index, { ...item, status: "failed", error: error.message, unresolved: true });
-		}
+	{
+		let cursor = 0;
+		const spin = (index: number, budget: number): Break | undefined => {
+			if (!(index < items.length)) return BREAK;
+			const item = items[index]!;
+			try {
+				resolved.push(resolveHandle(item, options));
+			} catch (error) {
+				if (raiseErrors || !(error instanceof ToolError)) throw error;
+				resolved.push(undefined);
+				unresolvedSnapshots.set(index, { ...item, status: "failed", error: error.message, unresolved: true });
+			}
+
+			if (budget === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	const liveHandles = resolved.filter((handle): handle is ResolvedHandle => handle !== undefined);
 	if (liveHandles.length === 0) {
@@ -288,9 +300,9 @@ export async function runEvalWait(
 			handle.evictedSnapshot = getAgentHandleSnapshot(ownerId, handle.ref.id, handle.manager);
 		}
 	};
-	for (const handle of liveHandles) {
+	each(liveHandles, handle => {
 		if ("job" in handle) void handle.job.promise.then(() => refresh(handle));
-	}
+	});
 	const emittedProgress = new Map<string, unknown>();
 	const emitLatestProgress = (handle: ResolvedHandle): void => {
 		if (!options.emitStatus || !("job" in handle)) return;
@@ -301,9 +313,13 @@ export async function runEvalWait(
 	return await withBridgeTimeoutPause(
 		options.emitStatus,
 		async () => {
-			for (const handle of liveHandles) emitLatestProgress(handle);
+			each(liveHandles, handle => {
+				emitLatestProgress(handle);
+			});
 			const interval = setInterval(() => {
-				for (const handle of liveHandles) emitLatestProgress(handle);
+				each(liveHandles, handle => {
+					emitLatestProgress(handle);
+				});
 			}, 1_000);
 			interval.unref?.();
 			let outcome: "settled" | "timeout" | "aborted";
@@ -322,14 +338,18 @@ export async function runEvalWait(
 				outcome = await waitForSettlement(liveHandles, timeoutMs, options.signal);
 			} finally {
 				clearInterval(interval);
-				for (const release of releaseHolds) release();
+				each(releaseHolds, release => {
+					release();
+				});
 			}
-			for (const handle of liveHandles) {
+			each(liveHandles, handle => {
 				refresh(handle);
 				emitLatestProgress(handle);
-			}
+			});
 			if (outcome === "aborted") {
-				for (const handle of liveHandles) cancelResolved(handle, options.signal?.reason);
+				each(liveHandles, handle => {
+					cancelResolved(handle, options.signal?.reason);
+				});
 				await Promise.allSettled(liveHandles.map(handlePromise));
 				throw new ToolAbortError(undefined, { cause: options.signal?.reason });
 			}

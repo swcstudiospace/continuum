@@ -55,6 +55,7 @@ import type { JsStatusEvent } from "./js/shared/types";
 import { cfgDisabledProviders } from "../config/model-settings";
 import { journalCompletion } from "../session/model-usage-journal";
 import { cfgRetry } from "../session/settings";
+import { type Returned, BREAK, each, first, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Synthetic bridge name reserved for the `completion()` helper across both runtimes. */
 export const EVAL_COMPLETION_BRIDGE_NAME = "__completion__";
@@ -140,12 +141,12 @@ export function getCompletionHandle(id: string): CompletionHandleEntry | undefin
 
 /** Cancel and remove every completion handle owned by an agent session. */
 export function releaseCompletionHandles(ownerId: string): void {
-	for (const [id, entry] of completionHandles) {
-		if (entry.ownerId !== ownerId) continue;
+	each(completionHandles, ([id, entry]) => {
+		if (entry.ownerId !== ownerId) return;
 		entry.controller.abort(new ToolError("Completion handle owner released"));
 		clearTimeout(entry.evictionTimer);
 		completionHandles.delete(id);
-	}
+	});
 }
 
 interface CompletionCandidate {
@@ -248,22 +249,25 @@ function appendFallbackCandidates(
 	expanded.add(visit);
 	const chainKey = resolveRetryFallbackChainKey(deps.context, selector, model, roleHint);
 	if (!chainKey) return;
-	for (const entry of findRetryFallbackCandidates(deps.context, chainKey, selector, model, {
-		allowMissingPrimary: true,
-	})) {
-		// Like the turn path's offline filter: an entry for another provider is skipped, not re-read
-		// as a bare id that one of the allowed provider's models happens to carry.
-		if (deps.offlineProvider !== undefined && entry.provider !== deps.offlineProvider) continue;
-		const resolved = resolveModelOverride([entry.raw], deps.lookup, deps.settings);
-		const candidate = resolved.model;
-		if (!candidate || deps.disabledProviders.has(candidate.provider)) continue;
-		const reasoning = reasoningForCandidate(deps.tier, candidate, entry.thinkingLevel, parent);
-		const identity = candidateIdentity(candidate, reasoning);
-		if (seen.has(identity)) continue;
-		seen.add(identity);
-		out.push({ selector: entry.raw, model: candidate, ...reasoning });
-		appendFallbackCandidates(deps, entry.raw, candidate, reasoning, undefined, seen, expanded, out);
-	}
+	each(
+		findRetryFallbackCandidates(deps.context, chainKey, selector, model, {
+			allowMissingPrimary: true,
+		}),
+		entry => {
+			// Like the turn path's offline filter: an entry for another provider is skipped, not re-read
+			// as a bare id that one of the allowed provider's models happens to carry.
+			if (deps.offlineProvider !== undefined && entry.provider !== deps.offlineProvider) return;
+			const resolved = resolveModelOverride([entry.raw], deps.lookup, deps.settings);
+			const candidate = resolved.model;
+			if (!candidate || deps.disabledProviders.has(candidate.provider)) return;
+			const reasoning = reasoningForCandidate(deps.tier, candidate, entry.thinkingLevel, parent);
+			const identity = candidateIdentity(candidate, reasoning);
+			if (seen.has(identity)) return;
+			seen.add(identity);
+			out.push({ selector: entry.raw, model: candidate, ...reasoning });
+			appendFallbackCandidates(deps, entry.raw, candidate, reasoning, undefined, seen, expanded, out);
+		},
+	);
 }
 
 /**
@@ -284,25 +288,37 @@ function resolveTierCandidates(tier: CompletionTier, session: ToolSession): Comp
 		if (!pattern) return undefined;
 		// A role expands to its whole chain: the first available entry wins, so an unavailable
 		// preferred default (a provider the user has no login for) falls through to the next.
-		for (const selector of resolveConfiguredModelPatterns(pattern, session.settings)) {
-			const model = resolveModelFromString(selector, available, matchPreferences);
-			if (!model) continue;
-			const configuredEffort =
-				tier === "slow"
-					? extractExplicitThinkingSelector(selector, session.settings, {
-							isLiteralModelId: (provider, id) => {
-								const normalizedProvider = provider?.trim().toLowerCase();
-								const normalizedId = id.trim().toLowerCase();
-								return available.some(
-									candidate =>
-										(normalizedProvider === undefined ||
-											candidate.provider.trim().toLowerCase() === normalizedProvider) &&
-										candidate.id.trim().toLowerCase() === normalizedId,
-								);
-							},
-						})
-					: undefined;
-			return { model, selector, configuredEffort };
+		{
+			const walked = first(
+				resolveConfiguredModelPatterns(pattern, session.settings),
+				(
+					selector,
+				):
+					| Returned<
+							{ model: Model<Api>; selector: string; configuredEffort?: ConfiguredThinkingLevel } | undefined
+					  >
+					| undefined => {
+					const model = resolveModelFromString(selector, available, matchPreferences);
+					if (!model) return;
+					const configuredEffort =
+						tier === "slow"
+							? extractExplicitThinkingSelector(selector, session.settings, {
+									isLiteralModelId: (provider, id) => {
+										const normalizedProvider = provider?.trim().toLowerCase();
+										const normalizedId = id.trim().toLowerCase();
+										return available.some(
+											candidate =>
+												(normalizedProvider === undefined ||
+													candidate.provider.trim().toLowerCase() === normalizedProvider) &&
+												candidate.id.trim().toLowerCase() === normalizedId,
+										);
+									},
+								})
+							: undefined;
+					return returning({ model, selector, configuredEffort });
+				},
+			);
+			if (walked) return walked.value;
 		}
 		return undefined;
 	};
@@ -483,8 +499,8 @@ async function executeCompletion(
 	let retriesUsed = 0;
 	let completed = false;
 	let attempt: CompletionAttempt | undefined;
-	for (const [index, candidate] of candidates.entries()) {
-		if (index > 0 && retriesUsed >= maxRetries) break;
+	await firstAsync(candidates.entries(), async ([index, candidate]) => {
+		if (index > 0 && retriesUsed >= maxRetries) return BREAK;
 		model = candidate.model;
 		// The session's cost cap covers completions a cell makes, attempt by attempt.
 		const refusal = session.costGate?.check();
@@ -504,7 +520,7 @@ async function executeCompletion(
 				lastError = new ToolError(
 					`completion() has no API key for ${formatModelString(model)}. Configure credentials for this provider or choose another model.`,
 				);
-				continue;
+				return;
 			}
 			if (index > 0) retriesUsed += 1;
 			response = await instrumentedCompleteSimple(
@@ -536,7 +552,7 @@ async function executeCompletion(
 			failAttempt(attempt, error, signal);
 			lastError = error;
 			if (signal.aborted || index === candidates.length - 1) throw error;
-			continue;
+			return;
 		}
 		if (response.stopReason === "aborted") {
 			attempt.outcome = "cancelled";
@@ -545,12 +561,12 @@ async function executeCompletion(
 		if (response.stopReason === "error") {
 			lastError = new ToolError(response.errorMessage ?? "completion() request failed.");
 			failAttempt(attempt, lastError, signal);
-			if (!signal.aborted && index < candidates.length - 1) continue;
+			if (!signal.aborted && index < candidates.length - 1) return;
 			throw lastError;
 		}
 		completed = true;
-		break;
-	}
+		return BREAK;
+	});
 	if (!completed || !response || !model || !attempt) {
 		if (lastError instanceof Error) throw lastError;
 		throw new ToolError("completion() request failed.");

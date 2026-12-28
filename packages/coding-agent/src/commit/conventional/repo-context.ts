@@ -1,5 +1,6 @@
 import * as path from "node:path";
 import { isRecord } from "@oh-my-pi/pi-utils";
+import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const RUST_FRAMEWORKS: readonly (readonly [string, string])[] = [
 	["axum", "Axum"],
@@ -212,7 +213,12 @@ function parseJsonObject(content: string): Record<string, unknown> {
 
 function detectFramework(content: string, frameworks: readonly (readonly [string, string])[]): string | undefined {
 	const lower = content.toLowerCase();
-	for (const [needle, name] of frameworks) if (lower.includes(needle.toLowerCase())) return name;
+	{
+		const walked = first(frameworks, ([needle, name]): Returned<string | undefined> | undefined => {
+			if (lower.includes(needle.toLowerCase())) return returning(name);
+		});
+		if (walked) return walked.value;
+	}
 	return undefined;
 }
 
@@ -220,19 +226,28 @@ function detectDependencyFramework(
 	dependencies: ReadonlySet<string>,
 	frameworks: readonly (readonly [string, string])[],
 ): string | undefined {
-	for (const [dependency, name] of frameworks) if (dependencies.has(dependency)) return name;
+	{
+		const walked1 = first(frameworks, ([dependency, name]): Returned<string | undefined> | undefined => {
+			if (dependencies.has(dependency)) return returning(name);
+		});
+		if (walked1) return walked1.value;
+	}
 	return undefined;
 }
 
 function nodeDependencyNames(data: Record<string, unknown>, fallback: string): Set<string> {
 	const dependencies = new Set<string>();
-	for (const field of ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"]) {
+	each(["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"], field => {
 		const values = data[field];
-		if (!isRecord(values)) continue;
-		for (const key in values) dependencies.add(key);
-	}
+		if (!isRecord(values)) return;
+		each(forInKeys(values), key => {
+			dependencies.add(key);
+		});
+	});
 	if (dependencies.size === 0)
-		for (const match of fallback.matchAll(/"([@\w./-]+)"\s*:/g)) if (match[1]) dependencies.add(match[1]);
+		each(fallback.matchAll(/"([@\w./-]+)"\s*:/g), match => {
+			if (match[1]) dependencies.add(match[1]);
+		});
 	return dependencies;
 }
 

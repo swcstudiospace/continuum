@@ -41,6 +41,7 @@ import asyncio
 import base64
 import builtins
 import codecs
+import collections
 import contextvars
 import functools
 import gc
@@ -52,6 +53,7 @@ import hashlib
 import linecache
 import locale
 import math
+import operator
 import os
 import re
 import runpy
@@ -66,6 +68,30 @@ import traceback
 import tokenize
 from pathlib import Path
 from typing import Any, Callable
+
+# ---------------------------------------------------------------------------
+# Repetition
+# ---------------------------------------------------------------------------
+
+# True for anything but None. Like the iterators below, runs no Python frame of
+# its own, so an interrupt can only land inside `step`.
+_is_set = functools.partial(operator.is_not, None)
+
+
+def _unfold(step: Callable[[], Any]) -> Any:
+    """Call ``step`` until it returns something other than None, and return that."""
+    return next(filter(_is_set, itertools.starmap(step, itertools.repeat(()))))
+
+
+async def _unfold_async(step: Callable[[], Any]) -> Any:
+    """``_unfold`` for a coroutine function."""
+    results = (result for _ in itertools.count() if (result := await step()) is not None)
+    try:
+        return await results.__anext__()
+    finally:
+        # Closed here rather than left for the loop's asyncgen finalizer.
+        await results.aclose()
+
 
 # ---------------------------------------------------------------------------
 # Frame writer
@@ -195,9 +221,11 @@ class _StreamProxy(io.TextIOBase):
 
 def _flush_stream_proxies(rid: str) -> None:
     """Drain buffered proxy output for ``rid`` (called before its done frame)."""
-    for stream in (sys.stdout, sys.stderr):
+    def flush(stream: Any) -> None:
         if isinstance(stream, _StreamProxy):
             stream.flush_rid(rid)
+
+    collections.deque(map(flush, (sys.stdout, sys.stderr)), maxlen=0)
 
 
 # ---------------------------------------------------------------------------
@@ -266,22 +294,26 @@ def _drain_captured_stdout() -> None:
     import codecs
 
     decoder = codecs.getincrementaldecoder("utf-8")("replace")
-    while True:
+
+    def forward() -> bool | None:
         try:
             chunk = os.read(_CAPTURE_READ_FD, 65536)
         except OSError:
-            return
+            return True
         if not chunk:
-            return
+            return True
         text = decoder.decode(chunk)
         if not text:
-            continue
+            return None
         rid = _STATE.capture_rid
         if rid is None:
             _RAW_STDERR.write(text)
             _RAW_STDERR.flush()
         else:
             _emit({"type": "stdout", "id": rid, "data": text})
+        return None
+
+    _unfold(forward)
 
 
 def _start_capture_drain() -> None:
@@ -309,18 +341,11 @@ _ASSIGN_LINE_RE = re.compile(
 def _fold_continuations(lines: list[str], start: int) -> tuple[str, int]:
     """Fold trailing backslash continuations starting at ``start``. Returns
     ``(folded_text, lines_consumed)``."""
-    parts: list[str] = []
-    i = start
-    while i < len(lines):
-        line = lines[i]
-        if line.endswith("\\"):
-            parts.append(line[:-1])
-            i += 1
-            continue
-        parts.append(line)
-        i += 1
-        break
-    return ("".join(parts), i - start)
+    end = next((i for i in range(start, len(lines)) if not lines[i].endswith("\\")), len(lines))
+    folded = "".join(line[:-1] for line in itertools.islice(lines, start, end))
+    if end == len(lines):
+        return (folded, end - start)
+    return (folded + lines[end], end + 1 - start)
 
 
 def _quote_arg(text: str) -> str:
@@ -340,7 +365,12 @@ def _magic_line_indices(lines: list[str]) -> set[int]:
     """Find command lines outside Python strings without lexing shell payloads."""
     indices: set[int] = set()
     offset = 0
-    while offset < len(lines):
+
+    def scan() -> set[int] | None:
+        """Tokenize from ``offset`` to the next command line; ``None`` to restart after it."""
+        nonlocal offset
+        if offset >= len(lines):
+            return indices
         # A synthetic enclosing expression suppresses indentation checks when
         # restarting in the middle of a suite; this pass only identifies tokens.
         stream = itertools.chain(
@@ -350,45 +380,53 @@ def _magic_line_indices(lines: list[str]) -> set[int]:
         )
         last_row = -1
         string_depth = 0
+
+        def probe(item: tokenize.TokenInfo) -> int | None:
+            """Where to resume after ``item``'s command line (the end: stop), or ``None`` to read on."""
+            nonlocal last_row, string_depth
+            if item.type in _STRING_START_TOKENS:
+                string_depth += 1
+            elif item.type in _STRING_END_TOKENS:
+                string_depth -= 1
+                return None
+            if string_depth or item.type in (
+                tokenize.NL, tokenize.NEWLINE, tokenize.INDENT,
+                tokenize.DEDENT, tokenize.ENDMARKER, tokenize.COMMENT,
+            ) or (item.type == tokenize.ERRORTOKEN and item.string.isspace()):
+                # Python < 3.12 emits indentation before `!` as one
+                # whitespace ERRORTOKEN per column.
+                return None
+            row = offset + item.start[0] - 2
+            if row < offset or row >= len(lines) or row == last_row:
+                return None
+            last_row = row
+            stripped = lines[row].lstrip()
+            if item.start[1] != len(lines[row]) - len(stripped):
+                return None
+            assignment = _ASSIGN_LINE_RE.match(lines[row])
+            rhs = assignment.group("rhs").strip() if assignment else ""
+            if not stripped.startswith(("%", "!")) and not rhs.startswith(("%", "!")):
+                return None
+            indices.add(row)
+            if stripped.startswith("%%"):
+                return len(lines)
+            # Shell quotes and cell/line magic arguments are not Python.
+            # Restart after the command instead of tokenizing its payload.
+            consumed = _fold_continuations(lines, row)[1] if stripped.startswith(("%", "!")) else 1
+            return row + consumed
+
         try:
-            for item in tokenize.generate_tokens(lambda: next(stream, "")):
-                if item.type in _STRING_START_TOKENS:
-                    string_depth += 1
-                elif item.type in _STRING_END_TOKENS:
-                    string_depth -= 1
-                    continue
-                if string_depth or item.type in (
-                    tokenize.NL, tokenize.NEWLINE, tokenize.INDENT,
-                    tokenize.DEDENT, tokenize.ENDMARKER, tokenize.COMMENT,
-                ) or (item.type == tokenize.ERRORTOKEN and item.string.isspace()):
-                    # Python < 3.12 emits indentation before `!` as one
-                    # whitespace ERRORTOKEN per column.
-                    continue
-                row = offset + item.start[0] - 2
-                if row < offset or row >= len(lines) or row == last_row:
-                    continue
-                last_row = row
-                stripped = lines[row].lstrip()
-                if item.start[1] != len(lines[row]) - len(stripped):
-                    continue
-                assignment = _ASSIGN_LINE_RE.match(lines[row])
-                rhs = assignment.group("rhs").strip() if assignment else ""
-                if not stripped.startswith(("%", "!")) and not rhs.startswith(("%", "!")):
-                    continue
-                indices.add(row)
-                if stripped.startswith("%%"):
-                    return indices
-                # Shell quotes and cell/line magic arguments are not Python.
-                # Restart after the command instead of tokenizing its payload.
-                consumed = _fold_continuations(lines, row)[1] if stripped.startswith(("%", "!")) else 1
-                offset = row + consumed
-                break
-            else:
-                return indices
+            tokens = tokenize.generate_tokens(lambda: next(stream, ""))
+            resume = next(filter(_is_set, map(probe, tokens)), None)
         except (tokenize.TokenError, IndentationError):
             # Leave incomplete Python source to the ordinary syntax-error path.
             return indices
-    return indices
+        if resume is None:
+            return indices
+        offset = resume
+        return None
+
+    return _unfold(scan)
 
 
 # Blank lines plus `//`, `/* */`, and `#` comments, matched from the start of a cell.
@@ -443,12 +481,17 @@ def transform_cell(source: str) -> str:
     magic_lines = _magic_line_indices(lines)
     out: list[str] = []
     i = 0
-    while i < len(lines):
+
+    def translate() -> str | None:
+        """Translate the line at ``i``; the finished source once past the end."""
+        nonlocal i
+        if i >= len(lines):
+            return "\n".join(out)
         line = lines[i]
         if i not in magic_lines:
             out.append(line)
             i += 1
-            continue
+            return None
         stripped = line.lstrip()
         indent = line[: len(line) - len(stripped)]
 
@@ -474,7 +517,7 @@ def transform_cell(source: str) -> str:
             prefix = "await " if name == "load" else ""
             out.append(f"{indent}{prefix}{call}({_quote_arg(name)}, {_quote_arg(args)})")
             i += consumed
-            continue
+            return None
 
         if stripped.startswith("!"):
             folded, consumed = _fold_continuations(lines, i)
@@ -483,7 +526,7 @@ def transform_cell(source: str) -> str:
             cmd = stripped_folded[1:].strip()
             out.append(f"{indent}__omp_shell({_quote_arg(cmd)})")
             i += consumed
-            continue
+            return None
 
         # Assignment forms: var = %magic / var = !cmd
         m = _ASSIGN_LINE_RE.match(line)
@@ -495,7 +538,7 @@ def transform_cell(source: str) -> str:
                     f"{m.group('indent')}{m.group('lhs').rstrip()} = __omp_shell({_quote_arg(cmd)})"
                 )
                 i += 1
-                continue
+                return None
             if rhs.startswith("%") and not rhs.startswith("%%"):
                 head, _ = _split_magic_head(rhs[1:])
                 name, args = head
@@ -505,12 +548,13 @@ def transform_cell(source: str) -> str:
                     f"{m.group('indent')}{m.group('lhs').rstrip()} = {prefix}{call}({_quote_arg(name)}, {_quote_arg(args)})"
                 )
                 i += 1
-                continue
+                return None
 
         out.append(line)
         i += 1
+        return None
 
-    return "\n".join(out)
+    return _unfold(translate)
 
 
 def _split_magic_head(text: str) -> tuple[tuple[str, str], str]:
@@ -582,11 +626,17 @@ def _take_prefix_by_lines(text: str, max_lines: int) -> str:
     if max_lines <= 0:
         return ""
     cursor = 0
-    for _ in range(max_lines):
+
+    def exhausted(_: int) -> bool:
+        nonlocal cursor
         newline = text.find("\n", cursor)
         if newline < 0:
-            return text
+            return True
         cursor = newline + 1
+        return False
+
+    if any(map(exhausted, range(max_lines))):
+        return text
     return text[:cursor]
 
 
@@ -597,13 +647,19 @@ def _take_prefix_by_encoded_bytes(text: str, max_bytes: int, encoding: str) -> s
         return text
     lo = 0
     hi = len(text)
-    while lo < hi:
+
+    def bisect() -> int | None:
+        nonlocal lo, hi
+        if lo >= hi:
+            return lo
         mid = (lo + hi + 1) // 2
         if len(text[:mid].encode(encoding, errors="strict")) <= max_bytes:
             lo = mid
         else:
             hi = mid - 1
-    return text[:lo]
+        return None
+
+    return text[: _unfold(bisect)]
 
 
 class _ShellOutputLimiter:
@@ -654,15 +710,19 @@ def _stream_process_output(
         max_lines=_SHELL_OUTPUT_MAX_LINES,
         encoding=encoding,
     )
-    while True:
+
+    def pump() -> bool | None:
         chunk = os.read(proc.stdout.fileno(), _SHELL_READ_CHUNK_BYTES)
         if not chunk:
-            break
+            return True
         text = decoder.decode(chunk)
         if text:
             limiter.write(text)
             if on_text is not None:
                 on_text(text)
+        return None
+
+    _unfold(pump)
     tail = decoder.decode(b"", final=True)
     if tail:
         limiter.write(tail)
@@ -709,8 +769,7 @@ class _BoundedLineScanner:
             self._partial = ""
         else:
             self._partial = lines.pop()
-        for line in lines:
-            self._on_line(line)
+        collections.deque(map(self._on_line, lines), maxlen=0)
         if len(self._partial) > self._max_chars:
             self._partial = self._partial[-self._max_chars :]
 
@@ -765,15 +824,17 @@ def _child_pids() -> dict[int, list[int]]:
             entries = os.listdir("/proc")
         except OSError:
             return children
-        for entry in entries:
+        def record_entry(entry: str) -> None:
             if not entry.isdigit():
-                continue
+                return
             try:
                 with open(f"/proc/{entry}/stat", "rb") as stat:
                     ppid = int(stat.read().rsplit(b")", 1)[1].split()[1])
             except (OSError, ValueError, IndexError):
-                continue
+                return
             children.setdefault(ppid, []).append(int(entry))
+
+        collections.deque(map(record_entry, entries), maxlen=0)
         return children
     try:
         listing = subprocess.run(
@@ -785,10 +846,12 @@ def _child_pids() -> dict[int, list[int]]:
         ).stdout
     except (OSError, subprocess.CalledProcessError):
         return children
-    for line in listing.splitlines():
+    def record_line(line: bytes) -> None:
         fields = line.split()
         if len(fields) == 2:
             children.setdefault(int(fields[1]), []).append(int(fields[0]))
+
+    collections.deque(map(record_line, listing.splitlines()), maxlen=0)
     return children
 
 
@@ -811,20 +874,31 @@ def _kill_process_tree(proc: subprocess.Popen) -> None:
     # behind the walk; then kill every stopped process.
     stopped: list[int] = []
     level = [proc.pid]
-    while level:
-        for pid in level:
-            try:
-                os.kill(pid, signal.SIGSTOP)
-            except ProcessLookupError:
-                continue
-            stopped.append(pid)
+
+    def stop(pid: int) -> None:
+        try:
+            os.kill(pid, signal.SIGSTOP)
+        except ProcessLookupError:
+            return
+        stopped.append(pid)
+
+    def walk() -> bool | None:
+        nonlocal level
+        if not level:
+            return True
+        collections.deque(map(stop, level), maxlen=0)
         children = _child_pids()
         level = [child for pid in level for child in children.get(pid, ())]
-    for pid in stopped:
+        return None
+
+    def kill(pid: int) -> None:
         try:
             os.kill(pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
+
+    _unfold(walk)
+    collections.deque(map(kill, stopped), maxlen=0)
     proc.wait()
 
 
@@ -934,10 +1008,8 @@ def _run_pip(argv: list[str], args: str) -> None:
     def scan_pip_line(raw_line: str) -> None:
         m = re.search(r"Successfully installed\s+(.+)$", raw_line)
         if m:
-            for token in m.group(1).split():
-                # Token is name-version; drop the version suffix.
-                pkg = token.rsplit("-", 1)[0]
-                installed_packages.append(pkg.replace("_", "-"))
+            # Each token is name-version; drop the version suffix.
+            installed_packages.extend(token.rsplit("-", 1)[0].replace("_", "-") for token in m.group(1).split())
 
     scanner = _BoundedLineScanner(_PIP_LINE_SCAN_CHARS, scan_pip_line)
     returncode = _run_installer([sys.executable, "-m", "pip", *argv], scanner.add)
@@ -947,10 +1019,12 @@ def _run_pip(argv: list[str], args: str) -> None:
 
         importlib.invalidate_caches()
         prefixes = {pkg.lower().replace("-", "_") for pkg in installed_packages}
-        for mod_name in list(sys.modules):
+        def forget(mod_name: str) -> None:
             head = mod_name.split(".", 1)[0].lower()
             if head in prefixes:
                 sys.modules.pop(mod_name, None)
+
+        collections.deque(map(forget, list(sys.modules)), maxlen=0)
     _emit_status(
         "pip", args=args, installed=installed_packages, exit_code=returncode
     )
@@ -1037,13 +1111,9 @@ def _magic_who(_args: str) -> list[str]:
 
 @line_magic("whos")
 def _magic_whos(_args: str) -> list[tuple[str, str]]:
-    rows = []
-    for name in sorted(_STATE.user_ns):
-        if name.startswith("__"):
-            continue
-        value = _STATE.user_ns[name]
-        rows.append((name, type(value).__name__))
-    return rows
+    return [
+        (name, type(_STATE.user_ns[name]).__name__) for name in sorted(_STATE.user_ns) if not name.startswith("__")
+    ]
 
 
 @line_magic("reset")
@@ -1084,10 +1154,7 @@ def _magic_run(args: str) -> None:
         result_ns = runpy.run_path(target, run_name="__main__")
     finally:
         sys.argv = saved_argv
-    for name, value in result_ns.items():
-        if name.startswith("__"):
-            continue
-        _STATE.user_ns[name] = value
+    _STATE.user_ns.update((name, value) for name, value in result_ns.items() if not name.startswith("__"))
 
 
 def _resolve_bash() -> str:
@@ -1096,16 +1163,23 @@ def _resolve_bash() -> str:
     # Prefer Git Bash over WSL's System32 bash.exe, which runs inside a
     # separate Linux environment and does not share the Windows filesystem
     # layout or PATH.
-    for env_var, suffix in (
-        ("ProgramFiles", r"Git\bin\bash.exe"),
-        ("ProgramFiles(x86)", r"Git\bin\bash.exe"),
-        ("LOCALAPPDATA", r"Programs\Git\bin\bash.exe"),
-    ):
+    def git_bash(location: tuple[str, str]) -> str | None:
+        env_var, suffix = location
         root = os.environ.get(env_var)
         if root:
             candidate = os.path.join(root, suffix)
             if os.path.isfile(candidate):
                 return candidate
+        return None
+
+    locations = (
+        ("ProgramFiles", r"Git\bin\bash.exe"),
+        ("ProgramFiles(x86)", r"Git\bin\bash.exe"),
+        ("LOCALAPPDATA", r"Programs\Git\bin\bash.exe"),
+    )
+    installed = next(filter(_is_set, map(git_bash, locations)), None)
+    if installed is not None:
+        return installed
     found = shutil.which("bash")
     if found and "system32" not in found.lower():
         return found
@@ -1316,9 +1390,7 @@ def _image_payload(value: Any) -> dict | None:
     if data is None:
         return None
     image = {"mimeType": value["mimeType"], "data": data}
-    for key in ("detail", "url", "providerFile"):
-        if key in value:
-            image[key] = value[key]
+    image.update((key, value[key]) for key in ("detail", "url", "providerFile") if key in value)
     return image
 
 
@@ -1370,17 +1442,18 @@ def _value_image(value: Any) -> dict | None:
             return _png_payload(lambda buf: value.save(buf, format="PNG"))
         except Exception:
             pass  # e.g. a mode PNG can't store; PIL's own _repr_png_ may still convert
-    for attr, mime in (("_repr_png_", "image/png"), ("_repr_jpeg_", "image/jpeg")):
-        repr_fn = getattr(value, attr, None)
-        if not callable(repr_fn):
-            continue
-        data = repr_fn()
-        if isinstance(data, tuple):
-            data = data[0] if data else None
-        encoded = _image_base64(data)
-        if encoded is not None:
-            return {"mimeType": mime, "data": encoded}
-    return None
+    return _repr_image(value, "_repr_png_", "image/png") or _repr_image(value, "_repr_jpeg_", "image/jpeg")
+
+
+def _repr_image(value: Any, attr: str, mime: str) -> dict | None:
+    repr_fn = getattr(value, attr, None)
+    if not callable(repr_fn):
+        return None
+    data = repr_fn()
+    if isinstance(data, tuple):
+        data = data[0] if data else None
+    encoded = _image_base64(data)
+    return None if encoded is None else {"mimeType": mime, "data": encoded}
 
 
 def _markdown_source(value: Any) -> str | None:
@@ -1554,24 +1627,26 @@ def _pandas_frame_columns(
     low, high = 1, (count - 1) // 2
     if high < low:
         return False
-    while low < high:
+    def bisect() -> int | None:
+        nonlocal low, high
+        if low >= high:
+            return low
         mid = (low + high + 1) // 2
         if line_width(render(2 * mid)) <= target:
             low = mid
         else:
             high = mid - 1
-    return (low, low) if render(2 * low) == table else False
+        return None
+
+    half = _unfold(bisect)
+    return (half, half) if render(2 * half) == table else False
 
 
 def _pandas_index_columns(pd: Any, index: Any) -> tuple[list[str], list[bool], list[list[str]]]:
-    heads: list[str] = []
-    numeric: list[bool] = []
-    columns: list[list[str]] = []
-    for level, name in enumerate(index.names):
-        values = index.get_level_values(level)
-        heads.append("" if name is None else str(name))
-        numeric.append(_pandas_numeric(pd, values.dtype))
-        columns.append(_pandas_cells(values.to_series()))
+    levels = [index.get_level_values(level) for level in range(len(index.names))]
+    heads = ["" if name is None else str(name) for name in index.names]
+    numeric = [_pandas_numeric(pd, values.dtype) for values in levels]
+    columns = [_pandas_cells(values.to_series()) for values in levels]
     return heads, numeric, columns
 
 
@@ -1595,11 +1670,10 @@ def _pandas_frame_view(pd: Any, frame: Any, text: str) -> dict | None:
     ]
     heads, numeric, columns = _pandas_index_columns(pd, shown.index)
     index_count = len(heads)
-    for position, label in enumerate(shown.columns):
-        series = shown.iloc[:, position]
-        heads.append(_label_text(label))
-        numeric.append(_pandas_numeric(pd, series.dtype))
-        columns.append(_pandas_cells(series))
+    series_list = [shown.iloc[:, position] for position in range(len(shown.columns))]
+    heads.extend(map(_label_text, shown.columns))
+    numeric.extend(_pandas_numeric(pd, series.dtype) for series in series_list)
+    columns.extend(map(_pandas_cells, series_list))
     return _table_view(
         heads,
         numeric,
@@ -1666,17 +1740,16 @@ def _polars_view(pl: Any, value: Any) -> dict | None:
         return None
     row_split = _polars_split(count, _polars_limit("POLARS_FMT_MAX_ROWS", _POLARS_DEFAULT_MAX_ROWS))
     str_len = _polars_limit("POLARS_FMT_STR_LEN", _POLARS_DEFAULT_STR_LEN)
-    heads: list[str] = []
-    numeric: list[bool] = []
-    columns: list[list[str]] = []
-    for series in series_list:
+    def cells(series: Any) -> list[str]:
         if row_split is None:
             items = series.to_list()
         else:
             items = series.head(row_split[0]).to_list() + series.tail(row_split[1]).to_list()
-        heads.append(str(series.name))
-        numeric.append(bool(series.dtype.is_numeric()))
-        columns.append([_polars_cell(item, str_len) for item in items])
+        return [_polars_cell(item, str_len) for item in items]
+
+    heads = [str(series.name) for series in series_list]
+    numeric = [bool(series.dtype.is_numeric()) for series in series_list]
+    columns = [cells(series) for series in series_list]
     return _table_view(
         heads,
         numeric,
@@ -1736,10 +1809,12 @@ def _rich_value(value: Any, to_text: Callable[[Any], str]) -> tuple[str, list[tu
 def _emit_rich(text: str, parts: list[tuple[str, dict]], site: str | None = None) -> None:
     """Emit ``text``'s images and views; small views only from a ``site`` within its allowance."""
     sites = _CURRENT_VIEW_SITES.get()
-    for kind, payload in parts:
+
+    def emit(part: tuple[str, dict]) -> None:
+        kind, payload = part
         if kind == "image":
             _emit_image(payload)
-            continue
+            return
         small = payload["kind"] == "json" and len(text) <= _JSON_VIEW_MIN_CHARS and "\n" not in text
         if site is not None and sites is not None:
             if not small:
@@ -1747,30 +1822,35 @@ def _emit_rich(text: str, parts: list[tuple[str, dict]], site: str | None = None
             else:
                 sent = sites.get(site, 0)
                 if sent >= _SMALL_VIEWS_PER_SITE:
-                    continue
+                    return
                 if sent >= 0:
                     sites[site] = sent + 1
         elif small:
-            continue
+            return
         _emit_view(text, payload, site, small)
+
+    collections.deque(map(emit, parts), maxlen=0)
 
 
 def _whole_line_views(rendered: list[tuple[str, list[tuple[str, dict]]]], sep: str, end: str) -> list[bool]:
     """Whether each printed argument keeps its view: only one ending its line alone, a label before it."""
     line = sep.join(text for text, _ in rendered) + end
-    keep: list[bool] = []
     start = 0
     last_view_stop = -1
-    for text, parts in rendered:
+
+    def keeps(argument: tuple[str, list[tuple[str, dict]]]) -> bool:
+        nonlocal start, last_view_stop
+        text, parts = argument
         stop = start + len(text)
+        keep = False
         if any(kind == "view" for kind, _ in parts):
             line_start = line.rfind("\n", 0, start) + 1
-            keep.append(last_view_stop < line_start and _LINE_END_RE.match(line, stop) is not None)
+            keep = last_view_stop < line_start and _LINE_END_RE.match(line, stop) is not None
             last_view_stop = stop
-        else:
-            keep.append(False)
         start = stop + len(sep)
-    return keep
+        return keep
+
+    return list(map(keeps, rendered))
 
 
 def _is_cell_stdout(stream: Any) -> bool:
@@ -1797,8 +1877,11 @@ def _rich_print(
     keep = _whole_line_views(rendered, " " if sep is None else sep, "\n" if end is None else end)
     caller = sys._getframe(1)
     site = f"{caller.f_code.co_filename}:{caller.f_lineno}"
-    for (text, parts), whole in zip(rendered, keep):
+    def emit(argument: tuple[tuple[str, list[tuple[str, dict]]], bool]) -> None:
+        (text, parts), whole = argument
         _emit_rich(text, parts if whole else [part for part in parts if part[0] == "image"], site)
+
+    collections.deque(map(emit, zip(rendered, keep)), maxlen=0)
 
 
 builtins.print = _rich_print
@@ -1836,18 +1919,20 @@ def _flush_matplotlib_figures() -> None:
         fignums = list(plt.get_fignums())
     except Exception:
         return
-    for num in fignums:
+    def flush(num: Any) -> None:
         try:
             fig = plt.figure(num)
             if id(fig) in (_CURRENT_DISPLAYED_MATPLOTLIB_FIGURE_IDS.get() or set()):
                 plt.close(fig)
-                continue
+                return
             _emit_image(
                 _png_payload(lambda buf: fig.savefig(buf, format="png", bbox_inches="tight"))
             )
             plt.close(fig)
         except Exception:
-            continue
+            return
+
+    collections.deque(map(flush, fignums), maxlen=0)
 
 
 # Force a non-interactive backend before user code imports matplotlib. Set as
@@ -1869,8 +1954,7 @@ _SYNC_HELPERS: dict[str, Callable[..., Any]] = {}
 
 def _register_sync_helpers(*helpers: Callable[..., Any]) -> None:
     """Prelude hook: record the helpers `_compile_source` may un-await."""
-    for helper in helpers:
-        _SYNC_HELPERS[helper.__name__] = helper
+    _SYNC_HELPERS.update((helper.__name__, helper) for helper in helpers)
 
 
 def _install_builtins(ns: dict) -> None:
@@ -1941,7 +2025,8 @@ async def _run_compiled_async(code, ns: dict, *, want_value: bool) -> Any:
 def _cell_bound_names(module: ast.Module) -> set[str]:
     """Names the cell may bind in any scope; `*` when it star-imports."""
     names: set[str] = set()
-    for node in ast.walk(module):
+
+    def bind(node: ast.AST) -> None:
         if isinstance(node, ast.Name):
             if isinstance(node.ctx, (ast.Store, ast.Del)):
                 names.add(node.id)
@@ -1951,10 +2036,11 @@ def _cell_bound_names(module: ast.Module) -> set[str]:
             names.add(node.arg)
         else:
             # defs, classes, `except ... as`, match captures and `**rest`
-            for attr in ("name", "rest"):
-                value = getattr(node, attr, None)
-                if isinstance(value, str):
-                    names.add(value)
+            names.update(
+                value for attr in ("name", "rest") if isinstance(value := getattr(node, attr, None), str)
+            )
+
+    collections.deque(map(bind, ast.walk(module)), maxlen=0)
     return names
 
 class _SyncHelperAwaitStripper(ast.NodeTransformer):
@@ -2215,15 +2301,17 @@ class _OffloadedAsyncioRun:
         One that lands while this runs is dropped too: the call already ends, and the waiting cell
         raises its own KeyboardInterrupt.
         """
-        while True:
+        def attempt() -> bool | None:
             try:
                 with self.lock:
                     self.thread = None
                     if self.raised:
                         _set_async_exc(threading.get_ident(), None)
-                return
+                return True
             except KeyboardInterrupt:
-                pass
+                return None
+
+        _unfold(attempt)
 
     def close_main(self) -> None:
         """Close ``main`` once it can no longer run, sparing a never-awaited warning."""
@@ -2243,7 +2331,17 @@ class _OffloadedAsyncioRun:
         """
         # Every step repeats safely, so a further interrupt landing anywhere restarts it without grace.
         deadline: float | None = None
-        while True:
+
+        def wait() -> bool | None:
+            nonlocal deadline
+            if self.done.wait(deadline - time.monotonic()):
+                return True
+            self.interrupt()
+            deadline = time.monotonic() + _ASYNCIO_RUN_STOP_SECONDS
+            return None
+
+        def attempt() -> bool | None:
+            nonlocal deadline
             try:
                 with self.lock:
                     self.cancelled = True
@@ -2252,17 +2350,17 @@ class _OffloadedAsyncioRun:
                 if not started:
                     # The worker, if it ever runs, sees ``cancelled`` and returns without running ``main``.
                     self.close_main()
-                    return
+                    return True
                 if deadline is None:
                     if task is not None:  # else ``track`` sees ``cancelled`` before awaiting
                         _call_soon_in(task.get_loop(), task.cancel)
                     deadline = time.monotonic() + _ASYNCIO_RUN_STOP_SECONDS
-                while not self.done.wait(deadline - time.monotonic()):
-                    self.interrupt()
-                    deadline = time.monotonic() + _ASYNCIO_RUN_STOP_SECONDS
-                return
+                return _unfold(wait)
             except BaseException:  # noqa: BLE001 - interrupted again: no more grace
                 deadline = 0.0
+                return None
+
+        _unfold(attempt)
 
     def interrupt(self) -> None:
         """Raise ``KeyboardInterrupt`` in the worker while it runs the coroutine, never in the cleanup."""
@@ -2309,8 +2407,7 @@ def _asyncio_run(main: Any, **kwargs: Any) -> Any:
         # Guarded too: an interrupt can land while start() waits for the new
         # thread, which may already be running the call.
         worker.start()
-        while not call.done.wait(_ASYNCIO_RUN_POLL_SECONDS):
-            pass
+        next(filter(None, map(call.done.wait, itertools.repeat(_ASYNCIO_RUN_POLL_SECONDS))))
     except BaseException:
         call.stop()
         raise
@@ -2355,14 +2452,17 @@ def _exec_sigint_handler(signum: int, frame: Any) -> None:
 
 
 def _cancel_parked_cells() -> None:
-    for rid, task in list(_STATE.executing_tasks.items()):
+    def cancel(cell: tuple[str, asyncio.Task | None]) -> None:
+        rid, task = cell
         if task is None:
-            continue
+            return
         if _STATE.targeted_interrupts and rid not in _STATE.interrupt_ids:
-            continue
+            return
         _STATE.interrupt_ids.discard(rid)
         _STATE.interrupted_tasks.add(task)
         task.cancel()
+
+    collections.deque(map(cancel, list(_STATE.executing_tasks.items())), maxlen=0)
 
 
 def _request_interrupt(loop: asyncio.AbstractEventLoop, rid: str) -> None:
@@ -2443,8 +2543,13 @@ def _start_windows_interrupt_watcher() -> None:
         return
 
     def watch() -> None:
-        while kernel32.WaitForSingleObject(handle, _INFINITE) == _WAIT_OBJECT_0:
+        def relay() -> bool | None:
+            if kernel32.WaitForSingleObject(handle, _INFINITE) != _WAIT_OBJECT_0:
+                return True
             _interrupt_running_cell()
+            return None
+
+        _unfold(relay)
 
     threading.Thread(target=watch, name="omp-interrupt-watcher", daemon=True).start()
 
@@ -2493,12 +2598,14 @@ def _apply_request_runtime(req: dict, rid: str) -> None:
 
     env = req.get("env")
     if isinstance(env, dict):
-        for key in _MANAGED_ENV_KEYS:
+        def apply(key: str) -> None:
             value = env.get(key)
             if isinstance(value, str):
                 os.environ[key] = value
             elif value is None:
                 os.environ.pop(key, None)
+
+        collections.deque(map(apply, _MANAGED_ENV_KEYS), maxlen=0)
 
 
 def _start_parent_watchdog() -> None:
@@ -2527,12 +2634,17 @@ def _start_parent_watchdog() -> None:
     stop = threading.Event()  # never set; only a timer the user's cells cannot reach
 
     def watch() -> None:
-        while not stop.wait(10):
+        def check() -> bool | None:
+            if stop.wait(10):
+                return True
             try:
                 if getppid() != original_ppid:
                     exit_now(0)
             except Exception:
-                return
+                return True
+            return None
+
+        _unfold(check)
 
     thread = threading.Thread(target=watch, name="omp-parent-watchdog", daemon=True)
     thread.start()
@@ -2689,13 +2801,12 @@ def _footprint_reader() -> Callable[[], int] | None:
     if sys.platform.startswith("linux"):
 
         def read_linux() -> int:
-            total = 0
             with open("/proc/self/status", encoding="ascii") as status:
-                for line in status:
-                    key, _, value = line.partition(":")
-                    if key in ("VmRSS", "VmSwap"):
-                        total += int(value.split()[0]) * 1024
-            return total
+                return sum(
+                    int(value.split()[0]) * 1024
+                    for key, _, value in (line.partition(":") for line in status)
+                    if key in ("VmRSS", "VmSwap")
+                )
 
         return read_linux
 
@@ -2791,11 +2902,12 @@ def _cell_caches() -> list[Any]:
         ):
             found[id(value)] = value
 
-    for value in list(_STATE.user_ns.values()):
+    def visit_global(value: Any) -> None:
         visit(value)
         if isinstance(value, type) and value.__module__ == "__main__":
-            for member in list(vars(value).values()):
-                visit(member)
+            collections.deque(map(visit, list(vars(value).values())), maxlen=0)
+
+    collections.deque(map(visit_global, list(_STATE.user_ns.values())), maxlen=0)
     return list(found.values())
 
 
@@ -2813,11 +2925,13 @@ def _trim_heap() -> None:
 
 def _release_memory() -> int:
     """Clear the caches of cell-defined functions, collect garbage and trim the heap; returns how many caches held entries."""
-    cleared = 0
-    for cache in _cell_caches():
-        if cache.cache_info().currsize:
-            cache.cache_clear()
-            cleared += 1
+    def clear(cache: Any) -> bool:
+        if not cache.cache_info().currsize:
+            return False
+        cache.cache_clear()
+        return True
+
+    cleared = sum(map(clear, _cell_caches()))
     gc.collect()
     _trim_heap()
     return cleared
@@ -2954,8 +3068,7 @@ async def _handle_request_async(req: dict) -> None:
                 # cancel requests it absorbed (Python 3.11+).
                 uncancel = getattr(task, "uncancel", None)
                 if uncancel is not None:
-                    while uncancel():
-                        pass
+                    collections.deque(iter(uncancel, 0), maxlen=0)
             _end_exec_sigint()
             try:
                 _flush_matplotlib_figures()
@@ -3047,28 +3160,30 @@ def _read_stdin(loop: asyncio.AbstractEventLoop, queue: asyncio.Queue, stdin) ->
     POSIX only -- see ``_serve_windows`` for why Windows cannot run a
     perpetually blocked stdin reader.
     """
-    for raw_line in stdin:
+    def dispatch(raw_line: str) -> None:
         line = raw_line.strip()
         if not line:
-            continue
+            return
         req = _parse_request(line)
         if req is None:
-            continue
+            return
         if req.get("type") == "tool":
             _start_tool_request(req)
-            continue
+            return
         if req.get("type") == "tool_cancel":
             _cancel_tool_request(str(req.get("id")))
-            continue
+            return
         if req.get("type") == "memory":
             _start_memory_request(req)
-            continue
+            return
         if req.get("type") == "interrupt":
             _request_interrupt(loop, str(req.get("id")))
-            continue
+            return
         if req.get("type") != "exit":
             _STATE.executing_tasks[str(req.get("id"))] = None
         loop.call_soon_threadsafe(queue.put_nowait, req)
+
+    collections.deque(map(dispatch, stdin), maxlen=0)
     loop.call_soon_threadsafe(queue.put_nowait, {"type": "exit"})
 
 
@@ -3104,17 +3219,19 @@ async def _serve_posix(loop: asyncio.AbstractEventLoop, stdin) -> None:
         if exc is not None:
             _emit_error("", exc)
 
+    async def accept() -> bool | None:
+        req = await queue.get()
+        if req.get("type") == "exit":
+            return True
+        task = asyncio.create_task(_handle_request_async(req))
+        tasks.add(task)
+        task.add_done_callback(_task_done)
+        return None
+
     try:
-        while True:
-            req = await queue.get()
-            if req.get("type") == "exit":
-                break
-            task = asyncio.create_task(_handle_request_async(req))
-            tasks.add(task)
-            task.add_done_callback(_task_done)
+        await _unfold_async(accept)
     finally:
-        for task in tasks:
-            task.cancel()
+        collections.deque(map(asyncio.Task.cancel, tasks), maxlen=0)
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
         _STATE.executing_tasks.clear()
@@ -3135,35 +3252,38 @@ async def _serve_windows(loop: asyncio.AbstractEventLoop, stdin) -> None:
     better than the alternative, since any concurrent reader deadlocks the
     import outright.
     """
-    while True:
+    async def serve_next() -> bool | None:
         raw_line = await loop.run_in_executor(None, stdin.readline)
         if not raw_line:
-            break  # EOF: the host closed the control channel.
+            return True  # EOF: the host closed the control channel.
         line = raw_line.strip()
         if not line:
-            continue
+            return None
         req = _parse_request(line)
         if req is None:
-            continue
+            return None
         if req.get("type") == "exit":
-            break
+            return True
         if req.get("type") == "tool":
             _start_tool_request(req)
-            continue
+            return None
         if req.get("type") == "tool_cancel":
             _cancel_tool_request(str(req.get("id")))
-            continue
+            return None
         if req.get("type") == "memory":
             _start_memory_request(req)
-            continue
+            return None
         if req.get("type") == "interrupt":
-            continue  # read only between cells, after the cell it named settled
+            return None  # read only between cells, after the cell it named settled
         try:
             await _handle_request_async(req)
         except asyncio.CancelledError:
             raise  # task cancellation must propagate; never swallow it and spin
         except BaseException as exc:  # noqa: BLE001 - one bad request must not wedge the loop
             _emit_error(str(req.get("id", "")), exc)
+        return None
+
+    await _unfold_async(serve_next)
 
 
 async def _main_async() -> None:

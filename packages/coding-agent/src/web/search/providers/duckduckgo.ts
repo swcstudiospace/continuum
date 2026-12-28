@@ -8,6 +8,7 @@ import type { SearchParams } from "./base";
 import { SearchProvider } from "./base";
 import { browserFetch } from "./browser-page";
 import { classifyProviderHttpError, withHardTimeout } from "./utils";
+import { type Returned, BREAK, each, first, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * DuckDuckGo's no-JS HTML search frontend. POST `q=…` to receive a static
@@ -94,9 +95,15 @@ function unwrapResultUrl(href: string): string | undefined {
 function extractPublishedDate(block: string): string | undefined {
 	const extrasUrl = /<div\b[^>]*\bclass="[^"]*\bresult__extras__url\b[^"]*"[^>]*>([\s\S]*?)<\/div>/i.exec(block)?.[1];
 	if (!extrasUrl) return undefined;
-	for (const match of extrasUrl.matchAll(/<span\b[^>]*>([\s\S]*?)<\/span>/gi)) {
-		const text = decodeHtmlText(match[1]);
-		if (/^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}|$)/.test(text)) return text;
+	{
+		const walked = first(
+			extrasUrl.matchAll(/<span\b[^>]*>([\s\S]*?)<\/span>/gi),
+			(match): Returned<string | undefined> | undefined => {
+				const text = decodeHtmlText(match[1]);
+				if (/^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}|$)/.test(text)) return returning(text);
+			},
+		);
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -116,14 +123,14 @@ function parseHtmlResults(html: string): ParsedResult[] {
 		/<div\b[^>]*\bclass="[^"]*\bresult\b[^"]*"[^>]*>([\s\S]*?)(?=<div\b[^>]*\bclass="[^"]*\bresult\b|<div\b[^>]*\bclass="[^"]*\bnav-link\b|$)/g;
 	const titleRe = /<a\b[^>]*\bclass="[^"]*\bresult__a\b[^"]*"[^>]*\bhref="([^"]+)"[^>]*>([\s\S]*?)<\/a>/;
 	const snippetRe = /<(?:a|div|span)\b[^>]*\bclass="[^"]*\bresult__snippet\b[^"]*"[^>]*>([\s\S]*?)<\/(?:a|div|span)>/;
-	for (const match of html.matchAll(blockRe)) {
+	each(html.matchAll(blockRe), match => {
 		const block = match[1];
 		const title = titleRe.exec(block);
-		if (!title) continue;
+		if (!title) return;
 		const url = unwrapResultUrl(title[1]);
-		if (!url) continue;
+		if (!url) return;
 		const titleText = decodeHtmlText(title[2]);
-		if (!titleText) continue;
+		if (!titleText) return;
 		const snippet = snippetRe.exec(block);
 		const snippetText = snippet ? decodeHtmlText(snippet[1]) : undefined;
 		results.push({
@@ -132,7 +139,7 @@ function parseHtmlResults(html: string): ParsedResult[] {
 			snippet: snippetText || undefined,
 			publishedDate: extractPublishedDate(block),
 		});
-	}
+	});
 	return results;
 }
 /**
@@ -142,15 +149,21 @@ function parseHtmlResults(html: string): ParsedResult[] {
  * independently instead of matching one fixed HTML layout.
  */
 function parseContinuationForm(html: string): URLSearchParams | undefined {
-	for (const formMatch of html.matchAll(/<form\b[^>]*>([\s\S]*?)<\/form>/gi)) {
-		const form = new URLSearchParams();
-		for (const inputMatch of formMatch[1].matchAll(/<input\b[^>]*>/gi)) {
-			const input = inputMatch[0];
-			const name = /\bname\s*=\s*(["'])(.*?)\1/i.exec(input)?.[2];
-			const value = /\bvalue\s*=\s*(["'])(.*?)\1/i.exec(input)?.[2];
-			if (name && value !== undefined) form.append(decodeHtmlText(name), decodeHtmlText(value));
-		}
-		if (form.has("s") && form.has("vqd")) return form;
+	{
+		const walked1 = first(
+			html.matchAll(/<form\b[^>]*>([\s\S]*?)<\/form>/gi),
+			(formMatch): Returned<URLSearchParams | undefined> | undefined => {
+				const form = new URLSearchParams();
+				each(formMatch[1].matchAll(/<input\b[^>]*>/gi), inputMatch => {
+					const input = inputMatch[0];
+					const name = /\bname\s*=\s*(["'])(.*?)\1/i.exec(input)?.[2];
+					const value = /\bvalue\s*=\s*(["'])(.*?)\1/i.exec(input)?.[2];
+					if (name && value !== undefined) form.append(decodeHtmlText(name), decodeHtmlText(value));
+				});
+				if (form.has("s") && form.has("vqd")) return returning(form);
+			},
+		);
+		if (walked1) return walked1.value;
 	}
 	return undefined;
 }
@@ -341,11 +354,12 @@ export async function searchDuckDuckGo(params: SearchParams): Promise<SearchResp
 	const seen = new Set<string>();
 	let form: URLSearchParams | undefined = createDuckDuckGoForm(params);
 
-	while (form && sources.length < numResults) {
+	await unfoldAsync(async () => {
+		if (!(form && sources.length < numResults)) return BREAK;
 		const html = await callDuckDuckGoHtml(params, form, signal);
 		const sourceCount = sources.length;
-		for (const result of parseHtmlResults(html)) {
-			if (seen.has(result.url)) continue;
+		first(parseHtmlResults(html), result => {
+			if (seen.has(result.url)) return;
 			seen.add(result.url);
 			sources.push({
 				title: result.title,
@@ -354,12 +368,12 @@ export async function searchDuckDuckGo(params: SearchParams): Promise<SearchResp
 				publishedDate: result.publishedDate,
 				ageSeconds: dateToAgeSeconds(result.publishedDate),
 			});
-			if (sources.length >= numResults) break;
-		}
+			if (sources.length >= numResults) return BREAK;
+		});
 
-		if (sources.length === sourceCount) break;
+		if (sources.length === sourceCount) return BREAK;
 		form = parseContinuationForm(html);
-	}
+	});
 
 	return { provider: "duckduckgo", sources };
 }

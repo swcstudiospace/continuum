@@ -2,6 +2,7 @@ import { type } from "@oh-my-pi/omptype";
 import * as vcs from "@oh-my-pi/pi-natives/vcs";
 import type { CommitAgentState } from "../../../commit/agentic/state";
 import type { CustomTool } from "../../../extensibility/custom-tools/types";
+import { type Returned, each, eachAsync, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const TARGET_TOKENS = 30000;
 const CHARS_PER_TOKEN = 4;
@@ -64,8 +65,11 @@ export function getFilePriority(filename: string): number {
 	if (BINARY_EXTENSIONS.has(ext)) return -100;
 
 	const lowerPath = filename.toLowerCase();
-	for (const pattern of TEST_PATTERNS) {
-		if (lowerPath.includes(pattern)) return 10;
+	{
+		const walked = first(TEST_PATTERNS, (pattern): Returned<number> | undefined => {
+			if (lowerPath.includes(pattern)) return returning(10);
+		});
+		if (walked) return walked.value;
 	}
 
 	if (LOW_PRIORITY_EXTENSIONS.has(ext) && !MANIFEST_FILES.has(basename)) return 20;
@@ -99,14 +103,14 @@ function processDiffs(files: string[], diffs: Map<string, string>): { result: st
 	const parts: string[] = [];
 	let totalChars = 0;
 
-	for (const file of sortedFiles) {
+	each(sortedFiles, file => {
 		const diff = diffs.get(file);
-		if (!diff) continue;
+		if (!diff) return;
 
 		const remaining = MAX_CHARS - totalChars;
 		if (remaining <= 0) {
 			truncatedFiles.push(file);
-			continue;
+			return;
 		}
 
 		let content = diff;
@@ -126,7 +130,7 @@ function processDiffs(files: string[], diffs: Map<string, string>): { result: st
 
 		parts.push(`=== ${file} ===\n${content}`);
 		totalChars += content.length;
-	}
+	});
 
 	return { result: parts.join("\n\n"), truncatedFiles };
 }
@@ -154,25 +158,25 @@ export function createGitFileDiffTool(cwd: string, state: CommitAgentState): Cus
 			const diffs = new Map<string, string>();
 			const uncachedFiles: string[] = [];
 
-			for (const file of params.files) {
-				const cached = state.diffCache.get(cacheKey(file));
+			each(params.files, file => {
+				const cached = state.diffCache!.get(cacheKey(file));
 				if (cached !== undefined) {
 					diffs.set(file, cached);
 				} else {
 					uncachedFiles.push(file);
 				}
-			}
+			});
 
 			if (uncachedFiles.length > 0) {
-				for (const file of uncachedFiles) {
+				await eachAsync(uncachedFiles, async file => {
 					const diff = await repo.diffText({ cached: staged, files: [file] });
 					if (diff) {
 						diffs.set(file, diff);
-						state.diffCache.set(cacheKey(file), diff);
+						state.diffCache!.set(cacheKey(file), diff);
 					} else {
-						state.diffCache.set(cacheKey(file), "");
+						state.diffCache!.set(cacheKey(file), "");
 					}
-				}
+				});
 			}
 
 			const { result, truncatedFiles } = processDiffs(params.files, diffs);

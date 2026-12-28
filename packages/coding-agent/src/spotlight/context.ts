@@ -3,6 +3,7 @@ import type { Message } from "@oh-my-pi/pi-ai";
 import { isRecord } from "@oh-my-pi/pi-utils";
 import { INTENT_FIELD } from "@oh-my-pi/pi-wire";
 import { type CallContext, CONTEXT_FIELD_CHARS } from "./types";
+import { type Break, BREAK, each, first, forInKeys, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Earlier bash commands a {@link CallContext} carries. */
 const CONTEXT_COMMANDS = 3;
@@ -19,49 +20,88 @@ export function buildCallContext(
 	intent: string | undefined,
 ): CallContext {
 	let task = "";
-	for (const message of messages) {
-		if (message.role !== "user" || message.synthetic) continue;
+	first(messages, message => {
+		if (message.role !== "user" || message.synthetic) return;
 		const content = message.content;
 		task = (
 			typeof content === "string"
 				? content
 				: content.map(block => (block.type === "text" ? block.text : "")).join("\n")
 		).trim();
-		if (task) break;
-	}
+		if (task) return BREAK;
+	});
 
 	// The call's own assistant message is the newest one while it runs; without it every message is earlier.
 	let callIndex = messages.length;
-	for (let index = messages.length - 1; index >= 0; index--) {
-		const message = messages[index];
-		if (message.role === "assistant" && message.content.some(b => b.type === "toolCall" && b.id === toolCallId)) {
-			callIndex = index;
-			break;
-		}
+	{
+		let cursor = messages.length - 1;
+		const spin = (index: number, budget: number): Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const message = messages[index];
+			if (message.role === "assistant" && message.content.some(b => b.type === "toolCall" && b.id === toolCallId)) {
+				callIndex = index;
+				return BREAK;
+			}
+
+			if (budget === 0) {
+				cursor = index - 1;
+				return;
+			}
+			return spin(index - 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 
 	let said = "";
 	const commands: string[] = [];
-	for (let index = Math.min(callIndex, messages.length - 1); index >= 0; index--) {
-		const message = messages[index];
-		if (message.role !== "assistant") continue;
-		const turnCommands: string[] = [];
-		const turnText: string[] = [];
-		for (const block of message.content) {
-			if (block.type === "toolCall") {
-				if (block.id === toolCallId) break;
-				if (block.name === "bash" && typeof block.arguments.command === "string") {
-					turnCommands.push(block.arguments.command);
+	{
+		let cursor2 = Math.min(callIndex, messages.length - 1);
+		const spin3 = (index: number, budget2: number): Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const message = messages[index];
+			if (message.role !== "assistant") {
+				if (budget2 === 0) {
+					cursor2 = index - 1;
+					return;
 				}
-			} else if (block.type === "text") {
-				turnText.push(block.text);
+				return spin3(index - 1, budget2 - 1);
 			}
-		}
-		if (index === callIndex) said = turnText.join("").trim();
-		for (let i = turnCommands.length - 1; i >= 0 && commands.length < CONTEXT_COMMANDS; i--) {
-			commands.push(cut(turnCommands[i]));
-		}
-		if (commands.length >= CONTEXT_COMMANDS) break;
+			const turnCommands: string[] = [];
+			const turnText: string[] = [];
+			first(message.content, block => {
+				if (block.type === "toolCall") {
+					if (block.id === toolCallId) return BREAK;
+					if (block.name === "bash" && typeof block.arguments.command === "string") {
+						turnCommands.push(block.arguments.command);
+					}
+				} else if (block.type === "text") {
+					turnText.push(block.text);
+				}
+			});
+			if (index === callIndex) said = turnText.join("").trim();
+			{
+				let cursor3 = turnCommands.length - 1;
+				const spin2 = (i: number, budget3: number): Break | undefined => {
+					if (!(i >= 0 && commands.length < CONTEXT_COMMANDS)) return BREAK;
+					commands.push(cut(turnCommands[i]));
+
+					if (budget3 === 0) {
+						cursor3 = i - 1;
+						return;
+					}
+					return spin2(i - 1, budget3 - 1);
+				};
+				unfold(() => spin2(cursor3, 64));
+			}
+			if (commands.length >= CONTEXT_COMMANDS) return BREAK;
+
+			if (budget2 === 0) {
+				cursor2 = index - 1;
+				return;
+			}
+			return spin3(index - 1, budget2 - 1);
+		};
+		unfold(() => spin3(cursor2, 64));
 	}
 	commands.reverse();
 
@@ -82,11 +122,11 @@ export function callSummary(tool: string, args: unknown): string {
 	if (!isRecord(args)) return tool;
 	const rest: Record<string, unknown> = {};
 	let hasArgs = false;
-	for (const key in args) {
-		if (key === INTENT_FIELD) continue;
+	each(forInKeys(args), key => {
+		if (key === INTENT_FIELD) return;
 		rest[key] = args[key];
 		hasArgs = true;
-	}
+	});
 	if (!hasArgs) return tool;
 	try {
 		return `${tool} ${JSON.stringify(rest)}`;
@@ -118,7 +158,9 @@ function editWritten(args: Record<string, unknown>): string {
 	if (typeof args.input === "string") texts.push(args.input);
 	if (typeof args.new_string === "string") texts.push(args.new_string);
 	if (Array.isArray(args.edits)) {
-		for (const edit of args.edits) if (isRecord(edit) && typeof edit.diff === "string") texts.push(edit.diff);
+		each(args.edits, edit => {
+			if (isRecord(edit) && typeof edit.diff === "string") texts.push(edit.diff);
+		});
 	}
 	return texts
 		.join("\n")
@@ -136,7 +178,9 @@ export function messageTexts(message: Message): string[] {
 	const content = message.content;
 	if (typeof content === "string") return [content];
 	const out: string[] = [];
-	for (const block of content) if (block.type === "text") out.push(block.text);
+	each<(typeof content)[number]>(content, block => {
+		if (block.type === "text") out.push(block.text);
+	});
 	return out;
 }
 

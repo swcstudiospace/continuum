@@ -20,6 +20,7 @@ import { registerPyToolBridge } from "./py/tool-bridge";
 import type { CellTouchLog } from "./touch-log";
 import type { EvalDisplayOutput } from "./types";
 import type { FileChange } from "../tools/file-changes";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Constructor for a language executor's cancellation error. Each backend
@@ -282,7 +283,14 @@ export async function waitForPromiseWithCancellation<T>(
 	const { promise: resultPromise, resolve, reject } = Promise.withResolvers<T>();
 	const cleanups: Array<() => void> = [];
 	const finish = (cb: () => void): void => {
-		while (cleanups.length > 0) cleanups.pop()?.();
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(cleanups.length > 0)) return BREAK;
+				cleanups.pop()?.();
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
+		}
 		cb();
 	};
 	if (options.signal) {
@@ -487,13 +495,13 @@ export function buildManagedKernelEnv(
 		: buildManagedKernelEnvPatch(options);
 	const env: Record<string, string> = {};
 	let hasKeys = false;
-	for (const key of MANAGED_KERNEL_ENV_KEYS) {
+	each(MANAGED_KERNEL_ENV_KEYS, key => {
 		const value = patch[key];
 		if (typeof value === "string") {
 			env[key] = value;
 			hasKeys = true;
 		}
-	}
+	});
 	return hasKeys ? env : undefined;
 }
 

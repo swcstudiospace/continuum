@@ -21,6 +21,7 @@ import { BiomeClient } from "./clients/biome-client";
 import { SwiftLintClient } from "./clients/swiftlint-client";
 import DEFAULTS from "./defaults.json" with { type: "json" };
 import type { ServerConfig } from "./types";
+import { type Returned, each, first, forInKeys, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface LspConfig {
 	servers: Record<string, ServerConfig>;
@@ -154,12 +155,12 @@ const adaptConfig: ConfigFileAdapter<NormalizedConfig> = (content, filePath) =>
 
 function coerceServerConfigs(servers: Record<string, RawServerConfig>): Record<string, ServerConfig> {
 	const result: Record<string, ServerConfig> = {};
-	for (const [name, config] of Object.entries(servers)) {
+	each(Object.entries(servers), ([name, config]) => {
 		const normalized = normalizeServerConfig(name, config);
 		if (normalized) {
 			result[name] = normalized;
 		}
-	}
+	});
 	return result;
 }
 
@@ -168,7 +169,7 @@ function mergeServers(
 	overrides: Record<string, RawServerConfig>,
 ): Record<string, ServerConfig> {
 	const merged: Record<string, ServerConfig> = { ...base };
-	for (const [name, config] of Object.entries(overrides)) {
+	each(Object.entries(overrides), ([name, config]) => {
 		if (merged[name]) {
 			const candidate = { ...merged[name], ...config };
 			const normalized = normalizeServerConfig(name, candidate);
@@ -183,7 +184,7 @@ function mergeServers(
 				merged[name] = normalized;
 			}
 		}
-	}
+	});
 	return merged;
 }
 
@@ -215,31 +216,37 @@ function applyRuntimeDefaults(servers: Record<string, ServerConfig>): Record<str
  */
 export function hasRootMarkers(cwd: string, markers: string[]): boolean {
 	let entries: string[] | null = null;
-	for (const marker of markers) {
-		// Handle glob-like patterns (e.g., "*.cabal"). Root markers live at the
-		// project root, so a one-level readdir is sufficient — and avoids
-		// Bun.Glob descending into node_modules for patterns like "**/*.cabal".
-		if (marker.includes("*")) {
-			if (entries === null) {
-				try {
-					entries = fs.readdirSync(cwd);
-				} catch {
-					entries = [];
-					logger.warn("Failed to list directory for glob root marker.", { marker, cwd });
+	{
+		const walked1 = first(markers, (marker): Returned<boolean> | undefined => {
+			// Handle glob-like patterns (e.g., "*.cabal"). Root markers live at the
+			// project root, so a one-level readdir is sufficient — and avoids
+			// Bun.Glob descending into node_modules for patterns like "**/*.cabal".
+			if (marker.includes("*")) {
+				if (entries === null) {
+					try {
+						entries = fs.readdirSync(cwd);
+					} catch {
+						entries = [];
+						logger.warn("Failed to list directory for glob root marker.", { marker, cwd });
+					}
 				}
-			}
-			const glob = new Bun.Glob(marker);
-			for (const entry of entries) {
-				if (glob.match(entry)) {
-					return true;
+				const glob = new Bun.Glob(marker);
+				{
+					const walked = first(entries, (entry): Returned<boolean> | undefined => {
+						if (glob.match(entry)) {
+							return returning(true);
+						}
+					});
+					if (walked) return walked;
 				}
+				return;
 			}
-			continue;
-		}
-		const filePath = path.join(cwd, marker);
-		if (fs.existsSync(filePath)) {
-			return true;
-		}
+			const filePath = path.join(cwd, marker);
+			if (fs.existsSync(filePath)) {
+				return returning(true);
+			}
+		});
+		if (walked1) return walked1.value;
 	}
 	return false;
 }
@@ -295,19 +302,25 @@ function resolveLocalCommand(basePath: string): string | null {
 	if (process.platform !== "win32") return null;
 
 	// Package managers write Windows launchers with executable suffixes in node_modules/.bin.
-	for (const extension of WINDOWS_LOCAL_EXECUTABLE_EXTENSIONS) {
-		const candidate = `${basePath}${extension}`;
-		if (fs.existsSync(candidate)) return candidate;
+	{
+		const walked2 = first(WINDOWS_LOCAL_EXECUTABLE_EXTENSIONS, (extension): Returned<string | null> | undefined => {
+			const candidate = `${basePath}${extension}`;
+			if (fs.existsSync(candidate)) return returning(candidate);
+		});
+		if (walked2) return walked2.value;
 	}
 
 	return null;
 }
 
 function resolveCommandFromLocalRoot(command: string, cwd: string): string | null {
-	for (const { markers, binDir } of LOCAL_BIN_PATHS) {
-		if (!hasRootMarkers(cwd, markers)) continue;
-		const resolved = resolveLocalCommand(path.join(cwd, binDir, command));
-		if (resolved) return resolved;
+	{
+		const walked3 = first(LOCAL_BIN_PATHS, ({ markers, binDir }): Returned<string | null> | undefined => {
+			if (!hasRootMarkers(cwd, markers)) return;
+			const resolved = resolveLocalCommand(path.join(cwd, binDir, command));
+			if (resolved) return returning(resolved);
+		});
+		if (walked3) return walked3.value;
 	}
 	return null;
 }
@@ -330,9 +343,12 @@ export function resolveCommand(command: string, cwd: string, options?: ResolveCo
 	// A path-like command names one file; joining it onto a project bin dir would turn
 	// `/usr/bin/x` into `<root>/node_modules/.bin/usr/bin/x`.
 	if (!command.includes("/") && !command.includes("\\")) {
-		for (const root of options?.localRoots ?? [cwd]) {
-			const resolved = resolveCommandFromLocalRoot(command, root);
-			if (resolved) return resolved;
+		{
+			const walked4 = first(options?.localRoots ?? [cwd], (root): Returned<string | null> | undefined => {
+				const resolved = resolveCommandFromLocalRoot(command, root);
+				if (resolved) return returning(resolved);
+			});
+			if (walked4) return walked4.value;
 		}
 	}
 
@@ -362,8 +378,11 @@ function typescriptPackageDir(tscPath: string): string | null {
 		// npm global prefix on Windows
 		path.join(binDir, "node_modules", "typescript"),
 	];
-	for (const dir of candidates) {
-		if (fs.existsSync(path.join(dir, "package.json"))) return dir;
+	{
+		const walked5 = first(candidates, (dir): Returned<string | null> | undefined => {
+			if (fs.existsSync(path.join(dir, "package.json"))) return returning(dir);
+		});
+		if (walked5) return walked5.value;
 	}
 	return null;
 }
@@ -426,26 +445,32 @@ function readMarketplaceLspConfig(root: ClaudePluginRoot): NormalizedConfig | nu
 		path.resolve(root.path, "..", "..", ".claude-plugin", "marketplace.json"),
 	];
 
-	for (const catalogPath of catalogPaths) {
-		try {
-			const catalog = JSON.parse(fs.readFileSync(catalogPath, "utf-8")) as unknown;
-			if (!isRecord(catalog) || !Array.isArray(catalog.plugins)) continue;
+	{
+		const walked7 = first(catalogPaths, (catalogPath): Returned<NormalizedConfig | null> | undefined => {
+			try {
+				const catalog = JSON.parse(fs.readFileSync(catalogPath, "utf-8")) as unknown;
+				if (!isRecord(catalog) || !Array.isArray(catalog.plugins)) return;
 
-			for (const plugin of catalog.plugins) {
-				if (!isRecord(plugin) || plugin.name !== root.plugin) continue;
+				{
+					const walked6 = first(catalog.plugins, (plugin): Returned<NormalizedConfig | null> | undefined => {
+						if (!isRecord(plugin) || plugin.name !== root.plugin) return;
 
-				const lspServers = plugin.lspServers;
-				if (typeof lspServers === "string") {
-					const configPath = path.resolve(root.path, lspServers);
-					if (!pathIsWithin(root.path, configPath)) return null;
-					return readConfigFile(configPath, adaptConfig);
+						const lspServers = plugin.lspServers;
+						if (typeof lspServers === "string") {
+							const configPath = path.resolve(root.path, lspServers);
+							if (!pathIsWithin(root.path, configPath)) return returning(null);
+							return returning(readConfigFile(configPath, adaptConfig));
+						}
+						if (isRecord(lspServers)) {
+							return returning(normalizeConfig({ servers: lspServers }));
+						}
+						return returning(null);
+					});
+					if (walked6) return walked6;
 				}
-				if (isRecord(lspServers)) {
-					return normalizeConfig({ servers: lspServers });
-				}
-				return null;
-			}
-		} catch {}
+			} catch {}
+		});
+		if (walked7) return walked7.value;
 	}
 
 	return null;
@@ -525,34 +550,34 @@ export function loadConfig(cwd: string, policy: LspSourcePolicy = DEFAULT_LSP_SO
 	}).reverse();
 
 	let idleTimeoutMs: number = DEFAULT_IDLE_TIMEOUT_MS;
-	for (const source of configSources) {
+	each(configSources, source => {
 		const parsed = source.read();
-		if (!parsed) continue;
+		if (!parsed) return;
 		mergedServers = mergeServers(mergedServers, parsed.servers);
 		if (parsed.idleTimeoutMs !== undefined) {
 			idleTimeoutMs = parsed.idleTimeoutMs;
 		}
-	}
+	});
 
 	// Filter to servers whose project markers exist and whose binary resolves (local or $PATH)
 	const servers: Record<string, ServerConfig> = {};
 	const nested: Record<string, ServerConfig> = {};
 	const unresolved: Record<string, ServerConfig> = {};
 	const candidates = applyRuntimeDefaults(mergedServers);
-	for (const name in candidates) {
+	each(forInKeys(candidates), name => {
 		const config = candidates[name];
-		if (config.disabled) continue;
+		if (config.disabled) return;
 		if (!hasRootMarkers(cwd, config.rootMarkers)) {
 			if (config.rootMarkers.length > 0) nested[name] = config;
-			continue;
+			return;
 		}
 		const resolved = resolveCommand(config.command, cwd, localRootsFor(policy, [cwd]));
 		if (!resolved) {
 			unresolved[name] = config;
-			continue;
+			return;
 		}
 		servers[name] = { ...config, resolvedCommand: resolved };
-	}
+	});
 	selectTypescriptServer(servers, cwd);
 
 	return {
@@ -576,11 +601,16 @@ function isInside(filePath: string, cwd: string): boolean {
  */
 function nearestRootMarkerDir(filePath: string, markers: string[]): string | null {
 	let dir = path.dirname(filePath);
-	while (true) {
-		if (hasRootMarkers(dir, markers)) return dir;
-		const parent = path.dirname(dir);
-		if (parent === dir) return null;
-		dir = parent;
+	{
+		const spin = (budget: number): Returned<string | null> | undefined => {
+			if (hasRootMarkers(dir, markers)) return returning(dir);
+			const parent = path.dirname(dir);
+			if (parent === dir) return returning(null);
+			dir = parent;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		return unfold(() => spin(64)).value;
 	}
 }
 
@@ -593,10 +623,10 @@ function activateNestedServers(config: LspConfig, filePath: string): void {
 	if (!nested || !isInside(filePath, nested.cwd)) return;
 	const activated: Record<string, ServerConfig> = {};
 	let projectDir: string | undefined;
-	for (const [name, serverConfig] of Object.entries(nested.servers)) {
-		if (!serverHandlesFile(serverConfig, filePath)) continue;
+	each(Object.entries(nested.servers), ([name, serverConfig]) => {
+		if (!serverHandlesFile(serverConfig, filePath)) return;
 		const markerDir = nearestRootMarkerDir(filePath, serverConfig.rootMarkers);
-		if (!markerDir) continue;
+		if (!markerDir) return;
 		delete nested.servers[name];
 		nested.activationFiles.add(filePath);
 		const localRoots = isInside(markerDir, nested.cwd) ? [markerDir, nested.cwd] : [nested.cwd, markerDir];
@@ -607,11 +637,11 @@ function activateNestedServers(config: LspConfig, filePath: string): void {
 		);
 		if (!resolved) {
 			(config.unresolved ??= {})[name] = serverConfig;
-			continue;
+			return;
 		}
 		activated[name] = { ...serverConfig, resolvedCommand: resolved };
 		projectDir ??= markerDir;
-	}
+	});
 	if (projectDir === undefined) return;
 	selectTypescriptServer(activated, projectDir);
 	Object.assign(config.servers, activated);
@@ -634,9 +664,9 @@ function resolveProjectServers(nested: NestedServers, markerDir: string): Projec
 	const servers: Record<string, ServerConfig> = {};
 	const unresolved: Record<string, ServerConfig> = {};
 	const considered = new Set<string>();
-	for (const candidate in nested.candidates) {
+	each(forInKeys(nested.candidates), candidate => {
 		const serverConfig = nested.candidates[candidate];
-		if (!hasRootMarkers(markerDir, serverConfig.rootMarkers)) continue;
+		if (!hasRootMarkers(markerDir, serverConfig.rootMarkers)) return;
 		considered.add(candidate);
 		// No local roots: `.venv/bin` or `node_modules/.bin` of an arbitrary directory never runs.
 		const resolved = resolveCommand(serverConfig.command, markerDir, {
@@ -645,7 +675,7 @@ function resolveProjectServers(nested: NestedServers, markerDir: string): Projec
 		});
 		if (resolved) servers[candidate] = { ...serverConfig, resolvedCommand: resolved };
 		else unresolved[candidate] = serverConfig;
-	}
+	});
 	selectTypescriptServer(servers, markerDir);
 	return { servers, unresolved, considered };
 }
@@ -658,12 +688,12 @@ function externalProjects(config: LspConfig, filePath: string): Array<[string, S
 	const nested = config.nested;
 	if (!nested || isInside(filePath, nested.cwd)) return [];
 	const projects: Array<[string, ServerConfig, ProjectServers | null]> = [];
-	for (const name in nested.candidates) {
+	each(forInKeys(nested.candidates), name => {
 		const serverConfig = nested.candidates[name];
-		if (!serverHandlesFile(serverConfig, filePath)) continue;
+		if (!serverHandlesFile(serverConfig, filePath)) return;
 		const markerDir = nearestRootMarkerDir(filePath, serverConfig.rootMarkers);
 		projects.push([name, serverConfig, markerDir === null ? null : projectServers(nested, markerDir, name)]);
-	}
+	});
 	return projects;
 }
 
@@ -716,8 +746,12 @@ export function refreshConfig(cwd: string, policy: LspSourcePolicy): LspConfig {
 	const config = getConfig(cwd, policy);
 	const nested = config.nested;
 	if (previous && nested) {
-		for (const file of previous.activationFiles) activateNestedServers(config, file);
-		for (const dir of previous.external.keys()) nested.external.set(dir, resolveProjectServers(nested, dir));
+		each(previous.activationFiles, file => {
+			activateNestedServers(config, file);
+		});
+		each(previous.external.keys(), dir => {
+			nested.external.set(dir, resolveProjectServers(nested, dir));
+		});
 	}
 	return config;
 }
@@ -726,9 +760,11 @@ export function refreshConfig(cwd: string, policy: LspSourcePolicy): LspConfig {
 export function resolvedServerConfigs(config: LspConfig): ServerConfig[] {
 	const servers = Object.values(config.servers);
 	if (config.nested) {
-		for (const { servers: projectServers } of config.nested.external.values()) {
-			for (const name in projectServers) servers.push(projectServers[name]);
-		}
+		each(config.nested.external.values(), ({ servers: projectServers }) => {
+			each(forInKeys(projectServers), name => {
+				servers.push(projectServers[name]);
+			});
+		});
 	}
 	return servers;
 }
@@ -742,14 +778,14 @@ export function getIdleTimeoutMs(cwd: string): number | undefined {
 	if (!byPolicy || byPolicy.size === 0) return getConfig(cwd, USER_ONLY_SOURCE_POLICY).idleTimeoutMs;
 	let shortest: number | undefined;
 	let fallback: number | undefined;
-	for (const config of byPolicy.values()) {
+	each(byPolicy.values(), config => {
 		const timeoutMs = config.idleTimeoutMs;
 		if (timeoutMs !== undefined && timeoutMs > 0) {
 			if (shortest === undefined || timeoutMs < shortest) shortest = timeoutMs;
 		} else {
 			fallback ??= timeoutMs;
 		}
-	}
+	});
 	return shortest ?? fallback;
 }
 
@@ -765,14 +801,14 @@ export function getServersForFile(config: LspConfig, file: string): Array<[strin
 	const filePath = path.resolve(config.nested?.cwd ?? "", file);
 	activateNestedServers(config, filePath);
 	const matches = new Map<string, ServerConfig>();
-	for (const [name, serverConfig] of Object.entries(config.servers)) {
+	each(Object.entries(config.servers), ([name, serverConfig]) => {
 		if (serverHandlesFile(serverConfig, filePath)) matches.set(name, serverConfig);
-	}
+	});
 	// A file outside the cwd is served by its own project's servers, never another project's.
-	for (const [name, , project] of externalProjects(config, filePath)) {
+	each(externalProjects(config, filePath), ([name, , project]) => {
 		const server = project?.servers[name];
 		if (server) matches.set(name, server);
-	}
+	});
 
 	// Sort: primary servers (non-linters) first, then linters
 	return [...matches].sort((a, b) => {
@@ -790,24 +826,24 @@ export function describeMissingServers(config: LspConfig, file: string): string 
 	const filePath = path.resolve(config.nested?.cwd ?? "", file);
 	const ext = path.extname(filePath) || path.basename(filePath);
 	const reasons: string[] = [];
-	for (const [name, serverConfig] of Object.entries(config.unresolved ?? {})) {
+	each(Object.entries(config.unresolved ?? {}), ([name, serverConfig]) => {
 		if (serverHandlesFile(serverConfig, filePath)) {
 			reasons.push(`${name}: \`${serverConfig.command}\` not found on PATH`);
 		}
-	}
+	});
 	const missingMarker = (name: string, serverConfig: ServerConfig) =>
 		`${name}: no ${serverConfig.rootMarkers.join(", ")} in the file's directory or its parents`;
 	const nested = config.nested;
 	if (nested && isInside(filePath, nested.cwd)) {
-		for (const name in nested.servers) {
+		each(forInKeys(nested.servers), name => {
 			const serverConfig = nested.servers[name];
 			if (serverHandlesFile(serverConfig, filePath)) reasons.push(missingMarker(name, serverConfig));
-		}
+		});
 	}
-	for (const [name, serverConfig, project] of externalProjects(config, filePath)) {
+	each(externalProjects(config, filePath), ([name, serverConfig, project]) => {
 		if (!project) reasons.push(missingMarker(name, serverConfig));
 		else if (project.unresolved[name]) reasons.push(`${name}: \`${serverConfig.command}\` not found on PATH`);
-	}
+	});
 	if (reasons.length === 0) return `No language server handles ${ext} files`;
 	return `No language server for ${ext}:\n${reasons.map(reason => `  ${reason}`).join("\n")}`;
 }

@@ -7,6 +7,15 @@ import { reasonShows, type SpotlightReason } from "../../tools/details/spotlight
 import { MARKER, norm, pairKey, WITNESS_CHARS } from "./lines";
 import type { SourcePeak } from "./view";
 import type { Seen } from "./state";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Runs of ≥ `run` lines already seen in any of `seen`, in the order a text there holds them: each line came right
@@ -27,32 +36,57 @@ export function witnessedRuns(
 	const seenLine = (key: string) => seen.some(s => s.lines.has(key));
 	const seenPair = (pair: string) => seen.some(s => s.pairs.has(pair));
 	const open = (i: number) => !keep?.[i] && !MARKER.test(lines[i]);
-	for (let i = 0; i < lines.length;) {
-		if (!open(i) || !seenLine(keys[i])) {
-			i++;
-			continue;
-		}
-		let last = i;
-		let count = 1;
-		// A pair names two lines of a seen text, so a line it reaches is seen or short.
-		for (let j = i + 1; j < lines.length && open(j); j++) {
-			if (!seenPair(pairKey(keys[j - 1], keys[j]))) break;
-			if (!seenLine(keys[j])) continue;
-			count++;
-			last = j;
-		}
-		if (count >= run) {
-			const gap = keys[i - 1];
-			if (
-				mask[i - 2] &&
-				open(i - 1) &&
-				(BARE.test(gap) || (gap.length < WITNESS_CHARS && (!gap || gap.endsWith("{"))))
-			) {
-				mask[i - 1] = true;
+	{
+		let i = 0;
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(i < lines.length)) return BREAK;
+			{
+				if (!open(i) || !seenLine(keys[i])) {
+					i++;
+					return budget2 === 0 ? undefined : spin2(budget2 - 1);
+				}
+				let last = i;
+				let count = 1;
+				// A pair names two lines of a seen text, so a line it reaches is seen or short.
+				{
+					let cursor = i + 1;
+					const spin = (j: number, budget3: number): Break | undefined => {
+						if (!(j < lines.length && open(j))) return BREAK;
+						if (!seenPair(pairKey(keys[j - 1], keys[j]))) return BREAK;
+						if (!seenLine(keys[j])) {
+							if (budget3 === 0) {
+								cursor = j + 1;
+								return;
+							}
+							return spin(j + 1, budget3 - 1);
+						}
+						count++;
+						last = j;
+
+						if (budget3 === 0) {
+							cursor = j + 1;
+							return;
+						}
+						return spin(j + 1, budget3 - 1);
+					};
+					unfold(() => spin(cursor, 64));
+				}
+				if (count >= run) {
+					const gap = keys[i - 1];
+					if (
+						mask[i - 2] &&
+						open(i - 1) &&
+						(BARE.test(gap) || (gap.length < WITNESS_CHARS && (!gap || gap.endsWith("{"))))
+					) {
+						mask[i - 1] = true;
+					}
+					mask.fill(true, i, last + 1);
+				}
+				i = last + 1;
 			}
-			mask.fill(true, i, last + 1);
-		}
-		i = last + 1;
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	return mask;
 }
@@ -109,9 +143,9 @@ export function rankLines(lines: readonly string[], scores: readonly (number | n
 	const order = scoreOrder(scores);
 	const density = Array.from<number>({ length: lines.length });
 	const denominator = Math.max(1, lines.length - 1);
-	for (const [place, i] of order.entries()) {
+	each(order.entries(), ([place, i]) => {
 		density[i] = lines[i].trim() ? place / denominator / (lines[i].length + 1) ** 0.25 : -1;
-	}
+	});
 	return { density, order };
 }
 
@@ -125,17 +159,42 @@ function neighborhood(lines: readonly string[], i: number, reach = 1): [number, 
 	if (!reach) return [i, i];
 	let lo = Math.max(0, i - reach);
 	let hi = Math.min(lines.length - 1, i + reach);
-	while (lo > 0 && BARE.test(lines[lo])) lo--;
-	while (hi + 1 < lines.length && BARE.test(lines[hi])) hi++;
+	{
+		const spin3 = (budget4: number): Break | undefined => {
+			if (!(lo > 0 && BARE.test(lines[lo]))) return BREAK;
+			lo--;
+			return budget4 === 0 ? undefined : spin3(budget4 - 1);
+		};
+		unfold(() => spin3(64));
+	}
+	{
+		const spin4 = (budget5: number): Break | undefined => {
+			if (!(hi + 1 < lines.length && BARE.test(lines[hi]))) return BREAK;
+			hi++;
+			return budget5 === 0 ? undefined : spin4(budget5 - 1);
+		};
+		unfold(() => spin4(64));
+	}
 	return [lo, hi];
 }
 
 /** Price of the visible text plus one marker per contiguous omission. */
 function footprint(width: readonly number[], why: readonly SpotlightReason[]): number {
 	let chars = 0;
-	for (let i = 0; i < why.length; i++) {
-		if (reasonShows(why[i])) chars += width[i] + 1;
-		else if (i === 0 || reasonShows(why[i - 1])) chars += FRAME_MARKER;
+	{
+		let cursor2 = 0;
+		const spin5 = (i: number, budget6: number): Break | undefined => {
+			if (!(i < why.length)) return BREAK;
+			if (reasonShows(why[i])) chars += width[i] + 1;
+			else if (i === 0 || reasonShows(why[i - 1])) chars += FRAME_MARKER;
+
+			if (budget6 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin5(i + 1, budget6 - 1);
+		};
+		unfold(() => spin5(cursor2, 64));
 	}
 	return chars;
 }
@@ -153,13 +212,13 @@ function marginal(
 	const n = why.length;
 	let cost = 0;
 	let previous = -2;
-	for (const j of unit) {
-		if (why[j] !== "b" || (source && !reasonShows(source[j]))) continue;
+	each(unit, j => {
+		if (why[j] !== "b" || (source && !reasonShows(source[j]))) return;
 		const left = j === 0 || previous === j - 1 || reasonShows(why[j - 1]);
 		const right = j === n - 1 || reasonShows(why[j + 1]);
 		cost += width[j] + 1 + (left === right ? (left ? -FRAME_MARKER : FRAME_MARKER) : 0);
 		previous = j;
-	}
+	});
 	return cost;
 }
 
@@ -176,19 +235,34 @@ const TABLE_RULE = /^\|(?:\s*:?---+:?\s*\|)+$/;
 export function tableOf(lines: readonly string[]): number[] {
 	const table = Array.from<number>({ length: lines.length }).fill(-1);
 	let names = -1;
-	for (let i = 0; i < lines.length; i++) {
-		const row = lines[i].trim();
-		if (!row.startsWith("|")) names = -1;
-		else if (i && TABLE_RULE.test(row) && lines[i - 1].trimStart().startsWith("|")) names = i - 1;
-		else if (names >= 0) {
-			// The first row claims the structure over it.
-			if (table[names + 1] !== names) {
-				let title = names - 1;
-				while (title >= 0 && !lines[title].trim()) title--;
-				table.fill(names, title >= 0 && HEADING.test(lines[title]) ? title : names, names + 2);
+	{
+		let i = 0;
+		const spin7 = (budget7: number): Break | undefined => {
+			if (!(i < lines.length)) return BREAK;
+			const row = lines[i].trim();
+			if (!row.startsWith("|")) names = -1;
+			else if (i && TABLE_RULE.test(row) && lines[i - 1].trimStart().startsWith("|")) names = i - 1;
+			else if (names >= 0) {
+				// The first row claims the structure over it.
+				if (table[names + 1] !== names) {
+					let title = names - 1;
+					{
+						const spin6 = (budget8: number): Break | undefined => {
+							if (!(title >= 0 && !lines[title].trim())) return BREAK;
+							title--;
+							return budget8 === 0 ? undefined : spin6(budget8 - 1);
+						};
+						unfold(() => spin6(64));
+					}
+					table.fill(names, title >= 0 && HEADING.test(lines[title]) ? title : names, names + 2);
+				}
+				table[i] = names;
 			}
-			table[i] = names;
-		}
+
+			i++;
+			return budget7 === 0 ? undefined : spin7(budget7 - 1);
+		};
+		unfold(() => spin7(64));
 	}
 	return table;
 }
@@ -219,47 +293,65 @@ export function diffHeaders(lines: readonly string[], witnessed: boolean[]): (Di
 	let allSeen = false;
 	let remaining = 0;
 	let binaryBlocks = 0;
-	for (let i = first; i < lines.length; i++) {
-		if (lines[i].startsWith("diff --git ")) {
-			let end = i;
-			// At most two modes, similarity, two rename/copy paths and an index line.
-			while (end - i < 6 && DIFF_METADATA.test(lines[end + 1] ?? "")) end++;
-			// Only a pair before the hunk names files. A deletion and addition inside it can also read `---` / `+++`.
-			if (lines[end + 1]?.startsWith("--- ") && lines[end + 2]?.startsWith("+++ ")) end += 2;
-			if (lines[end + 1]?.startsWith("Binary files ") || lines[end + 1] === "GIT binary patch") end++;
-			header = { start: i, end };
-			allSeen = true;
-			remaining = 0;
-			binaryBlocks = 0;
-		} else if (header && i > header.end) {
-			// A following command (e.g. git status --short) can start with a patch prefix too.
-			const line = lines[i];
-			if (lines[header.end] === "GIT binary patch") {
-				// Forward and reverse blocks each have a size line, base85 rows and a blank terminator.
-				if (i === header.end + 1 || lines[i - 1] === "") {
-					if (binaryBlocks < 2 && /^(?:literal|delta) \d+$/.test(line)) binaryBlocks++;
+	{
+		let i = first;
+		const spin9 = (budget9: number): Break | undefined => {
+			if (!(i < lines.length)) return BREAK;
+			if (lines[i].startsWith("diff --git ")) {
+				let end = i;
+				// At most two modes, similarity, two rename/copy paths and an index line.
+				{
+					const spin8 = (budget10: number): Break | undefined => {
+						if (!(end - i < 6 && DIFF_METADATA.test(lines[end + 1] ?? ""))) return BREAK;
+						end++;
+						return budget10 === 0 ? undefined : spin8(budget10 - 1);
+					};
+					unfold(() => spin8(64));
+				}
+				// Only a pair before the hunk names files. A deletion and addition inside it can also read `---` / `+++`.
+				if (lines[end + 1]?.startsWith("--- ") && lines[end + 2]?.startsWith("+++ ")) end += 2;
+				if (lines[end + 1]?.startsWith("Binary files ") || lines[end + 1] === "GIT binary patch") end++;
+				header = { start: i, end };
+				allSeen = true;
+				remaining = 0;
+				binaryBlocks = 0;
+			} else if (header && i > header.end) {
+				// A following command (e.g. git status --short) can start with a patch prefix too.
+				const line = lines[i];
+				if (lines[header.end] === "GIT binary patch") {
+					// Forward and reverse blocks each have a size line, base85 rows and a blank terminator.
+					if (i === header.end + 1 || lines[i - 1] === "") {
+						if (binaryBlocks < 2 && /^(?:literal|delta) \d+$/.test(line)) binaryBlocks++;
+						else header = undefined;
+					} else if (line && !/^[A-Za-z](?:[!-~]{5}){1,13}$/.test(line)) header = undefined;
+				} else if (line.startsWith("@@ ")) {
+					// Context consumes a line on both sides, additions and deletions on just one.
+					const hunk = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/.exec(line);
+					if (hunk) remaining = Number(hunk[1] ?? 1) + Number(hunk[2] ?? 1);
 					else header = undefined;
-				} else if (line && !/^[A-Za-z](?:[!-~]{5}){1,13}$/.test(line)) header = undefined;
-			} else if (line.startsWith("@@ ")) {
-				// Context consumes a line on both sides, additions and deletions on just one.
-				const hunk = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/.exec(line);
-				if (hunk) remaining = Number(hunk[1] ?? 1) + Number(hunk[2] ?? 1);
-				else header = undefined;
-			} else if (remaining > 0 && (line[0] === "+" || line[0] === "-")) {
-				remaining--;
-			} else if (remaining > 0 && (line[0] === " " || line === "")) {
-				// diff.suppressBlankEmpty omits the space on empty context lines.
-				remaining -= 2;
-			} else if (!line.startsWith("\\ ")) {
-				header = undefined;
+				} else if (remaining > 0 && (line[0] === "+" || line[0] === "-")) {
+					remaining--;
+				} else if (remaining > 0 && (line[0] === " " || line === "")) {
+					// diff.suppressBlankEmpty omits the space on empty context lines.
+					remaining -= 2;
+				} else if (!line.startsWith("\\ ")) {
+					header = undefined;
+				}
 			}
-		}
-		if (!header) continue;
-		headers[i] = header;
-		if (allSeen && !witnessed[i]) {
-			witnessed.fill(false, header.start, header.end + 1);
-			allSeen = false;
-		}
+			if (!header) {
+				i++;
+				return budget9 === 0 ? undefined : spin9(budget9 - 1);
+			}
+			headers[i] = header;
+			if (allSeen && !witnessed[i]) {
+				witnessed.fill(false, header.start, header.end + 1);
+				allSeen = false;
+			}
+
+			i++;
+			return budget9 === 0 ? undefined : spin9(budget9 - 1);
+		};
+		unfold(() => spin9(64));
 	}
 	return headers;
 }
@@ -289,21 +381,87 @@ export function labelsOf(lines: readonly string[], witnessed: boolean[]): number
 function passage({ table, diff, labels }: WindowKnobs, lo: number, hi: number): number[] {
 	const unit: number[] = [];
 	let label = -1;
-	for (let j = lo; labels && label < 0 && j <= hi; j++) label = labels[j];
+	{
+		let cursor3 = lo;
+		const spin10 = (j: number, budget11: number): Break | undefined => {
+			if (!(labels && label < 0 && j <= hi)) return BREAK;
+			label = labels[j];
+			if (budget11 === 0) {
+				cursor3 = j + 1;
+				return;
+			}
+			return spin10(j + 1, budget11 - 1);
+		};
+		unfold(() => spin10(cursor3, 64));
+	}
 	if (label >= 0 && label < lo) unit.push(label);
 	const first = diff?.[lo];
-	if (first) for (let j = first.start; j < lo && j <= first.end; j++) unit.push(j);
+	if (first) {
+		let cursor4 = first.start;
+		const spin11 = (j: number, budget12: number): Break | undefined => {
+			if (!(j < lo && j <= first.end)) return BREAK;
+			unit.push(j);
+			if (budget12 === 0) {
+				cursor4 = j + 1;
+				return;
+			}
+			return spin11(j + 1, budget12 - 1);
+		};
+		unfold(() => spin11(cursor4, 64));
+	}
 	const last = diff?.[hi];
 	if (last && last.end > hi) hi = last.end;
-	for (let j = lo; j <= hi; j++) {
-		const names = table[j];
-		if (names < 0 || j <= names + 1) continue;
-		let top = names;
-		while (top > 0 && table[top - 1] === names) top--;
-		for (let s = top; s < lo && s <= names + 1; s++) unit.push(s);
-		break;
+	{
+		let cursor5 = lo;
+		const spin14 = (j: number, budget13: number): Break | undefined => {
+			if (!(j <= hi)) return BREAK;
+			const names = table[j];
+			if (names < 0 || j <= names + 1) {
+				if (budget13 === 0) {
+					cursor5 = j + 1;
+					return;
+				}
+				return spin14(j + 1, budget13 - 1);
+			}
+			let top = names;
+			{
+				const spin12 = (budget14: number): Break | undefined => {
+					if (!(top > 0 && table[top - 1] === names)) return BREAK;
+					top--;
+					return budget14 === 0 ? undefined : spin12(budget14 - 1);
+				};
+				unfold(() => spin12(64));
+			}
+			{
+				let cursor6 = top;
+				const spin13 = (s: number, budget15: number): Break | undefined => {
+					if (!(s < lo && s <= names + 1)) return BREAK;
+					unit.push(s);
+					if (budget15 === 0) {
+						cursor6 = s + 1;
+						return;
+					}
+					return spin13(s + 1, budget15 - 1);
+				};
+				unfold(() => spin13(cursor6, 64));
+			}
+			return BREAK;
+		};
+		unfold(() => spin14(cursor5, 64));
 	}
-	for (let j = lo; j <= hi; j++) unit.push(j);
+	{
+		let cursor7 = lo;
+		const spin15 = (j: number, budget16: number): Break | undefined => {
+			if (!(j <= hi)) return BREAK;
+			unit.push(j);
+			if (budget16 === 0) {
+				cursor7 = j + 1;
+				return;
+			}
+			return spin15(j + 1, budget16 - 1);
+		};
+		unfold(() => spin15(cursor7, 64));
+	}
 	return unit;
 }
 
@@ -331,7 +489,9 @@ export function frameLines(
 	};
 	const hidden = (unit: readonly number[]) => {
 		let chars = 0;
-		for (const j of unit) if (why[j] === "b") chars += width[j] + 1;
+		each(unit, j => {
+			if (why[j] === "b") chars += width[j] + 1;
+		});
 		return chars;
 	};
 	const head = open.slice(0, k.head);
@@ -339,37 +499,43 @@ export function frameLines(
 	// A frame row can bring a long label: leave a third of the window to the lines the call asks for and their labels.
 	const frameBudget = k.labels ? (k.budget * 2) / 3 : k.budget;
 	// Reserve unrelated output, the last line first, before a long rename can spend its share of the frame.
-	for (const i of [...tail.toReversed(), ...head]) {
-		if (k.diff?.[i]) continue;
+	each([...tail.toReversed(), ...head], i => {
+		if (k.diff?.[i]) return;
 		const unit = passage(k, i, i);
-		if (k.labels && used + hidden(unit) > frameBudget) continue;
-		for (const j of unit) take(j, "s");
-	}
+		if (k.labels && used + hidden(unit) > frameBudget) return;
+		each(unit, j => {
+			take(j, "s");
+		});
+	});
 	if (k.diff) {
-		for (const i of [...head, ...tail]) {
-			if (!k.diff[i] || why[i] !== "b") continue;
+		each([...head, ...tail], i => {
+			if (!k.diff![i] || why[i] !== "b") return;
 			const unit = passage(k, i, i);
-			if (used + hidden(unit) > frameBudget) continue;
-			for (const j of unit) take(j, "s");
-		}
+			if (used + hidden(unit) > frameBudget) return;
+			each(unit, j => {
+				take(j, "s");
+			});
+		});
 	}
 	const order = open
 		.filter(i => why[i] === "b" && lines[i].trim() && k.pick?.[i] !== false && !tableStructure(k.table, i))
 		.sort((a, b) => scores[b] - scores[a] || a - b);
-	for (const i of order) {
-		if (why[i] !== "b") continue;
+	firstKernel(order, i => {
+		if (why[i] !== "b") return;
 		let unit = passage(k, ...neighborhood(lines, i, k.ctx));
 		let cost = FRAME_MARKER + hidden(unit);
 		if (used + cost > k.budget) {
 			unit = passage(k, i, i);
 			cost = FRAME_MARKER + hidden(unit);
-			if (used + cost > k.budget) continue;
+			if (used + cost > k.budget) return;
 		}
-		for (const j of unit) take(j, j === i ? "a" : tableStructure(k.table, j) ? "s" : "c");
+		each(unit, j => {
+			take(j, j === i ? "a" : tableStructure(k.table, j) ? "s" : "c");
+		});
 		used += FRAME_MARKER;
 		last = { item: i, chars: cost };
-		if (used >= k.budget) break;
-	}
+		if (used >= k.budget) return BREAK;
+	});
 	fillSmallGaps(width, why);
 	const compact: Window = { why, used, last, budget: k.budget };
 	let chosen = compact;
@@ -384,7 +550,16 @@ export function frameLines(
 	}
 	if (k.source?.length) chosen = sourcePassages(chosen, lines, width, scores, k.source, k.passages?.peaks, k.labels);
 	if (chosen !== compact) {
-		for (let i = 0; i < n; i++) if (skip[i] && chosen.why[i] === "b") chosen.why[i] = "r";
+		{
+			let i = 0;
+			const spin16 = (budget17: number): Break | undefined => {
+				if (!(i < n)) return BREAK;
+				if (skip[i] && chosen.why[i] === "b") chosen.why[i] = "r";
+				i++;
+				return budget17 === 0 ? undefined : spin16(budget17 - 1);
+			};
+			unfold(() => spin16(64));
+		}
 	}
 	return chosen;
 }
@@ -407,8 +582,28 @@ function sourcePassages(
 	const bounds = (i: number): [number, number] => [Math.max(0, i - 1), Math.min(n - 1, i + 1)];
 	const complete = (p: SourcePeak) => {
 		const [lo, hi] = bounds(p.line);
-		for (let i = lo; i <= hi; i++) if (prior[i] === "b") return false;
-		for (let i = p.head; i <= p.headEnd; i++) if (!reasonShows(prior[i])) return false;
+		{
+			let i = lo;
+			{
+				const walked = unfold(() => {
+					if (!(i <= hi)) return BREAK;
+					if (prior[i] === "b") return returning(false);
+					i++;
+				});
+				if (walked !== undefined && walked !== BREAK) return walked.value;
+			}
+		}
+		{
+			let i = p.head;
+			{
+				const walked1 = unfold(() => {
+					if (!(i <= p.headEnd)) return BREAK;
+					if (!reasonShows(prior[i])) return returning(false);
+					i++;
+				});
+				if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+			}
+		}
 		return true;
 	};
 	if (peaks.every(complete)) return compact;
@@ -425,34 +620,75 @@ function sourcePassages(
 		// A source peak may also be restored as an incumbent seed: its qualifier is not optional there either.
 		if (owner.has(center)) {
 			const [before, after] = bounds(center);
-			for (let j = before; j <= after; j++) if (why[j] === "b") pending.set(j, "c");
-		}
-		for (let i = lo; i <= hi; i++) {
-			if (why[i] === "r" || (source && !reasonShows(source[i]))) continue;
-			if (why[i] === "b") pending.set(i, source?.[i] ?? (i === center ? "a" : "c"));
-		}
-		// A neighbour may itself belong to a different declaration, or a signature may itself have scored hot.
-		for (const i of pending.keys()) {
-			const p = owner.get(i);
-			if (p)
-				for (let j = p.head; j <= p.headEnd; j++) {
-					if (!reasonShows(why[j]) && !pending.has(j)) pending.set(j, "s");
-				}
-		}
-		if (labels) {
-			for (const i of pending.keys()) {
-				const label = labels[i];
-				if (label >= 0 && why[label] === "b" && !pending.has(label)) pending.set(label, "s");
+			{
+				let cursor8 = before;
+				const spin17 = (j: number, budget18: number): Break | undefined => {
+					if (!(j <= after)) return BREAK;
+					if (why[j] === "b") pending.set(j, "c");
+					if (budget18 === 0) {
+						cursor8 = j + 1;
+						return;
+					}
+					return spin17(j + 1, budget18 - 1);
+				};
+				unfold(() => spin17(cursor8, 64));
 			}
 		}
+		{
+			let cursor9 = lo;
+			const spin18 = (i: number, budget19: number): Break | undefined => {
+				if (!(i <= hi)) return BREAK;
+				if (why[i] === "r" || (source && !reasonShows(source[i]))) {
+					if (budget19 === 0) {
+						cursor9 = i + 1;
+						return;
+					}
+					return spin18(i + 1, budget19 - 1);
+				}
+				if (why[i] === "b") pending.set(i, source?.[i] ?? (i === center ? "a" : "c"));
+
+				if (budget19 === 0) {
+					cursor9 = i + 1;
+					return;
+				}
+				return spin18(i + 1, budget19 - 1);
+			};
+			unfold(() => spin18(cursor9, 64));
+		}
+		// A neighbour may itself belong to a different declaration, or a signature may itself have scored hot.
+		each(pending.keys(), i => {
+			const p = owner.get(i);
+			if (p) {
+				let cursor10 = p.head;
+				const spin19 = (j: number, budget20: number): Break | undefined => {
+					if (!(j <= p.headEnd)) return BREAK;
+					if (!reasonShows(why[j]) && !pending.has(j)) pending.set(j, "s");
+
+					if (budget20 === 0) {
+						cursor10 = j + 1;
+						return;
+					}
+					return spin19(j + 1, budget20 - 1);
+				};
+				unfold(() => spin19(cursor10, 64));
+			}
+		});
+		if (labels) {
+			each(pending.keys(), i => {
+				const label = labels[i];
+				if (label >= 0 && why[label] === "b" && !pending.has(label)) pending.set(label, "s");
+			});
+		}
 		let cost = 0;
-		for (const i of pending.keys()) {
+		each(pending.keys(), i => {
 			const left = i === 0 || reasonShows(why[i - 1]) || pending.has(i - 1);
 			const right = i + 1 === n || reasonShows(why[i + 1]);
 			cost += width[i] + 1 + (left === right ? (left ? -FRAME_MARKER : FRAME_MARKER) : 0);
-		}
+		});
 		if (used + cost > limit) return false;
-		for (const [i, reason] of pending) why[i] = reason;
+		each(pending, ([i, reason]) => {
+			why[i] = reason;
+		});
 		if (pending.get(center) === "a") last = { item: center, chars: Math.max(width[center] + 1, cost) };
 		used += cost;
 		return true;
@@ -460,40 +696,92 @@ function sourcePassages(
 	let visibleChars = 0;
 	let gaps = 0;
 	const retained: number[] = [];
-	for (let i = 0; i < n; i++) {
-		if (!reasonShows(prior[i])) {
-			if (!i || reasonShows(prior[i - 1])) gaps++;
-			continue;
-		}
-		visibleChars += width[i] + 1;
-		retained.push(i);
-		if (prior[i] === "s" || priority[i] >= 20) offer(i, i, i, prior);
+	{
+		let cursor11 = 0;
+		const spin20 = (i: number, budget21: number): Break | undefined => {
+			if (!(i < n)) return BREAK;
+			if (!reasonShows(prior[i])) {
+				if (!i || reasonShows(prior[i - 1])) gaps++;
+				{
+					if (budget21 === 0) {
+						cursor11 = i + 1;
+						return;
+					}
+					return spin20(i + 1, budget21 - 1);
+				}
+			}
+			visibleChars += width[i] + 1;
+			retained.push(i);
+			if (prior[i] === "s" || priority[i] >= 20) offer(i, i, i, prior);
+
+			if (budget21 === 0) {
+				cursor11 = i + 1;
+				return;
+			}
+			return spin20(i + 1, budget21 - 1);
+		};
+		unfold(() => spin20(cursor11, 64));
 	}
 	// Fragmented source snippets need more gap markers. Pay those from the previous window's text allowance.
 	limit = Math.max(used, Math.min(limit, visibleChars + gaps * (FRAME_MARKER / 2)));
-	for (const p of peaks) if (complete(p)) offer(...bounds(p.line), p.line, prior);
+	each(peaks, p => {
+		if (complete(p)) offer(...bounds(p.line), p.line, prior);
+	});
 	const bids: { line: number; price: number }[] = [];
 	const bid = (line: number, head: number, headEnd: number) => {
 		const [lo, hi] = bounds(line);
 		let price = 0;
-		for (let j = head; j <= headEnd; j++) if (!reasonShows(why[j])) price += width[j] + 1;
-		for (let j = lo; j <= hi; j++) if ((j < head || j > headEnd) && why[j] === "b") price += width[j] + 1;
+		{
+			let cursor12 = head;
+			const spin21 = (j: number, budget22: number): Break | undefined => {
+				if (!(j <= headEnd)) return BREAK;
+				if (!reasonShows(why[j])) price += width[j] + 1;
+				if (budget22 === 0) {
+					cursor12 = j + 1;
+					return;
+				}
+				return spin21(j + 1, budget22 - 1);
+			};
+			unfold(() => spin21(cursor12, 64));
+		}
+		{
+			let cursor13 = lo;
+			const spin22 = (j: number, budget23: number): Break | undefined => {
+				if (!(j <= hi)) return BREAK;
+				if ((j < head || j > headEnd) && why[j] === "b") price += width[j] + 1;
+				if (budget23 === 0) {
+					cursor13 = j + 1;
+					return;
+				}
+				return spin22(j + 1, budget23 - 1);
+			};
+			unfold(() => spin22(cursor13, 64));
+		}
 		if (price) bids.push({ line, price: bids.length ? price : 0 });
 	};
-	for (const p of peaks) bid(p.line, p.head, p.headEnd);
-	for (const i of viewPeaks ?? []) if (!owner.has(i)) bid(i, i, i);
-	for (const { line } of bids.sort((a, b) => a.price - b.price)) offer(...bounds(line), line);
+	each(peaks, p => {
+		bid(p.line, p.head, p.headEnd);
+	});
+	each(viewPeaks ?? [], i => {
+		if (!owner.has(i)) bid(i, i, i);
+	});
+	each(
+		bids.sort((a, b) => a.price - b.price),
+		({ line }) => {
+			offer(...bounds(line), line);
+		},
+	);
 	retained.sort((a, b) => Number(prior[b] === "a") - Number(prior[a] === "a") || priority[b] - priority[a]);
-	for (const i of retained) {
-		if (why[i] !== "b") continue;
+	each(retained, i => {
+		if (why[i] !== "b") return;
 		if (
 			(MARKER.test(lines[i]) || prior[i] === "c") &&
 			!(i > 0 && reasonShows(why[i - 1])) &&
 			!(i + 1 < n && reasonShows(why[i + 1]))
 		)
-			continue;
+			return;
 		if (!offer(...neighborhood(lines, i, prior[i] === "a" ? 1 : 0), i, prior)) offer(i, i, i, prior);
-	}
+	});
 	return { why, last, used, budget: compact.budget };
 }
 
@@ -516,24 +804,45 @@ function exchangePassages(
 	const n = lines.length;
 	const why = prior.map((reason): SpotlightReason => (reason === "r" ? "r" : "b"));
 	const restore = (unit: readonly number[]) => {
-		for (const j of unit) if (reasonShows(prior[j])) why[j] = prior[j];
+		each(unit, j => {
+			if (reasonShows(prior[j])) why[j] = prior[j];
+		});
 	};
 	const retained: number[] = [];
-	for (let i = 0; i < n; i++) {
-		if (!reasonShows(prior[i]) || tableStructure(k.table, i)) continue;
-		retained.push(i);
-		if (named(i)) restore(passage(k, ...neighborhood(lines, i, prior[i] === "a" ? 1 : 0)));
-		else if (prior[i] === "s") restore(passage(k, i, i));
+	{
+		let cursor14 = 0;
+		const spin23 = (i: number, budget24: number): Break | undefined => {
+			if (!(i < n)) return BREAK;
+			if (!reasonShows(prior[i]) || tableStructure(k.table, i)) {
+				if (budget24 === 0) {
+					cursor14 = i + 1;
+					return;
+				}
+				return spin23(i + 1, budget24 - 1);
+			}
+			retained.push(i);
+			if (named(i)) restore(passage(k, ...neighborhood(lines, i, prior[i] === "a" ? 1 : 0)));
+			else if (prior[i] === "s") restore(passage(k, i, i));
+
+			if (budget24 === 0) {
+				cursor14 = i + 1;
+				return;
+			}
+			return spin23(i + 1, budget24 - 1);
+		};
+		unfold(() => spin23(cursor14, 64));
 	}
 	const bids: { line: number; unit: number[]; priority: number }[] = [];
-	for (const line of peaks) {
+	each(peaks, line => {
 		const unit = passage(k, ...neighborhood(lines, line));
 		if (reasonShows(prior[line])) restore(unit);
 		let missing = 0;
-		for (const j of unit) if (prior[j] === "b") missing += width[j] + 1;
+		each(unit, j => {
+			if (prior[j] === "b") missing += width[j] + 1;
+		});
 		// Give the highest-ranked missing passage first refusal; then prefer cheap completions, breaking ties by rank.
 		if (missing) bids.push({ line, unit, priority: bids.length ? missing : 0 });
-	}
+	});
 	if (!bids.length) return initial;
 	const limit = Math.min(footprint(width, prior), initial.budget);
 	let used = footprint(width, why);
@@ -541,36 +850,41 @@ function exchangePassages(
 
 	let newChars = 0;
 	let last = initial.last;
-	for (const { line, unit } of bids.sort((a, b) => a.priority - b.priority)) {
-		let fresh = 0;
-		for (const j of unit) if (why[j] === "b" && prior[j] === "b") fresh += width[j] + 1;
-		if (!fresh || newChars + fresh > limit / 2) continue;
-		const cost = marginal(width, why, unit);
-		if (used + cost > limit) continue;
-		newChars += fresh;
-		used += cost;
-		if (why[line] === "b") last = { item: line, chars: Math.max(width[line] + 1, cost) };
-		for (const j of unit) {
-			if (why[j] !== "b") continue;
-			why[j] = reasonShows(prior[j]) ? prior[j] : j === line ? "a" : tableStructure(k.table, j) ? "s" : "c";
-		}
-	}
+	each(
+		bids.sort((a, b) => a.priority - b.priority),
+		({ line, unit }) => {
+			let fresh = 0;
+			each(unit, j => {
+				if (why[j] === "b" && prior[j] === "b") fresh += width[j] + 1;
+			});
+			if (!fresh || newChars + fresh > limit / 2) return;
+			const cost = marginal(width, why, unit);
+			if (used + cost > limit) return;
+			newChars += fresh;
+			used += cost;
+			if (why[line] === "b") last = { item: line, chars: Math.max(width[line] + 1, cost) };
+			each(unit, j => {
+				if (why[j] !== "b") return;
+				why[j] = reasonShows(prior[j]) ? prior[j] : j === line ? "a" : tableStructure(k.table, j) ? "s" : "c";
+			});
+		},
+	);
 	if (!newChars) return initial;
 	retained.sort((a, b) => Number(prior[b] === "a") - Number(prior[a] === "a") || scores[b] - scores[a]);
-	for (const i of retained) {
-		if (reasonShows(why[i])) continue;
+	each(retained, i => {
+		if (reasonShows(why[i])) return;
 		// A context line whose whole passage is gone need not start a new island.
-		if (prior[i] === "c" && !(i > 0 && reasonShows(why[i - 1])) && !(i + 1 < n && reasonShows(why[i + 1]))) continue;
+		if (prior[i] === "c" && !(i > 0 && reasonShows(why[i - 1])) && !(i + 1 < n && reasonShows(why[i + 1]))) return;
 		let unit = passage(k, ...neighborhood(lines, i, prior[i] === "a" ? 1 : 0));
 		let cost = marginal(width, why, unit, prior);
 		if (used + cost > limit) {
 			unit = passage(k, i, i);
 			cost = marginal(width, why, unit, prior);
-			if (used + cost > limit) continue;
+			if (used + cost > limit) return;
 		}
 		restore(unit);
 		used += cost;
-	}
+	});
 	return { why, used, budget: initial.budget, last: last && why[last.item] === "a" ? last : undefined };
 }
 
@@ -584,22 +898,36 @@ const DECORATION = /^(?:\.{3}|…|- •|---)?$/;
 
 /** Fold a shown island containing only dividers into its surrounding gap, after structural context is complete. */
 export function foldDividers(window: Window, lines: readonly string[]): void {
-	for (let i = 0; i < lines.length;) {
-		if (!reasonShows(window.why[i])) {
-			i++;
-			continue;
-		}
-		let j = i;
-		let empty = true;
-		while (j < lines.length && reasonShows(window.why[j])) {
-			if (empty && (window.why[j] === "s" || !DECORATION.test(lines[j].trim()))) empty = false;
-			j++;
-		}
-		if (empty) {
-			window.why.fill("b", i, j);
-			if (window.last && window.last.item >= i && window.last.item < j) delete window.last;
-		}
-		i = j;
+	{
+		let i = 0;
+		const spin25 = (budget25: number): Break | undefined => {
+			if (!(i < lines.length)) return BREAK;
+			{
+				if (!reasonShows(window.why[i])) {
+					i++;
+					return budget25 === 0 ? undefined : spin25(budget25 - 1);
+				}
+				let j = i;
+				let empty = true;
+				{
+					const spin24 = (budget26: number): Break | undefined => {
+						if (!(j < lines.length && reasonShows(window.why[j]))) return BREAK;
+						if (empty && (window.why[j] === "s" || !DECORATION.test(lines[j].trim()))) empty = false;
+						j++;
+
+						return budget26 === 0 ? undefined : spin24(budget26 - 1);
+					};
+					unfold(() => spin24(64));
+				}
+				if (empty) {
+					window.why.fill("b", i, j);
+					if (window.last && window.last.item >= i && window.last.item < j) delete window.last;
+				}
+				i = j;
+			}
+			return budget25 === 0 ? undefined : spin25(budget25 - 1);
+		};
+		unfold(() => spin25(64));
 	}
 }
 
@@ -612,17 +940,48 @@ export function peakLines(
 ): number[] {
 	const scored = order.filter(i => spot[i] !== null);
 	const peaks: number[] = [];
-	for (let end = scored.length; end > 0;) {
-		let a = end - 1;
-		while (a > 0 && spot[scored[a - 1]] === spot[scored[end - 1]]) a--;
-		const rank = scored.length === 1 ? 1 : (a + end - 1) / (2 * (scored.length - 1));
-		if (Math.round(9 * rank) !== 9) break;
-		for (let j = a; j < end; j++) {
-			const i = scored[j];
-			if (skip?.[i] || MARKER.test(lines[i]) || SEPARATOR.test(norm(lines[i]))) continue;
-			peaks.push(i);
-		}
-		end = a;
+	{
+		let end = scored.length;
+		const spin28 = (budget27: number): Break | undefined => {
+			if (!(end > 0)) return BREAK;
+			let a = end - 1;
+			{
+				const spin26 = (budget28: number): Break | undefined => {
+					if (!(a > 0 && spot[scored[a - 1]] === spot[scored[end - 1]])) return BREAK;
+					a--;
+					return budget28 === 0 ? undefined : spin26(budget28 - 1);
+				};
+				unfold(() => spin26(64));
+			}
+			const rank = scored.length === 1 ? 1 : (a + end - 1) / (2 * (scored.length - 1));
+			if (Math.round(9 * rank) !== 9) return BREAK;
+			{
+				let cursor15 = a;
+				const spin27 = (j: number, budget29: number): Break | undefined => {
+					if (!(j < end)) return BREAK;
+					const i = scored[j];
+					if (skip?.[i] || MARKER.test(lines[i]) || SEPARATOR.test(norm(lines[i]))) {
+						if (budget29 === 0) {
+							cursor15 = j + 1;
+							return;
+						}
+						return spin27(j + 1, budget29 - 1);
+					}
+					peaks.push(i);
+
+					if (budget29 === 0) {
+						cursor15 = j + 1;
+						return;
+					}
+					return spin27(j + 1, budget29 - 1);
+				};
+				unfold(() => spin27(cursor15, 64));
+			}
+			end = a;
+
+			return budget27 === 0 ? undefined : spin28(budget27 - 1);
+		};
+		unfold(() => spin28(64));
 	}
 	return peaks;
 }
@@ -642,21 +1001,26 @@ function coverHotPassages(
 	if (ceiling <= used) return false;
 	const added: number[] = [];
 	let last = window.last;
-	for (const i of peaks) {
-		const unit = passage(k, ...neighborhood(lines, i));
-		if (!unit.some(j => window.why[j] === "b")) continue;
-		const cost = marginal(width, window.why, unit);
-		if (used + cost > ceiling) {
-			for (const j of added) window.why[j] = "b";
-			return false;
-		}
-		if (window.why[i] === "b") last = { item: i, chars: Math.max(width[i] + 1, cost) };
-		for (const j of unit) {
-			if (window.why[j] !== "b") continue;
-			added.push(j);
-			window.why[j] = j === i ? "a" : tableStructure(k.table, j) ? "s" : "c";
-		}
-		used += cost;
+	{
+		const walked2 = firstKernel(peaks, (i): Returned<boolean> | undefined => {
+			const unit = passage(k, ...neighborhood(lines, i));
+			if (!unit.some(j => window.why[j] === "b")) return;
+			const cost = marginal(width, window.why, unit);
+			if (used + cost > ceiling) {
+				each(added, j => {
+					window.why[j] = "b";
+				});
+				return returning(false);
+			}
+			if (window.why[i] === "b") last = { item: i, chars: Math.max(width[i] + 1, cost) };
+			each(unit, j => {
+				if (window.why[j] !== "b") return;
+				added.push(j);
+				window.why[j] = j === i ? "a" : tableStructure(k.table, j) ? "s" : "c";
+			});
+			used += cost;
+		});
+		if (walked2) return walked2.value;
 	}
 	window.used = used;
 	window.last = last;
@@ -675,16 +1039,74 @@ export function fillSmallGaps(width: readonly number[], why: (SpotlightReason | 
 		return reason === undefined || reasonShows(reason);
 	};
 	const n = why.length;
-	for (let i = 1; i < n - 1; i++) {
-		if (shows(i) || !shows(i - 1)) continue;
-		const seen = why[i] === "r";
-		let j = i;
-		while (j < n && j - i < 2 && !shows(j) && (why[j] === "r") === seen) j++;
-		if (j >= n || !shows(j)) continue;
-		let chars = 0;
-		for (let g = i; g < j; g++) chars += width[g] + 1;
-		if (j - i > 1 && chars > FRAME_MARKER * 2) continue;
-		for (let g = i; g < j; g++) why[g] = "c";
+	{
+		let cursor16 = 1;
+		const spin32 = (i: number, budget30: number): Break | undefined => {
+			if (!(i < n - 1)) return BREAK;
+			{
+				if (shows(i) || !shows(i - 1)) {
+					if (budget30 === 0) {
+						cursor16 = i + 1;
+						return;
+					}
+					return spin32(i + 1, budget30 - 1);
+				}
+				const seen = why[i] === "r";
+				let j = i;
+				{
+					const spin29 = (budget31: number): Break | undefined => {
+						if (!(j < n && j - i < 2 && !shows(j) && (why[j] === "r") === seen)) return BREAK;
+						j++;
+						return budget31 === 0 ? undefined : spin29(budget31 - 1);
+					};
+					unfold(() => spin29(64));
+				}
+				if (j >= n || !shows(j)) {
+					if (budget30 === 0) {
+						cursor16 = i + 1;
+						return;
+					}
+					return spin32(i + 1, budget30 - 1);
+				}
+				let chars = 0;
+				{
+					let cursor17 = i;
+					const spin30 = (g: number, budget32: number): Break | undefined => {
+						if (!(g < j)) return BREAK;
+						chars += width[g] + 1;
+						if (budget32 === 0) {
+							cursor17 = g + 1;
+							return;
+						}
+						return spin30(g + 1, budget32 - 1);
+					};
+					unfold(() => spin30(cursor17, 64));
+				}
+				if (j - i > 1 && chars > FRAME_MARKER * 2) {
+					if (budget30 === 0) {
+						cursor16 = i + 1;
+						return;
+					}
+					return spin32(i + 1, budget30 - 1);
+				}
+				{
+					let g = i;
+					const spin31 = (budget33: number): Break | undefined => {
+						if (!(g < j)) return BREAK;
+						why[g] = "c";
+						g++;
+						return budget33 === 0 ? undefined : spin31(budget33 - 1);
+					};
+					unfold(() => spin31(64));
+				}
+			}
+			if (budget30 === 0) {
+				cursor16 = i + 1;
+				return;
+			}
+			return spin32(i + 1, budget30 - 1);
+		};
+		unfold(() => spin32(cursor16, 64));
 	}
 }
 
@@ -701,16 +1123,36 @@ export function keepHeadings(lines: readonly string[], why: (SpotlightReason | u
 	};
 	// The headings open above the current line, outermost first.
 	const open: { line: number; level: number }[] = [];
-	for (let i = 0; i < lines.length; i++) {
-		const heading = HEADING.exec(lines[i]);
-		if (heading) {
-			const level = heading[1].length;
-			while (open.length && open[open.length - 1].level >= level) open.pop();
-		}
-		if (shows(i) && lines[i].trim()) {
-			for (const h of open) if (why[h.line] === "b") why[h.line] = "s";
-		}
-		if (heading) open.push({ line: i, level: heading[1].length });
+	{
+		let cursor18 = 0;
+		const spin34 = (i: number, budget34: number): Break | undefined => {
+			if (!(i < lines.length)) return BREAK;
+			const heading = HEADING.exec(lines[i]);
+			if (heading) {
+				const level = heading[1].length;
+				{
+					const spin33 = (budget35: number): Break | undefined => {
+						if (!(open.length && open[open.length - 1].level >= level)) return BREAK;
+						open.pop();
+						return budget35 === 0 ? undefined : spin33(budget35 - 1);
+					};
+					unfold(() => spin33(64));
+				}
+			}
+			if (shows(i) && lines[i].trim()) {
+				each(open, h => {
+					if (why[h.line] === "b") why[h.line] = "s";
+				});
+			}
+			if (heading) open.push({ line: i, level: heading[1].length });
+
+			if (budget34 === 0) {
+				cursor18 = i + 1;
+				return;
+			}
+			return spin34(i + 1, budget34 - 1);
+		};
+		unfold(() => spin34(cursor18, 64));
 	}
 }
 
@@ -741,24 +1183,79 @@ export function keepCommitHeaders(
 	const ends = (i: number) => COMMIT.test(lines[i]) || labels?.[i] === i;
 	let header = -1;
 	let pulled = -1;
-	for (let i = 0; i < lines.length; i++) {
-		if (ends(i)) {
-			header = COMMIT.test(lines[i]) ? i : -1;
-			continue;
-		}
-		if (header < 0 || header === pulled || !lines[i].trim() || !shows(i)) continue;
-		let h = header;
-		for (; h === header || COMMIT_HEADER.test(lines[h] ?? ""); h++) open(h);
-		while (h < lines.length && !lines[h].trim()) h++;
-		// The section can end before the commit's subject.
-		if (labels?.[h] === h) continue;
-		if (h < lines.length && !COMMIT.test(lines[h])) open(h);
-		for (let end = h + 1; end < lines.length && !ends(end); end++) {
-			if (!STAT_TOTAL.test(lines[end])) continue;
-			open(end);
-			break;
-		}
-		pulled = header;
+	{
+		let cursor19 = 0;
+		const spin38 = (i: number, budget36: number): Break | undefined => {
+			if (!(i < lines.length)) return BREAK;
+			if (ends(i)) {
+				header = COMMIT.test(lines[i]) ? i : -1;
+				{
+					if (budget36 === 0) {
+						cursor19 = i + 1;
+						return;
+					}
+					return spin38(i + 1, budget36 - 1);
+				}
+			}
+			if (header < 0 || header === pulled || !lines[i].trim() || !shows(i)) {
+				if (budget36 === 0) {
+					cursor19 = i + 1;
+					return;
+				}
+				return spin38(i + 1, budget36 - 1);
+			}
+			let h = header;
+			{
+				const spin35 = (budget37: number): Break | undefined => {
+					if (!(h === header || COMMIT_HEADER.test(lines[h] ?? ""))) return BREAK;
+					open(h);
+					h++;
+					return budget37 === 0 ? undefined : spin35(budget37 - 1);
+				};
+				unfold(() => spin35(64));
+			}
+			{
+				const spin36 = (budget38: number): Break | undefined => {
+					if (!(h < lines.length && !lines[h].trim())) return BREAK;
+					h++;
+					return budget38 === 0 ? undefined : spin36(budget38 - 1);
+				};
+				unfold(() => spin36(64));
+			}
+			// The section can end before the commit's subject.
+			if (labels?.[h] === h) {
+				if (budget36 === 0) {
+					cursor19 = i + 1;
+					return;
+				}
+				return spin38(i + 1, budget36 - 1);
+			}
+			if (h < lines.length && !COMMIT.test(lines[h])) open(h);
+			{
+				let cursor20 = h + 1;
+				const spin37 = (end: number, budget39: number): Break | undefined => {
+					if (!(end < lines.length && !ends(end))) return BREAK;
+					if (!STAT_TOTAL.test(lines[end])) {
+						if (budget39 === 0) {
+							cursor20 = end + 1;
+							return;
+						}
+						return spin37(end + 1, budget39 - 1);
+					}
+					open(end);
+					return BREAK;
+				};
+				unfold(() => spin37(cursor20, 64));
+			}
+			pulled = header;
+
+			if (budget36 === 0) {
+				cursor19 = i + 1;
+				return;
+			}
+			return spin38(i + 1, budget36 - 1);
+		};
+		unfold(() => spin38(cursor19, 64));
 	}
 }
 
@@ -790,20 +1287,41 @@ export function uniformShape(
 	const counted = (i: number) => !skip[i] && lines[i].trim() !== "" && !MARKER.test(lines[i]);
 	const count = new Map<string, number>();
 	let open = 0;
-	for (let i = 0; i < lines.length; i++) {
-		if (!counted(i)) continue;
-		open++;
-		const shape = lineShape(lines[i]);
-		count.set(shape, (count.get(shape) ?? 0) + 1);
+	{
+		let cursor21 = 0;
+		const spin39 = (i: number, budget40: number): Break | undefined => {
+			if (!(i < lines.length)) return BREAK;
+			if (!counted(i)) {
+				if (budget40 === 0) {
+					cursor21 = i + 1;
+					return;
+				}
+				return spin39(i + 1, budget40 - 1);
+			}
+			open++;
+			const shape = lineShape(lines[i]);
+			count.set(shape, (count.get(shape) ?? 0) + 1);
+
+			if (budget40 === 0) {
+				cursor21 = i + 1;
+				return;
+			}
+			return spin39(i + 1, budget40 - 1);
+		};
+		unfold(() => spin39(cursor21, 64));
 	}
 	if (open < UNIFORM_LINES) return undefined;
 	const shapes: string[] = [];
 	let covered = 0;
-	for (const [shape, n] of [...count].sort((a, b) => b[1] - a[1])) {
-		if (covered >= open * UNIFORM_SHARE || shapes.length === UNIFORM_SHAPES || n < open * UNIFORM_SHAPE_SHARE) break;
-		shapes.push(shape);
-		covered += n;
-	}
+	firstKernel(
+		[...count].sort((a, b) => b[1] - a[1]),
+		([shape, n]) => {
+			if (covered >= open * UNIFORM_SHARE || shapes.length === UNIFORM_SHAPES || n < open * UNIFORM_SHAPE_SHARE)
+				return BREAK;
+			shapes.push(shape);
+			covered += n;
+		},
+	);
 	if (covered < open * UNIFORM_SHARE) return undefined;
 	const kept = new Set(shapes);
 	const shaped = lines.map((l, i) => counted(i) && kept.has(lineShape(l)));
@@ -829,18 +1347,25 @@ export function isGrid(lines: readonly string[]): boolean {
 	const rows = lines.filter(l => l.trim());
 	if (rows.length < 10) return false;
 	const count = new Map<number, number>();
-	for (const l of rows) count.set(l.length, (count.get(l.length) ?? 0) + 1);
+	each(rows, l => {
+		count.set(l.length, (count.get(l.length) ?? 0) + 1);
+	});
 	let mode = 0;
 	let best = 0;
-	for (const [len, n] of count) {
+	each(count, ([len, n]) => {
 		const near = n + (count.get(len - 1) ?? 0) + (count.get(len + 1) ?? 0);
 		if (near > best) {
 			best = near;
 			mode = len;
 		}
-	}
+	});
 	if (best < rows.length * 0.6 || mode < 8) return false;
 	const chars = new Set<string>();
-	for (const l of rows) if (Math.abs(l.length - mode) <= 1) for (const ch of l) if (ch !== " ") chars.add(ch);
+	each(rows, l => {
+		if (Math.abs(l.length - mode) <= 1)
+			each(l, ch => {
+				if (ch !== " ") chars.add(ch);
+			});
+	});
 	return chars.size <= 16;
 }

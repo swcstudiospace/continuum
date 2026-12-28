@@ -37,6 +37,17 @@ import {
 	uniqueSortedDiagnostics,
 } from "./utils";
 import { fileToUri, uriToFile } from "./uri";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	firstAsync,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const DIAGNOSTIC_MESSAGE_LIMIT = 50;
 export const SINGLE_DIAGNOSTICS_WAIT_TIMEOUT_MS = 3000;
@@ -106,17 +117,25 @@ const RUST_WORKSPACE_MARKERS = ["Cargo.toml", "rust-analyzer.toml"] as const;
 
 export function hasRustWorkspaceAncestor(filePath: string): boolean {
 	let dir = path.dirname(filePath);
-	while (true) {
-		for (const marker of RUST_WORKSPACE_MARKERS) {
-			if (fs.existsSync(path.join(dir, marker))) {
-				return true;
+	{
+		const spin = (budget: number): Returned<boolean> | undefined => {
+			{
+				const walked = first(RUST_WORKSPACE_MARKERS, (marker): Returned<boolean> | undefined => {
+					if (fs.existsSync(path.join(dir, marker))) {
+						return returning(true);
+					}
+				});
+				if (walked) return walked;
 			}
-		}
-		const parent = path.dirname(dir);
-		if (parent === dir) {
-			return false;
-		}
-		dir = parent;
+			const parent = path.dirname(dir);
+			if (parent === dir) {
+				return returning(false);
+			}
+			dir = parent;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		return unfold(() => spin(64)).value;
 	}
 }
 
@@ -347,72 +366,76 @@ export async function waitForDiagnostics(
 	let pullFailure: unknown;
 	let settledRef: PublishedDiagnostics | undefined;
 	let settledAt = 0;
-	while (Date.now() < deadline) {
-		throwIfAborted(signal);
-		// Decided per turn: a server can register pulls after the wait began (Roslyn).
-		if (awaitingProjectLoad && supportsDocumentDiagnostics(client)) {
-			awaitingProjectLoad = false;
-			// Also waits out rust-analyzer's workspace load, which outlasts its `$/progress`.
-			await waitForProjectLoaded(client, signal);
+	{
+		const walked1 = await unfoldAsync(async (): Promise<Returned<Diagnostic[] | undefined> | Break | undefined> => {
+			if (!(Date.now() < deadline)) return BREAK;
 			throwIfAborted(signal);
-			deadline = Math.max(deadline, Date.now() + timeoutMs);
-		}
-		if (nextPullAt !== undefined && Date.now() >= nextPullAt && supportsDocumentDiagnostics(client)) {
-			nextPullAt = undefined;
-			pullResultPromise = requestDocumentDiagnostics(client, uri, signal, Math.max(1, deadline - Date.now()));
-		}
+			// Decided per turn: a server can register pulls after the wait began (Roslyn).
+			if (awaitingProjectLoad && supportsDocumentDiagnostics(client)) {
+				awaitingProjectLoad = false;
+				// Also waits out rust-analyzer's workspace load, which outlasts its `$/progress`.
+				await waitForProjectLoaded(client, signal);
+				throwIfAborted(signal);
+				deadline = Math.max(deadline, Date.now() + timeoutMs);
+			}
+			if (nextPullAt !== undefined && Date.now() >= nextPullAt && supportsDocumentDiagnostics(client)) {
+				nextPullAt = undefined;
+				pullResultPromise = requestDocumentDiagnostics(client, uri, signal, Math.max(1, deadline - Date.now()));
+			}
 
-		const versionOk = minVersion === undefined || client.diagnosticsVersion > minVersion;
-		const published = client.diagnostics.get(uri);
-		if (published && versionOk && !supportsDocumentDiagnostics(client)) {
-			// Server honored our exact document version → authoritative, accept now.
-			if (expectedDocumentVersion !== undefined && published.version === expectedDocumentVersion) {
-				return published.diagnostics;
-			}
-			// An empty unversioned publish from a newly started server is often its
-			// pre-analysis placeholder, and a publish for a reopened document may
-			// predate its close. Keep waiting so the writethrough
-			// crosses its inline deadline and preserves this fetch for deferred delivery.
-			const now = Date.now();
-			if (published !== settledRef) {
-				settledRef = published;
-				settledAt = now;
-			} else if (
-				now - settledAt >= settleMs &&
-				!isProvisionalColdPublish(client, uri, published, expectedDocumentVersion, now)
-			) {
-				return published.diagnostics;
-			}
-		}
-
-		const pollMs = Math.min(DIAGNOSTICS_POLL_MS, Math.max(0, deadline - Date.now()));
-		if (!pullResultPromise) {
-			await Bun.sleep(pollMs);
-			continue;
-		}
-		const pullResult = await Promise.race([pullResultPromise, Bun.sleep(pollMs).then(() => undefined)]);
-		if (pullResult) {
-			pullResultPromise = undefined;
-			if (pullResult.diagnostics !== undefined) {
-				pulled = pullResult.diagnostics;
-				break;
-			}
-			if (pullResult.declined) {
-				// A pull answered without a report is the server's answer for this document, not a
-				// failed attempt: give a publish already on its way one settle window, not the budget.
-				deadline = Math.min(deadline, Date.now() + settleMs);
-			}
-			if (pullResult.failed !== undefined) {
-				if (shouldRetriggerPull(pullResult.failed)) {
-					// The server asked to be asked again.
-					nextPullAt = Date.now() + DIAGNOSTICS_POLL_MS;
-				} else if (isPullFailure(pullResult.failed)) {
-					// A pull failure leaves the report unknown, but a dual-mode server
-					// may still publish fresh diagnostics within the remaining budget.
-					pullFailure = pullResult.failed;
+			const versionOk = minVersion === undefined || client.diagnosticsVersion > minVersion;
+			const published = client.diagnostics.get(uri);
+			if (published && versionOk && !supportsDocumentDiagnostics(client)) {
+				// Server honored our exact document version → authoritative, accept now.
+				if (expectedDocumentVersion !== undefined && published.version === expectedDocumentVersion) {
+					return returning(published.diagnostics);
+				}
+				// An empty unversioned publish from a newly started server is often its
+				// pre-analysis placeholder, and a publish for a reopened document may
+				// predate its close. Keep waiting so the writethrough
+				// crosses its inline deadline and preserves this fetch for deferred delivery.
+				const now = Date.now();
+				if (published !== settledRef) {
+					settledRef = published;
+					settledAt = now;
+				} else if (
+					now - settledAt >= settleMs &&
+					!isProvisionalColdPublish(client, uri, published, expectedDocumentVersion, now)
+				) {
+					return returning(published.diagnostics);
 				}
 			}
-		}
+
+			const pollMs = Math.min(DIAGNOSTICS_POLL_MS, Math.max(0, deadline - Date.now()));
+			if (!pullResultPromise) {
+				await Bun.sleep(pollMs);
+				return;
+			}
+			const pullResult = await Promise.race([pullResultPromise, Bun.sleep(pollMs).then(() => undefined)]);
+			if (pullResult) {
+				pullResultPromise = undefined;
+				if (pullResult.diagnostics !== undefined) {
+					pulled = pullResult.diagnostics;
+					return BREAK;
+				}
+				if (pullResult.declined) {
+					// A pull answered without a report is the server's answer for this document, not a
+					// failed attempt: give a publish already on its way one settle window, not the budget.
+					deadline = Math.min(deadline, Date.now() + settleMs);
+				}
+				if (pullResult.failed !== undefined) {
+					if (shouldRetriggerPull(pullResult.failed)) {
+						// The server asked to be asked again.
+						nextPullAt = Date.now() + DIAGNOSTICS_POLL_MS;
+					} else if (isPullFailure(pullResult.failed)) {
+						// A pull failure leaves the report unknown, but a dual-mode server
+						// may still publish fresh diagnostics within the remaining budget.
+						pullFailure = pullResult.failed;
+					}
+				}
+			}
+		});
+		if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 	}
 
 	const versionOk = minVersion === undefined || client.diagnosticsVersion > minVersion;
@@ -514,13 +537,20 @@ export async function waitForRebuiltDiagnostics(
 ): Promise<Diagnostic[] | undefined> {
 	const { version, sinceSeq, timeoutMs, signal } = options;
 	const deadline = Date.now() + timeoutMs;
-	for (;;) {
-		throwIfAborted(signal);
-		const status = client.buildStatus?.get(uri);
-		if (status && status.busySeq > sinceSeq && status.idleSeq > status.busySeq) break;
-		const left = deadline - Date.now();
-		if (left <= 0) return undefined;
-		await Bun.sleep(Math.min(BUILD_STATUS_POLL_MS, left));
+	{
+		{
+			const walked2 = await unfoldAsync(
+				async (): Promise<Returned<Diagnostic[] | undefined> | Break | undefined> => {
+					throwIfAborted(signal);
+					const status = client.buildStatus?.get(uri);
+					if (status && status.busySeq > sinceSeq && status.idleSeq > status.busySeq) return BREAK;
+					const left = deadline - Date.now();
+					if (left <= 0) return returning(undefined);
+					await Bun.sleep(Math.min(BUILD_STATUS_POLL_MS, left));
+				},
+			);
+			if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
+		}
 	}
 	// clangd turns idle once its header check ends, which can precede the publish of the AST
 	// built against rebuilt headers; a document request queues behind that build.
@@ -664,13 +694,13 @@ export async function getDiagnosticsForFile(
 	);
 
 	const unreported: string[] = [];
-	for (const result of results) {
-		if (result.status !== "fulfilled") continue;
+	each(results, result => {
+		if (result.status !== "fulfilled") return;
 		// A server that sent no fresh report leaves the file unverified: counting it
 		// as a server that answered would report the file as clean.
 		if (result.value.diagnostics === undefined) {
 			unreported.push(result.value.serverName);
-			continue;
+			return;
 		}
 		serverNames.push(result.value.serverName);
 		allDiagnostics.push(
@@ -681,7 +711,7 @@ export async function getDiagnosticsForFile(
 				result.value.diagnostics,
 			),
 		);
-	}
+	});
 
 	if (serverNames.length === 0 && unreported.length === 0) {
 		return undefined;
@@ -759,49 +789,55 @@ export async function formatContent(
 	const ordered =
 		servers.length > 1 ? [...servers].sort((a, b) => (a[1].isLinter ? 0 : 1) - (b[1].isLinter ? 0 : 1)) : servers;
 
-	for (const [serverName, serverConfig] of ordered) {
-		try {
-			throwIfAborted(signal);
-			// Use custom linter client if configured
-			if (serverConfig.createClient) {
-				const linterClient = getLinterClient(serverName, serverConfig, cwd);
-				const formattedContent = await linterClient.format(absolutePath, content);
-				return { content: formattedContent, failed: false, unsupported: false };
-			}
+	{
+		const walked3 = await firstAsync(
+			ordered,
+			async ([serverName, serverConfig]): Promise<Returned<FormatContentResult> | undefined> => {
+				try {
+					throwIfAborted(signal);
+					// Use custom linter client if configured
+					if (serverConfig.createClient) {
+						const linterClient = getLinterClient(serverName, serverConfig, cwd);
+						const formattedContent = await linterClient.format(absolutePath, content);
+						return returning({ content: formattedContent, failed: false, unsupported: false });
+					}
 
-			// Default: use LSP. Initialization failures are formatter failures;
-			// a successfully initialized server without formatting support is unsupported.
-			const client = await getOrCreateClient(serverConfig, cwd, undefined, signal);
-			throwIfAborted(signal);
+					// Default: use LSP. Initialization failures are formatter failures;
+					// a successfully initialized server without formatting support is unsupported.
+					const client = await getOrCreateClient(serverConfig, cwd, undefined, signal);
+					throwIfAborted(signal);
 
-			const caps = client.serverCapabilities;
-			if (!caps?.documentFormattingProvider) {
-				// Server exists but doesn't support formatting; not a failure
-				continue;
-			}
+					const caps = client.serverCapabilities;
+					if (!caps?.documentFormattingProvider) {
+						// Server exists but doesn't support formatting; not a failure
+						return;
+					}
 
-			// Request formatting (content already synced)
-			const edits = (await sendRequest(
-				client,
-				"textDocument/formatting",
-				{
-					textDocument: { uri },
-					options: resolveFormatOptions(absolutePath, content),
-				},
-				signal,
-			)) as TextEdit[] | null;
+					// Request formatting (content already synced)
+					const edits = (await sendRequest(
+						client,
+						"textDocument/formatting",
+						{
+							textDocument: { uri },
+							options: resolveFormatOptions(absolutePath, content),
+						},
+						signal,
+					)) as TextEdit[] | null;
 
-			if (!edits || edits.length === 0) {
-				return { content, failed: false, unsupported: false };
-			}
+					if (!edits || edits.length === 0) {
+						return returning({ content, failed: false, unsupported: false });
+					}
 
-			// Apply edits in-memory and return
-			return { content: applyTextEditsToString(content, edits), failed: false, unsupported: false };
-		} catch {
-			// A formatter was available but the request failed;
-			// record the failure and try the next server
-			hadFailure = true;
-		}
+					// Apply edits in-memory and return
+					return returning({ content: applyTextEditsToString(content, edits), failed: false, unsupported: false });
+				} catch {
+					// A formatter was available but the request failed;
+					// record the failure and try the next server
+					hadFailure = true;
+				}
+			},
+		);
+		if (walked3) return walked3.value;
 	}
 
 	// A failure from any applicable server takes precedence over unsupported

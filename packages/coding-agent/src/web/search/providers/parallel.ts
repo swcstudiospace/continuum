@@ -19,6 +19,7 @@ import { clampNumResults, recencyAfterDate } from "../utils";
 import type { SearchParams } from "./base";
 import { SearchProvider } from "./base";
 import { classifyProviderHttpError, siteHosts, toSearchSources, withHardTimeout } from "./utils";
+import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const DEFAULT_NUM_RESULTS = 10;
 const MAX_NUM_RESULTS = 40;
@@ -190,15 +191,18 @@ async function searchWithPublicMcp(
 	if (result?.structuredContent !== undefined) {
 		return parseParallelSearchPayload(result.structuredContent, { parseMetadata: false });
 	}
-	for (const item of result?.content ?? []) {
-		if (item.type !== "text" || typeof item.text !== "string") continue;
-		let payload: unknown;
-		try {
-			payload = JSON.parse(item.text);
-		} catch {
-			continue;
-		}
-		return parseParallelSearchPayload(payload, { parseMetadata: false });
+	{
+		const walked = first(result?.content ?? [], (item): Returned<ParallelSearchResult> | undefined => {
+			if (item.type !== "text" || typeof item.text !== "string") return;
+			let payload: unknown;
+			try {
+				payload = JSON.parse(item.text);
+			} catch {
+				return;
+			}
+			return returning(parseParallelSearchPayload(payload, { parseMetadata: false }));
+		});
+		if (walked) return walked.value;
 	}
 
 	if (result) {

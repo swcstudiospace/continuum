@@ -11,6 +11,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { logger } from "@oh-my-pi/pi-utils";
 import { assertOwnerPrivateDir } from "../utils/owner-private-dir";
+import { type Returned, eachAsync, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 // Memoized staged path per cache directory. The value is re-validated on every
 // call: a tmpdir sweep (e.g. macOS `periodic daily clean_tmps`) or any external
@@ -64,10 +65,10 @@ export async function stageRunnerFiles(dirName: string, files: Record<string, st
 		stagedPaths.delete(dirName);
 	}
 	const dir = path.join(await resolveStagingDir(dirName), Bun.hash(JSON.stringify(files)).toString(36));
-	for (const name in files) {
+	await eachAsync(forInKeys(files), async name => {
 		const target = path.join(dir, name);
 		if (!fs.existsSync(target)) await Bun.write(target, files[name]);
-	}
+	});
 	stagedPaths.set(dirName, dir);
 	return dir;
 }
@@ -91,8 +92,11 @@ function isReusableStagedPath(target: string, files?: Record<string, string>): b
 		}
 	}
 	if (!files) return fs.existsSync(target);
-	for (const name in files) {
-		if (!fs.existsSync(path.join(target, name))) return false;
+	{
+		const walked = first(forInKeys(files), (name): Returned<boolean> | undefined => {
+			if (!fs.existsSync(path.join(target, name))) return returning(false);
+		});
+		if (walked) return walked.value;
 	}
 	return true;
 }

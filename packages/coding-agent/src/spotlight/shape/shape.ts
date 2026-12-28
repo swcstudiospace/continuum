@@ -66,6 +66,15 @@ import {
 	type Window,
 	witnessedRuns,
 } from "./window";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * The probe Spotlight scores output lines under: each line's relevance to the agent's current call.
@@ -97,8 +106,12 @@ export function countTokens(text: string): number {
 
 /** Records what a kept shaping hid and folded, so later results can tell re-asks and recoveries. */
 function commit(run: Run): void {
-	for (const line of run.hid) run.state.hidden.add(line);
-	for (const [abs, spans] of run.folds) run.state.folded.set(abs, [...(run.state.folded.get(abs) ?? []), ...spans]);
+	each(run.hid, line => {
+		run.state.hidden.add(line);
+	});
+	each(run.folds, ([abs, spans]) => {
+		run.state.folded.set(abs, [...(run.state.folded.get(abs) ?? []), ...spans]);
+	});
 }
 
 /** Shortest run of already-seen lines that collapses. */
@@ -173,7 +186,14 @@ function capLine(lines: readonly string[], i: number, at: number, gitHeader: boo
 	const other = move && lines[i + (move[1] === "from" ? 1 : -1)];
 	if (move && other) {
 		let last = line.length - 1;
-		while (last >= head && line[last] === other.at(last - line.length)) last--;
+		{
+			const spin = (budget2: number): Break | undefined => {
+				if (!(last >= head && line[last] === other.at(last - line.length))) return BREAK;
+				last--;
+				return budget2 === 0 ? undefined : spin(budget2 - 1);
+			};
+			unfold(() => spin(64));
+		}
 		const prefix = move[0].length - 1;
 		const room = head - prefix - LINE_MARKER;
 		if (last >= head && last < tail && room > 0) {
@@ -223,7 +243,14 @@ function truncateRaw(input: ShapeInput): string | undefined {
 	const fit = (from: number) => {
 		let end = from + 1;
 		let chars = lines[from].length;
-		while (end < lines.length && chars + 1 + lines[end].length <= EXEMPT_MAX) chars += 1 + lines[end++].length;
+		{
+			const spin2 = (budget3: number): Break | undefined => {
+				if (!(end < lines.length && chars + 1 + lines[end].length <= EXEMPT_MAX)) return BREAK;
+				chars += 1 + lines[end++].length;
+				return budget3 === 0 ? undefined : spin2(budget3 - 1);
+			};
+			unfold(() => spin2(64));
+		}
 		return end;
 	};
 	const shown = fit(0);
@@ -408,13 +435,37 @@ function runLines(spans: readonly Span[] | null, i: number, j: number): [number,
  */
 function commitNote(lines: readonly string[], from: number, to: number): string {
 	const commits: { hash: string; subject?: string }[] = [];
-	for (let i = from; i < to; i++) {
-		const line = lines[i];
-		if (!COMMIT.test(line)) continue;
-		let k = i + 1;
-		while (k < to && (!lines[k].trim() || /^[A-Z][A-Za-z]*:/.test(lines[k]))) k++;
-		const subject = k < to && !COMMIT.test(lines[k]) ? lines[k].trim() : undefined;
-		commits.push({ hash: line.slice(7, 14), subject });
+	{
+		let cursor2 = from;
+		const spin4 = (i: number, budget4: number): Break | undefined => {
+			if (!(i < to)) return BREAK;
+			const line = lines[i];
+			if (!COMMIT.test(line)) {
+				if (budget4 === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin4(i + 1, budget4 - 1);
+			}
+			let k = i + 1;
+			{
+				const spin3 = (budget5: number): Break | undefined => {
+					if (!(k < to && (!lines[k].trim() || /^[A-Z][A-Za-z]*:/.test(lines[k])))) return BREAK;
+					k++;
+					return budget5 === 0 ? undefined : spin3(budget5 - 1);
+				};
+				unfold(() => spin3(64));
+			}
+			const subject = k < to && !COMMIT.test(lines[k]) ? lines[k].trim() : undefined;
+			commits.push({ hash: line.slice(7, 14), subject });
+
+			if (budget4 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin4(i + 1, budget4 - 1);
+		};
+		unfold(() => spin4(cursor2, 64));
 	}
 	if (!commits.length) return "";
 	const named =
@@ -467,22 +518,24 @@ function intentLines(run: Run, lines: readonly string[], table: readonly number[
 	const hits = new Map<string, number[]>();
 	lines.forEach((line, i) => {
 		if (MARKER.test(line) || tableStructure(table, i)) return;
-		for (const w of words(line)) {
-			if (!asked.has(w)) continue;
+		each(words(line), w => {
+			if (!asked.has(w)) return;
 			const at = hits.get(w);
 			if (at) at.push(i);
 			else hits.set(w, [i]);
-		}
+		});
 	});
-	for (const at of hits.values()) {
+	each(hits.values(), at => {
 		if (at.length > INTENT_LINES) {
 			// Too common to name one line, but newest-first and newest-last output put the latest at an end.
 			named[at[0]] = true;
 			named[at[at.length - 1]] = true;
-			continue;
+			return;
 		}
-		for (const i of at) named[i] = true;
-	}
+		each(at, i => {
+			named[i] = true;
+		});
+	});
 	return named;
 }
 
@@ -493,10 +546,18 @@ function intentLines(run: Run, lines: readonly string[], table: readonly number[
 function seenKeeps(run: Run, lines: readonly string[]): boolean[] {
 	const keep = Array.from<boolean>({ length: lines.length }).fill(false);
 	if (run.input.read) return keep;
-	for (let i = lines.length - 1; i >= 0; i--) {
-		if (!lines[i].trim() || MARKER.test(lines[i])) continue;
-		keep[i] = true;
-		break;
+	{
+		let i = lines.length - 1;
+		const spin5 = (budget6: number): Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			if (!lines[i].trim() || MARKER.test(lines[i])) {
+				i--;
+				return budget6 === 0 ? undefined : spin5(budget6 - 1);
+			}
+			keep[i] = true;
+			return BREAK;
+		};
+		unfold(() => spin5(64));
 	}
 	return keep;
 }
@@ -505,16 +566,32 @@ function seenKeeps(run: Run, lines: readonly string[]): boolean[] {
 function payingRuns(run: Run, view: View, minRun: number, keep: readonly boolean[]): boolean[] {
 	const { lines } = view;
 	const mask = witnessedRuns(lines, [run.state.context, run.state.provisional, run.wrote], minRun, keep);
-	for (let i = 0; i < lines.length;) {
-		if (!mask[i]) {
-			i++;
-			continue;
-		}
-		let j = i;
-		let chars = 0;
-		while (j < lines.length && mask[j]) chars += lines[j++].length + 1;
-		if (chars < rangeMarker(run.input.read, view, i, j, "seen").length + 1 + SEEN_MARGIN) mask.fill(false, i, j);
-		i = j;
+	{
+		let i = 0;
+		const spin7 = (budget7: number): Break | undefined => {
+			if (!(i < lines.length)) return BREAK;
+			{
+				if (!mask[i]) {
+					i++;
+					return budget7 === 0 ? undefined : spin7(budget7 - 1);
+				}
+				let j = i;
+				let chars = 0;
+				{
+					const spin6 = (budget8: number): Break | undefined => {
+						if (!(j < lines.length && mask[j])) return BREAK;
+						chars += lines[j++].length + 1;
+						return budget8 === 0 ? undefined : spin6(budget8 - 1);
+					};
+					unfold(() => spin6(64));
+				}
+				if (chars < rangeMarker(run.input.read, view, i, j, "seen").length + 1 + SEEN_MARGIN)
+					mask.fill(false, i, j);
+				i = j;
+			}
+			return budget7 === 0 ? undefined : spin7(budget7 - 1);
+		};
+		unfold(() => spin7(64));
 	}
 	return mask;
 }
@@ -524,7 +601,12 @@ function overlaps(candidate: ReadonlySet<string>, previous: ReadonlySet<string>,
 	const required = Math.max(REASK_LINES, Math.ceil(candidate.size * share));
 	if (Math.min(candidate.size, previous.size) < required) return false;
 	let matches = 0;
-	for (const line of candidate) if (previous.has(line) && ++matches >= required) return true;
+	{
+		const walked = firstKernel(candidate, (line): Returned<boolean> | undefined => {
+			if (previous.has(line) && ++matches >= required) return returning(true);
+		});
+		if (walked) return walked.value;
+	}
 	return false;
 }
 
@@ -739,51 +821,93 @@ async function shapeSubject(
 	let shortened = 0;
 	// Rows of a compacted view begin with values (`317|item317|…`): a bare `… [A-B]` beside them reads as data.
 	const addressGaps = b.steps.includes("dump");
-	for (let i = 0; i < lines.length;) {
-		if (show(i)) {
-			const l = lines[i];
-			if (capLines && l.length > MAX_LINE) {
-				const at = target.spans?.[i]?.[0] ?? i + 1;
-				const header = headers?.[i];
-				out.push(capLine(lines, i, at, !!header && i <= header.end));
-				shortened++;
-			} else out.push(l);
-			outSpans.push(spans?.[i] ?? null);
-			i++;
-			continue;
-		}
-		let j = i + 1;
-		while (j < lines.length && !show(j)) j++;
-		let fresh = false;
-		for (let k = i; k < j; k++) {
-			const key = norm(lines[k]);
-			if (key.length >= WITNESS_CHARS && !MARKER.test(lines[k])) run.collapsed.add(key);
-			if (!witnessed[k]) {
-				fresh = true;
-				if (key.length >= AGAIN_CHARS) run.hid.add(key);
+	{
+		let i = 0;
+		const spin10 = (budget9: number): Break | undefined => {
+			if (!(i < lines.length)) return BREAK;
+			if (show(i)) {
+				const l = lines[i];
+				if (capLines && l.length > MAX_LINE) {
+					const at = target.spans?.[i]?.[0] ?? i + 1;
+					const header = headers?.[i];
+					out.push(capLine(lines, i, at, !!header && i <= header.end));
+					shortened++;
+				} else out.push(l);
+				outSpans.push(spans?.[i] ?? null);
+				i++;
+				return budget9 === 0 ? undefined : spin10(budget9 - 1);
 			}
-		}
-		if (fresh) {
-			out.push(rangeMarker(input.read, view, i, j, "gap", addressGaps ? target.url : undefined));
-			hidden += j - i;
-		} else {
-			out.push(rangeMarker(input.read, view, i, j, "seen"));
-			omitted += j - i;
-		}
-		outSpans.push(spans && runSpan(spans, i, j));
-		i = j;
+			let j = i + 1;
+			{
+				const spin8 = (budget10: number): Break | undefined => {
+					if (!(j < lines.length && !show(j))) return BREAK;
+					j++;
+					return budget10 === 0 ? undefined : spin8(budget10 - 1);
+				};
+				unfold(() => spin8(64));
+			}
+			let fresh = false;
+			{
+				let cursor3 = i;
+				const spin9 = (k: number, budget11: number): Break | undefined => {
+					if (!(k < j)) return BREAK;
+					const key = norm(lines[k]);
+					if (key.length >= WITNESS_CHARS && !MARKER.test(lines[k])) run.collapsed.add(key);
+					if (!witnessed[k]) {
+						fresh = true;
+						if (key.length >= AGAIN_CHARS) run.hid.add(key);
+					}
+
+					if (budget11 === 0) {
+						cursor3 = k + 1;
+						return;
+					}
+					return spin9(k + 1, budget11 - 1);
+				};
+				unfold(() => spin9(cursor3, 64));
+			}
+			if (fresh) {
+				out.push(rangeMarker(input.read, view, i, j, "gap", addressGaps ? target.url : undefined));
+				hidden += j - i;
+			} else {
+				out.push(rangeMarker(input.read, view, i, j, "seen"));
+				omitted += j - i;
+			}
+			outSpans.push(spans && runSpan(spans, i, j));
+			i = j;
+
+			return budget9 === 0 ? undefined : spin10(budget9 - 1);
+		};
+		unfold(() => spin10(64));
 	}
 	if (uniform) {
 		const hiddenOf = new Map(uniform.shapes.map(s => [s, 0]));
 		const differAt: number[] = [];
 		let differHidden = 0;
-		for (let i = 0; i < lines.length; i++) {
-			if (uniform.differs[i]) differAt.push(i);
-			if (show(i) || witnessed[i] || !lines[i].trim() || MARKER.test(lines[i])) continue;
-			const shape = lineShape(lines[i]);
-			const n = hiddenOf.get(shape);
-			if (n !== undefined) hiddenOf.set(shape, n + 1);
-			else if (uniform.differs[i]) differHidden++;
+		{
+			let cursor4 = 0;
+			const spin11 = (i: number, budget12: number): Break | undefined => {
+				if (!(i < lines.length)) return BREAK;
+				if (uniform.differs[i]) differAt.push(i);
+				if (show(i) || witnessed[i] || !lines[i].trim() || MARKER.test(lines[i])) {
+					if (budget12 === 0) {
+						cursor4 = i + 1;
+						return;
+					}
+					return spin11(i + 1, budget12 - 1);
+				}
+				const shape = lineShape(lines[i]);
+				const n = hiddenOf.get(shape);
+				if (n !== undefined) hiddenOf.set(shape, n + 1);
+				else if (uniform.differs[i]) differHidden++;
+
+				if (budget12 === 0) {
+					cursor4 = i + 1;
+					return;
+				}
+				return spin11(i + 1, budget12 - 1);
+			};
+			unfold(() => spin11(cursor4, 64));
 		}
 		const differ = differAt.length;
 		const listed = [...hiddenOf]
@@ -792,7 +916,9 @@ async function shapeSubject(
 		if (listed.length) {
 			// Lines that differ are named by number when few, else counted by their own shapes when those are few.
 			const kinds = new Map<string, number>();
-			for (const i of differAt) kinds.set(lineShape(lines[i]), (kinds.get(lineShape(lines[i])) ?? 0) + 1);
+			each(differAt, i => {
+				kinds.set(lineShape(lines[i]), (kinds.get(lineShape(lines[i])) ?? 0) + 1);
+			});
 			const which =
 				differ <= 3
 					? ` (${differ === 1 ? "line" : "lines"} ${differAt.map(i => runLines(target.spans, i, i + 1)[0]).join(", ")})`
@@ -991,7 +1117,10 @@ export async function shapeBlock(
 			const shown = applied ? text : (plain?.text ?? input.text);
 			if (applied) {
 				commit(run);
-				if (cuts.current) for (const key of run.collapsed) cuts.current.add(key);
+				if (cuts.current)
+					each(run.collapsed, key => {
+						cuts.current!.add(key);
+					});
 			}
 			if (run.recoveries) {
 				const kept =
@@ -1072,48 +1201,80 @@ function traceLines(run: Pick<Run, "input" | "base" | "heat" | "why" | "rank">, 
 			starts.unshift(gap.range[0] - read.firstLine);
 		}
 		const next = shown[k + 1];
-		for (const start of starts) {
-			const end = start + gap.count - 1;
-			if (start < cursor || end >= lines.length) continue;
-			const fits =
-				next === undefined ||
-				GAP.test(next) ||
-				matchLine(lines, index, next, end + 1) === end + 1 ||
-				matchLine(lines, index, next, 0) < 0;
-			if (!fits) continue;
-			map[k] = [start + 1, end + 1];
-			cursor = end + 1;
-			return;
+		{
+			const walked1 = firstKernel(starts, start => {
+				const end = start + gap.count - 1;
+				if (start < cursor || end >= lines.length) return;
+				const fits =
+					next === undefined ||
+					GAP.test(next) ||
+					matchLine(lines, index, next, end + 1) === end + 1 ||
+					matchLine(lines, index, next, 0) < 0;
+				if (!fits) return;
+				map[k] = [start + 1, end + 1];
+				cursor = end + 1;
+				return returning(undefined);
+			});
+			if (walked1) return walked1.value;
 		}
 	});
-	for (let i = 0; i < shown.length;) {
-		if (map[i] !== null) {
-			i++;
-			continue;
-		}
-		let j = i;
-		while (j < shown.length && map[j] === null) j++;
-		// The lines between the entries resolved around [i, j), 1-based; several markers split them in order, each
-		// taking the lines it names and the last the rest.
-		const prev = map[i - 1] ?? 0;
-		const following = j < shown.length ? (map[j] as number | [number, number]) : undefined;
-		let from = (typeof prev === "number" ? prev : prev[1]) + 1;
-		const to =
-			following === undefined ? lines.length : (typeof following === "number" ? following : following[0]) - 1;
-		const markers: number[] = [];
-		for (let k = i; k < j; k++) if (GAP.test(shown[k])) markers.push(k);
-		markers.forEach((k, m) => {
-			const after = markers.length - 1 - m;
-			const room = to - from + 1 - after;
-			if (room < 1) return;
-			const take = after ? Math.min(room, Math.max(1, gapRun(shown[k])?.count ?? 1)) : room;
-			map[k] = [from, from + take - 1];
-			from += take;
-		});
-		i = j;
+	{
+		let i = 0;
+		const spin14 = (budget13: number): Break | undefined => {
+			if (!(i < shown.length)) return BREAK;
+			{
+				if (map[i] !== null) {
+					i++;
+					return budget13 === 0 ? undefined : spin14(budget13 - 1);
+				}
+				let j = i;
+				{
+					const spin12 = (budget14: number): Break | undefined => {
+						if (!(j < shown.length && map[j] === null)) return BREAK;
+						j++;
+						return budget14 === 0 ? undefined : spin12(budget14 - 1);
+					};
+					unfold(() => spin12(64));
+				}
+				// The lines between the entries resolved around [i, j), 1-based; several markers split them in order, each
+				// taking the lines it names and the last the rest.
+				const prev = map[i - 1] ?? 0;
+				const following = j < shown.length ? (map[j] as number | [number, number]) : undefined;
+				let from = (typeof prev === "number" ? prev : prev[1]) + 1;
+				const to =
+					following === undefined ? lines.length : (typeof following === "number" ? following : following[0]) - 1;
+				const markers: number[] = [];
+				{
+					let cursor5 = i;
+					const spin13 = (k: number, budget15: number): Break | undefined => {
+						if (!(k < j)) return BREAK;
+						if (GAP.test(shown[k])) markers.push(k);
+						if (budget15 === 0) {
+							cursor5 = k + 1;
+							return;
+						}
+						return spin13(k + 1, budget15 - 1);
+					};
+					unfold(() => spin13(cursor5, 64));
+				}
+				markers.forEach((k, m) => {
+					const after = markers.length - 1 - m;
+					const room = to - from + 1 - after;
+					if (room < 1) return;
+					const take = after ? Math.min(room, Math.max(1, gapRun(shown[k])?.count ?? 1)) : room;
+					map[k] = [from, from + take - 1];
+					from += take;
+				});
+				i = j;
+			}
+			return budget13 === 0 ? undefined : spin14(budget13 - 1);
+		};
+		unfold(() => spin14(64));
 	}
 	const kept = Array.from<boolean>({ length: run.base.length }).fill(false);
-	for (const entry of map) if (typeof entry === "number") kept[entry - 1] = true;
+	each(map, entry => {
+		if (typeof entry === "number") kept[entry - 1] = true;
+	});
 	const why = kept.map((k, i): SpotlightReason => {
 		const reason = run.why[i];
 		return reason !== undefined && reasonShows(reason) === k ? reason : "-";

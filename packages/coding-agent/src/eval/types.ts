@@ -1,6 +1,7 @@
 import type { ImageContent } from "@oh-my-pi/pi-ai";
 import type { EvalLanguage, EvalStatusEvent, EvalView } from "../tools/details/eval";
 import { isRecord } from "@oh-my-pi/pi-utils/type-guards";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Kernel-defined tool metadata exposed to task subagents. */
 export interface EvalToolDescriptor {
@@ -17,12 +18,12 @@ export function parseEvalToolDescriptors(
 ): { tools: EvalToolDescriptor[]; missing: string[] } {
 	const rawTools = Array.isArray(envelope.tools) ? envelope.tools : [];
 	const tools: EvalToolDescriptor[] = [];
-	for (const rawTool of rawTools) {
-		if (!isRecord(rawTool)) continue;
+	each(rawTools, rawTool => {
+		if (!isRecord(rawTool)) return;
 		const { name, description, parameters } = rawTool;
-		if (typeof name !== "string" || typeof description !== "string" || !isRecord(parameters)) continue;
+		if (typeof name !== "string" || typeof description !== "string" || !isRecord(parameters)) return;
 		tools.push({ name, description, parameters, language });
-	}
+	});
 	const missing = Array.isArray(envelope.missing)
 		? envelope.missing.filter((name): name is string => typeof name === "string")
 		: [];

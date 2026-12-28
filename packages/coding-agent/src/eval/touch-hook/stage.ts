@@ -27,6 +27,7 @@ import TRACKER from "./_omp_touch.cjs" with { type: "text" };
 import WORKER from "./_omp_touch_worker.cjs" with { type: "text" };
 import SITECUSTOMIZE from "./sitecustomize.py" with { type: "text" };
 import { TOUCH_PRELOAD, TOUCH_TRACKER, TOUCH_WORKER } from "./env";
+import { eachAsync, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 const HOOK_FILES: Record<string, string> = {
 	"sitecustomize.py": SITECUSTOMIZE,
@@ -43,9 +44,9 @@ export async function touchHookDir(): Promise<string> {
 	const dir = path.join(getAgentCacheDir(), "touch-hook", HOOK_HASH);
 	// `BUN_OPTIONS=--preload=<path>` cannot quote a path with whitespace.
 	if (/\s/.test(dir)) return stageRunnerFiles("omp-touch-hook", HOOK_FILES);
-	for (const name in HOOK_FILES) {
+	await eachAsync(forInKeys(HOOK_FILES), async name => {
 		const target = path.join(dir, name);
-		if (fs.existsSync(target)) continue;
+		if (fs.existsSync(target)) return;
 		await fs.promises.mkdir(dir, { recursive: true, mode: 0o700 });
 		// Write aside and rename: a concurrent call or starting program never sees a partial file.
 		const staging = `${target}.${process.pid}.${crypto.randomUUID()}.tmp`;
@@ -58,6 +59,6 @@ export async function touchHookDir(): Promise<string> {
 			await fs.promises.rm(staging, { force: true });
 			if (!fs.existsSync(target)) throw error;
 		}
-	}
+	});
 	return dir;
 }

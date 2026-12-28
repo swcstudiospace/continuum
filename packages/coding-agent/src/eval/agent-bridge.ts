@@ -24,6 +24,7 @@ import { ToolError } from "../tools/tool-errors";
 import { assertEvalSpawnBudget } from "./budget-bridge";
 import { agentSnapshot, type EvalHandleSnapshot } from "./handle-bridge";
 import type { JsStatusEvent } from "./js/shared/types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Synthetic bridge name reserved for the `agent()` helper across both runtimes. */
 export const EVAL_AGENT_BRIDGE_NAME = "__agent__";
@@ -104,11 +105,11 @@ export function getAgentHandleSnapshot(
 export function releaseAgentHandles(ownerId: string, manager: AsyncJobManagerApi): void {
 	const entries = agentHandles.get(manager);
 	if (!entries) return;
-	for (const [id, entry] of entries) {
-		if (entry.ownerId !== ownerId) continue;
+	each(entries, ([id, entry]) => {
+		if (entry.ownerId !== ownerId) return;
 		clearTimeout(entry.evictionTimer);
 		entries.delete(id);
-	}
+	});
 	if (entries.size === 0) agentHandles.delete(manager);
 }
 

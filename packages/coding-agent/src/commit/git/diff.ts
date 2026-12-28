@@ -1,5 +1,6 @@
 import type { DiffHunk, FileDiff, FileHunks } from "../../commit/types";
 import { parseGitDiffSectionPaths, splitPatchSections } from "../../utils/git-diff-paths";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export function parseFileDiffs(diff: string): FileDiff[] {
 	const sections: FileDiff[] = [];
@@ -8,29 +9,52 @@ export function parseFileDiffs(diff: string): FileDiff[] {
 	// that terminates a `GIT binary patch` block, corrupting binary diffs on
 	// rebuild (issue #8899).
 	const parts = splitPatchSections(diff);
-	for (let index = 0; index < parts.length; index += 1) {
-		const part = parts[index];
-		if (!part.trim()) continue;
-		const lines = part.split("\n");
-		const { oldPath, newPath } = parseGitDiffSectionPaths(part);
-		const filename = newPath ?? oldPath;
-		if (!filename) continue;
-		const content = part;
-		const isBinary = lines.some(line => line.startsWith("Binary files "));
-		let additions = 0;
-		let deletions = 0;
-		for (const line of lines) {
-			if (line.startsWith("+++") || line.startsWith("---")) continue;
-			if (line.startsWith("+")) additions += 1;
-			else if (line.startsWith("-")) deletions += 1;
-		}
-		sections.push({
-			filename,
-			content,
-			additions,
-			deletions,
-			isBinary,
-		});
+	{
+		let cursor = 0;
+		const spin = (index: number, budget: number): Break | undefined => {
+			if (!(index < parts.length)) return BREAK;
+			const part = parts[index];
+			if (!part.trim()) {
+				if (budget === 0) {
+					cursor = index + 1;
+					return;
+				}
+				return spin(index + 1, budget - 1);
+			}
+			const lines = part.split("\n");
+			const { oldPath, newPath } = parseGitDiffSectionPaths(part);
+			const filename = newPath ?? oldPath;
+			if (!filename) {
+				if (budget === 0) {
+					cursor = index + 1;
+					return;
+				}
+				return spin(index + 1, budget - 1);
+			}
+			const content = part;
+			const isBinary = lines.some(line => line.startsWith("Binary files "));
+			let additions = 0;
+			let deletions = 0;
+			each(lines, line => {
+				if (line.startsWith("+++") || line.startsWith("---")) return;
+				if (line.startsWith("+")) additions += 1;
+				else if (line.startsWith("-")) deletions += 1;
+			});
+			sections.push({
+				filename,
+				content,
+				additions,
+				deletions,
+				isBinary,
+			});
+
+			if (budget === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return sections;
 }
@@ -47,11 +71,12 @@ export function parseFileHunks(fileDiff: FileDiff): FileHunks {
 
 	const lines = fileDiff.content.split("\n");
 	const hunks: DiffHunk[] = [];
-	let current: DiffHunk | null = null;
+	// Assigned inside the walk, which narrowing does not follow.
+	let current = null as DiffHunk | null;
 	let buffer: string[] = [];
 	let index = 0;
 
-	for (const line of lines) {
+	each(lines, line => {
 		if (line.startsWith("@@")) {
 			if (current) {
 				current.content = buffer.join("\n");
@@ -69,12 +94,12 @@ export function parseFileHunks(fileDiff: FileDiff): FileHunks {
 			};
 			buffer = [line];
 			index += 1;
-			continue;
+			return;
 		}
 		if (current) {
 			buffer.push(line);
 		}
-	}
+	});
 
 	if (current) {
 		current.content = buffer.join("\n");

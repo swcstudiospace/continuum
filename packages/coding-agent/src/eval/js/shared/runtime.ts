@@ -24,6 +24,16 @@ import type { RunTouchLog } from "../worker-protocol";
 import { trackedBuiltin } from "./file-tracking";
 import { diagnoseCellSyntaxError, wrapCode } from "./rewrite-imports";
 import type { JsStatusEvent } from "./types";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** The run's print sites (see {@link admitView}), kept on its hooks. */
 const kViewSites: unique symbol = Symbol("eval.viewSites");
@@ -61,13 +71,13 @@ function surfaceBridgedToolImages(value: unknown, hooks: RuntimeHooks): unknown 
 	const { images, ...rest } = value;
 	if (!Array.isArray(images) || images.length === 0) return value;
 	let displayed = 0;
-	for (const image of images) {
-		if (!isRecord(image)) continue;
+	each(images, image => {
+		if (!isRecord(image)) return;
 		const { data, mimeType } = image;
-		if (typeof data !== "string" || typeof mimeType !== "string") continue;
+		if (typeof data !== "string" || typeof mimeType !== "string") return;
 		hooks.onDisplay({ type: "image", data, mimeType, ...evalImageMetadata(image) });
 		displayed++;
-	}
+	});
 	if (displayed === 0) return value;
 	return { ...rest, images: `(${displayed} image${displayed === 1 ? "" : "s"} displayed)` };
 }
@@ -161,10 +171,21 @@ function coerceImageBase64(data: unknown): string | null {
 		if (DECIMAL_CSV_RE.test(data)) {
 			const parts = data.split(",");
 			const bytes = new Uint8Array(parts.length);
-			for (let i = 0; i < parts.length; i++) {
-				const n = Number(parts[i]);
-				if (!Number.isInteger(n) || n < 0 || n > 255) return null;
-				bytes[i] = n;
+			{
+				let i = 0;
+				const spin = (budget: number): Returned<string | null> | Break | undefined => {
+					if (!(i < parts.length)) return BREAK;
+					const n = Number(parts[i]);
+					if (!Number.isInteger(n) || n < 0 || n > 255) return returning(null);
+					bytes[i] = n;
+
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				};
+				{
+					const walked = unfold(() => spin(64));
+					if (walked !== undefined && walked !== BREAK) return walked.value;
+				}
 			}
 			return Buffer.from(bytes).toString("base64");
 		}
@@ -181,10 +202,21 @@ function coerceImageBase64(data: unknown): string | null {
 		if (obj.type === "Buffer" && Array.isArray(obj.data)) {
 			const arr = obj.data as unknown[];
 			const bytes = new Uint8Array(arr.length);
-			for (let i = 0; i < arr.length; i++) {
-				const n = arr[i];
-				if (typeof n !== "number" || !Number.isInteger(n) || n < 0 || n > 255) return null;
-				bytes[i] = n;
+			{
+				let i = 0;
+				const spin2 = (budget2: number): Returned<string | null> | Break | undefined => {
+					if (!(i < arr.length)) return BREAK;
+					const n = arr[i];
+					if (typeof n !== "number" || !Number.isInteger(n) || n < 0 || n > 255) return returning(null);
+					bytes[i] = n;
+
+					i++;
+					return budget2 === 0 ? undefined : spin2(budget2 - 1);
+				};
+				{
+					const walked1 = unfold(() => spin2(64));
+					if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+				}
 			}
 			return Buffer.from(bytes).toString("base64");
 		}
@@ -241,7 +273,9 @@ export class JsRuntime {
 	 * cells like the eval persistence contract promises.
 	 */
 	#recordGlobals(): void {
-		for (const key of this.#ownedGlobalKeys) recordGlobalValue(key, this.#globalOwner);
+		each(this.#ownedGlobalKeys, key => {
+			recordGlobalValue(key, this.#globalOwner);
+		});
 	}
 
 	readonly helpers: HelperBundle;
@@ -319,15 +353,15 @@ export class JsRuntime {
 	 */
 	setRunScope(scope: Record<string, unknown>): void {
 		this.#activateGlobals("set run scope");
-		for (const key in scope) {
+		each(forInKeys(scope), key => {
 			if (key === "console") {
 				this.#guestConsole.value = scope[key];
-				continue;
+				return;
 			}
 			this.#ownGlobal(key);
 			(globalThis as Record<string, unknown>)[key] = scope[key];
 			recordGlobalValue(key, this.#globalOwner);
-		}
+		});
 	}
 
 	/**
@@ -340,29 +374,37 @@ export class JsRuntime {
 		this.#activateGlobals("sync eval preludes");
 		const desired = indexPreludeSnippets(preludes, name => this.#reservedGlobalKeys.has(name));
 
-		for (const [name, installed] of this.#installedPreludes) {
+		each(this.#installedPreludes, ([name, installed]) => {
 			const next = desired.get(name);
-			if (next && samePreludeSnippet(next, installed)) continue;
-			for (const exported of installed.exports) this.#releaseGlobal(exported);
+			if (next && samePreludeSnippet(next, installed)) return;
+			each(installed.exports, exported => {
+				this.#releaseGlobal(exported);
+			});
 			this.#installedPreludes.delete(name);
-		}
+		});
 
-		for (const [name, prelude] of desired) {
-			if (this.#installedPreludes.has(name)) continue;
-			for (const exported of prelude.exports) this.#ownGlobal(exported);
+		each(desired, ([name, prelude]) => {
+			if (this.#installedPreludes.has(name)) return;
+			each(prelude.exports, exported => {
+				this.#ownGlobal(exported);
+			});
 			try {
 				indirectEval(prelude.source, `[eval-prelude:${name}]`);
-				for (const exported of prelude.exports) recordGlobalValue(exported, this.#globalOwner);
+				each(prelude.exports, exported => {
+					recordGlobalValue(exported, this.#globalOwner);
+				});
 				this.#installedPreludes.set(name, {
 					name,
 					exports: [...prelude.exports],
 					source: prelude.source,
 				});
 			} catch (error) {
-				for (const exported of prelude.exports) this.#releaseGlobal(exported);
+				each(prelude.exports, exported => {
+					this.#releaseGlobal(exported);
+				});
 				throw error;
 			}
-		}
+		});
 	}
 
 	/** Read a prelude-owned global from this runtime's active global set. */
@@ -636,9 +678,9 @@ export class JsRuntime {
 		]);
 
 		this.#reservedGlobalKeys = allGlobalKeys;
-		for (const key of allGlobalKeys) {
+		each(allGlobalKeys, key => {
 			if (key !== "console") this.#ownGlobal(key);
-		}
+		});
 
 		const hostConsole = globalThis.console;
 		try {
@@ -657,7 +699,9 @@ export class JsRuntime {
 		this.#disposed = true;
 		// Disposal releases realm run ownership, so a run abandoned by timeout cannot hold it forever.
 		if (activeGlobalRun?.owner === this.#globalOwner) closeGlobalRun(activeGlobalRun);
-		for (const key of this.#ownedGlobalKeys) releaseGlobalKey(key, this.#globalOwner);
+		each(this.#ownedGlobalKeys, key => {
+			releaseGlobalKey(key, this.#globalOwner);
+		});
 		this.#ownedGlobalKeys.clear();
 		this.#reservedGlobalKeys.clear();
 		this.#installedPreludes.clear();
@@ -750,7 +794,7 @@ function assertCanUseGlobalOwner(owner: symbol, action: string): void {
 
 function activateGlobalOwner(owner: symbol, keys: Iterable<string>, action: string): void {
 	assertCanUseGlobalOwner(owner, action);
-	for (const key of keys) {
+	each(keys, key => {
 		const stack = GLOBAL_STACKS.get(key);
 		const index = stack?.entries.findIndex(entry => entry.owner === owner) ?? -1;
 		if (!stack || index === -1) throw new Error(`Cannot ${action} on a disposed JS runtime`);
@@ -758,7 +802,7 @@ function activateGlobalOwner(owner: symbol, keys: Iterable<string>, action: stri
 		stack.entries.splice(index, 1);
 		stack.entries.push(entry);
 		(globalThis as Record<string, unknown>)[key] = entry.value;
-	}
+	});
 }
 
 function closeGlobalRun(run: GlobalRun): void {
@@ -932,7 +976,7 @@ function logConsoleArgs(level: string, args: unknown[], hooks: RuntimeHooks, sit
 	let printSite: string | undefined;
 	let start = prefix.length;
 	let lastViewStop = -1;
-	for (const piece of pieces) {
+	each(pieces, piece => {
 		const stop = start + piece.text.length;
 		const output = piece.output;
 		if (output?.type === "view") {
@@ -945,7 +989,7 @@ function logConsoleArgs(level: string, args: unknown[], hooks: RuntimeHooks, sit
 			} else if (whole && !output.small) hooks.onDisplay(output);
 		} else if (output) hooks.onDisplay(output);
 		start = stop + 1;
-	}
+	});
 }
 
 const NUMERIC_CELL_RE = /^[-+]?(?:(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?|\d+n|Infinity)$|^NaN$/;
@@ -971,25 +1015,31 @@ function parseConsoleTable(rendered: string): { kind: "table"; columns: EvalTabl
 	const heads = tableRowCells(lines[1]);
 	if (!heads) return null;
 	const rows: string[][] = [];
-	for (const line of lines.slice(3, -1)) {
-		const cells = tableRowCells(line);
-		if (!cells || cells.length !== heads.length) return null;
-		rows.push(cells);
+	{
+		const walked2 = first(
+			lines.slice(3, -1),
+			(line): Returned<{ kind: "table"; columns: EvalTableColumn[]; rows: string[][] } | null> | undefined => {
+				const cells = tableRowCells(line);
+				if (!cells || cells.length !== heads.length) return returning(null);
+				rows.push(cells);
+			},
+		);
+		if (walked2) return walked2.value;
 	}
 	if (rows.length === 0) return null;
 	const columns = heads.map((head, index): EvalTableColumn => {
 		const column: EvalTableColumn = { head: head === "(index)" || head === "(iteration index)" ? "" : head };
 		let sawValue = false;
 		let numeric = true;
-		for (const row of rows) {
+		first(rows, row => {
 			const cell = row[index];
-			if (cell === "") continue;
+			if (cell === "") return;
 			sawValue = true;
 			if (!NUMERIC_CELL_RE.test(cell)) {
 				numeric = false;
-				break;
+				return BREAK;
 			}
-		}
+		});
 		if (sawValue && numeric) column.numeric = true;
 		return column;
 	});

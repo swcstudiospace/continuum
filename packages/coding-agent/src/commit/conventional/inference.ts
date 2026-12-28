@@ -9,6 +9,7 @@ import { extractTextContent } from "../utils";
 import { type CommitInferenceCache, computeCommitCacheKey } from "./cache";
 import type { ConventionalGenerationConfig } from "./config";
 import type { ConventionalPromptFamily } from "./prompts";
+import { type Returned, iterateAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Model roles preserved from llm-git's analysis/summary/map/fast pipeline. */
 export type CommitInferenceRole = "analysis" | "summary" | "map" | "fast";
@@ -118,65 +119,73 @@ export class OmpCommitInference implements CommitInference {
 		// Created after the cache lookup: a cache hit sends nothing and journals nothing.
 		const journal = journalCompletion(this.#usageLedger, { purpose: `commit:${request.operation}` });
 		let lastError: Error | undefined;
-		for (let attempt = 1; attempt <= Math.max(1, this.#config.maxRetries); attempt += 1) {
-			this.#signal?.throwIfAborted();
-			let responseText = "";
-			try {
-				this.#onProgress?.(request.progressLabel);
-				const timeout = AbortSignal.timeout(120_000);
-				const signal = this.#signal ? AbortSignal.any([this.#signal, timeout]) : timeout;
-				const message = await completeSimple(
-					target.model,
-					{
-						systemPrompt: request.systemPrompt.trim() ? [request.systemPrompt] : undefined,
-						messages: [{ role: "user", content: request.userPrompt, timestamp: Date.now() }],
-					},
-					{
-						apiKey: target.apiKey,
-						sessionId: this.#sessionId,
-						maxTokens: 16_384,
-						reasoning,
-						signal,
-						oneOff: true,
-					},
-				);
-				// Before the checks below: a provider error or an unparseable reply was billed as well.
-				journal?.(message, request.userPrompt);
-				responseText = extractTextContent(message);
-				if (message.stopReason === "error") throw new Error(message.errorMessage ?? "Provider error");
-				if (!responseText.trim()) throw new Error("Empty model response");
-				const raw = { text: responseText, stopReason: message.stopReason };
-				const parsed = parse(raw);
-				if (request.cacheable !== false) {
-					this.#cache?.put({
-						key,
-						model: modelKey,
-						operation: request.operation,
-						request: requestJson,
-						response: {
-							text: responseText,
-							stopReason: message.stopReason,
-							costUsd: message.usage.cost.total,
-						},
-					});
-				}
-				this.#cache?.recordUsage(modelKey, request.operation, message.usage);
-				return parsed;
-			} catch (error) {
-				this.#signal?.throwIfAborted();
-				lastError = toError(error);
-				this.#cache?.putFailure({
-					key,
-					model: modelKey,
-					operation: request.operation,
-					request: requestJson,
-					response: responseText,
-					error: lastError.message,
-				});
-				if (attempt < this.#config.maxRetries) {
-					await Bun.sleep(Math.max(0, this.#config.initialBackoffMs) * 2 ** (attempt - 1));
-				}
-			}
+		{
+			const walked = await iterateAsync(
+				1 as number,
+				attempt => attempt <= Math.max(1, this.#config.maxRetries),
+				attempt => attempt + 1,
+				async (attempt: number): Promise<Returned<T> | undefined> => {
+					this.#signal?.throwIfAborted();
+					let responseText = "";
+					try {
+						this.#onProgress?.(request.progressLabel);
+						const timeout = AbortSignal.timeout(120_000);
+						const signal = this.#signal ? AbortSignal.any([this.#signal, timeout]) : timeout;
+						const message = await completeSimple(
+							target.model,
+							{
+								systemPrompt: request.systemPrompt.trim() ? [request.systemPrompt] : undefined,
+								messages: [{ role: "user", content: request.userPrompt, timestamp: Date.now() }],
+							},
+							{
+								apiKey: target.apiKey,
+								sessionId: this.#sessionId,
+								maxTokens: 16_384,
+								reasoning,
+								signal,
+								oneOff: true,
+							},
+						);
+						// Before the checks below: a provider error or an unparseable reply was billed as well.
+						journal?.(message, request.userPrompt);
+						responseText = extractTextContent(message);
+						if (message.stopReason === "error") throw new Error(message.errorMessage ?? "Provider error");
+						if (!responseText.trim()) throw new Error("Empty model response");
+						const raw = { text: responseText, stopReason: message.stopReason };
+						const parsed = parse(raw);
+						if (request.cacheable !== false) {
+							this.#cache?.put({
+								key,
+								model: modelKey,
+								operation: request.operation,
+								request: requestJson,
+								response: {
+									text: responseText,
+									stopReason: message.stopReason,
+									costUsd: message.usage.cost.total,
+								},
+							});
+						}
+						this.#cache?.recordUsage(modelKey, request.operation, message.usage);
+						return returning(parsed);
+					} catch (error) {
+						this.#signal?.throwIfAborted();
+						lastError = toError(error);
+						this.#cache?.putFailure({
+							key,
+							model: modelKey,
+							operation: request.operation,
+							request: requestJson,
+							response: responseText,
+							error: lastError.message,
+						});
+						if (attempt < this.#config.maxRetries) {
+							await Bun.sleep(Math.max(0, this.#config.initialBackoffMs) * 2 ** (attempt - 1));
+						}
+					}
+				},
+			);
+			if (walked) return walked.value;
 		}
 		throw lastError ?? new Error(`Max retries exceeded for ${request.operation}`);
 	}

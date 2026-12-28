@@ -23,6 +23,17 @@ import { hasFsCode, logger, relativePathWithinNormalizedRoot } from "@oh-my-pi/p
 import { mapWithConcurrencyLimit, Semaphore } from "../task/parallel";
 import { FileChangeType, type FileEvent } from "./types";
 import { fileToUri, uriToFile } from "./uri";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Method a server registers to have the client watch files for it. */
 export const WATCHED_FILES_METHOD = "workspace/didChangeWatchedFiles";
@@ -86,12 +97,26 @@ const ChangeParams = type({ changes: type({ uri: "string", type: "number" }).arr
  */
 function excludedWithin(rel: string): boolean {
 	const segments = rel.split("/");
-	for (let i = 0; i < segments.length - 1; i++) {
-		const segment = segments[i];
-		const next = segments[i + 1];
-		if (segment === "node_modules") return true;
-		if (segment === ".git" && (next === "objects" || next === "subtree-cache")) return true;
-		if (segment === ".hg" && next === "store") return true;
+	{
+		let cursor = 0;
+		const spin = (i: number, budget2: number): Returned<boolean> | Break | undefined => {
+			if (!(i < segments.length - 1)) return BREAK;
+			const segment = segments[i];
+			const next = segments[i + 1];
+			if (segment === "node_modules") return returning(true);
+			if (segment === ".git" && (next === "objects" || next === "subtree-cache")) return returning(true);
+			if (segment === ".hg" && next === "store") return returning(true);
+
+			if (budget2 === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget2 - 1);
+		};
+		{
+			const walkedResult = unfold(() => spin(cursor, 64));
+			if (walkedResult !== undefined && walkedResult !== BREAK) return walkedResult.value;
+		}
 	}
 	return false;
 }
@@ -211,17 +236,22 @@ class PathMap<V> {
 	set(key: string, value: V): void {
 		if (!this.#values.has(key)) {
 			// Link `key` up to the first ancestor already linked.
-			for (
-				let child = key, parent = path.dirname(key);
-				parent !== child;
-				child = parent, parent = path.dirname(parent)
-			) {
-				const entries = this.#children.get(parent);
-				if (entries) {
-					entries.add(child);
-					break;
-				}
-				this.#children.set(parent, new Set([child]));
+			{
+				let child = key,
+					parent = path.dirname(key);
+				const spin2 = (budget3: number): Break | undefined => {
+					if (!(parent !== child)) return BREAK;
+					const entries = this.#children.get(parent);
+					if (entries) {
+						entries.add(child);
+						return BREAK;
+					}
+					this.#children.set(parent, new Set([child]));
+
+					((child = parent), (parent = path.dirname(parent)));
+					return budget3 === 0 ? undefined : spin2(budget3 - 1);
+				};
+				unfold(() => spin2(64));
 			}
 		}
 		this.#values.set(key, value);
@@ -234,13 +264,26 @@ class PathMap<V> {
 	/** Remove `dir` and every key below it, passing each removed value and its key to `removed`. */
 	deleteWithin(dir: string, removed?: (value: V, key: string) => void): void {
 		const stack = [dir];
-		for (let key = stack.pop(); key !== undefined; key = stack.pop()) {
-			const value = this.#values.get(key);
-			if (value !== undefined && this.#values.delete(key)) removed?.(value, key);
-			const entries = this.#children.get(key);
-			if (!entries) continue;
-			this.#children.delete(key);
-			for (const entry of entries) stack.push(entry);
+		{
+			let key = stack.pop();
+			const spin3 = (budget4: number): Break | undefined => {
+				if (!(key !== undefined)) return BREAK;
+				const value = this.#values.get(key);
+				if (value !== undefined && this.#values.delete(key)) removed?.(value, key);
+				const entries = this.#children.get(key);
+				if (!entries) {
+					key = stack.pop();
+					return budget4 === 0 ? undefined : spin3(budget4 - 1);
+				}
+				this.#children.delete(key);
+				each(entries, entry => {
+					stack.push(entry);
+				});
+
+				key = stack.pop();
+				return budget4 === 0 ? undefined : spin3(budget4 - 1);
+			};
+			unfold(() => spin3(64));
 		}
 		this.#unlink(dir);
 	}
@@ -260,16 +303,22 @@ class PathMap<V> {
 
 	/** Detach `key`, no longer a key nor above one, from its ancestors, dropping those left empty. */
 	#unlink(key: string): void {
-		for (
-			let child = key, parent = path.dirname(key);
-			parent !== child;
-			child = parent, parent = path.dirname(parent)
-		) {
-			const entries = this.#children.get(parent);
-			if (!entries?.delete(child) || entries.size > 0) return;
-			this.#children.delete(parent);
-			// A key stays linked to its own ancestors.
-			if (this.#values.has(parent)) return;
+		{
+			let child = key,
+				parent = path.dirname(key);
+			{
+				const walked1 = unfold(() => {
+					if (!(parent !== child)) return BREAK;
+					const entries = this.#children.get(parent);
+					if (!entries?.delete(child) || entries.size > 0) return returning(undefined);
+					this.#children.delete(parent);
+					// A key stays linked to its own ancestors.
+					if (this.#values.has(parent)) return returning(undefined);
+
+					((child = parent), (parent = path.dirname(parent)));
+				});
+				if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+			}
 		}
 	}
 }
@@ -331,11 +380,30 @@ export class InotifyBudget {
 		const held = this.#held.size;
 		this.#limit = Math.min(this.#limit, Math.floor(held / 2));
 		const keys = [...this.#held.keys()];
-		for (let i = keys.length - 1; i >= 0 && this.#held.size > this.#limit; i--) {
-			const holders = this.#held.get(keys[i]);
-			if (!holders) continue;
-			for (const holder of holders) if (holder.shed(keys[i])) holders.delete(holder);
-			if (holders.size === 0) this.#held.delete(keys[i]);
+		{
+			let cursor2 = keys.length - 1;
+			const spin4 = (i: number, budget5: number): Break | undefined => {
+				if (!(i >= 0 && this.#held.size > this.#limit)) return BREAK;
+				const holders = this.#held.get(keys[i]);
+				if (!holders) {
+					if (budget5 === 0) {
+						cursor2 = i - 1;
+						return;
+					}
+					return spin4(i - 1, budget5 - 1);
+				}
+				each(holders, holder => {
+					if (holder.shed(keys[i])) holders.delete(holder);
+				});
+				if (holders.size === 0) this.#held.delete(keys[i]);
+
+				if (budget5 === 0) {
+					cursor2 = i - 1;
+					return;
+				}
+				return spin4(i - 1, budget5 - 1);
+			};
+			unfold(() => spin4(cursor2, 64));
 		}
 		logger.warn("LSP watched-files hit the user's inotify watch limit; released watches", {
 			held,
@@ -411,11 +479,12 @@ function cachedIsDirectory(): (target: string) => Promise<boolean> {
 /** `base` if it is a directory, else its nearest ancestor that is. */
 async function nearestDirectory(base: string, isDir: (target: string) => Promise<boolean>): Promise<string> {
 	let dir = base;
-	while (!(await isDir(dir))) {
+	await unfoldAsync(async () => {
+		if (await isDir(dir)) return BREAK;
 		const parent = path.dirname(dir);
-		if (parent === dir) break;
+		if (parent === dir) return BREAK;
 		dir = parent;
-	}
+	});
 	return dir;
 }
 
@@ -488,12 +557,20 @@ export class WatchedFilesForwarder {
 		const roots = this.#roots();
 		this.#specs = [...this.#registrations.values()].flatMap(options => compileWatchers(options, roots));
 		this.#layoutPaths = new Set();
-		for (const { base } of this.#specs) {
-			for (let dir = foldCase(base); !this.#layoutPaths.has(dir); dir = path.dirname(dir)) {
-				this.#layoutPaths.add(dir);
-				if (path.dirname(dir) === dir) break;
+		each(this.#specs, ({ base }) => {
+			{
+				let dir = foldCase(base);
+				const spin5 = (budget6: number): Break | undefined => {
+					if (this.#layoutPaths.has(dir)) return BREAK;
+					this.#layoutPaths.add(dir);
+					if (path.dirname(dir) === dir) return BREAK;
+
+					dir = path.dirname(dir);
+					return budget6 === 0 ? undefined : spin5(budget6 - 1);
+				};
+				unfold(() => spin5(64));
 			}
-		}
+		});
 		return this.#sync();
 	}
 
@@ -507,15 +584,17 @@ export class WatchedFilesForwarder {
 		const parsed = ChangeParams(params);
 		if (parsed instanceof type.errors) return;
 		const now = Date.now();
-		for (const [key, entry] of this.#announced) if (now - entry.at > ANNOUNCED_TTL_MS) this.#announced.delete(key);
-		for (const { uri, type: changeType } of parsed.changes) {
+		each(this.#announced, ([key, entry]) => {
+			if (now - entry.at > ANNOUNCED_TTL_MS) this.#announced.delete(key);
+		});
+		each(parsed.changes, ({ uri, type: changeType }) => {
 			const target = uriToFile(uri);
 			const snapshot =
 				changeType === FileChangeType.Deleted
 					? Promise.resolve(undefined)
 					: fs.promises.lstat(target).then(snapshotOf, () => undefined);
 			this.#announced.set(foldCase(path.resolve(target)), { at: now, snapshot });
-		}
+		});
 	}
 
 	/** Stop every watcher and drop changes not yet sent. */
@@ -524,7 +603,9 @@ export class WatchedFilesForwarder {
 		clearTimeout(this.#flushTimer);
 		clearTimeout(this.#flushDeadline);
 		clearTimeout(this.#resyncTimer);
-		for (const watcher of this.#watches.values()) watcher.close();
+		each(this.#watches.values(), watcher => {
+			watcher.close();
+		});
 		this.#watches.clear();
 		this.#pending.clear();
 		this.#registrations.clear();
@@ -545,12 +626,14 @@ export class WatchedFilesForwarder {
 			return this.#syncRun;
 		}
 		this.#syncRun = (async () => {
-			do {
+			await unfoldAsync(async () => {
 				this.#syncAgain = false;
 				await this.#syncOnce().catch(error => {
 					logger.debug("LSP watched-files sync failed", { error: String(error) });
 				});
-			} while (this.#syncAgain && !this.#closed);
+
+				if (!(this.#syncAgain && !this.#closed)) return BREAK;
+			});
 			this.#syncRun = undefined;
 		})();
 		return this.#syncRun;
@@ -576,23 +659,28 @@ export class WatchedFilesForwarder {
 		/** Missing base → the ancestor it waits on. */
 		const missing = new Map<string, string>();
 		const appeared = new Map<string, boolean>();
-		for (const { base, deep, dir } of resolved) {
+		each(resolved, ({ base, deep, dir }) => {
 			if (dir !== base) missing.set(base, dir);
 			else if (this.#missing.has(base)) appeared.set(base, deep || appeared.get(base) === true);
 			if (dir === base && deep) recursive.add(dir);
 			else flat.add(dir);
-		}
+		});
 		this.#missing = new Set(missing.keys());
 		// Shortest first, so a directory listed twice (in different case) keeps one watch.
 		const kept: string[] = [];
 		const covered = (dir: string) => kept.some(outer => relativeWithin(outer, dir) !== undefined);
 		const wanted = new Map<string, { dir: string; recursive: boolean }>();
-		for (const dir of [...recursive].sort((a, b) => a.length - b.length)) {
-			if (covered(dir)) continue;
-			kept.push(dir);
-			wanted.set(`r:${dir}`, { dir, recursive: true });
-		}
-		for (const dir of flat) if (!covered(dir)) wanted.set(`d:${dir}`, { dir, recursive: false });
+		each(
+			[...recursive].sort((a, b) => a.length - b.length),
+			dir => {
+				if (covered(dir)) return;
+				kept.push(dir);
+				wanted.set(`r:${dir}`, { dir, recursive: true });
+			},
+		);
+		each(flat, dir => {
+			if (!covered(dir)) wanted.set(`d:${dir}`, { dir, recursive: false });
+		});
 		// A base that was below an open recursive watch had its new files reported
 		// by that watch; only one waited on through a flat ancestor watch needs a rescan.
 		const recursivelyWatched = [...this.#watches.keys()].filter(key => key.startsWith("r:")).map(key => key.slice(2));
@@ -600,33 +688,35 @@ export class WatchedFilesForwarder {
 			([base]) => !recursivelyWatched.some(dir => relativeWithin(dir, base) !== undefined),
 		);
 
-		for (const key of this.#failed) if (!wanted.has(key)) this.#failed.delete(key);
-		for (const [key, watcher] of this.#watches) {
-			if (wanted.has(key)) continue;
+		each(this.#failed, key => {
+			if (!wanted.has(key)) this.#failed.delete(key);
+		});
+		each(this.#watches, ([key, watcher]) => {
+			if (wanted.has(key)) return;
 			watcher.close();
 			this.#watches.delete(key);
-		}
+		});
 		await Promise.all(
 			[...wanted]
 				.filter(([key]) => !this.#watches.has(key) && !this.#failed.has(key))
 				.map(([key, target]) => this.#open(key, target.dir, target.recursive)),
 		);
 		const layout = treeLayout(specs);
-		for (const [key] of wanted) {
+		await eachAsync(wanted, async ([key]) => {
 			const tree = this.#watches.get(key)?.tree;
-			if (!tree || tree.layout === layout) continue;
+			if (!tree || tree.layout === layout) return;
 			tree.layout = layout;
 			await tree.refresh();
-		}
+		});
 		if (this.#closed) return;
 		// A base that appeared since the last pass was watched only through an
 		// ancestor until now; now that its own watch is armed, report what was
 		// created in it meanwhile.
-		for (const [base, deep] of rescanned) {
+		each(rescanned, ([base, deep]) => {
 			void this.#rescan(base, deep, 0).catch(error => {
 				logger.debug("LSP watched-files rescan failed", { dir: base, error: String(error) });
 			});
-		}
+		});
 		// A directory created between this pass's stats and the waiting watch
 		// opening raised no event; look once more now that the watch is up.
 		const recheck = cachedIsDirectory();
@@ -689,17 +779,17 @@ export class WatchedFilesForwarder {
 			watch.seenAt = Date.now();
 			/** A directory's old name, until the new name that follows it in the batch. */
 			let renamedFrom: string | undefined;
-			for (const { path: name, action, directory } of batch.changes) {
+			each(batch.changes, ({ path: name, action, directory }) => {
 				const target = path.join(dir, name);
 				if (action === DirectoryChangeAction.Modified) {
 					this.#record(target, true, true);
-					continue;
+					return;
 				}
 				// Entries appearing or vanishing can move where bases are watched.
 				this.#layoutChanged(target);
 				const added = action === DirectoryChangeAction.Added || action === DirectoryChangeAction.RenamedTo;
 				this.#record(target, !added, added, directory || undefined);
-				if (!directory) continue;
+				if (!directory) return;
 				if (action === DirectoryChangeAction.RenamedFrom) {
 					renamedFrom = target;
 				} else if (added) {
@@ -707,7 +797,7 @@ export class WatchedFilesForwarder {
 					this.#directoryAppeared(target, action === DirectoryChangeAction.RenamedTo ? renamedFrom : undefined);
 					renamedFrom = undefined;
 				}
-			}
+			});
 		}).then(
 			started => {
 				// Closed while it was starting: stop it now.
@@ -764,7 +854,9 @@ export class WatchedFilesForwarder {
 			});
 		};
 		const watch = newWatch(() => {
-			for (const [key, watcher] of watchers) drop(watcher, key);
+			each(watchers, ([key, watcher]) => {
+				drop(watcher, key);
+			});
 			watchers.clear();
 		});
 		const watchOne = (dir: string) => {
@@ -805,11 +897,11 @@ export class WatchedFilesForwarder {
 						watchOne(dir);
 					},
 				});
-				for (const [key, watcher] of watchers) {
-					if (wanted.has(key)) continue;
+				each(watchers, ([key, watcher]) => {
+					if (wanted.has(key)) return;
 					watchers.delete(key);
 					drop(watcher, key);
-				}
+				});
 			},
 		};
 		watchOne(root);
@@ -854,7 +946,8 @@ export class WatchedFilesForwarder {
 		watch.rescanning = true;
 		logger.debug("LSP watched-files watcher lost changes; rescanning", { dir });
 		void (async () => {
-			while (watch.lostSince !== undefined && !this.#closed) {
+			await unfoldAsync(async () => {
+				if (!(watch.lostSince !== undefined && !this.#closed)) return BREAK;
 				const from = watch.lostSince;
 				watch.lostSince = undefined;
 				const started = Date.now();
@@ -868,7 +961,7 @@ export class WatchedFilesForwarder {
 						}),
 					error => logger.debug("LSP watched-files rescan failed", { dir, error: String(error) }),
 				);
-			}
+			});
 			watch.rescanning = false;
 		})();
 	}
@@ -916,12 +1009,12 @@ export class WatchedFilesForwarder {
 					await Promise.all(files.filter(target => this.#wantedKinds(target) !== 0).map(statChanged));
 					return;
 				}
-				for (const target of files) {
+				each(files, target => {
 					if (renamedFrom) this.#record(path.join(renamedFrom, path.relative(dir, target)), true, false);
-					if (this.#wantedKinds(target) === 0) continue;
+					if (this.#wantedKinds(target) === 0) return;
 					this.#record(target, false, true, undefined, true);
 					reported++;
-				}
+				});
 			},
 		});
 		return { walked, reported };
@@ -941,36 +1034,43 @@ export class WatchedFilesForwarder {
 	): Promise<void> {
 		const { onDirectory, onFiles } = options;
 		let level = [dir];
-		while (level.length > 0 && !this.#closed) {
-			if (onDirectory) for (const entry of level) onDirectory(entry);
+		await unfoldAsync(async () => {
+			if (!(level.length > 0 && !this.#closed)) return BREAK;
+			if (onDirectory)
+				each(level, entry => {
+					onDirectory(entry);
+				});
 			const { results } = await mapWithConcurrencyLimit(level, WALK_CONCURRENCY, async parent => {
 				const entries = await fs.promises.readdir(parent, { withFileTypes: true }).catch(() => []);
 				const files: string[] = [];
 				const subdirectories: string[] = [];
-				for (const entry of entries) {
+				each(entries, entry => {
 					if (!entry.isDirectory()) {
 						if (onFiles) files.push(path.join(parent, entry.name));
-						continue;
+						return;
 					}
 					const target = path.join(parent, entry.name);
 					if (recursive && this.#wantsBeneath(target)) subdirectories.push(target);
-				}
+				});
 				if (onFiles && files.length > 0 && !this.#closed) await onFiles(files);
 				return subdirectories;
 			});
 			level = results.flatMap(subdirectories => subdirectories ?? []);
-		}
+		});
 	}
 
 	/** Whether some spec watches paths below `dir`. */
 	#wantsBeneath(dir: string): boolean {
-		for (const { base, deep } of this.#specs) {
-			const rel = relativeWithin(base, dir);
-			if (rel === undefined) {
-				if (relativeWithin(dir, base) !== undefined) return true;
-				continue;
-			}
-			if (rel === "" || (deep && !excludedWithin(`${rel}/_`))) return true;
+		{
+			const walked2 = first(this.#specs, ({ base, deep }): Returned<boolean> | undefined => {
+				const rel = relativeWithin(base, dir);
+				if (rel === undefined) {
+					if (relativeWithin(dir, base) !== undefined) return returning(true);
+					return;
+				}
+				if (rel === "" || (deep && !excludedWithin(`${rel}/_`))) return returning(true);
+			});
+			if (walked2) return walked2.value;
 		}
 		return false;
 	}
@@ -991,7 +1091,9 @@ export class WatchedFilesForwarder {
 
 	/** A directory went away: its files went with it, reported or not. */
 	#directoryVanished(dir: string): void {
-		for (const watch of this.#watches.values()) watch.tree?.remove(dir);
+		each(this.#watches.values(), watch => {
+			watch.tree?.remove(dir);
+		});
 		this.#reported.deleteWithin(foldCase(path.resolve(dir)));
 	}
 
@@ -1035,17 +1137,17 @@ export class WatchedFilesForwarder {
 	 */
 	#wantedKinds(target: string, directory?: boolean): number {
 		let kinds = 0;
-		for (const { base, glob, kind, deep } of this.#specs) {
-			if ((kinds | kind) === kinds) continue;
+		each(this.#specs, ({ base, glob, kind, deep }) => {
+			if ((kinds | kind) === kinds) return;
 			const rel = relativeWithin(base, target);
 			if (rel === undefined || rel === "") {
 				if (directory && (rel === "" || relativeWithin(target, base) !== undefined)) kinds |= kind & WATCH_DELETE;
-				continue;
+				return;
 			}
-			if (excludedWithin(rel)) continue;
+			if (excludedWithin(rel)) return;
 			if (glob.match(rel)) kinds |= kind;
 			else if (directory && deep) kinds |= kind & WATCH_DELETE;
-		}
+		});
 		return kinds;
 	}
 
@@ -1056,14 +1158,14 @@ export class WatchedFilesForwarder {
 		this.#flushDeadline = undefined;
 		if (this.#closed) return;
 		const batch: Array<[target: string, change: PendingChange, kinds: number]> = [];
-		for (const [target, change] of this.#pending) {
+		each(this.#pending, ([target, change]) => {
 			const kinds = this.#wantedKinds(target, change.directory);
 			// An `fs.watch` "rename" of an unknown entry may be a directory that
 			// appeared with files in it; delivery finds out.
 			if (kinds !== 0 || (change.after === undefined && !change.directory && this.#wantsBeneath(target))) {
 				batch.push([target, change, kinds]);
 			}
-		}
+		});
 		this.#pending.clear();
 		if (batch.length === 0) return;
 		this.#delivery = this.#delivery
@@ -1091,10 +1193,12 @@ export class WatchedFilesForwarder {
 		const now = Date.now();
 		if (now - this.#reportedPrunedAt > REPORTED_TTL_MS) {
 			this.#reportedPrunedAt = now;
-			for (const [key, entry] of this.#reported) if (now - entry.at > REPORTED_TTL_MS) this.#reported.delete(key);
+			each(this.#reported, ([key, entry]) => {
+				if (now - entry.at > REPORTED_TTL_MS) this.#reported.delete(key);
+			});
 		}
 		const changes: FileEvent[] = [];
-		for (const [index, [target, change, kinds]] of batch.entries()) {
+		await eachAsync(batch.entries(), async ([index, [target, change, kinds]]) => {
 			const stat = stats[index];
 			const key = foldCase(path.resolve(target));
 			const reported = this.#reported.get(key);
@@ -1110,10 +1214,10 @@ export class WatchedFilesForwarder {
 			const before = touchedSinceCreated || (change.before ?? !after);
 			if (after && !before && change.directory === undefined && stat?.isDirectory()) this.#directoryAppeared(target);
 			if (!after && change.directory) this.#directoryVanished(target);
-			if (kinds === 0) continue;
+			if (kinds === 0) return;
 			let type: FileChangeType;
 			if (before && after) {
-				if (stat?.isDirectory()) continue;
+				if (stat?.isDirectory()) return;
 				type = FileChangeType.Changed;
 				// Just written: its mtime is the file system's "now".
 				if (stat && !change.rescanned) {
@@ -1122,18 +1226,18 @@ export class WatchedFilesForwarder {
 				}
 			} else if (after) type = FileChangeType.Created;
 			else if (before) type = FileChangeType.Deleted;
-			else continue;
+			else return;
 			// A creation after a creation (a rescan repeating an event, or the reverse) says nothing new.
 			if (type !== FileChangeType.Changed) {
-				if (last?.type === type) continue;
+				if (last?.type === type) return;
 				this.#reported.set(key, { type, at: now });
 			} else if (last?.type === FileChangeType.Created) {
 				last.at = now;
 			}
-			if (!(kinds & (1 << (type - 1)))) continue;
-			if (await this.#alreadyAnnounced(target, stat)) continue;
+			if (!(kinds & (1 << (type - 1)))) return;
+			if (await this.#alreadyAnnounced(target, stat)) return;
 			changes.push({ uri: fileToUri(target), type });
-		}
+		});
 		if (changes.length > 0 && !this.#closed) await this.#send(changes);
 	}
 

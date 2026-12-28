@@ -4,6 +4,7 @@
  */
 import type { Diagnostic, LinterClient, ServerConfig } from "../../lsp/types";
 import { runLinterCli } from "./biome-client";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Shape of a single violation from `swiftlint lint --reporter json`. */
 interface SwiftLintViolation {
@@ -40,7 +41,7 @@ export class SwiftLintClient implements LinterClient {
 		const diagnostics: Diagnostic[] = [];
 		try {
 			const violations: SwiftLintViolation[] = JSON.parse(stdout);
-			for (const v of violations) {
+			each(violations, v => {
 				// SwiftLint lines/characters are 1-based; LSP is 0-based
 				const pos = { line: Math.max(0, v.line - 1), character: Math.max(0, v.character - 1) };
 				diagnostics.push({
@@ -50,7 +51,7 @@ export class SwiftLintClient implements LinterClient {
 					source: "swiftlint",
 					code: v.rule_id,
 				});
-			}
+			});
 		} catch {
 			// Keep any diagnostics preceding a malformed violation.
 		}

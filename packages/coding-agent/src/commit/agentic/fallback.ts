@@ -1,6 +1,7 @@
 import * as path from "node:path";
 import type { CommitType, ConventionalAnalysis, NumstatEntry } from "../../commit/types";
 import type { CommitProposal } from "./state";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const TEST_PATTERNS = ["/test/", "/tests/", "/__tests__/", "_test.", ".test.", ".spec.", "_spec."];
 const DOC_EXTENSIONS = new Set([".md", ".txt", ".rst", ".adoc"]);
@@ -16,7 +17,7 @@ function inferTypeFromFiles(numstat: NumstatEntry[]): CommitType {
 	let hasStyle = false;
 	let hasSource = false;
 
-	for (const entry of numstat) {
+	each(numstat, entry => {
 		const lowerPath = entry.path.toLowerCase();
 		const ext = getExtension(entry.path);
 
@@ -31,7 +32,7 @@ function inferTypeFromFiles(numstat: NumstatEntry[]): CommitType {
 		} else {
 			hasSource = true;
 		}
-	}
+	});
 
 	if (hasTests && !hasSource && !hasDocs) return "test";
 	if (hasDocs && !hasSource && !hasTests) return "docs";

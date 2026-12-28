@@ -1,6 +1,7 @@
 import type { ConventionalCommit } from "../types";
 import type { ConventionalGenerationConfig } from "./config";
 import { isPastTenseVerb, presentToPast, splitVerbToken, verbStem } from "./validation";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const PRE_NFKD_REPLACEMENTS: Record<string, string> = {
 	"≠": "!=",
@@ -171,11 +172,14 @@ export function capCommitDetails(details: string[], maxTokens: number): void {
 	});
 	let budget = Math.max(0, Math.trunc(maxTokens));
 	const keep: number[] = [];
-	for (const item of scored.sort((left, right) => right.score - left.score)) {
-		if (item.tokens > budget) continue;
-		keep.push(item.index);
-		budget -= item.tokens;
-	}
+	each(
+		scored.sort((left, right) => right.score - left.score),
+		item => {
+			if (item.tokens > budget) return;
+			keep.push(item.index);
+			budget -= item.tokens;
+		},
+	);
 	keep.sort((left, right) => left - right);
 	const retained = keep.map(index => details[index] ?? "");
 	details.splice(0, details.length, ...retained);
@@ -232,7 +236,7 @@ export function postProcessCommitMessage(
 	}
 
 	const body: string[] = [];
-	for (const raw of message.body) {
+	each(message.body, raw => {
 		let detail = normalizeCommitUnicode(raw).replaceAll("\r", " ").replaceAll("\n", " ");
 		detail = detail
 			.trim()
@@ -242,14 +246,14 @@ export function postProcessCommitMessage(
 			.filter(Boolean)
 			.join(" ");
 		detail = detail.replace(/[.;,]+$/g, "").trim();
-		if (!detail) continue;
+		if (!detail) return;
 		const first = firstCodePoint(detail);
 		if (first && first === first.toLowerCase() && first !== first.toUpperCase()) {
 			detail = first.toUpperCase() + detail.slice(first.length);
 		}
 		if (!detail.endsWith(".")) detail += ".";
 		body.push(detail);
-	}
+	});
 	capCommitDetails(body, config.maxDetailTokens);
 	return {
 		...message,
@@ -270,7 +274,9 @@ export function formatConventionalCommit(message: ConventionalCommit): string {
 
 function replaceCharacters(text: string, replacements: Record<string, string>): string {
 	const result: string[] = [];
-	for (const character of text) result.push(replacements[character] ?? character);
+	each(text, character => {
+		result.push(replacements[character] ?? character);
+	});
 	return result.join("");
 }
 
@@ -298,11 +304,11 @@ function lowercaseFirstToken(text: string): string {
 	const token = text.split(/\s+/, 1)[0] ?? "";
 	let hasLetters = false;
 	let allUppercase = true;
-	for (const character of token) {
-		if (!/\p{L}/u.test(character)) continue;
+	each(token, character => {
+		if (!/\p{L}/u.test(character)) return;
 		hasLetters = true;
 		if (character !== character.toUpperCase()) allUppercase = false;
-	}
+	});
 	if (hasLetters && allUppercase) return text;
 	const first = firstCodePoint(text);
 	return first && first === first.toUpperCase() && first !== first.toLowerCase()

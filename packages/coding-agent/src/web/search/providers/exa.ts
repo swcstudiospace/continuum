@@ -20,6 +20,7 @@ import { SearchProvider } from "./base";
 import { classifyProviderHttpError, withHardTimeout } from "./utils";
 
 import { cfgExaEnabled, cfgExaSearchDelayMs, cfgExaSearchMode } from "../../settings";
+import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
 
 const EXA_API_URL = "https://api.exa.ai/search";
 const EXA_MCP_URL = "https://mcp.exa.ai/mcp";
@@ -192,7 +193,7 @@ function parseExaMcpTextPayload(payload: unknown): ExaSearchResponse | null {
 		.filter(section => section.startsWith("Title:"));
 
 	const results: ExaSearchResult[] = [];
-	for (const section of sections) {
+	each(sections, section => {
 		// The body is `Highlights:` in the current public MCP format, `Text:` in the older one. Metadata
 		// lines precede it; page text inside it must not be read as metadata.
 		const body = /\n(?:Highlights|Text):\s*([\s\S]*)$/.exec(section);
@@ -203,7 +204,7 @@ function parseExaMcpTextPayload(payload: unknown): ExaSearchResponse | null {
 		const publishedDate = parseMetadataField(header, "Published Date") ?? parseMetadataField(header, "Published");
 		const text = body?.[1].trim();
 
-		if (!title && !url && !text) continue;
+		if (!title && !url && !text) return;
 
 		results.push({
 			title: title ?? undefined,
@@ -212,7 +213,7 @@ function parseExaMcpTextPayload(payload: unknown): ExaSearchResponse | null {
 			publishedDate: publishedDate ?? undefined,
 			text: text || undefined,
 		});
-	}
+	});
 
 	if (results.length === 0) return null;
 	return { results };
@@ -228,13 +229,13 @@ const MAX_ANSWER_SUMMARIES = 3;
  */
 export function synthesizeAnswer(results: ExaSearchResult[]): string | undefined {
 	const parts: string[] = [];
-	for (const r of results) {
-		if (parts.length >= MAX_ANSWER_SUMMARIES) break;
+	first(results, r => {
+		if (parts.length >= MAX_ANSWER_SUMMARIES) return BREAK;
 		const summary = r.summary?.trim();
-		if (!summary) continue;
+		if (!summary) return;
 		const title = r.title?.trim() || r.url || "Untitled";
 		parts.push(`**${title}**: ${summary}`);
-	}
+	});
 	return parts.length > 0 ? parts.join("\n\n") : undefined;
 }
 
@@ -291,14 +292,14 @@ async function callExaSearch(apiKey: string, params: ExaSearchParams): Promise<E
 }
 function buildExaMcpArgs(params: ExaSearchParams): Record<string, unknown> {
 	const queryParts = [params.query];
-	for (const domain of params.include_domains ?? []) {
+	each(params.include_domains ?? [], domain => {
 		const trimmed = domain.trim();
 		if (trimmed) queryParts.push(`site:${trimmed}`);
-	}
-	for (const domain of params.exclude_domains ?? []) {
+	});
+	each(params.exclude_domains ?? [], domain => {
 		const trimmed = domain.trim();
 		if (trimmed) queryParts.push(`-site:${trimmed}`);
-	}
+	});
 	if (params.start_published_date) queryParts.push(`after:${params.start_published_date}`);
 	if (params.end_published_date) queryParts.push(`before:${params.end_published_date}`);
 
@@ -359,13 +360,13 @@ async function callExaMcpSearch(params: ExaSearchParams): Promise<ExaSearchRespo
 	if (mcpResult?.isError === true) {
 		let message: string | undefined;
 		if (Array.isArray(mcpResult.content)) {
-			for (const item of mcpResult.content) {
+			first(mcpResult.content, item => {
 				const part = asRecord(item);
 				if (part?.type === "text" && typeof part.text === "string") {
 					message = part.text.trim();
-					break;
+					return BREAK;
 				}
-			}
+			});
 		}
 		throw new SearchProviderError("exa", message || "Exa MCP returned an error");
 	}
@@ -409,8 +410,8 @@ export async function searchExa(params: ExaSearchParams): Promise<SearchResponse
 	const sources: SearchSource[] = [];
 
 	if (response.results) {
-		for (const result of response.results) {
-			if (!result.url) continue;
+		each(response.results, result => {
+			if (!result.url) return;
 			sources.push({
 				title: result.title ?? result.url,
 				url: result.url,
@@ -422,7 +423,7 @@ export async function searchExa(params: ExaSearchParams): Promise<SearchResponse
 				ageSeconds: dateToAgeSeconds(result.publishedDate ?? undefined),
 				author: result.author ?? undefined,
 			});
-		}
+		});
 	}
 
 	// Apply num_results limit if specified

@@ -42,6 +42,7 @@ import {
 } from "./attribution";
 import type { ChangeJournal, ChangeRecord, RecordedWrite } from "./journal";
 import { formatTextPatch } from "./patch";
+import { type Break, BREAK, each, eachAsync, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Files above this size are selected whole, without line attribution. */
 const MAX_TEXT_BYTES = 4 * 1024 * 1024;
@@ -58,7 +59,16 @@ const SLASH = 0x2f;
  */
 function linkTargetGitForm(target: Buffer): Buffer {
 	if (process.platform !== "win32") return target;
-	for (let i = 0; i < target.length; i++) if (target[i] === BACKSLASH) target[i] = SLASH;
+	{
+		let i = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(i < target.length)) return BREAK;
+			if (target[i] === BACKSLASH) target[i] = SLASH;
+			i++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
 	return target;
 }
 
@@ -218,11 +228,11 @@ function displayLine(text: string): string {
 /** Units of a hunk: its ops grouped by actor, lettered in order of first appearance. */
 function hunkUnits(hunk: Hunk): Map<string, ChangeOp[]> {
 	const units = new Map<string, ChangeOp[]>();
-	for (const op of hunk.ops) {
+	each(hunk.ops, op => {
 		const unit = units.get(op.by);
 		if (unit) unit.push(op);
 		else units.set(op.by, [op]);
-	}
+	});
 	return units;
 }
 
@@ -234,10 +244,21 @@ function unitLetter(index: number): string {
 function subtree(roots: Iterable<string>, children: Map<string, string[]>): Set<string> {
 	const result = new Set<string>();
 	const pending = [...roots];
-	for (let id = pending.pop(); id !== undefined; id = pending.pop()) {
-		if (result.has(id)) continue;
-		result.add(id);
-		pending.push(...(children.get(id) ?? []));
+	{
+		let id = pending.pop();
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(id !== undefined)) return BREAK;
+			if (result.has(id)) {
+				id = pending.pop();
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			}
+			result.add(id);
+			pending.push(...(children.get(id) ?? []));
+
+			id = pending.pop();
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	return result;
 }
@@ -248,22 +269,22 @@ function subtree(roots: Iterable<string>, children: Map<string, string[]>): Set<
  */
 function resolveScope(spec: ScopeSpec, caller: string, parents: Map<string, string | undefined>): Set<string> {
 	const children = new Map<string, string[]>();
-	for (const [id, parent] of parents) {
-		if (parent === undefined) continue;
+	each(parents, ([id, parent]) => {
+		if (parent === undefined) return;
 		const siblings = children.get(parent);
 		if (siblings) siblings.push(id);
 		else children.set(parent, [id]);
-	}
+	});
 	if (spec === undefined) return subtree([caller], children);
 	if (spec === "self") return new Set([caller]);
 	if (spec === "*") return new Set([caller, ...parents.keys()]);
 	const ids = typeof spec === "string" ? [spec] : spec;
-	for (const id of ids) {
+	each(ids, id => {
 		if (id !== caller && !parents.has(id)) {
 			const known = [...parents.keys()].join(", ") || "none";
 			throw new Error(`Unknown agent "${id}"; agents with recorded changes: ${known}`);
 		}
-	}
+	});
 	return subtree(ids, children);
 }
 
@@ -306,9 +327,9 @@ export async function createDraft(source: DraftSource): Promise<Draft> {
 
 	const records = source.journal ? await source.journal.read() : [];
 	const parents = new Map<string, string | undefined>();
-	for (const record of records) {
+	each(records, record => {
 		if (!parents.has(record.agent) || record.parent !== undefined) parents.set(record.agent, record.parent);
-	}
+	});
 	const scope = resolveScope(source.agents, source.caller, parents);
 	const realRoot = await fs.realpath(root).catch(() => root);
 	// Journaled paths keep the spelling the agent used, which may run through a symlinked
@@ -316,7 +337,7 @@ export async function createDraft(source: DraftSource): Promise<Draft> {
 	// file may be a symlink itself or already deleted.
 	const realDirs = new Map<string, string>();
 	const byPath = new Map<string, ChangeRecord[]>();
-	for (const record of records) {
+	await eachAsync(records, async record => {
 		let rel = path.relative(root, record.path);
 		if (rel.startsWith("..") || path.isAbsolute(rel)) {
 			const dir = path.dirname(record.path);
@@ -327,12 +348,12 @@ export async function createDraft(source: DraftSource): Promise<Draft> {
 			}
 			rel = path.relative(realRoot, path.join(realDir, path.basename(record.path)));
 		}
-		if (rel.startsWith("..") || path.isAbsolute(rel)) continue;
+		if (rel.startsWith("..") || path.isAbsolute(rel)) return;
 		rel = rel.split(path.sep).join("/");
 		const list = byPath.get(rel);
 		if (list) list.push(record);
 		else byPath.set(rel, [record]);
-	}
+	});
 
 	const [statusText, staged, fileModeValue, symlinksValue] = await Promise.all([
 		repo.statusPorcelain({ untracked: "all", nulTerminated: true }, source.signal),
@@ -367,7 +388,7 @@ export async function createDraft(source: DraftSource): Promise<Draft> {
 			reachable,
 			source.signal,
 		);
-	for (const chunk of await readChunks(root, dirty)) {
+	await eachAsync(await readChunks(root, dirty), async chunk => {
 		source.signal?.throwIfAborted();
 		const results = await Promise.all(chunk.map(load));
 		// One conversion per chunk: each call loads the index and attributes afresh.
@@ -388,17 +409,17 @@ export async function createDraft(source: DraftSource): Promise<Draft> {
 			if (result === "skip") skipped.push(chunk[index].path);
 			else if (result) files.push(result);
 		});
-	}
+	});
 	files.sort((a, b) => a.path.localeCompare(b.path));
-	for (const file of files) {
+	each(files, file => {
 		// A file without kept attribution has only unrecorded lines, all `other`: nothing to select.
 		if (file.attribution) {
 			file.classification = classify(file.attribution, scope);
-			for (const op of file.attribution.ops) {
-				if (file.classification.status[op.id] === "own") file.selected.add(op.id);
-			}
+			each(file.attribution.ops, op => {
+				if (file.classification!.status[op.id] === "own") file.selected.add(op.id);
+			});
 		}
-	}
+	});
 	const agents = [...new Set([source.caller, ...parents.keys()])].map(id => ({
 		id,
 		parent: parents.get(id),
@@ -464,14 +485,20 @@ async function recentCommits(
 	signal: AbortSignal | undefined,
 ): Promise<RecentCommit[]> {
 	let since = Number.POSITIVE_INFINITY;
-	for (const list of byPath.values()) since = Math.min(since, list[0].at);
+	each(byPath.values(), list => {
+		since = Math.min(since, list[0].at);
+	});
 	const commits: RecentCommit[] = [];
-	for (let rev: string | undefined = head; rev !== undefined && commits.length < RECENT_COMMIT_LIMIT;) {
-		const details = await repo.commitDetails(rev, signal);
-		const time = Date.parse(details.author.date ?? "");
-		if (!(time + COMMIT_DATE_SLACK_MS > since)) break;
-		rev = details.parents[0];
-		commits.push({ time, parent: rev });
+	{
+		let rev: string | undefined = head;
+		await unfoldAsync(async () => {
+			if (!(rev !== undefined && commits.length < RECENT_COMMIT_LIMIT)) return BREAK;
+			const details = await repo.commitDetails(rev, signal);
+			const time = Date.parse(details.author.date ?? "");
+			if (!(time + COMMIT_DATE_SLACK_MS > since)) return BREAK;
+			rev = details.parents[0];
+			commits.push({ time, parent: rev });
+		});
 	}
 	return commits;
 }
@@ -535,13 +562,13 @@ function snapshotInputs(file: string, writes: readonly RecordedWrite[] = []): Pe
 	const encoder = new TextEncoder();
 	const inputs: PendingFile["inputs"] = [];
 	let last: string | undefined;
-	for (const write of writes) {
-		for (const text of [write.before, write.after]) {
-			if (text === null || text === last) continue;
+	each(writes, write => {
+		each([write.before, write.after], text => {
+			if (text === null || text === last) return;
 			last = text;
 			inputs.push({ path: file, data: encoder.encode(text) });
-		}
-	}
+		});
+	});
 	return inputs;
 }
 
@@ -734,11 +761,11 @@ function countOps(file: FileChange, attribution: Attribution, ops: Iterable<Chan
 	const last = attribution.ops.at(-1);
 	const newline = (file.head === null || file.work === null) && last?.text === "" ? last : undefined;
 	const counts = { added: 0, removed: 0 };
-	for (const op of ops) {
-		if (op === newline) continue;
+	each(ops, op => {
+		if (op === newline) return;
 		if (op.kind === "+") counts.added++;
 		else counts.removed++;
-	}
+	});
 	return counts;
 }
 
@@ -808,7 +835,9 @@ export class Draft {
 		this.journaled = init.journaled;
 		this.#files = init.files;
 		let chars = 0;
-		for (const file of init.files) chars += (file.head?.length ?? 0) + (file.work?.length ?? 0);
+		each(init.files, file => {
+			chars += (file.head?.length ?? 0) + (file.work?.length ?? 0);
+		});
 		this.textChars = chars;
 	}
 
@@ -825,9 +854,9 @@ export class Draft {
 	/** Exact content to commit per path with anything selected. */
 	selection(): SelectedChange[] {
 		const changes: SelectedChange[] = [];
-		for (const file of this.#files) {
+		each(this.#files, file => {
 			if (file.whole) {
-				if (!file.wholeSelected) continue;
+				if (!file.wholeSelected) return;
 				const { reason, before, after } = file.whole;
 				if (reason === "gitlink") {
 					// Gitlink ids name submodule commits, not blobs: commit the pointer as git renders it.
@@ -840,17 +869,17 @@ export class Draft {
 				} else {
 					changes.push({ kind: "whole", path: file.path, before, after });
 				}
-				continue;
+				return;
 			}
-			if (file.selected.size === 0) continue;
+			if (file.selected.size === 0) return;
 			const content = fromLines(buildContent(lineAttribution(file), file.selected));
 			// A partly reverted deletion keeps the file, with its HEAD mode.
 			const mode = file.mode ?? file.headMode;
 			const before = file.head === null || file.headMode === null ? null : { text: file.head, mode: file.headMode };
 			const after = content === null || mode === null ? null : { text: content, mode };
-			if (before?.text === after?.text && before?.mode === after?.mode) continue;
+			if (before?.text === after?.text && before?.mode === after?.mode) return;
 			changes.push({ kind: "text", path: file.path, before, after });
-		}
+		});
 		return changes;
 	}
 
@@ -872,21 +901,23 @@ export class Draft {
 		if (globs.length === 0) throw new Error("Name at least one path or glob to keep.");
 		const keep = new Set<FileChange>();
 		const unmatched: string[] = [];
-		for (const glob of globs) {
+		each(globs, glob => {
 			const matched = this.#resolve(glob);
 			if (matched.length === 0) unmatched.push(glob);
-			for (const file of matched) keep.add(file);
-		}
+			each(matched, file => {
+				keep.add(file);
+			});
+		});
 		if (keep.size === 0) {
 			throw new Error(`No changed path matches any keep target: ${unmatched.join(", ")}.`);
 		}
 		let dropped = 0;
-		for (const file of this.#files) {
-			if (keep.has(file) || (file.selected.size === 0 && !file.wholeSelected)) continue;
+		each(this.#files, file => {
+			if (keep.has(file) || (file.selected.size === 0 && !file.wholeSelected)) return;
 			file.selected.clear();
 			file.wholeSelected = false;
 			dropped++;
-		}
+		});
 		const report = `Deselected ${dropped} path(s) outside ${globs.join(", ")}.`;
 		return unmatched.length > 0 ? `${report} Unmatched: ${unmatched.join(", ")}.` : report;
 	}
@@ -908,30 +939,30 @@ export class Draft {
 			pattern === undefined &&
 			!this.#isGlob(target.path)
 		) {
-			for (const { file, ops } of plans) {
-				if (ops === "whole") continue;
+			each(plans, ({ file, ops }) => {
+				if (ops === "whole") return;
 				const foreign = this.#foreignUnits(file);
 				if (foreign.length > 0) {
 					throw new Error(
 						`${file.path}: take() without units would add lines that are not yours: ${foreign.join(", ")}. Check them with show("${file.path}"), then name the units you mean to take.`,
 					);
 				}
-			}
+			});
 		}
 		let touched = 0;
-		for (const { file, ops } of plans) {
+		each(plans, ({ file, ops }) => {
 			if (ops === "whole") {
 				if (file.wholeSelected !== take) touched++;
 				file.wholeSelected = take;
-				continue;
+				return;
 			}
-			for (const op of ops) {
-				if (file.selected.has(op.id) === take) continue;
+			each(ops, op => {
+				if (file.selected.has(op.id) === take) return;
 				if (take) file.selected.add(op.id);
 				else file.selected.delete(op.id);
 				touched++;
-			}
-		}
+			});
+		});
 		if (pattern && touched === 0 && !plans.some(plan => plan.ops !== "whole")) {
 			throw new Error(`No change line matches /${target.grep}/.`);
 		}
@@ -977,15 +1008,17 @@ export class Draft {
 				known.add(id);
 				if (wanted && !wanted.includes(String(hunkIndex + 1)) && !wanted.includes(id)) return;
 				if (pattern && !unitOps.some(op => pattern.test(op.text))) return;
-				for (const op of unitOps) ops.push(op);
+				each(unitOps, op => {
+					ops.push(op);
+				});
 			});
 		});
 		if (wanted) {
-			for (const unit of wanted) {
+			each(wanted, unit => {
 				if (!known.has(unit)) {
 					throw new Error(`${file.path} has no unit "${unit}" (hunks 1-${hunks.length}).`);
 				}
-			}
+			});
 		}
 		return ops;
 	}
@@ -1048,19 +1081,21 @@ export class Draft {
 				details ?? (file.whole ? `whole ${wholeLabel(file)}` : `${formatCounts(file.counts)}${modeChange(file)}`);
 			list.rows.push(`  · ${file.path}  ${size}`);
 		};
-		for (const file of this.#files) {
+		each(this.#files, file => {
 			const counted = this.#describeFile(file);
 			if (counted.selected) selected.push(counted.selected);
 			review.push(...counted.review);
 			if (counted.review.length > 0) firstReviewPath ??= file.path;
-			for (const agent of counted.outOfScopeAgents) otherAgents.set(agent, (otherAgents.get(agent) ?? 0) + 1);
+			each(counted.outOfScopeAgents, agent => {
+				otherAgents.set(agent, (otherAgents.get(agent) ?? 0) + 1);
+			});
 			if (counted.leftOut) {
 				addPath(leftOut, file, counted.leftOut.details);
 				if (counted.leftOut.mixed) mixedLeftOut++;
 			} else if (!counted.selected && counted.review.length === 0 && counted.outOfScopeAgents.size === 0) {
 				addPath(unrecorded, file);
 			}
-		}
+		});
 		lines.push(selected.length > 0 ? "Selected:" : "Selected: nothing", ...selected);
 		if (firstReviewPath !== undefined) {
 			const target = JSON.stringify(firstReviewPath);
@@ -1141,24 +1176,26 @@ export class Draft {
 		const inRow = (op: ChangeOp) =>
 			selected ? file.selected.has(op.id) : status[op.id] === "own" && !isPseudoActor(op.by);
 		let rowOps: ChangeOp[] | undefined;
-		for (const op of ops) {
+		each(ops, op => {
 			if (status[op.id] === "other" && !isPseudoActor(op.by) && !this.scope.has(op.by)) outOfScopeAgents.add(op.by);
 			if (inRow(op)) (rowOps ??= []).push(op);
-		}
+		});
 		if (!rowOps) return { review, outOfScopeAgents };
 		let details = `${formatCounts(countOps(file, attribution, rowOps))}${modeChange(file)}`;
 		const mixed = rowOps.length < ops.length;
 		if (mixed) {
 			const others = new Set<string>();
-			for (const op of ops) {
-				if (inRow(op)) continue;
+			each(ops, op => {
+				if (inRow(op)) return;
 				const actor = actorName(op.by);
 				others.add(!selected && status[op.id] === "review" ? `${actor} (review)` : actor);
-			}
+			});
 			details += ` of ${formatCounts(file.counts)}; ${selected ? "left out" : "also"}: ${[...others].join(", ")}`;
 		}
 		const owners = new Set<string>();
-		for (const op of rowOps) owners.add(op.by);
+		each(rowOps, op => {
+			owners.add(op.by);
+		});
 		details += `  [${[...owners].map(actorName).join(", ")}]`;
 		if (!selected) return { review, outOfScopeAgents, leftOut: { details, mixed } };
 		return { selected: `  ${mixed ? "◐" : "✓"} ${file.path}  ${details}`, review, outOfScopeAgents };
@@ -1208,11 +1245,13 @@ export class Draft {
 			const units = [...hunkUnits(hunk).entries()];
 			const unitOf = new Map<number, string>();
 			units.forEach(([, unitOps], unitIndex) => {
-				for (const op of unitOps) unitOf.set(op.id, `${hunkIndex + 1}${unitLetter(unitIndex)}`);
+				each(unitOps, op => {
+					unitOf.set(op.id, `${hunkIndex + 1}${unitLetter(unitIndex)}`);
+				});
 			});
 			// Consecutive lines sharing unit, mark, and owner print under one header.
 			let header: string | undefined;
-			for (const op of hunk.ops) {
+			each(hunk.ops, op => {
 				const mark = file.selected.has(op.id) ? "✓" : status[op.id] === "review" ? "?" : "·";
 				const next = `  ${unitOf.get(op.id)} ${mark} ${actorName(op.by)}`;
 				if (next !== header) {
@@ -1220,14 +1259,16 @@ export class Draft {
 					lines.push(header);
 				}
 				lines.push(`    ${op.kind}${displayLine(op.text)}`);
-			}
+			});
 			const reasons = new Set(
 				hunk.ops.flatMap(op => {
 					const reason = file.classification?.reasons.get(op.id);
 					return reason && reason.kind !== "hunk" ? [describeReason(reason)] : [];
 				}),
 			);
-			for (const reason of reasons) lines.push(`  ? review: ${reason}`);
+			each(reasons, reason => {
+				lines.push(`  ? review: ${reason}`);
+			});
 		});
 		return lines.join("\n");
 	}

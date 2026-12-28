@@ -24,6 +24,7 @@ import {
 	type SpotlightSession,
 	type SpotlightThinking,
 } from "./types";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Schema description of the tool-call intent field `i` in experiment sessions. Spotlight ranks output against the
@@ -230,11 +231,28 @@ export function standaloneFindSpotlight(settings: Settings): Pick<SpotlightSessi
 
 /** The session's last journaled `spotlight:session` entry, as far as it is well-formed. */
 function lastSessionEntry(entries: readonly { type: string }[]): Partial<SpotlightSessionEntry> | undefined {
-	for (let index = entries.length - 1; index >= 0; index--) {
-		const entry = entries[index];
-		if (entry.type !== "custom" || (entry as CustomEntry).customType !== SPOTLIGHT_ENTRY.session) continue;
-		const data = (entry as CustomEntry<Partial<SpotlightSessionEntry>>).data;
-		return { ...data, tools: Array.isArray(data?.tools) ? data.tools : undefined };
+	{
+		let cursor = entries.length - 1;
+		const spin = (
+			index: number,
+			budget: number,
+		): Returned<Partial<SpotlightSessionEntry> | undefined> | Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const entry = entries[index];
+			if (entry.type !== "custom" || (entry as CustomEntry).customType !== SPOTLIGHT_ENTRY.session) {
+				if (budget === 0) {
+					cursor = index - 1;
+					return;
+				}
+				return spin(index - 1, budget - 1);
+			}
+			const data = (entry as CustomEntry<Partial<SpotlightSessionEntry>>).data;
+			return returning({ ...data, tools: Array.isArray(data?.tools) ? data.tools : undefined });
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return undefined;
 }

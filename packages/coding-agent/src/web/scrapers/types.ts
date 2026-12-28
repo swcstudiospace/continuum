@@ -1,5 +1,6 @@
 import { readUrl } from "../read";
 import { decodeBody } from "../response-body";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface RenderResult {
 	url: string;
@@ -39,7 +40,7 @@ export function finalizeOutput(content: string): string {
 	let afterBlank = true;
 	let copied = 0;
 	let parts: string[] | undefined;
-	for (const match of body.matchAll(/([^\n]+)(\n*)/g)) {
+	each(body.matchAll(/([^\n]+)(\n*)/g), match => {
 		const line = match[1]!;
 		const gap = match[2]!.length;
 		const blank = BLANK_LINE.test(line);
@@ -63,7 +64,7 @@ export function finalizeOutput(content: string): string {
 			(parts ??= []).push(body.slice(copied, end - gap + 2));
 			copied = end;
 		}
-	}
+	});
 	return parts ? parts.join("") + body.slice(copied) : body;
 }
 

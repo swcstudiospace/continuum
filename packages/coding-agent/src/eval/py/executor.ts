@@ -45,6 +45,7 @@ import { type CellTouchLog, openCellTouchLog } from "../touch-log";
 import type { FileChange } from "../../tools/file-changes";
 import { envPassthroughKey, resolveExplicitPythonRuntime } from "./runtime";
 import { ensurePyToolBridge, registerPyToolBridge } from "./tool-bridge";
+import { type Break, type Returned, BREAK, each, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 export type PythonKernelMode = "session" | "per-call";
 
@@ -191,9 +192,9 @@ function reportKernelAlive(session: PythonSession, kernel: PythonKernel, toolSes
 	if (session.watchedKernel !== kernel) {
 		session.watchedKernel = kernel;
 		void kernel.whenDead().then(() => {
-			for (const stateSession of session.stateSessions) {
+			each(session.stateSessions, stateSession => {
 				updateEvalState(stateSession, { language: "python", kernelId: kernel.id, alive: false });
-			}
+			});
 		});
 	}
 	updateEvalState(toolSession, {
@@ -348,20 +349,24 @@ async function acquireLiveSessionKernel(
 	options: PythonExecutorOptions,
 	context: KernelSessionRegistryContext<PythonKernel, PythonExecutorOptions, PythonSession>,
 ): Promise<PythonKernel> {
-	while (context.sessions.get(session.sessionKey) === session) {
-		const kernel = session.kernel;
-		// The environment is fixed at kernel start: a retained kernel started under other
-		// `eval.envPassthrough.*` values is restarted, so added variables appear and removed ones go.
-		const startedEnv = kernelEnvKeys.get(kernel);
-		const stale =
-			startedEnv !== undefined &&
-			options.settings !== undefined &&
-			startedEnv !== envPassthroughKey(options.settings);
-		if (kernel.isAlive() && !stale) {
-			reportKernelAlive(session, kernel, options.toolSession);
-			return kernel;
-		}
-		await context.replaceSessionKernel(session, cwd, options);
+	{
+		const walked = await unfoldAsync(async (): Promise<Returned<PythonKernel> | Break | undefined> => {
+			if (!(context.sessions.get(session.sessionKey) === session)) return BREAK;
+			const kernel = session.kernel;
+			// The environment is fixed at kernel start: a retained kernel started under other
+			// `eval.envPassthrough.*` values is restarted, so added variables appear and removed ones go.
+			const startedEnv = kernelEnvKeys.get(kernel);
+			const stale =
+				startedEnv !== undefined &&
+				options.settings !== undefined &&
+				startedEnv !== envPassthroughKey(options.settings);
+			if (kernel.isAlive() && !stale) {
+				reportKernelAlive(session, kernel, options.toolSession);
+				return returning(kernel);
+			}
+			await context.replaceSessionKernel(session, cwd, options);
+		});
+		if (walked !== undefined && walked !== BREAK) return walked.value;
 	}
 	throw new PythonExecutionCancelledError(false);
 }

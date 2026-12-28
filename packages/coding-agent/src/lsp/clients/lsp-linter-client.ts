@@ -8,6 +8,7 @@ import { applyTextEditsToString } from "../../lsp/edits";
 import { resolveFormatOptions } from "../../lsp/format-options";
 import type { Diagnostic, LinterClient, LspClient, ServerConfig, TextEdit } from "../../lsp/types";
 import { fileToUri } from "../../lsp/uri";
+import { type Break, type Returned, BREAK, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const DIAGNOSTICS_TIMEOUT_MS = 3000;
 
@@ -50,10 +51,14 @@ export class LspLinterClient implements LinterClient {
 		// Saving triggers diagnostics; poll until the server publishes them.
 		await notifySaved(client, filePath, signal);
 		const start = Date.now();
-		while (Date.now() - start < DIAGNOSTICS_TIMEOUT_MS) {
-			const published = client.diagnostics.get(uri);
-			if (published !== undefined) return published.diagnostics;
-			await untilAborted(signal, () => Bun.sleep(100));
+		{
+			const walked = await unfoldAsync(async (): Promise<Returned<Diagnostic[]> | Break | undefined> => {
+				if (!(Date.now() - start < DIAGNOSTICS_TIMEOUT_MS)) return BREAK;
+				const published = client.diagnostics.get(uri);
+				if (published !== undefined) return returning(published.diagnostics);
+				await untilAborted(signal, () => Bun.sleep(100));
+			});
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 		return client.diagnostics.get(uri)?.diagnostics ?? [];
 	}

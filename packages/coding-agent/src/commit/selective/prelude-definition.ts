@@ -18,6 +18,7 @@ import { ChangeJournal } from "./journal";
 import commitJavascript from "./prelude.js" with { type: "text" };
 import commitPython from "./prelude.py" with { type: "text" };
 import { formatPatchPreview } from "./preview";
+import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Drafts kept per session; older ones expire. */
 const MAX_DRAFTS = 8;
@@ -117,13 +118,15 @@ export function createCommitPrelude(session: ToolSession): HostEvalPreludeDefini
 	const remember = (draft: Draft, scope: ScopeSpec) => {
 		drafts.set(draft.id, { draft, scope });
 		let chars = 0;
-		for (const entry of drafts.values()) chars += entry.draft.textChars;
+		each(drafts.values(), entry => {
+			chars += entry.draft.textChars;
+		});
 		// Oldest first, up to the draft just made: it stays even when it alone is over the budget.
-		for (const [id, entry] of drafts) {
-			if (id === draft.id || (drafts.size <= MAX_DRAFTS && chars <= MAX_DRAFT_CHARS)) break;
+		first(drafts, ([id, entry]) => {
+			if (id === draft.id || (drafts.size <= MAX_DRAFTS && chars <= MAX_DRAFT_CHARS)) return BREAK;
 			drafts.delete(id);
 			chars -= entry.draft.textChars;
-		}
+		});
 	};
 	/** Draft context in `cwd`: the session cwd unless a call targets another repository. */
 	const context = (signal?: AbortSignal, cwd = session.cwd): DraftContext => ({

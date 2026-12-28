@@ -16,6 +16,7 @@ import type { CommitAgentState } from "./state";
 import { createCommitTools } from "./tools";
 import { renderMarkdown } from "@oh-my-pi/pi-tui/text/markdown/render";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { BREAK, each, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface CommitAgentInput {
 	cwd: string;
@@ -172,7 +173,8 @@ export async function runCommitAgentSession(input: CommitAgentInput): Promise<Co
 			attribution: "agent",
 			expandPromptTemplates: false,
 		});
-		while (retryCount < MAX_RETRIES && !isProposalComplete(state, needsChangelog)) {
+		await unfoldAsync(async () => {
+			if (!(retryCount < MAX_RETRIES && !isProposalComplete(state, needsChangelog))) return BREAK;
 			retryCount += 1;
 			const reminder = buildReminderMessage(state, needsChangelog, retryCount, MAX_RETRIES);
 			await session.prompt(reminder, {
@@ -180,7 +182,7 @@ export async function runCommitAgentSession(input: CommitAgentInput): Promise<Co
 				expandPromptTemplates: false,
 				synthetic: true,
 			});
-		}
+		});
 
 		if (input.onComplete) {
 			await input.onComplete(state);
@@ -218,10 +220,10 @@ function writeAssistantMessage(message: string): void {
 	if (firstContentIndex === -1) {
 		firstContentIndex = 0;
 	}
-	for (const [index, line] of lines.entries()) {
+	each(lines.entries(), ([index, line]) => {
 		const prefix = index === firstContentIndex ? "● " : "  ";
 		process.stdout.write(`${`${prefix}${line}`.trimEnd()}\n`);
-	}
+	});
 }
 
 function renderMarkdownLines(message: string): readonly string[] {
@@ -253,9 +255,9 @@ function formatToolArgs(args?: Record<string, unknown>): string[] {
 		if (typeof value === "object") {
 			const entries = Object.entries(value as Record<string, unknown>);
 			if (entries.length === 0) return;
-			for (const [childKey, childValue] of entries) {
+			each(entries, ([childKey, childValue]) => {
 				visit(childValue, `${keyPath}.${childKey}`);
-			}
+			});
 			return;
 		}
 		const rendered = renderPrimitive(value);
@@ -263,10 +265,10 @@ function formatToolArgs(args?: Record<string, unknown>): string[] {
 			lines.push(`${keyPath}: ${rendered}`);
 		}
 	};
-	for (const [key, value] of Object.entries(args)) {
-		if (key === INTENT_FIELD) continue;
+	each(Object.entries(args), ([key, value]) => {
+		if (key === INTENT_FIELD) return;
 		visit(value, key);
-	}
+	});
 	return lines;
 }
 

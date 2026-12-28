@@ -50,6 +50,7 @@ import { parseSearchQuery, type StructuredQuery } from "../query";
 import type { SearchParams } from "./base";
 import { SearchProvider } from "./base";
 import { classifyProviderHttpError, withHardTimeout } from "./utils";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const DEFAULT_MAX_TOKENS = 4096;
 const WEB_SEARCH_TOOL_NAME = "web_search";
@@ -82,11 +83,11 @@ function planQuery(rawQuery: string, parsed: StructuredQuery): AnthropicQueryPla
 	if (!parsed.hasDirectives) return { query: rawQuery };
 	const hosts = (sites: readonly string[]) => {
 		const unique = new Set<string>();
-		for (const site of sites) {
+		each(sites, site => {
 			const slash = site.indexOf("/");
 			const host = slash === -1 ? site : site.slice(0, slash);
 			if (host.length > 0) unique.add(host);
-		}
+		});
 		return [...unique];
 	};
 	const allowed = hosts(parsed.sites);
@@ -354,7 +355,7 @@ function parseResponse(response: AnthropicApiResponse): SearchResponse {
 	const citations: SearchCitation[] = [];
 	const toolErrors = new Set<string>();
 
-	for (const block of response.content) {
+	each(response.content, block => {
 		if (block.type !== "text") previousWasText = false;
 		if (
 			block.type === "server_tool_use" &&
@@ -369,9 +370,9 @@ function parseResponse(response: AnthropicApiResponse): SearchResponse {
 			// A failed search carries one error object instead of a result list.
 			if (!Array.isArray(block.content)) {
 				toolErrors.add(block.content.error_code);
-				continue;
+				return;
 			}
-			for (const result of block.content) {
+			each(block.content, result => {
 				if (result.type === "web_search_result") {
 					sources.push({
 						title: result.title,
@@ -381,23 +382,23 @@ function parseResponse(response: AnthropicApiResponse): SearchResponse {
 						ageSeconds: parsePageAge(result.page_age),
 					});
 				}
-			}
+			});
 		} else if (block.type === "text" && block.text) {
 			// Synthesized answer with citations
 			if (answer && !previousWasText) answer += "\n\n";
 			answer += block.text;
 			previousWasText = true;
 			if (block.citations) {
-				for (const c of block.citations as AnthropicCitation[]) {
+				each(block.citations as AnthropicCitation[], c => {
 					citations.push({
 						url: c.url,
 						title: c.title,
 						citedText: c.cited_text,
 					});
-				}
+				});
 			}
 		}
-	}
+	});
 
 	// A classifier decline (before or mid-output) leaves any text incomplete;
 	// Anthropic says to discard it. Results it already searched stay usable, and

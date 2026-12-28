@@ -37,6 +37,7 @@ import {
 	PERPLEXITY_RESPONSES_BASE_URL,
 } from "./perplexity-auth";
 import { classifyProviderHttpError, withHardTimeout } from "./utils";
+import { type Returned, BREAK, each, first, firstAsync, forAwait, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const PERPLEXITY_OAUTH_ASK_URL = "https://www.perplexity.ai/rest/sse/perplexity_ask";
 
@@ -179,8 +180,8 @@ function mergeBlocks(
 			.map(block => [block.intended_usage as string, block]),
 	);
 
-	for (const block of incoming) {
-		if (!block.intended_usage) continue;
+	each(incoming, block => {
+		if (!block.intended_usage) return;
 		const prev = blockMap.get(block.intended_usage);
 		if (block.markdown_block) {
 			blockMap.set(block.intended_usage, {
@@ -188,11 +189,11 @@ function mergeBlocks(
 				...block,
 				markdown_block: mergeMarkdownBlock(prev?.markdown_block, block.markdown_block),
 			});
-			continue;
+			return;
 		}
 
 		blockMap.set(block.intended_usage, { ...prev, ...block });
-	}
+	});
 
 	return [...blockMap.values()];
 }
@@ -218,22 +219,28 @@ function mergeOAuthEventSnapshot(
 function textFromChunks(value: unknown): string | null {
 	if (!Array.isArray(value) || value.length === 0) return null;
 	let text = "";
-	for (const chunk of value) {
-		if (typeof chunk !== "string") return null;
-		text += chunk;
+	{
+		const walked = first(value, (chunk): Returned<string | null> | undefined => {
+			if (typeof chunk !== "string") return returning(null);
+			text += chunk;
+		});
+		if (walked) return walked.value;
 	}
 	return text.length > 0 ? text : null;
 }
 
 function textFromStructuredAnswer(value: unknown): string | null {
 	if (!Array.isArray(value)) return null;
-	for (const item of value) {
-		const record = asRecord(item);
-		if (!record) continue;
-		const text = record.text;
-		if (typeof text === "string" && text.length > 0) return text;
-		const chunks = textFromChunks(record.chunks);
-		if (chunks) return chunks;
+	{
+		const walked1 = first(value, (item): Returned<string | null> | undefined => {
+			const record = asRecord(item);
+			if (!record) return;
+			const text = record.text;
+			if (typeof text === "string" && text.length > 0) return returning(text);
+			const chunks = textFromChunks(record.chunks);
+			if (chunks) return returning(chunks);
+		});
+		if (walked1) return walked1.value;
 	}
 	return null;
 }
@@ -253,13 +260,16 @@ function parseOAuthTextPayload(text: string): Record<string, unknown> | null {
 	if (direct) return direct;
 	if (!Array.isArray(parsed)) return null;
 
-	for (const item of parsed) {
-		const step = asRecord(item);
-		const content = asRecord(step?.content);
-		const answer = content?.answer;
-		if (typeof answer !== "string" || answer.length === 0) continue;
-		const payload = asRecord(tryParseJson(answer));
-		if (payload) return payload;
+	{
+		const walked2 = first(parsed, (item): Returned<Record<string, unknown> | null> | undefined => {
+			const step = asRecord(item);
+			const content = asRecord(step?.content);
+			const answer = content?.answer;
+			if (typeof answer !== "string" || answer.length === 0) return;
+			const payload = asRecord(tryParseJson(answer));
+			if (payload) return returning(payload);
+		});
+		if (walked2) return walked2.value;
 	}
 	return null;
 }
@@ -273,11 +283,14 @@ function parseOAuthTextAnswer(text: string): string {
 
 	const parsed = tryParseJson(text);
 	if (!Array.isArray(parsed)) return text;
-	for (const item of parsed) {
-		const step = asRecord(item);
-		const content = asRecord(step?.content);
-		const answer = content?.answer;
-		if (typeof answer === "string" && answer.length > 0) return answer;
+	{
+		const walked3 = first(parsed, (item): Returned<string> | undefined => {
+			const step = asRecord(item);
+			const content = asRecord(step?.content);
+			const answer = content?.answer;
+			if (typeof answer === "string" && answer.length > 0) return returning(answer);
+		});
+		if (walked3) return walked3.value;
 	}
 	return text;
 }
@@ -289,11 +302,11 @@ function sourcesFromTextPayload(text: string | undefined): SearchSource[] {
 	if (!Array.isArray(webResults) || webResults.length === 0) return [];
 
 	const sources: SearchSource[] = [];
-	for (const value of webResults) {
+	each(webResults, value => {
 		const result = asRecord(value);
-		if (!result) continue;
+		if (!result) return;
 		const url = result.url;
-		if (typeof url !== "string" || url.length === 0) continue;
+		if (typeof url !== "string" || url.length === 0) return;
 		const name = result.name ?? result.title;
 		const snippet = result.snippet;
 		const timestamp = result.timestamp;
@@ -304,7 +317,7 @@ function sourcesFromTextPayload(text: string | undefined): SearchSource[] {
 			publishedDate: typeof timestamp === "string" ? timestamp : undefined,
 			ageSeconds: dateToAgeSeconds(typeof timestamp === "string" ? timestamp : undefined),
 		});
-	}
+	});
 	return sources;
 }
 export interface PerplexitySearchParams {
@@ -389,16 +402,16 @@ function buildPerplexityResponsesModel(request: PerplexityRequest): Model<"opena
 function buildPerplexityContext(request: PerplexityRequest): Context {
 	const systemPrompt: string[] = [];
 	const messages: Context["messages"] = [];
-	for (const message of request.messages) {
-		if (typeof message.content !== "string" || message.content.length === 0) continue;
+	each(request.messages, message => {
+		if (typeof message.content !== "string" || message.content.length === 0) return;
 		if (message.role === "system") {
 			systemPrompt.push(message.content);
-			continue;
+			return;
 		}
 		if (message.role === "user") {
 			messages.push({ role: "user", content: message.content, timestamp: 0 });
 		}
-	}
+	});
 	return { systemPrompt: systemPrompt.length > 0 ? systemPrompt : undefined, messages };
 }
 
@@ -427,15 +440,15 @@ function applyPerplexityExtraBody(payload: unknown, request: PerplexityRequest):
 
 function collectPerplexityOutputMetadata(metadata: PerplexityApiStreamMetadata, output: unknown): void {
 	if (!Array.isArray(output)) return;
-	for (const item of output) {
+	each(output, item => {
 		const record = asRecord(item);
-		if (!record) continue;
+		if (!record) return;
 		if (Array.isArray(record.search_results)) metadata.search_results = record.search_results;
 		if (Array.isArray(record.results)) metadata.search_results = record.results;
 		if (Array.isArray(record.citations)) metadata.citations = record.citations;
 		if (Array.isArray(record.related_questions)) metadata.related_questions = record.related_questions;
 		collectPerplexityOutputMetadata(metadata, record.content);
-	}
+	});
 }
 
 function collectPerplexityMetadataFromRecord(
@@ -466,13 +479,13 @@ function collectPerplexityMetadata(metadata: PerplexityApiStreamMetadata, data: 
 
 async function drainAssistantStream(stream: AssistantMessageEventStream): Promise<AssistantMessage> {
 	let finalMessage: AssistantMessage | undefined;
-	for await (const event of stream) {
+	await forAwait(stream, async event => {
 		if (event.type === "done") {
 			finalMessage = event.message;
 		} else if (event.type === "error") {
 			finalMessage = event.error;
 		}
-	}
+	});
 	return finalMessage ?? stream.result();
 }
 
@@ -765,7 +778,7 @@ async function callPerplexityAsk(
 	let lastSourcesList: unknown;
 	let lastText: unknown;
 
-	for await (const event of readSseJson<PerplexityOAuthStreamEvent>(response.body, params.signal)) {
+	await forAwait(readSseJson<PerplexityOAuthStreamEvent>(response.body, params.signal), async event => {
 		if (event.error_code) {
 			const message = event.error_message ?? event.error_code;
 			throw new SearchProviderError("perplexity", `Perplexity ask stream error: ${message}`, 400);
@@ -787,9 +800,9 @@ async function callPerplexityAsk(
 			lastWebResults = webResults;
 			lastSourcesList = mergedEvent.sources_list;
 			lastText = mergedEvent.text;
-			for (const source of buildOAuthSources(mergedEvent)) {
+			each(buildOAuthSources(mergedEvent), source => {
 				sourcesByUrl.set(oauthSourceKey(source.url), source);
-			}
+			});
 		}
 
 		const reportedModel = [mergedEvent.user_selected_model, mergedEvent.display_model].find(
@@ -798,9 +811,9 @@ async function callPerplexityAsk(
 		if (reportedModel) model = reportedModel;
 		if (mergedEvent.uuid) finalRequestId = mergedEvent.uuid;
 		if (mergedEvent.final || mergedEvent.status === "COMPLETED") {
-			break;
+			return BREAK;
 		}
-	}
+	});
 	const answer = answerSource ? materializeOAuthAnswer(answerSource) : "";
 
 	// A signed-out ask answers HTTP 200 with a short signup-wall message ("Sign
@@ -841,9 +854,9 @@ async function callPerplexityAsk(
 
 function assistantText(message: AssistantMessage): string {
 	let text = "";
-	for (const block of message.content) {
+	each(message.content, block => {
 		if (block.type === "text") text += block.text;
-	}
+	});
 	return text;
 }
 
@@ -880,7 +893,7 @@ function buildApiSources(metadata: PerplexityApiStreamMetadata): {
 	const citationUrls = citationUrlsFromMetadata(metadata);
 
 	if (citationUrls.length > 0) {
-		for (const url of citationUrls) {
+		each(citationUrls, url => {
 			const searchResult = searchResults.find(result => result.url === url);
 			sources.push({
 				title: searchResult?.title ?? url,
@@ -890,9 +903,9 @@ function buildApiSources(metadata: PerplexityApiStreamMetadata): {
 				ageSeconds: dateToAgeSeconds(searchResult?.date),
 			});
 			citations.push({ url, title: searchResult?.title ?? url });
-		}
+		});
 	} else {
-		for (const searchResult of searchResults) {
+		each(searchResults, searchResult => {
 			sources.push({
 				title: searchResult.title ?? searchResult.url,
 				url: searchResult.url,
@@ -900,7 +913,7 @@ function buildApiSources(metadata: PerplexityApiStreamMetadata): {
 				publishedDate: searchResult.date ?? undefined,
 				ageSeconds: dateToAgeSeconds(searchResult.date),
 			});
-		}
+		});
 	}
 
 	return { sources, citations };
@@ -982,44 +995,49 @@ export async function searchPerplexity(params: PerplexitySearchParams): Promise<
 	).filter(auth => auth.type !== "anonymous" || params.explicit === true);
 	let lastError: unknown;
 
-	for (const auth of authMethods) {
-		if (auth.type === "api_key") {
-			try {
-				const result = await callPerplexityApi(auth, request, params.fetch, params.signal, params.timeoutMs);
-				result.authMode = "api_key";
-				return applySourceLimit(result, params.num_results);
-			} catch (error) {
-				if (params.signal?.aborted) throw error;
-				lastError = error;
+	{
+		const walked4 = await firstAsync(authMethods, async (auth): Promise<Returned<SearchResponse> | undefined> => {
+			if (auth.type === "api_key") {
+				try {
+					const result = await callPerplexityApi(auth, request, params.fetch, params.signal, params.timeoutMs);
+					result.authMode = "api_key";
+					return returning(applySourceLimit(result, params.num_results));
+				} catch (error) {
+					if (params.signal?.aborted) throw error;
+					lastError = error;
+				}
+			} else {
+				// Use OAuth/cookies/anonymous path
+				try {
+					const askResult =
+						auth.type === "oauth"
+							? await withOAuthAccess(
+									params.authStorage,
+									"perplexity",
+									access => callPerplexityAsk({ type: "oauth", token: access.accessToken }, params, filters),
+									{ sessionId: params.sessionId, signal: params.signal, seed: auth.access },
+								)
+							: await callPerplexityAsk(auth, params, filters);
+					return returning(
+						applySourceLimit(
+							{
+								provider: "perplexity",
+								answer: askResult.answer || undefined,
+								sources: askResult.sources,
+								model: askResult.model,
+								requestId: askResult.requestId,
+								authMode: auth.type === "anonymous" ? "anonymous" : "oauth",
+							},
+							params.num_results,
+						),
+					);
+				} catch (error) {
+					if (params.signal?.aborted) throw error;
+					lastError = error;
+				}
 			}
-		} else {
-			// Use OAuth/cookies/anonymous path
-			try {
-				const askResult =
-					auth.type === "oauth"
-						? await withOAuthAccess(
-								params.authStorage,
-								"perplexity",
-								access => callPerplexityAsk({ type: "oauth", token: access.accessToken }, params, filters),
-								{ sessionId: params.sessionId, signal: params.signal, seed: auth.access },
-							)
-						: await callPerplexityAsk(auth, params, filters);
-				return applySourceLimit(
-					{
-						provider: "perplexity",
-						answer: askResult.answer || undefined,
-						sources: askResult.sources,
-						model: askResult.model,
-						requestId: askResult.requestId,
-						authMode: auth.type === "anonymous" ? "anonymous" : "oauth",
-					},
-					params.num_results,
-				);
-			} catch (error) {
-				if (params.signal?.aborted) throw error;
-				lastError = error;
-			}
-		}
+		});
+		if (walked4) return walked4.value;
 	}
 
 	if (lastError) throw lastError;
