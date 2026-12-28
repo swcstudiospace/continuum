@@ -59,6 +59,7 @@ import type { OpenAICompletionsOptions } from "./providers/openai-completions";
 import type { OpenAIResponsesOptions } from "./providers/openai-responses";
 import type { kStreamingPartialJson } from "./utils/block-symbols";
 import type { AssistantMessageEventStream } from "./utils/event-stream";
+import { flatMapLazy } from "@oh-my-pi/pi-continuum/generate";
 import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 export type { StopDetails } from "./providers/anthropic-wire";
@@ -2093,8 +2094,8 @@ export type Message = (UserMessage | DeveloperMessage | AssistantMessage | ToolR
 };
 
 /** Yield every image block of the messages that can carry images (user, developer, tool result), in order. */
-export function* messageImageBlocks(messages: readonly Message[]): Generator<ImageContent> {
-	yield* messages.flatMap(message => {
+export function messageImageBlocks(messages: readonly Message[]): Generator<ImageContent> {
+	return flatMapLazy(messages, message => {
 		if (message.role !== "user" && message.role !== "developer" && message.role !== "toolResult") return [];
 		if (!Array.isArray(message.content)) return [];
 		return message.content.filter(block => block.type === "image");

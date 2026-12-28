@@ -1,4 +1,4 @@
-import { emit } from "@oh-my-pi/pi-continuum/generate";
+import { emit, end, generate } from "@oh-my-pi/pi-continuum/generate";
 import { mapStream } from "@oh-my-pi/pi-utils/stream";
 import { scheduler } from "node:timers/promises";
 import { type } from "@oh-my-pi/omptype";
@@ -1882,9 +1882,12 @@ async function* streamCodexCompactionEvents(
 			}
 			// Apply metadata only once the WebSocket attempt succeeded: a discarded
 			// attempt must not leak its `x-codex-turn-state` into the session.
-			yield* bufferedEvents.map(event => {
+			let delivered = 0;
+			yield* generate(() => {
+				if (delivered >= bufferedEvents.length) return end();
+				const event = bufferedEvents[delivered++];
 				applyCodexCompactionResponseMetadata(requestContext, event);
-				return event;
+				return emit(event);
 			});
 		} else {
 			yield* drainCodexCompactionEvents(initial.eventStream, requestContext);

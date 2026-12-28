@@ -111,13 +111,6 @@ function stateWithImages(state: JudgmentRequest["state"], items: readonly JsonVa
 	return { ...state, [key]: items };
 }
 
-function jsonStrings(value: unknown): string[] {
-	if (typeof value === "string") return [value];
-	if (Array.isArray(value)) return value.flatMap(jsonStrings);
-	if (isRecord(value)) return forInKeys(value).flatMap(key => jsonStrings(value[key]));
-	return [];
-}
-
 /**
  * The subset of `assets` that `request` references. TypeSafe substitutes a reference wherever it
  * occurs as text in a string of `state`, a question's `instructions`, or its `criteria` (never in
@@ -125,16 +118,15 @@ function jsonStrings(value: unknown): string[] {
  */
 export function referencedImageAssets(request: JudgmentRequest, assets: JudgmentImageAssets): JudgmentImageAssets {
 	const pending = new Set(Object.keys(assets));
-	const visit = (value: unknown): void => {
-		{
-			const walked = first(jsonStrings(value), text => {
-				if (pending.size === 0) return returning(undefined);
-				each(pending, reference => {
-					if (text.includes(reference)) pending.delete(reference);
-				});
+	// Walks the strings of `value` in order, stopping once every asset is referenced.
+	const visit = (value: unknown): true | undefined => {
+		if (typeof value === "string") {
+			if (pending.size === 0) return true;
+			each(pending, reference => {
+				if (value.includes(reference)) pending.delete(reference);
 			});
-			if (walked) return walked.value;
-		}
+		} else if (Array.isArray(value)) return first(value, visit);
+		else if (isRecord(value)) return first(forInKeys(value), key => visit(value[key]));
 	};
 	visit(request.state);
 	each(forInKeys(request.questions), id => {

@@ -1,4 +1,4 @@
-import { emit } from "@oh-my-pi/pi-continuum/generate";
+import { emit, flatMapLazy } from "@oh-my-pi/pi-continuum/generate";
 import { mapStream } from "@oh-my-pi/pi-utils/stream";
 import { resolveCatalogPolicy } from "@oh-my-pi/pi-catalog/compat/catalog-policy";
 import { resolveResponsesWebSocketPreference } from "@oh-my-pi/pi-catalog/compat/responses-websocket";
@@ -435,7 +435,7 @@ async function* resumeOpenAIResponsesEventStream(
 ): AsyncGenerator<ResponseStreamEvent> {
 	const items: unknown[] = Array.isArray(response.output) ? response.output : [];
 	let sequenceNumber = 0;
-	yield* items.flatMap((item, index) => {
+	yield* flatMapLazy(items, (item, index) => {
 		const isRecord = item !== null && typeof item === "object";
 		const isMessage = isRecord && "type" in item && item.type === "message";
 		const parts: unknown[] = isMessage && "content" in item && Array.isArray(item.content) ? item.content : [];
