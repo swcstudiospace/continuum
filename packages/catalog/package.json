@@ -84,6 +84,7 @@
 	},
 	"dependencies": {
 		"@oh-my-pi/omptype": "catalog:",
+		"@oh-my-pi/pi-continuum": "catalog:",
 		"@oh-my-pi/pi-utils": "catalog:"
 	},
 	"devDependencies": {

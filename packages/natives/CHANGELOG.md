@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- A worktree `post-checkout` hook that cannot be started is now reported as not run instead of as exiting with status 1.
+
 ### Added
 
 - Read selected Finder files with `readMacFileUrlsFromClipboard()` and keep original Linux clipboard image encodings with `readImageFromClipboard({ preserveEncoding: true })`.

@@ -1,0 +1,141 @@
+# CI for swcstudiospace/continuum. Upstream's ci.yml, nix.yml, stale.yml and
+# bun-cache-warm.yml stay unchanged (so upstream merges are clean) and are
+# disabled in this repository: their main-branch jobs need upstream's runners
+# and publish to upstream's registries.
+name: Continuum CI
+
+on:
+   pull_request:
+      branches: [main]
+   push:
+      branches: [main]
+   workflow_dispatch:
+
+permissions:
+   contents: read
+
+concurrency:
+   group: continuum-${{ github.event.pull_request.number || github.ref }}
+   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+   gate:
+      name: Loop gate and continuum kernel
+      runs-on: ubuntu-24.04
+      timeout-minutes: 15
+      steps:
+         - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+         - uses: ./.github/actions/bun-install
+         - name: No loop may be added
+           run: bun scripts/continuum/check-no-loops.ts
+         - name: Continuum kernel, codemod and gate tests
+           run: |
+              bun test ./scripts/continuum/codemod.test.ts ./scripts/continuum/check-no-loops.test.ts
+              bun test ./scripts/continuum/upstream-merge.test.ts
+              bun --cwd=packages/continuum run test
+
+   check:
+      name: Lint, type check and web build
+      runs-on: ubuntu-24.04
+      timeout-minutes: 30
+      steps:
+         - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+         - uses: ./.github/actions/bun-install
+         - name: Verify Rust license compliance (cargo-deny 0.20.2)
+           run: |
+              set -euo pipefail
+              name=cargo-deny-0.20.2-x86_64-unknown-linux-musl
+              curl -fsSL --retry 5 -o "$RUNNER_TEMP/$name.tar.gz" "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.20.2/$name.tar.gz"
+              echo "9f12ed4c49936e09b48bf862b595cde2fe64fcbd9d74dfacac6131ca824c8d5f  $RUNNER_TEMP/$name.tar.gz" | sha256sum -c -
+              tar -xzf "$RUNNER_TEMP/$name.tar.gz" -C "$RUNNER_TEMP"
+              cargo fetch --locked
+              "$RUNNER_TEMP/$name/cargo-deny" --locked --offline check licenses sources
+         - name: Type check, lint and format check
+           run: bun run ci:check:full
+         - name: Build collab web
+           run: bun run collab:web:build
+
+   natives:
+      name: Native addon (bazel)
+      runs-on: ubuntu-22.04
+      timeout-minutes: 90
+      steps:
+         - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+         - name: Native source key
+           id: key
+           env:
+              HASH: ${{ hashFiles('Cargo.toml', 'Cargo.lock', 'MODULE.bazel', 'MODULE.bazel.lock', 'rust-toolchain.toml', 'rustfmt.toml', '.bazelrc', '.bazelignore', '.bazelversion', 'bazel/**', 'crates/**', 'BUILD.bazel') }}
+           run: echo "value=natives-linux-x64-$HASH" >> "$GITHUB_OUTPUT"
+         - name: Restore the built addon
+           id: addon
+           uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+           with:
+              path: ci-natives
+              key: ${{ steps.key.outputs.value }}
+         - name: Restore the bazel disk cache
+           if: steps.addon.outputs.cache-hit != 'true'
+           uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+           with:
+              path: ~/.cache/bazel-disk
+              key: bazel-disk-${{ steps.key.outputs.value }}
+              restore-keys: bazel-disk-natives-linux-x64-
+         - name: Build the linux-x64 addon
+           if: steps.addon.outputs.cache-hit != 'true'
+           run: |
+              set -euo pipefail
+              ulimit -Sn 65536 || true
+              bazelisk build //:natives-linux-x64 --config=ci --disk_cache="$HOME/.cache/bazel-disk"
+              mkdir -p ci-natives
+              cp -L bazel-bin/natives-linux-x64/*.node ci-natives/
+         - name: Save the bazel disk cache
+           if: steps.addon.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+           uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+           with:
+              path: ~/.cache/bazel-disk
+              key: bazel-disk-${{ steps.key.outputs.value }}
+         - name: Save the addon
+           if: steps.addon.outputs.cache-hit != 'true'
+           uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+           with:
+              path: ci-natives
+              key: ${{ steps.key.outputs.value }}
+         - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+           with:
+              name: natives-linux-x64
+              path: ci-natives/*.node
+              if-no-files-found: error
+
+   test:
+      name: Test ${{ matrix.bucket.name }}
+      needs: natives
+      runs-on: ubuntu-22.04
+      timeout-minutes: 30
+      strategy:
+         fail-fast: false
+         matrix:
+            bucket:
+               - { name: workspace, script: "ci:test:ts:workspace" }
+               - { name: native packages, script: "ci:test:ts:native" }
+               - { name: coding-agent singleton, script: "ci:test:coding-agent:singleton" }
+               - { name: coding-agent ui, script: "ci:test:coding-agent:ui" }
+               - { name: coding-agent runtime, script: "ci:test:coding-agent:runtime" }
+               - { name: coding-agent native 1/3, script: "ci:test:coding-agent:native", shard: "1/3" }
+               - { name: coding-agent native 2/3, script: "ci:test:coding-agent:native", shard: "2/3" }
+               - { name: coding-agent native 3/3, script: "ci:test:coding-agent:native", shard: "3/3" }
+               - { name: cli smoke, script: "ci:test:smoke" }
+      steps:
+         - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+         - uses: ./.github/actions/bun-install
+         - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+           with:
+              name: natives-linux-x64
+              path: packages/natives/native
+         - name: Install project-local TUI debug tool dependencies
+           if: matrix.bucket.script == 'ci:test:ts:native'
+           run: bun install --cwd .omp/tools --frozen-lockfile
+         - name: Run the bucket
+           env:
+              OMP_TEST_CONCURRENCY: "4"
+              OMP_TEST_SHARD: ${{ matrix.bucket.shard }}
+              SCRIPT: ${{ matrix.bucket.script }}
+           run: bun run "$SCRIPT"

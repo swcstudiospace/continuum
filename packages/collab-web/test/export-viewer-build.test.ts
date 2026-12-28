@@ -98,6 +98,8 @@ it("shares Markdown and highlighting with real tool cards without leaking math i
 		URL,
 		URLSearchParams,
 		TextDecoder,
+		TextEncoder,
+		EventTarget,
 		Uint8Array,
 		atob,
 		performance,

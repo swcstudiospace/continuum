@@ -13,7 +13,10 @@
 		"url": "https://github.com/can1357/oh-my-pi/issues"
 	},
 	"license": "MIT",
-	"author": { "name": "Stencil Labs, Inc.", "url": "https://stencil.so" },
+	"author": {
+		"name": "Stencil Labs, Inc.",
+		"url": "https://stencil.so"
+	},
 	"repository": {
 		"type": "git",
 		"url": "git+https://github.com/can1357/oh-my-pi.git",
@@ -87,6 +90,7 @@
 	},
 	"dependencies": {
 		"@oh-my-pi/omptype": "catalog:",
+		"@oh-my-pi/pi-continuum": "catalog:",
 		"@oh-my-pi/pi-natives": "catalog:"
 	},
 	"devDependencies": {

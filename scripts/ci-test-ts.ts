@@ -4,6 +4,16 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { isEnoent } from "@oh-my-pi/pi-utils/fs-error";
+import {
+	type Break,
+	BREAK,
+	each,
+	eachAsync,
+	forInKeys,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 type Mode =
 	| "all"
@@ -261,17 +271,20 @@ function rustTestCommand(): TestCommand {
 async function collectTestsUnder(root: string, baseDir: string): Promise<string[]> {
 	const entries = await fs.readdir(root, { withFileTypes: true });
 	const files: string[] = [];
-	for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-		const filePath = path.join(root, entry.name);
-		if (entry.isDirectory()) {
-			files.push(...(await collectTestsUnder(filePath, baseDir)));
-			continue;
-		}
-		if (!entry.isFile() || !entry.name.endsWith(".test.ts")) {
-			continue;
-		}
-		files.push(path.relative(baseDir, filePath).split(path.sep).join("/"));
-	}
+	await eachAsync(
+		entries.sort((a, b) => a.name.localeCompare(b.name)),
+		async entry => {
+			const filePath = path.join(root, entry.name);
+			if (entry.isDirectory()) {
+				files.push(...(await collectTestsUnder(filePath, baseDir)));
+				return;
+			}
+			if (!entry.isFile() || !entry.name.endsWith(".test.ts")) {
+				return;
+			}
+			files.push(path.relative(baseDir, filePath).split(path.sep).join("/"));
+		},
+	);
 	return files;
 }
 
@@ -325,10 +338,10 @@ async function getCodingAgentTestPartition(): Promise<CodingAgentTestPartition> 
 			native: [],
 		};
 
-		for (const testFile of testFiles) {
+		await eachAsync(testFiles, async testFile => {
 			const content = await Bun.file(path.join(codingAgentDir, testFile)).text();
 			partition[classifyCodingAgentTest(testFile, content)].push(testFile);
-		}
+		});
 
 		return partition;
 	})();
@@ -339,10 +352,10 @@ async function getCodingAgentTestPartition(): Promise<CodingAgentTestPartition> 
 function numberRecord(value: unknown): Record<string, number> {
 	const record: Record<string, number> = {};
 	if (typeof value !== "object" || value === null) return record;
-	for (const key in value) {
+	each(forInKeys(value), key => {
 		const entry: unknown = Reflect.get(value, key);
 		if (typeof entry === "number" && Number.isFinite(entry)) record[key] = entry;
-	}
+	});
 	return record;
 }
 
@@ -383,10 +396,10 @@ function listsTestFiles(testCommand: TestCommand): boolean {
 async function recordTimingHistory(runs: CommandRun[]): Promise<void> {
 	if (runs.length === 0) return;
 	const history = await readTimingHistory();
-	for (const run of runs) {
+	each(runs, run => {
 		Object.assign(history.files, run.report?.fileSeconds);
 		if (!listsTestFiles(run.command)) history.commands[run.command.label] = roundSeconds(run.seconds);
-	}
+	});
 	await Bun.write(timingHistoryPath, `${JSON.stringify(history, null, "\t")}\n`);
 }
 
@@ -429,7 +442,9 @@ function decodeXmlText(value: string): string {
 
 function parseXmlAttributes(source: string): Record<string, string> {
 	const attributes: Record<string, string> = {};
-	for (const [, key, value] of source.matchAll(XML_ATTR_RE)) attributes[key] = decodeXmlText(value);
+	each(source.matchAll(XML_ATTR_RE), ([, key, value]) => {
+		attributes[key] = decodeXmlText(value);
+	});
 	return attributes;
 }
 
@@ -442,11 +457,11 @@ function parseJunitReport(xml: string, cwd: string): JunitReport | null {
 	if (!xml.includes("</testsuites>")) return null;
 	const report: JunitReport = { fileSeconds: {}, slowTests: [] };
 	let depth = 0;
-	for (const [, closing, tag, rawAttributes] of xml.matchAll(JUNIT_TAG_RE)) {
-		if (tag === "testsuites" || (closing && tag === "testcase")) continue;
+	each(xml.matchAll(JUNIT_TAG_RE), ([, closing, tag, rawAttributes]) => {
+		if (tag === "testsuites" || (closing && tag === "testcase")) return;
 		if (closing) {
 			depth -= 1;
-			continue;
+			return;
 		}
 		const attributes = parseXmlAttributes(rawAttributes);
 		const seconds = Number(attributes.time);
@@ -466,7 +481,7 @@ function parseJunitReport(xml: string, cwd: string): JunitReport | null {
 				name: [...(attributes.classname?.split(" > ").reverse() ?? []), name].filter(Boolean).join(" > "),
 			});
 		}
-	}
+	});
 	return report;
 }
 
@@ -501,8 +516,16 @@ function bucketFileWeights(testFiles: string[], history: TimingHistory): Map<str
 // Cold-start plan: consecutive runs of `chunkSize` alphabetical files.
 function consecutiveChunks(testFiles: string[], chunkSize: number): ChunkPlan[] {
 	const chunks: ChunkPlan[] = [];
-	for (let i = 0; i < testFiles.length; i += chunkSize) {
-		chunks.push({ files: testFiles.slice(i, i + chunkSize) });
+	{
+		let i = 0;
+		const spin = (budget2: number): Break | undefined => {
+			if (!(i < testFiles.length)) return BREAK;
+			chunks.push({ files: testFiles.slice(i, i + chunkSize) });
+
+			i += chunkSize;
+			return budget2 === 0 ? undefined : spin(budget2 - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return chunks;
 }
@@ -517,16 +540,21 @@ function balancedChunks(testFiles: string[], chunkSize: number, weights: Map<str
 		files: [],
 		seconds: 0,
 	}));
-	for (const file of [...testFiles].sort((a, b) => weightOf(b) - weightOf(a))) {
-		let target = chunks[0];
-		for (const chunk of chunks) {
-			if (chunk.files.length >= chunkSize) continue;
-			if (target.files.length >= chunkSize || chunk.seconds < target.seconds) target = chunk;
-		}
-		target.files.push(file);
-		target.seconds += weightOf(file);
-	}
-	for (const chunk of chunks) chunk.files.sort();
+	each(
+		[...testFiles].sort((a, b) => weightOf(b) - weightOf(a)),
+		file => {
+			let target = chunks[0];
+			each(chunks, chunk => {
+				if (chunk.files.length >= chunkSize) return;
+				if (target.files.length >= chunkSize || chunk.seconds < target.seconds) target = chunk;
+			});
+			target.files.push(file);
+			target.seconds += weightOf(file);
+		},
+	);
+	each(chunks, chunk => {
+		chunk.files.sort();
+	});
 	return chunks.sort((a, b) => b.seconds - a.seconds);
 }
 
@@ -658,9 +686,9 @@ async function runTestCommandsSequentially(
 	runs: CommandRun[],
 ): Promise<void> {
 	try {
-		for (const [index, testCommand] of commands.entries()) {
+		await eachAsync(commands.entries(), async ([index, testCommand]) => {
 			await runTestCommand(testCommand, path.join(junitDir, `${index}.xml`), runs);
-		}
+		});
 	} finally {
 		process.stdout.write(formatSlowTests(runs));
 	}
@@ -672,36 +700,44 @@ async function runTestCommand(testCommand: TestCommand, junitPath: string, runs:
 	const env = buildChildEnv();
 	const startedAt = performance.now();
 	try {
-		for (let attempt = 1; ; attempt++) {
-			const proc = Bun.spawn(spawnArgv(testCommand, junitPath), {
-				cwd,
-				env,
-				stdout: "inherit",
-				stderr: "inherit",
-			});
-			// Watchdog, mirroring the parallel path: record that *we* killed the child,
-			// otherwise the resulting 137 is indistinguishable from an OOM kill.
-			let timedOut = false;
-			const killTimer = setTimeout(async () => {
-				timedOut = true;
-				try {
-					process.stdout.write(await describeStuckProcessTree(proc.pid));
-				} finally {
-					proc.kill("SIGKILL");
-				}
-			}, chunkTimeoutMs());
-			const exitCode = await proc.exited;
-			clearTimeout(killTimer);
-			if (exitCode === 0) {
-				return;
-			}
-			if (!timedOut && BUN_CRASH_EXITS[exitCode] && attempt < MAX_CHUNK_ATTEMPTS) {
-				console.log(
-					`==> ${testCommand.label}: bun crashed (exit ${exitCode}); retrying (attempt ${attempt + 1}/${MAX_CHUNK_ATTEMPTS})`,
-				);
-				continue;
-			}
-			throw new Error(`${testCommand.label} ${describeChunkFailure(exitCode, timedOut)}: ${renderedCommand}`);
+		{
+			let attempt = 1;
+			return (
+				await unfoldAsync(async () => {
+					const proc = Bun.spawn(spawnArgv(testCommand, junitPath), {
+						cwd,
+						env,
+						stdout: "inherit",
+						stderr: "inherit",
+					});
+					// Watchdog, mirroring the parallel path: record that *we* killed the child,
+					// otherwise the resulting 137 is indistinguishable from an OOM kill.
+					let timedOut = false;
+					const killTimer = setTimeout(async () => {
+						timedOut = true;
+						try {
+							process.stdout.write(await describeStuckProcessTree(proc.pid));
+						} finally {
+							proc.kill("SIGKILL");
+						}
+					}, chunkTimeoutMs());
+					const exitCode = await proc.exited;
+					clearTimeout(killTimer);
+					if (exitCode === 0) {
+						return returning(undefined);
+					}
+					if (!timedOut && BUN_CRASH_EXITS[exitCode] && attempt < MAX_CHUNK_ATTEMPTS) {
+						console.log(
+							`==> ${testCommand.label}: bun crashed (exit ${exitCode}); retrying (attempt ${attempt + 1}/${MAX_CHUNK_ATTEMPTS})`,
+						);
+						{
+							attempt++;
+							return;
+						}
+					}
+					throw new Error(`${testCommand.label} ${describeChunkFailure(exitCode, timedOut)}: ${renderedCommand}`);
+				})
+			).value;
 		}
 	} finally {
 		runs.push({
@@ -745,11 +781,11 @@ function buildChildEnv(): Record<string, string | undefined> {
 		BUN_JSC_useConcurrentGC: "0",
 		BUN_JSC_numberOfGCMarkers: "1",
 	};
-	for (const key of Object.keys(env)) {
+	each(Object.keys(env), key => {
 		if (isScrubbedEnvVar(key)) {
 			delete env[key];
 		}
-	}
+	});
 	return env;
 }
 
@@ -792,19 +828,26 @@ async function snapshotProcessTree(rootPid: number): Promise<string> {
 		.map(line => line.trim().split(/\s+/))
 		.filter(cols => cols.length >= 8);
 	const tree = new Set([String(rootPid)]);
-	for (let grew = true; grew;) {
-		grew = false;
-		for (const cols of rows) {
-			if (tree.has(cols[1]) && !tree.has(cols[0])) {
-				tree.add(cols[0]);
-				grew = true;
-			}
-		}
+	{
+		let grew = true;
+		const spin2 = (budget3: number): Break | undefined => {
+			if (!grew) return BREAK;
+			grew = false;
+			each(rows, cols => {
+				if (tree.has(cols[1]) && !tree.has(cols[0])) {
+					tree.add(cols[0]);
+					grew = true;
+				}
+			});
+
+			return budget3 === 0 ? undefined : spin2(budget3 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	const lines = ["[watchdog] live process tree (pid ppid stat elapsed_s cpu% rss_kb wchan args):"];
-	for (const cols of rows) {
+	each(rows, cols => {
 		if (tree.has(cols[0])) lines.push(`  ${cols.slice(0, 7).join(" ")} ${cols.slice(7).join(" ").slice(0, 200)}`);
-	}
+	});
 	const ss = Bun.which("ss") ? Bun.spawnSync(["ss", "-tuanpH"]) : null;
 	if (ss?.success) {
 		const owned = ss.stdout
@@ -817,7 +860,7 @@ async function snapshotProcessTree(rootPid: number): Promise<string> {
 	// No `ss`: list each process's non-tty fds (sockets, pipes, files). A
 	// process gone between `ps` and here just yields nothing.
 	lines.push("[watchdog] open fds per process (no ss on PATH):");
-	for (const pid of tree) {
+	await eachAsync(tree, async pid => {
 		const fdDir = `/proc/${pid}/fd`;
 		const targets = await fs.readdir(fdDir).then(
 			fds => Promise.all(fds.map(fd => fs.readlink(`${fdDir}/${fd}`).catch(() => ""))),
@@ -825,7 +868,7 @@ async function snapshotProcessTree(rootPid: number): Promise<string> {
 		);
 		const kept = targets.filter(target => target && !target.startsWith("/dev/"));
 		if (kept.length > 0) lines.push(`  ${pid}: ${kept.join(" ").slice(0, 400)}`);
-	}
+	});
 	return `${lines.join("\n")}\n`;
 }
 
@@ -1026,11 +1069,11 @@ function formatSlowTests(runs: CommandRun[]): string {
 	const slowTests = runs.flatMap(run => run.report?.slowTests ?? []).sort((a, b) => b.seconds - a.seconds);
 	if (slowTests.length === 0) return "";
 	const lines = ["", style.yellow(`⚠ ${slowTests.length} test(s) slower than ${SLOW_TEST_SECONDS}s:`)];
-	for (const test of slowTests) {
+	each(slowTests, test => {
 		lines.push(
 			`  ${style.yellow(`[${formatDuration(test.seconds)}]`)} ${test.location} ${style.dim("—")} ${test.name}`,
 		);
-	}
+	});
 	return `${lines.join("\n")}\n`;
 }
 
@@ -1059,13 +1102,13 @@ function extractFailingTests(output: string): FailingTest[] {
 	const failing: FailingTest[] = [];
 	let currentFile = "";
 	let buffer: string[] = [];
-	for (const raw of output.split("\n")) {
+	each(output.split("\n"), raw => {
 		const line = raw.replace(ANSI_RE, "").trim();
 		const header = FILE_HEADER_RE.exec(line);
 		if (header) {
 			currentFile = header[1];
 			buffer = [];
-			continue;
+			return;
 		}
 		const fail = FAIL_MARKER_RE.exec(line);
 		if (fail) {
@@ -1074,10 +1117,10 @@ function extractFailingTests(output: string): FailingTest[] {
 				detail: buffer.join("\n").trim(),
 			});
 			buffer = [];
-			continue;
+			return;
 		}
 		buffer.push(raw);
-	}
+	});
 	return failing;
 }
 
@@ -1101,13 +1144,13 @@ function formatChunkFailure(failure: ChunkOutcome, replayOutput: boolean): strin
 	// otherwise (no markers, or a marker with no preceding frame — timeouts,
 	// crashes) name what we can and replay the raw log so no error is lost.
 	const fullyAttributed = failing.length > 0 && failing.every(test => test.detail.length > 0);
-	for (const test of failing) {
+	each(failing, test => {
 		lines.push("", `  ${style.red("✗")} ${style.bold(test.name)}`);
 		// Flush-left and verbatim so bun's caret/diff alignment is preserved.
 		if (replayOutput && fullyAttributed) {
 			lines.push(test.detail);
 		}
-	}
+	});
 	if (replayOutput && !fullyAttributed && failure.output.trim().length > 0) {
 		lines.push("", failure.output.trimEnd());
 	}
@@ -1150,10 +1193,12 @@ async function runTestCommandsInParallel(
 		const reader = stream.getReader();
 		const done = (async () => {
 			try {
-				for (;;) {
-					const { done: ended, value } = await reader.read();
-					if (ended) break;
-					sink.text += decoder.decode(value, { stream: true });
+				{
+					await unfoldAsync(async () => {
+						const { done: ended, value } = await reader.read();
+						if (ended) return BREAK;
+						sink.text += decoder.decode(value, { stream: true });
+					});
 				}
 			} catch {
 				// cancelled or broken pipe — keep what was captured
@@ -1224,53 +1269,59 @@ async function runTestCommandsInParallel(
 	}
 
 	async function worker(): Promise<void> {
-		for (;;) {
-			const testCommand = queue.shift();
-			if (!testCommand) {
-				return;
-			}
-			const renderedCommand = testCommand.command.map(shellQuote).join(" ");
-			const junitPath = path.join(junitDir, `${dispatched++}.xml`);
-			const startedAt = performance.now();
-			let attempt = 1;
-			let result = await runAttempt(testCommand, junitPath);
-			// Bun-crash retry: a 128+signal exit means the runtime died (GC
-			// segfault/abort), not that tests failed — rerun in a fresh heap.
-			while (!result.timedOut && BUN_CRASH_EXITS[result.exitCode] && attempt < MAX_CHUNK_ATTEMPTS) {
-				attempt += 1;
-				process.stdout.write(
-					`${style.dim(`↻ ${testCommand.label} — bun crashed (exit ${result.exitCode}); retrying (attempt ${attempt}/${MAX_CHUNK_ATTEMPTS})`)}\n`,
-				);
-				result = await runAttempt(testCommand, junitPath);
-			}
-			completed += 1;
-			const seconds = (performance.now() - startedAt) / 1000;
-			const report = await readJunitReport(junitPath, testCommand.cwd);
-			runs.push({ command: testCommand, seconds, report });
-			const outcome: ChunkOutcome = {
-				label: testCommand.label,
-				command: renderedCommand,
-				exitCode: result.exitCode,
-				seconds,
-				output: result.output,
-				retries: attempt - 1,
-				slowTests: report?.slowTests ?? [],
-			};
-			if (quiet) {
-				let msg = `${formatProgressLine(outcome)}\n`;
-				if (result.exitCode !== 0 || result.timedOut) {
-					msg += `${formatChunkFailure(outcome, true)}\n`;
-				}
-				process.stdout.write(msg);
-			} else {
-				const status = result.exitCode === 0 ? "ok" : `FAILED exit ${result.exitCode}`;
-				process.stdout.write(
-					`\n==> [${completed}/${commands.length}] ${testCommand.label} (${status}, ${outcome.seconds.toFixed(1)}s)\n$ ${renderedCommand}\n${outcome.output}`,
-				);
-			}
-			if (result.exitCode !== 0 || result.timedOut) {
-				failures.push(outcome);
-			}
+		{
+			return (
+				await unfoldAsync(async () => {
+					const testCommand = queue.shift();
+					if (!testCommand) {
+						return returning(undefined);
+					}
+					const renderedCommand = testCommand.command.map(shellQuote).join(" ");
+					const junitPath = path.join(junitDir, `${dispatched++}.xml`);
+					const startedAt = performance.now();
+					let attempt = 1;
+					let result = await runAttempt(testCommand, junitPath);
+					// Bun-crash retry: a 128+signal exit means the runtime died (GC
+					// segfault/abort), not that tests failed — rerun in a fresh heap.
+					await unfoldAsync(async () => {
+						if (!(!result.timedOut && BUN_CRASH_EXITS[result.exitCode] && attempt < MAX_CHUNK_ATTEMPTS))
+							return BREAK;
+						attempt += 1;
+						process.stdout.write(
+							`${style.dim(`↻ ${testCommand.label} — bun crashed (exit ${result.exitCode}); retrying (attempt ${attempt}/${MAX_CHUNK_ATTEMPTS})`)}\n`,
+						);
+						result = await runAttempt(testCommand, junitPath);
+					});
+					completed += 1;
+					const seconds = (performance.now() - startedAt) / 1000;
+					const report = await readJunitReport(junitPath, testCommand.cwd);
+					runs.push({ command: testCommand, seconds, report });
+					const outcome: ChunkOutcome = {
+						label: testCommand.label,
+						command: renderedCommand,
+						exitCode: result.exitCode,
+						seconds,
+						output: result.output,
+						retries: attempt - 1,
+						slowTests: report?.slowTests ?? [],
+					};
+					if (quiet) {
+						let msg = `${formatProgressLine(outcome)}\n`;
+						if (result.exitCode !== 0 || result.timedOut) {
+							msg += `${formatChunkFailure(outcome, true)}\n`;
+						}
+						process.stdout.write(msg);
+					} else {
+						const status = result.exitCode === 0 ? "ok" : `FAILED exit ${result.exitCode}`;
+						process.stdout.write(
+							`\n==> [${completed}/${commands.length}] ${testCommand.label} (${status}, ${outcome.seconds.toFixed(1)}s)\n$ ${renderedCommand}\n${outcome.output}`,
+						);
+					}
+					if (result.exitCode !== 0 || result.timedOut) {
+						failures.push(outcome);
+					}
+				})
+			).value;
 		}
 	}
 
@@ -1348,7 +1399,9 @@ const poolWidth = pooled
 	: 1;
 const testCommands = applyChunkBudget(requestedCommands, poolWidth);
 if (isDryRun) {
-	for (const testCommand of testCommands) printCommandHeader(testCommand);
+	each(testCommands, testCommand => {
+		printCommandHeader(testCommand);
+	});
 } else {
 	// Per-command junit reports (see spawnArgv) live only for this run; what they
 	// say is folded into the timing history before they are removed.

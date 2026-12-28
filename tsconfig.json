@@ -17,6 +17,9 @@
 			"path": "./packages/coding-agent"
 		},
 		{
+			"path": "./packages/continuum"
+		},
+		{
 			"path": "./packages/collab-web"
 		},
 		{
