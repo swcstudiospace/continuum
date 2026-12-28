@@ -53,6 +53,7 @@ import {
 } from "./block-symbols";
 import { AssistantMessageEventStream } from "./event-stream";
 import { generateHealedToolCallId, type MarkupHealingOptions, MarkupHealingScanner } from "./stream-markup-healing";
+import { type Break, BREAK, each, forAwait, forInKeys, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** What {@link wrapLeakedThinkingStream} heals out of the visible text besides reasoning. */
 export type LeakedMarkupOptions = Pick<
@@ -84,7 +85,9 @@ function syncToolCall(target: StreamingToolCall, source: StreamingToolCall): voi
  */
 function syncThinking(target: ThinkingContent, source: ThinkingContent | undefined): void {
 	const { thinking } = target;
-	for (const key in source) Reflect.set(target, key, source[key as keyof ThinkingContent]);
+	each(forInKeys(source), key => {
+		Reflect.set(target, key, source![key as keyof ThinkingContent]);
+	});
 	target.thinking = thinking;
 }
 
@@ -101,87 +104,98 @@ export function wrapLeakedThinkingStream(
 	void (async () => {
 		try {
 			let projector: LeakedThinkingProjector | undefined;
-			for await (const event of inner) {
-				if ("partial" in event) projector?.sync(event.partial);
-				switch (event.type) {
-					case "start":
-						projector = new LeakedThinkingProjector(out, event.partial, options);
-						break;
-					case "text_delta": {
-						projector ??= new LeakedThinkingProjector(out, event.partial, options);
-						const block = event.partial.content[event.contentIndex];
-						projector.text(
-							event.contentIndex,
-							event.delta,
-							block?.type === "text" ? block.textSignature : undefined,
-						);
-						break;
-					}
-					case "text_end": {
-						projector ??= new LeakedThinkingProjector(out, event.partial, options);
-						const block = event.partial.content[event.contentIndex];
-						projector.textEnd(
-							event.contentIndex,
-							event.content,
-							block?.type === "text" ? block.textSignature : undefined,
-						);
-						break;
-					}
-					case "thinking_delta": {
-						projector ??= new LeakedThinkingProjector(out, event.partial, options);
-						const block = event.partial.content[event.contentIndex];
-						projector.thinking(event.contentIndex, event.delta, block?.type === "thinking" ? block : undefined);
-						break;
-					}
-					case "thinking_end": {
-						const block = event.partial.content[event.contentIndex];
-						projector?.thinkingEnd(event.contentIndex, block?.type === "thinking" ? block : undefined);
-						break;
-					}
-					case "image_end":
-						projector ??= new LeakedThinkingProjector(out, event.partial, options);
-						projector.image(event.contentIndex, event.content);
-						break;
-					case "toolcall_start": {
-						projector ??= new LeakedThinkingProjector(out, event.partial, options);
-						const block = event.partial.content[event.contentIndex];
-						projector.toolStart(event.contentIndex, block?.type === "toolCall" ? block : undefined);
-						break;
-					}
-					case "toolcall_delta": {
-						const block = event.partial.content[event.contentIndex];
-						projector?.toolDelta(event.contentIndex, event.delta, block?.type === "toolCall" ? block : undefined);
-						break;
-					}
-					case "toolcall_end":
-						projector?.toolEnd(event.contentIndex, event.toolCall);
-						break;
-					case "done": {
-						projector ??= new LeakedThinkingProjector(out, event.message, options);
-						const content = projector.finish(event.message);
-						const reason = healedStopReason(event.reason, projector.healedToolCall);
-						out.push({ type: "done", reason, message: { ...event.message, content, stopReason: reason } });
-						return;
-					}
-					case "error": {
-						// An error message with empty content means the provider
-						// discarded the partial turn; forward it as-is rather than
-						// rebuild it from #partial, which would resurrect exactly what
-						// was discarded. Non-empty error content is still healed: a
-						// provider that reports partial output alongside the error did
-						// send that output.
-						if (projector !== undefined && event.error.content.length === 0) {
-							out.push({ type: "error", reason: event.reason, error: event.error });
-							return;
+			{
+				const walked = await forAwait(inner, async event => {
+					if ("partial" in event) projector?.sync(event.partial);
+					switch (event.type) {
+						case "start":
+							projector = new LeakedThinkingProjector(out, event.partial, options);
+							break;
+						case "text_delta": {
+							projector ??= new LeakedThinkingProjector(out, event.partial, options);
+							const block = event.partial.content[event.contentIndex];
+							projector.text(
+								event.contentIndex,
+								event.delta,
+								block?.type === "text" ? block.textSignature : undefined,
+							);
+							break;
 						}
-						projector ??= new LeakedThinkingProjector(out, event.error, options);
-						const content = projector.finish(event.error);
-						out.push({ type: "error", reason: event.reason, error: { ...event.error, content } });
-						return;
+						case "text_end": {
+							projector ??= new LeakedThinkingProjector(out, event.partial, options);
+							const block = event.partial.content[event.contentIndex];
+							projector.textEnd(
+								event.contentIndex,
+								event.content,
+								block?.type === "text" ? block.textSignature : undefined,
+							);
+							break;
+						}
+						case "thinking_delta": {
+							projector ??= new LeakedThinkingProjector(out, event.partial, options);
+							const block = event.partial.content[event.contentIndex];
+							projector.thinking(
+								event.contentIndex,
+								event.delta,
+								block?.type === "thinking" ? block : undefined,
+							);
+							break;
+						}
+						case "thinking_end": {
+							const block = event.partial.content[event.contentIndex];
+							projector?.thinkingEnd(event.contentIndex, block?.type === "thinking" ? block : undefined);
+							break;
+						}
+						case "image_end":
+							projector ??= new LeakedThinkingProjector(out, event.partial, options);
+							projector.image(event.contentIndex, event.content);
+							break;
+						case "toolcall_start": {
+							projector ??= new LeakedThinkingProjector(out, event.partial, options);
+							const block = event.partial.content[event.contentIndex];
+							projector.toolStart(event.contentIndex, block?.type === "toolCall" ? block : undefined);
+							break;
+						}
+						case "toolcall_delta": {
+							const block = event.partial.content[event.contentIndex];
+							projector?.toolDelta(
+								event.contentIndex,
+								event.delta,
+								block?.type === "toolCall" ? block : undefined,
+							);
+							break;
+						}
+						case "toolcall_end":
+							projector?.toolEnd(event.contentIndex, event.toolCall);
+							break;
+						case "done": {
+							projector ??= new LeakedThinkingProjector(out, event.message, options);
+							const content = projector.finish(event.message);
+							const reason = healedStopReason(event.reason, projector.healedToolCall);
+							out.push({ type: "done", reason, message: { ...event.message, content, stopReason: reason } });
+							return returning(undefined);
+						}
+						case "error": {
+							// An error message with empty content means the provider
+							// discarded the partial turn; forward it as-is rather than
+							// rebuild it from #partial, which would resurrect exactly what
+							// was discarded. Non-empty error content is still healed: a
+							// provider that reports partial output alongside the error did
+							// send that output.
+							if (projector !== undefined && event.error.content.length === 0) {
+								out.push({ type: "error", reason: event.reason, error: event.error });
+								return returning(undefined);
+							}
+							projector ??= new LeakedThinkingProjector(out, event.error, options);
+							const content = projector.finish(event.error);
+							out.push({ type: "error", reason: event.reason, error: { ...event.error, content } });
+							return returning(undefined);
+						}
+						// text_start/thinking_start are ignored: the projector opens blocks
+						// when there is content to emit.
 					}
-					// text_start/thinking_start are ignored: the projector opens blocks
-					// when there is content to emit.
-				}
+				});
+				if (walked) return walked.value;
 			}
 			// Inner ended via end(result) without a terminal event.
 			if (!out.done) {
@@ -359,7 +373,10 @@ class LeakedThinkingProjector {
 			// Gemini can sign a reply after its last text delta; sign all pieces split from it.
 			if (this.#activeTextSourceIndex === srcIndex) this.#lastTextSignature = signature;
 			const projected = this.#textBlocksBySource.get(srcIndex);
-			if (projected) for (const block of projected) block.textSignature = signature;
+			if (projected)
+				each(projected, block => {
+					block.textSignature = signature;
+				});
 		}
 		const fedLength = this.#fedTextLengths.get(srcIndex) ?? 0;
 		if (content.length > fedLength) this.text(srcIndex, content.slice(fedLength), signature);
@@ -416,39 +433,73 @@ class LeakedThinkingProjector {
 	 * flush held-back fragments, close open blocks, and return the healed content.
 	 */
 	finish(message: AssistantMessage): AssistantMessage["content"] {
-		for (const [srcIndex] of this.#thinkingBlocks) {
+		each(this.#thinkingBlocks, ([srcIndex]) => {
 			const block = message.content[srcIndex];
 			this.thinkingEnd(srcIndex, block?.type === "thinking" ? block : undefined);
-		}
+		});
 		// Safety net: signature-bearing thinking blocks whose events never
 		// reached the projector at all (e.g. a terminal message assembled from
 		// blocks that skipped per-item events) must still survive with their
 		// text and signature intact.
-		for (let srcIndex = 0; srcIndex < message.content.length; srcIndex++) {
-			const block = message.content[srcIndex];
-			if (block?.type !== "thinking" || !block.thinkingSignature) continue;
-			if (this.#thinkingBlocks.has(srcIndex)) continue;
-			this.#projectSignedThinking(srcIndex, block);
+		{
+			let cursor = 0;
+			const spin = (srcIndex: number, budget: number): Break | undefined => {
+				if (!(srcIndex < message.content.length)) return BREAK;
+				const block = message.content[srcIndex];
+				if (block?.type !== "thinking" || !block.thinkingSignature) {
+					if (budget === 0) {
+						cursor = srcIndex + 1;
+						return;
+					}
+					return spin(srcIndex + 1, budget - 1);
+				}
+				if (this.#thinkingBlocks.has(srcIndex)) {
+					if (budget === 0) {
+						cursor = srcIndex + 1;
+						return;
+					}
+					return spin(srcIndex + 1, budget - 1);
+				}
+				this.#projectSignedThinking(srcIndex, block);
+
+				if (budget === 0) {
+					cursor = srcIndex + 1;
+					return;
+				}
+				return spin(srcIndex + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
-		for (let srcIndex = 0; srcIndex < message.content.length; srcIndex++) {
-			const block = message.content[srcIndex];
-			if (block?.type === "text") this.#syncFinalText(srcIndex, block.text, block.textSignature);
+		{
+			let cursor2 = 0;
+			const spin2 = (srcIndex: number, budget2: number): Break | undefined => {
+				if (!(srcIndex < message.content.length)) return BREAK;
+				const block = message.content[srcIndex];
+				if (block?.type === "text") this.#syncFinalText(srcIndex, block.text, block.textSignature);
+
+				if (budget2 === 0) {
+					cursor2 = srcIndex + 1;
+					return;
+				}
+				return spin2(srcIndex + 1, budget2 - 1);
+			};
+			unfold(() => spin2(cursor2, 64));
 		}
 		this.#closeTextSource();
 		const madeCall = this.#partial.content.some(block => block.type === "toolCall");
-		for (const call of this.#scanner.refused(madeCall)) {
+		each(this.#scanner.refused(madeCall), call => {
 			this.#emitHealedToolCall(call.name, call.arguments, this.#healedSource);
-		}
+		});
 		return this.#mergeServerToolHistory(message);
 	}
 
 	#apply(events: readonly InbandScanEvent[], signature: string | undefined, srcIndex: number): void {
-		for (const event of events) {
+		each(events, event => {
 			if (event.type === "text") this.#emitText(event.text, signature, srcIndex);
 			else if (event.type === "thinkingDelta") this.#emitHealedThinking(event.delta, srcIndex);
 			else if (event.type === "impliedThinkingEnd") this.#closeImpliedThinking(srcIndex);
 			else if (event.type === "toolEnd") this.#emitHealedToolCall(event.name, event.arguments, srcIndex);
-		}
+		});
 	}
 
 	/** A call healed out of the visible text, emitted complete in stream order. */
@@ -549,18 +600,47 @@ class LeakedThinkingProjector {
 	#mergeServerToolHistory(message: AssistantMessage): AssistantMessage["content"] {
 		const pendingCalls = new Map<string, number>();
 		const pairedIndexes = new Set<number>();
-		for (let srcIndex = 0; srcIndex < message.content.length; srcIndex++) {
-			const content = message.content[srcIndex];
-			if (content?.type !== "anthropicServerTool" || !isAnthropicServerToolHistoryBlock(content.block)) continue;
-			if (content.block.type === "server_tool_use") {
-				pendingCalls.set(content.block.id, srcIndex);
-				continue;
-			}
-			const callIndex = pendingCalls.get(content.block.tool_use_id);
-			if (callIndex === undefined) continue;
-			pairedIndexes.add(callIndex);
-			pairedIndexes.add(srcIndex);
-			pendingCalls.delete(content.block.tool_use_id);
+		{
+			let cursor3 = 0;
+			const spin3 = (srcIndex: number, budget3: number): Break | undefined => {
+				if (!(srcIndex < message.content.length)) return BREAK;
+				const content = message.content[srcIndex];
+				if (content?.type !== "anthropicServerTool" || !isAnthropicServerToolHistoryBlock(content.block)) {
+					if (budget3 === 0) {
+						cursor3 = srcIndex + 1;
+						return;
+					}
+					return spin3(srcIndex + 1, budget3 - 1);
+				}
+				if (content.block.type === "server_tool_use") {
+					pendingCalls.set(content.block.id, srcIndex);
+					{
+						if (budget3 === 0) {
+							cursor3 = srcIndex + 1;
+							return;
+						}
+						return spin3(srcIndex + 1, budget3 - 1);
+					}
+				}
+				const callIndex = pendingCalls.get(content.block.tool_use_id);
+				if (callIndex === undefined) {
+					if (budget3 === 0) {
+						cursor3 = srcIndex + 1;
+						return;
+					}
+					return spin3(srcIndex + 1, budget3 - 1);
+				}
+				pairedIndexes.add(callIndex);
+				pairedIndexes.add(srcIndex);
+				pendingCalls.delete(content.block.tool_use_id);
+
+				if (budget3 === 0) {
+					cursor3 = srcIndex + 1;
+					return;
+				}
+				return spin3(srcIndex + 1, budget3 - 1);
+			};
+			unfold(() => spin3(cursor3, 64));
 		}
 
 		const anchored: AnchoredContent[] = this.#partial.content.map((block, order) => ({
@@ -568,15 +648,15 @@ class LeakedThinkingProjector {
 			sourceIndex: this.#sourceAnchors.get(block) ?? message.content.length + order,
 			order,
 		}));
-		for (const srcIndex of pairedIndexes) {
+		each(pairedIndexes, srcIndex => {
 			const content = message.content[srcIndex];
-			if (content?.type !== "anthropicServerTool") continue;
+			if (content?.type !== "anthropicServerTool") return;
 			const cloned: AnthropicServerToolContent = {
 				type: "anthropicServerTool",
 				block: structuredClone(content.block),
 			};
 			anchored.push({ block: cloned, sourceIndex: srcIndex, order: srcIndex });
-		}
+		});
 		anchored.sort((left, right) => left.sourceIndex - right.sourceIndex || left.order - right.order);
 		return anchored.map(({ block }) => block);
 	}

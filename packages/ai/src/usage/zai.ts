@@ -11,6 +11,7 @@ import type {
 } from "../usage";
 import { isRecord } from "../utils";
 import { buildUsageAmount, DAY_MS, HOUR_MS, usageStatus, WEEK_MS } from "./shared";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const DEFAULT_ENDPOINT = "https://api.z.ai";
 const QUOTA_PATH = "/api/monitor/usage/quota/limit";
@@ -63,15 +64,15 @@ function parseMillis(value: unknown): number | undefined {
 function parseUsageDetails(value: unknown): ZaiUsageDetail[] | undefined {
 	if (!Array.isArray(value)) return undefined;
 	const details: ZaiUsageDetail[] = [];
-	for (const item of value) {
-		if (!isRecord(item)) continue;
+	each(value, item => {
+		if (!isRecord(item)) return;
 		const modelCode = typeof item.modelCode === "string" && item.modelCode ? item.modelCode : undefined;
 		const usage = toNumber(item.usage);
 		details.push({
 			...(modelCode !== undefined ? { modelCode } : {}),
 			...(usage !== undefined ? { usage } : {}),
 		});
-	}
+	});
 	return details.length > 0 ? details : undefined;
 }
 
@@ -188,11 +189,11 @@ function rankZaiRequestLimits(report: UsageReport): UsageLimit[] {
 	// window; keep the most-binding limit per window so a second 5h row never
 	// displaces the weekly window when primary/secondary are picked positionally.
 	const byWindow = new Map<string, UsageLimit>();
-	for (const limit of limits) {
+	each(limits, limit => {
 		const windowKey = limit.window?.id ?? limit.scope.windowId ?? limit.id;
 		const current = byWindow.get(windowKey);
 		if (!current || zaiLimitPressure(limit) > zaiLimitPressure(current)) byWindow.set(windowKey, limit);
-	}
+	});
 	const ranked = [...byWindow.values()];
 	ranked.sort((left, right) => {
 		const leftDuration = left.window?.durationMs ?? Number.POSITIVE_INFINITY;
@@ -254,9 +255,9 @@ async function fetchZaiUsage(params: UsageFetchParams, ctx: UsageFetchContext): 
 	const limitsPayload = Array.isArray(payload.data?.limits) ? payload.data?.limits : [];
 	const limits: UsageLimit[] = [];
 
-	for (const rawLimit of limitsPayload) {
+	each(limitsPayload, rawLimit => {
 		const parsed = parseLimitItem(rawLimit);
-		if (!parsed) continue;
+		if (!parsed) return;
 		if (parsed.type === "TOKENS_LIMIT") {
 			const amount = buildUsageAmount({
 				used: parsed.currentValue,
@@ -334,7 +335,7 @@ async function fetchZaiUsage(params: UsageFetchParams, ctx: UsageFetchContext): 
 				status: amount.usedFraction === undefined ? undefined : usageStatus(amount.usedFraction),
 			});
 		}
-	}
+	});
 
 	if (limits.length === 0) return null;
 

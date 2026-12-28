@@ -28,6 +28,16 @@ import {
 import { stamp } from "./schema/stamps";
 import { arkToWireSchema, isArkSchema } from "./schema/wire";
 import { boundRawToolArguments } from "./tool-call-arguments";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 // ============================================================================
 // Type Coercion Utilities
@@ -178,57 +188,107 @@ function tryParseLeadingJsonContainer(value: string): unknown | undefined {
 	let inString = false;
 	let escaped = false;
 
-	for (let index = 0; index < value.length; index += 1) {
-		const char = value[index];
+	{
+		let cursor = 0;
+		const spin = (index: number, budget: number): Returned<unknown | undefined> | Break | undefined => {
+			if (!(index < value.length)) return BREAK;
+			const char = value[index];
 
-		if (inString) {
-			if (escaped) {
-				escaped = false;
-				continue;
+			if (inString) {
+				if (escaped) {
+					escaped = false;
+					{
+						if (budget === 0) {
+							cursor = index + 1;
+							return;
+						}
+						return spin(index + 1, budget - 1);
+					}
+				}
+				if (char === "\\") {
+					escaped = true;
+					{
+						if (budget === 0) {
+							cursor = index + 1;
+							return;
+						}
+						return spin(index + 1, budget - 1);
+					}
+				}
+				if (char === '"') inString = false;
+				{
+					if (budget === 0) {
+						cursor = index + 1;
+						return;
+					}
+					return spin(index + 1, budget - 1);
+				}
 			}
-			if (char === "\\") {
-				escaped = true;
-				continue;
+
+			if (char === '"') {
+				inString = true;
+				{
+					if (budget === 0) {
+						cursor = index + 1;
+						return;
+					}
+					return spin(index + 1, budget - 1);
+				}
 			}
-			if (char === '"') inString = false;
-			continue;
-		}
 
-		if (char === '"') {
-			inString = true;
-			continue;
-		}
-
-		if (char === firstChar) {
-			depth += 1;
-			continue;
-		}
-
-		if (char !== closingChar) continue;
-		depth -= 1;
-		if (depth !== 0) continue;
-
-		const prefix = value.slice(0, index + 1);
-		try {
-			return JSON.parse(prefix) as unknown;
-		} catch {
-			// LLMs sometimes emit literal `\n` or `\t` between JSON tokens
-			// (e.g. `[{...}\n]`). Convert these to real whitespace and retry.
-			const cleaned = cleanLiteralEscapes(prefix);
-			if (cleaned !== prefix) {
-				try {
-					return JSON.parse(cleaned) as unknown;
-				} catch {}
+			if (char === firstChar) {
+				depth += 1;
+				{
+					if (budget === 0) {
+						cursor = index + 1;
+						return;
+					}
+					return spin(index + 1, budget - 1);
+				}
 			}
-			// Try escaping raw control chars that appear inside string literals.
-			const escapedControls = escapeRawControlsInJsonStrings(prefix);
-			if (escapedControls !== prefix) {
-				try {
-					return JSON.parse(escapedControls) as unknown;
-				} catch {}
+
+			if (char !== closingChar) {
+				if (budget === 0) {
+					cursor = index + 1;
+					return;
+				}
+				return spin(index + 1, budget - 1);
 			}
-			// Also try single-char healing on the extracted prefix.
-			return tryHealMalformedJson(prefix);
+			depth -= 1;
+			if (depth !== 0) {
+				if (budget === 0) {
+					cursor = index + 1;
+					return;
+				}
+				return spin(index + 1, budget - 1);
+			}
+
+			const prefix = value.slice(0, index + 1);
+			try {
+				return returning(JSON.parse(prefix) as unknown);
+			} catch {
+				// LLMs sometimes emit literal `\n` or `\t` between JSON tokens
+				// (e.g. `[{...}\n]`). Convert these to real whitespace and retry.
+				const cleaned = cleanLiteralEscapes(prefix);
+				if (cleaned !== prefix) {
+					try {
+						return returning(JSON.parse(cleaned) as unknown);
+					} catch {}
+				}
+				// Try escaping raw control chars that appear inside string literals.
+				const escapedControls = escapeRawControlsInJsonStrings(prefix);
+				if (escapedControls !== prefix) {
+					try {
+						return returning(JSON.parse(escapedControls) as unknown);
+					} catch {}
+				}
+				// Also try single-char healing on the extracted prefix.
+				return returning(tryHealMalformedJson(prefix));
+			}
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 	}
 
@@ -244,36 +304,42 @@ function cleanLiteralEscapes(value: string): string {
 	let result = "";
 	let inString = false;
 	let i = 0;
-	while (i < value.length) {
-		const ch = value[i];
-		if (inString) {
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(i < value.length)) return BREAK;
+			const ch = value[i];
+			if (inString) {
+				if (ch === "\\" && i + 1 < value.length) {
+					result += ch + value[i + 1];
+					i += 2;
+					return budget2 === 0 ? undefined : spin2(budget2 - 1);
+				}
+				if (ch === '"') inString = false;
+				result += ch;
+				i += 1;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			}
+			if (ch === '"') {
+				inString = true;
+				result += ch;
+				i += 1;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			}
+			// Outside a string: replace literal \n, \t, \r with whitespace
 			if (ch === "\\" && i + 1 < value.length) {
-				result += ch + value[i + 1];
-				i += 2;
-				continue;
+				const next = value[i + 1];
+				if (next === "n" || next === "t" || next === "r") {
+					result += " ";
+					i += 2;
+					return budget2 === 0 ? undefined : spin2(budget2 - 1);
+				}
 			}
-			if (ch === '"') inString = false;
 			result += ch;
 			i += 1;
-			continue;
-		}
-		if (ch === '"') {
-			inString = true;
-			result += ch;
-			i += 1;
-			continue;
-		}
-		// Outside a string: replace literal \n, \t, \r with whitespace
-		if (ch === "\\" && i + 1 < value.length) {
-			const next = value[i + 1];
-			if (next === "n" || next === "t" || next === "r") {
-				result += " ";
-				i += 2;
-				continue;
-			}
-		}
-		result += ch;
-		i += 1;
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	return result;
 }
@@ -292,55 +358,96 @@ function escapeRawControlsInJsonStrings(value: string): string {
 	let inString = false;
 	let escaped = false;
 	let changed = false;
-	for (let i = 0; i < value.length; i += 1) {
-		const ch = value[i];
-		if (inString) {
-			if (escaped) {
+	{
+		let cursor2 = 0;
+		const spin3 = (i: number, budget3: number): Break | undefined => {
+			if (!(i < value.length)) return BREAK;
+			const ch = value[i];
+			if (inString) {
+				if (escaped) {
+					result += ch;
+					escaped = false;
+					{
+						if (budget3 === 0) {
+							cursor2 = i + 1;
+							return;
+						}
+						return spin3(i + 1, budget3 - 1);
+					}
+				}
+				if (ch === "\\") {
+					result += ch;
+					escaped = true;
+					{
+						if (budget3 === 0) {
+							cursor2 = i + 1;
+							return;
+						}
+						return spin3(i + 1, budget3 - 1);
+					}
+				}
+				if (ch === '"') {
+					result += ch;
+					inString = false;
+					{
+						if (budget3 === 0) {
+							cursor2 = i + 1;
+							return;
+						}
+						return spin3(i + 1, budget3 - 1);
+					}
+				}
+				const code = ch.charCodeAt(0);
+				if (code < 0x20) {
+					changed = true;
+					switch (ch) {
+						case "\n":
+							result += "\\n";
+							break;
+						case "\r":
+							result += "\\r";
+							break;
+						case "\t":
+							result += "\\t";
+							break;
+						case "\b":
+							result += "\\b";
+							break;
+						case "\f":
+							result += "\\f";
+							break;
+						default:
+							result += `\\u${code.toString(16).padStart(4, "0")}`;
+					}
+					{
+						if (budget3 === 0) {
+							cursor2 = i + 1;
+							return;
+						}
+						return spin3(i + 1, budget3 - 1);
+					}
+				}
 				result += ch;
-				escaped = false;
-				continue;
-			}
-			if (ch === "\\") {
-				result += ch;
-				escaped = true;
-				continue;
+				{
+					if (budget3 === 0) {
+						cursor2 = i + 1;
+						return;
+					}
+					return spin3(i + 1, budget3 - 1);
+				}
 			}
 			if (ch === '"') {
-				result += ch;
-				inString = false;
-				continue;
-			}
-			const code = ch.charCodeAt(0);
-			if (code < 0x20) {
-				changed = true;
-				switch (ch) {
-					case "\n":
-						result += "\\n";
-						break;
-					case "\r":
-						result += "\\r";
-						break;
-					case "\t":
-						result += "\\t";
-						break;
-					case "\b":
-						result += "\\b";
-						break;
-					case "\f":
-						result += "\\f";
-						break;
-					default:
-						result += `\\u${code.toString(16).padStart(4, "0")}`;
-				}
-				continue;
+				inString = true;
 			}
 			result += ch;
-			continue;
-		}
-		if (ch === '"') {
-			inString = true;
-		}
-		result += ch;
+
+			if (budget3 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin3(i + 1, budget3 - 1);
+		};
+		unfold(() => spin3(cursor2, 64));
 	}
 	return changed ? result : value;
 }
@@ -370,22 +477,53 @@ function tryHealMalformedJson(value: string): unknown | undefined {
 	const tailStart = Math.max(0, value.length - (MAX_HEAL_DISTANCE * 2 + 1));
 
 	// Strategy 1: remove a single character from the tail
-	for (let i = tailStart; i < value.length; i += 1) {
-		const candidate = value.slice(0, i) + value.slice(i + 1);
-		try {
-			return JSON.parse(candidate) as unknown;
-		} catch {}
+	{
+		let cursor3 = tailStart;
+		const spin4 = (i: number, budget4: number): Returned<unknown | undefined> | Break | undefined => {
+			if (!(i < value.length)) return BREAK;
+			const candidate = value.slice(0, i) + value.slice(i + 1);
+			try {
+				return returning(JSON.parse(candidate) as unknown);
+			} catch {}
+
+			if (budget4 === 0) {
+				cursor3 = i + 1;
+				return;
+			}
+			return spin4(i + 1, budget4 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin4(cursor3, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
 	}
 
 	// Strategy 2: replace a single character in the tail with each bracket type
-	for (let i = tailStart; i < value.length; i += 1) {
-		const original = value[i];
-		for (const replacement of BRACKET_CHARS) {
-			if (replacement === original) continue;
-			const candidate = value.slice(0, i) + replacement + value.slice(i + 1);
-			try {
-				return JSON.parse(candidate) as unknown;
-			} catch {}
+	{
+		let cursor4 = tailStart;
+		const spin5 = (i: number, budget5: number): Returned<unknown | undefined> | Break | undefined => {
+			if (!(i < value.length)) return BREAK;
+			const original = value[i];
+			{
+				const walked2 = firstKernel(BRACKET_CHARS, (replacement): Returned<unknown | undefined> | undefined => {
+					if (replacement === original) return;
+					const candidate = value.slice(0, i) + replacement + value.slice(i + 1);
+					try {
+						return returning(JSON.parse(candidate) as unknown);
+					} catch {}
+				});
+				if (walked2) return walked2;
+			}
+
+			if (budget5 === 0) {
+				cursor4 = i + 1;
+				return;
+			}
+			return spin5(i + 1, budget5 - 1);
+		};
+		{
+			const walked3 = unfold(() => spin5(cursor4, 64));
+			if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
 		}
 	}
 
@@ -536,16 +674,19 @@ function getValueAtPointer(root: unknown, pointer: string): unknown {
 	const segments = decodeJsonPointer(pointer);
 	let current: unknown = root;
 
-	for (const segment of segments) {
-		if (current === null || current === undefined) return undefined;
-		if (Array.isArray(current)) {
-			const index = Number(segment);
-			if (!Number.isInteger(index)) return undefined;
-			current = current[index];
-			continue;
-		}
-		if (typeof current !== "object") return undefined;
-		current = (current as Record<string, unknown>)[segment];
+	{
+		const walked4 = firstKernel(segments, (segment): Returned<unknown> | undefined => {
+			if (current === null || current === undefined) return returning(undefined);
+			if (Array.isArray(current)) {
+				const index = Number(segment);
+				if (!Number.isInteger(index)) return returning(undefined);
+				current = current[index];
+				return;
+			}
+			if (typeof current !== "object") return returning(undefined);
+			current = (current as Record<string, unknown>)[segment];
+		});
+		if (walked4) return walked4.value;
 	}
 
 	return current;
@@ -562,17 +703,37 @@ function setValueAtPointer(root: unknown, pointer: string, value: unknown): unkn
 	let current: unknown = root;
 
 	// Navigate to the parent of the target location
-	for (let index = 0; index < segments.length - 1; index += 1) {
-		const segment = segments[index];
-		if (current === null || current === undefined) return root;
-		if (Array.isArray(current)) {
-			const arrayIndex = Number(segment);
-			if (!Number.isInteger(arrayIndex)) return root;
-			current = current[arrayIndex];
-			continue;
+	{
+		let cursor5 = 0;
+		const spin6 = (index: number, budget6: number): Returned<unknown> | Break | undefined => {
+			if (!(index < segments.length - 1)) return BREAK;
+			const segment = segments[index];
+			if (current === null || current === undefined) return returning(root);
+			if (Array.isArray(current)) {
+				const arrayIndex = Number(segment);
+				if (!Number.isInteger(arrayIndex)) return returning(root);
+				current = current[arrayIndex];
+				{
+					if (budget6 === 0) {
+						cursor5 = index + 1;
+						return;
+					}
+					return spin6(index + 1, budget6 - 1);
+				}
+			}
+			if (typeof current !== "object") return returning(root);
+			current = (current as Record<string, unknown>)[segment];
+
+			if (budget6 === 0) {
+				cursor5 = index + 1;
+				return;
+			}
+			return spin6(index + 1, budget6 - 1);
+		};
+		{
+			const walked5 = unfold(() => spin6(cursor5, 64));
+			if (walked5 !== undefined && walked5 !== BREAK) return walked5.value;
 		}
-		if (typeof current !== "object") return root;
-		current = (current as Record<string, unknown>)[segment];
 	}
 
 	// Set the value at the final segment
@@ -655,12 +816,12 @@ function normalizeAllOf(
 ): { value: unknown; changed: boolean } {
 	let changed = false;
 	let nextValue = value;
-	for (const branch of branches) {
+	each(branches, branch => {
 		const normalized = normalize(branch, nextValue);
-		if (!normalized.changed) continue;
+		if (!normalized.changed) return;
 		nextValue = normalized.value;
 		changed = true;
-	}
+	});
 	return { value: nextValue, changed };
 }
 
@@ -672,14 +833,25 @@ function normalizeArrayItems(
 ): { value: unknown; changed: boolean } {
 	let changed = false;
 	let next = items;
-	for (let i = 0; i < limit; i += 1) {
-		const normalized = normalize(items[i], i);
-		if (!normalized.changed) continue;
-		if (!changed) {
-			next = [...items];
-			changed = true;
-		}
-		next[i] = normalized.value;
+	{
+		let i = 0;
+		const spin7 = (budget7: number): Break | undefined => {
+			if (!(i < limit)) return BREAK;
+			const normalized = normalize(items[i], i);
+			if (!normalized.changed) {
+				i += 1;
+				return budget7 === 0 ? undefined : spin7(budget7 - 1);
+			}
+			if (!changed) {
+				next = [...items];
+				changed = true;
+			}
+			next[i] = normalized.value;
+
+			i += 1;
+			return budget7 === 0 ? undefined : spin7(budget7 - 1);
+		};
+		unfold(() => spin7(64));
 	}
 	return { value: changed ? next : items, changed };
 }
@@ -692,16 +864,16 @@ function normalizeDeclaredProperties(
 ): { value: unknown; changed: boolean } {
 	let changed = false;
 	let next = object;
-	for (const [key, propertySchema] of Object.entries(properties)) {
-		if (!(key in next)) continue;
+	each(Object.entries(properties), ([key, propertySchema]) => {
+		if (!(key in next)) return;
 		const normalized = normalize(propertySchema, next[key]);
-		if (!normalized.changed) continue;
+		if (!normalized.changed) return;
 		if (!changed) {
 			next = { ...next };
 			changed = true;
 		}
 		next[key] = normalized.value;
-	}
+	});
 	return { value: changed ? next : object, changed };
 }
 
@@ -726,56 +898,62 @@ function normalizeOptionalNullsForSchema(
 		// alternatives. Normalize each match independently: a closed sibling can
 		// delete nullable keys and invalidate itself while a later matching branch
 		// still requires that data.
-		for (const branch of branches) {
-			if (!branchMatchesSchema(branch, value, root)) continue;
-			const normalized = normalizeOptionalNullsForSchema(
-				branch,
-				value,
-				isRoot,
-				root,
-				insideContent,
-				speculativeUnion,
-			);
-			if (
-				branchMatchesSchema(branch, normalized.value, root) &&
-				branchMatchesSchema(schemaObject, normalized.value, root)
-			) {
-				return normalized;
-			}
+		{
+			const walked6 = firstKernel(branches, (branch): Returned<{ value: unknown; changed: boolean }> | undefined => {
+				if (!branchMatchesSchema(branch, value, root)) return;
+				const normalized = normalizeOptionalNullsForSchema(
+					branch,
+					value,
+					isRoot,
+					root,
+					insideContent,
+					speculativeUnion,
+				);
+				if (
+					branchMatchesSchema(branch, normalized.value, root) &&
+					branchMatchesSchema(schemaObject, normalized.value, root)
+				) {
+					return returning(normalized);
+				}
+			});
+			if (walked6) return walked6.value;
 		}
 
 		const selectedBranch = getTagSelectedUnionBranch(branches, value);
-		for (const branch of branches) {
-			// Only unresolved ancestors restrict descendants. A failed branch
-			// with a unique discriminator is still authoritative.
-			const normalized = normalizeOptionalNullsForSchema(
-				branch,
-				value,
-				isRoot,
-				root,
-				insideContent,
-				speculativeUnion || selectedBranch !== branch,
-			);
-			if (!normalized.changed) continue;
+		{
+			const walked7 = firstKernel(branches, (branch): Returned<{ value: unknown; changed: boolean }> | undefined => {
+				// Only unresolved ancestors restrict descendants. A failed branch
+				// with a unique discriminator is still authoritative.
+				const normalized = normalizeOptionalNullsForSchema(
+					branch,
+					value,
+					isRoot,
+					root,
+					insideContent,
+					speculativeUnion || selectedBranch !== branch,
+				);
+				if (!normalized.changed) return;
 
-			const branchContext: ValidationContext = {
-				kind: "json",
-				json: branch,
-				root,
-				union: schemaObject,
-				unionBranches: branches,
-				speculativeUnion,
-			};
-			const result = validateContext(branchContext, normalized.value);
-			if (result.success && branchMatchesSchema(branch, normalized.value, root)) return normalized;
+				const branchContext: ValidationContext = {
+					kind: "json",
+					json: branch,
+					root,
+					union: schemaObject,
+					unionBranches: branches,
+					speculativeUnion,
+				};
+				const result = validateContext(branchContext, normalized.value);
+				if (result.success && branchMatchesSchema(branch, normalized.value, root)) return returning(normalized);
 
-			// Diagnose against the enclosing union to retain authoritative vs.
-			// speculative issue provenance, but normalize only this candidate's
-			// branch. Failed candidates never escape to a sibling.
-			const repaired = runCoercionPasses(branchContext, normalized.value, result, isRoot, insideContent);
-			if (repaired.result.success && branchMatchesSchema(branch, repaired.args, root)) {
-				return { value: repaired.args, changed: true };
-			}
+				// Diagnose against the enclosing union to retain authoritative vs.
+				// speculative issue provenance, but normalize only this candidate's
+				// branch. Failed candidates never escape to a sibling.
+				const repaired = runCoercionPasses(branchContext, normalized.value, result, isRoot, insideContent);
+				if (repaired.result.success && branchMatchesSchema(branch, repaired.args, root)) {
+					return returning({ value: repaired.args, changed: true });
+				}
+			});
+			if (walked7) return walked7.value;
 		}
 
 		// Never adopt a destructive repair from a branch that still rejects it.
@@ -825,8 +1003,8 @@ function normalizeOptionalNullsForSchema(
 	let changed = false;
 	let nextValue = value as Record<string, unknown>;
 
-	for (const [key, propertySchema] of Object.entries(properties)) {
-		if (!Object.hasOwn(nextValue, key)) continue;
+	each(Object.entries(properties), ([key, propertySchema]) => {
+		if (!Object.hasOwn(nextValue, key)) return;
 		const currentValue = nextValue[key];
 		const isNullish =
 			currentValue === null ||
@@ -846,9 +1024,9 @@ function normalizeOptionalNullsForSchema(
 				changed = true;
 			}
 			delete nextValue[key];
-			continue;
+			return;
 		}
-		if (isAcceptedNull && !required.has(key)) continue;
+		if (isAcceptedNull && !required.has(key)) return;
 
 		// Substitute the schema-supplied default when a required field arrives
 		// as null/"null". LLMs commonly emit null for "I have nothing to say
@@ -863,7 +1041,7 @@ function normalizeOptionalNullsForSchema(
 					changed = true;
 				}
 				nextValue[key] = structuredCloneJSON(propertyObject.default);
-				continue;
+				return;
 			}
 		}
 		const normalized = normalizeOptionalNullsForSchema(
@@ -874,14 +1052,14 @@ function normalizeOptionalNullsForSchema(
 			insideContent || Object.hasOwn(CONTENT_CARRYING_KEYS, key),
 			speculativeUnion,
 		);
-		if (!normalized.changed) continue;
+		if (!normalized.changed) return;
 
 		if (!changed) {
 			nextValue = { ...nextValue };
 			changed = true;
 		}
 		nextValue[key] = normalized.value;
-	}
+	});
 
 	// Strip unknown keys with null/"null" values when the schema forbids extras.
 	// LLMs sometimes hallucinate verbs alongside valid ones (e.g. `split: null`,
@@ -896,16 +1074,16 @@ function normalizeOptionalNullsForSchema(
 	// candidate may require the nullable data.
 	if (!isRoot && !speculativeUnion && schemaObject.additionalProperties === false) {
 		const knownKeys = new Set(Object.keys(properties));
-		for (const key of Object.keys(nextValue)) {
-			if (knownKeys.has(key)) continue;
+		each(Object.keys(nextValue), key => {
+			if (knownKeys.has(key)) return;
 			const v = nextValue[key];
-			if (v !== null && v !== "null") continue;
+			if (v !== null && v !== "null") return;
 			if (!changed) {
 				nextValue = { ...nextValue };
 				changed = true;
 			}
 			delete nextValue[key];
-		}
+		});
 	}
 
 	return { value: changed ? nextValue : value, changed };
@@ -915,9 +1093,12 @@ function resolveLocalJsonSchemaRef(root: unknown, ref: string): unknown | undefi
 	const pointer = parseLocalRefPointer(ref);
 	if (pointer === undefined) return undefined;
 	let current: unknown = root;
-	for (const token of pointer) {
-		if (current === null || typeof current !== "object") return undefined;
-		current = (current as Record<string, unknown>)[token];
+	{
+		const walked8 = firstKernel(pointer, (token): Returned<unknown | undefined> | undefined => {
+			if (current === null || typeof current !== "object") return returning(undefined);
+			current = (current as Record<string, unknown>)[token];
+		});
+		if (walked8) return walked8.value;
 	}
 	return current;
 }
@@ -945,10 +1126,13 @@ function normalizeEnumStringWhitespace(
 		if (!Array.isArray(branches)) return { value, changed: false };
 		if (branches.some(branch => branchMatchesSchema(branch, value, root))) return { value, changed: false };
 
-		for (const branch of branches) {
-			const normalized = normalizeEnumStringWhitespace(branch, value, root, refs);
-			if (!normalized.changed) continue;
-			if (branchMatchesSchema(branch, normalized.value, root)) return normalized;
+		{
+			const walked9 = firstKernel(branches, (branch): Returned<{ value: unknown; changed: boolean }> | undefined => {
+				const normalized = normalizeEnumStringWhitespace(branch, value, root, refs);
+				if (!normalized.changed) return;
+				if (branchMatchesSchema(branch, normalized.value, root)) return returning(normalized);
+			});
+			if (walked9) return walked9.value;
 		}
 		return { value, changed: false };
 	};
@@ -1064,16 +1248,30 @@ function trimIdentifierStringLeaf(input: unknown): unknown {
 	if (Array.isArray(input)) {
 		let changed = false;
 		let next = input;
-		for (let i = 0; i < input.length; i += 1) {
-			const item = input[i];
-			if (typeof item !== "string") continue;
-			const trimmed = trimTrailingLineTerminators(item);
-			if (trimmed === item) continue;
-			if (!changed) {
-				next = input.slice();
-				changed = true;
-			}
-			next[i] = trimmed;
+		{
+			let i = 0;
+			const spin8 = (budget8: number): Break | undefined => {
+				if (!(i < input.length)) return BREAK;
+				const item = input[i];
+				if (typeof item !== "string") {
+					i += 1;
+					return budget8 === 0 ? undefined : spin8(budget8 - 1);
+				}
+				const trimmed = trimTrailingLineTerminators(item);
+				if (trimmed === item) {
+					i += 1;
+					return budget8 === 0 ? undefined : spin8(budget8 - 1);
+				}
+				if (!changed) {
+					next = input.slice();
+					changed = true;
+				}
+				next[i] = trimmed;
+
+				i += 1;
+				return budget8 === 0 ? undefined : spin8(budget8 - 1);
+			};
+			unfold(() => spin8(64));
 		}
 		return changed ? next : input;
 	}
@@ -1097,22 +1295,22 @@ function normalizeIdentifierStringWhitespace(
 	const source = value as Record<string, unknown>;
 	let changed = false;
 	let out: Record<string, unknown> = source;
-	for (const [key, entry] of Object.entries(source)) {
+	each(Object.entries(source), ([key, entry]) => {
 		let nextEntry = entry;
-		if (Object.hasOwn(CONTENT_CARRYING_KEYS, key)) continue;
+		if (Object.hasOwn(CONTENT_CARRYING_KEYS, key)) return;
 		if (IDENTIFIER_STRING_KEYS.has(key)) {
 			const trimmed = trimIdentifierStringLeaf(entry);
 			if (trimmed !== entry) nextEntry = trimmed;
 		}
 		const nested = normalizeIdentifierStringWhitespace(nextEntry);
 		if (nested.changed) nextEntry = nested.value;
-		if (nextEntry === entry) continue;
+		if (nextEntry === entry) return;
 		if (!changed) {
 			out = { ...source };
 			changed = true;
 		}
 		out[key] = nextEntry;
-	}
+	});
 	return { value: changed ? out : value, changed };
 }
 
@@ -1143,17 +1341,28 @@ const MAX_KEY_DECODE_DEPTH = 3;
 function decodeDoubleEncodedKey(key: string): string | null {
 	let current = key;
 	let decoded: string | null = null;
-	for (let depth = 0; depth < MAX_KEY_DECODE_DEPTH; depth += 1) {
-		if (current.length < 2 || current[0] !== '"' || current[current.length - 1] !== '"') break;
-		let parsed: unknown;
-		try {
-			parsed = JSON.parse(current);
-		} catch {
-			break;
-		}
-		if (typeof parsed !== "string") break;
-		current = parsed;
-		decoded = current;
+	{
+		let cursor6 = 0;
+		const spin9 = (depth: number, budget9: number): Break | undefined => {
+			if (!(depth < MAX_KEY_DECODE_DEPTH)) return BREAK;
+			if (current.length < 2 || current[0] !== '"' || current[current.length - 1] !== '"') return BREAK;
+			let parsed: unknown;
+			try {
+				parsed = JSON.parse(current);
+			} catch {
+				return BREAK;
+			}
+			if (typeof parsed !== "string") return BREAK;
+			current = parsed;
+			decoded = current;
+
+			if (budget9 === 0) {
+				cursor6 = depth + 1;
+				return;
+			}
+			return spin9(depth + 1, budget9 - 1);
+		};
+		unfold(() => spin9(cursor6, 64));
 	}
 	return decoded;
 }
@@ -1173,7 +1382,7 @@ function normalizeDoubleEncodedKeys(value: unknown): { value: unknown; changed: 
 	const source = value as Record<string, unknown>;
 	let changed = false;
 	const out: Record<string, unknown> = {};
-	for (const [key, entry] of Object.entries(source)) {
+	each(Object.entries(source), ([key, entry]) => {
 		const normalizedChild = normalizeDoubleEncodedKeys(entry);
 		const nextChild = normalizedChild.changed ? normalizedChild.value : entry;
 
@@ -1197,7 +1406,7 @@ function normalizeDoubleEncodedKeys(value: unknown): { value: unknown; changed: 
 			enumerable: true,
 			configurable: true,
 		});
-	}
+	});
 
 	return { value: changed ? out : value, changed };
 }
@@ -1218,22 +1427,28 @@ function schemaAcceptsStringAndArray(schema: Record<string, unknown>): boolean {
 		return true;
 	}
 
-	for (const key of ["anyOf", "oneOf"] as const) {
-		const branches = schema[key];
-		if (!Array.isArray(branches)) continue;
-		let hasString = false;
-		let hasArray = false;
-		for (const branch of branches) {
-			if (!branch || typeof branch !== "object") continue;
-			const branchType = (branch as Record<string, unknown>).type;
-			if (branchType === "string" || (Array.isArray(branchType) && branchType.includes("string"))) {
-				hasString = true;
+	{
+		const walked11 = firstKernel(["anyOf", "oneOf"] as const, (key): Returned<boolean> | undefined => {
+			const branches = schema[key];
+			if (!Array.isArray(branches)) return;
+			let hasString = false;
+			let hasArray = false;
+			{
+				const walked10 = firstKernel(branches, (branch): Returned<boolean> | undefined => {
+					if (!branch || typeof branch !== "object") return;
+					const branchType = (branch as Record<string, unknown>).type;
+					if (branchType === "string" || (Array.isArray(branchType) && branchType.includes("string"))) {
+						hasString = true;
+					}
+					if (branchType === "array" || (Array.isArray(branchType) && branchType.includes("array"))) {
+						hasArray = true;
+					}
+					if (hasString && hasArray) return returning(true);
+				});
+				if (walked10) return walked10;
 			}
-			if (branchType === "array" || (Array.isArray(branchType) && branchType.includes("array"))) {
-				hasArray = true;
-			}
-			if (hasString && hasArray) return true;
-		}
+		});
+		if (walked11) return walked11.value;
 	}
 	return false;
 }
@@ -1250,14 +1465,20 @@ function parsedArrayMatchesArrayBranch(schema: Record<string, unknown>, value: u
 		return isJsonSchemaValueValid(schema, value);
 	}
 
-	for (const key of ["anyOf", "oneOf"] as const) {
-		const branches = schema[key];
-		if (!Array.isArray(branches)) continue;
-		const branchList: unknown[] = branches;
-		for (const branch of branchList) {
-			if (!schemaNodeAcceptsArray(branch)) continue;
-			if (isJsonSchemaValueValid(branch, value)) return true;
-		}
+	{
+		const walked13 = firstKernel(["anyOf", "oneOf"] as const, (key): Returned<boolean> | undefined => {
+			const branches = schema[key];
+			if (!Array.isArray(branches)) return;
+			const branchList: unknown[] = branches;
+			{
+				const walked12 = firstKernel(branchList, (branch): Returned<boolean> | undefined => {
+					if (!schemaNodeAcceptsArray(branch)) return;
+					if (isJsonSchemaValueValid(branch, value)) return returning(true);
+				});
+				if (walked12) return walked12;
+			}
+		});
+		if (walked13) return walked13.value;
 	}
 	return false;
 }
@@ -1369,15 +1590,15 @@ function normalizeSingleStringField(schema: unknown, value: unknown): { value: u
 	if (record[key] !== undefined) return { value, changed: false };
 	let adopted: string | undefined;
 	let ambiguous = false;
-	for (const candidate in record) {
-		if (candidate === key || !Object.hasOwn(record, candidate)) continue;
-		if (typeof record[candidate] !== "string") continue;
+	firstKernel(forInKeys(record), candidate => {
+		if (candidate === key || !Object.hasOwn(record, candidate)) return;
+		if (typeof record[candidate] !== "string") return;
 		if (adopted !== undefined) {
 			ambiguous = true;
-			break;
+			return BREAK;
 		}
 		adopted = candidate;
-	}
+	});
 	if (ambiguous || adopted === undefined) return { value, changed: false };
 	const next = { ...record, [key]: record[adopted] };
 	delete next[adopted];
@@ -1439,28 +1660,35 @@ function parseFlattenedPath(key: string): ParsedFlattenedPath | null {
 	steps.push({ kind: "prop", name: first[0], index: 0 });
 	let pos = first[0].length;
 	let sawIndex = false;
-	while (pos < key.length) {
-		if (key[pos] === ".") {
-			pos++;
-			const m = FLATTENED_IDENT_RE.exec(key.slice(pos));
-			if (!m || m[0].length === 0) return null;
-			steps.push({ kind: "prop", name: m[0], index: 0 });
-			pos += m[0].length;
-			continue;
+	{
+		const spin10 = (budget10: number): Returned<ParsedFlattenedPath | null> | Break | undefined => {
+			if (!(pos < key.length)) return BREAK;
+			if (key[pos] === ".") {
+				pos++;
+				const m = FLATTENED_IDENT_RE.exec(key.slice(pos));
+				if (!m || m[0].length === 0) return returning(null);
+				steps.push({ kind: "prop", name: m[0], index: 0 });
+				pos += m[0].length;
+				return budget10 === 0 ? undefined : spin10(budget10 - 1);
+			}
+			if (key[pos] === "[") {
+				const m = FLATTENED_INDEX_RE.exec(key.slice(pos));
+				if (!m) return returning(null);
+				const index = Number(m[1]);
+				if (!Number.isSafeInteger(index) || index < 0 || index > MAX_FLATTENED_INDEX) return returning(null);
+				steps.push({ kind: "index", index });
+				sawIndex = true;
+				pos += m[0].length;
+				return budget10 === 0 ? undefined : spin10(budget10 - 1);
+			}
+			// Any other character (lone `[foo]`, whitespace, invalid ident chars) is
+			// not a flattened array path.
+			return returning(null);
+		};
+		{
+			const walked14 = unfold(() => spin10(64));
+			if (walked14 !== undefined && walked14 !== BREAK) return walked14.value;
 		}
-		if (key[pos] === "[") {
-			const m = FLATTENED_INDEX_RE.exec(key.slice(pos));
-			if (!m) return null;
-			const index = Number(m[1]);
-			if (!Number.isSafeInteger(index) || index < 0 || index > MAX_FLATTENED_INDEX) return null;
-			steps.push({ kind: "index", index });
-			sawIndex = true;
-			pos += m[0].length;
-			continue;
-		}
-		// Any other character (lone `[foo]`, whitespace, invalid ident chars) is
-		// not a flattened array path.
-		return null;
 	}
 	if (!sawIndex) return null;
 	return { steps };
@@ -1474,47 +1702,74 @@ function parseFlattenedPath(key: string): ParsedFlattenedPath | null {
  */
 function buildFlattenedPath(root: Record<string, unknown>, steps: FlattenedPathStep[], value: unknown): boolean {
 	let node: unknown = root;
-	for (let i = 0; i < steps.length - 1; i++) {
-		const step = steps[i];
-		const nextIsArray = steps[i + 1].kind === "index";
-		if (step.kind === "prop") {
-			const obj = node as Record<string, unknown>;
-			if (obj === null || typeof obj !== "object" || Array.isArray(obj)) return false;
-			const existing = Object.hasOwn(obj, step.name!) ? obj[step.name!] : undefined;
-			let child: unknown;
-			if (existing === undefined && !Object.hasOwn(obj, step.name!)) {
+	{
+		let cursor7 = 0;
+		const spin12 = (i: number, budget11: number): Returned<boolean> | Break | undefined => {
+			if (!(i < steps.length - 1)) return BREAK;
+			const step = steps[i];
+			const nextIsArray = steps[i + 1].kind === "index";
+			if (step.kind === "prop") {
+				const obj = node as Record<string, unknown>;
+				if (obj === null || typeof obj !== "object" || Array.isArray(obj)) return returning(false);
+				const existing = Object.hasOwn(obj, step.name!) ? obj[step.name!] : undefined;
+				let child: unknown;
+				if (existing === undefined && !Object.hasOwn(obj, step.name!)) {
+					child = nextIsArray ? [] : {};
+				} else {
+					if (Array.isArray(existing) !== nextIsArray) return returning(false);
+					child = existing;
+				}
+				// `defineProperty` so a decoded `__proto__` step becomes an own property.
+				Object.defineProperty(obj, step.name!, {
+					value: child,
+					writable: true,
+					enumerable: true,
+					configurable: true,
+				});
+				node = child;
+				{
+					if (budget11 === 0) {
+						cursor7 = i + 1;
+						return;
+					}
+					return spin12(i + 1, budget11 - 1);
+				}
+			}
+			const arr = node;
+			if (!Array.isArray(arr)) return returning(false);
+			{
+				const spin11 = (budget12: number): Break | undefined => {
+					if (!(arr.length <= step.index)) return BREAK;
+					arr.push(undefined);
+					return budget12 === 0 ? undefined : spin11(budget12 - 1);
+				};
+				unfold(() => spin11(64));
+			}
+			let child = arr[step.index];
+			if (child === undefined) {
 				child = nextIsArray ? [] : {};
+				arr[step.index] = child;
 			} else {
-				if (Array.isArray(existing) !== nextIsArray) return false;
-				child = existing;
+				if (Array.isArray(child)) {
+					if (!nextIsArray) return returning(false);
+				} else if (typeof child !== "object" || child === null) {
+					return returning(false);
+				} else if (nextIsArray) {
+					return returning(false);
+				}
 			}
-			// `defineProperty` so a decoded `__proto__` step becomes an own property.
-			Object.defineProperty(obj, step.name!, {
-				value: child,
-				writable: true,
-				enumerable: true,
-				configurable: true,
-			});
 			node = child;
-			continue;
-		}
-		const arr = node;
-		if (!Array.isArray(arr)) return false;
-		while (arr.length <= step.index) arr.push(undefined);
-		let child = arr[step.index];
-		if (child === undefined) {
-			child = nextIsArray ? [] : {};
-			arr[step.index] = child;
-		} else {
-			if (Array.isArray(child)) {
-				if (!nextIsArray) return false;
-			} else if (typeof child !== "object" || child === null) {
-				return false;
-			} else if (nextIsArray) {
-				return false;
+
+			if (budget11 === 0) {
+				cursor7 = i + 1;
+				return;
 			}
+			return spin12(i + 1, budget11 - 1);
+		};
+		{
+			const walked15 = unfold(() => spin12(cursor7, 64));
+			if (walked15 !== undefined && walked15 !== BREAK) return walked15.value;
 		}
-		node = child;
 	}
 	const last = steps[steps.length - 1];
 	if (last.kind === "prop") {
@@ -1529,7 +1784,14 @@ function buildFlattenedPath(root: Record<string, unknown>, steps: FlattenedPathS
 	} else {
 		const arr = node;
 		if (!Array.isArray(arr)) return false;
-		while (arr.length <= last.index) arr.push(undefined);
+		{
+			const spin13 = (budget13: number): Break | undefined => {
+				if (!(arr.length <= last.index)) return BREAK;
+				arr.push(undefined);
+				return budget13 === 0 ? undefined : spin13(budget13 - 1);
+			};
+			unfold(() => spin13(64));
+		}
 		arr[last.index] = value;
 	}
 	return true;
@@ -1544,19 +1806,25 @@ function normalizeFlattenedArrayProperties(value: unknown): { value: unknown; ch
 	const source = value as Record<string, unknown>;
 	const out: Record<string, unknown> = {};
 	let changed = false;
-	for (const [key, entry] of Object.entries(source)) {
-		const parsed = parseFlattenedPath(key);
-		if (!parsed) {
-			// Preserve non-flattened sibling keys. A plain key colliding with an
-			// already-built path is ambiguous — bail to the safer failure path so
-			// genuine schema mistakes still surface.
-			if (Object.hasOwn(out, key)) return { value, changed: false };
-			Object.defineProperty(out, key, { value: entry, writable: true, enumerable: true, configurable: true });
-			continue;
-		}
-		if (entry === undefined) continue;
-		if (!buildFlattenedPath(out, parsed.steps, entry)) return { value, changed: false };
-		changed = true;
+	{
+		const walked16 = firstKernel(
+			Object.entries(source),
+			([key, entry]): Returned<{ value: unknown; changed: boolean }> | undefined => {
+				const parsed = parseFlattenedPath(key);
+				if (!parsed) {
+					// Preserve non-flattened sibling keys. A plain key colliding with an
+					// already-built path is ambiguous — bail to the safer failure path so
+					// genuine schema mistakes still surface.
+					if (Object.hasOwn(out, key)) return returning({ value, changed: false });
+					Object.defineProperty(out, key, { value: entry, writable: true, enumerable: true, configurable: true });
+					return;
+				}
+				if (entry === undefined) return;
+				if (!buildFlattenedPath(out, parsed.steps, entry)) return returning({ value, changed: false });
+				changed = true;
+			},
+		);
+		if (walked16) return walked16.value;
 	}
 	if (!changed) return { value, changed: false };
 	return { value: out, changed: true };
@@ -1605,11 +1873,11 @@ function coerceArgsFromIssues(
 	// a type coercion actually needs to write into a leaf.
 	let owned = false;
 	let nextArgs: unknown = args;
-	for (const issue of issues) {
+	each(issues, issue => {
 		// Failed union branches still contribute schema-directed type repairs.
 		// Container-to-string conversion remains enabled for string branches.
 		if (issue.keyword === "unrecognized") {
-			if (issue.unionBranch) continue;
+			if (issue.unionBranch) return;
 			if (droppedRootKeys) {
 				const segments = decodeJsonPointer(issue.instancePath);
 				const dropped = segments.length === 1 ? getValueAtPointer(nextArgs, issue.instancePath) : undefined;
@@ -1618,10 +1886,10 @@ function coerceArgsFromIssues(
 			const previous = nextArgs;
 			nextArgs = deleteValueAtPointer(nextArgs, issue.instancePath);
 			if (nextArgs !== previous) changed = true;
-			continue;
+			return;
 		}
-		if (issue.keyword !== "type") continue;
-		if (issue.expectedTypes.length === 0) continue;
+		if (issue.keyword !== "type") return;
+		if (issue.expectedTypes.length === 0) return;
 
 		const currentValue = getValueAtPointer(nextArgs, issue.instancePath);
 		const result = tryCoerceForExpectedTypes(currentValue, issue.expectedTypes, true);
@@ -1641,7 +1909,7 @@ function coerceArgsFromIssues(
 				coercedValue = [objectCoercion.changed ? objectCoercion.value : currentValue];
 			}
 		}
-		if (coercedValue === undefined) continue;
+		if (coercedValue === undefined) return;
 
 		if (!owned) {
 			nextArgs = structuredCloneJSON(nextArgs);
@@ -1649,7 +1917,7 @@ function coerceArgsFromIssues(
 			changed = true;
 		}
 		nextArgs = setValueAtPointer(nextArgs, issue.instancePath, coercedValue);
-	}
+	});
 
 	return { value: changed ? nextArgs : args, changed };
 }
@@ -1701,12 +1969,12 @@ function preserveUnknownRootFields(input: unknown, parsed: unknown): unknown {
 function restoreDroppedRootKeys(value: unknown, dropped: ReadonlyMap<string, unknown> | undefined): unknown {
 	if (!dropped || dropped.size === 0 || !isRecord(value)) return value;
 	const out: Record<string, unknown> = { ...value };
-	for (const [key, entry] of dropped) {
+	each(dropped, ([key, entry]) => {
 		// Own-property check and define: `constructor`/`__proto__` must restore as plain fields.
 		if (!Object.hasOwn(out, key)) {
 			Object.defineProperty(out, key, { value: entry, enumerable: true, writable: true, configurable: true });
 		}
-	}
+	});
 	return out;
 }
 
@@ -1786,7 +2054,14 @@ interface SpillSplit {
 
 function skipSpillWhitespace(text: string, from: number): number {
 	let at = from;
-	while (at < text.length && " \n\t\r".includes(text[at]!)) at++;
+	{
+		const spin14 = (budget14: number): Break | undefined => {
+			if (!(at < text.length && " \n\t\r".includes(text[at]!))) return BREAK;
+			at++;
+			return budget14 === 0 ? undefined : spin14(budget14 - 1);
+		};
+		unfold(() => spin14(64));
+	}
 	return at;
 }
 
@@ -1810,7 +2085,14 @@ function isSpillPairStart(text: string, at: number): boolean {
  */
 function bareSpillKeyStart(text: string, close: number): number {
 	let start = close;
-	while (start > 0 && close - start < SPILL_KEY_MAX && SPILL_KEY_CHAR.test(text[start - 1]!)) start--;
+	{
+		const spin15 = (budget15: number): Break | undefined => {
+			if (!(start > 0 && close - start < SPILL_KEY_MAX && SPILL_KEY_CHAR.test(text[start - 1]!))) return BREAK;
+			start--;
+			return budget15 === 0 ? undefined : spin15(budget15 - 1);
+		};
+		unfold(() => spin15(64));
+	}
 	if (start === close || (start > 0 && text[start - 1] !== "\n")) return -1;
 	const valueAt = skipSpillWhitespace(text, close + SPILL_KEY_CLOSE.length);
 	return text.startsWith(SPILL_VALUE_OPEN, valueAt) ? start : -1;
@@ -1828,34 +2110,47 @@ function findSpillValueEnd(text: string, from: number): { end: number; next: num
 	const close = text.indexOf(SPILL_VALUE_CLOSE, from);
 	let wrong = text.indexOf(SPILL_KEY_CLOSE, from);
 	let open = text.indexOf(SPILL_KEY_OPEN, from);
-	while (true) {
-		const candidates = [close, wrong, open].filter(index => index !== -1);
-		if (candidates.length === 0) return { end: text.length, next: text.length, bare: false };
-		const at = Math.min(...candidates);
-		if (at === close) return { end: at, next: at + SPILL_VALUE_CLOSE.length, bare: false };
-		if (at === wrong) {
-			const follow = skipSpillWhitespace(text, at + SPILL_KEY_CLOSE.length);
-			if (
-				follow >= text.length ||
-				text.startsWith(SPILL_KEY_OPEN, follow) ||
-				text.startsWith(SPILL_TOOL_CLOSE, follow)
-			) {
-				return { end: at, next: at + SPILL_KEY_CLOSE.length, bare: false };
+	{
+		const spin16 = (budget16: number): Returned<{ end: number; next: number; bare: boolean }> | undefined => {
+			const candidates = [close, wrong, open].filter(index => index !== -1);
+			if (candidates.length === 0) return returning({ end: text.length, next: text.length, bare: false });
+			const at = Math.min(...candidates);
+			if (at === close) return returning({ end: at, next: at + SPILL_VALUE_CLOSE.length, bare: false });
+			if (at === wrong) {
+				const follow = skipSpillWhitespace(text, at + SPILL_KEY_CLOSE.length);
+				if (
+					follow >= text.length ||
+					text.startsWith(SPILL_KEY_OPEN, follow) ||
+					text.startsWith(SPILL_TOOL_CLOSE, follow)
+				) {
+					return returning({ end: at, next: at + SPILL_KEY_CLOSE.length, bare: false });
+				}
+				const keyStart = bareSpillKeyStart(text, at);
+				if (keyStart !== -1)
+					return returning({ end: trimSpillEnd(text, from, keyStart), next: keyStart, bare: true });
+				wrong = text.indexOf(SPILL_KEY_CLOSE, at + 1);
+				return budget16 === 0 ? undefined : spin16(budget16 - 1);
 			}
-			const keyStart = bareSpillKeyStart(text, at);
-			if (keyStart !== -1) return { end: trimSpillEnd(text, from, keyStart), next: keyStart, bare: true };
-			wrong = text.indexOf(SPILL_KEY_CLOSE, at + 1);
-			continue;
-		}
-		if (isSpillPairStart(text, at)) return { end: trimSpillEnd(text, from, at), next: at, bare: false };
-		open = text.indexOf(SPILL_KEY_OPEN, at + 1);
+			if (isSpillPairStart(text, at)) return returning({ end: trimSpillEnd(text, from, at), next: at, bare: false });
+			open = text.indexOf(SPILL_KEY_OPEN, at + 1);
+
+			return budget16 === 0 ? undefined : spin16(budget16 - 1);
+		};
+		return unfold(() => spin16(64)).value;
 	}
 }
 
 /** `end` moved back over the whitespace separating a value from the next pair, never before `from`. */
 function trimSpillEnd(text: string, from: number, end: number): number {
 	let at = end;
-	while (at > from && " \n\t\r".includes(text[at - 1]!)) at--;
+	{
+		const spin17 = (budget17: number): Break | undefined => {
+			if (!(at > from && " \n\t\r".includes(text[at - 1]!))) return BREAK;
+			at--;
+			return budget17 === 0 ? undefined : spin17(budget17 - 1);
+		};
+		unfold(() => spin17(64));
+	}
 	return at;
 }
 
@@ -1871,25 +2166,35 @@ function parseSpilledPairs(text: string, bare = false): [string, string][] | nul
 	const pairs: [string, string][] = [];
 	let at = skipSpillWhitespace(text, 0);
 	let bareKey = bare;
-	while (at < text.length) {
-		if (text.startsWith(SPILL_TOOL_CLOSE, at)) {
-			at = skipSpillWhitespace(text, at + SPILL_TOOL_CLOSE.length);
-			return at >= text.length ? pairs : null;
+	{
+		const spin18 = (budget18: number): Returned<[string, string][] | null> | Break | undefined => {
+			if (!(at < text.length)) return BREAK;
+			{
+				if (text.startsWith(SPILL_TOOL_CLOSE, at)) {
+					at = skipSpillWhitespace(text, at + SPILL_TOOL_CLOSE.length);
+					return returning(at >= text.length ? pairs : null);
+				}
+				let keyStart = at;
+				if (text.startsWith(SPILL_KEY_OPEN, at)) keyStart += SPILL_KEY_OPEN.length;
+				else if (!bareKey) return returning(null);
+				const keyEnd = text.indexOf(SPILL_KEY_CLOSE, keyStart);
+				if (keyEnd === -1) return returning(null);
+				const key = text.slice(keyStart, keyEnd);
+				if (!SPILL_KEY_PATTERN.test(key)) return returning(null);
+				at = skipSpillWhitespace(text, keyEnd + SPILL_KEY_CLOSE.length);
+				if (!text.startsWith(SPILL_VALUE_OPEN, at)) return returning(null);
+				at += SPILL_VALUE_OPEN.length;
+				const { end, next, bare: nextBare } = findSpillValueEnd(text, at);
+				pairs.push([key, text.slice(at, end)]);
+				at = skipSpillWhitespace(text, next);
+				bareKey = nextBare;
+			}
+			return budget18 === 0 ? undefined : spin18(budget18 - 1);
+		};
+		{
+			const walked17 = unfold(() => spin18(64));
+			if (walked17 !== undefined && walked17 !== BREAK) return walked17.value;
 		}
-		let keyStart = at;
-		if (text.startsWith(SPILL_KEY_OPEN, at)) keyStart += SPILL_KEY_OPEN.length;
-		else if (!bareKey) return null;
-		const keyEnd = text.indexOf(SPILL_KEY_CLOSE, keyStart);
-		if (keyEnd === -1) return null;
-		const key = text.slice(keyStart, keyEnd);
-		if (!SPILL_KEY_PATTERN.test(key)) return null;
-		at = skipSpillWhitespace(text, keyEnd + SPILL_KEY_CLOSE.length);
-		if (!text.startsWith(SPILL_VALUE_OPEN, at)) return null;
-		at += SPILL_VALUE_OPEN.length;
-		const { end, next, bare: nextBare } = findSpillValueEnd(text, at);
-		pairs.push([key, text.slice(at, end)]);
-		at = skipSpillWhitespace(text, next);
-		bareKey = nextBare;
 	}
 	return pairs;
 }
@@ -1903,23 +2208,32 @@ function parseSpilledPairs(text: string, bare = false): [string, string][] | nul
 function splitSpilledValue(text: string): SpillSplit | null {
 	let wrong = text.indexOf(SPILL_KEY_CLOSE);
 	let open = text.indexOf(SPILL_KEY_OPEN);
-	while (wrong !== -1 || open !== -1) {
-		if (wrong !== -1 && (open === -1 || wrong < open)) {
-			const pairs = parseSpilledPairs(text.slice(wrong + SPILL_KEY_CLOSE.length));
-			if (pairs) return { head: text.slice(0, wrong), pairs };
-			const keyStart = bareSpillKeyStart(text, wrong);
-			if (keyStart !== -1) {
-				const bare = parseSpilledPairs(text.slice(keyStart), true);
-				if (bare && bare.length > 0) return { head: text.slice(0, keyStart).trimEnd(), pairs: bare };
+	{
+		const spin19 = (budget19: number): Returned<SpillSplit | null> | Break | undefined => {
+			if (!(wrong !== -1 || open !== -1)) return BREAK;
+			if (wrong !== -1 && (open === -1 || wrong < open)) {
+				const pairs = parseSpilledPairs(text.slice(wrong + SPILL_KEY_CLOSE.length));
+				if (pairs) return returning({ head: text.slice(0, wrong), pairs });
+				const keyStart = bareSpillKeyStart(text, wrong);
+				if (keyStart !== -1) {
+					const bare = parseSpilledPairs(text.slice(keyStart), true);
+					if (bare && bare.length > 0) return returning({ head: text.slice(0, keyStart).trimEnd(), pairs: bare });
+				}
+				wrong = text.indexOf(SPILL_KEY_CLOSE, wrong + 1);
+				return budget19 === 0 ? undefined : spin19(budget19 - 1);
 			}
-			wrong = text.indexOf(SPILL_KEY_CLOSE, wrong + 1);
-			continue;
+			if (isSpillPairStart(text, open)) {
+				const pairs = parseSpilledPairs(text.slice(open));
+				if (pairs && pairs.length > 0) return returning({ head: text.slice(0, open).trimEnd(), pairs });
+			}
+			open = text.indexOf(SPILL_KEY_OPEN, open + 1);
+
+			return budget19 === 0 ? undefined : spin19(budget19 - 1);
+		};
+		{
+			const walked18 = unfold(() => spin19(64));
+			if (walked18 !== undefined && walked18 !== BREAK) return walked18.value;
 		}
-		if (isSpillPairStart(text, open)) {
-			const pairs = parseSpilledPairs(text.slice(open));
-			if (pairs && pairs.length > 0) return { head: text.slice(0, open).trimEnd(), pairs };
-		}
-		open = text.indexOf(SPILL_KEY_OPEN, open + 1);
 	}
 	return null;
 }
@@ -1943,20 +2257,20 @@ function healInbandArgSpill(value: unknown): { value: unknown; changed: boolean 
 	let changed = false;
 	const out: Record<string, unknown> = { ...value };
 	const recovered: [string, string][] = [];
-	for (const key in value) {
+	each(forInKeys(value), key => {
 		const entry = value[key];
-		if (typeof entry !== "string") continue;
-		if (!entry.includes(SPILL_KEY_OPEN) && !entry.includes(SPILL_KEY_CLOSE)) continue;
+		if (typeof entry !== "string") return;
+		if (!entry.includes(SPILL_KEY_OPEN) && !entry.includes(SPILL_KEY_CLOSE)) return;
 		const split = splitSpilledValue(entry);
-		if (!split) continue;
+		if (!split) return;
 		out[key] = split.head;
 		recovered.push(...split.pairs);
 		changed = true;
-	}
+	});
 	if (!changed) return { value, changed: false };
-	for (const [key, entry] of recovered) {
+	each(recovered, ([key, entry]) => {
 		if (!(key in out)) out[key] = entry;
-	}
+	});
 	return { value: out, changed: true };
 }
 
@@ -1988,7 +2302,9 @@ function truncateArgsForError(value: unknown): unknown {
 	if (Array.isArray(value)) return value.map(truncateArgsForError);
 	if (value !== null && typeof value === "object") {
 		const out: Record<string, unknown> = {};
-		for (const [key, entry] of Object.entries(value)) out[key] = truncateArgsForError(entry);
+		each(Object.entries(value), ([key, entry]) => {
+			out[key] = truncateArgsForError(entry);
+		});
 		return out;
 	}
 	return value;
@@ -2219,84 +2535,96 @@ function runCoercionPasses(
 	let normalizedArgs = args;
 	let result = initial;
 	let changed = false;
-	for (let pass = 0; pass < MAX_COERCION_PASSES; pass += 1) {
-		if (result.success) break;
-		const coercion = coerceArgsFromIssues(normalizedArgs, result.flatIssues, droppedRootKeys);
-		let passChanged = coercion.changed;
-		normalizedArgs = coercion.value;
+	{
+		let cursor8 = 0;
+		const spin20 = (pass: number, budget20: number): Break | undefined => {
+			if (!(pass < MAX_COERCION_PASSES)) return BREAK;
+			if (result.success) return BREAK;
+			const coercion = coerceArgsFromIssues(normalizedArgs, result.flatIssues, droppedRootKeys);
+			let passChanged = coercion.changed;
+			normalizedArgs = coercion.value;
 
-		// `coerceArgsFromIssues` may have just parsed a JSON-string container at
-		// the root or a nested field, exposing double-encoded keys the initial
-		// pass could not reach. Re-unwrap before the unrecognized-key repair on
-		// the next validation pass would delete them.
-		const keyNormalizationPass = normalizeDoubleEncodedKeys(normalizedArgs);
-		if (keyNormalizationPass.changed) {
-			normalizedArgs = keyNormalizationPass.value;
-			passChanged = true;
-		}
-
-		const speculativeUnion =
-			ctx.kind === "json" &&
-			(ctx.speculativeUnion === true ||
-				(ctx.unionBranches !== undefined && getTagSelectedUnionBranch(ctx.unionBranches, normalizedArgs) !== json));
-		const nullNormalization = normalizeOptionalNullsForSchema(
-			json,
-			normalizedArgs,
-			isRoot,
-			root,
-			insideContent,
-			speculativeUnion,
-		);
-		if (nullNormalization.changed) {
-			normalizedArgs = nullNormalization.value;
-			passChanged = true;
-		}
-
-		const enumStringNormalizationPass = normalizeEnumStringWhitespace(json, normalizedArgs, root);
-		if (enumStringNormalizationPass.changed) {
-			normalizedArgs = enumStringNormalizationPass.value;
-			passChanged = true;
-		}
-
-		const identifierStringNormalizationPass = normalizeIdentifierStringWhitespace(normalizedArgs, insideContent);
-		if (identifierStringNormalizationPass.changed) {
-			normalizedArgs = identifierStringNormalizationPass.value;
-			passChanged = true;
-		}
-
-		// Re-run the union-string coercion because `coerceArgsFromIssues` may
-		// have just unwrapped a JSON-stringified object at the root or inside a
-		// nested field — exposing `string | string[]` descendants the initial
-		// pre-validation pass could not reach.
-		const stringEncodedArrayNormPass = normalizeStringEncodedArrayUnions(json, normalizedArgs);
-		if (stringEncodedArrayNormPass.changed) {
-			normalizedArgs = stringEncodedArrayNormPass.value;
-			passChanged = true;
-		}
-
-		const identifierStringNormalizationAfterArrayPass = normalizeIdentifierStringWhitespace(
-			normalizedArgs,
-			insideContent,
-		);
-		if (identifierStringNormalizationAfterArrayPass.changed) {
-			normalizedArgs = identifierStringNormalizationAfterArrayPass.value;
-			passChanged = true;
-		}
-
-		// Re-run single-string remap: `coerceArgsFromIssues` may have just
-		// unwrapped a JSON-stringified root object, exposing a mislabelled lone
-		// string field the initial pre-pass could not see.
-		if (isRoot && !(ctx.kind === "json" && ctx.union)) {
-			const singleStringNormPass = normalizeSingleStringField(json, normalizedArgs);
-			if (singleStringNormPass.changed) {
-				normalizedArgs = singleStringNormPass.value;
+			// `coerceArgsFromIssues` may have just parsed a JSON-string container at
+			// the root or a nested field, exposing double-encoded keys the initial
+			// pass could not reach. Re-unwrap before the unrecognized-key repair on
+			// the next validation pass would delete them.
+			const keyNormalizationPass = normalizeDoubleEncodedKeys(normalizedArgs);
+			if (keyNormalizationPass.changed) {
+				normalizedArgs = keyNormalizationPass.value;
 				passChanged = true;
 			}
-		}
 
-		if (!passChanged) break;
-		changed = true;
-		result = validateContext(ctx, normalizedArgs);
+			const speculativeUnion =
+				ctx.kind === "json" &&
+				(ctx.speculativeUnion === true ||
+					(ctx.unionBranches !== undefined &&
+						getTagSelectedUnionBranch(ctx.unionBranches, normalizedArgs) !== json));
+			const nullNormalization = normalizeOptionalNullsForSchema(
+				json,
+				normalizedArgs,
+				isRoot,
+				root,
+				insideContent,
+				speculativeUnion,
+			);
+			if (nullNormalization.changed) {
+				normalizedArgs = nullNormalization.value;
+				passChanged = true;
+			}
+
+			const enumStringNormalizationPass = normalizeEnumStringWhitespace(json, normalizedArgs, root);
+			if (enumStringNormalizationPass.changed) {
+				normalizedArgs = enumStringNormalizationPass.value;
+				passChanged = true;
+			}
+
+			const identifierStringNormalizationPass = normalizeIdentifierStringWhitespace(normalizedArgs, insideContent);
+			if (identifierStringNormalizationPass.changed) {
+				normalizedArgs = identifierStringNormalizationPass.value;
+				passChanged = true;
+			}
+
+			// Re-run the union-string coercion because `coerceArgsFromIssues` may
+			// have just unwrapped a JSON-stringified object at the root or inside a
+			// nested field — exposing `string | string[]` descendants the initial
+			// pre-validation pass could not reach.
+			const stringEncodedArrayNormPass = normalizeStringEncodedArrayUnions(json, normalizedArgs);
+			if (stringEncodedArrayNormPass.changed) {
+				normalizedArgs = stringEncodedArrayNormPass.value;
+				passChanged = true;
+			}
+
+			const identifierStringNormalizationAfterArrayPass = normalizeIdentifierStringWhitespace(
+				normalizedArgs,
+				insideContent,
+			);
+			if (identifierStringNormalizationAfterArrayPass.changed) {
+				normalizedArgs = identifierStringNormalizationAfterArrayPass.value;
+				passChanged = true;
+			}
+
+			// Re-run single-string remap: `coerceArgsFromIssues` may have just
+			// unwrapped a JSON-stringified root object, exposing a mislabelled lone
+			// string field the initial pre-pass could not see.
+			if (isRoot && !(ctx.kind === "json" && ctx.union)) {
+				const singleStringNormPass = normalizeSingleStringField(json, normalizedArgs);
+				if (singleStringNormPass.changed) {
+					normalizedArgs = singleStringNormPass.value;
+					passChanged = true;
+				}
+			}
+
+			if (!passChanged) return BREAK;
+			changed = true;
+			result = validateContext(ctx, normalizedArgs);
+
+			if (budget20 === 0) {
+				cursor8 = pass + 1;
+				return;
+			}
+			return spin20(pass + 1, budget20 - 1);
+		};
+		unfold(() => spin20(cursor8, 64));
 	}
 	return { args: normalizedArgs, result, changed };
 }

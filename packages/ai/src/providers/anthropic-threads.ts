@@ -48,6 +48,16 @@ import type {
 	ToolResultBlockParam,
 	ToolUseBlockParam,
 } from "./anthropic-wire";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * How long after a stored response a continue may name it. The server keeps a
@@ -386,8 +396,22 @@ function threadErrorCode(error: unknown): string | undefined {
 /** Whether `messages` appends at least one message to `held`, ignoring cache breakpoints. */
 function extendsConversation(messages: readonly MessageParam[], held: readonly MessageParam[]): boolean {
 	if (messages.length <= held.length) return false;
-	for (let index = 0; index < held.length; index++) {
-		if (!sameMessage(messages[index], held[index])) return false;
+	{
+		let cursor = 0;
+		const spin = (index: number, budget2: number): Returned<boolean> | Break | undefined => {
+			if (!(index < held.length)) return BREAK;
+			if (!sameMessage(messages[index], held[index])) return returning(false);
+
+			if (budget2 === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin(index + 1, budget2 - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return true;
 }
@@ -401,10 +425,26 @@ function sameMessage(a: MessageParam, b: MessageParam): boolean {
 		const text = soleText(a.content);
 		return text !== undefined && text === soleText(b.content);
 	}
-	if (a.content.length !== b.content.length) return false;
-	for (let index = 0; index < a.content.length; index++) {
-		if (!Bun.deepEquals(withoutCacheControl(a.content[index]), withoutCacheControl(b.content[index]))) {
-			return false;
+	const left = a.content;
+	const right = b.content;
+	if (left.length !== right.length) return false;
+	{
+		let cursor2 = 0;
+		const spin2 = (index: number, budget3: number): Returned<boolean> | Break | undefined => {
+			if (!(index < left.length)) return BREAK;
+			if (!Bun.deepEquals(withoutCacheControl(left[index]), withoutCacheControl(right[index]))) {
+				return returning(false);
+			}
+
+			if (budget3 === 0) {
+				cursor2 = index + 1;
+				return;
+			}
+			return spin2(index + 1, budget3 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin2(cursor2, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
 	}
 	return true;
@@ -419,8 +459,11 @@ function soleText(content: MessageParam["content"]): string | undefined {
 	if (content.length !== 1) return undefined;
 	const block = content[0];
 	if (block.type !== "text") return undefined;
-	for (const key in block) {
-		if (key !== "type" && key !== "text" && key !== "cache_control") return undefined;
+	{
+		const walked2 = firstKernel(forInKeys(block), (key): Returned<string | undefined> | undefined => {
+			if (key !== "type" && key !== "text" && key !== "cache_control") return returning(undefined);
+		});
+		if (walked2) return walked2.value;
 	}
 	return block.text;
 }
@@ -453,25 +496,53 @@ function continueBreakpoints(appended: MessageParam[]): MessageParam[] {
 	let template: CacheControlEphemeral | undefined;
 	let newest: [number, number] | undefined;
 	let first: [number, number] | undefined;
-	for (let m = 0; m < appended.length; m++) {
-		const content = appended[m].content;
-		if (typeof content === "string") {
-			first ??= [m, 0];
-			continue;
-		}
-		for (let b = 0; b < content.length; b++) {
-			const block = content[b];
-			if (!first && isCacheable(block)) first = [m, b];
-			if ("cache_control" in block && block.cache_control) newest = [m, b];
-			if (isCacheable(block) && block.cache_control) template = block.cache_control;
-		}
+	{
+		let cursor3 = 0;
+		const spin4 = (m: number, budget4: number): Break | undefined => {
+			if (!(m < appended.length)) return BREAK;
+			const content = appended[m].content;
+			if (typeof content === "string") {
+				first ??= [m, 0];
+				{
+					if (budget4 === 0) {
+						cursor3 = m + 1;
+						return;
+					}
+					return spin4(m + 1, budget4 - 1);
+				}
+			}
+			{
+				let cursor4 = 0;
+				const spin3 = (b: number, budget5: number): Break | undefined => {
+					if (!(b < content.length)) return BREAK;
+					const block = content[b];
+					if (!first && isCacheable(block)) first = [m, b];
+					if ("cache_control" in block && block.cache_control) newest = [m, b];
+					if (isCacheable(block) && block.cache_control) template = block.cache_control;
+
+					if (budget5 === 0) {
+						cursor4 = b + 1;
+						return;
+					}
+					return spin3(b + 1, budget5 - 1);
+				};
+				unfold(() => spin3(cursor4, 64));
+			}
+
+			if (budget4 === 0) {
+				cursor3 = m + 1;
+				return;
+			}
+			return spin4(m + 1, budget4 - 1);
+		};
+		unfold(() => spin4(cursor3, 64));
 	}
 	if (!template || !first) return appended;
 	return placeBreakpoints(
 		appended,
 		first[0],
 		template,
-		(m, b) => (m === first[0] && b === first[1]) || (newest !== undefined && m === newest[0] && b === newest[1]),
+		(m, b) => (m === first![0] && b === first![1]) || (newest !== undefined && m === newest[0] && b === newest[1]),
 	);
 }
 
@@ -481,9 +552,13 @@ const MAX_REQUEST_BREAKPOINTS = 4;
 function headBreakpoints(params: MessageCreateParamsStreaming): number {
 	let count = 0;
 	if (Array.isArray(params.system)) {
-		for (const block of params.system) if (block.cache_control) count++;
+		each(params.system, block => {
+			if (block.cache_control) count++;
+		});
 	}
-	for (const tool of params.tools ?? []) if ("cache_control" in tool && tool.cache_control) count++;
+	each(params.tools ?? [], tool => {
+		if ("cache_control" in tool && tool.cache_control) count++;
+	});
 	return count;
 }
 
@@ -532,26 +607,66 @@ function bridgeBreakpoints(params: MessageCreateParamsStreaming, storedLength: n
 	let template: CacheControlEphemeral | undefined;
 	let first: [number, number] | undefined;
 	const marks: Array<[number, number]> = [];
-	for (let m = 0; m < messages.length; m++) {
-		const content = messages[m].content;
-		if (typeof content === "string") {
-			if (m >= storedLength) first ??= [m, 0];
-			continue;
-		}
-		for (let b = 0; b < content.length; b++) {
-			const block = content[b];
-			if (m >= storedLength && !first && isCacheable(block)) first = [m, b];
-			if ("cache_control" in block && block.cache_control) {
-				marks.push([m, b]);
-				if (isCacheable(block)) template = block.cache_control;
+	{
+		let cursor5 = 0;
+		const spin6 = (m: number, budget6: number): Break | undefined => {
+			if (!(m < messages.length)) return BREAK;
+			const content = messages[m].content;
+			if (typeof content === "string") {
+				if (m >= storedLength) first ??= [m, 0];
+				{
+					if (budget6 === 0) {
+						cursor5 = m + 1;
+						return;
+					}
+					return spin6(m + 1, budget6 - 1);
+				}
 			}
-		}
+			{
+				let cursor6 = 0;
+				const spin5 = (b: number, budget7: number): Break | undefined => {
+					if (!(b < content.length)) return BREAK;
+					const block = content[b];
+					if (m >= storedLength && !first && isCacheable(block)) first = [m, b];
+					if ("cache_control" in block && block.cache_control) {
+						marks.push([m, b]);
+						if (isCacheable(block)) template = block.cache_control;
+					}
+
+					if (budget7 === 0) {
+						cursor6 = b + 1;
+						return;
+					}
+					return spin5(b + 1, budget7 - 1);
+				};
+				unfold(() => spin5(cursor6, 64));
+			}
+
+			if (budget6 === 0) {
+				cursor5 = m + 1;
+				return;
+			}
+			return spin6(m + 1, budget6 - 1);
+		};
+		unfold(() => spin6(cursor5, 64));
 	}
 	const budget = MAX_REQUEST_BREAKPOINTS - headBreakpoints(params);
 	if (!template || !first || marks.length === 0 || budget < 2) return messages;
 	const [fm, fb] = first;
 	if (marks.some(([m, b]) => m === fm && b === fb)) return messages;
 	const keep = new Set<string>([`${fm}:${fb}`]);
-	for (let i = marks.length - 1; i >= 0 && keep.size < budget; i--) keep.add(`${marks[i][0]}:${marks[i][1]}`);
+	{
+		let cursor7 = marks.length - 1;
+		const spin7 = (i: number, budget8: number): Break | undefined => {
+			if (!(i >= 0 && keep.size < budget)) return BREAK;
+			keep.add(`${marks[i][0]}:${marks[i][1]}`);
+			if (budget8 === 0) {
+				cursor7 = i - 1;
+				return;
+			}
+			return spin7(i - 1, budget8 - 1);
+		};
+		unfold(() => spin7(cursor7, 64));
+	}
 	return placeBreakpoints(messages, fm, template, (m, b) => keep.has(`${m}:${b}`));
 }

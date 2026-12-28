@@ -21,6 +21,16 @@ import type {
 	InbandScanner,
 	InbandScannerOptions,
 } from "./types";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const CODE_OPEN = "```tool_code";
 const OUTPUT_OPEN = "```tool_outputs";
@@ -73,22 +83,27 @@ export class GeminiInbandScanner implements InbandScanner {
 
 	#consume(final: boolean): InbandScanEvent[] {
 		const events: InbandScanEvent[] = [];
-		for (;;) {
-			if (this.#state === "thinking") {
-				// Always run on final so the fenced scanner flushes its held tail even
-				// when #buffer is empty (a partial close held from the previous feed).
-				this.#consumeThinking(final, events);
-				if (this.#state === "thinking") break;
-				continue;
-			}
-			if (this.#buffer.length === 0) break;
-			if (this.#state === "outside") {
-				this.#consumeOutside(final, events);
-				if (this.#state === "outside") break;
-				continue;
-			}
-			this.#consumeTool(final, events);
-			if (this.#state === "tool") break;
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (this.#state === "thinking") {
+					// Always run on final so the fenced scanner flushes its held tail even
+					// when #buffer is empty (a partial close held from the previous feed).
+					this.#consumeThinking(final, events);
+					if (this.#state === "thinking") return BREAK;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+				if (this.#buffer.length === 0) return BREAK;
+				if (this.#state === "outside") {
+					this.#consumeOutside(final, events);
+					if (this.#state === "outside") return BREAK;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+				this.#consumeTool(final, events);
+				if (this.#state === "tool") return BREAK;
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 		return events;
 	}
@@ -135,11 +150,11 @@ export class GeminiInbandScanner implements InbandScanner {
 		}
 		const body = this.#buffer.slice(0, close);
 		const rawBlock = `${CODE_OPEN}${body}${FENCE}`;
-		for (const call of parseGeminiCalls(body)) {
+		each(parseGeminiCalls(body), call => {
 			const id = mintToolCallId();
 			events.push({ type: "toolStart", id, name: call.name });
 			events.push({ type: "toolEnd", id, name: call.name, arguments: call.arguments, rawBlock });
-		}
+		});
 		this.#buffer = this.#buffer.slice(close + FENCE.length);
 		this.#state = "outside";
 	}
@@ -150,24 +165,30 @@ function parseGeminiCalls(body: string): ParsedCall[] {
 	const calls: ParsedCall[] = [];
 	let i = 0;
 	const n = body.length;
-	while (i < n) {
-		const skipped = skipPySpan(body, i);
-		if (skipped !== -1) {
-			i = skipped;
-			continue;
-		}
-		if (body[i] === "(") {
-			const name = identBefore(body, i);
-			if (name && name !== "print") {
-				const end = matchClose(body, i, "(", ")", skipPySpan);
-				if (end !== -1) {
-					calls.push({ name, arguments: parsePyArgs(body.slice(i + 1, end)) });
-					i = end + 1;
-					continue;
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(i < n)) return BREAK;
+			const skipped = skipPySpan(body, i);
+			if (skipped !== -1) {
+				i = skipped;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			}
+			if (body[i] === "(") {
+				const name = identBefore(body, i);
+				if (name && name !== "print") {
+					const end = matchClose(body, i, "(", ")", skipPySpan);
+					if (end !== -1) {
+						calls.push({ name, arguments: parsePyArgs(body.slice(i + 1, end)) });
+						i = end + 1;
+						return budget2 === 0 ? undefined : spin2(budget2 - 1);
+					}
 				}
 			}
-		}
-		i++;
+			i++;
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	return calls;
 }
@@ -175,9 +196,23 @@ function parseGeminiCalls(body: string): ParsedCall[] {
 /** Identifier immediately preceding a `(` (the callee's final name segment). */
 function identBefore(body: string, parenIndex: number): string | undefined {
 	let j = parenIndex - 1;
-	while (j >= 0 && /\s/.test(body[j]!)) j--;
+	{
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(j >= 0 && /\s/.test(body[j]!))) return BREAK;
+			j--;
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
+	}
 	const end = j + 1;
-	while (j >= 0 && /[A-Za-z0-9_]/.test(body[j]!)) j--;
+	{
+		const spin4 = (budget4: number): Break | undefined => {
+			if (!(j >= 0 && /[A-Za-z0-9_]/.test(body[j]!))) return BREAK;
+			j--;
+			return budget4 === 0 ? undefined : spin4(budget4 - 1);
+		};
+		unfold(() => spin4(64));
+	}
 	const name = body.slice(j + 1, end);
 	return /^[A-Za-z_]\w*$/.test(name) ? name : undefined;
 }
@@ -192,14 +227,23 @@ function skipString(body: string, i: number): number {
 	}
 	let j = i + 1;
 	const n = body.length;
-	while (j < n) {
-		const ch = body[j]!;
-		if (ch === "\\") {
-			j += 2;
-			continue;
+	{
+		const spin5 = (budget5: number): Returned<number> | Break | undefined => {
+			if (!(j < n)) return BREAK;
+			const ch = body[j]!;
+			if (ch === "\\") {
+				j += 2;
+				return budget5 === 0 ? undefined : spin5(budget5 - 1);
+			}
+			if (ch === quote) return returning(j + 1);
+			j++;
+
+			return budget5 === 0 ? undefined : spin5(budget5 - 1);
+		};
+		{
+			const walked = unfold(() => spin5(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
-		if (ch === quote) return j + 1;
-		j++;
 	}
 	return n;
 }
@@ -221,38 +265,44 @@ function stripComments(body: string): string {
 	let out = "";
 	let i = 0;
 	const n = body.length;
-	while (i < n) {
-		const ch = body[i]!;
-		if (ch === '"' || ch === "'") {
-			const end = skipString(body, i);
-			out += body.slice(i, end);
-			i = end;
-			continue;
-		}
-		if (ch === "#") {
-			const newline = body.indexOf("\n", i + 1);
-			if (newline === -1) break;
-			out += "\n";
-			i = newline + 1;
-			continue;
-		}
-		out += ch;
-		i++;
+	{
+		const spin6 = (budget6: number): Break | undefined => {
+			if (!(i < n)) return BREAK;
+			const ch = body[i]!;
+			if (ch === '"' || ch === "'") {
+				const end = skipString(body, i);
+				out += body.slice(i, end);
+				i = end;
+				return budget6 === 0 ? undefined : spin6(budget6 - 1);
+			}
+			if (ch === "#") {
+				const newline = body.indexOf("\n", i + 1);
+				if (newline === -1) return BREAK;
+				out += "\n";
+				i = newline + 1;
+				return budget6 === 0 ? undefined : spin6(budget6 - 1);
+			}
+			out += ch;
+			i++;
+
+			return budget6 === 0 ? undefined : spin6(budget6 - 1);
+		};
+		unfold(() => spin6(64));
 	}
 	return out;
 }
 
 function parsePyArgs(text: string): Record<string, unknown> {
 	const out: Record<string, unknown> = {};
-	for (const segment of splitTopLevel(stripComments(text), ",", skipPySpan)) {
+	each(splitTopLevel(stripComments(text), ",", skipPySpan), segment => {
 		const trimmed = segment.trim();
-		if (trimmed.length === 0) continue;
+		if (trimmed.length === 0) return;
 		const eq = topLevelIndexOf(trimmed, "=", skipPySpan);
-		if (eq === -1) continue; // positional args are not part of the convention
+		if (eq === -1) return; // positional args are not part of the convention
 		const key = trimmed.slice(0, eq).trim();
-		if (!/^[A-Za-z_]\w*$/.test(key)) continue;
+		if (!/^[A-Za-z_]\w*$/.test(key)) return;
 		out[key] = parsePyValue(trimmed.slice(eq + 1).trim());
-	}
+	});
 	return out;
 }
 
@@ -285,15 +335,15 @@ function parseList(t: string): unknown[] {
 function parseDict(t: string): Record<string, unknown> {
 	const inner = t.slice(1, t.endsWith("}") ? t.length - 1 : t.length);
 	const out: Record<string, unknown> = {};
-	for (const segment of splitTopLevel(stripComments(inner), ",", skipPySpan)) {
+	each(splitTopLevel(stripComments(inner), ",", skipPySpan), segment => {
 		const trimmed = segment.trim();
-		if (trimmed.length === 0) continue;
+		if (trimmed.length === 0) return;
 		const colon = topLevelIndexOf(trimmed, ":", skipPySpan);
-		if (colon === -1) continue;
+		if (colon === -1) return;
 		const keyRaw = trimmed.slice(0, colon).trim();
 		const key = stringPrefixLength(keyRaw) !== undefined ? decodeString(keyRaw) : keyRaw;
 		out[key] = parsePyValue(trimmed.slice(colon + 1).trim());
-	}
+	});
 	return out;
 }
 
@@ -311,14 +361,22 @@ function decodeString(t: string): string {
 }
 
 function stringPrefixLength(t: string): number | undefined {
-	for (const len of [2, 1, 0]) {
-		const prefix = t.slice(0, len).toLowerCase();
-		if (
-			(prefix === "" || prefix === "r" || prefix === "u" || prefix === "b" || prefix === "br" || prefix === "rb") &&
-			(t[len] === '"' || t[len] === "'")
-		) {
-			return len;
-		}
+	{
+		const walked1 = firstKernel([2, 1, 0], (len): Returned<number | undefined> | undefined => {
+			const prefix = t.slice(0, len).toLowerCase();
+			if (
+				(prefix === "" ||
+					prefix === "r" ||
+					prefix === "u" ||
+					prefix === "b" ||
+					prefix === "br" ||
+					prefix === "rb") &&
+				(t[len] === '"' || t[len] === "'")
+			) {
+				return returning(len);
+			}
+		});
+		if (walked1) return walked1.value;
 	}
 	return undefined;
 }
@@ -327,91 +385,97 @@ function unescapePythonString(s: string): string {
 	if (!s.includes("\\")) return s;
 	let out = "";
 	let i = 0;
-	while (i < s.length) {
-		const ch = s[i]!;
-		if (ch !== "\\") {
-			out += ch;
-			i++;
-			continue;
-		}
-		const next = s[i + 1];
-		if (next && /^[0-7]$/.test(next)) {
-			const octal = /^[0-7]{1,3}/.exec(s.slice(i + 1))![0];
-			out += String.fromCharCode(parseInt(octal, 8));
-			i += octal.length + 1;
-			continue;
-		}
-		switch (next) {
-			case "n":
-				out += "\n";
-				i += 2;
-				break;
-			case "t":
-				out += "\t";
-				i += 2;
-				break;
-			case "r":
-				out += "\r";
-				i += 2;
-				break;
-			case "\\":
-				out += "\\";
-				i += 2;
-				break;
-			case "'":
-				out += "'";
-				i += 2;
-				break;
-			case '"':
-				out += '"';
-				i += 2;
-				break;
-			case "0":
-				out += "\0";
-				i += 2;
-				break;
-			case "x": {
-				const hex = s.slice(i + 2, i + 4);
-				if (/^[0-9a-fA-F]{2}$/.test(hex)) {
-					out += String.fromCharCode(parseInt(hex, 16));
-					i += 4;
-				} else {
-					out += "x";
-					i += 2;
-				}
-				break;
+	{
+		const spin7 = (budget7: number): Break | undefined => {
+			if (!(i < s.length)) return BREAK;
+			const ch = s[i]!;
+			if (ch !== "\\") {
+				out += ch;
+				i++;
+				return budget7 === 0 ? undefined : spin7(budget7 - 1);
 			}
-			case "u": {
-				const hex = s.slice(i + 2, i + 6);
-				if (/^[0-9a-fA-F]{4}$/.test(hex)) {
-					out += String.fromCharCode(parseInt(hex, 16));
-					i += 6;
-				} else {
-					out += "u";
-					i += 2;
-				}
-				break;
+			const next = s[i + 1];
+			if (next && /^[0-7]$/.test(next)) {
+				const octal = /^[0-7]{1,3}/.exec(s.slice(i + 1))![0];
+				out += String.fromCharCode(parseInt(octal, 8));
+				i += octal.length + 1;
+				return budget7 === 0 ? undefined : spin7(budget7 - 1);
 			}
-			case "U": {
-				const hex = s.slice(i + 2, i + 10);
-				if (/^[0-9a-fA-F]{8}$/.test(hex)) {
-					out += String.fromCodePoint(parseInt(hex, 16));
-					i += 10;
-				} else {
-					out += "U";
+			switch (next) {
+				case "n":
+					out += "\n";
 					i += 2;
+					break;
+				case "t":
+					out += "\t";
+					i += 2;
+					break;
+				case "r":
+					out += "\r";
+					i += 2;
+					break;
+				case "\\":
+					out += "\\";
+					i += 2;
+					break;
+				case "'":
+					out += "'";
+					i += 2;
+					break;
+				case '"':
+					out += '"';
+					i += 2;
+					break;
+				case "0":
+					out += "\0";
+					i += 2;
+					break;
+				case "x": {
+					const hex = s.slice(i + 2, i + 4);
+					if (/^[0-9a-fA-F]{2}$/.test(hex)) {
+						out += String.fromCharCode(parseInt(hex, 16));
+						i += 4;
+					} else {
+						out += "x";
+						i += 2;
+					}
+					break;
 				}
-				break;
+				case "u": {
+					const hex = s.slice(i + 2, i + 6);
+					if (/^[0-9a-fA-F]{4}$/.test(hex)) {
+						out += String.fromCharCode(parseInt(hex, 16));
+						i += 6;
+					} else {
+						out += "u";
+						i += 2;
+					}
+					break;
+				}
+				case "U": {
+					const hex = s.slice(i + 2, i + 10);
+					if (/^[0-9a-fA-F]{8}$/.test(hex)) {
+						out += String.fromCodePoint(parseInt(hex, 16));
+						i += 10;
+					} else {
+						out += "U";
+						i += 2;
+					}
+					break;
+				}
+				case undefined:
+					out += "\\";
+					i += 1;
+					break;
+				default:
+					out += next;
+					i += 2;
+					break;
 			}
-			case undefined:
-				out += "\\";
-				i += 1;
-				break;
-			default:
-				out += next;
-				i += 2;
-				break;
-		}
+
+			return budget7 === 0 ? undefined : spin7(budget7 - 1);
+		};
+		unfold(() => spin7(64));
 	}
 	return out;
 }
@@ -421,9 +485,9 @@ function renderToolCall(call: ToolCall, _options: DialectRenderOptions = {}): st
 	// form through unescapePythonString, so pyCall's verbatim `"""` example
 	// blocks would corrupt backslash-bearing content.
 	let kwargs = "";
-	for (const key in call.arguments) {
+	each(forInKeys(call.arguments), key => {
 		kwargs += `${kwargs ? ", " : ""}${key}=${pyValue(call.arguments[key])}`;
-	}
+	});
 	return `default_api.${call.name}(${kwargs})`;
 }
 
@@ -449,33 +513,40 @@ function renderTranscript(messages: readonly Message[], options: DialectRenderOp
 	if (messages.length === 0) return "";
 	let out = "<bos>";
 	let pendingUserPreamble = "";
-	for (let i = 0; i < messages.length;) {
-		const message = messages[i]!;
-		if (message.role === "developer") {
-			pendingUserPreamble = joinUserBodies(pendingUserPreamble, messageContentText(message.content));
-			i++;
-			continue;
-		}
-		if (message.role === "user") {
-			out += geminiTurn("user", joinUserBodies(pendingUserPreamble, messageContentText(message.content)));
-			pendingUserPreamble = "";
-			i++;
-			continue;
-		}
-		if (pendingUserPreamble) {
-			out += geminiTurn("user", pendingUserPreamble);
-			pendingUserPreamble = "";
-		}
-		if (message.role === "assistant") {
-			const parts = assistantTranscriptParts(message);
-			const thinking = parts.thinking ? `${renderThinking(parts.thinking)}\n` : "";
-			out += geminiTurn("model", `${thinking}${parts.text}${renderAssistantToolCalls(parts.toolCalls, options)}`);
-			i++;
-			continue;
-		}
-		const run = collectToolResultRun(messages, i);
-		out += geminiTurn("user", renderToolResults(run.results));
-		i = run.next;
+	{
+		let i = 0;
+		const spin8 = (budget8: number): Break | undefined => {
+			if (!(i < messages.length)) return BREAK;
+			const message = messages[i]!;
+			if (message.role === "developer") {
+				pendingUserPreamble = joinUserBodies(pendingUserPreamble, messageContentText(message.content));
+				i++;
+				return budget8 === 0 ? undefined : spin8(budget8 - 1);
+			}
+			if (message.role === "user") {
+				out += geminiTurn("user", joinUserBodies(pendingUserPreamble, messageContentText(message.content)));
+				pendingUserPreamble = "";
+				i++;
+				return budget8 === 0 ? undefined : spin8(budget8 - 1);
+			}
+			if (pendingUserPreamble) {
+				out += geminiTurn("user", pendingUserPreamble);
+				pendingUserPreamble = "";
+			}
+			if (message.role === "assistant") {
+				const parts = assistantTranscriptParts(message);
+				const thinking = parts.thinking ? `${renderThinking(parts.thinking)}\n` : "";
+				out += geminiTurn("model", `${thinking}${parts.text}${renderAssistantToolCalls(parts.toolCalls, options)}`);
+				i++;
+				return budget8 === 0 ? undefined : spin8(budget8 - 1);
+			}
+			const run = collectToolResultRun(messages, i);
+			out += geminiTurn("user", renderToolResults(run.results));
+			i = run.next;
+
+			return budget8 === 0 ? undefined : spin8(budget8 - 1);
+		};
+		unfold(() => spin8(64));
 	}
 	if (pendingUserPreamble) out += geminiTurn("user", pendingUserPreamble);
 	return out;

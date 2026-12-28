@@ -12,6 +12,8 @@
  * only AWS's own regional host is re-pointed at the resolved region. SigV4 unaffected.
  */
 
+import { emit } from "@oh-my-pi/pi-continuum/generate";
+import { emitLast, mapStream } from "@oh-my-pi/pi-utils/stream";
 import { outputFitHeadway } from "@oh-my-pi/pi-catalog/compat/output-limits";
 import type { StandardEffort } from "@oh-my-pi/pi-catalog/effort";
 import { mapEffortToAnthropicAdaptiveEffort, requireSupportedEffort } from "@oh-my-pi/pi-catalog/model-thinking";
@@ -54,7 +56,7 @@ import { armPreResponseTimeout, getStreamFirstEventTimeoutMs, getStreamIdleTimeo
 import { toolWireSchema } from "../utils/schema/wire";
 import { notifyProviderRetry } from "../utils/retry-wait";
 import { invalidateAwsCredentialCache, resolveAwsCredentials } from "./aws-credentials";
-import { decodeEventStream } from "./aws-eventstream";
+import { decodeEventStream, type EventStreamMessage } from "./aws-eventstream";
 import { signRequest } from "./aws-sigv4";
 import { logDroppedThinking, streamBedrockAnthropicCompaction } from "./anthropic";
 import type { AnthropicMessagesClientLike, AnthropicRequestOptions } from "./anthropic-client";
@@ -67,6 +69,17 @@ import { isBedrockRequestMetadataValue } from "./bedrock-request-metadata";
 import { transformMessages } from "./transform-messages";
 import { flattenFallbackMediaBlocks } from "./vision-guard";
 import { failStream, finishStream } from "./assistant-stream";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forAwait,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Headers SigV4 generates for itself. A caller cannot be allowed to supply these:
@@ -235,13 +248,13 @@ async function sendBedrockRequest(
 	// SigV4 signs as one value while fetch joins both into a single comma-joined
 	// wire header, so AWS validates different bytes than were signed.
 	const callerHeaders: Record<string, string> = {};
-	for (const source of [model.headers, options.headers]) {
-		for (const [name, value] of Object.entries(source ?? {})) {
+	each([model.headers, options.headers], source => {
+		each(Object.entries(source ?? {}), ([name, value]) => {
 			const field = name.toLowerCase();
-			if (SIGNER_OWNED_HEADERS.has(field) || BEDROCK_RESERVED_HEADERS.has(field)) continue;
+			if (SIGNER_OWNED_HEADERS.has(field) || BEDROCK_RESERVED_HEADERS.has(field)) return;
 			callerHeaders[field] = value;
-		}
-	}
+		});
+	});
 	// SigV4 never signs `user-agent` (UNSIGNABLE in aws-sigv4.ts), so this default
 	// cannot break the signature. Without it Bun's fetch sends `Bun/<version>`,
 	// and that is what CloudTrail records for every request.
@@ -492,9 +505,9 @@ function flushRedactedContent(block: RedactedBlock): void {
 
 /** Flushes every encrypted reasoning block's accumulated payload. */
 function finalizeRedactedReasoning(blocks: Block[]): void {
-	for (const block of blocks) {
+	each(blocks, block => {
 		if (block.type === "redactedThinking") flushRedactedContent(block);
-	}
+	});
 }
 
 /**
@@ -637,7 +650,7 @@ function sanitizeRequestMetadata(raw: unknown): Record<string, string> | undefin
 	const out: Record<string, string> = {};
 	const dropped: string[] = [];
 	let kept = 0;
-	for (const [key, value] of Object.entries(raw)) {
+	each(Object.entries(raw), ([key, value]) => {
 		if (
 			typeof value !== "string" ||
 			key.length < 1 ||
@@ -646,11 +659,11 @@ function sanitizeRequestMetadata(raw: unknown): Record<string, string> | undefin
 			kept >= REQUEST_METADATA_MAX_ENTRIES
 		) {
 			dropped.push(key);
-			continue;
+			return;
 		}
 		out[key] = value;
 		kept++;
-	}
+	});
 	if (dropped.length > 0) logger.warn("Bedrock requestMetadata entries dropped", { keys: dropped });
 	return kept > 0 ? out : undefined;
 }
@@ -677,60 +690,64 @@ function isAnthropicStreamEvent(value: unknown): value is RawMessageStreamEvent 
  * `chunk` frames (base64 event JSON). Exception frames throw with the status
  * their AWS shape maps to; a stream that ends before `message_stop` is truncated.
  */
-async function* decodeBedrockAnthropicEvents(
-	body: ReadableStream<Uint8Array>,
-): AsyncGenerator<BedrockAnthropicStreamEvent> {
-	for await (const frame of decodeEventStream(body)) {
-		const messageType = frame.headers[":message-type"];
-		if (messageType === "exception") {
-			const code = frame.headers[":exception-type"] || "Exception";
-			const payload = safeParsePayload(frame.payload);
-			const message =
-				isRecord(payload) && typeof payload.message === "string"
-					? payload.message
-					: PAYLOAD_DECODER.decode(frame.payload);
-			throw new AIError.BedrockApiError(`${code}: ${message}`, bedrockStreamExceptionStatus(code), { code });
-		}
-		if (messageType === "error") {
-			const code = frame.headers[":error-code"] || "UnknownError";
-			const message = frame.headers[":error-message"] || PAYLOAD_DECODER.decode(frame.payload);
-			throw new AIError.BedrockApiError(`${code}: ${message}`, bedrockStreamExceptionStatus(code), { code });
-		}
-		const eventType = frame.headers[":event-type"];
-		if (messageType !== "event") continue;
-		if (eventType === "ping") {
-			yield { type: "ping" };
-			continue;
-		}
-		if (eventType !== "chunk") continue;
-		const chunk = safeParsePayload(frame.payload);
-		if (!isRecord(chunk) || typeof chunk.bytes !== "string") {
-			throw new AIError.AnthropicStreamEnvelopeError(
-				"Bedrock stream chunk did not contain encoded Anthropic event bytes",
-			);
-		}
-		let event: unknown;
-		try {
-			event = JSON.parse(PAYLOAD_DECODER.decode(Buffer.from(chunk.bytes, "base64")));
-		} catch (error) {
-			throw new AIError.AnthropicStreamEnvelopeError(
-				`Bedrock stream chunk contained invalid Anthropic event JSON: ${error instanceof Error ? error.message : String(error)}`,
-			);
-		}
-		if (isRecord(event) && event.type === "ping") {
-			yield { type: "ping" };
-			continue;
-		}
-		if (!isRecord(event) || typeof event.type !== "string") {
-			throw new AIError.AnthropicStreamEnvelopeError(
-				"Bedrock stream chunk contained an invalid Anthropic event envelope",
-			);
-		}
-		if (!isAnthropicStreamEvent(event)) continue;
-		yield event;
-		if (event.type === "message_stop") return;
-	}
-	throw new AIError.AnthropicStreamEnvelopeError("Bedrock InvokeModelWithResponseStream ended before message_stop");
+function decodeBedrockAnthropicEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<BedrockAnthropicStreamEvent> {
+	return mapStream<EventStreamMessage, BedrockAnthropicStreamEvent>(
+		decodeEventStream(body),
+		frame => {
+			const messageType = frame.headers[":message-type"];
+			if (messageType === "exception") {
+				const code = frame.headers[":exception-type"] || "Exception";
+				const payload = safeParsePayload(frame.payload);
+				const message =
+					isRecord(payload) && typeof payload.message === "string"
+						? payload.message
+						: PAYLOAD_DECODER.decode(frame.payload);
+				throw new AIError.BedrockApiError(`${code}: ${message}`, bedrockStreamExceptionStatus(code), { code });
+			}
+			if (messageType === "error") {
+				const code = frame.headers[":error-code"] || "UnknownError";
+				const message = frame.headers[":error-message"] || PAYLOAD_DECODER.decode(frame.payload);
+				throw new AIError.BedrockApiError(`${code}: ${message}`, bedrockStreamExceptionStatus(code), { code });
+			}
+			const eventType = frame.headers[":event-type"];
+			if (messageType !== "event") return undefined;
+			if (eventType === "ping") {
+				return emit<BedrockAnthropicStreamEvent>({ type: "ping" });
+			}
+			if (eventType !== "chunk") return undefined;
+			const chunk = safeParsePayload(frame.payload);
+			if (!isRecord(chunk) || typeof chunk.bytes !== "string") {
+				throw new AIError.AnthropicStreamEnvelopeError(
+					"Bedrock stream chunk did not contain encoded Anthropic event bytes",
+				);
+			}
+			let event: unknown;
+			try {
+				event = JSON.parse(PAYLOAD_DECODER.decode(Buffer.from(chunk.bytes, "base64")));
+			} catch (error) {
+				throw new AIError.AnthropicStreamEnvelopeError(
+					`Bedrock stream chunk contained invalid Anthropic event JSON: ${error instanceof Error ? error.message : String(error)}`,
+				);
+			}
+			if (isRecord(event) && event.type === "ping") {
+				return emit<BedrockAnthropicStreamEvent>({ type: "ping" });
+			}
+			if (!isRecord(event) || typeof event.type !== "string") {
+				throw new AIError.AnthropicStreamEnvelopeError(
+					"Bedrock stream chunk contained an invalid Anthropic event envelope",
+				);
+			}
+			if (!isAnthropicStreamEvent(event)) return undefined;
+			return event.type === "message_stop" ? emitLast(event) : emit(event);
+		},
+		{
+			drained: () => {
+				throw new AIError.AnthropicStreamEnvelopeError(
+					"Bedrock InvokeModelWithResponseStream ended before message_stop",
+				);
+			},
+		},
+	);
 }
 
 async function prepareBedrockAnthropicCompactionRequest(
@@ -988,8 +1005,8 @@ export const streamBedrock: StreamFunction<"bedrock-converse-stream"> = (
 			sentMaxTokens = commandInput.inferenceConfig?.maxTokens;
 
 			let prefixBindingRetryAttempted = false;
-			let response: Response;
-			while (true) {
+			let response!: Response;
+			await unfoldAsync(async () => {
 				rawRequestDump = {
 					provider: model.provider,
 					api: output.api,
@@ -999,7 +1016,7 @@ export const streamBedrock: StreamFunction<"bedrock-converse-stream"> = (
 					body: commandInput,
 				};
 				({ response } = await sendBedrockRequest(model, options, region, base, commandInput, "converse-stream"));
-				if (response.ok) break;
+				if (response.ok) return BREAK;
 				if (!bearerToken && (response.status === 401 || response.status === 403)) {
 					// Stale cached credentials (e.g. rotated session keys in ~/.aws/credentials) —
 					// drop the cache entry so the next attempt re-resolves from scratch.
@@ -1022,17 +1039,17 @@ export const streamBedrock: StreamFunction<"bedrock-converse-stream"> = (
 						...commandInput,
 						messages: dropBedrockReasoningContent(commandInput.messages),
 					};
-					continue;
+					return;
 				}
 				throw new AIError.BedrockApiError(errorMessage, response.status, {
 					headers: response.headers,
 				});
-			}
+			});
 			if (!response.body) throw new AIError.BedrockApiError("Bedrock response has no body", response.status);
 
 			let sawMessageStop = false;
 			// Track first event for the abort/diagnostic path (currently informational).
-			for await (const message of decodeEventStream(response.body)) {
+			await forAwait(decodeEventStream(response.body), async message => {
 				const messageType = message.headers[":message-type"];
 				const eventType = message.headers[":event-type"];
 
@@ -1052,10 +1069,10 @@ export const streamBedrock: StreamFunction<"bedrock-converse-stream"> = (
 						code,
 					});
 				}
-				if (messageType !== "event") continue;
+				if (messageType !== "event") return;
 
 				const payload = safeParsePayload(message.payload);
-				if (!payload) continue;
+				if (!payload) return;
 
 				switch (eventType) {
 					case "messageStart": {
@@ -1145,7 +1162,7 @@ export const streamBedrock: StreamFunction<"bedrock-converse-stream"> = (
 						// Unknown event types (Bedrock may add new ones) — ignore.
 						break;
 				}
-			}
+			});
 
 			if (options.signal?.aborted) throw new AIError.AbortError();
 
@@ -1165,21 +1182,32 @@ export const streamBedrock: StreamFunction<"bedrock-converse-stream"> = (
 				throw new AIError.BedrockApiError(output.errorMessage ?? "An unknown error occurred", 0);
 			}
 
-			for (const [contentBlockIndex, index] of contentIndexByBlockIndex) {
+			each(contentIndexByBlockIndex, ([contentBlockIndex, index]) => {
 				const block = blocks[index];
 				if (block?.type === "toolCall" && block[kStreamingPartialJson] !== undefined) {
 					handleContentBlockStop({ contentBlockIndex }, blocks, contentIndexByBlockIndex, output, stream);
 				}
-			}
+			});
 			finalizeRedactedReasoning(blocks);
 			finishStream(stream, output, output.stopReason, startTime, firstTokenTime);
 		} catch (error) {
-			for (let i = blocks.length - 1; i >= 0; i--) {
-				const block = blocks[i];
-				if (block?.type === "toolCall") clearStreamingPartialJson(block);
-				// A partially streamed encrypted payload cannot be replayed as a
-				// complete reasoning block; drop it with the rest of the aborted turn.
-				else if (block?.type === "redactedThinking") blocks.splice(i, 1);
+			{
+				let cursor = blocks.length - 1;
+				const spin = (i: number, budget2: number): Break | undefined => {
+					if (!(i >= 0)) return BREAK;
+					const block = blocks[i];
+					if (block?.type === "toolCall") clearStreamingPartialJson(block);
+					// A partially streamed encrypted payload cannot be replayed as a
+					// complete reasoning block; drop it with the rest of the aborted turn.
+					else if (block?.type === "redactedThinking") blocks.splice(i, 1);
+
+					if (budget2 === 0) {
+						cursor = i - 1;
+						return;
+					}
+					return spin(i - 1, budget2 - 1);
+				};
+				unfold(() => spin(cursor, 64));
 			}
 			let baseMessage: string;
 			try {
@@ -1507,7 +1535,7 @@ function buildToolResultBlock(
 	// rule sets it). Mirrors anthropic.ts buildToolResultBlock. Re-serializing a
 	// previously-persisted poisoned result on a later turn repairs it in place.
 	const hoistImages = message.isError || model.requiresToolResultImageHoisting;
-	for (const block of flattenFallbackMediaBlocks(message.content)) {
+	each(flattenFallbackMediaBlocks(message.content), block => {
 		if (block.type === "image") {
 			const image: ImageBlockWire = { image: createImageBlock(block.mimeType, block.data) };
 			if (hoistImages) {
@@ -1519,7 +1547,7 @@ function buildToolResultBlock(
 		} else {
 			content.push({ text: block.text.toWellFormed() });
 		}
-	}
+	});
 	return {
 		toolResult: {
 			toolUseId: normalizeToolCallId(message.toolCallId),
@@ -1537,127 +1565,156 @@ function convertMessages(
 	const result: WireMessage[] = [];
 	const transformedMessages = transformMessages(context.messages, model, id => normalizeToolCallId(id));
 
-	for (let i = 0; i < transformedMessages.length; i++) {
-		const m = transformedMessages[i];
+	{
+		let i = 0;
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(i < transformedMessages.length)) return BREAK;
+			const m = transformedMessages[i];
 
-		switch (m.role) {
-			case "developer":
-			case "user":
-				if (typeof m.content === "string") {
-					// Skip empty user messages
-					if (!m.content || m.content.trim() === "") continue;
-					result.push({ role: "user", content: [{ text: m.content.toWellFormed() }] });
-				} else {
-					const contentBlocks: UserContent[] = [];
-					for (const c of flattenFallbackMediaBlocks(m.content)) {
-						switch (c.type) {
-							case "text": {
-								const text = c.text.toWellFormed();
-								if (text.trim().length === 0) continue;
-								contentBlocks.push({ text });
-								break;
-							}
-							case "image":
-								contentBlocks.push({ image: createImageBlock(c.mimeType, c.data) });
-								break;
-							default:
-								throw new AIError.ValidationError("Unknown user content type");
+			switch (m.role) {
+				case "developer":
+				case "user":
+					if (typeof m.content === "string") {
+						// Skip empty user messages
+						if (!m.content || m.content.trim() === "") {
+							i++;
+							return budget3 === 0 ? undefined : spin3(budget3 - 1);
 						}
+						result.push({ role: "user", content: [{ text: m.content.toWellFormed() }] });
+					} else {
+						const contentBlocks: UserContent[] = [];
+						each(flattenFallbackMediaBlocks(m.content), c => {
+							switch (c.type) {
+								case "text": {
+									const text = c.text.toWellFormed();
+									if (text.trim().length === 0) return;
+									contentBlocks.push({ text });
+									break;
+								}
+								case "image":
+									contentBlocks.push({ image: createImageBlock(c.mimeType, c.data) });
+									break;
+								default:
+									throw new AIError.ValidationError("Unknown user content type");
+							}
+						});
+						// Skip message if all blocks filtered out
+						if (contentBlocks.length === 0) {
+							i++;
+							return budget3 === 0 ? undefined : spin3(budget3 - 1);
+						}
+						result.push({ role: "user", content: contentBlocks });
 					}
-					// Skip message if all blocks filtered out
-					if (contentBlocks.length === 0) continue;
-					result.push({ role: "user", content: contentBlocks });
-				}
-				break;
-			case "assistant": {
-				// Skip assistant messages with empty content (e.g., from aborted requests)
-				// Bedrock rejects messages with empty content arrays
-				if (m.content.length === 0) continue;
-				const contentBlocks: AssistantContent[] = [];
-				// A turn can carry both a readable summary and an encrypted reasoning
-				// block for the same reasoning (Ergo does). Replay the native encrypted
-				// form instead of also sending the summary: an unsigned summary is
-				// demoted to text, and sending both suppresses the model's answer.
-				const replayRedacted = m.content.some(block => block.type === "redactedThinking" && block.data.length > 0);
-				for (const c of m.content) {
-					switch (c.type) {
-						case "text":
-							// Skip empty text blocks
-							if (c.text.trim().length === 0) continue;
-							contentBlocks.push({ text: c.text.toWellFormed() });
-							break;
-						case "toolCall":
-							contentBlocks.push({
-								toolUse: {
-									toolUseId: normalizeToolCallId(c.id),
-									name: c.name,
-									input: c.arguments,
-								},
-							});
-							break;
-						case "redactedThinking":
-							contentBlocks.push({ reasoningContent: { redactedContent: c.data } });
-							break;
-						case "thinking":
-							// The encrypted sibling is the canonical replay form; do not also
-							// send the summary as text or signed reasoningText. Unsigned
-							// thinking cannot replay natively either, so it goes too.
-							if (replayRedacted && (c.summary === true || !c.thinkingSignature)) continue;
-							// Hidden thinking has empty display text but a load-bearing signature.
-							if (c.thinking.trim().length === 0 && !c.thinkingSignature) continue;
-							// A captured signature is authoritative even when the model id is an opaque ARN:
-							// only a model that itself streamed a signature (Claude) can have one, so replay
-							// it as signed reasoningContent regardless of how the id is spelled.
-							if (c.thinkingSignature) {
+					break;
+				case "assistant": {
+					// Skip assistant messages with empty content (e.g., from aborted requests)
+					// Bedrock rejects messages with empty content arrays
+					if (m.content.length === 0) {
+						i++;
+						return budget3 === 0 ? undefined : spin3(budget3 - 1);
+					}
+					const contentBlocks: AssistantContent[] = [];
+					// A turn can carry both a readable summary and an encrypted reasoning
+					// block for the same reasoning (Ergo does). Replay the native encrypted
+					// form instead of also sending the summary: an unsigned summary is
+					// demoted to text, and sending both suppresses the model's answer.
+					const replayRedacted = m.content.some(
+						block => block.type === "redactedThinking" && block.data.length > 0,
+					);
+					each(m.content, c => {
+						switch (c.type) {
+							case "text":
+								// Skip empty text blocks
+								if (c.text.trim().length === 0) return;
+								contentBlocks.push({ text: c.text.toWellFormed() });
+								break;
+							case "toolCall":
 								contentBlocks.push({
-									reasoningContent: {
-										reasoningText: { text: c.thinking.toWellFormed(), signature: c.thinkingSignature },
+									toolUse: {
+										toolUseId: normalizeToolCallId(c.id),
+										name: c.name,
+										input: c.arguments,
 									},
 								});
-							} else {
-								// No signature was captured. Do NOT fall back to unsigned reasoningContent here:
-								// a model streaming reasoningContent does not imply it accepts reasoningContent
-								// echoed back in a request. Amazon Nova streams unsigned reasoning just fine but
-								// rejects it on replay with HTTP 400 "User messages cannot contain reasoning
-								// content. Please remove the reasoning content and try again.", which wedges the
-								// agent loop on every turn after the first. Demote to plain text instead — the
-								// content survives, just no longer typed as a reasoning block. This matches how
-								// every other provider (Anthropic, Google, OpenAI-completions) handles thinking
-								// blocks it can't safely replay.
-								contentBlocks.push({ text: renderDemotedThinking(model.id, c.thinking) });
-							}
-							break;
-						default:
-							throw new AIError.ValidationError("Unknown assistant content type");
+								break;
+							case "redactedThinking":
+								contentBlocks.push({ reasoningContent: { redactedContent: c.data } });
+								break;
+							case "thinking":
+								// The encrypted sibling is the canonical replay form; do not also
+								// send the summary as text or signed reasoningText. Unsigned
+								// thinking cannot replay natively either, so it goes too.
+								if (replayRedacted && (c.summary === true || !c.thinkingSignature)) return;
+								// Hidden thinking has empty display text but a load-bearing signature.
+								if (c.thinking.trim().length === 0 && !c.thinkingSignature) return;
+								// A captured signature is authoritative even when the model id is an opaque ARN:
+								// only a model that itself streamed a signature (Claude) can have one, so replay
+								// it as signed reasoningContent regardless of how the id is spelled.
+								if (c.thinkingSignature) {
+									contentBlocks.push({
+										reasoningContent: {
+											reasoningText: { text: c.thinking.toWellFormed(), signature: c.thinkingSignature },
+										},
+									});
+								} else {
+									// No signature was captured. Do NOT fall back to unsigned reasoningContent here:
+									// a model streaming reasoningContent does not imply it accepts reasoningContent
+									// echoed back in a request. Amazon Nova streams unsigned reasoning just fine but
+									// rejects it on replay with HTTP 400 "User messages cannot contain reasoning
+									// content. Please remove the reasoning content and try again.", which wedges the
+									// agent loop on every turn after the first. Demote to plain text instead — the
+									// content survives, just no longer typed as a reasoning block. This matches how
+									// every other provider (Anthropic, Google, OpenAI-completions) handles thinking
+									// blocks it can't safely replay.
+									contentBlocks.push({ text: renderDemotedThinking(model.id, c.thinking) });
+								}
+								break;
+							default:
+								throw new AIError.ValidationError("Unknown assistant content type");
+						}
+					});
+					// Skip if all content blocks were filtered out
+					if (contentBlocks.length === 0) {
+						i++;
+						return budget3 === 0 ? undefined : spin3(budget3 - 1);
 					}
+					result.push({ role: "assistant", content: contentBlocks });
+					break;
 				}
-				// Skip if all content blocks were filtered out
-				if (contentBlocks.length === 0) continue;
-				result.push({ role: "assistant", content: contentBlocks });
-				break;
-			}
-			case "toolResult": {
-				// Collect all consecutive toolResult messages into a single user message —
-				// Bedrock requires all tool results to be in one message.
-				const contentBlocks: UserContent[] = [];
-				const hoistedImages: ImageBlockWire[] = [];
-				contentBlocks.push(buildToolResultBlock(m, model, hoistedImages));
+				case "toolResult": {
+					// Collect all consecutive toolResult messages into a single user message —
+					// Bedrock requires all tool results to be in one message.
+					const contentBlocks: UserContent[] = [];
+					const hoistedImages: ImageBlockWire[] = [];
+					contentBlocks.push(buildToolResultBlock(m, model, hoistedImages));
 
-				let j = i + 1;
-				while (j < transformedMessages.length && transformedMessages[j].role === "toolResult") {
-					const nextMsg = transformedMessages[j] as ToolResultMessage;
-					contentBlocks.push(buildToolResultBlock(nextMsg, model, hoistedImages));
-					j++;
+					let j = i + 1;
+					{
+						const spin2 = (budget4: number): Break | undefined => {
+							if (!(j < transformedMessages.length && transformedMessages[j].role === "toolResult"))
+								return BREAK;
+							const nextMsg = transformedMessages[j] as ToolResultMessage;
+							contentBlocks.push(buildToolResultBlock(nextMsg, model, hoistedImages));
+							j++;
+
+							return budget4 === 0 ? undefined : spin2(budget4 - 1);
+						};
+						unfold(() => spin2(64));
+					}
+					i = j - 1;
+
+					contentBlocks.push(...hoistedImages);
+					result.push({ role: "user", content: contentBlocks });
+					break;
 				}
-				i = j - 1;
-
-				contentBlocks.push(...hoistedImages);
-				result.push({ role: "user", content: contentBlocks });
-				break;
+				default:
+					throw new AIError.ValidationError("Unknown message role");
 			}
-			default:
-				throw new AIError.ValidationError("Unknown message role");
-		}
+
+			i++;
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 
 	// Prioritize the final user checkpoint; buildSystemPrompt consumes any
@@ -1675,22 +1732,28 @@ function convertMessages(
 
 function dropBedrockReasoningContent(messages: WireMessage[]): WireMessage[] {
 	const filtered: WireMessage[] = [];
-	for (const message of messages) {
+	each(messages, message => {
 		if (message.role !== "assistant") {
 			filtered.push(message);
-			continue;
+			return;
 		}
 		const content = message.content.filter(block => !("reasoningContent" in block));
 		if (content.length > 0) filtered.push({ ...message, content });
-	}
+	});
 	return filtered;
 }
 
 function messagesHaveToolBlocks(messages: WireMessage[]): boolean {
-	for (const message of messages) {
-		for (const block of message.content) {
-			if ("toolUse" in block || "toolResult" in block) return true;
-		}
+	{
+		const walked1 = first(messages, (message): Returned<boolean> | undefined => {
+			{
+				const walked = first(message.content, (block): Returned<boolean> | undefined => {
+					if ("toolUse" in block || "toolResult" in block) return returning(true);
+				});
+				if (walked) return walked;
+			}
+		});
+		if (walked1) return walked1.value;
 	}
 	return false;
 }

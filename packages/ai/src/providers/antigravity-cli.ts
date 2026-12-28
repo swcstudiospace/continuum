@@ -15,6 +15,7 @@ import { sweepConversations } from "./antigravity-cli/conversation-store";
 import { agyCredentialKey, agyCredentialVersion, stageAgyCredentials } from "./antigravity-cli/credentials";
 import { AgyHost } from "./antigravity-cli/host";
 import { StepWriter } from "./antigravity-cli/step-writer";
+import { BREAK, first } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Per-request settings supported by the ACP transport. */
 export interface AntigravityCliOptions extends StreamOptions {
@@ -122,12 +123,12 @@ async function runStep(
 	const payload = latest?.role === "assistant" ? latest.providerPayload : undefined;
 	let implicitKey = options.sessionId ? key : undefined;
 	if (!implicitKey && payload?.type === "antigravityCli") {
-		for (const [candidate, entry] of implicitSessions) {
+		first(implicitSessions, ([candidate, entry]) => {
 			if (entry.host.conversationId === payload.conversationId) {
 				implicitKey = candidate;
-				break;
+				return BREAK;
 			}
-		}
+		});
 	}
 	implicitKey ??= `request:${crypto.randomUUID()}`;
 	const retained = implicitSessions.get(implicitKey);

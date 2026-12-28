@@ -9,6 +9,7 @@ import type {
 import { isOpenAICodexWebSocketPreferred } from "./openai-codex-transport";
 import { releaseOpenAIEffortControlSession } from "./openai-configuration-update";
 import { normalizeOpenAIPromptCacheKey } from "./openai-shared";
+import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
 
 const CODEX_PROVIDER_SESSION_STATE_KEY = "openai-codex-responses";
 
@@ -26,9 +27,9 @@ export interface OpenAICodexCompactionResetOptions {
 export function resetOpenAICodexHistoryAfterCompaction(options: OpenAICodexCompactionResetOptions): void {
 	const providerState = options.providerSessionState?.get(CODEX_PROVIDER_SESSION_STATE_KEY);
 	if (!isCodexProviderSessionState(providerState)) return;
-	for (const websocketState of providerState.webSocketSessions.values()) {
+	each(providerState.webSocketSessions.values(), websocketState => {
 		resetCodexWebSocketAppendState(websocketState);
-	}
+	});
 	const sessionId = normalizeOpenAIPromptCacheKey(options.sessionId);
 	if (!sessionId) return;
 	const metadataSession = providerState.metadataSessions.get(sessionId);
@@ -49,24 +50,24 @@ export function createCodexProviderSessionState(): CodexProviderSessionState {
 		releaseSession: sessionId => {
 			const normalizedSessionId = normalizeOpenAIPromptCacheKey(sessionId);
 			if (!normalizedSessionId) return;
-			for (const [key, session] of state.webSocketSessions) {
-				if (session.sessionId !== normalizedSessionId) continue;
+			each(state.webSocketSessions, ([key, session]) => {
+				if (session.sessionId !== normalizedSessionId) return;
 				session.connection?.close("session_disposed");
 				state.webSocketSessions.delete(key);
-				for (const [publicKey, privateKey] of state.webSocketPublicToPrivate) {
+				each(state.webSocketPublicToPrivate, ([publicKey, privateKey]) => {
 					if (privateKey === key) state.webSocketPublicToPrivate.delete(publicKey);
-				}
-			}
-			for (const [key, entry] of state.livePrefixes) {
+				});
+			});
+			each(state.livePrefixes, ([key, entry]) => {
 				if (entry.sessionId === normalizedSessionId) state.livePrefixes.delete(key);
-			}
+			});
 			state.metadataSessions.delete(normalizedSessionId);
 			releaseOpenAIEffortControlSession(state.effortControls, normalizedSessionId);
 		},
 		close: () => {
-			for (const session of state.webSocketSessions.values()) {
+			each(state.webSocketSessions.values(), session => {
 				session.connection?.close("session_disposed");
-			}
+			});
 			state.webSocketSessions.clear();
 			state.webSocketPublicToPrivate.clear();
 			state.metadataSessions.clear();
@@ -184,11 +185,11 @@ export function getOpenAICodexTransportDetails(
 	if (sessionId) {
 		const metadataSession = providerSessionState?.metadataSessions.get(sessionId);
 		if (metadataSession) {
-			for (const cell of metadataSession.turnStates.values()) {
-				if (cell.value === undefined) continue;
+			first(metadataSession.turnStates.values(), cell => {
+				if (cell.value === undefined) return;
 				hasTurnState = true;
-				break;
-			}
+				return BREAK;
+			});
 		}
 	}
 

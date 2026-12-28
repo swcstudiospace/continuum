@@ -8,6 +8,7 @@ import * as path from "node:path";
 import { isEnoent } from "@oh-my-pi/pi-utils";
 import * as AIError from "../../error";
 import { isRecord } from "../../utils";
+import { type Returned, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 // Hosts verified to accept the same raw seat key (#13116). The key is sent to
 // the provider's default host, so a CLI bound elsewhere must not be adopted.
@@ -33,15 +34,18 @@ export function devinCliCredentialPaths(
 
 /** Returns the seat key from the first existing candidate; missing files are skipped, any other failure surfaces. */
 export async function readDevinCliCredentials(candidates: readonly string[]): Promise<string> {
-	for (const file of candidates) {
-		let text: string;
-		try {
-			text = await Bun.file(file).text();
-		} catch (error) {
-			if (isEnoent(error)) continue;
-			throw invalid(`Cannot read Devin CLI credentials at ${file}`, error);
-		}
-		return parseCredentials(text, file);
+	{
+		const walked = await firstAsync(candidates, async (file): Promise<Returned<string> | undefined> => {
+			let text: string;
+			try {
+				text = await Bun.file(file).text();
+			} catch (error) {
+				if (isEnoent(error)) return;
+				throw invalid(`Cannot read Devin CLI credentials at ${file}`, error);
+			}
+			return returning(parseCredentials(text, file));
+		});
+		if (walked) return walked.value;
 	}
 	throw new AIError.OAuthError(
 		`No Devin CLI credentials found (probed: ${candidates.join(", ")}). Run \`devin auth login\`, then retry.`,

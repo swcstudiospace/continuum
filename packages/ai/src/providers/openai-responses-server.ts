@@ -57,6 +57,16 @@ import {
 	parseAssistantMessagePhase,
 	parseTextSignature,
 } from "./openai-shared";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forAwait,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 export type { ParsedRequest };
 
@@ -167,12 +177,12 @@ function inputContentParts(blocks: OpenAIResponsesInputContent[] | string | unde
 	if (typeof blocks === "string") return blocks;
 	if (!blocks) return [];
 	const parts: TextContent[] = [];
-	for (const raw of blocks) {
+	each(blocks, raw => {
 		const block = raw as InputBlockUnion;
 		if (block.type === "input_text" || block.type === "text") {
 			parts.push({ type: "text", text: block.text });
 		}
-	}
+	});
 	return parts.length === 1 ? parts[0].text : parts;
 }
 
@@ -191,7 +201,7 @@ function outputTextOf(
 	if (typeof blocks === "string") return blocks.length > 0 ? [textContent(blocks)] : [];
 	if (!blocks) return [];
 	const parts: string[] = [];
-	for (const raw of blocks) {
+	each(blocks, raw => {
 		const block = raw as OutputBlockUnion;
 		if (block.type === "output_text" || block.type === "text") {
 			parts.push(block.text);
@@ -199,7 +209,7 @@ function outputTextOf(
 			// Preserve the refusal reason so history replay still carries it.
 			parts.push(`[refusal: ${block.refusal}]`);
 		}
-	}
+	});
 	const text = parts.join("");
 	return text.length > 0 ? [textContent(text)] : [];
 }
@@ -239,7 +249,7 @@ function mapToolChoice(value: ParsedToolChoice | undefined): ParsedRequest["opti
 function buildTools(tools: Array<OpenAIResponsesTool | { type: string }> | undefined): Tool[] | undefined {
 	if (!tools) return undefined;
 	const out: Tool[] = [];
-	for (const t of tools) {
+	each(tools, t => {
 		if (t.type === "computer") {
 			out.push({
 				name: "computer",
@@ -247,10 +257,10 @@ function buildTools(tools: Array<OpenAIResponsesTool | { type: string }> | undef
 				parameters: {} as Tool["parameters"],
 				native: { type: "computer" },
 			});
-			continue;
+			return;
 		}
 		// Skip non-function tools (web_search, file_search, …).
-		if (t.type !== "function") continue;
+		if (t.type !== "function") return;
 		const fn = t as Extract<OpenAIResponsesTool, { type: "function" }>;
 		const tool: Tool = {
 			name: fn.name,
@@ -259,7 +269,7 @@ function buildTools(tools: Array<OpenAIResponsesTool | { type: string }> | undef
 		};
 		if (fn.strict !== undefined && fn.strict !== null) tool.strict = fn.strict;
 		out.push(tool);
-	}
+	});
 	return out.length > 0 ? out : undefined;
 }
 
@@ -298,24 +308,24 @@ function functionOutputContent(output: string | readonly unknown[] | undefined):
 		content.push({ type: "text", text: legacyText });
 		legacyText = "";
 	};
-	for (const raw of output) {
-		if (!isRecord(raw)) continue;
+	each(output, raw => {
+		if (!isRecord(raw)) return;
 		const blockType = raw.type;
 		if (blockType === "input_text") {
 			flushLegacyText();
 			const text = asString(raw.text);
 			if (text !== undefined) content.push({ type: "text", text });
-			continue;
+			return;
 		}
 		if (blockType === "output_text" || blockType === "text") {
 			const text = asString(raw.text);
 			if (text) legacyText += text;
-			continue;
+			return;
 		}
 		if (blockType === "refusal") {
 			const refusal = asString(raw.refusal);
 			if (refusal) legacyText += `[refusal: ${refusal}]`;
-			continue;
+			return;
 		}
 		if (blockType === "input_image") {
 			flushLegacyText();
@@ -342,7 +352,7 @@ function functionOutputContent(output: string | readonly unknown[] | undefined):
 				}
 			}
 		}
-	}
+	});
 	flushLegacyText();
 	return content.length > 0 ? content : [{ type: "text", text: "" }];
 }
@@ -374,7 +384,7 @@ export function parseRequest(body: unknown, headers?: Headers): ParsedRequest {
 	if (typeof data.input === "string") {
 		messages.push({ role: "user", content: data.input, timestamp: now });
 	} else if (data.input) {
-		for (const item of data.input) {
+		each(data.input, item => {
 			// Items may omit `type` and rely on `role` (the convenience shape).
 			const effectiveType = item.type ?? ("role" in item ? "message" : undefined);
 			if (effectiveType === "message") {
@@ -444,7 +454,7 @@ export function parseRequest(body: unknown, headers?: Headers): ParsedRequest {
 						break;
 					}
 				}
-				continue;
+				return;
 			}
 			if (effectiveType === "reasoning") {
 				const reasoning = item as OpenAIResponsesReasoningItem;
@@ -456,7 +466,7 @@ export function parseRequest(body: unknown, headers?: Headers): ParsedRequest {
 					...(reasoning.id ? { itemId: reasoning.id } : {}),
 				};
 				ensureAssistantPlaceholder(messages, data.model, now).content.push(thinking);
-				continue;
+				return;
 			}
 			if (effectiveType === "function_call") {
 				const call = item as OpenAIResponsesFunctionCallItem;
@@ -479,7 +489,7 @@ export function parseRequest(body: unknown, headers?: Headers): ParsedRequest {
 					...(call.id ? { thoughtSignature: call.id } : {}),
 				};
 				ensureAssistantPlaceholder(messages, data.model, now).content.push(toolCall);
-				continue;
+				return;
 			}
 			if (effectiveType === "custom_tool_call") {
 				const call = item as OpenAIResponsesCustomToolCallItem;
@@ -496,7 +506,7 @@ export function parseRequest(body: unknown, headers?: Headers): ParsedRequest {
 					...(call.id ? { thoughtSignature: call.id } : {}),
 				};
 				ensureAssistantPlaceholder(messages, data.model, now).content.push(toolCall);
-				continue;
+				return;
 			}
 			if (effectiveType === "computer_call") {
 				const call = item as OpenAIResponsesComputerCallItem;
@@ -516,7 +526,7 @@ export function parseRequest(body: unknown, headers?: Headers): ParsedRequest {
 					},
 				};
 				ensureAssistantPlaceholder(messages, data.model, now).content.push(toolCall);
-				continue;
+				return;
 			}
 			if (effectiveType === "function_call_output") {
 				const output = item as OpenAIResponsesFunctionCallOutputItem;
@@ -528,7 +538,7 @@ export function parseRequest(body: unknown, headers?: Headers): ParsedRequest {
 					isError: false,
 					timestamp: now,
 				});
-				continue;
+				return;
 			}
 			if (effectiveType === "computer_call_output") {
 				const output = item as OpenAIResponsesComputerCallOutputItem;
@@ -545,7 +555,7 @@ export function parseRequest(body: unknown, headers?: Headers): ParsedRequest {
 					},
 					timestamp: now,
 				});
-				continue;
+				return;
 			}
 			if (effectiveType === "custom_tool_call_output") {
 				const output = item as OpenAIResponsesCustomToolCallOutputItem;
@@ -558,7 +568,7 @@ export function parseRequest(body: unknown, headers?: Headers): ParsedRequest {
 					isError: false,
 					timestamp: now,
 				});
-				continue;
+				return;
 			}
 			if (effectiveType === "additional_tools") {
 				const nativeItem = structuredCloneJSON(item) as unknown as Record<string, unknown>;
@@ -568,10 +578,10 @@ export function parseRequest(body: unknown, headers?: Headers): ParsedRequest {
 					providerPayload: { type: "openaiResponsesHistory", items: [nativeItem], dt: true },
 					timestamp: now,
 				});
-				continue;
+				return;
 			}
 			// Other item types are tolerated but not bridged.
-		}
+		});
 	}
 
 	const tools = buildTools(data.tools);
@@ -624,11 +634,34 @@ export function parseRequest(body: unknown, headers?: Headers): ParsedRequest {
 }
 
 function findToolNameById(messages: Message[], callId: string): string {
-	for (let i = messages.length - 1; i >= 0; i--) {
-		const m = messages[i];
-		if (m.role !== "assistant") continue;
-		for (const c of m.content) {
-			if (c.type === "toolCall" && c.id === callId) return c.name;
+	{
+		let cursor = messages.length - 1;
+		const spin = (i: number, budget: number): Returned<string> | Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			const m = messages[i];
+			if (m.role !== "assistant") {
+				if (budget === 0) {
+					cursor = i - 1;
+					return;
+				}
+				return spin(i - 1, budget - 1);
+			}
+			{
+				const walked = first(m.content, (c): Returned<string> | undefined => {
+					if (c.type === "toolCall" && c.id === callId) return returning(c.name);
+				});
+				if (walked) return walked;
+			}
+
+			if (budget === 0) {
+				cursor = i - 1;
+				return;
+			}
+			return spin(i - 1, budget - 1);
+		};
+		{
+			const walked1 = unfold(() => spin(cursor, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
 	}
 	return "";
@@ -772,12 +805,12 @@ function buildOutputItems(message: AssistantMessage, streamed?: readonly OutputI
 	};
 	// A tool call is matched by its call ID, which the drift cannot move; each streamed item is reused once.
 	const streamedCalls = new Map<string, OutputItem[]>();
-	for (const item of streamed ?? []) {
-		if (!item || item.type === "message" || item.type === "reasoning") continue;
+	each(streamed ?? [], item => {
+		if (!item || item.type === "message" || item.type === "reasoning") return;
 		const sameId = streamedCalls.get(item.call_id);
 		if (sameId) sameId.push(item);
 		else streamedCalls.set(item.call_id, [item]);
-	}
+	});
 	let pendingMessage: MessageOutputItem | null = null;
 	let pendingMessageSignature: { id: string; phase?: AssistantItemPhase } | undefined;
 	const flushMessage = () => {
@@ -788,7 +821,7 @@ function buildOutputItems(message: AssistantMessage, streamed?: readonly OutputI
 		}
 	};
 
-	for (const part of message.content) {
+	each(message.content, part => {
 		if (part.type === "text") {
 			const signature = parseTextSignature(part.textSignature);
 			const sameSignature =
@@ -815,7 +848,7 @@ function buildOutputItems(message: AssistantMessage, streamed?: readonly OutputI
 			const finished = streamedCalls.get(wireCallId(part.id))?.shift();
 			if (finished) {
 				out.push(finished);
-				continue;
+				return;
 			}
 			if (part.providerMetadata?.type === "computer") {
 				out.push({
@@ -826,7 +859,7 @@ function buildOutputItems(message: AssistantMessage, streamed?: readonly OutputI
 					pending_safety_checks: part.providerMetadata.pendingSafetyChecks,
 					status: "completed",
 				});
-				continue;
+				return;
 			}
 			if (part.customWireName) {
 				const input = part.arguments?.input;
@@ -853,7 +886,7 @@ function buildOutputItems(message: AssistantMessage, streamed?: readonly OutputI
 			}
 		}
 		// RedactedThinking / Image are silently dropped — no direct Responses wire representation.
-	}
+	});
 	flushMessage();
 	return out;
 }
@@ -990,9 +1023,9 @@ export function encodeStream(
 			const finishedItems: OutputItem[] = [];
 			const allocateOutputIndex = (): number => outputIndex++;
 			const removeOpenItem = (item: OpenItem): void => {
-				for (const [contentIndex, candidate] of openItemsByContentIndex) {
+				each(openItemsByContentIndex, ([contentIndex, candidate]) => {
 					if (candidate === item) openItemsByContentIndex.delete(contentIndex);
-				}
+				});
 			};
 			const openItemForContentIndex = (contentIndex: number): OpenItem | null =>
 				openItemsByContentIndex.get(contentIndex) ?? null;
@@ -1201,7 +1234,9 @@ export function encodeStream(
 			const closeAllOpenItems = (): void => {
 				const openItems = new Set(openItemsByContentIndex.values());
 				if (state.open) openItems.add(state.open);
-				for (const item of openItems) closeOpen(item);
+				each(openItems, item => {
+					closeOpen(item);
+				});
 			};
 
 			const toolCallForEvent = (contentIndex: number): OpenFunctionCall | OpenComputerCall | undefined => {
@@ -1230,201 +1265,204 @@ export function encodeStream(
 					controller.close();
 					return;
 				}
-				for await (const ev of events) {
-					if (cancelled) return;
-					if (ev.type !== "done" || ev.reason !== "length") finishHeldCustomCall();
-					switch (ev.type) {
-						case "start": {
-							createdAt = Math.floor((ev.partial.timestamp || Date.now()) / 1000);
-							// response.created — initial envelope.
-							emit("response.created", { response: responseSnapshot("in_progress", []) });
-							// response.in_progress — mirrors real OpenAI; some clients gate
-							// on it before reading items.
-							emit("response.in_progress", { response: responseSnapshot("in_progress", []) });
-							break;
-						}
-						case "text_start": {
-							let cur: OpenMessage;
-							const textBlock = ev.partial.content[ev.contentIndex];
-							const signature =
-								textBlock?.type === "text" ? parseTextSignature(textBlock.textSignature) : undefined;
-							const existing = [...new Set(openItemsByContentIndex.values())].find(candidate => {
-								if (candidate.kind !== "message") return false;
-								return (
-									(!signature && !candidate.signature) ||
-									(signature !== undefined &&
-										candidate.signature?.id === signature.id &&
-										candidate.signature.phase === signature.phase)
-								);
-							}) as OpenMessage | undefined;
-							if (existing) {
-								cur = existing;
-								cur.currentPartText = "";
-								openItemsByContentIndex.set(ev.contentIndex, cur);
-								state.open = cur;
-							} else {
-								cur = openMessage(signature, ev.contentIndex);
+				{
+					const walked2 = await forAwait(events, async ev => {
+						if (cancelled) return returning(undefined);
+						if (ev.type !== "done" || ev.reason !== "length") finishHeldCustomCall();
+						switch (ev.type) {
+							case "start": {
+								createdAt = Math.floor((ev.partial.timestamp || Date.now()) / 1000);
+								// response.created — initial envelope.
+								emit("response.created", { response: responseSnapshot("in_progress", []) });
+								// response.in_progress — mirrors real OpenAI; some clients gate
+								// on it before reading items.
+								emit("response.in_progress", { response: responseSnapshot("in_progress", []) });
+								break;
 							}
-							const contentPart = { type: "output_text", text: "", annotations: [] as never[] };
-							emit("response.content_part.added", {
-								item_id: cur.itemId,
-								output_index: cur.outputIndex,
-								content_index: cur.contentIndex,
-								part: contentPart,
-							});
-							break;
-						}
-						case "text_delta": {
-							const item = openItemForContentIndex(ev.contentIndex);
-							if (item?.kind !== "message") break;
-							const cur = item;
-							cur.currentPartText += ev.delta;
-							emit("response.output_text.delta", {
-								item_id: cur.itemId,
-								output_index: cur.outputIndex,
-								content_index: cur.contentIndex,
-								delta: ev.delta,
-								logprobs: [],
-							});
-							// TODO: when pi-ai surfaces output_text annotations
-							// (web_search citations, …), emit
-							// `response.output_text.annotation.added` here.
-							break;
-						}
-						case "text_end": {
-							const item = openItemForContentIndex(ev.contentIndex);
-							if (item?.kind !== "message") break;
-							const cur = item;
-							const text = ev.content ?? cur.currentPartText;
-							emit("response.output_text.done", {
-								item_id: cur.itemId,
-								output_index: cur.outputIndex,
-								content_index: cur.contentIndex,
-								text,
-								logprobs: [],
-							});
-							cur.content.push({ type: "output_text", text, annotations: [] });
-							emit("response.content_part.done", {
-								item_id: cur.itemId,
-								output_index: cur.outputIndex,
-								content_index: cur.contentIndex,
-								part: { type: "output_text", text, annotations: [] },
-							});
-							cur.contentIndex += 1;
-							cur.currentPartText = "";
-							break;
-						}
-						case "thinking_start": {
-							openReasoning(ev.partial, ev.contentIndex);
-							break;
-						}
-						case "thinking_delta": {
-							const item = openItemForContentIndex(ev.contentIndex);
-							if (item?.kind !== "reasoning") break;
-							const cur = item;
-							cur.reasoningText += ev.delta;
-							emit("response.reasoning_summary_text.delta", {
-								item_id: cur.itemId,
-								output_index: cur.outputIndex,
-								summary_index: 0,
-								delta: ev.delta,
-							});
-							break;
-						}
-						case "thinking_end": {
-							const item = openItemForContentIndex(ev.contentIndex);
-							if (item?.kind !== "reasoning") break;
-							const cur = item;
-							const text = ev.content ?? cur.reasoningText;
-							cur.reasoningText = text;
-							emit("response.reasoning_summary_text.done", {
-								item_id: cur.itemId,
-								output_index: cur.outputIndex,
-								summary_index: 0,
-								text,
-							});
-							emit("response.reasoning_summary_part.done", {
-								item_id: cur.itemId,
-								output_index: cur.outputIndex,
-								summary_index: 0,
-								part: { type: "summary_text", text },
-							});
-							closeOpen(cur);
-							break;
-						}
-						case "toolcall_start": {
-							openToolCall(ev.partial, ev.contentIndex);
-							break;
-						}
-						case "toolcall_delta": {
-							const cur = toolCallForEvent(ev.contentIndex);
-							if (!cur || cur.kind === "computer_call") break;
-							cur.argsText += ev.delta;
-							if (cur.customWireName) {
-								emit("response.custom_tool_call_input.delta", {
-									item_id: cur.itemId,
-									output_index: cur.outputIndex,
-									delta: ev.delta,
-								});
-							} else {
-								emit("response.function_call_arguments.delta", {
-									item_id: cur.itemId,
-									output_index: cur.outputIndex,
-									delta: ev.delta,
-								});
-							}
-							break;
-						}
-						case "toolcall_end": {
-							const cur = toolCallForEvent(ev.contentIndex);
-							if (!cur) break;
-							const tc = ev.toolCall;
-							if (cur.kind === "computer_call") {
-								cur.callId = wireCallId(tc.id);
-								if (tc.providerMetadata?.type === "computer") {
-									cur.itemId = tc.providerMetadata.providerItemId;
-									cur.actions = tc.providerMetadata.actions;
-									cur.pendingSafetyChecks = tc.providerMetadata.pendingSafetyChecks;
+							case "text_start": {
+								let cur: OpenMessage;
+								const textBlock = ev.partial.content[ev.contentIndex];
+								const signature =
+									textBlock?.type === "text" ? parseTextSignature(textBlock.textSignature) : undefined;
+								const existing = [...new Set(openItemsByContentIndex.values())].find(candidate => {
+									if (candidate.kind !== "message") return false;
+									return (
+										(!signature && !candidate.signature) ||
+										(signature !== undefined &&
+											candidate.signature?.id === signature.id &&
+											candidate.signature.phase === signature.phase)
+									);
+								}) as OpenMessage | undefined;
+								if (existing) {
+									cur = existing;
+									cur.currentPartText = "";
+									openItemsByContentIndex.set(ev.contentIndex, cur);
+									state.open = cur;
+								} else {
+									cur = openMessage(signature, ev.contentIndex);
 								}
-								closeComputerCall(cur);
+								const contentPart = { type: "output_text", text: "", annotations: [] as never[] };
+								emit("response.content_part.added", {
+									item_id: cur.itemId,
+									output_index: cur.outputIndex,
+									content_index: cur.contentIndex,
+									part: contentPart,
+								});
 								break;
 							}
-							// Promote possibly-late info from the canonical ToolCall.
-							if (tc.customWireName && !cur.customWireName) cur.customWireName = tc.customWireName;
-							if (tc.namespace) cur.namespace = tc.namespace;
-							// A signature can land only now (OpenRouter's encrypted Gemini details).
-							if (tc.thoughtSignature) cur.signature = tc.thoughtSignature;
-							cur.callId = wireCallId(tc.id);
-							cur.name = cur.customWireName ?? tc.name;
-							if (cur.customWireName) {
-								// Custom tool: raw input string. Streamed deltas accumulated
-								// the wire-level body; fall back to `arguments.input` from
-								// the finalized ToolCall when nothing streamed (rare).
-								cur.argsText ||= typeof tc.arguments?.input === "string" ? tc.arguments.input : "";
-								heldCustomCall = cur;
+							case "text_delta": {
+								const item = openItemForContentIndex(ev.contentIndex);
+								if (item?.kind !== "message") break;
+								const cur = item;
+								cur.currentPartText += ev.delta;
+								emit("response.output_text.delta", {
+									item_id: cur.itemId,
+									output_index: cur.outputIndex,
+									content_index: cur.contentIndex,
+									delta: ev.delta,
+									logprobs: [],
+								});
+								// TODO: when pi-ai surfaces output_text annotations
+								// (web_search citations, …), emit
+								// `response.output_text.annotation.added` here.
 								break;
 							}
-							// Standard JSON tool: arguments object on the omp side, the
-							// wire wants the JSON string the model emitted (= streamed deltas).
-							cur.argsText ||= JSON.stringify(tc.arguments ?? {});
-							emit("response.function_call_arguments.done", {
-								item_id: cur.signature ?? cur.itemId,
-								output_index: cur.outputIndex,
-								arguments: cur.argsText,
-								name: cur.name,
-							});
-							closeFunctionCall(cur);
-							break;
+							case "text_end": {
+								const item = openItemForContentIndex(ev.contentIndex);
+								if (item?.kind !== "message") break;
+								const cur = item;
+								const text = ev.content ?? cur.currentPartText;
+								emit("response.output_text.done", {
+									item_id: cur.itemId,
+									output_index: cur.outputIndex,
+									content_index: cur.contentIndex,
+									text,
+									logprobs: [],
+								});
+								cur.content.push({ type: "output_text", text, annotations: [] });
+								emit("response.content_part.done", {
+									item_id: cur.itemId,
+									output_index: cur.outputIndex,
+									content_index: cur.contentIndex,
+									part: { type: "output_text", text, annotations: [] },
+								});
+								cur.contentIndex += 1;
+								cur.currentPartText = "";
+								break;
+							}
+							case "thinking_start": {
+								openReasoning(ev.partial, ev.contentIndex);
+								break;
+							}
+							case "thinking_delta": {
+								const item = openItemForContentIndex(ev.contentIndex);
+								if (item?.kind !== "reasoning") break;
+								const cur = item;
+								cur.reasoningText += ev.delta;
+								emit("response.reasoning_summary_text.delta", {
+									item_id: cur.itemId,
+									output_index: cur.outputIndex,
+									summary_index: 0,
+									delta: ev.delta,
+								});
+								break;
+							}
+							case "thinking_end": {
+								const item = openItemForContentIndex(ev.contentIndex);
+								if (item?.kind !== "reasoning") break;
+								const cur = item;
+								const text = ev.content ?? cur.reasoningText;
+								cur.reasoningText = text;
+								emit("response.reasoning_summary_text.done", {
+									item_id: cur.itemId,
+									output_index: cur.outputIndex,
+									summary_index: 0,
+									text,
+								});
+								emit("response.reasoning_summary_part.done", {
+									item_id: cur.itemId,
+									output_index: cur.outputIndex,
+									summary_index: 0,
+									part: { type: "summary_text", text },
+								});
+								closeOpen(cur);
+								break;
+							}
+							case "toolcall_start": {
+								openToolCall(ev.partial, ev.contentIndex);
+								break;
+							}
+							case "toolcall_delta": {
+								const cur = toolCallForEvent(ev.contentIndex);
+								if (!cur || cur.kind === "computer_call") break;
+								cur.argsText += ev.delta;
+								if (cur.customWireName) {
+									emit("response.custom_tool_call_input.delta", {
+										item_id: cur.itemId,
+										output_index: cur.outputIndex,
+										delta: ev.delta,
+									});
+								} else {
+									emit("response.function_call_arguments.delta", {
+										item_id: cur.itemId,
+										output_index: cur.outputIndex,
+										delta: ev.delta,
+									});
+								}
+								break;
+							}
+							case "toolcall_end": {
+								const cur = toolCallForEvent(ev.contentIndex);
+								if (!cur) break;
+								const tc = ev.toolCall;
+								if (cur.kind === "computer_call") {
+									cur.callId = wireCallId(tc.id);
+									if (tc.providerMetadata?.type === "computer") {
+										cur.itemId = tc.providerMetadata.providerItemId;
+										cur.actions = tc.providerMetadata.actions;
+										cur.pendingSafetyChecks = tc.providerMetadata.pendingSafetyChecks;
+									}
+									closeComputerCall(cur);
+									break;
+								}
+								// Promote possibly-late info from the canonical ToolCall.
+								if (tc.customWireName && !cur.customWireName) cur.customWireName = tc.customWireName;
+								if (tc.namespace) cur.namespace = tc.namespace;
+								// A signature can land only now (OpenRouter's encrypted Gemini details).
+								if (tc.thoughtSignature) cur.signature = tc.thoughtSignature;
+								cur.callId = wireCallId(tc.id);
+								cur.name = cur.customWireName ?? tc.name;
+								if (cur.customWireName) {
+									// Custom tool: raw input string. Streamed deltas accumulated
+									// the wire-level body; fall back to `arguments.input` from
+									// the finalized ToolCall when nothing streamed (rare).
+									cur.argsText ||= typeof tc.arguments?.input === "string" ? tc.arguments.input : "";
+									heldCustomCall = cur;
+									break;
+								}
+								// Standard JSON tool: arguments object on the omp side, the
+								// wire wants the JSON string the model emitted (= streamed deltas).
+								cur.argsText ||= JSON.stringify(tc.arguments ?? {});
+								emit("response.function_call_arguments.done", {
+									item_id: cur.signature ?? cur.itemId,
+									output_index: cur.outputIndex,
+									arguments: cur.argsText,
+									name: cur.name,
+								});
+								closeFunctionCall(cur);
+								break;
+							}
+							case "done": {
+								finalMessage = ev.message;
+								break;
+							}
+							case "error": {
+								failureMessage = ev.error;
+								break;
+							}
 						}
-						case "done": {
-							finalMessage = ev.message;
-							break;
-						}
-						case "error": {
-							failureMessage = ev.error;
-							break;
-						}
-					}
+					});
+					if (walked2) return walked2.value;
 				}
 
 				if (failureMessage) {

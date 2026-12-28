@@ -1,5 +1,6 @@
 import * as AIError from "../error";
 import type { AssistantMessage, AssistantMessageEvent } from "../types";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Anything a stream watchdog can consult for in-flight consumer-side local work. */
 export interface LocalWorkSource {
@@ -108,16 +109,28 @@ export class EventStream<T, R = T> implements AsyncIterable<T> {
 			);
 		}
 		// Notify all waiting consumers that we're done
-		while (this.waiting.length > 0) {
-			const waiter = this.waiting.shift()!;
-			waiter.resolve({ value: undefined, done: true });
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(this.waiting.length > 0)) return BREAK;
+				const waiter = this.waiting.shift()!;
+				waiter.resolve({ value: undefined, done: true });
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 	}
 
 	endWaiting(): void {
-		while (this.waiting.length > 0) {
-			const waiter = this.waiting.shift()!;
-			waiter.resolve({ value: undefined, done: true });
+		{
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(this.waiting.length > 0)) return BREAK;
+				const waiter = this.waiting.shift()!;
+				waiter.resolve({ value: undefined, done: true });
+
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
 		}
 	}
 
@@ -128,9 +141,15 @@ export class EventStream<T, R = T> implements AsyncIterable<T> {
 		this.#error = err;
 		this.resultSettled = true;
 		this.rejectFinalResult(err);
-		while (this.waiting.length > 0) {
-			const waiter = this.waiting.shift()!;
-			waiter.reject(err);
+		{
+			const spin3 = (budget3: number): Break | undefined => {
+				if (!(this.waiting.length > 0)) return BREAK;
+				const waiter = this.waiting.shift()!;
+				waiter.reject(err);
+
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			};
+			unfold(() => spin3(64));
 		}
 	}
 
@@ -158,22 +177,36 @@ export class EventStream<T, R = T> implements AsyncIterable<T> {
 		return event;
 	}
 
-	async *[Symbol.asyncIterator](): AsyncIterator<T> {
-		while (true) {
-			if (this.#queueHead < this.queue.length) {
-				yield this.#dequeue();
-			} else if (this.#failed) {
-				throw this.#error;
-			} else if (this.done) {
-				return;
-			} else {
-				const result = await new Promise<IteratorResult<T>>((resolve, reject) =>
-					this.waiting.push({ resolve, reject }),
-				);
-				if (result.done) return;
-				yield result.value;
-			}
-		}
+	/**
+	 * Not a generator (no loop to yield from), but timed like one: a consumer resumes
+	 * two ticks after a queued event is requested and three after an awaited push.
+	 * `Agent` polls its queues in an order that depends on this.
+	 */
+	[Symbol.asyncIterator](): AsyncIterator<T> {
+		const pass = (result: IteratorResult<T>): IteratorResult<T> => result;
+		let finished = false;
+		const stop = (): IteratorReturnResult<undefined> => {
+			finished = true;
+			return { done: true, value: undefined };
+		};
+		return {
+			next: (): Promise<IteratorResult<T>> => {
+				if (finished) return Promise.resolve(stop());
+				if (this.#queueHead < this.queue.length) {
+					const result: IteratorResult<T> = { done: false, value: this.#dequeue() };
+					return Promise.resolve().then(() => result);
+				}
+				if (this.#failed) {
+					finished = true;
+					return Promise.reject(this.#error);
+				}
+				if (this.done) return Promise.resolve(stop());
+				const waiter = Promise.withResolvers<IteratorResult<T>>();
+				this.waiting.push(waiter);
+				return waiter.promise.then(pass).then(pass);
+			},
+			return: () => Promise.resolve(stop()),
+		};
 	}
 
 	result(): Promise<R> {
@@ -275,7 +308,9 @@ export class AssistantMessageEventStream extends EventStream<AssistantMessageEve
 			case "done":
 			case "error": {
 				const message = event.type === "done" ? event.message : event.error;
-				for (const [index, took] of this.#thinkingTook) stampThinking(message, index, took);
+				each(this.#thinkingTook, ([index, took]) => {
+					stampThinking(message, index, took);
+				});
 				return;
 			}
 		}

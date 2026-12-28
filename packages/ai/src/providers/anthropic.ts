@@ -1,3 +1,5 @@
+import { emit, generateAsync } from "@oh-my-pi/pi-continuum/generate";
+import { mapStream } from "@oh-my-pi/pi-utils/stream";
 import {
 	anthropicApiVersionAcceptsSamplingParams,
 	isAnthropicSigningProxyUrl,
@@ -260,6 +262,18 @@ import {
 	isAnthropicFastModeFallbackDisabled,
 	normalizeAnthropicBaseUrl,
 } from "./anthropic-state";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forAwait,
+	forInKeys,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 export {
 	applyClaudeToolPrefix,
@@ -296,15 +310,15 @@ const nativeSpeedBetas = new Set([fastModeBeta]);
 /** Remove the `dropped` betas from every `anthropic-beta` entry (any casing); the input when unchanged. */
 function stripHeaderBetas(headers: Record<string, string>, dropped: ReadonlySet<string>): Record<string, string> {
 	let stripped: Record<string, string> | undefined;
-	for (const key in headers) {
-		if (key.toLowerCase() !== "anthropic-beta") continue;
+	each(forInKeys(headers), key => {
+		if (key.toLowerCase() !== "anthropic-beta") return;
 		const betas = normalizeExtraBetas(headers[key]);
 		const kept = betas.filter(beta => !dropped.has(beta));
-		if (kept.length === betas.length) continue;
+		if (kept.length === betas.length) return;
 		stripped ??= { ...headers };
 		if (kept.length === 0) delete stripped[key];
 		else stripped[key] = kept.join(",");
-	}
+	});
 	return stripped ?? headers;
 }
 
@@ -424,18 +438,24 @@ function createAnthropicProviderSessionState(): AnthropicProviderSessionState {
 			stopClaudeCacheKeepalive(sessionId);
 		},
 		close: () => {
-			for (const flag of LEARNED_FLAGS) state[flag] = false;
+			each(LEARNED_FLAGS, flag => {
+				state[flag] = false;
+			});
 			state.prefixDroppedThinkingBlocks.clear();
 			state.reportedPrefixDroppedThinking.clear();
 			state.threads.clear();
 			state.rejectedBetas.clear();
 			// Another state sharing the session ID may have armed a newer sender since: leave that one running.
-			for (const [sessionId, requestId] of state.keepaliveSessions) stopClaudeCacheKeepalive(sessionId, requestId);
+			each(state.keepaliveSessions, ([sessionId, requestId]) => {
+				stopClaudeCacheKeepalive(sessionId, requestId);
+			});
 			state.keepaliveSessions.clear();
 			state.manyImageCapEngaged = false;
 		},
 	} as AnthropicProviderSessionState;
-	for (const flag of LEARNED_FLAGS) state[flag] = false;
+	each(LEARNED_FLAGS, flag => {
+		state[flag] = false;
+	});
 	return state;
 }
 
@@ -559,7 +579,16 @@ function patchCch(body: Uint8Array): "patched" | "no-billing-header" | "unanchor
 	if (idx === -1 || idx - searchFrom > CCH_BILLING_SEARCH_WINDOW) return "unanchored";
 	// Hash with the placeholder in place (matches CC's in-place behaviour).
 	const cch = (Bun.hash.xxHash64(body, CCH_SEED) & 0xfffffn).toString(16).padStart(5, "0");
-	for (let i = 0; i < 5; i++) body[idx + 4 + i] = cch.charCodeAt(i);
+	{
+		let i = 0;
+		const spin = (budget2: number): Break | undefined => {
+			if (!(i < 5)) return BREAK;
+			body[idx + 4 + i] = cch.charCodeAt(i);
+			i++;
+			return budget2 === 0 ? undefined : spin(budget2 - 1);
+		};
+		unfold(() => spin(64));
+	}
 	return "patched";
 }
 
@@ -640,17 +669,17 @@ function convertContentBlocks(
 	const blocks: AnthropicTextOrImageBlock[] = [];
 	let sawText = false;
 	let sawImage = false;
-	for (const block of flattenFallbackMediaBlocks(content)) {
+	each(flattenFallbackMediaBlocks(content), block => {
 		if (block.type === "text") {
 			const text = block.text.toWellFormed();
-			if (text.trim().length === 0) continue;
+			if (text.trim().length === 0) return;
 			sawText = true;
 			blocks.push({ type: "text", text });
-			continue;
+			return;
 		}
 		if (!supportsImages) {
 			blocks.push({ type: "text", text: NON_VISION_IMAGE_PLACEHOLDER });
-			continue;
+			return;
 		}
 		let source: AnthropicImageSource;
 		if (block.providerFile?.provider === "anthropic" && block.providerFile.id) {
@@ -666,13 +695,13 @@ function convertContentBlocks(
 					);
 				}
 				blocks.push({ type: "text", text: `[unsupported image: ${block.mimeType}]` });
-				continue;
+				return;
 			}
 			source = { type: "base64", media_type: mediaType, data: block.data };
 		}
 		sawImage = true;
 		blocks.push({ type: "image", source });
-	}
+	});
 	if (!supportsImages) {
 		return blocks
 			.map(block => (block.type === "text" ? block.text : ""))
@@ -858,15 +887,18 @@ function createAnthropicSseStreamError(data: string, midMessage: boolean): Error
 }
 
 /** Anthropic SSE events of a raw Response, pings kept for liveness; malformed envelopes are logged and skipped. */
-async function* iterateAnthropicEvents(
+function iterateAnthropicEvents(
 	response: Response,
 	requestId: string | null,
 	signal?: AbortSignal,
 	onSseEvent?: AnthropicOptions["onSseEvent"],
 	capture?: AnthropicRefusalCapture,
 ): AsyncGenerator<AnthropicStreamEvent> {
-	if (!response.body) {
-		throw new AIError.AnthropicStreamEnvelopeError("Attempted to iterate over an Anthropic response with no body");
+	const body = response.body;
+	if (!body) {
+		return generateAsync<AnthropicStreamEvent>(() => {
+			throw new AIError.AnthropicStreamEnvelopeError("Attempted to iterate over an Anthropic response with no body");
+		});
 	}
 	let sawMessageStart = false;
 	let sawMessageEnd = false;
@@ -883,37 +915,42 @@ async function* iterateAnthropicEvents(
 					},
 				}
 			: undefined;
-	for await (const sse of readSseEvents(response.body, signal, sseOptions)) {
-		const row = capture?.receive(sse.event);
-		notifyRawSseEvent(onSseEvent, sse, requestId);
-		if (sse.event === "error") {
-			throw createAnthropicSseStreamError(sse.data, sawMessageStart && !sawMessageEnd && !sawTerminalDelta);
-		}
-		if (sse.event === "ping") {
-			yield ANTHROPIC_PING_EVENT;
-			continue;
-		}
-		if (!ANTHROPIC_MESSAGE_EVENTS.has(sse.event ?? "")) continue;
-		try {
-			const event = JSON.parse(sse.data) as RawMessageStreamEvent;
-			if (row) capture?.decoded(row, event);
-			if (event.type !== sse.event) {
-				reportAnthropicEnvelopeAnomaly(`event type ${event.type} does not match SSE event ${sse.event}`);
+	return mapStream<ServerSentEvent, AnthropicStreamEvent>(
+		readSseEvents(body, signal, sseOptions),
+		sse => {
+			const row = capture?.receive(sse.event);
+			notifyRawSseEvent(onSseEvent, sse, requestId);
+			if (sse.event === "error") {
+				throw createAnthropicSseStreamError(sse.data, sawMessageStart && !sawMessageEnd && !sawTerminalDelta);
 			}
-			if (event.type === "message_start") sawMessageStart = true;
-			else if (event.type === "message_stop") sawMessageEnd = true;
-			else if (event.type === "message_delta" && event.delta?.stop_reason) sawTerminalDelta = true;
-			yield event;
-		} catch (error) {
-			const message = error instanceof Error ? error.message : String(error);
-			reportAnthropicEnvelopeAnomaly(
-				`could not parse SSE event ${sse.event}: ${message}; skipping frame; data=${sse.data}`,
-			);
-		}
-	}
-	if (sawMessageStart && !sawMessageEnd && !signal?.aborted) {
-		reportAnthropicEnvelopeAnomaly("stream ended before message_stop");
-	}
+			if (sse.event === "ping") return emit(ANTHROPIC_PING_EVENT);
+			if (!ANTHROPIC_MESSAGE_EVENTS.has(sse.event ?? "")) return undefined;
+			try {
+				const event = JSON.parse(sse.data) as RawMessageStreamEvent;
+				if (row) capture?.decoded(row, event);
+				if (event.type !== sse.event) {
+					reportAnthropicEnvelopeAnomaly(`event type ${event.type} does not match SSE event ${sse.event}`);
+				}
+				if (event.type === "message_start") sawMessageStart = true;
+				else if (event.type === "message_stop") sawMessageEnd = true;
+				else if (event.type === "message_delta" && event.delta?.stop_reason) sawTerminalDelta = true;
+				return emit(event);
+			} catch (error) {
+				const message = error instanceof Error ? error.message : String(error);
+				reportAnthropicEnvelopeAnomaly(
+					`could not parse SSE event ${sse.event}: ${message}; skipping frame; data=${sse.data}`,
+				);
+				return undefined;
+			}
+		},
+		{
+			drained: () => {
+				if (sawMessageStart && !sawMessageEnd && !signal?.aborted) {
+					reportAnthropicEnvelopeAnomaly("stream ended before message_stop");
+				}
+			},
+		},
+	);
 }
 
 type AnthropicRawResponseRequest = { asResponse(): Promise<Response> };
@@ -1029,13 +1066,13 @@ async function getAnthropicStreamResponse(
 	throw new AIError.AnthropicStreamEnvelopeError("Anthropic SDK request did not expose a stream response");
 }
 
-async function* observeDecodedAnthropicEvents(
+function observeDecodedAnthropicEvents(
 	events: AsyncIterable<AnthropicStreamEvent>,
 	requestId: string | null,
 	observer?: (event: RawSseEvent) => void,
 	capture?: AnthropicRefusalCapture,
 ): AsyncGenerator<AnthropicStreamEvent> {
-	for await (const event of events) {
+	return mapStream(events, event => {
 		const row = capture?.receive(event.type);
 		if (row) capture?.decoded(row, event);
 		if (observer) {
@@ -1047,8 +1084,8 @@ async function* observeDecodedAnthropicEvents(
 				requestId,
 			);
 		}
-		yield event;
-	}
+		return emit(event);
+	});
 }
 
 const PROVIDER_MAX_RETRIES = 10;
@@ -1077,9 +1114,15 @@ const THINKING_ENVELOPE_CLOSE = "</thinking>";
 function unwrapAnthropicThinkingEnvelope(text: string): string | undefined {
 	let current = text.trim();
 	let stripped = false;
-	while (current.startsWith(THINKING_ENVELOPE_OPEN) && current.endsWith(THINKING_ENVELOPE_CLOSE)) {
-		current = current.slice(THINKING_ENVELOPE_OPEN.length, current.length - THINKING_ENVELOPE_CLOSE.length).trim();
-		stripped = true;
+	{
+		const spin2 = (budget3: number): Break | undefined => {
+			if (!(current.startsWith(THINKING_ENVELOPE_OPEN) && current.endsWith(THINKING_ENVELOPE_CLOSE))) return BREAK;
+			current = current.slice(THINKING_ENVELOPE_OPEN.length, current.length - THINKING_ENVELOPE_CLOSE.length).trim();
+			stripped = true;
+
+			return budget3 === 0 ? undefined : spin2(budget3 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	return stripped ? current : undefined;
 }
@@ -1106,14 +1149,14 @@ function refusalContinuationPrefix(content: AssistantMessage["content"]): Assist
 /** Wire form of {@link refusalContinuationPrefix}; blocks with no valid continuation shape are dropped. */
 function formatEchoedRefusalContent(content: AssistantMessage["content"]): ContentBlockParam[] {
 	const echoed: ContentBlockParam[] = [];
-	for (const block of refusalContinuationPrefix(content)) {
+	each(refusalContinuationPrefix(content), block => {
 		if (block.type === "text") echoed.push({ type: "text", text: block.text });
 		else if (block.type === "thinking" && block.thinkingSignature) {
 			echoed.push({ type: "thinking", thinking: block.thinking, signature: block.thinkingSignature });
 		} else if (block.type === "redactedThinking") echoed.push({ type: "redacted_thinking", data: block.data });
 		else if (block.type === "fallback") echoed.push({ type: "fallback", from: block.from, to: block.to });
 		else if (block.type === "anthropicServerTool") echoed.push(block.block);
-	}
+	});
 	return echoed;
 }
 
@@ -1295,13 +1338,13 @@ function applyCompactionIterationUsage(usage: Usage, source: AnthropicWireUsage)
 	const iterations = source.iterations;
 	if (!iterations?.some(iteration => iteration?.type === "compaction")) return false;
 	Object.assign(usage, { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
-	for (const iteration of iterations) {
-		if (!iteration) continue;
+	each(iterations, iteration => {
+		if (!iteration) return;
 		usage.input += iteration.input_tokens ?? 0;
 		usage.output += iteration.output_tokens ?? 0;
 		usage.cacheRead += iteration.cache_read_input_tokens ?? 0;
 		usage.cacheWrite += iteration.cache_creation_input_tokens ?? 0;
-	}
+	});
 	return true;
 }
 
@@ -1338,23 +1381,23 @@ function calculateIterationTurnCost(
 	const cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
 	const hasFallbackMessage = iterations.some(iter => iter.type === "fallback_message");
 	let applied = false;
-	for (const iteration of iterations) {
+	each(iterations, iteration => {
 		const inputTokens = iteration.input_tokens ?? 0;
 		const cacheReadTokens = iteration.cache_read_input_tokens ?? 0;
 		const isFallback = iteration.type === "fallback_message";
 		const iterationUsage = createEmptyUsage();
 		iterationUsage.output = iteration.output_tokens ?? 0;
 		iterationUsage.cacheWrite = iteration.cache_creation_input_tokens ?? 0;
-		if (hasFallbackMessage && !isFallback && iterationUsage.output === 0 && iterationUsage.cacheWrite === 0) continue;
+		if (hasFallbackMessage && !isFallback && iterationUsage.output === 0 && iterationUsage.cacheWrite === 0) return;
 		iterationUsage.input = isFallback ? 0 : inputTokens;
 		iterationUsage.cacheRead = isFallback ? cacheReadTokens + inputTokens : cacheReadTokens;
 		sumUsageTokens(iterationUsage);
 		calculateCost(resolveIterationModel(requestModel, iteration.model), iterationUsage, timestamp);
-		for (const key of ["input", "output", "cacheRead", "cacheWrite", "total"] as const) {
+		each(["input", "output", "cacheRead", "cacheWrite", "total"] as const, key => {
 			cost[key] += iterationUsage.cost[key];
-		}
+		});
 		applied = true;
-	}
+	});
 	if (!applied) return false;
 	usage.cost = cost;
 	return true;
@@ -1384,13 +1427,41 @@ function rememberPrefixDroppedThinkingFrom(
 	firstBlockIndex: number,
 	state: AnthropicProviderSessionState,
 ): void {
-	for (let messageIndex = firstMessageIndex; messageIndex < params.messages.length; messageIndex++) {
-		const content = params.messages[messageIndex]?.content;
-		if (!Array.isArray(content)) continue;
-		for (let b = messageIndex === firstMessageIndex ? firstBlockIndex : 0; b < content.length; b++) {
-			const key = thinkingReplayKey(content[b]!);
-			if (key) state.prefixDroppedThinkingBlocks.add(key);
-		}
+	{
+		let cursor = firstMessageIndex;
+		const spin4 = (messageIndex: number, budget4: number): Break | undefined => {
+			if (!(messageIndex < params.messages.length)) return BREAK;
+			const content = params.messages[messageIndex]?.content;
+			if (!Array.isArray(content)) {
+				if (budget4 === 0) {
+					cursor = messageIndex + 1;
+					return;
+				}
+				return spin4(messageIndex + 1, budget4 - 1);
+			}
+			{
+				let cursor2 = messageIndex === firstMessageIndex ? firstBlockIndex : 0;
+				const spin3 = (b: number, budget5: number): Break | undefined => {
+					if (!(b < content.length)) return BREAK;
+					const key = thinkingReplayKey(content[b]!);
+					if (key) state.prefixDroppedThinkingBlocks.add(key);
+
+					if (budget5 === 0) {
+						cursor2 = b + 1;
+						return;
+					}
+					return spin3(b + 1, budget5 - 1);
+				};
+				unfold(() => spin3(cursor2, 64));
+			}
+
+			if (budget4 === 0) {
+				cursor = messageIndex + 1;
+				return;
+			}
+			return spin4(messageIndex + 1, budget4 - 1);
+		};
+		unfold(() => spin4(cursor, 64));
 	}
 }
 
@@ -1398,20 +1469,40 @@ function rememberPrefixDroppedThinkingFrom(
 function latestAssistantTurnThinkingKeys(params: MessageCreateParamsStreaming): string[] {
 	const keys: string[] = [];
 	let index = params.messages.length - 1;
-	while (index >= 0 && params.messages[index]!.role !== "assistant") index--;
-	for (; index >= 0; index--) {
-		const { role, content } = params.messages[index]!;
-		if (role !== "assistant") {
-			const toolResultsOnly =
-				Array.isArray(content) && content.length > 0 && content.every(block => block.type === "tool_result");
-			if (!toolResultsOnly) break;
-			continue;
-		}
-		if (!Array.isArray(content)) continue;
-		for (const block of content) {
-			const key = thinkingReplayKey(block);
-			if (key) keys.push(key);
-		}
+	{
+		const spin5 = (budget6: number): Break | undefined => {
+			if (!(index >= 0 && params.messages[index]!.role !== "assistant")) return BREAK;
+			index--;
+			return budget6 === 0 ? undefined : spin5(budget6 - 1);
+		};
+		unfold(() => spin5(64));
+	}
+	{
+		const spin6 = (budget7: number): Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const { role, content } = params.messages[index]!;
+			if (role !== "assistant") {
+				const toolResultsOnly =
+					Array.isArray(content) && content.length > 0 && content.every(block => block.type === "tool_result");
+				if (!toolResultsOnly) return BREAK;
+				{
+					index--;
+					return budget7 === 0 ? undefined : spin6(budget7 - 1);
+				}
+			}
+			if (!Array.isArray(content)) {
+				index--;
+				return budget7 === 0 ? undefined : spin6(budget7 - 1);
+			}
+			each(content, block => {
+				const key = thinkingReplayKey(block);
+				if (key) keys.push(key);
+			});
+
+			index--;
+			return budget7 === 0 ? undefined : spin6(budget7 - 1);
+		};
+		unfold(() => spin6(64));
 	}
 	return keys;
 }
@@ -1428,13 +1519,33 @@ function rememberPrefixBindingFailure(
 		rememberPrefixDroppedThinkingFrom(params, Number(match[1]), Number(match[2]), state);
 		return true;
 	}
-	for (let messageIndex = 0; messageIndex < params.messages.length; messageIndex++) {
-		const content = params.messages[messageIndex]?.content;
-		if (!Array.isArray(content)) continue;
-		const blockIndex = content.findIndex(block => thinkingReplayKey(block) !== undefined);
-		if (blockIndex >= 0) {
-			rememberPrefixDroppedThinkingFrom(params, messageIndex, blockIndex, state);
-			return true;
+	{
+		let cursor3 = 0;
+		const spin7 = (messageIndex: number, budget8: number): Returned<boolean> | Break | undefined => {
+			if (!(messageIndex < params.messages.length)) return BREAK;
+			const content = params.messages[messageIndex]?.content;
+			if (!Array.isArray(content)) {
+				if (budget8 === 0) {
+					cursor3 = messageIndex + 1;
+					return;
+				}
+				return spin7(messageIndex + 1, budget8 - 1);
+			}
+			const blockIndex = content.findIndex(block => thinkingReplayKey(block) !== undefined);
+			if (blockIndex >= 0) {
+				rememberPrefixDroppedThinkingFrom(params, messageIndex, blockIndex, state);
+				return returning(true);
+			}
+
+			if (budget8 === 0) {
+				cursor3 = messageIndex + 1;
+				return;
+			}
+			return spin7(messageIndex + 1, budget8 - 1);
+		};
+		{
+			const walked = unfold(() => spin7(cursor3, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 	}
 	return false;
@@ -1479,28 +1590,28 @@ function applyReportedInputTransformations(
 		output.inputTransformations = [];
 	}
 	const fresh: ProviderInputTransformation[] = [];
-	for (const transformation of parseAnthropicInputTransformations(value)) {
+	each(parseAnthropicInputTransformations(value), transformation => {
 		const key = JSON.stringify(transformation);
-		if (seen.has(key)) continue;
+		if (seen.has(key)) return;
 		seen.add(key);
 		fresh.push(transformation);
-	}
+	});
 	if (fresh.length === 0) return;
 	output.inputTransformations = [...(output.inputTransformations ?? []), ...fresh];
 	const dropped: Array<string | undefined> = [];
 	let repeated = 0;
-	for (const transformation of fresh) {
-		if (transformation.reason !== "prefix_binding_mismatch") continue;
+	each(fresh, transformation => {
+		if (transformation.reason !== "prefix_binding_mismatch") return;
 		const dropKey = reportedDropKey(params, transformation.path);
 		if (state && dropKey !== undefined) {
 			if (state.reportedPrefixDroppedThinking.has(dropKey)) {
 				repeated++;
-				continue;
+				return;
 			}
 			state.reportedPrefixDroppedThinking.add(dropKey);
 		}
 		dropped.push(transformation.path);
-	}
+	});
 	logDroppedThinking("anthropic", output.model, dropped);
 	if (repeated > 0) {
 		logger.debug("anthropic: API re-dropped previously reported thinking blocks", {
@@ -1593,11 +1704,11 @@ const streamAnthropicOnce = (
 		// Release held events except the declining model's; return the content the turn keeps.
 		const settleFallbackHandoff = (): AssistantMessage["content"] => {
 			const boundary = output.content.findLastIndex(block => block.type === "fallback");
-			for (const { event, block } of heldToolCallEvents) {
-				if (!block || output.content[event.contentIndex] !== block) continue;
-				if (isDeclinedBeforeFallback(block, event.contentIndex, boundary)) continue;
+			each(heldToolCallEvents, ({ event, block }) => {
+				if (!block || output.content[event.contentIndex] !== block) return;
+				if (isDeclinedBeforeFallback(block, event.contentIndex, boundary)) return;
 				stream.push(event);
-			}
+			});
 			heldToolCallEvents.length = 0;
 			if (boundary <= 0) return output.content;
 			return output.content.filter((block, index) => !isDeclinedBeforeFallback(block, index, boundary));
@@ -1781,10 +1892,10 @@ const streamAnthropicOnce = (
 					((options?.thinkingEnabled && options.effort !== "adaptive") || sendsAdaptiveEffortPin);
 				if (emitsEffortBeta) add(effortBeta);
 				if (!vertexRawPredict) {
-					for (const beta of controlBetas) {
+					each(controlBetas, beta => {
 						// Claude Code's OAuth profile names per-message effort `per-turn-control`.
 						if (!isOAuth || beta !== midConversationOutputConfigBeta) add(beta);
-					}
+					});
 					// Legacy encrypted replay keeps its original beta.
 					if (compactionSupported) {
 						if (
@@ -1820,11 +1931,11 @@ const streamAnthropicOnce = (
 				// Fallback entries' nested overrides need the same companion betas as the primary.
 				if (fallbacks?.length) {
 					add(serverSideFallbackBeta);
-					for (const entry of fallbacks) {
+					each(fallbacks, entry => {
 						if (entry.speed === "fast") add(fastModeBeta);
 						if (entry.output_config?.effort) add(effortBeta);
 						if (entry.output_config?.task_budget) add(taskBudgetBeta);
-					}
+					});
 				}
 				// Caller betas and a frozen redemption's beta list bypass compat.
 				if (killSwitchActive) extraBetas = extraBetas.filter(beta => !killSwitchBetas.has(beta));
@@ -1967,7 +2078,9 @@ const streamAnthropicOnce = (
 				// Counted by the encoder before `onPayload`: on the wire a demoted block is plain text.
 				demotedReasoningBlocks = built.demotedReasoningBlocks;
 				if (disableStrictTools) {
-					for (const tool of nextParams.tools ?? []) delete tool.strict;
+					each(nextParams.tools ?? [], tool => {
+						delete tool.strict;
+					});
 				}
 				if (dropFastMode) delete nextParams.speed;
 				// `diagnostics` rides with its beta.
@@ -2184,7 +2297,7 @@ const streamAnthropicOnce = (
 			let slowWaitSinceMs: number | undefined;
 			let slowWaitAttempts = 0;
 			let sentSlow = false;
-			while (true) {
+			await unfoldAsync(async () => {
 				activeAbortTracker = createAbortSourceTracker(options?.signal);
 				const { requestSignal } = activeAbortTracker;
 				// Injected clients bypass client-level betas: attach those the body's fields require.
@@ -2203,12 +2316,12 @@ const streamAnthropicOnce = (
 					if (displayBeta) betas.push(displayBeta);
 					if (carriesSignedCompaction(params)) betas.push(COMPACTION_BETA);
 					if (carriesLegacyCompactionEdit(params)) betas.push(LEGACY_COMPACTION_BETA);
-					for (const beta of betas) {
+					each(betas, beta => {
 						injectedClientBetaHeaders = mergeAnthropicBetaHeader(
 							injectedClientBetaHeaders ?? callerBetaBaseHeaders(),
 							beta,
 						);
-					}
+					});
 				}
 				sentSlow = slowMode?.isActive(slowLane) === true;
 				let perRequestHeaders: Record<string, string> | undefined =
@@ -2328,7 +2441,7 @@ const streamAnthropicOnce = (
 					applyAnthropicPrewarmResponse(output, prewarmed.message, sourceModel);
 					// Zero output tokens always stop at the cap.
 					output.stopReason = "length";
-					break;
+					return BREAK;
 				}
 				const sendStream = (body: MessageCreateParams): Promise<AnthropicStreamResponse> => {
 					const clientStart = options?.dumpRefusals ? performance.now() : undefined;
@@ -2468,7 +2581,7 @@ const streamAnthropicOnce = (
 						onGraceEnd: () => drainRequestAbortController.abort(),
 						awaitDrainOnReturn: options?.waitForTerminalDrain,
 					});
-					for await (const event of drainedAnthropicStream) {
+					await forAwait(drainedAnthropicStream, async event => {
 						sawEvent = true;
 
 						if (event.type === "message_start") {
@@ -2477,7 +2590,7 @@ const streamAnthropicOnce = (
 								// keep the original message; replayed blocks are dropped below.
 								reportAnthropicEnvelopeAnomaly("duplicate message_start event");
 								sawSplicedEnvelope = true;
-								continue;
+								return;
 							}
 							sawMessageStart = true;
 							const startMessage = event.message;
@@ -2495,14 +2608,14 @@ const streamAnthropicOnce = (
 							} else {
 								reportAnthropicEnvelopeAnomaly("message_start missing usage");
 							}
-							continue;
+							return;
 						}
 						if (!sawMessageStart) {
 							if (
 								typeof event.type === "string" &&
 								(event.type === "ping" || !ANTHROPIC_MESSAGE_EVENTS.has(event.type))
 							) {
-								continue;
+								return;
 							}
 							throw new AIError.AnthropicStreamEnvelopeError(`received ${event.type} before message_start`);
 						}
@@ -2511,31 +2624,31 @@ const streamAnthropicOnce = (
 							sawMessageStop = true;
 							// Protocol complete even if the body stays open; the grace wrapper drains it.
 							messageStopAtMs = Date.now();
-							break;
+							return BREAK;
 						}
-						if (!ANTHROPIC_MESSAGE_EVENTS.has(event.type)) continue;
+						if (!ANTHROPIC_MESSAGE_EVENTS.has(event.type)) return;
 						if (sawTerminalEnvelope) {
 							// E.g. a spliced reconnect's second envelope must not overwrite the completed message.
 							reportAnthropicEnvelopeAnomaly(`received ${event.type} after terminal stop signal`);
-							continue;
+							return;
 						}
 
 						if (event.type === "content_block_start") {
 							if (openBlocks.has(event.index)) {
 								reportAnthropicEnvelopeAnomaly(`duplicate content_block_start index ${event.index}`);
-								continue;
+								return;
 							}
 							if (sawSplicedEnvelope && closedBlockIndexes.has(event.index)) {
 								reportAnthropicEnvelopeAnomaly(
 									`replayed content_block_start index ${event.index} after duplicate message_start`,
 								);
 								openBlock(event.index, "ignored");
-								continue;
+								return;
 							}
 							const contentBlock = event.content_block;
 							if (!contentBlock?.type) {
 								reportAnthropicEnvelopeAnomaly("content_block_start missing content_block payload");
-								continue;
+								return;
 							}
 							if (!firstTokenTime) firstTokenTime = performance.now();
 							const blockIndex = { [kStreamingBlockIndex]: event.index };
@@ -2546,7 +2659,7 @@ const streamAnthropicOnce = (
 								if (!fallback) {
 									reportAnthropicEnvelopeAnomaly("fallback content_block missing model refs");
 									openBlock(event.index, "ignored");
-									continue;
+									return;
 								}
 								openBlock(event.index, "fallback", { ...fallback, ...blockIndex });
 								// Adopt the served id at once so pricing downstream sees it.
@@ -2612,20 +2725,20 @@ const streamAnthropicOnce = (
 								reportAnthropicEnvelopeAnomaly(
 									`received content_block_delta for unopened index ${event.index}`,
 								);
-								continue;
+								return;
 							}
-							if (open.kind === "ignored") continue;
+							if (open.kind === "ignored") return;
 							const delta = event.delta;
 							if (!delta?.type) {
 								reportAnthropicEnvelopeAnomaly("content_block_delta missing delta payload");
-								continue;
+								return;
 							}
 							const block = blocks[open.contentIndex];
 							const contentIndex = open.contentIndex;
 							if (delta.type === "text_delta") {
 								if (block?.type !== "text") {
 									reportAnthropicEnvelopeAnomaly(`received text_delta for ${open.kind} block`);
-									continue;
+									return;
 								}
 								streamedReplayUnsafeContent = true;
 								block.text += delta.text;
@@ -2633,7 +2746,7 @@ const streamAnthropicOnce = (
 							} else if (delta.type === "thinking_delta") {
 								if (block?.type !== "thinking") {
 									reportAnthropicEnvelopeAnomaly(`received thinking_delta for ${open.kind} block`);
-									continue;
+									return;
 								}
 								streamedReplayUnsafeContent = true;
 								block.thinking += delta.thinking;
@@ -2641,11 +2754,11 @@ const streamAnthropicOnce = (
 							} else if (delta.type === "input_json_delta") {
 								if (block?.type === "anthropicServerTool" && block.block.type === "server_tool_use") {
 									block[kStreamingPartialJson] = (block[kStreamingPartialJson] ?? "") + delta.partial_json;
-									continue;
+									return;
 								}
 								if (block?.type !== "toolCall") {
 									reportAnthropicEnvelopeAnomaly(`received input_json_delta for ${open.kind} block`);
-									continue;
+									return;
 								}
 								streamedReplayUnsafeContent = true;
 								block[kStreamingPartialJson] += delta.partial_json;
@@ -2666,7 +2779,7 @@ const streamAnthropicOnce = (
 							} else if (delta.type === "signature_delta") {
 								if (block?.type !== "thinking") {
 									reportAnthropicEnvelopeAnomaly(`received signature_delta for ${open.kind} block`);
-									continue;
+									return;
 								}
 								streamedReplayUnsafeContent = true;
 								// A block-start signature (some compatible endpoints) is a fallback
@@ -2680,14 +2793,14 @@ const streamAnthropicOnce = (
 							const open = openBlocks.get(event.index);
 							if (!open) {
 								reportAnthropicEnvelopeAnomaly(`received content_block_stop for unopened index ${event.index}`);
-								continue;
+								return;
 							}
 							openBlocks.delete(event.index);
-							if (open.kind === "ignored") continue;
+							if (open.kind === "ignored") return;
 							const block = blocks[open.contentIndex];
 							if (open.kind !== "compaction" && (!block || block.type !== open.kind)) {
 								reportAnthropicEnvelopeAnomaly(`content_block_stop kind mismatch for index ${event.index}`);
-								continue;
+								return;
 							}
 							closedBlockIndexes.add(event.index);
 							if (block) finalizeStreamBlock(block, open.contentIndex);
@@ -2758,7 +2871,7 @@ const streamAnthropicOnce = (
 								applyWireUsage(deltaUsage);
 							}
 						}
-					}
+					});
 
 					const localAbortError = activeAbortTracker.getLocalAbortReason();
 					if (localAbortError) throw localAbortError;
@@ -2772,14 +2885,14 @@ const streamAnthropicOnce = (
 					}
 					// A stop_reason arrived, only the trailing frame is missing: best-effort.
 					if (!sawMessageStop) reportAnthropicEnvelopeAnomaly("stream ended before message_stop");
-					for (const [openIndex, open] of openBlocks) {
+					each(openBlocks, ([openIndex, open]) => {
 						reportAnthropicEnvelopeAnomaly(
 							`stream ended with an unterminated ${open.kind} block at index ${openIndex}`,
 						);
-						if (open.kind === "ignored" || open.contentIndex < 0) continue;
+						if (open.kind === "ignored" || open.contentIndex < 0) return;
 						const danglingBlock = blocks[open.contentIndex];
 						if (danglingBlock) finalizeStreamBlock(danglingBlock, open.contentIndex);
-					}
+					});
 					openBlocks.clear();
 
 					if (output.stopReason === "aborted" || output.stopReason === "error") {
@@ -2794,7 +2907,7 @@ const streamAnthropicOnce = (
 						throw error;
 					}
 					capture?.discard();
-					break;
+					return BREAK;
 				} catch (streamError) {
 					capture?.discard();
 					const localAbortReason = activeAbortTracker.getLocalAbortReason();
@@ -2826,7 +2939,7 @@ const streamAnthropicOnce = (
 							modelError,
 						);
 						resetStreamOutputState();
-						continue;
+						return;
 					}
 					if (
 						!disableStrictTools &&
@@ -2845,7 +2958,7 @@ const streamAnthropicOnce = (
 						}
 						disableStrictTools = true;
 						await replay("forfeit");
-						continue;
+						return;
 					}
 					if (!disableInlineTools && beforeContent && rejectsInlineTools(streamFailure, params.messages)) {
 						logger.warn("anthropic: inline tool definitions rejected, redeclaring tools", modelError);
@@ -2855,7 +2968,7 @@ const streamAnthropicOnce = (
 						}
 						disableInlineTools = true;
 						await replay("forfeit");
-						continue;
+						return;
 					}
 					if (usingFallbackCredit && frozenRedemption && beforeContent && AIError.status(streamFailure) === 400) {
 						if (streamFailureMessage.includes("redemption temporarily unavailable")) {
@@ -2875,7 +2988,7 @@ const streamAnthropicOnce = (
 							});
 							await waitForRetry(options?.providerRetryWait, 500, options?.signal);
 							resetStreamOutputState();
-							continue;
+							return;
 						}
 						if (fallbackCreditShape === "continuation") {
 							logger.warn(
@@ -2885,7 +2998,7 @@ const streamAnthropicOnce = (
 							fallbackCreditShape = "unchanged";
 							params = fallbackCreditRequestBody(frozenRedemption, targetModelId, undefined);
 							resetStreamOutputState();
-							continue;
+							return;
 						}
 						if (streamFailureMessage.includes("fallback_credit_token")) {
 							forfeitFallbackCredit(streamFailure);
@@ -2895,7 +3008,7 @@ const streamAnthropicOnce = (
 							);
 							dropAllThinking = true;
 							await replay("fresh");
-							continue;
+							return;
 						}
 					}
 					if (
@@ -2913,7 +3026,7 @@ const streamAnthropicOnce = (
 						// The version only changes client headers; a redemption keeps its frozen body.
 						if (!usingFallbackCredit) params = await prepareParams();
 						resetStreamOutputState("keepTransformations");
-						continue;
+						return;
 					}
 					if (
 						!prefixBindingRetryAttempted &&
@@ -2930,7 +3043,7 @@ const streamAnthropicOnce = (
 							reportProviderLatch(options, model, "thinking-prefix-drop");
 						}
 						await replay("forfeit");
-						continue;
+						return;
 					}
 					// The latest turn's reasoning was refused as modified: drop it on the wire and retry once.
 					const latestTurnKeys =
@@ -2947,7 +3060,9 @@ const streamAnthropicOnce = (
 						latestTurnThinkingRetryAttempted = true;
 						if (providerSessionState) {
 							const droppedBefore = providerSessionState.prefixDroppedThinkingBlocks.size;
-							for (const key of latestTurnKeys) providerSessionState.prefixDroppedThinkingBlocks.add(key);
+							each(latestTurnKeys, key => {
+								providerSessionState.prefixDroppedThinkingBlocks.add(key);
+							});
 							if (providerSessionState.prefixDroppedThinkingBlocks.size > droppedBefore) {
 								reportProviderLatch(options, model, "thinking-prefix-drop");
 							}
@@ -2955,7 +3070,7 @@ const streamAnthropicOnce = (
 							dropAllThinking = true;
 						}
 						await replay("forfeit");
-						continue;
+						return;
 					}
 					const signatureRejected =
 						beforeContent &&
@@ -2972,7 +3087,7 @@ const streamAnthropicOnce = (
 							{ ...routeLog, error: streamFailureMessage },
 						);
 						await replay("forfeit", "keepTransformations");
-						continue;
+						return;
 					}
 					// Demotion only rewrites unsigned blocks: when every replayed signature is
 					// foreign (a failover proxy swapped upstreams), drop all replayed thinking.
@@ -2988,7 +3103,7 @@ const streamAnthropicOnce = (
 							{ ...routeLog, error: streamFailureMessage },
 						);
 						await replay("forfeit");
-						continue;
+						return;
 					}
 					const refusedBetas = beforeContent
 						? rejectedAnthropicBetas(streamFailure).filter(beta => !rejectedBetas.has(beta))
@@ -2998,10 +3113,12 @@ const streamAnthropicOnce = (
 							...routeLog,
 							betas: refusedBetas,
 						});
-						for (const beta of refusedBetas) rejectedBetas.add(beta);
+						each(refusedBetas, beta => {
+							rejectedBetas.add(beta);
+						});
 						({ client, isOAuthToken } = resolveClient());
 						await replay("fresh", "keepTransformations");
-						continue;
+						return;
 					}
 					if (
 						!dropFastMode &&
@@ -3016,7 +3133,7 @@ const streamAnthropicOnce = (
 						}
 						dropFastMode = true;
 						await replay("forfeit", "keepTransformations");
-						continue;
+						return;
 					}
 					// A `cache_control` 400 may refuse the field or just `ttl`/`scope`: first drop the options,
 					// then (below) every breakpoint. Both rebuild the client, which carries the cache beta.
@@ -3039,7 +3156,7 @@ const streamAnthropicOnce = (
 							},
 						);
 						await replay("fresh", "keepTransformations");
-						continue;
+						return;
 					}
 					if (slowMode && beforeContent && !activeAbortTracker.wasCallerAbort()) {
 						const failureStatus = (streamFailure as { status?: unknown } | null)?.status;
@@ -3074,7 +3191,7 @@ const streamAnthropicOnce = (
 								await waitForRetry(options?.providerRetryWait, slowRetry.delayMs, options?.signal);
 							}
 							resetStreamOutputState();
-							continue;
+							return;
 						}
 					}
 					if (cacheControlRefused && !dropCacheControl) {
@@ -3086,13 +3203,13 @@ const streamAnthropicOnce = (
 							error: streamFailureMessage,
 						});
 						await replay("fresh", "keepTransformations");
-						continue;
+						return;
 					}
 					// Undocumented thread rejections arrive as plain 400s; resend once without the thread.
 					if (beforeContent && threadTurn?.dropAfterUnexplained400(streamFailure)) {
 						logger.warn("anthropic: 400 on a thread request, resending without thread", modelError);
 						resetStreamOutputState();
-						continue;
+						return;
 					}
 					const isTransientEnvelopeFailure =
 						AIError.isTransientStreamParseError(streamFailure) || AIError.isStreamEnvelopeError(streamFailure);
@@ -3133,7 +3250,7 @@ const streamAnthropicOnce = (
 				} finally {
 					if (armedKeepalive) settleClaudeCacheKeepalive(armedKeepalive.sessionId, armedKeepalive.requestId);
 				}
-			}
+			});
 			const retained = settleFallbackHandoff();
 			if (usingFallbackCredit && fallbackCreditShape === "continuation" && frozenRedemption?.refusedContent) {
 				// The response continues the echoed prefix; keep it, signatures included, in the stored turn.
@@ -3186,12 +3303,14 @@ const streamAnthropicOnce = (
 				}
 			}
 			markMissingCopilotUsageFrame(model, output);
-			stream.push({ type: "done", reason: output.stopReason, message: withRetained(retained) });
+			// The stream walk threw on "error"/"aborted", which narrowing cannot see through its callback.
+			const reason = output.stopReason as Extract<StopReason, "stop" | "length" | "toolUse">;
+			stream.push({ type: "done", reason, message: withRetained(retained) });
 			stream.end();
 		} catch (error) {
-			for (const block of output.content) {
+			each(output.content, block => {
 				if (block.type === "toolCall") clearStreamingPartialJson(block);
-			}
+			});
 			const retained = settleFallbackHandoff();
 			const result = await AIError.finalize(error, {
 				api: sourceModel.api,
@@ -3239,20 +3358,31 @@ function withholdKillSwitchFields(params: MessageCreateParamsStreaming): void {
 	withholdKillSwitchControls(params);
 	delete params.context_management;
 	delete params.compaction;
-	for (const entry of params.fallbacks ?? []) withholdKillSwitchControls(entry);
-	for (const tool of params.tools ?? []) {
+	each(params.fallbacks ?? [], entry => {
+		withholdKillSwitchControls(entry);
+	});
+	each(params.tools ?? [], tool => {
 		if ("strict" in tool) delete tool.strict;
 		if ("defer_loading" in tool) delete tool.defer_loading;
 		if ("eager_input_streaming" in tool) delete tool.eager_input_streaming;
-	}
-	for (const message of params.messages) {
+	});
+	each(params.messages, message => {
 		if ("output_config" in message && message.output_config) withholdKillSwitchControls(message);
-		if (!Array.isArray(message.content)) continue;
-		for (let i = 0; i < message.content.length; i++) {
-			const block = message.content[i];
-			if (block.type === "compaction") message.content[i] = { type: "text", text: block.content };
+		const content = message.content;
+		if (!Array.isArray(content)) return;
+		{
+			let i = 0;
+			const spin8 = (budget9: number): Break | undefined => {
+				if (!(i < content.length)) return BREAK;
+				const block = content[i];
+				if (block.type === "compaction") content[i] = { type: "text", text: block.content };
+
+				i++;
+				return budget9 === 0 ? undefined : spin8(budget9 - 1);
+			};
+			unfold(() => spin8(64));
 		}
-	}
+	});
 	if (params.anthropic_beta) {
 		params.anthropic_beta = params.anthropic_beta.filter(beta => !killSwitchBetas.has(beta));
 	}
@@ -3326,12 +3456,9 @@ export function buildAnthropicSystemBlocks(
 			identityBlock,
 		);
 	}
-	for (const text of [
-		...extraInstructions.map(instruction => instruction.trim()).filter(Boolean),
-		...sanitizedPrompts,
-	]) {
+	each([...extraInstructions.map(instruction => instruction.trim()).filter(Boolean), ...sanitizedPrompts], text => {
 		blocks.push({ type: "text", text });
-	}
+	});
 	return blocks.length > 0 ? blocks : undefined;
 }
 
@@ -3640,12 +3767,23 @@ function applyCacheControlToMessage(message: MessageParam, cacheControl: Anthrop
 		return true;
 	}
 	const blocks = message.content;
-	for (let index = blocks.length - 1; index >= 0; index--) {
-		const block = blocks[index];
-		if (!isCacheableBlock(block)) continue;
-		if ("cache_control" in block && block.cache_control != null) return false;
-		blocks[index] = { ...block, cache_control: { ...cacheControl } };
-		return true;
+	{
+		let index = blocks.length - 1;
+		const spin9 = (budget10: number): Returned<boolean> | Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const block = blocks[index];
+			if (!isCacheableBlock(block)) {
+				index--;
+				return budget10 === 0 ? undefined : spin9(budget10 - 1);
+			}
+			if ("cache_control" in block && block.cache_control != null) return returning(false);
+			blocks[index] = { ...block, cache_control: { ...cacheControl } };
+			return returning(true);
+		};
+		{
+			const walked1 = unfold(() => spin9(64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
 	}
 	return false;
 }
@@ -3660,12 +3798,12 @@ const ANTHROPIC_DECIMATION_INTERVAL = 15;
 function applyPromptCaching(params: MessageCreateParamsStreaming, cacheControl?: AnthropicCacheControl): void {
 	if (!cacheControl) return;
 	let headBreakpoints = 0;
-	for (const block of Array.isArray(params.system) ? params.system : []) {
+	each(Array.isArray(params.system) ? params.system : [], block => {
 		if (typeof block !== "string" && block?.cache_control != null) headBreakpoints++;
-	}
-	for (const tool of Array.isArray(params.tools) ? params.tools : []) {
+	});
+	each(Array.isArray(params.tools) ? params.tools : [], tool => {
 		if (tool?.cache_control != null) headBreakpoints++;
-	}
+	});
 	const messageBudget = Math.max(0, ANTHROPIC_MAX_BREAKPOINTS - headBreakpoints);
 	if (messageBudget <= 0 || params.messages.length === 0) return;
 	// The `Continue.` pad after a trailing assistant is absent from the next
@@ -3683,22 +3821,45 @@ function applyPromptCaching(params: MessageCreateParamsStreaming, cacheControl?:
 	let markIndex = -1;
 	let stableUserTurns = 0;
 	const trailingCandidates: number[] = [];
-	for (let index = messageEnd; index >= 0; index--) {
-		const message = params.messages[index];
-		if (!message) continue;
-		if (message.clear_at === "next_user_message" || isPerCallContextMessage(message)) {
-			markIndex = index;
-			stableUserTurns = 0;
-			continue;
-		}
-		// Control messages and reasoning-only replies hold no breakpoint: neither may take a tail slot.
-		if (
-			trailingCandidates.length < 2 &&
-			(typeof message.content === "string" || message.content.some(isCacheableBlock))
-		) {
-			trailingCandidates.push(index);
-		}
-		if (isConversationalUser(message)) stableUserTurns++;
+	{
+		let cursor4 = messageEnd;
+		const spin10 = (index: number, budget11: number): Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const message = params.messages[index];
+			if (!message) {
+				if (budget11 === 0) {
+					cursor4 = index - 1;
+					return;
+				}
+				return spin10(index - 1, budget11 - 1);
+			}
+			if (message.clear_at === "next_user_message" || isPerCallContextMessage(message)) {
+				markIndex = index;
+				stableUserTurns = 0;
+				{
+					if (budget11 === 0) {
+						cursor4 = index - 1;
+						return;
+					}
+					return spin10(index - 1, budget11 - 1);
+				}
+			}
+			// Control messages and reasoning-only replies hold no breakpoint: neither may take a tail slot.
+			if (
+				trailingCandidates.length < 2 &&
+				(typeof message.content === "string" || message.content.some(isCacheableBlock))
+			) {
+				trailingCandidates.push(index);
+			}
+			if (isConversationalUser(message)) stableUserTurns++;
+
+			if (budget11 === 0) {
+				cursor4 = index - 1;
+				return;
+			}
+			return spin10(index - 1, budget11 - 1);
+		};
+		unfold(() => spin10(cursor4, 64));
 	}
 	const stableMessageEnd = markIndex === -1 ? messageEnd : markIndex - 1;
 
@@ -3713,19 +3874,44 @@ function applyPromptCaching(params: MessageCreateParamsStreaming, cacheControl?:
 	// Checkpoints are generated newest-first on demand; re-decorating a message is a no-op.
 	if (stableUserTurns >= ANTHROPIC_DECIMATION_INTERVAL) {
 		let turnsSinceCheckpoint = stableUserTurns % ANTHROPIC_DECIMATION_INTERVAL;
-		for (let index = stableMessageEnd; index >= 0 && appliedCount < messageBudget; index--) {
-			const message = params.messages[index];
-			if (!message || !isConversationalUser(message)) continue;
-			if (turnsSinceCheckpoint > 0) {
-				turnsSinceCheckpoint--;
-				continue;
-			}
-			turnsSinceCheckpoint = ANTHROPIC_DECIMATION_INTERVAL - 1;
-			decorate(index);
+		{
+			let cursor5 = stableMessageEnd;
+			const spin11 = (index: number, budget12: number): Break | undefined => {
+				if (!(index >= 0 && appliedCount < messageBudget)) return BREAK;
+				const message = params.messages[index];
+				if (!message || !isConversationalUser(message)) {
+					if (budget12 === 0) {
+						cursor5 = index - 1;
+						return;
+					}
+					return spin11(index - 1, budget12 - 1);
+				}
+				if (turnsSinceCheckpoint > 0) {
+					turnsSinceCheckpoint--;
+					{
+						if (budget12 === 0) {
+							cursor5 = index - 1;
+							return;
+						}
+						return spin11(index - 1, budget12 - 1);
+					}
+				}
+				turnsSinceCheckpoint = ANTHROPIC_DECIMATION_INTERVAL - 1;
+				decorate(index);
+
+				if (budget12 === 0) {
+					cursor5 = index - 1;
+					return;
+				}
+				return spin11(index - 1, budget12 - 1);
+			};
+			unfold(() => spin11(cursor5, 64));
 		}
 	}
 	if (stableMessageEnd < messageEnd && stableMessageEnd >= 0) decorate(stableMessageEnd);
-	for (const index of trailingCandidates) decorate(index);
+	each(trailingCandidates, index => {
+		decorate(index);
+	});
 }
 
 /** Anchor cache_control on the stable head (last non-deferred tool, last stable system block). */
@@ -3743,7 +3929,9 @@ function applyHeadCaching(
 	if (systemBlocks && systemBlocks.length > 0) {
 		const anchor = systemBlocks[systemPromptCacheAnchor(systemBlocks)];
 		if (anchor && anchor.cache_control == null) {
-			for (const block of systemBlocks) delete block.cache_control;
+			each(systemBlocks, block => {
+				delete block.cache_control;
+			});
 			anchor.cache_control = { ...cacheControl };
 		}
 	}
@@ -3793,18 +3981,24 @@ function isAdaptiveOnlyThinking(model: Model<"anthropic-messages">): boolean {
 }
 
 function extractClaudeCodeFirstWireUserMessageText(messages: readonly Message[]): string {
-	for (const message of messages) {
-		if ((message.role !== "user" && message.role !== "developer") || anthropicControlOf(message)) continue;
-		const { content } = message;
-		if (typeof content === "string") {
-			if (content.trim()) return content;
-			continue;
-		}
-		if (!Array.isArray(content)) continue;
-		for (const block of content) {
-			if (block.type === "text" && block.text.trim()) return block.text;
-		}
-		if (content.some(block => block.type === "image")) return "";
+	{
+		const walked3 = first(messages, (message): Returned<string> | undefined => {
+			if ((message.role !== "user" && message.role !== "developer") || anthropicControlOf(message)) return;
+			const { content } = message;
+			if (typeof content === "string") {
+				if (content.trim()) return returning(content);
+				return;
+			}
+			if (!Array.isArray(content)) return;
+			{
+				const walked2 = first(content, (block): Returned<string> | undefined => {
+					if (block.type === "text" && block.text.trim()) return returning(block.text);
+				});
+				if (walked2) return walked2;
+			}
+			if (content.some(block => block.type === "image")) return returning("");
+		});
+		if (walked3) return walked3.value;
 	}
 	return "";
 }
@@ -3836,15 +4030,26 @@ function anthropicControlOf(message: Message): AnthropicControlSpec | undefined 
 
 function collectAnthropicControlRecords(messages: readonly Message[]): AnthropicControlRecord[] {
 	const records: AnthropicControlRecord[] = [];
-	for (let index = 0; index < messages.length; index++) {
-		const message = messages[index];
-		if (message?.role === "assistant" && message.requestControls) {
-			records.push({
-				index,
-				live: message.requestControls.messageIndex === index,
-				controls: message.requestControls,
-			});
-		}
+	{
+		let cursor6 = 0;
+		const spin12 = (index: number, budget13: number): Break | undefined => {
+			if (!(index < messages.length)) return BREAK;
+			const message = messages[index];
+			if (message?.role === "assistant" && message.requestControls) {
+				records.push({
+					index,
+					live: message.requestControls.messageIndex === index,
+					controls: message.requestControls,
+				});
+			}
+
+			if (budget13 === 0) {
+				cursor6 = index + 1;
+				return;
+			}
+			return spin12(index + 1, budget13 - 1);
+		};
+		unfold(() => spin12(cursor6, 64));
 	}
 	return records;
 }
@@ -3858,15 +4063,37 @@ function anthropicEffortInsertIndex(
 	end: number,
 	compactionReplay: AnthropicCompactionReplay | undefined,
 ): number {
-	for (let i = end - 1; i >= 0; i--) {
-		const message = messages[i];
-		if (message?.role === "assistant") return end;
-		if (message?.role !== "user") continue;
-		if (!compactionReplay || !replaysAnthropicCompactionBlock(message.providerPayload, compactionReplay)) return i;
-		let next = end;
-		if (messages[next]?.role === "assistant") next++;
-		while (messages[next]?.role === "toolResult") next++;
-		return next;
+	{
+		let cursor7 = end - 1;
+		const spin14 = (i: number, budget14: number): Returned<number> | Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			const message = messages[i];
+			if (message?.role === "assistant") return returning(end);
+			if (message?.role !== "user") {
+				if (budget14 === 0) {
+					cursor7 = i - 1;
+					return;
+				}
+				return spin14(i - 1, budget14 - 1);
+			}
+			if (!compactionReplay || !replaysAnthropicCompactionBlock(message.providerPayload, compactionReplay))
+				return returning(i);
+			let next = end;
+			if (messages[next]?.role === "assistant") next++;
+			{
+				const spin13 = (budget15: number): Break | undefined => {
+					if (!(messages[next]?.role === "toolResult")) return BREAK;
+					next++;
+					return budget15 === 0 ? undefined : spin13(budget15 - 1);
+				};
+				unfold(() => spin13(64));
+			}
+			return returning(next);
+		};
+		{
+			const walked4 = unfold(() => spin14(cursor7, 64));
+			if (walked4 !== undefined && walked4 !== BREAK) return walked4.value;
+		}
 	}
 	return end;
 }
@@ -3886,25 +4113,25 @@ function controlRecordsOf<K extends "tools" | "effort">(
 	key: K,
 ): { index: number; live: boolean; value: NonNullable<AnthropicRequestControls[K]> }[] {
 	const result: { index: number; live: boolean; value: NonNullable<AnthropicRequestControls[K]> }[] = [];
-	for (const record of records) {
+	each(records, record => {
 		const value = record.controls[key];
 		if (value) result.push({ index: record.index, live: record.live, value });
-	}
+	});
 	return result;
 }
 
 /** Wire names of the tools that replayed compaction blocks define by value. */
 function compactedToolDefinitions(messages: readonly Message[], replay: AnthropicCompactionReplay): Set<string> {
 	const names = new Set<string>();
-	for (const message of messages) {
-		if (message.role !== "user" && message.role !== "developer") continue;
+	each(messages, message => {
+		if (message.role !== "user" && message.role !== "developer") return;
 		const payload = message.providerPayload;
-		if (!replaysAnthropicCompactionBlock(payload, replay)) continue;
-		for (const { tool } of payload.toolChanges ?? []) {
-			if (!isRecord(tool) || !isRecord(tool.definition) || typeof tool.definition.name !== "string") continue;
+		if (!replaysAnthropicCompactionBlock(payload, replay)) return;
+		each(payload.toolChanges ?? [], ({ tool }) => {
+			if (!isRecord(tool) || !isRecord(tool.definition) || typeof tool.definition.name !== "string") return;
 			names.add(tool.definition.name);
-		}
-	}
+		});
+	});
 	return names;
 }
 
@@ -3936,24 +4163,24 @@ function planAnthropicToolControls(
 		// A declared name without a definition cannot be re-sent: accepted cache miss (e.g. after a resume).
 		declared = latest.value.declared.filter(name => definitions.has(name));
 		const declaredSet = new Set(declared);
-		for (const name of latest.value.deferred) {
+		each(latest.value.deferred, name => {
 			if (declaredSet.has(name)) deferred.add(name);
-		}
-		for (const name of activeNames) {
-			if (declaredSet.has(name)) continue;
+		});
+		each(activeNames, name => {
+			if (declaredSet.has(name)) return;
 			declared.push(name);
 			declaredSet.add(name);
 			deferred.add(name);
-		}
+		});
 		// The API rejects a declaration whose tools are all deferred.
 		if (declared.every(name => deferred.has(name))) deferred.clear();
 	} else if (activeNames.length > 0) {
 		const known = new Set(activeNames);
-		for (const { name } of context.inactiveTools ?? []) {
-			if (known.has(name)) continue;
+		each(context.inactiveTools ?? [], ({ name }) => {
+			if (known.has(name)) return;
 			known.add(name);
 			deferred.add(name);
-		}
+		});
 		declared = [...known];
 	}
 	if (declared.length > 0) {
@@ -3973,10 +4200,10 @@ function planAnthropicToolControls(
 	}
 
 	const tools: Tool[] = [];
-	for (const name of declared) {
+	each(declared, name => {
 		const tool = definitions.get(name);
 		if (tool) tools.push(deferred.has(name) ? { ...tool, deferLoading: true } : tool);
-	}
+	});
 	return {
 		tools,
 		inserts,
@@ -4012,8 +4239,8 @@ function planAnthropicEffortControls(
 	const topLevel = latest.value.topLevel ?? undefined;
 	const inserts: AnthropicControlInsert[] = [];
 	let tail = topLevel;
-	for (const record of effortRecords) {
-		if (!record.live) continue;
+	each(effortRecords, record => {
+		if (!record.live) return;
 		const recorded = record.value.tail;
 		if (recorded !== null && recorded !== tail) {
 			inserts.push({
@@ -4022,7 +4249,7 @@ function planAnthropicEffortControls(
 			});
 		}
 		tail = recorded ?? tail;
-	}
+	});
 	if (ownChange && current !== undefined && current !== tail) {
 		inserts.push({
 			index: anthropicEffortInsertIndex(messages, messages.length, compactionReplay),
@@ -4056,26 +4283,29 @@ export function resolveAnthropicCompactionEffort(
 function insertAnthropicControlMarkers(messages: Message[], inserts: readonly AnthropicControlInsert[]): Message[] {
 	if (inserts.length === 0) return messages;
 	const merged = new Map<number, AnthropicControlSpec>();
-	for (const { index, spec } of inserts) {
+	each(inserts, ({ index, spec }) => {
 		const existing = merged.get(index);
 		if (!existing) {
 			merged.set(index, { ...spec, toolChanges: [...spec.toolChanges] });
-			continue;
+			return;
 		}
 		existing.toolChanges.push(...spec.toolChanges);
 		if (spec.effort !== undefined) existing.effort = spec.effort;
-	}
+	});
 	const result = messages.slice();
-	for (const [index, spec] of [...merged].sort((a, b) => b[0] - a[0])) {
-		const marker: DeveloperMessage & AnthropicControlCarrier = {
-			role: "developer",
-			content: [],
-			attribution: "agent",
-			timestamp: messages[index - 1]?.timestamp ?? 0,
-		};
-		marker[ANTHROPIC_CONTROL] = spec;
-		result.splice(index, 0, marker);
-	}
+	each(
+		[...merged].sort((a, b) => b[0] - a[0]),
+		([index, spec]) => {
+			const marker: DeveloperMessage & AnthropicControlCarrier = {
+				role: "developer",
+				content: [],
+				attribution: "agent",
+				timestamp: messages[index - 1]?.timestamp ?? 0,
+			};
+			marker[ANTHROPIC_CONTROL] = spec;
+			result.splice(index, 0, marker);
+		},
+	);
 	return result;
 }
 
@@ -4150,10 +4380,13 @@ type AnthropicParamBuildOptions = {
 
 /** Whether a turn opens with reasoning (`fallback` is transparent); `undefined` for no or malformed lead. */
 function isThinkingLed(content: readonly unknown[]): boolean | undefined {
-	for (const block of content) {
-		if (block == null || typeof block !== "object") return undefined;
-		const type = (block as { type?: unknown }).type;
-		if (type !== "fallback") return type === "thinking" || type === "redactedThinking";
+	{
+		const walked5 = first(content, (block): Returned<boolean | undefined> | undefined => {
+			if (block == null || typeof block !== "object") return returning(undefined);
+			const type = (block as { type?: unknown }).type;
+			if (type !== "fallback") return returning(type === "thinking" || type === "redactedThinking");
+		});
+		if (walked5) return walked5.value;
 	}
 	return undefined;
 }
@@ -4166,11 +4399,11 @@ function isThinkingLed(content: readonly unknown[]): boolean | undefined {
 function shouldStripThinkingHistory(messages: readonly Message[]): boolean {
 	let hasAssistant = false;
 	let anyThinkingLed = false;
-	for (const message of messages) {
-		if (message.role !== "assistant" || !Array.isArray(message.content) || message.content.length === 0) continue;
+	each(messages, message => {
+		if (message.role !== "assistant" || !Array.isArray(message.content) || message.content.length === 0) return;
 		hasAssistant = true;
 		if (isThinkingLed(message.content)) anyThinkingLed = true;
-	}
+	});
 	if (hasAssistant && !anyThinkingLed) return true;
 	const lastUser = messages.findLastIndex(message => message.role === "user");
 	const next = lastUser === -1 ? undefined : messages[lastUser + 1];
@@ -4649,9 +4882,9 @@ function buildToolResultBlock(
 	// Anthropic rejects images inside error tool results: keep the text and hoist
 	// the images after the message's tool_result run.
 	if (msg.isError && typeof content !== "string" && content.some(block => block.type === "image")) {
-		for (const block of content) {
+		each(content, block => {
 			if (block.type === "image") hoistedImages.push(block);
-		}
+		});
 		content = content.filter(block => block.type === "text");
 	}
 	// Strict compatible endpoints (Z.AI GLM: 400 code 1213) reject an empty array; "" works everywhere.
@@ -4677,23 +4910,31 @@ function toWellFormedDeep(value: unknown): unknown {
 	if (typeof value === "string") return value.toWellFormed();
 	if (Array.isArray(value)) {
 		let next: unknown[] | undefined;
-		for (let i = 0; i < value.length; i++) {
-			const entry = value[i];
-			const sanitized = toWellFormedDeep(entry);
-			if (sanitized !== entry) (next ??= value.slice())[i] = sanitized;
+		{
+			let i = 0;
+			const spin15 = (budget16: number): Break | undefined => {
+				if (!(i < value.length)) return BREAK;
+				const entry = value[i];
+				const sanitized = toWellFormedDeep(entry);
+				if (sanitized !== entry) (next ??= value.slice())[i] = sanitized;
+
+				i++;
+				return budget16 === 0 ? undefined : spin15(budget16 - 1);
+			};
+			unfold(() => spin15(64));
 		}
 		return next ?? value;
 	}
 	if (isRecord(value)) {
 		let next: Record<string, unknown> | undefined;
-		for (const key in value) {
-			if (!Object.hasOwn(value, key)) continue;
+		each(forInKeys(value), key => {
+			if (!Object.hasOwn(value, key)) return;
 			// The compaction signature covers this opaque list; don't sanitize any nested values.
-			if (key === "tool_changes" && value.type === "compaction") continue;
+			if (key === "tool_changes" && value.type === "compaction") return;
 			const entry = value[key];
 			const sanitized = toWellFormedDeep(entry);
 			if (sanitized !== entry) (next ??= { ...value })[key] = sanitized;
-		}
+		});
 		return next ?? value;
 	}
 	return value;
@@ -4703,21 +4944,21 @@ function toWellFormedDeep(value: unknown): unknown {
 function collapseFallbackSegments(content: AssistantMessage["content"]): AssistantMessage["content"] {
 	let segments = 0;
 	let reasoningSegment = 0;
-	for (const block of content) {
+	each(content, block => {
 		if (block.type === "fallback") segments++;
 		else if (block.type === "thinking" || block.type === "redactedThinking") reasoningSegment = segments;
-	}
+	});
 	if (segments === 0) return content;
 	const collapsed: AssistantMessage["content"] = [];
 	let segment = 0;
-	for (const block of content) {
+	each(content, block => {
 		if (block.type === "fallback") {
 			segment++;
-			continue;
+			return;
 		}
-		if ((block.type === "thinking" || block.type === "redactedThinking") && segment !== reasoningSegment) continue;
+		if ((block.type === "thinking" || block.type === "redactedThinking") && segment !== reasoningSegment) return;
 		collapsed.push(block);
-	}
+	});
 	return collapsed;
 }
 
@@ -4773,7 +5014,9 @@ function encodeAnthropicMessages(
 	const flushCompactionFiles = (before: number): void => {
 		const due = pendingCompactionFiles.filter(files => files.after < before);
 		pendingCompactionFiles = pendingCompactionFiles.filter(files => files.after >= before);
-		for (const files of due) pushCompactionFiles(files.text);
+		each(due, files => {
+			pushCompactionFiles(files.text);
+		});
 	};
 	// Summaries without `exactTail` replay their metadata after the first param
 	// boundary past the block (clear of an open tool_use turn).
@@ -4807,207 +5050,250 @@ function encodeAnthropicMessages(
 	// The unanswered turn: only there does unsupported media fail the request.
 	let unansweredUserIndex = -1;
 	if (!opts?.compactionRequest) {
-		for (let index = transformedMessages.length - 1; index >= 0; index--) {
-			const message = transformedMessages[index];
-			if (message.role === "assistant") break;
-			if (
-				message.role === "user" ||
-				(message.role === "developer" && (message.synthetic === true || message.attribution === "user"))
-			) {
-				unansweredUserIndex = index;
-				break;
-			}
+		{
+			let cursor8 = transformedMessages.length - 1;
+			const spin16 = (index: number, budget17: number): Break | undefined => {
+				if (!(index >= 0)) return BREAK;
+				const message = transformedMessages[index];
+				if (message.role === "assistant") return BREAK;
+				if (
+					message.role === "user" ||
+					(message.role === "developer" && (message.synthetic === true || message.attribution === "user"))
+				) {
+					unansweredUserIndex = index;
+					return BREAK;
+				}
+
+				if (budget17 === 0) {
+					cursor8 = index - 1;
+					return;
+				}
+				return spin16(index - 1, budget17 - 1);
+			};
+			unfold(() => spin16(cursor8, 64));
 		}
 	}
 
-	for (let i = 0; i < transformedMessages.length; i++) {
-		const msg = transformedMessages[i];
+	{
+		let i = 0;
+		const spin18 = (budget18: number): Break | undefined => {
+			if (!(i < transformedMessages.length)) return BREAK;
+			const msg = transformedMessages[i];
 
-		const control = anthropicControlOf(msg);
-		if (control) {
-			const controlParam: AnthropicMessageParam = {
-				role: "system",
-				content: anthropicToolChangeBlocks(control.toolChanges, isOAuthToken, model),
-				...(control.effort ? { output_config: { effort: control.effort } } : {}),
-			};
-			controlParams.add(controlParam);
-			params.push(controlParam);
-			continue;
-		}
-		if (
-			compactionReplay &&
-			(msg.role === "user" || msg.role === "developer") &&
-			replaysAnthropicCompactionBlock(msg.providerPayload, compactionReplay)
-		) {
-			const compactionParam: AnthropicMessageParam = {
-				role: "assistant",
-				content: [compactionBlockParam(msg.providerPayload)],
-			};
-			copyPerCallContextMessage(compactionParam, msg);
-			params.push(compactionParam);
-			// The block carries the verbatim summary, so the message text holding the
-			// harness file lists is dropped with it: queue the metadata instead.
-			const { filesText, retainedFiles, exactTail } = msg.providerPayload;
-			if (exactTail) {
-				pendingCompactionFiles = [
-					...(retainedFiles ?? []),
-					...(filesText !== undefined ? [{ text: filesText, after: msg.timestamp }] : []),
-				].sort((a, b) => a.after - b.after);
-			} else {
-				pendingCompactionFiles = [];
-				legacyCompactionFiles = filesText;
-			}
-			continue;
-		}
-		if (msg.role !== "toolResult") flushCompactionFiles(msg.timestamp);
-		if (msg.role === "user" || msg.role === "developer") {
-			flushLegacyCompactionFiles();
-			const payload =
-				msg.role === "developer" && msg.providerPayload?.type === "anthropicMessage"
-					? msg.providerPayload
-					: undefined;
-			const hasProviderControls = hasAnthropicMessageControls(msg);
-			let content: string | ContentBlockParam[] =
-				typeof msg.content === "string"
-					? msg.content
-					: convertContentBlocks(msg.content, {
-							supportsImages: model.input.includes("image"),
-							rejectUnsupportedMedia: i === unansweredUserIndex,
-						});
-			if (typeof content === "string" ? content.trim().length === 0 : content.length === 0) {
-				if (!hasProviderControls) continue;
-				content = [];
-			} else if (typeof msg.content === "string") {
-				content = msg.content.toWellFormed();
-			}
-			if (payload?.toolChanges && model.compat.supportsMidConversationToolChanges) {
-				content = [
-					...(typeof content === "string" ? [{ type: "text" as const, text: content }] : content),
-					...anthropicToolChangeBlocks(payload.toolChanges, isOAuthToken, model),
-				];
-			}
-			// User-attributed developer turns only borrow the slot: their content is the
-			// user's, so it stays `user`. Provider controls only exist on `system`.
-			if (msg.role === "developer" && (msg.attribution !== "user" || hasProviderControls)) {
-				developerParams.push({ index: params.length, payload });
-			}
-			const param: AnthropicMessageParam & ConversationalUserCarrier = { role: "user", content };
-			// Mark wire `user`s from real conversational turns for prompt-cache
-			// decimation (not developer messages, tool results, pads, or agent-authored turns).
-			const agentAuthored = msg.synthetic === true || msg.attribution === "agent";
-			if (msg.role === "user" && !agentAuthored && !isSyntheticUser(msg)) param[kConversationalUser] = true;
-			copyPerCallContextMessage(param, msg);
-			params.push(param);
-		} else if (msg.role === "assistant") {
-			const blocks: ContentBlockParam[] = [];
-			// The fallback boundary replays only when the request opted in and targets
-			// official Anthropic (the only endpoint that accepts the block).
-			const content =
-				opts?.serverSideFallbackEnabled && model.compat.officialEndpoint
-					? msg.content
-					: collapseFallbackSegments(msg.content);
-			const hasSignedThinking = content.some(
-				block =>
-					block.type === "thinking" && !!block.thinkingSignature && block.thinkingSignature.trim().length > 0,
-			);
-			// A caller that appends the compacting response itself holds the block on
-			// the assistant message; it opened that response, so it opens the turn.
-			if (compactionReplay && replaysAnthropicCompactionBlock(msg.providerPayload, compactionReplay)) {
-				blocks.push(compactionBlockParam(msg.providerPayload));
-			}
-			for (const block of content) {
-				if (block.type === "text") {
-					if (block.text.trim().length === 0) continue;
-					if (isDemotedThinking(block)) {
-						if (opts?.omitDemotedReasoning) continue;
-						demotedReasoningBlocks++;
-					}
-					blocks.push({ type: "text", text: block.text.toWellFormed() });
-				} else if (block.type === "thinking") {
-					const rawSignature = block.thinkingSignature;
-					if (
-						opts?.dropAllThinking ||
-						(rawSignature && opts?.droppedThinkingBlocks?.has(`thinking:${rawSignature}`))
-					) {
-						continue;
-					}
-					if (rawSignature?.trim()) {
-						blocks.push({ type: "thinking", thinking: block.thinking, signature: rawSignature });
-						continue;
-					}
-					if (block.thinking.trim().length === 0) continue;
-					// Unsigned beside signed thinking is the turn's own reasoning: always text.
-					if (!hasSignedThinking && model.compat.replayUnsignedThinking) {
-						blocks.push({ type: "thinking", thinking: block.thinking.toWellFormed(), signature: "" });
-					} else if (hasSignedThinking || !opts?.omitDemotedReasoning) {
-						if (!hasSignedThinking) demotedReasoningBlocks++;
-						blocks.push({ type: "text", text: renderDemotedThinking(model.id, block.thinking) });
-					}
-				} else if (block.type === "redactedThinking") {
-					if (opts?.dropAllThinking || opts?.droppedThinkingBlocks?.has(`redacted:${block.data}`)) continue;
-					if (block.data.trim().length === 0) continue;
-					blocks.push({ type: "redacted_thinking", data: block.data });
-				} else if (block.type === "anthropicServerTool") {
-					blocks.push(block.block);
-				} else if (block.type === "fallback") {
-					blocks.push({ type: "fallback", from: block.from, to: block.to });
-				} else if (block.type === "toolCall") {
-					blocks.push({
-						type: "tool_use",
-						id: block.id,
-						name: encodeAnthropicToolName(block.name, isOAuthToken, model.compat.escapeBuiltinToolNames),
-						// The model can emit lone-surrogate escapes in arguments, rejected on
-						// replay; identity-preserving, so well-formed input stays byte-identical.
-						input: toWellFormedDeep(block.arguments ?? {}),
-					});
+			const control = anthropicControlOf(msg);
+			if (control) {
+				const controlParam: AnthropicMessageParam = {
+					role: "system",
+					content: anthropicToolChangeBlocks(control.toolChanges, isOAuthToken, model),
+					...(control.effort ? { output_config: { effort: control.effort } } : {}),
+				};
+				controlParams.add(controlParam);
+				params.push(controlParam);
+				{
+					i++;
+					return budget18 === 0 ? undefined : spin18(budget18 - 1);
 				}
 			}
-			// Non-`tool_use` blocks after a `tool_use` are rejected (#544): stable-partition tool_use last.
-			const firstToolUse = blocks.findIndex(block => block.type === "tool_use");
-			const needsPartition =
-				firstToolUse !== -1 &&
-				blocks
-					.slice(firstToolUse)
-					.some(
-						block => block.type !== "tool_use" && block.type !== "thinking" && block.type !== "redacted_thinking",
-					);
-			if (needsPartition) {
-				const toolUse = blocks.filter(block => block.type === "tool_use");
-				const nonToolUse = blocks.filter(block => block.type !== "tool_use");
-				blocks.length = 0;
-				blocks.push(...nonToolUse, ...toolUse);
+			if (
+				compactionReplay &&
+				(msg.role === "user" || msg.role === "developer") &&
+				replaysAnthropicCompactionBlock(msg.providerPayload, compactionReplay)
+			) {
+				const compactionParam: AnthropicMessageParam = {
+					role: "assistant",
+					content: [compactionBlockParam(msg.providerPayload)],
+				};
+				copyPerCallContextMessage(compactionParam, msg);
+				params.push(compactionParam);
+				// The block carries the verbatim summary, so the message text holding the
+				// harness file lists is dropped with it: queue the metadata instead.
+				const { filesText, retainedFiles, exactTail } = msg.providerPayload;
+				if (exactTail) {
+					pendingCompactionFiles = [
+						...(retainedFiles ?? []),
+						...(filesText !== undefined ? [{ text: filesText, after: msg.timestamp }] : []),
+					].sort((a, b) => a.after - b.after);
+				} else {
+					pendingCompactionFiles = [];
+					legacyCompactionFiles = filesText;
+				}
+				{
+					i++;
+					return budget18 === 0 ? undefined : spin18(budget18 - 1);
+				}
 			}
-			if (blocks.length === 0) continue;
-			// A turn without a `thinking` block (only that type counts) gets a
-			// non-blank pad: litellm drops blank ones.
-			if (padsThinkingPresence && !blocks.some(block => block.type === "thinking")) {
-				blocks.unshift({ type: "thinking", thinking: "(no reasoning was returned for this turn)", signature: "" });
-			}
-			const assistantParam: AnthropicMessageParam = { role: "assistant", content: blocks };
-			copyPerCallContextMessage(assistantParam, msg);
-			params.push(assistantParam);
-			if (!blocks.some(block => block.type === "tool_use")) flushLegacyCompactionFiles();
-		} else if (msg.role === "toolResult") {
-			// Consecutive tool results share one user message (needed by z.ai's endpoint).
-			const toolResults: ContentBlockParam[] = [];
-			// Images stripped out of error tool results, re-attached after the run.
-			const hoistedImages: ContentBlockParam[] = [];
-			const toolResultParam: AnthropicMessageParam = { role: "user", content: toolResults };
-			for (; i < transformedMessages.length && transformedMessages[i].role === "toolResult"; i++) {
-				const resultMsg = transformedMessages[i] as ToolResultMessage;
-				toolResults.push(buildToolResultBlock(model, resultMsg, hoistedImages));
-				copyPerCallContextMessage(toolResultParam, resultMsg);
-			}
-			i--;
-			if (hoistedImages.length > 0) {
-				toolResults.push(
-					{ type: "text", text: "Attached image(s) from the tool result(s) above:" },
-					...hoistedImages,
+			if (msg.role !== "toolResult") flushCompactionFiles(msg.timestamp);
+			if (msg.role === "user" || msg.role === "developer") {
+				flushLegacyCompactionFiles();
+				const payload =
+					msg.role === "developer" && msg.providerPayload?.type === "anthropicMessage"
+						? msg.providerPayload
+						: undefined;
+				const hasProviderControls = hasAnthropicMessageControls(msg);
+				let content: string | ContentBlockParam[] =
+					typeof msg.content === "string"
+						? msg.content
+						: convertContentBlocks(msg.content, {
+								supportsImages: model.input.includes("image"),
+								rejectUnsupportedMedia: i === unansweredUserIndex,
+							});
+				if (typeof content === "string" ? content.trim().length === 0 : content.length === 0) {
+					if (!hasProviderControls) {
+						i++;
+						return budget18 === 0 ? undefined : spin18(budget18 - 1);
+					}
+					content = [];
+				} else if (typeof msg.content === "string") {
+					content = msg.content.toWellFormed();
+				}
+				if (payload?.toolChanges && model.compat.supportsMidConversationToolChanges) {
+					content = [
+						...(typeof content === "string" ? [{ type: "text" as const, text: content }] : content),
+						...anthropicToolChangeBlocks(payload.toolChanges, isOAuthToken, model),
+					];
+				}
+				// User-attributed developer turns only borrow the slot: their content is the
+				// user's, so it stays `user`. Provider controls only exist on `system`.
+				if (msg.role === "developer" && (msg.attribution !== "user" || hasProviderControls)) {
+					developerParams.push({ index: params.length, payload });
+				}
+				const param: AnthropicMessageParam & ConversationalUserCarrier = { role: "user", content };
+				// Mark wire `user`s from real conversational turns for prompt-cache
+				// decimation (not developer messages, tool results, pads, or agent-authored turns).
+				const agentAuthored = msg.synthetic === true || msg.attribution === "agent";
+				if (msg.role === "user" && !agentAuthored && !isSyntheticUser(msg)) param[kConversationalUser] = true;
+				copyPerCallContextMessage(param, msg);
+				params.push(param);
+			} else if (msg.role === "assistant") {
+				const blocks: ContentBlockParam[] = [];
+				// The fallback boundary replays only when the request opted in and targets
+				// official Anthropic (the only endpoint that accepts the block).
+				const content =
+					opts?.serverSideFallbackEnabled && model.compat.officialEndpoint
+						? msg.content
+						: collapseFallbackSegments(msg.content);
+				const hasSignedThinking = content.some(
+					block =>
+						block.type === "thinking" && !!block.thinkingSignature && block.thinkingSignature.trim().length > 0,
 				);
+				// A caller that appends the compacting response itself holds the block on
+				// the assistant message; it opened that response, so it opens the turn.
+				if (compactionReplay && replaysAnthropicCompactionBlock(msg.providerPayload, compactionReplay)) {
+					blocks.push(compactionBlockParam(msg.providerPayload));
+				}
+				each(content, block => {
+					if (block.type === "text") {
+						if (block.text.trim().length === 0) return;
+						if (isDemotedThinking(block)) {
+							if (opts?.omitDemotedReasoning) return;
+							demotedReasoningBlocks++;
+						}
+						blocks.push({ type: "text", text: block.text.toWellFormed() });
+					} else if (block.type === "thinking") {
+						const rawSignature = block.thinkingSignature;
+						if (
+							opts?.dropAllThinking ||
+							(rawSignature && opts?.droppedThinkingBlocks?.has(`thinking:${rawSignature}`))
+						) {
+							return;
+						}
+						if (rawSignature?.trim()) {
+							blocks.push({ type: "thinking", thinking: block.thinking, signature: rawSignature });
+							return;
+						}
+						if (block.thinking.trim().length === 0) return;
+						// Unsigned beside signed thinking is the turn's own reasoning: always text.
+						if (!hasSignedThinking && model.compat.replayUnsignedThinking) {
+							blocks.push({ type: "thinking", thinking: block.thinking.toWellFormed(), signature: "" });
+						} else if (hasSignedThinking || !opts?.omitDemotedReasoning) {
+							if (!hasSignedThinking) demotedReasoningBlocks++;
+							blocks.push({ type: "text", text: renderDemotedThinking(model.id, block.thinking) });
+						}
+					} else if (block.type === "redactedThinking") {
+						if (opts?.dropAllThinking || opts?.droppedThinkingBlocks?.has(`redacted:${block.data}`)) return;
+						if (block.data.trim().length === 0) return;
+						blocks.push({ type: "redacted_thinking", data: block.data });
+					} else if (block.type === "anthropicServerTool") {
+						blocks.push(block.block);
+					} else if (block.type === "fallback") {
+						blocks.push({ type: "fallback", from: block.from, to: block.to });
+					} else if (block.type === "toolCall") {
+						blocks.push({
+							type: "tool_use",
+							id: block.id,
+							name: encodeAnthropicToolName(block.name, isOAuthToken, model.compat.escapeBuiltinToolNames),
+							// The model can emit lone-surrogate escapes in arguments, rejected on
+							// replay; identity-preserving, so well-formed input stays byte-identical.
+							input: toWellFormedDeep(block.arguments ?? {}),
+						});
+					}
+				});
+				// Non-`tool_use` blocks after a `tool_use` are rejected (#544): stable-partition tool_use last.
+				const firstToolUse = blocks.findIndex(block => block.type === "tool_use");
+				const needsPartition =
+					firstToolUse !== -1 &&
+					blocks
+						.slice(firstToolUse)
+						.some(
+							block =>
+								block.type !== "tool_use" && block.type !== "thinking" && block.type !== "redacted_thinking",
+						);
+				if (needsPartition) {
+					const toolUse = blocks.filter(block => block.type === "tool_use");
+					const nonToolUse = blocks.filter(block => block.type !== "tool_use");
+					blocks.length = 0;
+					blocks.push(...nonToolUse, ...toolUse);
+				}
+				if (blocks.length === 0) {
+					i++;
+					return budget18 === 0 ? undefined : spin18(budget18 - 1);
+				}
+				// A turn without a `thinking` block (only that type counts) gets a
+				// non-blank pad: litellm drops blank ones.
+				if (padsThinkingPresence && !blocks.some(block => block.type === "thinking")) {
+					blocks.unshift({
+						type: "thinking",
+						thinking: "(no reasoning was returned for this turn)",
+						signature: "",
+					});
+				}
+				const assistantParam: AnthropicMessageParam = { role: "assistant", content: blocks };
+				copyPerCallContextMessage(assistantParam, msg);
+				params.push(assistantParam);
+				if (!blocks.some(block => block.type === "tool_use")) flushLegacyCompactionFiles();
+			} else if (msg.role === "toolResult") {
+				// Consecutive tool results share one user message (needed by z.ai's endpoint).
+				const toolResults: ContentBlockParam[] = [];
+				// Images stripped out of error tool results, re-attached after the run.
+				const hoistedImages: ContentBlockParam[] = [];
+				const toolResultParam: AnthropicMessageParam = { role: "user", content: toolResults };
+				{
+					const spin17 = (budget19: number): Break | undefined => {
+						if (!(i < transformedMessages.length && transformedMessages[i].role === "toolResult")) return BREAK;
+						const resultMsg = transformedMessages[i] as ToolResultMessage;
+						toolResults.push(buildToolResultBlock(model, resultMsg, hoistedImages));
+						copyPerCallContextMessage(toolResultParam, resultMsg);
+
+						i++;
+						return budget19 === 0 ? undefined : spin17(budget19 - 1);
+					};
+					unfold(() => spin17(64));
+				}
+				i--;
+				if (hoistedImages.length > 0) {
+					toolResults.push(
+						{ type: "text", text: "Attached image(s) from the tool result(s) above:" },
+						...hoistedImages,
+					);
+				}
+				params.push(toolResultParam);
+				flushLegacyCompactionFiles();
 			}
-			params.push(toolResultParam);
-			flushLegacyCompactionFiles();
-		}
+
+			i++;
+			return budget18 === 0 ? undefined : spin18(budget18 - 1);
+		};
+		unfold(() => spin18(64));
 	}
 
 	// Queued compaction metadata lands before the passes below, which place
@@ -5024,11 +5310,18 @@ function encodeAnthropicMessages(
 	// Upgrade developer params to `system` where placement allows: after `user`, last or before `assistant`.
 	const skipControls = (index: number, step: 1 | -1): number => {
 		let next = index + step;
-		while (next >= 0 && next < params.length && controlParams.has(params[next])) next += step;
+		{
+			const spin19 = (budget20: number): Break | undefined => {
+				if (!(next >= 0 && next < params.length && controlParams.has(params[next]))) return BREAK;
+				next += step;
+				return budget20 === 0 ? undefined : spin19(budget20 - 1);
+			};
+			unfold(() => spin19(64));
+		}
 		return next;
 	};
 	if (developerParams.length > 0 && model.compat.supportsMidConversationSystem) {
-		for (const developer of developerParams.toReversed()) {
+		each(developerParams.toReversed(), developer => {
 			const idx = developer.index;
 			const followsUser = params[skipControls(idx, -1)]?.role === "user";
 			const nextIndex = skipControls(idx, 1);
@@ -5040,7 +5333,7 @@ function encodeAnthropicMessages(
 					block => block.type === "text" || block.type === "tool_addition" || block.type === "tool_removal",
 				);
 			const effortOnly = developer.payload?.effort !== undefined && Array.isArray(content) && content.length === 0;
-			if (!((followsUser && lastOrBeforeAssistant && systemCompatible) || effortOnly)) continue;
+			if (!((followsUser && lastOrBeforeAssistant && systemCompatible) || effortOnly)) return;
 
 			const turnScoped = developer.payload?.clearAt === "next_user_message" && model.compat.supportsTurnScopedSystem;
 			const hasEffort = developer.payload?.effort !== undefined && model.compat.supportsPerMessageEffort;
@@ -5063,7 +5356,7 @@ function encodeAnthropicMessages(
 					};
 					copyPerCallContextMessage(controlParam, params[idx]);
 					params.splice(idx + 1, 0, controlParam);
-					continue;
+					return;
 				}
 			}
 			params[idx] = {
@@ -5073,47 +5366,106 @@ function encodeAnthropicMessages(
 				...(turnScoped && !hasEffort && !hasToolChanges ? { clear_at: "next_user_message" } : {}),
 				...effortConfig,
 			};
-		}
+		});
 	}
 	// A replayed compaction block opens the response it was produced in: when the
 	// retained tail begins with an assistant turn, it belongs at that turn's head.
-	for (let i = params.length - 2; i >= 0; i--) {
-		const current = params[i];
-		const next = params[i + 1];
-		if (
-			current.role !== "assistant" ||
-			next?.role !== "assistant" ||
-			typeof current.content === "string" ||
-			current.content.length !== 1 ||
-			current.content[0]?.type !== "compaction" ||
-			typeof next.content === "string"
-		) {
-			continue;
-		}
-		params.splice(i, 2, { ...next, content: [current.content[0], ...next.content] });
+	{
+		let cursor9 = params.length - 2;
+		const spin20 = (i: number, budget21: number): Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			const current = params[i];
+			const next = params[i + 1];
+			if (
+				current.role !== "assistant" ||
+				next?.role !== "assistant" ||
+				typeof current.content === "string" ||
+				current.content.length !== 1 ||
+				current.content[0]?.type !== "compaction" ||
+				typeof next.content === "string"
+			) {
+				{
+					if (budget21 === 0) {
+						cursor9 = i - 1;
+						return;
+					}
+					return spin20(i - 1, budget21 - 1);
+				}
+			}
+			params.splice(i, 2, { ...next, content: [current.content[0], ...next.content] });
+
+			if (budget21 === 0) {
+				cursor9 = i - 1;
+				return;
+			}
+			return spin20(i - 1, budget21 - 1);
+		};
+		unfold(() => spin20(cursor9, 64));
 	}
 	// Dropped empty user/developer turns can leave two assistants adjacent, which
 	// the API rejects: insert the neutral nudge right after the earlier one.
-	for (let i = params.length - 1; i > 0; i--) {
-		if (params[i].role !== "assistant") continue;
-		const previous = skipControls(i, -1);
-		if (params[previous]?.role !== "assistant") continue;
-		params.splice(previous + 1, 0, { role: "user", content: "Continue." });
-		i = previous + 1;
+	{
+		let i = params.length - 1;
+		const spin21 = (budget22: number): Break | undefined => {
+			if (!(i > 0)) return BREAK;
+			if (params[i].role !== "assistant") {
+				i--;
+				return budget22 === 0 ? undefined : spin21(budget22 - 1);
+			}
+			const previous = skipControls(i, -1);
+			if (params[previous]?.role !== "assistant") {
+				i--;
+				return budget22 === 0 ? undefined : spin21(budget22 - 1);
+			}
+			params.splice(previous + 1, 0, { role: "user", content: "Continue." });
+			i = previous + 1;
+
+			i--;
+			return budget22 === 0 ? undefined : spin21(budget22 - 1);
+		};
+		unfold(() => spin21(64));
 	}
 	// A tool-change control must precede an `assistant` turn or end the request: move it to the next one.
-	for (let i = 0; i < params.length; i++) {
-		const control = params[i];
-		if (!controlParams.has(control) || control.content.length === 0) continue;
-		const next = skipControls(i, 1);
-		if (params[next]?.role !== "user") continue;
-		let slot = next;
-		while (slot < params.length && params[slot].role !== "assistant") slot++;
-		// Controls already waiting for that turn came from later requests.
-		while (controlParams.has(params[slot - 1])) slot--;
-		params.splice(slot, 0, control);
-		params.splice(i, 1);
-		i--;
+	{
+		let i = 0;
+		const spin24 = (budget23: number): Break | undefined => {
+			if (!(i < params.length)) return BREAK;
+			const control = params[i];
+			if (!controlParams.has(control) || control.content.length === 0) {
+				i++;
+				return budget23 === 0 ? undefined : spin24(budget23 - 1);
+			}
+			const next = skipControls(i, 1);
+			if (params[next]?.role !== "user") {
+				i++;
+				return budget23 === 0 ? undefined : spin24(budget23 - 1);
+			}
+			let slot = next;
+			{
+				const spin22 = (budget24: number): Break | undefined => {
+					if (!(slot < params.length && params[slot].role !== "assistant")) return BREAK;
+					slot++;
+					return budget24 === 0 ? undefined : spin22(budget24 - 1);
+				};
+				unfold(() => spin22(64));
+			}
+			// Controls already waiting for that turn came from later requests.
+			{
+				const spin23 = (budget25: number): Break | undefined => {
+					if (!controlParams.has(params[slot - 1])) return BREAK;
+					slot--;
+					return budget25 === 0 ? undefined : spin23(budget25 - 1);
+				};
+				unfold(() => spin23(64));
+			}
+			params.splice(slot, 0, control);
+			params.splice(i, 1);
+			i--;
+
+			i++;
+			return budget23 === 0 ? undefined : spin24(budget23 - 1);
+		};
+		unfold(() => spin24(64));
 	}
 	if (opts?.compactionRequest) return { messages: params, demotedReasoningBlocks };
 	const last = skipControls(params.length, -1);
@@ -5197,9 +5549,9 @@ function pickAnthropicEffectiveScalarType(schema: Record<string, unknown>): stri
 /** A copy of `record` with `fn` applied to every own value. */
 function mapSchemaRecord(record: Record<string, unknown>, fn: (value: unknown) => unknown): Record<string, unknown> {
 	const result: Record<string, unknown> = {};
-	for (const key in record) {
+	each(forInKeys(record), key => {
 		if (Object.hasOwn(record, key)) result[key] = fn(record[key]);
-	}
+	});
 	return result;
 }
 
@@ -5222,8 +5574,8 @@ function normalizeAnthropicToolSchemaNode(
 			? ANTHROPIC_TOOL_SCHEMA_TYPE_KEEP[scalarType]
 			: undefined;
 	const spill: Array<[string, unknown]> = [];
-	for (const key in schema) {
-		if (!Object.hasOwn(schema, key)) continue;
+	each(forInKeys(schema), key => {
+		if (!Object.hasOwn(schema, key)) return;
 		const value = schema[key];
 		const isRootCombinator = isRoot && COMBINATOR_KEYS.includes(key as (typeof COMBINATOR_KEYS)[number]);
 		if (!isRootCombinator && (ANTHROPIC_TOOL_SCHEMA_UNIVERSAL_KEEP.has(key) || perTypeKeep?.has(key))) {
@@ -5231,7 +5583,7 @@ function normalizeAnthropicToolSchemaNode(
 		} else {
 			spill.push([key, value]);
 		}
-	}
+	});
 	if (scalarType === "string" && typeof result.format === "string") {
 		if (!ANTHROPIC_TOOL_SCHEMA_STRING_FORMATS.has(result.format)) {
 			spill.push(["format", result.format]);
@@ -5252,13 +5604,13 @@ function normalizeAnthropicToolSchemaNode(
 	}
 	if (Array.isArray(result.items) || isRecord(result.items)) result.items = normalize(result.items);
 	if (Array.isArray(result.prefixItems)) result.prefixItems = normalize(result.prefixItems);
-	for (const key of COMBINATOR_KEYS) {
+	each(COMBINATOR_KEYS, key => {
 		if (Array.isArray(result[key])) result[key] = normalize(result[key]);
-	}
-	for (const defsKey of SCHEMA_DEFS_KEYS) {
+	});
+	each(SCHEMA_DEFS_KEYS, defsKey => {
 		const definitions = result[defsKey];
 		if (isRecord(definitions)) result[defsKey] = mapSchemaRecord(definitions, normalize);
-	}
+	});
 	spillToDescription(result, spill);
 	return result;
 }
@@ -5286,43 +5638,48 @@ function foldAnthropicRootCombinators(schema: Record<string, unknown>): Record<s
 	const properties: Record<string, unknown> = isRecord(schema.properties) ? { ...schema.properties } : {};
 	const required = new Set(stringEntries(schema.required));
 	let open = false;
-	for (const key of COMBINATOR_KEYS) {
+	each(COMBINATOR_KEYS, key => {
 		const variants = schema[key];
-		if (!Array.isArray(variants) || variants.length === 0) continue;
+		if (!Array.isArray(variants) || variants.length === 0) return;
 		const conjunctive = key === "allOf";
 		if (!variants.every(variant => isFoldableAnthropicRootVariant(variant, conjunctive))) {
 			open = true;
-			continue;
+			return;
 		}
 		const declared = new Map<string, unknown[]>();
 		let shared: Set<string> | undefined;
-		for (const variant of variants) {
-			if (isRecord(variant.properties)) {
-				for (const name in variant.properties) {
-					if (!Object.hasOwn(variant.properties, name)) continue;
-					const propertySchema = variant.properties[name];
+		each(variants, variant => {
+			const variantProperties = variant.properties;
+			if (isRecord(variantProperties)) {
+				each(forInKeys(variantProperties), name => {
+					if (!Object.hasOwn(variantProperties, name)) return;
+					const propertySchema = variantProperties[name];
 					const declarations = declared.get(name) ?? [];
 					if (!declarations.some(entry => Bun.deepEquals(entry, propertySchema)))
 						declarations.push(propertySchema);
 					declared.set(name, declarations);
-				}
+				});
 			}
 			const variantRequired = stringEntries(variant.required);
 			if (conjunctive) {
-				for (const name of variantRequired) required.add(name);
+				each(variantRequired, name => {
+					required.add(name);
+				});
 			} else {
 				shared = new Set(shared ? variantRequired.filter(name => shared?.has(name)) : variantRequired);
 			}
 			if (variant.additionalProperties !== undefined && variant.additionalProperties !== false) open = true;
-		}
-		for (const name of shared ?? []) required.add(name);
+		});
+		each(shared ?? [], name => {
+			required.add(name);
+		});
 		// A key the root (or an earlier combinator) already declares keeps that declaration.
-		for (const [name, declarations] of declared) {
-			if (Object.hasOwn(properties, name)) continue;
+		each(declared, ([name, declarations]) => {
+			if (Object.hasOwn(properties, name)) return;
 			properties[name] =
 				declarations.length === 1 ? declarations[0] : { [conjunctive ? "allOf" : "anyOf"]: declarations };
-		}
-	}
+		});
+	});
 
 	const folded: Record<string, unknown> = { ...schema };
 	if (Object.keys(properties).length > 0 || isRecord(schema.properties)) folded.properties = properties;
@@ -5393,10 +5750,13 @@ function normalizeAnthropicStrictSchemaNode(
 ): unknown | undefined {
 	if (Array.isArray(schema)) {
 		const result: unknown[] = [];
-		for (const entry of schema) {
-			const normalized = normalizeAnthropicStrictSchemaNode(entry, budget, cache);
-			if (normalized === undefined) return undefined;
-			result.push(normalized);
+		{
+			const walked6 = first(schema, (entry): Returned<unknown | undefined> | undefined => {
+				const normalized = normalizeAnthropicStrictSchemaNode(entry, budget, cache);
+				if (normalized === undefined) return returning(undefined);
+				result.push(normalized);
+			});
+			if (walked6) return walked6.value;
 		}
 		return result;
 	}
@@ -5435,25 +5795,32 @@ function normalizeAnthropicStrictSchemaNode(
 		const originalRequired = new Set(stringEntries(result.required));
 		const properties: Record<string, unknown> = {};
 		const required: string[] = [];
-		for (const propertyName in result.properties) {
-			if (!Object.hasOwn(result.properties, propertyName)) continue;
-			const normalizedProperty = normalize(result.properties[propertyName]);
-			if (normalizedProperty === undefined) return undefined;
-			if (originalRequired.has(propertyName)) {
-				properties[propertyName] = normalizedProperty;
-				required.push(propertyName);
-				continue;
-			}
-			if (budget.optionalRemaining > 0) {
-				budget.optionalRemaining--;
-				budget.optionalCount++;
-				properties[propertyName] = normalizedProperty;
-				continue;
-			}
-			const nullableProperty = makeAnthropicNullableSchema(normalizedProperty, budget);
-			if (nullableProperty === undefined) return undefined;
-			properties[propertyName] = nullableProperty;
-			required.push(propertyName);
+		{
+			const sourceProperties = result.properties;
+			const walked7 = first(
+				forInKeys(sourceProperties),
+				(propertyName): Returned<unknown | undefined> | undefined => {
+					if (!Object.hasOwn(sourceProperties, propertyName)) return;
+					const normalizedProperty = normalize(sourceProperties[propertyName]);
+					if (normalizedProperty === undefined) return returning(undefined);
+					if (originalRequired.has(propertyName)) {
+						properties[propertyName] = normalizedProperty;
+						required.push(propertyName);
+						return;
+					}
+					if (budget.optionalRemaining > 0) {
+						budget.optionalRemaining--;
+						budget.optionalCount++;
+						properties[propertyName] = normalizedProperty;
+						return;
+					}
+					const nullableProperty = makeAnthropicNullableSchema(normalizedProperty, budget);
+					if (nullableProperty === undefined) return returning(undefined);
+					properties[propertyName] = nullableProperty;
+					required.push(propertyName);
+				},
+			);
+			if (walked7) return walked7.value;
 		}
 		result.properties = properties;
 		result.required = required;
@@ -5463,22 +5830,31 @@ function normalizeAnthropicStrictSchemaNode(
 		...(Array.isArray(result.prefixItems) ? ["prefixItems"] : []),
 		...COMBINATOR_KEYS.filter(key => Array.isArray(result[key])),
 	];
-	for (const key of nestedKeys) {
-		const normalized = normalize(result[key]);
-		if (normalized === undefined) return undefined;
-		result[key] = normalized;
+	{
+		const walked8 = first(nestedKeys, (key): Returned<unknown | undefined> | undefined => {
+			const normalized = normalize(result[key]);
+			if (normalized === undefined) return returning(undefined);
+			result[key] = normalized;
+		});
+		if (walked8) return walked8.value;
 	}
-	for (const defsKey of SCHEMA_DEFS_KEYS) {
-		const definitions = result[defsKey];
-		if (!isRecord(definitions)) continue;
-		const normalizedDefinitions: Record<string, unknown> = {};
-		for (const name in definitions) {
-			if (!Object.hasOwn(definitions, name)) continue;
-			const normalized = normalize(definitions[name]);
-			if (normalized === undefined) return undefined;
-			normalizedDefinitions[name] = normalized;
-		}
-		result[defsKey] = normalizedDefinitions;
+	{
+		const walked10 = first(SCHEMA_DEFS_KEYS, (defsKey): Returned<unknown | undefined> | undefined => {
+			const definitions = result[defsKey];
+			if (!isRecord(definitions)) return;
+			const normalizedDefinitions: Record<string, unknown> = {};
+			{
+				const walked9 = first(forInKeys(definitions), (name): Returned<unknown | undefined> | undefined => {
+					if (!Object.hasOwn(definitions, name)) return;
+					const normalized = normalize(definitions[name]);
+					if (normalized === undefined) return returning(undefined);
+					normalizedDefinitions[name] = normalized;
+				});
+				if (walked9) return walked9;
+			}
+			result[defsKey] = normalizedDefinitions;
+		});
+		if (walked10) return walked10.value;
 	}
 
 	cache.set(schema, {
@@ -5524,27 +5900,45 @@ function convertTools(
 	if (!NO_STRICT && !disableStrictTools) {
 		let strictToolCount = 0;
 		const budget = { optionalCount: 0, unionCount: 0 };
-		for (let index = 0; index < tools.length && strictToolCount < strictLimits.tools; index++) {
-			const tool = tools[index];
-			if (
-				!ANTHROPIC_STRICT_TOOL_ALLOWLIST.has(tool.name) ||
-				tool.strict === false ||
-				hasAnthropicStrictIncompatibleKeyword(toolWireSchema(tool))
-			) {
-				continue;
-			}
-			const toolBudget: AnthropicStrictBudget = {
-				optionalRemaining: strictLimits.optionalParameters - budget.optionalCount,
-				unionRemaining: strictLimits.unionParameters - budget.unionCount,
-				optionalCount: 0,
-				unionCount: 0,
+		{
+			let index = 0;
+			const spin25 = (budget26: number): Break | undefined => {
+				if (!(index < tools.length && strictToolCount < strictLimits.tools)) return BREAK;
+				const tool = tools[index];
+				if (
+					!ANTHROPIC_STRICT_TOOL_ALLOWLIST.has(tool.name) ||
+					tool.strict === false ||
+					hasAnthropicStrictIncompatibleKeyword(toolWireSchema(tool))
+				) {
+					{
+						index++;
+						return budget26 === 0 ? undefined : spin25(budget26 - 1);
+					}
+				}
+				const toolBudget: AnthropicStrictBudget = {
+					optionalRemaining: strictLimits.optionalParameters - budget.optionalCount,
+					unionRemaining: strictLimits.unionParameters - budget.unionCount,
+					optionalCount: 0,
+					unionCount: 0,
+				};
+				const strictSchema = normalizeAnthropicStrictSchemaNode(
+					plans[index].inputSchema,
+					toolBudget,
+					new WeakMap(),
+				);
+				if (!isRecord(strictSchema)) {
+					index++;
+					return budget26 === 0 ? undefined : spin25(budget26 - 1);
+				}
+				plans[index] = { inputSchema: strictSchema, strict: true };
+				strictToolCount++;
+				budget.optionalCount += toolBudget.optionalCount;
+				budget.unionCount += toolBudget.unionCount;
+
+				index++;
+				return budget26 === 0 ? undefined : spin25(budget26 - 1);
 			};
-			const strictSchema = normalizeAnthropicStrictSchemaNode(plans[index].inputSchema, toolBudget, new WeakMap());
-			if (!isRecord(strictSchema)) continue;
-			plans[index] = { inputSchema: strictSchema, strict: true };
-			strictToolCount++;
-			budget.optionalCount += toolBudget.optionalCount;
-			budget.unionCount += toolBudget.unionCount;
+			unfold(() => spin25(64));
 		}
 	}
 	return tools.map((tool, index) => ({

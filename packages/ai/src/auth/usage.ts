@@ -58,6 +58,7 @@ import {
 	usageReportMetadataValue,
 	usageReportScopeAccountId,
 } from "./usage-report";
+import { BREAK, each, eachAsync, firstAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Convert an OAuth usage credential into a refreshable stored shape; used by probes and health. */
 export function buildRefreshableOauthCredential(credential: UsageCredential): OAuthCredential | null {
@@ -276,12 +277,12 @@ export class UsageService implements UsageApi {
 	 */
 	replaceConfiguredProviders(providers: ReadonlyMap<Provider, UsageProvider>): void {
 		const previous = this.#configuredUsageProviders;
-		for (const provider of new Set([...previous.keys(), ...providers.keys()])) {
-			if (this.#runtimeUsageProviderOverrides.has(provider)) continue;
+		each(new Set([...previous.keys(), ...providers.keys()]), provider => {
+			if (this.#runtimeUsageProviderOverrides.has(provider)) return;
 			const before = previous.get(provider) ?? this.#deps.usageProviders(provider);
 			const after = providers.get(provider) ?? this.#deps.usageProviders(provider);
 			if (before !== undefined && before !== after) this.#deps.cache.invalidateForProvider(provider);
-		}
+		});
 		this.#configuredUsageProviders = new Map(providers);
 	}
 
@@ -807,7 +808,7 @@ export class UsageService implements UsageApi {
 		if (prior && Array.isArray(prior.limits)) {
 			const headerLimitsById = new Map(report.limits.map(limit => [limit.id, limit]));
 			const limits: UsageLimit[] = [];
-			for (const limit of prior.limits) {
+			each(prior.limits, limit => {
 				const replacement = headerLimitsById.get(limit.id);
 				if (replacement) {
 					limits.push(replacement);
@@ -815,10 +816,10 @@ export class UsageService implements UsageApi {
 				} else {
 					limits.push(limit);
 				}
-			}
-			for (const limit of headerLimitsById.values()) {
+			});
+			each(headerLimitsById.values(), limit => {
 				limits.push(limit);
-			}
+			});
 			merged = {
 				...prior,
 				fetchedAt: now,
@@ -869,10 +870,10 @@ export class UsageService implements UsageApi {
 				...DEFAULT_USAGE_PROVIDERS.map(provider => provider.id),
 			]);
 
-		for (const providerId of providers) {
+		await eachAsync(providers, async providerId => {
 			const provider = providerId as Provider;
 			const providerImpl = this.providerFor(provider);
-			if (!providerImpl) continue;
+			if (!providerImpl) return;
 			const baseUrl = options?.baseUrlResolver?.(provider);
 			if (providerImpl.usesRequestKey === true) {
 				// Probe with exactly the key inference would send, never every stored row.
@@ -881,25 +882,25 @@ export class UsageService implements UsageApi {
 					apiKey = await this.#deps.requestKey(provider);
 				} catch {
 					this.logger?.debug("Usage request key resolution failed", { provider });
-					continue;
+					return;
 				}
-				if (!apiKey) continue;
+				if (!apiKey) return;
 				const request = usageRequest(provider, { type: "api_key", apiKey }, baseUrl);
 				// Attribute the probe to the stored row the resolved key belongs
 				// to (literal material or a resolved reference), so a session
 				// pinned to that row can match its report. Runtime, config, and
 				// env keys match no row and stay untagged — the sticky gate
 				// already treats those as unknown attribution.
-				for (const entry of this.#deps.pool.entries(providerId)) {
-					if (entry.credential.type !== "api_key") continue;
+				await firstAsync(this.#deps.pool.entries(providerId), async entry => {
+					if (entry.credential.type !== "api_key") return;
 					const storedMaterial = await this.#deps.overrides.resolve(entry.credential.key);
 					if (entry.credential.key === apiKey || storedMaterial === apiKey) {
 						request.credentialId = entry.id;
-						break;
+						return BREAK;
 					}
-				}
+				});
 				if (this.supports(providerImpl, request)) requests.push(request);
-				continue;
+				return;
 			}
 			// Probe with the key requests send (KeyCascade): a runtime or models.yml
 			// key outranks stored rows, extension keys and env keys, and an
@@ -925,7 +926,7 @@ export class UsageService implements UsageApi {
 					!this.#runtimeUsageProviderOverrides.has(provider) &&
 					!this.#configuredUsageProviders.has(provider)
 				)
-					continue;
+					return;
 				let apiKey: string | undefined;
 				if (runtimeKey) {
 					apiKey = runtimeKey;
@@ -938,11 +939,11 @@ export class UsageService implements UsageApi {
 						: undefined;
 					apiKey = extensionUsageKey ?? getEnvApiKey(providerId);
 				}
-				if (!apiKey) continue;
+				if (!apiKey) return;
 				const request = usageRequest(provider, { type: "api_key", apiKey }, baseUrl);
-				if (!this.supports(providerImpl, request)) continue;
+				if (!this.supports(providerImpl, request)) return;
 				requests.push(request);
-				continue;
+				return;
 			}
 
 			// A declared OAuth bearer env list means usage probes must ignore stored
@@ -950,25 +951,25 @@ export class UsageService implements UsageApi {
 			// exists, fall back to the provider's own OAuth env bearer.
 			if (oauthTokenEnv) {
 				let hasUsableStoredOAuthCredential = false;
-				for (const entry of entries) {
-					if (entry.credential.type !== "oauth") continue;
+				each(entries, entry => {
+					if (entry.credential.type !== "oauth") return;
 					const request = oauthUsageRequest(provider, entry.credential, baseUrl);
-					if (!this.supports(providerImpl, request)) continue;
+					if (!this.supports(providerImpl, request)) return;
 					// Same stored-row attribution contract as the generic loop
 					// below (e.g. xai-oauth probes take this path).
 					request.credentialId = entry.id;
 					requests.push(request);
 					hasUsableStoredOAuthCredential = true;
-				}
+				});
 				const oauthToken = $pickenv(...oauthTokenEnv);
 				if (!hasUsableStoredOAuthCredential && oauthToken) {
 					const request = usageRequest(provider, { type: "oauth", accessToken: oauthToken }, baseUrl);
 					if (this.supports(providerImpl, request)) requests.push(request);
 				}
-				continue;
+				return;
 			}
 
-			for (const entry of entries) {
+			await eachAsync(entries, async entry => {
 				const credential = entry.credential;
 				let request: UsageRequestDescriptor;
 				if (credential.type === "api_key") {
@@ -978,16 +979,16 @@ export class UsageService implements UsageApi {
 					// skipped: probing with the literal reference string would
 					// 401 and flag a working credential as bad.
 					const apiKey = await this.#deps.overrides.resolve(credential.key);
-					if (!apiKey) continue;
+					if (!apiKey) return;
 					request = usageRequest(provider, { type: "api_key", apiKey }, baseUrl);
 				} else {
 					request = oauthUsageRequest(provider, credential, baseUrl);
 				}
-				if (!this.supports(providerImpl, request)) continue;
+				if (!this.supports(providerImpl, request)) return;
 				request.credentialId = entry.id;
 				requests.push(request);
-			}
-		}
+			});
+		});
 
 		return requests;
 	}
@@ -1150,8 +1151,8 @@ export class UsageService implements UsageApi {
 		if (providerReports.length === 0) return [];
 		const seen = new Set<string>();
 		const reporting: string[] = [];
-		for (const modelId of modelIds) {
-			if (seen.has(modelId)) continue;
+		each(modelIds, modelId => {
+			if (seen.has(modelId)) return;
 			seen.add(modelId);
 			const context: CredentialRankingContext = { modelId };
 			const hasUsage = providerReports.some(report => {
@@ -1161,7 +1162,7 @@ export class UsageService implements UsageApi {
 				return limits.some(limit => isUsageLimitExhausted(limit) || resolveUsedFraction(limit) !== undefined);
 			});
 			if (hasUsage) reporting.push(modelId);
-		}
+		});
 		return reporting;
 	}
 
@@ -1212,12 +1213,11 @@ export class UsageService implements UsageApi {
 		const reported = new Set(reports?.map(report => report.provider));
 		const nowMs = Date.now();
 		const derived: UsageReport[] = [];
-		for (const provider of this.#deps.pool.providers()) {
-			if ((only !== undefined && provider !== only) || reported.has(provider) || this.providerFor(provider))
-				continue;
+		each(this.#deps.pool.providers(), provider => {
+			if ((only !== undefined && provider !== only) || reported.has(provider) || this.providerFor(provider)) return;
 			const blocks = this.#deps.blocks.usageLimitBlocks(provider);
 			derived.push(...blockUsageReports(provider, this.#deps.pool.entries(provider), blocks, nowMs));
-		}
+		});
 		return derived;
 	}
 
@@ -1266,10 +1266,10 @@ export class UsageService implements UsageApi {
 				reports.filter(report => !isBlockDerivedReport(report)).map(report => report.provider),
 			);
 			const localProviders = new Set<Provider>();
-			for (const provider of ownLocal) {
-				if (options?.provider !== undefined && provider !== options.provider) continue;
+			each(ownLocal, provider => {
+				if (options?.provider !== undefined && provider !== options.provider) return;
 				if (!brokerProviders.has(provider)) localProviders.add(provider);
-			}
+			});
 			if (localProviders.size === 0) return combined;
 			const localReports = await this.#fetchLocalReports(options, localProviders);
 			if (!localReports?.length) return combined;
@@ -1297,18 +1297,18 @@ export class UsageService implements UsageApi {
 		const store = this.#deps.store;
 		if (!store.coversUsage) return [];
 		const requests: UsageRequestDescriptor[] = [];
-		for (const provider of options?.provider !== undefined ? [options.provider] : this.#deps.pool.providers()) {
+		each(options?.provider !== undefined ? [options.provider] : this.#deps.pool.providers(), provider => {
 			const providerImpl = this.providerFor(provider);
-			if (!providerImpl) continue;
+			if (!providerImpl) return;
 			const baseUrl = options?.baseUrlResolver?.(provider);
-			for (const entry of this.#deps.pool.entries(provider)) {
-				if (entry.credential.type !== "oauth" || store.coversUsage(provider, entry.credential)) continue;
+			each(this.#deps.pool.entries(provider), entry => {
+				if (entry.credential.type !== "oauth" || store.coversUsage!(provider, entry.credential)) return;
 				const request = oauthUsageRequest(provider, entry.credential, baseUrl);
-				if (!this.supports(providerImpl, request)) continue;
+				if (!this.supports(providerImpl, request)) return;
 				request.credentialId = entry.id;
 				requests.push(request);
-			}
-		}
+			});
+		});
 		return requests;
 	}
 
@@ -1336,7 +1336,7 @@ export class UsageService implements UsageApi {
 		if (inFlight) return raceSignal(inFlight, options?.signal, "usage fetch aborted");
 
 		const promise = (async () => {
-			for (const request of requests) {
+			each(requests, request => {
 				this.logger?.debug("Usage fetch queued", {
 					provider: request.provider,
 					credentialType: request.credential.type,
@@ -1344,7 +1344,7 @@ export class UsageService implements UsageApi {
 					accountId: request.credential.accountId,
 					email: request.credential.email,
 				});
-			}
+			});
 
 			const results = await this.#fetchUsageRequests(requests, forcedRefresh.providers, options?.background);
 			const reports = results.filter((report): report is UsageReport => report !== null);

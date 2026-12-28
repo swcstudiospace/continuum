@@ -169,6 +169,17 @@ import {
 	NON_VIDEO_PLACEHOLDER,
 	NON_VISION_IMAGE_PLACEHOLDER,
 } from "./vision-guard";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forAwait,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 export interface OpenAIModelIdentity {
 	provider: string;
@@ -660,17 +671,42 @@ export function markOpenAIPromptCacheBoundaries<T>(
 		leading = false;
 		return boundary;
 	});
-	for (let end = 0; end < items.length; end++) {
-		const boundary = boundaries[end];
-		if (!boundary || (boundary !== "user" && boundaries[end + 1] === boundary)) continue;
-		for (let i = end; i >= 0 && boundaries[i] === boundary; i--) {
-			const marked = mark(items[i]!);
-			if (marked) {
-				items[i] = marked;
-				break;
+	{
+		let cursor = 0;
+		const spin2 = (end: number, budget2: number): Break | undefined => {
+			if (!(end < items.length)) return BREAK;
+			const boundary = boundaries[end];
+			if (!boundary || (boundary !== "user" && boundaries[end + 1] === boundary)) {
+				if (budget2 === 0) {
+					cursor = end + 1;
+					return;
+				}
+				return spin2(end + 1, budget2 - 1);
 			}
-			if (boundary === "user") break;
-		}
+			{
+				let i = end;
+				const spin = (budget3: number): Break | undefined => {
+					if (!(i >= 0 && boundaries[i] === boundary)) return BREAK;
+					const marked = mark(items[i]!);
+					if (marked) {
+						items[i] = marked;
+						return BREAK;
+					}
+					if (boundary === "user") return BREAK;
+
+					i--;
+					return budget3 === 0 ? undefined : spin(budget3 - 1);
+				};
+				unfold(() => spin(64));
+			}
+
+			if (budget2 === 0) {
+				cursor = end + 1;
+				return;
+			}
+			return spin2(end + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor, 64));
 	}
 }
 
@@ -686,12 +722,23 @@ export function withOpenAIPromptCacheBreakpoint<T extends object>(
 	cacheable: (block: T) => boolean,
 	breakpoint: OpenAIPromptCacheBreakpoint = { mode: "explicit" },
 ): T[] | undefined {
-	for (let i = blocks.length - 1; i >= 0; i--) {
-		const block = blocks[i]!;
-		if (!cacheable(block)) continue;
-		const marked = blocks.slice();
-		marked[i] = { ...block, prompt_cache_breakpoint: breakpoint };
-		return marked;
+	{
+		let i = blocks.length - 1;
+		const spin3 = (budget4: number): Returned<T[] | undefined> | Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			const block = blocks[i]!;
+			if (!cacheable(block)) {
+				i--;
+				return budget4 === 0 ? undefined : spin3(budget4 - 1);
+			}
+			const marked = blocks.slice();
+			marked[i] = { ...block, prompt_cache_breakpoint: breakpoint };
+			return returning(marked);
+		};
+		{
+			const walked = unfold(() => spin3(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return undefined;
 }
@@ -734,13 +781,13 @@ export function getOpenRouterResponsesSessionId(
 export function parseAzureDeploymentNameMap(value: string | undefined): Map<string, string> {
 	const map = new Map<string, string>();
 	if (!value) return map;
-	for (const entry of value.split(",")) {
+	each(value.split(","), entry => {
 		const trimmed = entry.trim();
-		if (!trimmed) continue;
+		if (!trimmed) return;
 		const [modelId, deploymentName] = trimmed.split("=", 2);
-		if (!modelId || !deploymentName) continue;
+		if (!modelId || !deploymentName) return;
 		map.set(modelId.trim(), deploymentName.trim());
-	}
+	});
 	return map;
 }
 
@@ -1017,11 +1064,11 @@ export function coerceNullMessageContentInPlace(
 	isEligible?: (item: Record<string, unknown>) => boolean,
 ): void {
 	if (!Array.isArray(items)) return;
-	for (const item of items) {
-		if (typeof item !== "object" || item === null || Array.isArray(item)) continue;
+	each(items, item => {
+		if (typeof item !== "object" || item === null || Array.isArray(item)) return;
 		const record = item as Record<string, unknown>;
 		if (record.content === null && (isEligible?.(record) ?? true)) record.content = [];
-	}
+	});
 }
 
 /**
@@ -1733,23 +1780,30 @@ export function modelSupportsVideoRead(model: Model<Api>): boolean {
 /** True when `input` carries any video reference or video-read call/output requiring the `video_read` tool. */
 export function hasResponsesVideoItems(input: ResponseInput | undefined): boolean {
 	if (!Array.isArray(input)) return false;
-	for (const item of input) {
-		if (!item || typeof item !== "object") continue;
-		if (
-			item.type === "video_metadata_call" ||
-			item.type === "video_read_call" ||
-			item.type === "video_metadata_call_output" ||
-			item.type === "video_read_call_output"
-		) {
-			return true;
-		}
-		if ("content" in item && Array.isArray(item.content)) {
-			for (const part of item.content) {
-				if (part && typeof part === "object" && "type" in part && part.type === "input_video_reference") {
-					return true;
+	{
+		const walked2 = first(input, (item): Returned<boolean> | undefined => {
+			if (!item || typeof item !== "object") return;
+			if (
+				item.type === "video_metadata_call" ||
+				item.type === "video_read_call" ||
+				item.type === "video_metadata_call_output" ||
+				item.type === "video_read_call_output"
+			) {
+				return returning(true);
+			}
+			if ("content" in item && Array.isArray(item.content)) {
+				{
+					const parts: readonly unknown[] = item.content;
+					const walked1 = first(parts, (part): Returned<boolean> | undefined => {
+						if (part && typeof part === "object" && "type" in part && part.type === "input_video_reference") {
+							return returning(true);
+						}
+					});
+					if (walked1) return walked1;
 				}
 			}
-		}
+		});
+		if (walked2) return walked2.value;
 	}
 	return false;
 }
@@ -1790,37 +1844,54 @@ export function pickUnrecordedResponsesToolCalls(
 	historyItems: readonly Record<string, unknown>[],
 ): ToolCall[] {
 	let hasToolCalls = false;
-	for (const block of assistantMsg.content) {
-		if (block.type !== "toolCall") continue;
+	first(assistantMsg.content, block => {
+		if (block.type !== "toolCall") return;
 		hasToolCalls = true;
-		break;
-	}
+		return BREAK;
+	});
 	if (!hasToolCalls) return [];
 	const recordedIds = new Set<string>();
-	for (let index = historyItems.length - 1; index >= 0; index--) {
-		const item = historyItems[index];
-		if (responsesToolOutputKind(item.type) !== undefined) break;
-		const role = item.role;
-		if ((item.type === "message" || item.type === undefined) && typeof role === "string" && role !== "assistant") {
-			break;
-		}
-		if (responsesToolCallKind(item.type) === undefined || typeof item.call_id !== "string") continue;
-		recordedIds.add(sanitizeCodexCallId(item.call_id));
+	{
+		let cursor2 = historyItems.length - 1;
+		const spin4 = (index: number, budget5: number): Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const item = historyItems[index];
+			if (responsesToolOutputKind(item.type) !== undefined) return BREAK;
+			const role = item.role;
+			if ((item.type === "message" || item.type === undefined) && typeof role === "string" && role !== "assistant") {
+				return BREAK;
+			}
+			if (responsesToolCallKind(item.type) === undefined || typeof item.call_id !== "string") {
+				if (budget5 === 0) {
+					cursor2 = index - 1;
+					return;
+				}
+				return spin4(index - 1, budget5 - 1);
+			}
+			recordedIds.add(sanitizeCodexCallId(item.call_id));
+
+			if (budget5 === 0) {
+				cursor2 = index - 1;
+				return;
+			}
+			return spin4(index - 1, budget5 - 1);
+		};
+		unfold(() => spin4(cursor2, 64));
 	}
 	const missing: ToolCall[] = [];
-	for (const block of assistantMsg.content) {
-		if (block.type !== "toolCall") continue;
-		if (recordedIds.has(sanitizeCodexCallId(block.id))) continue;
+	each(assistantMsg.content, block => {
+		if (block.type !== "toolCall") return;
+		if (recordedIds.has(sanitizeCodexCallId(block.id))) return;
 		if (
 			block.providerMetadata?.type !== "computer" &&
 			block.providerMetadata?.type !== "video_metadata" &&
 			block.providerMetadata?.type !== "video_read" &&
 			isMalformedToolCallName(block.customWireName ?? block.name)
 		) {
-			continue;
+			return;
 		}
 		missing.push(block);
-	}
+	});
 	return missing;
 }
 
@@ -1850,43 +1921,60 @@ export function pickUnrecordedResponsesToolCalls(
 export function repairOrphanResponsesToolOutputs(input: ResponseInput): ResponseInput {
 	const precedingCalls = new Set<string>();
 	let repaired: ResponseInput | undefined;
-	for (let index = 0; index < input.length; index++) {
-		const item = input[index];
-		const callKind = responsesToolCallKind(item.type);
-		const callId = responseInputCallId(item);
-		if (callKind && callId) precedingCalls.add(`${callKind}\0${callId}`);
+	{
+		let cursor3 = 0;
+		const spin5 = (index: number, budget6: number): Break | undefined => {
+			if (!(index < input.length)) return BREAK;
+			const item = input[index];
+			const callKind = responsesToolCallKind(item.type);
+			const callId = responseInputCallId(item);
+			if (callKind && callId) precedingCalls.add(`${callKind}\0${callId}`);
 
-		const outputKind = responsesToolOutputKind(item.type);
-		if (!outputKind || !callId || precedingCalls.has(`${outputKind}\0${callId}`)) {
-			repaired?.push(item);
-			continue;
-		}
-
-		if (!repaired) repaired = input.slice(0, index);
-		const toolName =
-			outputKind === "computer"
-				? "computer"
-				: outputKind === "video_metadata" || outputKind === "video_read"
-					? "video_read"
-					: "tool";
-		const rawOutput = "output" in item ? item.output : undefined;
-		let text: string;
-		if (typeof rawOutput === "string") text = rawOutput;
-		else if (rawOutput == null) text = "";
-		else {
-			try {
-				text = JSON.stringify(rawOutput);
-			} catch {
-				text = String(rawOutput);
+			const outputKind = responsesToolOutputKind(item.type);
+			if (!outputKind || !callId || precedingCalls.has(`${outputKind}\0${callId}`)) {
+				repaired?.push(item);
+				{
+					if (budget6 === 0) {
+						cursor3 = index + 1;
+						return;
+					}
+					return spin5(index + 1, budget6 - 1);
+				}
 			}
-		}
-		const ORPHAN_OUTPUT_LIMIT = 16_000;
-		if (text.length > ORPHAN_OUTPUT_LIMIT) text = `${text.slice(0, ORPHAN_OUTPUT_LIMIT)}\n...[truncated]`;
-		repaired.push({
-			type: "message",
-			role: "assistant",
-			content: `[Orphan ${toolName} result; call_id=${callId}]: ${text}`,
-		} as ResponseInput[number]);
+
+			if (!repaired) repaired = input.slice(0, index);
+			const toolName =
+				outputKind === "computer"
+					? "computer"
+					: outputKind === "video_metadata" || outputKind === "video_read"
+						? "video_read"
+						: "tool";
+			const rawOutput = "output" in item ? item.output : undefined;
+			let text: string;
+			if (typeof rawOutput === "string") text = rawOutput;
+			else if (rawOutput == null) text = "";
+			else {
+				try {
+					text = JSON.stringify(rawOutput);
+				} catch {
+					text = String(rawOutput);
+				}
+			}
+			const ORPHAN_OUTPUT_LIMIT = 16_000;
+			if (text.length > ORPHAN_OUTPUT_LIMIT) text = `${text.slice(0, ORPHAN_OUTPUT_LIMIT)}\n...[truncated]`;
+			repaired.push({
+				type: "message",
+				role: "assistant",
+				content: `[Orphan ${toolName} result; call_id=${callId}]: ${text}`,
+			} as ResponseInput[number]);
+
+			if (budget6 === 0) {
+				cursor3 = index + 1;
+				return;
+			}
+			return spin5(index + 1, budget6 - 1);
+		};
+		unfold(() => spin5(cursor3, 64));
 	}
 	return repaired ?? input;
 }
@@ -1912,67 +2000,119 @@ const ORPHAN_TOOL_CALL_PLACEHOLDER =
 export function repairOrphanResponsesToolCalls(input: ResponseInput, wrapToolResultJson = false): ResponseInput {
 	const laterOutputs = new Set<string>();
 	const orphanIndexes = new Set<number>();
-	for (let index = input.length - 1; index >= 0; index--) {
-		const item = input[index];
-		const callId = responseInputCallId(item);
-		const outputKind = responsesToolOutputKind(item.type);
-		if (outputKind && callId) laterOutputs.add(`${outputKind}\0${callId}`);
+	{
+		let cursor4 = input.length - 1;
+		const spin6 = (index: number, budget7: number): Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const item = input[index];
+			const callId = responseInputCallId(item);
+			const outputKind = responsesToolOutputKind(item.type);
+			if (outputKind && callId) laterOutputs.add(`${outputKind}\0${callId}`);
 
-		const callKind = responsesToolCallKind(item.type);
-		if (callKind && callId && !laterOutputs.has(`${callKind}\0${callId}`)) orphanIndexes.add(index);
+			const callKind = responsesToolCallKind(item.type);
+			if (callKind && callId && !laterOutputs.has(`${callKind}\0${callId}`)) orphanIndexes.add(index);
+
+			if (budget7 === 0) {
+				cursor4 = index - 1;
+				return;
+			}
+			return spin6(index - 1, budget7 - 1);
+		};
+		unfold(() => spin6(cursor4, 64));
 	}
 	if (orphanIndexes.size === 0) return input;
 
 	const repaired: ResponseInput = [];
-	for (let index = 0; index < input.length; index++) {
-		const item = input[index];
-		if (!orphanIndexes.has(index)) {
+	{
+		let cursor5 = 0;
+		const spin7 = (index: number, budget8: number): Break | undefined => {
+			if (!(index < input.length)) return BREAK;
+			const item = input[index];
+			if (!orphanIndexes.has(index)) {
+				repaired.push(item);
+				{
+					if (budget8 === 0) {
+						cursor5 = index + 1;
+						return;
+					}
+					return spin7(index + 1, budget8 - 1);
+				}
+			}
+			const kind = responsesToolCallKind(item.type);
+			const callId = responseInputCallId(item);
+			if (!kind || !callId) {
+				repaired.push(item);
+				{
+					if (budget8 === 0) {
+						cursor5 = index + 1;
+						return;
+					}
+					return spin7(index + 1, budget8 - 1);
+				}
+			}
+			if (kind === "computer") {
+				repaired.push({
+					type: "message",
+					role: "assistant",
+					content: `[Computer call interrupted before a screenshot was recorded; call_id=${callId}]`,
+				} as ResponseInput[number]);
+				{
+					if (budget8 === 0) {
+						cursor5 = index + 1;
+						return;
+					}
+					return spin7(index + 1, budget8 - 1);
+				}
+			}
+			if (kind === "video_metadata") {
+				repaired.push(item);
+				repaired.push({
+					type: "video_metadata_call_output",
+					execution: "client",
+					call_id: callId,
+					output: ORPHAN_TOOL_CALL_PLACEHOLDER,
+				} as ResponseInput[number]);
+				{
+					if (budget8 === 0) {
+						cursor5 = index + 1;
+						return;
+					}
+					return spin7(index + 1, budget8 - 1);
+				}
+			}
+			if (kind === "video_read") {
+				repaired.push(item);
+				repaired.push({
+					type: "video_read_call_output",
+					execution: "client",
+					call_id: callId,
+					status: "completed",
+					output: ORPHAN_TOOL_CALL_PLACEHOLDER,
+				} as ResponseInput[number]);
+				{
+					if (budget8 === 0) {
+						cursor5 = index + 1;
+						return;
+					}
+					return spin7(index + 1, budget8 - 1);
+				}
+			}
 			repaired.push(item);
-			continue;
-		}
-		const kind = responsesToolCallKind(item.type);
-		const callId = responseInputCallId(item);
-		if (!kind || !callId) {
-			repaired.push(item);
-			continue;
-		}
-		if (kind === "computer") {
 			repaired.push({
-				type: "message",
-				role: "assistant",
-				content: `[Computer call interrupted before a screenshot was recorded; call_id=${callId}]`,
-			} as ResponseInput[number]);
-			continue;
-		}
-		if (kind === "video_metadata") {
-			repaired.push(item);
-			repaired.push({
-				type: "video_metadata_call_output",
-				execution: "client",
+				type: kind === "custom" ? "custom_tool_call_output" : "function_call_output",
 				call_id: callId,
-				output: ORPHAN_TOOL_CALL_PLACEHOLDER,
+				output: wrapToolResultJson
+					? wrapToolResultAsJson(ORPHAN_TOOL_CALL_PLACEHOLDER, false)
+					: ORPHAN_TOOL_CALL_PLACEHOLDER,
 			} as ResponseInput[number]);
-			continue;
-		}
-		if (kind === "video_read") {
-			repaired.push(item);
-			repaired.push({
-				type: "video_read_call_output",
-				execution: "client",
-				call_id: callId,
-				status: "completed",
-				output: ORPHAN_TOOL_CALL_PLACEHOLDER,
-			} as ResponseInput[number]);
-			continue;
-		}
-		repaired.push(item);
-		repaired.push({
-			type: kind === "custom" ? "custom_tool_call_output" : "function_call_output",
-			call_id: callId,
-			output: wrapToolResultJson
-				? wrapToolResultAsJson(ORPHAN_TOOL_CALL_PLACEHOLDER, false)
-				: ORPHAN_TOOL_CALL_PLACEHOLDER,
-		} as ResponseInput[number]);
+
+			if (budget8 === 0) {
+				cursor5 = index + 1;
+				return;
+			}
+			return spin7(index + 1, budget8 - 1);
+		};
+		unfold(() => spin7(cursor5, 64));
 	}
 	return repaired;
 }
@@ -2010,86 +2150,167 @@ export function hoistInterleavedResponsesToolBatchMessages<T extends object>(ite
 		"call_id" in item && typeof item.call_id === "string" ? item.call_id : undefined;
 	// Does a call with `callId` precede `index` within the same contiguous batch body?
 	const hasEarlierBatchCall = (index: number, callId: string): boolean => {
-		for (let probe = index - 1; probe >= 0; probe--) {
-			const kind = classifyResponsesBatchItem(items[probe]);
-			if (kind === "other") return false;
-			if (kind === "call" && callIdOf(items[probe]) === callId) return true;
+		{
+			let cursor6 = index - 1;
+			const spin8 = (probe: number, budget9: number): Returned<boolean> | Break | undefined => {
+				if (!(probe >= 0)) return BREAK;
+				const kind = classifyResponsesBatchItem(items[probe]);
+				if (kind === "other") return returning(false);
+				if (kind === "call" && callIdOf(items[probe]) === callId) return returning(true);
+
+				if (budget9 === 0) {
+					cursor6 = probe - 1;
+					return;
+				}
+				return spin8(probe - 1, budget9 - 1);
+			};
+			{
+				const walked3 = unfold(() => spin8(cursor6, 64));
+				if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
+			}
 		}
 		return false;
 	};
 	const bucketOf = new Map<number, number>();
 	const insertBefore = new Map<number, number[]>();
-	for (let index = 0; index < items.length; index++) {
-		if (classifyResponsesBatchItem(items[index]) !== "output") continue;
-		// Only anchor on the first output of a run.
-		if (index > 0 && classifyResponsesBatchItem(items[index - 1]) === "output") continue;
-		// Calls the batch still owns further back: the anchor run's outputs, plus
-		// any earlier output crossed on the way.
-		const pending = new Set<string>();
-		for (let probe = index; probe < items.length; probe++) {
-			if (classifyResponsesBatchItem(items[probe]) !== "output") break;
-			const callId = callIdOf(items[probe]);
-			if (callId) pending.add(callId);
-		}
-		// Walk back over the batch body (calls interleaved with assistant messages).
-		// An earlier output is crossed only when it and a call the batch still owns
-		// both pair with calls further back — i.e. the output belongs to this same
-		// interrupted batch (#13083). Otherwise it closes a completed prior round,
-		// whose trailing messages stay put.
-		let start = index;
-		let sawCall = false;
-		const messageIndexes: number[] = [];
-		while (start > 0) {
-			const item = items[start - 1];
-			const kind = classifyResponsesBatchItem(item);
-			if (kind === "call") {
-				sawCall = true;
-				const callId = callIdOf(item);
-				if (callId) pending.delete(callId);
-			} else if (kind === "output") {
-				const callId = callIdOf(item);
-				if (!callId || !hasEarlierBatchCall(start - 1, callId)) break;
-				let ownsEarlierCall = false;
-				for (const owned of pending) {
-					if (hasEarlierBatchCall(start - 1, owned)) {
-						ownsEarlierCall = true;
-						break;
+	{
+		let cursor7 = 0;
+		const spin11 = (index: number, budget10: number): Break | undefined => {
+			if (!(index < items.length)) return BREAK;
+			{
+				if (classifyResponsesBatchItem(items[index]) !== "output") {
+					if (budget10 === 0) {
+						cursor7 = index + 1;
+						return;
 					}
+					return spin11(index + 1, budget10 - 1);
 				}
-				if (!ownsEarlierCall) break;
-				pending.add(callId);
-			} else if (kind === "assistant-message") {
-				messageIndexes.push(start - 1);
-			} else {
-				break;
+				// Only anchor on the first output of a run.
+				if (index > 0 && classifyResponsesBatchItem(items[index - 1]) === "output") {
+					if (budget10 === 0) {
+						cursor7 = index + 1;
+						return;
+					}
+					return spin11(index + 1, budget10 - 1);
+				}
+				// Calls the batch still owns further back: the anchor run's outputs, plus
+				// any earlier output crossed on the way.
+				const pending = new Set<string>();
+				{
+					let cursor8 = index;
+					const spin9 = (probe: number, budget11: number): Break | undefined => {
+						if (!(probe < items.length)) return BREAK;
+						if (classifyResponsesBatchItem(items[probe]) !== "output") return BREAK;
+						const callId = callIdOf(items[probe]);
+						if (callId) pending.add(callId);
+
+						if (budget11 === 0) {
+							cursor8 = probe + 1;
+							return;
+						}
+						return spin9(probe + 1, budget11 - 1);
+					};
+					unfold(() => spin9(cursor8, 64));
+				}
+				// Walk back over the batch body (calls interleaved with assistant messages).
+				// An earlier output is crossed only when it and a call the batch still owns
+				// both pair with calls further back — i.e. the output belongs to this same
+				// interrupted batch (#13083). Otherwise it closes a completed prior round,
+				// whose trailing messages stay put.
+				let start = index;
+				let sawCall = false;
+				const messageIndexes: number[] = [];
+				{
+					const spin10 = (budget12: number): Break | undefined => {
+						if (!(start > 0)) return BREAK;
+						const item = items[start - 1];
+						const kind = classifyResponsesBatchItem(item);
+						if (kind === "call") {
+							sawCall = true;
+							const callId = callIdOf(item);
+							if (callId) pending.delete(callId);
+						} else if (kind === "output") {
+							const callId = callIdOf(item);
+							if (!callId || !hasEarlierBatchCall(start - 1, callId)) return BREAK;
+							let ownsEarlierCall = false;
+							first(pending, owned => {
+								if (hasEarlierBatchCall(start - 1, owned)) {
+									ownsEarlierCall = true;
+									return BREAK;
+								}
+							});
+							if (!ownsEarlierCall) return BREAK;
+							pending.add(callId);
+						} else if (kind === "assistant-message") {
+							messageIndexes.push(start - 1);
+						} else {
+							return BREAK;
+						}
+						start -= 1;
+
+						return budget12 === 0 ? undefined : spin10(budget12 - 1);
+					};
+					unfold(() => spin10(64));
+				}
+				// Nothing to hoist unless a message actually sits among the calls.
+				if (!sawCall || messageIndexes.length === 0) {
+					if (budget10 === 0) {
+						cursor7 = index + 1;
+						return;
+					}
+					return spin11(index + 1, budget10 - 1);
+				}
+				messageIndexes.reverse();
+				const target = insertBefore.get(start) ?? [];
+				each(messageIndexes, messageIndex => {
+					// A wider batch can re-collect a message an earlier anchor already
+					// scheduled; move it rather than emitting it twice.
+					const previousStart = bucketOf.get(messageIndex);
+					if (previousStart !== undefined) {
+						const previous = insertBefore.get(previousStart);
+						const slot = previous?.indexOf(messageIndex) ?? -1;
+						if (previous && slot >= 0) previous.splice(slot, 1);
+					}
+					bucketOf.set(messageIndex, start);
+					target.push(messageIndex);
+				});
+				insertBefore.set(start, target);
 			}
-			start -= 1;
-		}
-		// Nothing to hoist unless a message actually sits among the calls.
-		if (!sawCall || messageIndexes.length === 0) continue;
-		messageIndexes.reverse();
-		const target = insertBefore.get(start) ?? [];
-		for (const messageIndex of messageIndexes) {
-			// A wider batch can re-collect a message an earlier anchor already
-			// scheduled; move it rather than emitting it twice.
-			const previousStart = bucketOf.get(messageIndex);
-			if (previousStart !== undefined) {
-				const previous = insertBefore.get(previousStart);
-				const slot = previous?.indexOf(messageIndex) ?? -1;
-				if (previous && slot >= 0) previous.splice(slot, 1);
+			if (budget10 === 0) {
+				cursor7 = index + 1;
+				return;
 			}
-			bucketOf.set(messageIndex, start);
-			target.push(messageIndex);
-		}
-		insertBefore.set(start, target);
+			return spin11(index + 1, budget10 - 1);
+		};
+		unfold(() => spin11(cursor7, 64));
 	}
 	if (bucketOf.size === 0) return items.slice();
 	const result: T[] = [];
-	for (let index = 0; index < items.length; index++) {
-		const pending = insertBefore.get(index);
-		if (pending) for (const messageIndex of pending) result.push(items[messageIndex]);
-		if (bucketOf.has(index)) continue;
-		result.push(items[index]);
+	{
+		let cursor9 = 0;
+		const spin12 = (index: number, budget13: number): Break | undefined => {
+			if (!(index < items.length)) return BREAK;
+			const pending = insertBefore.get(index);
+			if (pending)
+				each(pending, messageIndex => {
+					result.push(items[messageIndex]);
+				});
+			if (bucketOf.has(index)) {
+				if (budget13 === 0) {
+					cursor9 = index + 1;
+					return;
+				}
+				return spin12(index + 1, budget13 - 1);
+			}
+			result.push(items[index]);
+
+			if (budget13 === 0) {
+				cursor9 = index + 1;
+				return;
+			}
+			return spin12(index + 1, budget13 - 1);
+		};
+		unfold(() => spin12(cursor9, 64));
 	}
 	return result;
 }
@@ -2174,11 +2395,11 @@ export function convertResponsesInputContent(
 	const imageBlocks: ImageContent[] = [];
 	const mediaBlocks: ResponseInputContent[] = [];
 	let omittedImages = false;
-	for (const item of content) {
+	each(content, item => {
 		if (item.type === "text") {
 			const raw = item.text.toWellFormed();
 			const text = escapeControlTokens ? escapeHarmonyControlTokens(raw) : raw;
-			if (text.trim().length === 0) continue;
+			if (text.trim().length === 0) return;
 			normalizedContent.push({
 				type: "input_text",
 				text,
@@ -2208,13 +2429,13 @@ export function convertResponsesInputContent(
 				} satisfies ResponseInputText);
 			}
 		}
-	}
-	for (const item of imageBlocks) {
+	});
+	each(imageBlocks, item => {
 		normalizedContent.push(convertResponsesInputImage(item, supportsImageDetailOriginal));
-	}
-	for (const item of mediaBlocks) {
+	});
+	each(mediaBlocks, item => {
 		normalizedContent.push(item);
-	}
+	});
 	if (omittedImages) {
 		normalizedContent.push({
 			type: "input_text",
@@ -2232,9 +2453,9 @@ export function convertResponsesInputContent(
 function buildCustomToolWireNameMap(tools: readonly Tool[] | undefined): ReadonlyMap<string, string> | undefined {
 	if (!tools?.length) return undefined;
 	const map = new Map<string, string>();
-	for (const tool of tools) {
+	each(tools, tool => {
 		if (tool.customWireName) map.set(tool.customWireName, tool.name);
-	}
+	});
 	return map.size > 0 ? map : undefined;
 }
 
@@ -2284,7 +2505,7 @@ function adaptResponsesReplayItemsForModel(
 
 	let changed = false;
 	const adapted: ResponseInput = [];
-	for (const item of input) {
+	each(input, item => {
 		if (!supportsCustomToolCalls && item.type === "custom_tool_call") {
 			changed = true;
 			adapted.push({
@@ -2295,7 +2516,7 @@ function adaptResponsesReplayItemsForModel(
 				arguments: JSON.stringify({ input: item.input }),
 				...(item.namespace ? { namespace: item.namespace } : {}),
 			});
-			continue;
+			return;
 		}
 		if (!supportsCustomToolCalls && item.type === "custom_tool_call_output") {
 			changed = true;
@@ -2304,7 +2525,7 @@ function adaptResponsesReplayItemsForModel(
 				call_id: item.call_id,
 				output: item.output,
 			});
-			continue;
+			return;
 		}
 		if (!supportsComputerUse && (item.type === "computer_call" || item.type === "computer_call_output")) {
 			changed = true;
@@ -2314,7 +2535,7 @@ function adaptResponsesReplayItemsForModel(
 				role: "assistant",
 				content: `[Previous computer ${item.type === "computer_call" ? "call" : "result"}; call_id=${callId}]: ${stringifyJson(item) ?? ""}`,
 			} as ResponseInput[number]);
-			continue;
+			return;
 		}
 		if (
 			!supportsVideoRead &&
@@ -2329,10 +2550,10 @@ function adaptResponsesReplayItemsForModel(
 				role: "assistant",
 				content: summarizeVideoReplayItemForFallback(item),
 			} as ResponseInput[number]);
-			continue;
+			return;
 		}
 		adapted.push(item);
-	}
+	});
 	return changed ? adapted : input;
 }
 
@@ -2517,12 +2738,15 @@ export function escapeReplayedControlTokens(items: ResponseInput): ResponseInput
  */
 export function isColdReplayableResponsesTurn(items: ResponseInput): boolean {
 	let hasReasoning = false;
-	for (const item of items) {
-		if ("id" in item && typeof item.id === "string") return false;
-		if ("encrypted_content" in item && typeof item.encrypted_content === "string") return false;
-		if (item.type !== "reasoning") continue;
-		if (!item.content?.some(part => part.type === "reasoning_text")) return false;
-		hasReasoning = true;
+	{
+		const walked4 = first(items, (item): Returned<boolean> | undefined => {
+			if ("id" in item && typeof item.id === "string") return returning(false);
+			if ("encrypted_content" in item && typeof item.encrypted_content === "string") return returning(false);
+			if (item.type !== "reasoning") return;
+			if (!item.content?.some(part => part.type === "reasoning_text")) return returning(false);
+			hasReasoning = true;
+		});
+		if (walked4) return walked4.value;
 	}
 	return hasReasoning;
 }
@@ -2597,9 +2821,9 @@ export function replaysNativeResponsesHistory(
 export function buildResponsesInput<TApi extends Api>(options: BuildResponsesInputOptions<TApi>): ResponseInput {
 	const messages: ResponseInput = [];
 	const systemPrompts = options.systemRole ? normalizeSystemPrompts(options.context.systemPrompt) : [];
-	for (const systemPrompt of systemPrompts) {
+	each(systemPrompts, systemPrompt => {
 		messages.push({ role: options.systemRole as "system" | "developer", content: systemPrompt });
-	}
+	});
 
 	// Compat is resolved by the catalog (e.g. Copilot / xai-oauth reject
 	// `detail: "original"`). Do not re-branch on provider id here.
@@ -2636,11 +2860,11 @@ export function buildResponsesInput<TApi extends Api>(options: BuildResponsesInp
 	const messageCallIds = new Set<string>();
 	const unpushedCallIds = new Set<string>();
 	const recordPushedCallIds = (items: ResponseInput): void => {
-		for (const item of items) {
+		each(items, item => {
 			const kind = responsesToolCallKind(item.type);
-			if (kind === undefined) continue;
+			if (kind === undefined) return;
 			const callId = responseInputCallId(item);
-			if (!callId) continue;
+			if (!callId) return;
 			knownCallIds.add(callId);
 			messageCallIds.add(callId);
 			unpushedCallIds.delete(callId);
@@ -2648,11 +2872,13 @@ export function buildResponsesInput<TApi extends Api>(options: BuildResponsesInp
 			else if (kind === "computer") computerCallIds.add(callId);
 			else if (kind === "video_metadata") videoCallIds.metadata.add(callId);
 			else if (kind === "video_read") videoCallIds.read.add(callId);
-		}
+		});
 	};
 	const pushNativeReplayItems = (items: ResponseInput): void => {
 		messages.push(...items);
-		for (const id of unpushedCallIds) knownCallIds.delete(id);
+		each(unpushedCallIds, id => {
+			knownCallIds.delete(id);
+		});
 		unpushedCallIds.clear();
 		recordPushedCallIds(items);
 	};
@@ -2674,13 +2900,24 @@ export function buildResponsesInput<TApi extends Api>(options: BuildResponsesInp
 	// it once, and the turn that recovered (it carries the floor marker) was
 	// requested without it. Later turns' blobs were issued after the refusal.
 	let encryptedReasoningFloor = options.dropEncryptedReasoning ? transformedMessages.length : 0;
-	for (let index = transformedMessages.length - 1; index > encryptedReasoningFloor; index--) {
-		const candidate = transformedMessages[index];
-		const payload = candidate.role === "assistant" ? candidate.providerPayload : undefined;
-		if (payload?.type === "openaiResponsesHistory" && payload.encryptedReasoningFloor === true) {
-			encryptedReasoningFloor = index;
-			break;
-		}
+	{
+		let cursor10 = transformedMessages.length - 1;
+		const spin13 = (index: number, budget14: number): Break | undefined => {
+			if (!(index > encryptedReasoningFloor)) return BREAK;
+			const candidate = transformedMessages[index];
+			const payload = candidate.role === "assistant" ? candidate.providerPayload : undefined;
+			if (payload?.type === "openaiResponsesHistory" && payload.encryptedReasoningFloor === true) {
+				encryptedReasoningFloor = index;
+				return BREAK;
+			}
+
+			if (budget14 === 0) {
+				cursor10 = index - 1;
+				return;
+			}
+			return spin13(index - 1, budget14 - 1);
+		};
+		unfold(() => spin13(cursor10, 64));
 	}
 	const includeThinkingSignatures = options.includeThinkingSignatures ?? options.nativeHistory?.replay ?? true;
 	// Harmony-server models (gpt-5.x) reject requests whose input data reproduces
@@ -2690,212 +2927,253 @@ export function buildResponsesInput<TApi extends Api>(options: BuildResponsesInp
 	const escapeControlTokens = isHarmonyDialectModel(options.model);
 
 	let msgIndex = 0;
-	for (let position = 0; position < transformedMessages.length; position++) {
-		const msg = transformedMessages[position];
-		if (msg.role !== "toolResult") flushPendingToolResultMedia();
-		const dropEncryptedReasoning = position < encryptedReasoningFloor;
-		if (msg.role === "developer" && msg.additionalTools) {
-			if (options.additionalToolsItem) messages.push(options.additionalToolsItem(msg.additionalTools));
-			continue;
-		}
-		if (msg.role === "user" || msg.role === "developer") {
-			const providerPayload = (msg as { providerPayload?: AssistantMessage["providerPayload"] }).providerPayload;
-			const historyItems = options.nativeHistory
-				? getOpenAIResponsesHistoryItems(providerPayload, options.model.provider)
-				: undefined;
-			const shouldReplayPayloadItems =
-				options.nativeHistory?.replay ||
-				(historyItems?.some(item => {
-					if (!item || typeof item !== "object") return false;
-					const candidate = item as { type?: unknown };
-					return candidate.type === "compaction" || candidate.type === "compaction_summary";
-				}) ??
-					false);
-			if (historyItems && shouldReplayPayloadItems) {
-				const sanitizedItems = sanitizeOpenAIResponsesHistoryItemsForReplay(
-					filterReasoning(historyItems, dropEncryptedReasoning),
-					{
-						supportsImageDetailOriginal,
-						supportsComputerUse: options.model.supportsComputerUse === true,
-					},
-				);
-				const replayItems = adaptResponsesReplayItemsForModel(
-					sanitizedItems,
-					supportsCustomToolCalls,
-					customToolWireNameMap,
-					options.model.supportsComputerUse === true,
-					supportsVideoRead,
-				);
-				pushNativeReplayItems(escapeControlTokens ? escapeReplayedControlTokens(replayItems) : replayItems);
-				msgIndex++;
-				continue;
+	{
+		let cursor11 = 0;
+		const spin14 = (position: number, budget15: number): Break | undefined => {
+			if (!(position < transformedMessages.length)) return BREAK;
+			const msg = transformedMessages[position];
+			if (msg.role !== "toolResult") flushPendingToolResultMedia();
+			const dropEncryptedReasoning = position < encryptedReasoningFloor;
+			if (msg.role === "developer" && msg.additionalTools) {
+				if (options.additionalToolsItem) messages.push(options.additionalToolsItem(msg.additionalTools));
+				{
+					if (budget15 === 0) {
+						cursor11 = position + 1;
+						return;
+					}
+					return spin14(position + 1, budget15 - 1);
+				}
 			}
-			const content = convertResponsesInputContent(
-				msg.content,
-				options.model.input.includes("image"),
-				supportsImageDetailOriginal,
-				escapeControlTokens,
-				supportsAudio,
-				supportsVideoRead,
-			);
-			if (!content) continue;
-			const developerText =
-				options.developerStringContent && msg.role === "developer" && typeof msg.content === "string"
-					? msg.content.toWellFormed()
+			if (msg.role === "user" || msg.role === "developer") {
+				const providerPayload = (msg as { providerPayload?: AssistantMessage["providerPayload"] }).providerPayload;
+				const historyItems = options.nativeHistory
+					? getOpenAIResponsesHistoryItems(providerPayload, options.model.provider)
 					: undefined;
-			messages.push({
-				role: "user",
-				content:
-					developerText !== undefined
-						? escapeControlTokens
-							? escapeHarmonyControlTokens(developerText)
-							: developerText
-						: content,
-			});
-		} else if (msg.role === "assistant") {
-			const assistantMsg = msg as AssistantMessage;
-			// Providers replay stale native items even when the current request has
-			// disabled native replay (cold session state, filter policy). Consult
-			// the payload sanitizer directly so hidden-empty turns are recognized
-			// on both the warm and cold paths.
-			const providerPayload =
-				assistantMsg.api === options.model.api && assistantMsg.model === options.model.id
-					? getOpenAIResponsesHistoryPayload(
-							assistantMsg.providerPayload,
-							options.model.provider,
-							assistantMsg.provider,
-						)
-					: undefined;
-			const nativeReplayEnabled = options.nativeHistory?.replay === true;
-			const historyItems = providerPayload?.items;
-			let suppressHiddenEmptyFallback = false;
-			if (historyItems) {
-				const rawSanitizedHistoryItems = sanitizeOpenAIResponsesAssistantHistoryItemsForReplay(
-					filterReasoning(historyItems, dropEncryptedReasoning),
-					{
-						supportsImageDetailOriginal,
-						supportsComputerUse: options.model.supportsComputerUse === true,
-					},
-				);
-				const replayNativeItems =
-					nativeReplayEnabled ||
-					(options.nativeHistory !== undefined &&
-						rawSanitizedHistoryItems !== undefined &&
-						isColdReplayableResponsesTurn(rawSanitizedHistoryItems));
-				if (replayNativeItems && rawSanitizedHistoryItems) {
-					const nativeItems = adaptResponsesReplayItemsForModel(
-						rawSanitizedHistoryItems,
+				const shouldReplayPayloadItems =
+					options.nativeHistory?.replay ||
+					(historyItems?.some(item => {
+						if (!item || typeof item !== "object") return false;
+						const candidate = item as { type?: unknown };
+						return candidate.type === "compaction" || candidate.type === "compaction_summary";
+					}) ??
+						false);
+				if (historyItems && shouldReplayPayloadItems) {
+					const sanitizedItems = sanitizeOpenAIResponsesHistoryItemsForReplay(
+						filterReasoning(historyItems, dropEncryptedReasoning),
+						{
+							supportsImageDetailOriginal,
+							supportsComputerUse: options.model.supportsComputerUse === true,
+						},
+					);
+					const replayItems = adaptResponsesReplayItemsForModel(
+						sanitizedItems,
 						supportsCustomToolCalls,
 						customToolWireNameMap,
 						options.model.supportsComputerUse === true,
 						supportsVideoRead,
 					);
-					// Calls cut by the output limit have no native item: rebuild them the way the cold path
-					// encodes calls (wire tool names included), and before the required-reasoning repair, so a
-					// turn whose only call was cut still counts as one that calls a tool.
-					const missingCalls = pickUnrecordedResponsesToolCalls(assistantMsg, historyItems);
-					const turnItems =
-						missingCalls.length > 0
-							? [
-									...nativeItems,
-									...convertResponsesAssistantMessage(
-										{ ...assistantMsg, content: missingCalls },
-										options.model,
-										msgIndex,
-										knownCallIds,
-										false,
-										customCallIds,
-										false,
-										supportsCustomToolCalls,
-										customToolWireNameMap,
-										computerCallIds,
-										false,
-										false,
-										options.toolNaming,
-										videoCallIds,
-									),
-								]
-							: nativeItems;
-					const sanitizedHistoryItems = ensureRequiredResponsesReasoningReplay(
-						turnItems,
-						assistantMsg.stopReason,
-						options.requiresReasoningReplayForAllTurns ?? false,
-						options.requiresReasoningReplayForToolCalls ?? false,
-					);
-					// Model-owned replay items can carry reserved control-token
-					// spellings as data (the model writing *about* Harmony); escape the
-					// transport copy just like client turns.
-					const wireItems = escapeControlTokens
-						? escapeReplayedControlTokens(sanitizedHistoryItems)
-						: sanitizedHistoryItems;
-					if (providerPayload?.dt) {
-						pushNativeReplayItems(wireItems);
-					} else {
-						messages.splice(0, messages.length, ...wireItems);
-						knownCallIds.clear();
-						customCallIds.clear();
-						computerCallIds.clear();
-						videoCallIds.metadata.clear();
-						videoCallIds.read.clear();
-						messageCallIds.clear();
-						unpushedCallIds.clear();
-						recordPushedCallIds(wireItems);
-					}
+					pushNativeReplayItems(escapeControlTokens ? escapeReplayedControlTokens(replayItems) : replayItems);
 					msgIndex++;
-					continue;
+					{
+						if (budget15 === 0) {
+							cursor11 = position + 1;
+							return;
+						}
+						return spin14(position + 1, budget15 - 1);
+					}
 				}
-				if (!rawSanitizedHistoryItems) suppressHiddenEmptyFallback = true;
-			}
+				const content = convertResponsesInputContent(
+					msg.content,
+					options.model.input.includes("image"),
+					supportsImageDetailOriginal,
+					escapeControlTokens,
+					supportsAudio,
+					supportsVideoRead,
+				);
+				if (!content) {
+					if (budget15 === 0) {
+						cursor11 = position + 1;
+						return;
+					}
+					return spin14(position + 1, budget15 - 1);
+				}
+				const developerText =
+					options.developerStringContent && msg.role === "developer" && typeof msg.content === "string"
+						? msg.content.toWellFormed()
+						: undefined;
+				messages.push({
+					role: "user",
+					content:
+						developerText !== undefined
+							? escapeControlTokens
+								? escapeHarmonyControlTokens(developerText)
+								: developerText
+							: content,
+				});
+			} else if (msg.role === "assistant") {
+				const assistantMsg = msg as AssistantMessage;
+				// Providers replay stale native items even when the current request has
+				// disabled native replay (cold session state, filter policy). Consult
+				// the payload sanitizer directly so hidden-empty turns are recognized
+				// on both the warm and cold paths.
+				const providerPayload =
+					assistantMsg.api === options.model.api && assistantMsg.model === options.model.id
+						? getOpenAIResponsesHistoryPayload(
+								assistantMsg.providerPayload,
+								options.model.provider,
+								assistantMsg.provider,
+							)
+						: undefined;
+				const nativeReplayEnabled = options.nativeHistory?.replay === true;
+				const historyItems = providerPayload?.items;
+				let suppressHiddenEmptyFallback = false;
+				if (historyItems) {
+					const rawSanitizedHistoryItems = sanitizeOpenAIResponsesAssistantHistoryItemsForReplay(
+						filterReasoning(historyItems, dropEncryptedReasoning),
+						{
+							supportsImageDetailOriginal,
+							supportsComputerUse: options.model.supportsComputerUse === true,
+						},
+					);
+					const replayNativeItems =
+						nativeReplayEnabled ||
+						(options.nativeHistory !== undefined &&
+							rawSanitizedHistoryItems !== undefined &&
+							isColdReplayableResponsesTurn(rawSanitizedHistoryItems));
+					if (replayNativeItems && rawSanitizedHistoryItems) {
+						const nativeItems = adaptResponsesReplayItemsForModel(
+							rawSanitizedHistoryItems,
+							supportsCustomToolCalls,
+							customToolWireNameMap,
+							options.model.supportsComputerUse === true,
+							supportsVideoRead,
+						);
+						// Calls cut by the output limit have no native item: rebuild them the way the cold path
+						// encodes calls (wire tool names included), and before the required-reasoning repair, so a
+						// turn whose only call was cut still counts as one that calls a tool.
+						const missingCalls = pickUnrecordedResponsesToolCalls(assistantMsg, historyItems);
+						const turnItems =
+							missingCalls.length > 0
+								? [
+										...nativeItems,
+										...convertResponsesAssistantMessage(
+											{ ...assistantMsg, content: missingCalls },
+											options.model,
+											msgIndex,
+											knownCallIds,
+											false,
+											customCallIds,
+											false,
+											supportsCustomToolCalls,
+											customToolWireNameMap,
+											computerCallIds,
+											false,
+											false,
+											options.toolNaming,
+											videoCallIds,
+										),
+									]
+								: nativeItems;
+						const sanitizedHistoryItems = ensureRequiredResponsesReasoningReplay(
+							turnItems,
+							assistantMsg.stopReason,
+							options.requiresReasoningReplayForAllTurns ?? false,
+							options.requiresReasoningReplayForToolCalls ?? false,
+						);
+						// Model-owned replay items can carry reserved control-token
+						// spellings as data (the model writing *about* Harmony); escape the
+						// transport copy just like client turns.
+						const wireItems = escapeControlTokens
+							? escapeReplayedControlTokens(sanitizedHistoryItems)
+							: sanitizedHistoryItems;
+						if (providerPayload?.dt) {
+							pushNativeReplayItems(wireItems);
+						} else {
+							messages.splice(0, messages.length, ...wireItems);
+							knownCallIds.clear();
+							customCallIds.clear();
+							computerCallIds.clear();
+							videoCallIds.metadata.clear();
+							videoCallIds.read.clear();
+							messageCallIds.clear();
+							unpushedCallIds.clear();
+							recordPushedCallIds(wireItems);
+						}
+						msgIndex++;
+						{
+							if (budget15 === 0) {
+								cursor11 = position + 1;
+								return;
+							}
+							return spin14(position + 1, budget15 - 1);
+						}
+					}
+					if (!rawSanitizedHistoryItems) suppressHiddenEmptyFallback = true;
+				}
 
-			const convertedOutputItems = convertResponsesAssistantMessage(
-				assistantMsg,
-				options.model,
-				msgIndex,
-				knownCallIds,
-				// A thinking signature embeds the turn's reasoning item, blob included.
-				suppressHiddenEmptyFallback || dropEncryptedReasoning ? false : includeThinkingSignatures,
-				customCallIds,
-				options.preserveAssistantMessageIds,
-				supportsCustomToolCalls,
-				customToolWireNameMap,
-				computerCallIds,
-				options.requiresReasoningReplayForAllTurns ?? false,
-				options.requiresReasoningReplayForToolCalls ?? false,
-				options.toolNaming,
-				videoCallIds,
-			);
-			const outputItems = suppressHiddenEmptyFallback
-				? sanitizeOpenAIResponsesAssistantFallbackItemsForReplay(convertedOutputItems)
-				: convertedOutputItems;
-			if (outputItems !== convertedOutputItems) {
-				// The converter registered every call id it emitted; remember the ones
-				// the fallback sanitizer may drop so a later native replay forgets them.
-				for (const item of convertedOutputItems) {
-					if (responsesToolCallKind(item.type) === undefined) continue;
-					const callId = responseInputCallId(item);
-					if (callId && !messageCallIds.has(callId)) unpushedCallIds.add(callId);
+				const convertedOutputItems = convertResponsesAssistantMessage(
+					assistantMsg,
+					options.model,
+					msgIndex,
+					knownCallIds,
+					// A thinking signature embeds the turn's reasoning item, blob included.
+					suppressHiddenEmptyFallback || dropEncryptedReasoning ? false : includeThinkingSignatures,
+					customCallIds,
+					options.preserveAssistantMessageIds,
+					supportsCustomToolCalls,
+					customToolWireNameMap,
+					computerCallIds,
+					options.requiresReasoningReplayForAllTurns ?? false,
+					options.requiresReasoningReplayForToolCalls ?? false,
+					options.toolNaming,
+					videoCallIds,
+				);
+				const outputItems = suppressHiddenEmptyFallback
+					? sanitizeOpenAIResponsesAssistantFallbackItemsForReplay(convertedOutputItems)
+					: convertedOutputItems;
+				if (outputItems !== convertedOutputItems) {
+					// The converter registered every call id it emitted; remember the ones
+					// the fallback sanitizer may drop so a later native replay forgets them.
+					each(convertedOutputItems, item => {
+						if (responsesToolCallKind(item.type) === undefined) return;
+						const callId = responseInputCallId(item);
+						if (callId && !messageCallIds.has(callId)) unpushedCallIds.add(callId);
+					});
 				}
+				if (outputItems.length === 0) {
+					if (budget15 === 0) {
+						cursor11 = position + 1;
+						return;
+					}
+					return spin14(position + 1, budget15 - 1);
+				}
+				const pushedItems = escapeControlTokens ? escapeReplayedControlTokens(outputItems) : outputItems;
+				messages.push(...pushedItems);
+				recordPushedCallIds(pushedItems);
+			} else if (msg.role === "toolResult") {
+				appendResponsesToolResultMessages(
+					messages,
+					msg,
+					options.model,
+					options.strictResponsesPairing,
+					supportsImageDetailOriginal,
+					knownCallIds,
+					customCallIds,
+					supportsCustomToolCalls,
+					computerCallIds,
+					videoCallIds,
+					pendingToolResultMedia,
+				);
 			}
-			if (outputItems.length === 0) continue;
-			const pushedItems = escapeControlTokens ? escapeReplayedControlTokens(outputItems) : outputItems;
-			messages.push(...pushedItems);
-			recordPushedCallIds(pushedItems);
-		} else if (msg.role === "toolResult") {
-			appendResponsesToolResultMessages(
-				messages,
-				msg,
-				options.model,
-				options.strictResponsesPairing,
-				supportsImageDetailOriginal,
-				knownCallIds,
-				customCallIds,
-				supportsCustomToolCalls,
-				computerCallIds,
-				videoCallIds,
-				pendingToolResultMedia,
-			);
-		}
-		msgIndex++;
+			msgIndex++;
+
+			if (budget15 === 0) {
+				cursor11 = position + 1;
+				return;
+			}
+			return spin14(position + 1, budget15 - 1);
+		};
+		unfold(() => spin14(cursor11, 64));
 	}
 	flushPendingToolResultMedia();
 
@@ -2985,34 +3263,79 @@ function ensureRequiredResponsesReasoningReplay(
 	const repaired: ResponseInput = [];
 	let changed = false;
 	let turnStart = 0;
-	for (let index = 0; index <= items.length; index++) {
-		if (index < items.length && !isResponsesAssistantTurnBoundary(items[index])) continue;
-
-		let hasContent = false;
-		let hasReasoning = false;
-		let hasToolCall = false;
-		for (let turnIndex = turnStart; turnIndex < index; turnIndex++) {
-			const item = items[turnIndex];
-			if (item.type === "reasoning") {
-				hasReasoning = true;
-				continue;
+	{
+		let cursor12 = 0;
+		const spin17 = (index: number, budget16: number): Break | undefined => {
+			if (!(index <= items.length)) return BREAK;
+			if (index < items.length && !isResponsesAssistantTurnBoundary(items[index])) {
+				if (budget16 === 0) {
+					cursor12 = index + 1;
+					return;
+				}
+				return spin17(index + 1, budget16 - 1);
 			}
-			hasContent = true;
-			if (classifyResponsesBatchItem(item) === "call") hasToolCall = true;
-		}
-		const required = hasContent && (requiresAllTurns || (requiresToolCalls && hasToolCall));
-		if (required && !hasReasoning) {
-			repaired.push(createSyntheticResponsesReasoningItem());
-			changed = true;
-		}
-		for (let turnIndex = turnStart; turnIndex < index; turnIndex++) {
-			const item = items[turnIndex];
-			const replayed = required && item.type === "reasoning" ? withRequiredReasoningText(item) : item;
-			if (replayed !== item) changed = true;
-			repaired.push(replayed);
-		}
-		if (index < items.length) repaired.push(items[index]);
-		turnStart = index + 1;
+
+			let hasContent = false;
+			let hasReasoning = false;
+			let hasToolCall = false;
+			{
+				let cursor13 = turnStart;
+				const spin15 = (turnIndex: number, budget17: number): Break | undefined => {
+					if (!(turnIndex < index)) return BREAK;
+					const item = items[turnIndex];
+					if (item.type === "reasoning") {
+						hasReasoning = true;
+						{
+							if (budget17 === 0) {
+								cursor13 = turnIndex + 1;
+								return;
+							}
+							return spin15(turnIndex + 1, budget17 - 1);
+						}
+					}
+					hasContent = true;
+					if (classifyResponsesBatchItem(item) === "call") hasToolCall = true;
+
+					if (budget17 === 0) {
+						cursor13 = turnIndex + 1;
+						return;
+					}
+					return spin15(turnIndex + 1, budget17 - 1);
+				};
+				unfold(() => spin15(cursor13, 64));
+			}
+			const required = hasContent && (requiresAllTurns || (requiresToolCalls && hasToolCall));
+			if (required && !hasReasoning) {
+				repaired.push(createSyntheticResponsesReasoningItem());
+				changed = true;
+			}
+			{
+				let cursor14 = turnStart;
+				const spin16 = (turnIndex: number, budget18: number): Break | undefined => {
+					if (!(turnIndex < index)) return BREAK;
+					const item = items[turnIndex];
+					const replayed = required && item.type === "reasoning" ? withRequiredReasoningText(item) : item;
+					if (replayed !== item) changed = true;
+					repaired.push(replayed);
+
+					if (budget18 === 0) {
+						cursor14 = turnIndex + 1;
+						return;
+					}
+					return spin16(turnIndex + 1, budget18 - 1);
+				};
+				unfold(() => spin16(cursor14, 64));
+			}
+			if (index < items.length) repaired.push(items[index]);
+			turnStart = index + 1;
+
+			if (budget16 === 0) {
+				cursor12 = index + 1;
+				return;
+			}
+			return spin17(index + 1, budget16 - 1);
+		};
+		unfold(() => spin17(cursor12, 64));
 	}
 	return changed ? repaired : items;
 }
@@ -3062,7 +3385,7 @@ export function convertResponsesAssistantMessage<TApi extends Api>(
 	const carriedReasoningTexts: string[] = [];
 	let synthesizedReasoningItemId: string | undefined;
 
-	for (const block of assistantMsg.content) {
+	each(assistantMsg.content, block => {
 		if (block.type === "thinking" && assistantMsg.stopReason !== "error") {
 			if (synthesizeReasoning) {
 				if (block.itemId) synthesizedReasoningItemId ??= block.itemId;
@@ -3073,23 +3396,23 @@ export function convertResponsesAssistantMessage<TApi extends Api>(
 			// server state, so it replays on a cold session too.
 			if (isCarriedReasoning(block)) {
 				outputItems.push(createSyntheticResponsesReasoningItem(block.thinking));
-				continue;
+				return;
 			}
 			if (!includeThinkingSignatures) {
-				continue;
+				return;
 			}
 			const reasoningItem = parseResponseReasoningReplayItem(block.thinkingSignature);
 			if (reasoningItem) {
 				outputItems.push(requiresReasoningItem ? withRequiredReasoningText(reasoningItem) : reasoningItem);
 			}
-			continue;
+			return;
 		}
 
 		if (block.type === "text") {
 			const demotedThinking = synthesizeReasoning ? demotedThinkingSource(block) : undefined;
 			if (demotedThinking !== undefined) {
 				if (!isReasoningPlaceholder(demotedThinking)) carriedReasoningTexts.push(demotedThinking);
-				continue;
+				return;
 			}
 			const parsedSignature = parseTextSignature(block.textSignature);
 			let msgId = parsedSignature?.id;
@@ -3118,11 +3441,11 @@ export function convertResponsesAssistantMessage<TApi extends Api>(
 				...(parsedSignature?.phase ? { phase: parsedSignature.phase } : {}),
 			};
 			outputItems.push(messageItem as ResponseInput[number]);
-			continue;
+			return;
 		}
 
 		if (block.type !== "toolCall") {
-			continue;
+			return;
 		}
 
 		if (block.providerMetadata?.type === "computer") {
@@ -3133,7 +3456,7 @@ export function convertResponsesAssistantMessage<TApi extends Api>(
 					role: "assistant",
 					content: `[Previous computer call; call_id=${callId}]: ${stringifyJson(block.providerMetadata.actions) ?? ""}`,
 				} as ResponseInput[number]);
-				continue;
+				return;
 			}
 			const normalized = normalizeResponsesToolCallId(block.id, "ctc");
 			knownCallIds.add(normalized.callId);
@@ -3146,7 +3469,7 @@ export function convertResponsesAssistantMessage<TApi extends Api>(
 				pending_safety_checks: cloneJsonTree(block.providerMetadata.pendingSafetyChecks),
 				status: "completed",
 			} as ResponseInput[number]);
-			continue;
+			return;
 		}
 		if (block.providerMetadata?.type === "video_metadata") {
 			const callId = normalizeResponsesToolCallId(block.id).callId;
@@ -3156,7 +3479,7 @@ export function convertResponsesAssistantMessage<TApi extends Api>(
 					role: "assistant",
 					content: `[Previous video_read metadata call; call_id=${callId}; video_id=${block.providerMetadata.videoId ?? block.providerMetadata.fileId ?? "unknown"}]`,
 				} as ResponseInput[number]);
-				continue;
+				return;
 			}
 			knownCallIds.add(callId);
 			videoCallIds?.metadata.add(callId);
@@ -3168,7 +3491,7 @@ export function convertResponsesAssistantMessage<TApi extends Api>(
 				...(block.providerMetadata.videoId !== undefined ? { video_id: block.providerMetadata.videoId } : {}),
 				...(block.providerMetadata.fileId !== undefined ? { file_id: block.providerMetadata.fileId } : {}),
 			} as ResponseInput[number]);
-			continue;
+			return;
 		}
 		if (block.providerMetadata?.type === "video_read") {
 			const callId = normalizeResponsesToolCallId(block.id).callId;
@@ -3178,7 +3501,7 @@ export function convertResponsesAssistantMessage<TApi extends Api>(
 					role: "assistant",
 					content: `[Previous video_read call; call_id=${callId}; video_id=${block.providerMetadata.videoId ?? block.providerMetadata.fileId ?? "unknown"}; ${block.providerMetadata.startSeconds}s-${block.providerMetadata.endSeconds}s]`,
 				} as ResponseInput[number]);
-				continue;
+				return;
 			}
 			knownCallIds.add(callId);
 			videoCallIds?.read.add(callId);
@@ -3200,7 +3523,7 @@ export function convertResponsesAssistantMessage<TApi extends Api>(
 					? { compression: block.providerMetadata.compression }
 					: {}),
 			} as ResponseInput[number]);
-			continue;
+			return;
 		}
 		const normalized = normalizeResponsesToolCallId(block.id, block.customWireName ? "ctc" : "fc");
 		let itemId: string | undefined = normalized.itemId;
@@ -3227,7 +3550,7 @@ export function convertResponsesAssistantMessage<TApi extends Api>(
 				...(block.namespace ? { namespace: block.namespace } : {}),
 				input: rawInput,
 			} as ResponseInput[number]);
-			continue;
+			return;
 		}
 		const functionName =
 			block.customWireName && !supportsCustomToolCalls
@@ -3241,7 +3564,7 @@ export function convertResponsesAssistantMessage<TApi extends Api>(
 			...(block.namespace ? { namespace: block.namespace } : {}),
 			arguments: stringifyJson(block.arguments) ?? "null",
 		});
-	}
+	});
 
 	if (synthesizeReasoning && (outputItems.length > 0 || carriedReasoningTexts.length > 0)) {
 		// When no reasoning survived reconstruction, use a non-empty filler:
@@ -3304,7 +3627,7 @@ export function encodeResponsesToolResultOutput<TApi extends Api>(
 	// Function call outputs on the Responses API only accept text, image, and file parts;
 	// audio and video references must ride in a user message immediately after the tool batch.
 	const effectiveBlocks: Array<TextContent | ImageContent> = [];
-	for (const block of toolResult.content) {
+	each(toolResult.content, block => {
 		if (block.type === "text" || block.type === "image") {
 			effectiveBlocks.push(block);
 		} else if (block.type === "audio") {
@@ -3341,7 +3664,7 @@ export function encodeResponsesToolResultOutput<TApi extends Api>(
 				effectiveBlocks.push({ type: "text", text: NON_VIDEO_PLACEHOLDER });
 			}
 		}
-	}
+	});
 
 	const textResult = effectiveBlocks
 		.filter((block): block is TextContent => block.type === "text")
@@ -3690,8 +4013,14 @@ function ensureReasoningSummaryPart(
 	if (!Number.isSafeInteger(summaryIndex) || summaryIndex < 0) {
 		throw new TypeError("Invalid Responses summary_index: expected a non-negative integer");
 	}
-	while (item.summary.length <= summaryIndex) {
-		item.summary.push({ type: "summary_text", text: "" });
+	{
+		const spin18 = (budget19: number): Break | undefined => {
+			if (!(item.summary.length <= summaryIndex)) return BREAK;
+			item.summary.push({ type: "summary_text", text: "" });
+
+			return budget19 === 0 ? undefined : spin18(budget19 - 1);
+		};
+		unfold(() => spin18(64));
 	}
 	const part = item.summary[summaryIndex]!;
 	part.text = optionalResponsesText(part.text, "summary text") ?? "";
@@ -3733,12 +4062,12 @@ export function createSequentialCutoffSummaryState(): SequentialCutoffSummarySta
 function foldReasoningSummary(parts: ResponseReasoningItem["summary"] | undefined): string {
 	if (!parts) return "";
 	let canonical = "";
-	for (const part of parts) {
+	each(parts, part => {
 		const text = part.text;
-		if (!text || text === canonical) continue;
+		if (!text || text === canonical) return;
 		const extendsCanonical = text.startsWith(canonical) && text[canonical.length] === "\n";
 		canonical = !canonical || extendsCanonical ? text : `${canonical}\n\n${text}`;
-	}
+	});
 	return canonical;
 }
 
@@ -3881,8 +4210,14 @@ export function applyReasoningSummaryDone(
 	output: AssistantMessage,
 	contentIndex: number,
 ): void {
-	while (state.summary.length <= summaryIndex) {
-		state.summary.push({ type: "summary_text", text: "" });
+	{
+		const spin19 = (budget20: number): Break | undefined => {
+			if (!(state.summary.length <= summaryIndex)) return BREAK;
+			state.summary.push({ type: "summary_text", text: "" });
+
+			return budget20 === 0 ? undefined : spin19(budget20 - 1);
+		};
+		unfold(() => spin19(64));
 	}
 	state.summary[summaryIndex].text = text;
 	const after = foldReasoningSummary(state.summary);
@@ -4060,10 +4395,10 @@ export function finalizeCustomToolCallInputDone(
 export function recordResponsesInputTransformations(output: AssistantMessage, value: unknown): void {
 	if (!Array.isArray(value)) return;
 	const transformations: ProviderInputTransformation[] = [];
-	for (const entry of value) {
-		if (!isRecord(entry) || typeof entry.type !== "string") continue;
+	each(value, entry => {
+		if (!isRecord(entry) || typeof entry.type !== "string") return;
 		transformations.push({ ...entry, type: entry.type });
-	}
+	});
 	if (transformations.length === 0) return;
 	output.inputTransformations = transformations;
 	const removed = transformations.filter(transformation => transformation.reason === "prefix_mismatch");
@@ -4226,10 +4561,24 @@ export async function processResponsesStream<TApi extends Api>(
 		typeof event.output_index === "number" || event.item_id !== undefined;
 	const startsJsonObjectDelta = (delta: unknown): boolean => {
 		if (typeof delta !== "string") return false;
-		for (let index = 0; index < delta.length; index++) {
-			const code = delta.charCodeAt(index);
-			if (code === 0x09 || code === 0x0a || code === 0x0d || code === 0x20) continue;
-			return code === 0x7b;
+		{
+			let cursor15 = 0;
+			const spin20 = (index: number, budget21: number): Returned<boolean> | Break | undefined => {
+				if (!(index < delta.length)) return BREAK;
+				const code = delta.charCodeAt(index);
+				if (code === 0x09 || code === 0x0a || code === 0x0d || code === 0x20) {
+					if (budget21 === 0) {
+						cursor15 = index + 1;
+						return;
+					}
+					return spin20(index + 1, budget21 - 1);
+				}
+				return returning(code === 0x7b);
+			};
+			{
+				const walked5 = unfold(() => spin20(cursor15, 64));
+				if (walked5 !== undefined && walked5 !== BREAK) return walked5.value;
+			}
 		}
 		return false;
 	};
@@ -4261,14 +4610,28 @@ export async function processResponsesStream<TApi extends Api>(
 		return classifyJsonPrefix(partial + delta) === "invalid";
 	};
 	const hasLaterUnfinishedFunctionCall = (start: number): boolean => {
-		for (let index = start + 1; index < openItemsInOrder.length; index++) {
-			const candidate = openItemsInOrder[index];
-			if (
-				candidate?.item.type === "function_call" &&
-				candidate.block.type === "toolCall" &&
-				!candidate.block[kStreamingArgumentsDone]
-			) {
-				return true;
+		{
+			let cursor16 = start + 1;
+			const spin21 = (index: number, budget22: number): Returned<boolean> | Break | undefined => {
+				if (!(index < openItemsInOrder.length)) return BREAK;
+				const candidate = openItemsInOrder[index];
+				if (
+					candidate?.item.type === "function_call" &&
+					candidate.block.type === "toolCall" &&
+					!candidate.block[kStreamingArgumentsDone]
+				) {
+					return returning(true);
+				}
+
+				if (budget22 === 0) {
+					cursor16 = index + 1;
+					return;
+				}
+				return spin21(index + 1, budget22 - 1);
+			};
+			{
+				const walked6 = unfold(() => spin21(cursor16, 64));
+				if (walked6 !== undefined && walked6 !== BREAK) return walked6.value;
 			}
 		}
 		return false;
@@ -4324,19 +4687,42 @@ export async function processResponsesStream<TApi extends Api>(
 			}
 		}
 		let skippedStartedCandidate = false;
-		for (let index = 0; index < openItemsInOrder.length; index++) {
-			const candidate = openItemsInOrder[index]!;
-			if (
-				candidate.item.type === "function_call" &&
-				candidate.block.type === "toolCall" &&
-				!candidate.block[kStreamingArgumentsDone]
-			) {
-				if (shouldAdvanceIdentifierlessFunctionDelta(event, candidate) && hasLaterUnfinishedFunctionCall(index)) {
-					skippedStartedCandidate = true;
-					continue;
+		{
+			let cursor17 = 0;
+			const spin22 = (index: number, budget23: number): Returned<StreamingItem | undefined> | Break | undefined => {
+				if (!(index < openItemsInOrder.length)) return BREAK;
+				const candidate = openItemsInOrder[index]!;
+				if (
+					candidate.item.type === "function_call" &&
+					candidate.block.type === "toolCall" &&
+					!candidate.block[kStreamingArgumentsDone]
+				) {
+					if (
+						shouldAdvanceIdentifierlessFunctionDelta(event, candidate) &&
+						hasLaterUnfinishedFunctionCall(index)
+					) {
+						skippedStartedCandidate = true;
+						{
+							if (budget23 === 0) {
+								cursor17 = index + 1;
+								return;
+							}
+							return spin22(index + 1, budget23 - 1);
+						}
+					}
+					if (canContinuePreviousIdentifierlessDelta) identifierlessFunctionDeltaTarget = candidate;
+					return returning(candidate);
 				}
-				if (canContinuePreviousIdentifierlessDelta) identifierlessFunctionDeltaTarget = candidate;
-				return candidate;
+
+				if (budget23 === 0) {
+					cursor17 = index + 1;
+					return;
+				}
+				return spin22(index + 1, budget23 - 1);
+			};
+			{
+				const walked7 = unfold(() => spin22(cursor17, 64));
+				if (walked7 !== undefined && walked7 !== BREAK) return walked7.value;
 			}
 		}
 		if (skippedStartedCandidate && startsJsonObjectDelta(event.delta)) return undefined;
@@ -4430,7 +4816,7 @@ export async function processResponsesStream<TApi extends Api>(
 	// progress evidence: the turn should pause for continuation rather than end.
 	let sawCompletedWebSearchCall = false;
 
-	for await (const event of openaiStream) {
+	await forAwait(openaiStream, async event => {
 		const terminalEvent = getOpenAIResponsesTerminalEvent(event);
 		// Cloud can forward a tier on the preamble and omit it on the usage-bearing final event.
 		if (model.provider === "stencil" && !terminalEvent && "response" in event && isRecord(event.response)) {
@@ -4851,13 +5237,13 @@ export async function processResponsesStream<TApi extends Api>(
 			// watchdog converts an already-successful turn into a timeout error.
 			// Breaking unwinds the iterator chain (the consumer's `.return()`
 			// reaches the SDK stream), actively releasing the connection.
-			break;
+			return BREAK;
 		} else if (event.type === "error") {
 			throwOpenAIResponsesEventError(event, output, model.provider);
 		} else if (event.type === "response.failed") {
 			throwOpenAIResponsesEventError(event, output, model.provider);
 		}
-	}
+	});
 }
 
 export function mapOpenAIResponsesStopReason(status: ResponseStatus | undefined): StopReason {
@@ -4886,32 +5272,35 @@ export function mapOpenAIResponsesStopReason(status: ResponseStatus | undefined)
 
 export function hasExecutableIncompleteResponsesToolCalls(output: AssistantMessage): boolean {
 	let hasToolCall = false;
-	for (const block of output.content) {
-		if (block.type !== "toolCall") continue;
-		hasToolCall = true;
-		const pending = block as ToolCall & {
-			[kStreamingPartialJson]?: string;
-			[kStreamingArgumentsDone]?: boolean;
-		};
-		if (pending.providerMetadata?.type === "computer") {
-			if (pending.providerMetadata.actions.length === 0) return false;
-			continue;
-		}
-		const rawArguments = pending[kStreamingPartialJson];
-		// `output_item.done` is not positive completion proof: our Responses
-		// compatibility encoder force-closes still-open calls before forwarding an
-		// upstream `length` stop. Only an explicit arguments/input-done event sets
-		// this marker; an open ordinary call can instead prove completion with its
-		// retained strict-complete JSON. The encoder also sends a cut function
-		// call's streamed text as its arguments-done, so the marker proves such a
-		// call finished only when those arguments parsed; it sends no input-done
-		// for a custom call the stop may have cut.
-		if (pending[kStreamingArgumentsDone]) {
-			if (pending.customWireName === undefined && "__parseError" in pending.arguments) return false;
-			continue;
-		}
-		if (pending.customWireName !== undefined || rawArguments === undefined) return false;
-		if (classifyJsonPrefix(rawArguments) !== "complete") return false;
+	{
+		const walked8 = first(output.content, (block): Returned<boolean> | undefined => {
+			if (block.type !== "toolCall") return;
+			hasToolCall = true;
+			const pending = block as ToolCall & {
+				[kStreamingPartialJson]?: string;
+				[kStreamingArgumentsDone]?: boolean;
+			};
+			if (pending.providerMetadata?.type === "computer") {
+				if (pending.providerMetadata.actions.length === 0) return returning(false);
+				return;
+			}
+			const rawArguments = pending[kStreamingPartialJson];
+			// `output_item.done` is not positive completion proof: our Responses
+			// compatibility encoder force-closes still-open calls before forwarding an
+			// upstream `length` stop. Only an explicit arguments/input-done event sets
+			// this marker; an open ordinary call can instead prove completion with its
+			// retained strict-complete JSON. The encoder also sends a cut function
+			// call's streamed text as its arguments-done, so the marker proves such a
+			// call finished only when those arguments parsed; it sends no input-done
+			// for a custom call the stop may have cut.
+			if (pending[kStreamingArgumentsDone]) {
+				if (pending.customWireName === undefined && "__parseError" in pending.arguments) return returning(false);
+				return;
+			}
+			if (pending.customWireName !== undefined || rawArguments === undefined) return returning(false);
+			if (classifyJsonPrefix(rawArguments) !== "complete") return returning(false);
+		});
+		if (walked8) return walked8.value;
 	}
 	return hasToolCall;
 }
@@ -4925,8 +5314,8 @@ export function hasExecutableIncompleteResponsesToolCalls(output: AssistantMessa
  * the full content list leaves them untouched.
  */
 export function finalizePendingResponsesToolCalls(output: AssistantMessage): void {
-	for (const block of output.content) {
-		if (block.type !== "toolCall") continue;
+	each(output.content, block => {
+		if (block.type !== "toolCall") return;
 		const pending = block as ToolCall & {
 			[kStreamingPartialJson]?: string;
 			[kStreamingLastParseLen]?: number;
@@ -4939,7 +5328,7 @@ export function finalizePendingResponsesToolCalls(output: AssistantMessage): voi
 					: parseToolCallArguments(pending[kStreamingPartialJson]);
 		}
 		clearStreamingPartialJson(pending);
-	}
+	});
 }
 
 /**
@@ -5282,15 +5671,21 @@ function deepEqualsWithout(
 	if (!a || !b || typeof a !== "object" || typeof b !== "object") return Bun.deepEquals(a, b);
 	const ao = a as Record<string, unknown>;
 	const bo = b as Record<string, unknown>;
-	for (const key in ao) {
-		if (omitKeys?.[key] || additionalOmitKeys?.[key]) continue;
-		const av = ao[key];
-		const bv = bo[key];
-		if (av !== bv && !Bun.deepEquals(av, bv)) return false;
+	{
+		const walked9 = first(forInKeys(ao), (key): Returned<boolean> | undefined => {
+			if (omitKeys?.[key] || additionalOmitKeys?.[key]) return;
+			const av = ao[key];
+			const bv = bo[key];
+			if (av !== bv && !Bun.deepEquals(av, bv)) return returning(false);
+		});
+		if (walked9) return walked9.value;
 	}
-	for (const key in bo) {
-		if (omitKeys?.[key] || additionalOmitKeys?.[key]) continue;
-		if (bo[key] !== undefined && !(key in ao)) return false;
+	{
+		const walked10 = first(forInKeys(bo), (key): Returned<boolean> | undefined => {
+			if (omitKeys?.[key] || additionalOmitKeys?.[key]) return;
+			if (bo[key] !== undefined && !(key in ao)) return returning(false);
+		});
+		if (walked10) return walked10.value;
 	}
 	return true;
 }
@@ -5346,20 +5741,29 @@ export function buildResponsesDeltaInput<TItem extends ResponseInputItem | Input
 	if (current.input.length <= baselineLen) return null;
 
 	let index = 0;
-	for (const series of [previous.input, previousResponseItems]) {
-		if (!series) continue;
-		for (const item of series) {
-			const type = item.type;
-			const omitKeys =
-				type === "message" || type === "function_call" || type === "custom_tool_call"
-					? REPLAY_SANITIZED_ITEM_EXCLUDE_MAP
-					: ITEM_LIFECYCLE_EXCLUDE_MAP;
-			if (deepEqualsWithout(item, current.input[index], omitKeys)) {
-				index++;
-			} else {
-				return null;
-			}
-		}
+	{
+		const walked12 = first(
+			[previous.input, previousResponseItems],
+			(series): Returned<TItem[] | null> | undefined => {
+				if (!series) return;
+				{
+					const walked11 = first(series, (item): Returned<TItem[] | null> | undefined => {
+						const type = item.type;
+						const omitKeys =
+							type === "message" || type === "function_call" || type === "custom_tool_call"
+								? REPLAY_SANITIZED_ITEM_EXCLUDE_MAP
+								: ITEM_LIFECYCLE_EXCLUDE_MAP;
+						if (deepEqualsWithout(item, current.input![index], omitKeys)) {
+							index++;
+						} else {
+							return returning(null);
+						}
+					});
+					if (walked11) return walked11;
+				}
+			},
+		);
+		if (walked12) return walked12.value;
 	}
 	return current.input.slice(index) as TItem[];
 }

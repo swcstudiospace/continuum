@@ -8,6 +8,7 @@
  * abort-and-retry handled by the agent loop.
  */
 import type { AssistantMessage, Model, ToolCall } from "../types";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 // Single source of truth for the marker pattern. `M` in the errata.
 // Use a fresh non-global instance for `.test()` to avoid lastIndex pitfalls.
@@ -159,10 +160,10 @@ export function isHarmonyLeakMitigationTarget(model: Model): boolean {
 
 export function signalListLabel(signals: readonly HarmonySignal[]): string {
 	const seen: string[] = [];
-	for (const signal of signals) {
+	each(signals, signal => {
 		const label = signal.classes.join("+");
 		if (!seen.includes(label)) seen.push(label);
-	}
+	});
 	return seen.join(",") || "none";
 }
 
@@ -201,15 +202,15 @@ export function detectHarmonyLeak(
 	const fences = computeFenceRanges(text);
 	const signals: HarmonySignal[] = [];
 
-	for (const match of text.matchAll(HARMONY_RE)) {
+	each(text.matchAll(HARMONY_RE), match => {
 		const start = match.index ?? 0;
-		if (isInsideFence(fences, start)) continue;
+		if (isInsideFence(fences, start)) return;
 		signals.push(makeSignal(["H"], start, start + match[0].length, match[0]));
-	}
+	});
 
-	for (const match of text.matchAll(MARKER_RE)) {
+	each(text.matchAll(MARKER_RE), match => {
 		const start = match.index ?? 0;
-		if (isInsideFence(fences, start)) continue;
+		if (isInsideFence(fences, start)) return;
 		const end = start + match[0].length;
 		const classes: HarmonySignalClass[] = ["M"];
 
@@ -228,7 +229,7 @@ export function detectHarmonyLeak(
 		if (classes.length > 1) {
 			signals.push(makeSignal(classes, start, end, match[0]));
 		}
-	}
+	});
 
 	if (signals.length === 0) return undefined;
 	// Tool arguments are data: they can legitimately embed the marker, a channel
@@ -261,25 +262,39 @@ export function detectHarmonyLeakInAssistantMessage(
 	message: AssistantMessage,
 	toolArgParseEnd?: (toolCall: ToolCall) => number | undefined,
 ): HarmonyDetection | undefined {
-	for (let i = 0; i < message.content.length; i++) {
-		const block = message.content[i];
-		if (block.type === "text") {
-			const d = detectHarmonyLeak(block.text, "assistant_text", { contentIndex: i });
-			if (d) return d;
-		} else if (block.type === "thinking") {
-			const d = detectHarmonyLeak(block.thinking, "assistant_thinking", { contentIndex: i });
-			if (d) return d;
-		} else if (block.type === "toolCall") {
-			const argText = getToolArgumentText(block);
-			if (argText !== undefined) {
-				const d = detectHarmonyLeak(argText, "tool_arg", {
-					contentIndex: i,
-					toolName: block.name,
-					toolCallId: block.id,
-					parsedEnd: toolArgParseEnd?.(block),
-				});
-				if (d) return d;
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Returned<HarmonyDetection | undefined> | Break | undefined => {
+			if (!(i < message.content.length)) return BREAK;
+			const block = message.content[i];
+			if (block.type === "text") {
+				const d = detectHarmonyLeak(block.text, "assistant_text", { contentIndex: i });
+				if (d) return returning(d);
+			} else if (block.type === "thinking") {
+				const d = detectHarmonyLeak(block.thinking, "assistant_thinking", { contentIndex: i });
+				if (d) return returning(d);
+			} else if (block.type === "toolCall") {
+				const argText = getToolArgumentText(block);
+				if (argText !== undefined) {
+					const d = detectHarmonyLeak(argText, "tool_arg", {
+						contentIndex: i,
+						toolName: block.name,
+						toolCallId: block.id,
+						parsedEnd: toolArgParseEnd?.(block),
+					});
+					if (d) return returning(d);
+				}
 			}
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 	}
 	return undefined;
@@ -380,9 +395,9 @@ export function createHarmonyAuditEvent(params: {
 function makeSignal(classes: HarmonySignalClass[], start: number, end: number, text: string): HarmonySignal {
 	if (classes[0] === "H") return { classes: ["H"], start, end, text };
 	const sorted: HarmonySignalClass[] = [];
-	for (const cls of SIGNAL_ORDER) {
+	each(SIGNAL_ORDER, cls => {
 		if (classes.includes(cls)) sorted.push(cls);
-	}
+	});
 	return { classes: sorted, start, end, text };
 }
 
@@ -396,30 +411,39 @@ function computeFenceRanges(text: string): Array<[number, number]> {
 	let inFence = false;
 	let fenceStart = 0;
 	let lineStart = 0;
-	while (lineStart <= text.length) {
-		const newline = text.indexOf("\n", lineStart);
-		const lineEnd = newline === -1 ? text.length : newline;
-		const line = text.slice(lineStart, lineEnd);
-		if (FENCE_RE.test(line)) {
-			if (inFence) {
-				ranges.push([fenceStart, lineEnd]);
-				inFence = false;
-			} else {
-				fenceStart = lineStart;
-				inFence = true;
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(lineStart <= text.length)) return BREAK;
+			const newline = text.indexOf("\n", lineStart);
+			const lineEnd = newline === -1 ? text.length : newline;
+			const line = text.slice(lineStart, lineEnd);
+			if (FENCE_RE.test(line)) {
+				if (inFence) {
+					ranges.push([fenceStart, lineEnd]);
+					inFence = false;
+				} else {
+					fenceStart = lineStart;
+					inFence = true;
+				}
 			}
-		}
-		if (newline === -1) break;
-		lineStart = newline + 1;
+			if (newline === -1) return BREAK;
+			lineStart = newline + 1;
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	if (inFence) ranges.push([fenceStart, text.length]);
 	return ranges;
 }
 
 function isInsideFence(ranges: Array<[number, number]>, position: number): boolean {
-	for (const [start, end] of ranges) {
-		if (position >= start && position < end) return true;
-		if (start > position) break;
+	{
+		const walked1 = first(ranges, ([start, end]): Returned<boolean> | Break | undefined => {
+			if (position >= start && position < end) return returning(true);
+			if (start > position) return BREAK;
+		});
+		if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 	}
 	return false;
 }
@@ -430,8 +454,19 @@ function hasScriptMismatchNear(text: string, start: number, end: number): boolea
 	const surrounding = text.slice(Math.max(0, start - 200), Math.min(text.length, end + 200));
 	if (surrounding.length === 0) return false;
 	let ascii = 0;
-	for (let i = 0; i < surrounding.length; i++) {
-		if (surrounding.charCodeAt(i) < 128) ascii++;
+	{
+		let cursor2 = 0;
+		const spin3 = (i: number, budget3: number): Break | undefined => {
+			if (!(i < surrounding.length)) return BREAK;
+			if (surrounding.charCodeAt(i) < 128) ascii++;
+
+			if (budget3 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin3(i + 1, budget3 - 1);
+		};
+		unfold(() => spin3(cursor2, 64));
 	}
 	return ascii / surrounding.length >= 0.85;
 }
@@ -485,16 +520,23 @@ const PREVIEW_TOKEN_RE =
 function redactedJunkPreview(text: string): string {
 	const source = text.slice(0, 64);
 	let out = "";
-	for (let i = 0; i < source.length;) {
-		const tok = PREVIEW_TOKEN_RE.exec(source.slice(i));
-		if (tok) {
-			out += tok[0];
-			i += tok[0].length;
-			continue;
-		}
-		const ch = source[i] ?? "";
-		out += PREVIEW_KEEP_RE.test(ch) ? ch : "·";
-		i++;
+	{
+		let i = 0;
+		const spin4 = (budget4: number): Break | undefined => {
+			if (!(i < source.length)) return BREAK;
+			const tok = PREVIEW_TOKEN_RE.exec(source.slice(i));
+			if (tok) {
+				out += tok[0];
+				i += tok[0].length;
+				return budget4 === 0 ? undefined : spin4(budget4 - 1);
+			}
+			const ch = source[i] ?? "";
+			out += PREVIEW_KEEP_RE.test(ch) ? ch : "·";
+			i++;
+
+			return budget4 === 0 ? undefined : spin4(budget4 - 1);
+		};
+		unfold(() => spin4(64));
 	}
 	return out;
 }

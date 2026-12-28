@@ -3,6 +3,8 @@
  * Responses and Codex transports.
  */
 
+import { each } from "@oh-my-pi/pi-continuum/unfold";
+
 export type OpenAIWireApi = "openai-responses" | "azure-openai-responses" | "openai-codex-responses";
 
 /** Transport mode participating in OpenAI's server-side image encoding. */
@@ -43,20 +45,20 @@ const NON_CACHE_ROOT_KEYS: Readonly<Record<string, true>> = {
 /** Extract cache-defining root fields without touching or freezing `body.input`. */
 export function extractOpenAIWireCacheRoot(body: Readonly<Record<string, unknown>>): Record<string, unknown> {
 	const cacheRoot: Record<string, unknown> = {};
-	for (const [key, value] of Object.entries(body)) {
-		if (value === undefined || FRAME_CONTROL_KEYS[key] || NON_CACHE_ROOT_KEYS[key]) continue;
+	each(Object.entries(body), ([key, value]) => {
+		if (value === undefined || FRAME_CONTROL_KEYS[key] || NON_CACHE_ROOT_KEYS[key]) return;
 		cacheRoot[key] = value;
-	}
+	});
 	return cacheRoot;
 }
 
 /** Wrap a serialized request body into a shallowly frozen top-level prefix snapshot. */
 export function freezeOpenAIWirePrefix(body: Record<string, unknown>): OpenAIWirePrefix {
 	const root: Record<string, unknown> = {};
-	for (const [key, value] of Object.entries(body)) {
-		if (value === undefined || FRAME_CONTROL_KEYS[key]) continue;
+	each(Object.entries(body), ([key, value]) => {
+		if (value === undefined || FRAME_CONTROL_KEYS[key]) return;
 		root[key] = value;
-	}
+	});
 	return Object.freeze({
 		modelId: typeof body.model === "string" ? body.model : "",
 		root: Object.freeze(root),

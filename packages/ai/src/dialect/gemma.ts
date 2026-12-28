@@ -13,6 +13,7 @@ import type {
 	InbandScanner,
 	InbandScannerOptions,
 } from "./types";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const CALL_OPEN = "<|tool_call>";
 const CALL_CLOSE = "<tool_call|>";
@@ -64,19 +65,25 @@ export class GemmaInbandScanner implements InbandScanner {
 
 	#consume(final: boolean): InbandScanEvent[] {
 		const events: InbandScanEvent[] = [];
-		while (this.#buffer.length > 0) {
-			if (this.#state === "outside") {
-				this.#consumeOutside(final, events);
-				if (this.#state === "outside") break;
-				continue;
-			}
-			if (this.#state === "thinking") {
-				this.#consumeThinking(final, events);
-				if (this.#state === "thinking") break;
-				continue;
-			}
-			this.#consumeTool(final, events);
-			if (this.#state === "tool") break;
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(this.#buffer.length > 0)) return BREAK;
+				if (this.#state === "outside") {
+					this.#consumeOutside(final, events);
+					if (this.#state === "outside") return BREAK;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+				if (this.#state === "thinking") {
+					this.#consumeThinking(final, events);
+					if (this.#state === "thinking") return BREAK;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+				this.#consumeTool(final, events);
+				if (this.#state === "tool") return BREAK;
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 		if (final && this.#state === "thinking") {
 			this.#thinking.end(events);
@@ -145,28 +152,33 @@ export class GemmaInbandScanner implements InbandScanner {
 		const text = this.#buffer;
 		const lastClose = text.length - CALL_CLOSE.length;
 		let i = this.#closeScan;
-		while (true) {
-			if (this.#inString) {
-				const end = text.indexOf(STRING, i);
-				if (end === -1) {
-					this.#closeScan = Math.max(i, text.length - STRING.length + 1);
-					return -1;
+		{
+			const spin2 = (budget2: number): Returned<number> | undefined => {
+				if (this.#inString) {
+					const end = text.indexOf(STRING, i);
+					if (end === -1) {
+						this.#closeScan = Math.max(i, text.length - STRING.length + 1);
+						return returning(-1);
+					}
+					i = end + STRING.length;
+					this.#inString = false;
 				}
-				i = end + STRING.length;
-				this.#inString = false;
-			}
-			// Past `lastClose` no complete close token fits; resume here once more text arrives.
-			if (i > lastClose) {
-				this.#closeScan = i;
-				return -1;
-			}
-			if (text.startsWith(STRING, i)) {
-				this.#inString = true;
-				i += STRING.length;
-				continue;
-			}
-			if (text.startsWith(CALL_CLOSE, i)) return i;
-			i++;
+				// Past `lastClose` no complete close token fits; resume here once more text arrives.
+				if (i > lastClose) {
+					this.#closeScan = i;
+					return returning(-1);
+				}
+				if (text.startsWith(STRING, i)) {
+					this.#inString = true;
+					i += STRING.length;
+					return budget2 === 0 ? undefined : spin2(budget2 - 1);
+				}
+				if (text.startsWith(CALL_CLOSE, i)) return returning(i);
+				i++;
+
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			return unfold(() => spin2(64)).value;
 		}
 	}
 
@@ -188,15 +200,15 @@ function parseGemmaCall(body: string): ParsedCall | undefined {
 
 function parseGemmaArgs(text: string): Record<string, unknown> {
 	const out: Record<string, unknown> = {};
-	for (const segment of splitTopLevel(text, ",", skipGemmaSpan)) {
+	each(splitTopLevel(text, ",", skipGemmaSpan), segment => {
 		const trimmed = segment.trim();
-		if (trimmed.length === 0) continue;
+		if (trimmed.length === 0) return;
 		const colon = topLevelIndexOf(trimmed, ":", skipGemmaSpan);
-		if (colon === -1) continue;
+		if (colon === -1) return;
 		const key = trimmed.slice(0, colon).trim();
-		if (!/^[A-Za-z_]\w*$/.test(key)) continue;
+		if (!/^[A-Za-z_]\w*$/.test(key)) return;
 		out[key] = parseGemmaValue(trimmed.slice(colon + 1).trim());
-	}
+	});
 	return out;
 }
 
@@ -263,30 +275,37 @@ function renderThinking(text: string): string {
 function renderTranscript(messages: readonly Message[], options: DialectRenderOptions = {}): string {
 	if (messages.length === 0) return "";
 	let out = "<bos>";
-	for (let i = 0; i < messages.length;) {
-		const message = messages[i]!;
-		if (message.role === "assistant") {
-			const parts = assistantTranscriptParts(message);
-			let body = `${renderThinking(parts.thinking)}${parts.text}${renderAssistantToolCalls(parts.toolCalls, options)}`;
-			let next = i + 1;
-			if (next < messages.length && messages[next]!.role === "toolResult") {
-				const run = collectToolResultRun(messages, next);
-				body += renderToolResults(run.results);
-				next = run.next;
+	{
+		let i = 0;
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(i < messages.length)) return BREAK;
+			const message = messages[i]!;
+			if (message.role === "assistant") {
+				const parts = assistantTranscriptParts(message);
+				let body = `${renderThinking(parts.thinking)}${parts.text}${renderAssistantToolCalls(parts.toolCalls, options)}`;
+				let next = i + 1;
+				if (next < messages.length && messages[next]!.role === "toolResult") {
+					const run = collectToolResultRun(messages, next);
+					body += renderToolResults(run.results);
+					next = run.next;
+				}
+				out += gemmaTurn("model", body);
+				i = next;
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
 			}
-			out += gemmaTurn("model", body);
-			i = next;
-			continue;
-		}
-		if (message.role === "toolResult") {
-			const run = collectToolResultRun(messages, i);
-			out += gemmaTurn("model", renderToolResults(run.results));
-			i = run.next;
-			continue;
-		}
-		const role = message.role === "developer" ? "system" : message.role;
-		out += gemmaTurn(role, messageContentText(message.content));
-		i++;
+			if (message.role === "toolResult") {
+				const run = collectToolResultRun(messages, i);
+				out += gemmaTurn("model", renderToolResults(run.results));
+				i = run.next;
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			}
+			const role = message.role === "developer" ? "system" : message.role;
+			out += gemmaTurn(role, messageContentText(message.content));
+			i++;
+
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 	return out;
 }

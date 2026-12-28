@@ -4,6 +4,7 @@ import { getLogsDir, isBunTestRuntime, isEnoent, isRecord, logger } from "@oh-my
 import * as AIError from "../error/flags";
 import type { AssistantMessage } from "../types";
 import { appendRetryAfterHint, errorMessageText, getHeadersFromError } from "./retry-after.js";
+import { type Returned, each, eachAsync, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 export type RawHttpRequestDump = {
 	provider: string;
@@ -82,10 +83,13 @@ export function stripRawHttpRequestDiagnostics(message: string): string {
  * body that produced it. Undefined when the message carries no dump line.
  */
 export function rawHttpRequestDumpPath(message: string): string | undefined {
-	for (const line of message.split("\n")) {
-		if (!line.startsWith(RAW_HTTP_REQUEST_LINE)) continue;
-		const filePath = line.slice(RAW_HTTP_REQUEST_LINE.length).trim();
-		if (filePath.length > 0) return filePath;
+	{
+		const walked = first(message.split("\n"), (line): Returned<string | undefined> | undefined => {
+			if (!line.startsWith(RAW_HTTP_REQUEST_LINE)) return;
+			const filePath = line.slice(RAW_HTTP_REQUEST_LINE.length).trim();
+			if (filePath.length > 0) return returning(filePath);
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -176,28 +180,28 @@ export async function pruneHttpRequestDumps(dir: string, retention: HttpRequestD
 		throw err;
 	}
 	const dumps: Array<{ name: string; mtimeMs: number; size: number }> = [];
-	for (const name of names) {
-		if (!name.endsWith(".json")) continue;
+	await eachAsync(names, async name => {
+		if (!name.endsWith(".json")) return;
 		try {
 			const stat = await fs.stat(path.join(dir, name));
 			if (stat.isFile()) dumps.push({ name, mtimeMs: stat.mtimeMs, size: stat.size });
 		} catch (err) {
 			if (!isEnoent(err)) throw err;
 		}
-	}
+	});
 	dumps.sort((a, b) => b.mtimeMs - a.mtimeMs || (a.name < b.name ? 1 : a.name > b.name ? -1 : 0));
 	let retainedBytes = 0;
-	for (const dump of dumps) {
+	await eachAsync(dumps, async dump => {
 		if (dump.name === retention.keep) {
 			retainedBytes += dump.size;
-			continue;
+			return;
 		}
 		if (now - dump.mtimeMs <= maxAgeMs && retainedBytes + dump.size <= maxTotalBytes) {
 			retainedBytes += dump.size;
-			continue;
+			return;
 		}
 		await fs.rm(path.join(dir, dump.name), { force: true });
-	}
+	});
 }
 
 export async function finalizeErrorMessage(
@@ -334,13 +338,13 @@ export function redactHeaders<T>(headers: Record<string, T> | undefined): Record
 	}
 
 	const redacted: Record<string, T | string> = {};
-	for (const [key, value] of Object.entries(headers)) {
+	each(Object.entries(headers), ([key, value]) => {
 		if (SENSITIVE_HEADER_PATTERN.test(key)) {
 			redacted[key] = "[redacted]";
-			continue;
+			return;
 		}
 		redacted[key] = value;
-	}
+	});
 	return redacted;
 }
 
@@ -369,10 +373,10 @@ function formatCapturedHttpErrorParts(
 	const core =
 		getStringProperty(errorPayload, "message") ?? getStringProperty(payload, "message") ?? stringError ?? bodyText;
 	const extras: string[] = [];
-	for (const key of ["type", "param", "code"] as const) {
+	each(["type", "param", "code"] as const, key => {
 		const value = getStringProperty(errorPayload, key) ?? getStringProperty(payload, key);
 		if (value) extras.push(`${key}=${value}`);
-	}
+	});
 	if (extras.length === 0) return { core, text: core };
 	const suffix = ` (${extras.join(" ")})`;
 	return { core, text: `${core}${suffix}`, suffix };

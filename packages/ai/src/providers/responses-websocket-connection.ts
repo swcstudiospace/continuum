@@ -1,3 +1,4 @@
+import { emit, end, generateAsync } from "@oh-my-pi/pi-continuum/generate";
 import type { IncomingMessage } from "node:http";
 import type { RawSseEvent } from "../types";
 import { createRequestDebugSession, isRequestDebugEnabled, type RequestDebugResponseLog } from "../utils/request-debug";
@@ -7,6 +8,7 @@ import {
 	isOpenAIResponsesProgressEvent,
 	toWebSocketHeaders,
 } from "../utils/websocket";
+import { type Break, type Returned, BREAK, each, returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 export type ResponsesWebSocketTransportErrorReason =
 	| "closed"
@@ -426,34 +428,46 @@ export class ResponsesWebSocketConnection {
 		if (!control) this.#push(parsed);
 	}
 
-	async *streamRequest(
+	streamRequest(
 		exchange: ResponsesWebSocketExchange,
 		timeouts: ResponsesWebSocketTimeouts,
 		signal?: AbortSignal,
 		observer?: (event: RawSseEvent) => void,
 		onOwned?: () => void,
 	): AsyncGenerator<Record<string, unknown>> {
-		if (!this.isOpen())
-			throw new ResponsesWebSocketTransportError("unavailable", "stream", "websocket connection is unavailable");
-		if (this.#activeRequest)
-			throw new ResponsesWebSocketTransportError("busy", "stream", "websocket request already in progress");
-		if (signal?.aborted)
-			throw new ResponsesWebSocketTransportError("aborted", "stream", "request was aborted", {
-				cause: signal.reason,
-			});
-		this.#activeRequest = true;
+		let owned = false;
+		let started = false;
+		let finished = false;
+		let sawFirstEvent = false;
+		let lastProgressAt = 0;
+		let lastProgressEventType: string | undefined;
+		let lastEventAt = 0;
+		let lastEventType: string | undefined;
+		let activeResponseId: string | undefined;
+		let lastSequence: number | undefined;
+		let priorResponseId: string | undefined;
+		const codec = this.#options.codec;
 		const onAbort = () =>
 			this.#retire(
 				new ResponsesWebSocketTransportError("aborted", "stream", "request was aborted", { cause: signal?.reason }),
 				"aborted",
 			);
-		try {
+		const start = async () => {
+			if (!this.isOpen())
+				throw new ResponsesWebSocketTransportError("unavailable", "stream", "websocket connection is unavailable");
+			if (this.#activeRequest)
+				throw new ResponsesWebSocketTransportError("busy", "stream", "websocket request already in progress");
+			if (signal?.aborted)
+				throw new ResponsesWebSocketTransportError("aborted", "stream", "request was aborted", {
+					cause: signal.reason,
+				});
+			this.#activeRequest = true;
+			owned = true;
 			onOwned?.();
 			this.#streamObserver = observer;
 			if ("send" in exchange) this.#dropStaleFrames();
 			signal?.addEventListener("abort", onAbort, { once: true });
 			if (signal?.aborted) onAbort();
-			const codec = this.#options.codec;
 			if ("send" in exchange) {
 				const debugSession =
 					!codec && isRequestDebugEnabled()
@@ -469,90 +483,98 @@ export class ResponsesWebSocketConnection {
 					? await debugSession.openResponseLog("WebSocket 101 Switching Protocols", this.#handshakeHeaders)
 					: undefined;
 				this.sendControl(exchange.send);
-				if (exchange.more) for (const frame of exchange.more) this.sendControl(frame);
+				if (exchange.more)
+					each(exchange.more, frame => {
+						this.sendControl(frame);
+					});
 			}
-			let sawFirstEvent = false;
-			let lastProgressAt = Date.now();
-			let lastProgressEventType: string | undefined;
-			let lastEventAt = lastProgressAt;
-			let lastEventType: string | undefined;
-			let activeResponseId: string | undefined;
-			let lastSequence: number | undefined;
-			const priorResponseId = this.#lastSeenResponseId;
-			while (true) {
-				const phase = sawFirstEvent ? "idle" : "first-event";
-				const reason = timeoutMessage(
-					sawFirstEvent ? "idle timeout waiting for websocket" : "timeout waiting for first websocket event",
-					lastEventAt,
-					lastEventType,
-					lastProgressAt,
-					lastProgressEventType,
-				);
-				let timeoutMs: number | undefined;
-				if (sawFirstEvent) {
-					if (timeouts.idleTimeoutMs !== undefined && timeouts.idleTimeoutMs > 0) {
-						timeoutMs = timeouts.idleTimeoutMs - (Date.now() - lastProgressAt);
-						if (timeoutMs <= 0) throw new ResponsesWebSocketTransportError("timeout", phase, reason);
-					}
-				} else if (timeouts.firstEventTimeoutMs !== undefined && timeouts.firstEventTimeoutMs > 0) {
-					timeoutMs = timeouts.firstEventTimeoutMs;
+			lastProgressAt = Date.now();
+			lastEventAt = lastProgressAt;
+			priorResponseId = this.#lastSeenResponseId;
+			started = true;
+		};
+		const receive = async () => {
+			const phase = sawFirstEvent ? "idle" : "first-event";
+			const reason = timeoutMessage(
+				sawFirstEvent ? "idle timeout waiting for websocket" : "timeout waiting for first websocket event",
+				lastEventAt,
+				lastEventType,
+				lastProgressAt,
+				lastProgressEventType,
+			);
+			let timeoutMs: number | undefined;
+			if (sawFirstEvent) {
+				if (timeouts.idleTimeoutMs !== undefined && timeouts.idleTimeoutMs > 0) {
+					timeoutMs = timeouts.idleTimeoutMs - (Date.now() - lastProgressAt);
+					if (timeoutMs <= 0) throw new ResponsesWebSocketTransportError("timeout", phase, reason);
 				}
-				const next = await this.#nextMessage(timeoutMs, reason, phase);
-				if (next instanceof Error) throw next;
-				const eventType = typeof next.type === "string" ? next.type : "";
-				const frameResponseId = extractFrameResponseId(next);
-				const frameSequence = extractFrameSequenceNumber(next);
-				if (frameResponseId !== undefined) {
-					if (activeResponseId === undefined) {
-						if (priorResponseId !== undefined && frameResponseId === priorResponseId) continue;
-						activeResponseId = frameResponseId;
-					} else if (frameResponseId !== activeResponseId) {
-						this.close("stale-frame");
-						throw new ResponsesWebSocketTransportError(
-							"protocol",
-							"stream",
-							`websocket frame for response ${frameResponseId} interleaved into active response ${activeResponseId}`,
-						);
-					}
-					this.#lastSeenResponseId = frameResponseId;
-				}
-				if (frameSequence !== undefined) {
-					if (activeResponseId !== undefined && lastSequence !== undefined && frameSequence < lastSequence) {
-						this.close("stale-frame");
-						throw new ResponsesWebSocketTransportError(
-							"protocol",
-							"stream",
-							`websocket sequence_number ${frameSequence} regressed below ${lastSequence} within response ${activeResponseId}`,
-						);
-					}
-					lastSequence = frameSequence;
-				}
-				sawFirstEvent = true;
-				lastEventAt = Date.now();
-				lastEventType = eventType || undefined;
-				if (codec || isResponsesWebSocketProgressEvent(next)) {
-					lastProgressAt = lastEventAt;
-					lastProgressEventType = lastEventType;
-				}
-				// Record before yielding: processors commonly break at the terminal yield.
-				const terminal = codec
-					? codec.isTerminal(next)
-					: eventType === "response.completed" ||
-						eventType === "response.done" ||
-						eventType === "response.incomplete" ||
-						eventType === "response.failed" ||
-						eventType === "error";
-				yield next;
-				if (terminal) break;
+			} else if (timeouts.firstEventTimeoutMs !== undefined && timeouts.firstEventTimeoutMs > 0) {
+				timeoutMs = timeouts.firstEventTimeoutMs;
 			}
-		} finally {
-			this.#activeRequest = false;
-			this.#streamObserver = undefined;
-			signal?.removeEventListener("abort", onAbort);
-			const debugResponseLog = this.#debugResponseLog;
-			this.#debugResponseLog = undefined;
-			await debugResponseLog?.close();
-		}
+			const next = await this.#nextMessage(timeoutMs, reason, phase);
+			if (next instanceof Error) throw next;
+			const eventType = typeof next.type === "string" ? next.type : "";
+			const frameResponseId = extractFrameResponseId(next);
+			const frameSequence = extractFrameSequenceNumber(next);
+			if (frameResponseId !== undefined) {
+				if (activeResponseId === undefined) {
+					if (priorResponseId !== undefined && frameResponseId === priorResponseId) return undefined;
+					activeResponseId = frameResponseId;
+				} else if (frameResponseId !== activeResponseId) {
+					this.close("stale-frame");
+					throw new ResponsesWebSocketTransportError(
+						"protocol",
+						"stream",
+						`websocket frame for response ${frameResponseId} interleaved into active response ${activeResponseId}`,
+					);
+				}
+				this.#lastSeenResponseId = frameResponseId;
+			}
+			if (frameSequence !== undefined) {
+				if (activeResponseId !== undefined && lastSequence !== undefined && frameSequence < lastSequence) {
+					this.close("stale-frame");
+					throw new ResponsesWebSocketTransportError(
+						"protocol",
+						"stream",
+						`websocket sequence_number ${frameSequence} regressed below ${lastSequence} within response ${activeResponseId}`,
+					);
+				}
+				lastSequence = frameSequence;
+			}
+			sawFirstEvent = true;
+			lastEventAt = Date.now();
+			lastEventType = eventType || undefined;
+			if (codec || isResponsesWebSocketProgressEvent(next)) {
+				lastProgressAt = lastEventAt;
+				lastProgressEventType = lastEventType;
+			}
+			// Record before yielding: processors commonly break at the terminal yield.
+			const terminal = codec
+				? codec.isTerminal(next)
+				: eventType === "response.completed" ||
+					eventType === "response.done" ||
+					eventType === "response.incomplete" ||
+					eventType === "response.failed" ||
+					eventType === "error";
+			finished = terminal;
+			return emit(next);
+		};
+		return generateAsync<Record<string, unknown>>(
+			async () => {
+				if (!started) await start();
+				if (finished) return end();
+				return receive();
+			},
+			async () => {
+				if (!owned) return;
+				this.#activeRequest = false;
+				this.#streamObserver = undefined;
+				signal?.removeEventListener("abort", onAbort);
+				const debugResponseLog = this.#debugResponseLog;
+				this.#debugResponseLog = undefined;
+				await debugResponseLog?.close();
+			},
+		);
 	}
 
 	sendControl(frame: Record<string, unknown>): void {
@@ -683,17 +705,22 @@ export class ResponsesWebSocketConnection {
 
 	#dropStaleFrames(): void {
 		let retained = 0;
-		for (const item of this.#queue) {
+		each(this.#queue, item => {
 			if (item instanceof Error) this.#queue[retained++] = item;
-		}
+		});
 		this.#queue.length = retained;
 	}
 
 	#wakeWaiters(): void {
-		for (;;) {
-			const waiter = this.#waiters.shift();
-			if (!waiter) break;
-			waiter();
+		{
+			const spin = (budget: number): Break | undefined => {
+				const waiter = this.#waiters.shift();
+				if (!waiter) return BREAK;
+				waiter();
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 	}
 
@@ -719,24 +746,30 @@ export class ResponsesWebSocketConnection {
 		detail: string,
 		phase: "first-event" | "idle",
 	): Promise<Record<string, unknown> | Error> {
-		while (this.#queue.length === 0) {
-			if (this.#closedError) return this.#closedError;
-			const { promise, resolve } = Promise.withResolvers<void>();
-			this.#waiters.push(resolve);
-			let timedOut = false;
-			const timeout =
-				timeoutMs !== undefined && timeoutMs > 0
-					? setTimeout(() => {
-							timedOut = true;
-							const index = this.#waiters.indexOf(resolve);
-							if (index >= 0) this.#waiters.splice(index, 1);
-							resolve();
-						}, timeoutMs)
-					: undefined;
-			await promise;
-			clearTimeout(timeout);
-			if (timedOut && this.#queue.length === 0)
-				return new ResponsesWebSocketTransportError("timeout", phase, detail);
+		{
+			const walked = await unfoldAsync(
+				async (): Promise<Returned<Record<string, unknown> | Error> | Break | undefined> => {
+					if (!(this.#queue.length === 0)) return BREAK;
+					if (this.#closedError) return returning(this.#closedError);
+					const { promise, resolve } = Promise.withResolvers<void>();
+					this.#waiters.push(resolve);
+					let timedOut = false;
+					const timeout =
+						timeoutMs !== undefined && timeoutMs > 0
+							? setTimeout(() => {
+									timedOut = true;
+									const index = this.#waiters.indexOf(resolve);
+									if (index >= 0) this.#waiters.splice(index, 1);
+									resolve();
+								}, timeoutMs)
+							: undefined;
+					await promise;
+					clearTimeout(timeout);
+					if (timedOut && this.#queue.length === 0)
+						return returning(new ResponsesWebSocketTransportError("timeout", phase, detail));
+				},
+			);
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 		return this.#queue.shift()!;
 	}

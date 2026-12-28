@@ -44,6 +44,7 @@ import { ProviderHttpError } from "./classes";
 import { attach, create, Flag } from "./flags";
 import { isOpaqueStatusBody } from "./rate-limit";
 import { ProviderResponseError } from "./provider";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Cap on synthesized message length, mirroring the transport-level `MAX_DETAIL_CHARS`. */
 const MAX_IN_BAND_DETAIL_CHARS = 4096;
@@ -194,10 +195,21 @@ function readInBandSignal(frame: unknown): InBandSignal | undefined {
 	let error: Record<string, unknown> | undefined;
 	if (typeof nested === "object" && nested !== null) {
 		error = nested as Record<string, unknown>;
-		for (let depth = 0; depth < 2; depth++) {
-			const inner = error.error;
-			if (typeof inner !== "object" || inner === null) break;
-			error = inner as Record<string, unknown>;
+		{
+			let cursor = 0;
+			const spin = (depth: number, budget: number): Break | undefined => {
+				if (!(depth < 2)) return BREAK;
+				const inner = error!.error;
+				if (typeof inner !== "object" || inner === null) return BREAK;
+				error = inner as Record<string, unknown>;
+
+				if (budget === 0) {
+					cursor = depth + 1;
+					return;
+				}
+				return spin(depth + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 	}
 	const code = normalizeCodeToken(error?.code ?? root.code) ?? normalizeCodeToken(error?.type ?? root.type);

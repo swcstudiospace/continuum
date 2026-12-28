@@ -2,6 +2,7 @@ import { type } from "@oh-my-pi/omptype";
 import * as AIError from "../error";
 import { isDataUrlMimeType } from "../images/shared";
 import type { ImageGenerationRequest, ImageGenerationResult } from "../images/types";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const imageJsonRequestSchema = type({
 	model: "string > 0",
@@ -108,11 +109,11 @@ async function parseMultipart(form: FormData): Promise<ImagesParsedRequest> {
 	const entries = [...form.getAll("image"), ...form.getAll("image[]")];
 	if (entries.length === 0) validation("image edit requires at least one image file");
 	const inputImages: Array<{ data: string; mimeType: string }> = [];
-	for (const entry of entries) {
+	await eachAsync(entries, async entry => {
 		if (typeof entry === "string") validation("image must be a file part");
 		const bytes = new Uint8Array(await entry.arrayBuffer());
 		inputImages.push({ data: bytes.toBase64(), mimeType: entry.type || "image/png" });
-	}
+	});
 	const nValue = form.get("n");
 	let count: number | undefined;
 	if (nValue !== null) {

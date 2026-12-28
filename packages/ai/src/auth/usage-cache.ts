@@ -6,6 +6,7 @@ import type { Provider } from "../types";
 import type { UsageCredential, UsageProvider, UsageReport } from "../usage";
 import { DEFAULT_CLAUDE_API_BASE_URL, normalizeClaudeApiBaseUrl } from "../usage/claude-api";
 import { isRecord } from "../utils";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const USAGE_CACHE_PREFIX = "usage_cache:";
 const USAGE_FORCE_REFRESH_CACHE_PREFIX = "force-refresh:";
@@ -351,11 +352,13 @@ export class UsageCache {
 	forcedRefresh(requests: readonly UsageRequestDescriptor[]): ForcedUsageRefresh {
 		const all = this.#hasUsageForceRefresh();
 		const providers = new Set<Provider>();
-		for (const request of requests) providers.add(request.provider);
+		each(requests, request => {
+			providers.add(request.provider);
+		});
 		if (!all) {
-			for (const provider of providers) {
+			each(providers, provider => {
 				if (!this.#hasUsageForceRefresh(provider)) providers.delete(provider);
-			}
+			});
 		}
 		return { all, providers };
 	}
@@ -366,12 +369,12 @@ export class UsageCache {
 				value: null,
 				expiresAt: 0,
 			});
-		for (const provider of refresh.providers) {
+		each(refresh.providers, provider => {
 			this.set(this.#usageForceRefreshCacheKey(provider), {
 				value: null,
 				expiresAt: 0,
 			});
-		}
+		});
 	}
 
 	#reportPrefix(provider: Provider): string {
@@ -413,8 +416,8 @@ export class UsageCache {
 	invalidate(provider: string, baseUrl?: string, spentReset?: SpentReset): void {
 		this.#epoch += 1;
 		const expired = Date.now() - 1;
-		for (const entry of this.#pool.entries(provider)) {
-			if (entry.credential.type !== "oauth") continue;
+		each(this.#pool.entries(provider), entry => {
+			if (entry.credential.type !== "oauth") return;
 			const cacheKey = this.reportKey(oauthUsageRequest(provider, entry.credential, baseUrl));
 			const cached = this.getStale<UsageReport | null>(cacheKey);
 			const floor = this.#usageProviders(provider)?.minRefreshIntervalMs;
@@ -424,12 +427,12 @@ export class UsageCache {
 				const expiresAt =
 					refreshNotBefore ?? (cached?.value ? cached.value.fetchedAt + floor : (cached?.expiresAt ?? expired));
 				this.set(cacheKey, { value: null, expiresAt, refreshNotBefore });
-				continue;
+				return;
 			}
 			let value = cached?.value ?? null;
 			if (value && entry.id === spentReset?.credentialId) value = withoutSpentReset(value, spentReset);
 			this.set(cacheKey, { value, expiresAt: expired });
-		}
+		});
 	}
 
 	/** A confirmed reset permits one fresh probe even during a pre-reset failure cooldown. */
@@ -438,10 +441,12 @@ export class UsageCache {
 		this.#bumpRefreshEpoch(provider);
 		if (!this.deletePrefix(`failure:${this.#reportPrefix(provider)}`)) {
 			const keys = new Set(this.#usageReportCacheKeysByProvider.get(provider));
-			for (const entry of this.#pool.entries(provider)) {
+			each(this.#pool.entries(provider), entry => {
 				keys.add(this.reportKey(usageRequest(provider, buildUsageCredential(entry.credential), baseUrl)));
-			}
-			for (const key of keys) this.set(this.failureKey(key), { value: null, expiresAt: 0 });
+			});
+			each(keys, key => {
+				this.set(this.failureKey(key), { value: null, expiresAt: 0 });
+			});
 		}
 		if (!this.deletePrefix(`${USAGE_THROTTLE_KEY_PREFIX}${this.#usageCacheProviderKey(provider)}:`)) {
 			this.set(this.throttleKey({ provider, baseUrl }), { value: null, expiresAt: 0 });
@@ -460,17 +465,17 @@ export class UsageCache {
 		const prefix = this.#reportPrefix(provider);
 		if (this.deletePrefix(prefix)) return;
 		const cacheKeys = new Set(this.#usageReportCacheKeysByProvider.get(provider));
-		for (const entry of this.#pool.entries(provider)) {
+		each(this.#pool.entries(provider), entry => {
 			cacheKeys.add(
 				this.reportKey({
 					provider,
 					credential: buildUsageCredential(entry.credential),
 				}),
 			);
-		}
-		for (const cacheKey of cacheKeys) {
+		});
+		each(cacheKeys, cacheKey => {
 			this.set(cacheKey, { value: null, expiresAt: expired });
-		}
+		});
 	}
 
 	/**
@@ -498,26 +503,26 @@ export class UsageCache {
 			const throttles = `${USAGE_CACHE_PREFIX}${USAGE_THROTTLE_KEY_PREFIX}`;
 			const reports = `${USAGE_CACHE_PREFIX}${USAGE_REPORT_KEY_PREFIX}`;
 			const spared: string[] = [];
-			for (const key of this.#store.listCacheKeys?.(`${throttles}${scope}`) ?? []) {
+			each(this.#store.listCacheKeys?.(`${throttles}${scope}`) ?? [], key => {
 				const endpoint = key.slice(throttles.length);
-				if (!this.#holdRefresh(endpoint, now)) continue;
+				if (!this.#holdRefresh(endpoint, now)) return;
 				// The account identity opens with the credential type; naming it keeps
 				// `host:port` endpoints from matching a hold on `host`.
 				spared.push(`${reports}${endpoint}:oauth|`, `${reports}${endpoint}:api_key|`);
-			}
+			});
 			this.#store.deleteCachePrefix(`${reports}${scope}`, spared);
 		} else {
 			// Third-party stores may not support prefix deletion. Clear every active
 			// request key instead, including API-key and environment credentials.
-			for (const request of await collectRequests()) {
-				if (provider && request.provider !== provider) continue;
-				if (this.#usageProviders(request.provider)?.minRefreshIntervalMs) continue;
-				if (this.#holdRefresh(this.#endpointKey(request), now)) continue;
+			each(await collectRequests(), request => {
+				if (provider && request.provider !== provider) return;
+				if (this.#usageProviders(request.provider)?.minRefreshIntervalMs) return;
+				if (this.#holdRefresh(this.#endpointKey(request), now)) return;
 				this.set(this.reportKey(request), {
 					value: null,
 					expiresAt: 0,
 				});
-			}
+			});
 		}
 		if (!this.#store.fetchUsageReports) this.markForceRefresh(provider);
 	}

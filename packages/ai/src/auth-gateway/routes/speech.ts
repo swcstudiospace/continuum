@@ -10,6 +10,7 @@ import {
 	resolveClientIdentity,
 } from "../http";
 import { gatewayFailureResponse, logGatewayRequest, resolveRouteCredential } from "./gateway-request";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 export async function handleSpeech(bootOpts: AuthGatewayRouteOptions, req: Request, peer: string): Promise<Response> {
 	const startedAt = performance.now();
@@ -70,7 +71,9 @@ export async function handleSpeech(bootOpts: AuthGatewayRouteOptions, req: Reque
 			costUsd: result.usage.cost.total,
 			startedAt,
 		});
-		for (const name in responseHeaders) response.headers.set(name, responseHeaders[name]);
+		each(forInKeys(responseHeaders), name => {
+			response.headers.set(name, responseHeaders[name]);
+		});
 		return response;
 	} catch (error) {
 		// Adapter validation is a client error: the wire schema admits values the

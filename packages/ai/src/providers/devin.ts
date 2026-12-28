@@ -72,6 +72,16 @@ import {
 	transformMessages,
 } from "./transform-messages";
 import { failStream, finishStream } from "./assistant-stream";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Base host for Codeium/Windsurf's Cascade chat API (Connect protocol over HTTP/1.1). */
 export const DEVIN_API_URL = DEVIN_DEFAULT_BASE_URL;
@@ -220,7 +230,7 @@ export const streamDevin: StreamFunction<"devin-agent"> = (
 		// no visible thinking at all), and names its issuer in `delta_signature_type`.
 		let signature = "";
 		let signatureType = "";
-		let latestStopReason = StopReason.UNSPECIFIED;
+		let latestStopReason = StopReason.UNSPECIFIED as StopReason;
 
 		const markFirstToken = () => {
 			if (firstTokenTime === undefined) firstTokenTime = performance.now();
@@ -352,196 +362,212 @@ export const streamDevin: StreamFunction<"devin-agent"> = (
 				},
 			});
 
-			for (;;) {
-				const { done, value } = await reader.read();
+			{
+				await unfoldAsync(async () => {
+					const { done, value } = await reader.read();
 
-				for (const { flags: flag, payload } of frameDecoder.decode(value)) {
-					if (flag & CONNECT_END_STREAM_FLAG) {
-						const trailerBytes =
-							flag & CONNECT_COMPRESSED_FLAG ? Bun.gunzipSync(asUnsharedBytes(payload)) : payload;
-						const trailerError = readConnectTrailerError(trailerDecoder.decode(trailerBytes).trim());
-						if (trailerError) {
-							// #4218: these rejections carry no HTTP error body, so the raw
-							// trailer is the only server-side evidence. Log it with the
-							// request shape before classification discards it.
-							logger.warn("devin: stream rejected via Connect trailer", {
-								model: model.id,
-								code: trailerError.code,
-								message: trailerError.message,
-								...(trailerError.detail ? { detail: trailerError.detail } : {}),
-								rawTrailer: trailerError.raw,
-								requestBytes: reqBytes.byteLength,
-								compressedBytes,
-								tools: context.tools?.length ?? 0,
-								messages: context.messages.length,
-								hadOutput: firstTokenTime !== undefined,
-							});
-							const error = new AIError.ValidationError(trailerError.formatted);
-							if (
-								firstTokenTime === undefined &&
-								trailerError.code.toLowerCase() === "invalid_argument" &&
-								/\binternal error\b/i.test(trailerError.message)
-							) {
-								// The full protobuf also contains the system prompt and tool
-								// schemas, which history maintenance cannot shrink. Re-encode
-								// only the repeated history field before choosing recovery.
-								let activeTailCount = 0;
-								const lastRole = context.messages.at(-1)?.role;
-								if (lastRole === "user" || lastRole === "developer") {
-									activeTailCount = 1;
-									// A trailing developer message can accompany the current user
-									// prompt. Earlier user-role records may instead be flushed
-									// execution history and must remain eligible for compaction.
-									if (lastRole === "developer") {
-										for (let i = context.messages.length - 2; i >= 0; i--) {
-											const role = context.messages[i].role;
-											if (role !== "user" && role !== "developer") break;
-											activeTailCount++;
+					each(frameDecoder.decode(value), ({ flags: flag, payload }) => {
+						if (flag & CONNECT_END_STREAM_FLAG) {
+							const trailerBytes =
+								flag & CONNECT_COMPRESSED_FLAG ? Bun.gunzipSync(asUnsharedBytes(payload)) : payload;
+							const trailerError = readConnectTrailerError(trailerDecoder.decode(trailerBytes).trim());
+							if (trailerError) {
+								// #4218: these rejections carry no HTTP error body, so the raw
+								// trailer is the only server-side evidence. Log it with the
+								// request shape before classification discards it.
+								logger.warn("devin: stream rejected via Connect trailer", {
+									model: model.id,
+									code: trailerError.code,
+									message: trailerError.message,
+									...(trailerError.detail ? { detail: trailerError.detail } : {}),
+									rawTrailer: trailerError.raw,
+									requestBytes: reqBytes.byteLength,
+									compressedBytes,
+									tools: context.tools?.length ?? 0,
+									messages: context.messages.length,
+									hadOutput: firstTokenTime !== undefined,
+								});
+								const error = new AIError.ValidationError(trailerError.formatted);
+								if (
+									firstTokenTime === undefined &&
+									trailerError.code.toLowerCase() === "invalid_argument" &&
+									/\binternal error\b/i.test(trailerError.message)
+								) {
+									// The full protobuf also contains the system prompt and tool
+									// schemas, which history maintenance cannot shrink. Re-encode
+									// only the repeated history field before choosing recovery.
+									let activeTailCount = 0;
+									const lastRole = context.messages.at(-1)?.role;
+									if (lastRole === "user" || lastRole === "developer") {
+										activeTailCount = 1;
+										// A trailing developer message can accompany the current user
+										// prompt. Earlier user-role records may instead be flushed
+										// execution history and must remain eligible for compaction.
+										if (lastRole === "developer") {
+											{
+												let cursor = context.messages.length - 2;
+												const spin = (i: number, budget: number): Break | undefined => {
+													if (!(i >= 0)) return BREAK;
+													const role = context.messages[i].role;
+													if (role !== "user" && role !== "developer") return BREAK;
+													activeTailCount++;
+
+													if (budget === 0) {
+														cursor = i - 1;
+														return;
+													}
+													return spin(i - 1, budget - 1);
+												};
+												unfold(() => spin(cursor, 64));
+											}
 										}
 									}
+									const shrinkablePrompts =
+										activeTailCount > 0
+											? request.chatMessagePrompts.slice(0, -activeTailCount)
+											: request.chatMessagePrompts;
+									const historyBytes = toBinary(
+										GetChatMessageRequestSchema,
+										create(GetChatMessageRequestSchema, {
+											chatMessagePrompts: shrinkablePrompts,
+										}),
+									).byteLength;
+									if (historyBytes >= LARGE_HISTORY_RECOVERY_BYTES) {
+										AIError.attach(error, AIError.create(AIError.Flag.ContextOverflow));
+										logger.warn("devin: treating large-history invalid_argument as context overflow", {
+											model: model.id,
+											historyBytes,
+											requestBytes: reqBytes.byteLength,
+											compressedBytes,
+										});
+									}
 								}
-								const shrinkablePrompts =
-									activeTailCount > 0
-										? request.chatMessagePrompts.slice(0, -activeTailCount)
-										: request.chatMessagePrompts;
-								const historyBytes = toBinary(
-									GetChatMessageRequestSchema,
-									create(GetChatMessageRequestSchema, {
-										chatMessagePrompts: shrinkablePrompts,
-									}),
-								).byteLength;
-								if (historyBytes >= LARGE_HISTORY_RECOVERY_BYTES) {
-									AIError.attach(error, AIError.create(AIError.Flag.ContextOverflow));
-									logger.warn("devin: treating large-history invalid_argument as context overflow", {
-										model: model.id,
-										historyBytes,
-										requestBytes: reqBytes.byteLength,
-										compressedBytes,
-									});
-								}
+								throw error;
 							}
-							throw error;
+							return;
 						}
-						continue;
-					}
 
-					const raw = flag & CONNECT_COMPRESSED_FLAG ? Bun.gunzipSync(asUnsharedBytes(payload)) : payload;
-					const msg = fromBinary(GetChatMessageResponseSchema, raw);
-					if (msg.messageId && !output.responseId) output.responseId = msg.messageId;
-					// The router reports the concrete model it landed on; it can differ
-					// from the uid AssignModel handed back (fallbacks, capacity routing).
-					if (msg.actualModelUid) output.upstreamModel = msg.actualModelUid;
+						const raw = flag & CONNECT_COMPRESSED_FLAG ? Bun.gunzipSync(asUnsharedBytes(payload)) : payload;
+						const msg = fromBinary(GetChatMessageResponseSchema, raw);
+						if (msg.messageId && !output.responseId) output.responseId = msg.messageId;
+						// The router reports the concrete model it landed on; it can differ
+						// from the uid AssignModel handed back (fallbacks, capacity routing).
+						if (msg.actualModelUid) output.upstreamModel = msg.actualModelUid;
 
-					if (msg.deltaThinking) {
-						markFirstToken();
-						const block: ThinkingContent = currentThinkingBlock ?? {
-							type: "thinking",
-							thinking: "",
-							summary: false,
-						};
-						if (currentThinkingBlock !== block) {
-							blockIndices.set(block, output.content.push(block) - 1);
-							currentThinkingBlock = block;
-							stream.push({
-								type: "thinking_start",
-								contentIndex: output.content.length - 1,
-								partial: output,
-							});
-						}
-						block.thinking += msg.deltaThinking;
-						stream.push({
-							type: "thinking_delta",
-							contentIndex: blockIndices.get(block)!,
-							delta: msg.deltaThinking,
-							partial: output,
-						});
-					}
-
-					if (msg.deltaSignature) signature += msg.deltaSignature;
-					if (msg.deltaSignatureType) signatureType = msg.deltaSignatureType;
-
-					if (msg.deltaText) {
-						markFirstToken();
-						endThinkingBlock();
-						const block: TextContent = currentTextBlock ?? { type: "text", text: "" };
-						if (currentTextBlock !== block) {
-							blockIndices.set(block, output.content.push(block) - 1);
-							currentTextBlock = block;
-							stream.push({ type: "text_start", contentIndex: output.content.length - 1, partial: output });
-						}
-						block.text += msg.deltaText;
-						stream.push({
-							type: "text_delta",
-							contentIndex: blockIndices.get(block)!,
-							delta: msg.deltaText,
-							partial: output,
-						});
-					}
-
-					if (msg.deltaToolCalls.length > 0) {
-						markFirstToken();
-						endTextBlock();
-						endThinkingBlock();
-						for (const tc of msg.deltaToolCalls) {
-							const toolCallId = tc.id || activeToolCallId;
-							if (!toolCallId) continue;
-							let block = toolBlocks.get(toolCallId);
-							if (!block) {
-								block = { type: "toolCall", id: toolCallId, name: tc.name, arguments: {} };
+						if (msg.deltaThinking) {
+							markFirstToken();
+							const block: ThinkingContent = currentThinkingBlock ?? {
+								type: "thinking",
+								thinking: "",
+								summary: false,
+							};
+							if (currentThinkingBlock !== block) {
 								blockIndices.set(block, output.content.push(block) - 1);
-								toolBlocks.set(toolCallId, block);
-								toolPartialJson.set(toolCallId, "");
+								currentThinkingBlock = block;
 								stream.push({
-									type: "toolcall_start",
+									type: "thinking_start",
 									contentIndex: output.content.length - 1,
 									partial: output,
 								});
 							}
-							if (tc.name) block.name = tc.name;
-							activeToolCallId = toolCallId;
-							if (!tc.argumentsJson) continue;
-							const previousJson = toolPartialJson.get(toolCallId) ?? "";
-							const accumulated = tc.argumentsJson.startsWith(previousJson)
-								? tc.argumentsJson
-								: previousJson + tc.argumentsJson;
-							const delta = accumulated.slice(previousJson.length);
-							toolPartialJson.set(toolCallId, accumulated);
-							const throttled = parseStreamingJsonThrottled(accumulated, toolLastParseLen.get(toolCallId) ?? 0);
-							if (throttled) {
-								block.arguments = throttled.value;
-								toolLastParseLen.set(toolCallId, throttled.parsedLen);
-							}
+							block.thinking += msg.deltaThinking;
 							stream.push({
-								type: "toolcall_delta",
+								type: "thinking_delta",
 								contentIndex: blockIndices.get(block)!,
-								delta,
+								delta: msg.deltaThinking,
 								partial: output,
 							});
 						}
-					}
 
-					if (msg.stopReason !== StopReason.UNSPECIFIED) {
-						latestStopReason = msg.stopReason;
-					}
+						if (msg.deltaSignature) signature += msg.deltaSignature;
+						if (msg.deltaSignatureType) signatureType = msg.deltaSignatureType;
 
-					if (msg.usage) {
-						output.usage.input = Number(msg.usage.inputTokens);
-						output.usage.output = Number(msg.usage.outputTokens);
-						output.usage.cacheRead = Number(msg.usage.cacheReadTokens);
-						output.usage.cacheWrite = Number(msg.usage.cacheWriteTokens);
-						output.usage.totalTokens =
-							output.usage.input + output.usage.output + output.usage.cacheRead + output.usage.cacheWrite;
-					}
-					if (msg.creditCost || msg.committedCreditCost || msg.committedAcuCost) {
-						output.usage.credits ??= {};
-						const credits = output.usage.credits;
-						if (msg.creditCost) credits.cost = msg.creditCost;
-						if (msg.committedCreditCost) credits.committedCost = msg.committedCreditCost;
-						if (msg.committedAcuCost) credits.acuCost = msg.committedAcuCost;
-					}
-				}
+						if (msg.deltaText) {
+							markFirstToken();
+							endThinkingBlock();
+							const block: TextContent = currentTextBlock ?? { type: "text", text: "" };
+							if (currentTextBlock !== block) {
+								blockIndices.set(block, output.content.push(block) - 1);
+								currentTextBlock = block;
+								stream.push({ type: "text_start", contentIndex: output.content.length - 1, partial: output });
+							}
+							block.text += msg.deltaText;
+							stream.push({
+								type: "text_delta",
+								contentIndex: blockIndices.get(block)!,
+								delta: msg.deltaText,
+								partial: output,
+							});
+						}
 
-				if (done) break;
+						if (msg.deltaToolCalls.length > 0) {
+							markFirstToken();
+							endTextBlock();
+							endThinkingBlock();
+							each(msg.deltaToolCalls, tc => {
+								const toolCallId = tc.id || activeToolCallId;
+								if (!toolCallId) return;
+								let block = toolBlocks.get(toolCallId);
+								if (!block) {
+									block = { type: "toolCall", id: toolCallId, name: tc.name, arguments: {} };
+									blockIndices.set(block, output.content.push(block) - 1);
+									toolBlocks.set(toolCallId, block);
+									toolPartialJson.set(toolCallId, "");
+									stream.push({
+										type: "toolcall_start",
+										contentIndex: output.content.length - 1,
+										partial: output,
+									});
+								}
+								if (tc.name) block.name = tc.name;
+								activeToolCallId = toolCallId;
+								if (!tc.argumentsJson) return;
+								const previousJson = toolPartialJson.get(toolCallId) ?? "";
+								const accumulated = tc.argumentsJson.startsWith(previousJson)
+									? tc.argumentsJson
+									: previousJson + tc.argumentsJson;
+								const delta = accumulated.slice(previousJson.length);
+								toolPartialJson.set(toolCallId, accumulated);
+								const throttled = parseStreamingJsonThrottled(
+									accumulated,
+									toolLastParseLen.get(toolCallId) ?? 0,
+								);
+								if (throttled) {
+									block.arguments = throttled.value;
+									toolLastParseLen.set(toolCallId, throttled.parsedLen);
+								}
+								stream.push({
+									type: "toolcall_delta",
+									contentIndex: blockIndices.get(block)!,
+									delta,
+									partial: output,
+								});
+							});
+						}
+
+						if (msg.stopReason !== StopReason.UNSPECIFIED) {
+							latestStopReason = msg.stopReason;
+						}
+
+						if (msg.usage) {
+							output.usage.input = Number(msg.usage.inputTokens);
+							output.usage.output = Number(msg.usage.outputTokens);
+							output.usage.cacheRead = Number(msg.usage.cacheReadTokens);
+							output.usage.cacheWrite = Number(msg.usage.cacheWriteTokens);
+							output.usage.totalTokens =
+								output.usage.input + output.usage.output + output.usage.cacheRead + output.usage.cacheWrite;
+						}
+						if (msg.creditCost || msg.committedCreditCost || msg.committedAcuCost) {
+							output.usage.credits ??= {};
+							const credits = output.usage.credits;
+							if (msg.creditCost) credits.cost = msg.creditCost;
+							if (msg.committedCreditCost) credits.committedCost = msg.committedCreditCost;
+							if (msg.committedAcuCost) credits.acuCost = msg.committedAcuCost;
+						}
+					});
+
+					if (done) return BREAK;
+				});
 			}
 
 			endTextBlock();
@@ -564,7 +590,7 @@ export const streamDevin: StreamFunction<"devin-agent"> = (
 					stream.push({ type: "thinking_end", contentIndex, content: "", partial: output });
 				}
 			}
-			for (const [id, block] of toolBlocks) {
+			each(toolBlocks, ([id, block]) => {
 				block.arguments = parseToolCallArguments(toolPartialJson.get(id));
 				stream.push({
 					type: "toolcall_end",
@@ -572,7 +598,7 @@ export const streamDevin: StreamFunction<"devin-agent"> = (
 					toolCall: block,
 					partial: output,
 				});
-			}
+			});
 
 			const doneReason: "stop" | "length" | "toolUse" =
 				toolBlocks.size > 0 ? "toolUse" : latestStopReason === StopReason.MAX_TOKENS ? "length" : "stop";
@@ -684,9 +710,23 @@ async function assignDevinModel(
  * chat request that follows.
  */
 function buildRouterPrompt(messages: Message[]): ChatMessagePrompt | undefined {
-	for (let index = messages.length - 1; index >= 0; index--) {
-		const msg = messages[index];
-		if (msg.role === "user" || msg.role === "developer") return buildUserPrompt(msg, "");
+	{
+		let cursor2 = messages.length - 1;
+		const spin2 = (index: number, budget2: number): Returned<ChatMessagePrompt | undefined> | Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const msg = messages[index];
+			if (msg.role === "user" || msg.role === "developer") return returning(buildUserPrompt(msg, ""));
+
+			if (budget2 === 0) {
+				cursor2 = index - 1;
+				return;
+			}
+			return spin2(index - 1, budget2 - 1);
+		};
+		{
+			const walked = unfold(() => spin2(cursor2, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return undefined;
 }
@@ -770,13 +810,13 @@ function buildUserPrompt(msg: UserMessage | DeveloperMessage, messageId: string)
 	if (typeof msg.content === "string") {
 		prompt = msg.content;
 	} else {
-		for (const part of msg.content) {
+		each(msg.content, part => {
 			if (part.type === "text") {
 				prompt += part.text;
 			} else if (part.type === "image") {
 				images.push(create(ImageDataSchema, { base64Data: part.data, mimeType: part.mimeType }));
 			}
-		}
+		});
 	}
 	return create(ChatMessagePromptSchema, { messageId, source: ChatMessageSource.USER, prompt, images });
 }
@@ -823,7 +863,7 @@ function buildChatMessagePrompts(
 	const prompts: ChatMessagePrompt[] = [];
 	// messageId seeds are `cascadeId\0index\0role[...]` — prompt text is excluded
 	// so ids stay stable across content edits / history rebuilds.
-	for (const [index, msg] of messages.entries()) {
+	each(messages.entries(), ([index, msg]) => {
 		if (msg.role === "user" || msg.role === "developer") {
 			prompts.push(buildUserPrompt(msg, deterministicUuid(`${cascadeId}\0${index}\0${msg.role}`)));
 		} else if (msg.role === "assistant") {
@@ -833,7 +873,7 @@ function buildChatMessagePrompts(
 			let thinkingText = "";
 			let signed: DevinThoughtSignature | undefined;
 			const toolCalls: ChatToolCall[] = [];
-			for (const part of msg.content) {
+			each(msg.content, part => {
 				if (part.type === "text") {
 					promptText += `${part.text}${isDemotedThinking(part) ? "\n" : ""}`;
 				} else if (part.type === "thinking") {
@@ -850,8 +890,8 @@ function buildChatMessagePrompts(
 						}),
 					);
 				}
-			}
-			if (!promptText && !thinkingText && !signed && toolCalls.length === 0) continue;
+			});
+			if (!promptText && !thinkingText && !signed && toolCalls.length === 0) return;
 			prompts.push(
 				create(ChatMessagePromptSchema, {
 					// Native assistant ids are bare UUIDs, like every other history row.
@@ -870,14 +910,14 @@ function buildChatMessagePrompts(
 			);
 		} else {
 			let resultText = "";
-			const images = [];
-			for (const part of msg.content) {
+			const images: ImageData[] = [];
+			each(msg.content, part => {
 				if (part.type === "text") {
 					resultText += part.text;
 				} else if (part.type === "image") {
 					images.push(create(ImageDataSchema, { base64Data: part.data, mimeType: part.mimeType }));
 				}
-			}
+			});
 			prompts.push(
 				create(ChatMessagePromptSchema, {
 					messageId: deterministicUuid(`${cascadeId}\0${index}\0tool\0${msg.toolCallId}`),
@@ -889,7 +929,7 @@ function buildChatMessagePrompts(
 				}),
 			);
 		}
-	}
+	});
 	return prompts;
 }
 
@@ -952,29 +992,32 @@ function truncateTrailerEvidence(text: string): string {
 function summarizeTrailerDetails(details: unknown): string | undefined {
 	if (!Array.isArray(details) || details.length === 0) return undefined;
 	let summary = "";
-	for (const entry of details) {
-		if (!entry || typeof entry !== "object") continue;
-		const record = entry as Record<string, unknown>;
-		const type = typeof record.type === "string" && record.type ? record.type : undefined;
-		const value = typeof record.value === "string" && record.value ? record.value : undefined;
-		let debug: string | undefined;
-		if (record.debug !== undefined) {
-			try {
-				debug = typeof record.debug === "string" ? record.debug : JSON.stringify(record.debug);
-			} catch {
-				debug = undefined;
+	{
+		const walked1 = first(details, (entry): Returned<string | undefined> | undefined => {
+			if (!entry || typeof entry !== "object") return;
+			const record = entry as Record<string, unknown>;
+			const type = typeof record.type === "string" && record.type ? record.type : undefined;
+			const value = typeof record.value === "string" && record.value ? record.value : undefined;
+			let debug: string | undefined;
+			if (record.debug !== undefined) {
+				try {
+					debug = typeof record.debug === "string" ? record.debug : JSON.stringify(record.debug);
+				} catch {
+					debug = undefined;
+				}
 			}
-		}
-		const boundedType = type ? truncateTrailerEvidence(type) : undefined;
-		const evidence = debug ?? value;
-		const boundedEvidence = evidence ? truncateTrailerEvidence(evidence) : undefined;
-		let part: string | undefined;
-		if (boundedType && boundedEvidence) part = `${boundedType}: ${boundedEvidence}`;
-		else part = boundedType ?? boundedEvidence;
-		if (!part) continue;
-		const next = summary ? `${summary}; ${part}` : part;
-		if (next.length > MAX_TRAILER_EVIDENCE_CHARS) return truncateTrailerEvidence(next);
-		summary = next;
+			const boundedType = type ? truncateTrailerEvidence(type) : undefined;
+			const evidence = debug ?? value;
+			const boundedEvidence = evidence ? truncateTrailerEvidence(evidence) : undefined;
+			let part: string | undefined;
+			if (boundedType && boundedEvidence) part = `${boundedType}: ${boundedEvidence}`;
+			else part = boundedType ?? boundedEvidence;
+			if (!part) return;
+			const next = summary ? `${summary}; ${part}` : part;
+			if (next.length > MAX_TRAILER_EVIDENCE_CHARS) return returning(truncateTrailerEvidence(next));
+			summary = next;
+		});
+		if (walked1) return walked1.value;
 	}
 	return summary || undefined;
 }

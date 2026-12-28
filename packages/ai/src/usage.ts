@@ -6,6 +6,7 @@
  */
 import { type } from "@oh-my-pi/omptype";
 import type { FetchImpl, Provider, ServiceTier } from "./types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 export type UsageUnit = "percent" | "tokens" | "requests" | "credits" | "usd" | "kwh" | "minutes" | "bytes" | "unknown";
 
 export type UsageStatus = "ok" | "warning" | "exhausted" | "unknown";
@@ -258,13 +259,13 @@ export function groupResetCreditsByClears<T extends UsageResetCreditDetail>(
 	nowMs = Date.now(),
 ): T[][] {
 	const groups = new Map<string, T[]>();
-	for (const credit of credits) {
-		if (!isSpendableResetCredit(credit, nowMs)) continue;
+	each(credits, credit => {
+		if (!isSpendableResetCredit(credit, nowMs)) return;
 		const key = [...new Set(credit.clears ?? [])].sort().join(",");
 		const group = groups.get(key);
 		if (group) group.push(credit);
 		else groups.set(key, [credit]);
-	}
+	});
 	return [...groups.values()];
 }
 

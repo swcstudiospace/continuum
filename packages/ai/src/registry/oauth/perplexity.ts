@@ -7,6 +7,7 @@ import { $env } from "@oh-my-pi/pi-utils";
 import { $, Cookie, CookieMap } from "bun";
 import * as AIError from "../../error";
 import type { OAuthController, OAuthCredentials } from "./types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const API_VERSION = "2.18";
 const NATIVE_APP_BUNDLE = "ai.perplexity.mac";
@@ -16,21 +17,21 @@ const EMAIL_ADDRESS = /^[^\s@]+@[^\s@]+$/;
 
 function serializeCookies(cookies: CookieMap): string {
 	let header = "";
-	for (const [name, value] of cookies) {
+	each(cookies, ([name, value]) => {
 		header += `${header ? "; " : ""}${name}=${value}`;
-	}
+	});
 	return header;
 }
 
 function rememberCookies(cookies: CookieMap, response: Response): void {
-	for (const setCookie of response.headers.getSetCookie()) {
+	each(response.headers.getSetCookie(), setCookie => {
 		const cookie = Cookie.parse(setCookie);
 		if (cookie.isExpired()) {
 			cookies.delete(cookie.name);
 		} else {
 			cookies.set(cookie.name, cookie.value);
 		}
-	}
+	});
 }
 
 // ---------------------------------------------------------------------------

@@ -1,4 +1,6 @@
 /** Convert only the HTTP scheme; preserve the resolved endpoint path and query. */
+import { each } from "@oh-my-pi/pi-continuum/unfold";
+
 export function toWebSocketUrl(url: string): string {
 	const parsed = new URL(url);
 	if (parsed.protocol === "https:") {
@@ -12,7 +14,7 @@ export function toWebSocketUrl(url: string): string {
 function toHeaderRecord(value: unknown): Record<string, string> | null {
 	if (!value || typeof value !== "object") return null;
 	const headers: Record<string, string> = {};
-	for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+	each(Object.entries(value as Record<string, unknown>), ([key, entry]) => {
 		if (typeof entry === "string") {
 			headers[key] = entry;
 		} else if (Array.isArray(entry) && entry.every(item => typeof item === "string")) {
@@ -20,7 +22,7 @@ function toHeaderRecord(value: unknown): Record<string, string> | null {
 		} else if (typeof entry === "number" || typeof entry === "boolean") {
 			headers[key] = String(entry);
 		}
-	}
+	});
 	return Object.keys(headers).length > 0 ? headers : null;
 }
 

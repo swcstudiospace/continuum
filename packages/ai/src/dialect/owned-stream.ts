@@ -16,13 +16,14 @@ import { editPayloadTools, restoreToolMarkup } from "../utils/tool-markup-defuse
 import { buildStringArgsResolver } from "./coercion";
 import { createInbandScanner, getDialectDefinition } from "./factory";
 import type { Dialect, InbandScanEvent, InbandScanner, InbandTool } from "./types";
+import { each, forAwait, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 function firstTokenIndex(text: string, tokens: readonly string[]): number {
 	let best = -1;
-	for (const token of tokens) {
+	each(tokens, token => {
 		const index = text.indexOf(token);
 		if (index !== -1 && (best === -1 || index < best)) best = index;
-	}
+	});
 	return best;
 }
 
@@ -61,10 +62,10 @@ export function parseInbandToolMessage(
 	tools: readonly InbandTool[],
 ): AssistantMessage {
 	const projector = new InbandStreamProjector(new AssistantMessageEventStream(), tools, dialect, message, false);
-	for (const block of message.content) {
+	each(message.content, block => {
 		if (block.type === "text") projector.text(block.text);
 		else projector.keep(block);
-	}
+	});
 	return projector.finish(message, false);
 }
 
@@ -84,67 +85,78 @@ export function wrapInbandToolStream(
 	void (async () => {
 		try {
 			let projector: InbandStreamProjector | undefined;
-			for await (const event of inner) {
-				switch (event.type) {
-					case "start":
-						projector = new InbandStreamProjector(out, tools, dialect, event.partial, true, model, lacksIntent);
-						break;
-					case "thinking_start":
-						projector?.thinkingStart();
-						break;
-					case "thinking_delta":
-						projector?.thinkingDelta(event.delta);
-						break;
-					case "thinking_end":
-						projector?.thinkingEnd();
-						break;
-					case "image_end":
-						projector?.keep(event.content);
-						break;
-					case "text_delta":
-						// `text()` returns true once the model starts fabricating its own
-						// tool result. In abort mode we cut the turn immediately so the
-						// provider stops spending tokens on the hallucinated continuation; in
-						// discard mode we keep draining the stream — the projector is now
-						// stopped, so `finish` (on `done`) drops everything past the boundary.
-						if (projector?.text(event.delta) && abortOnFabrication) {
-							projector.finish(event.partial, true);
-							onAbort?.();
-							return;
+			{
+				const walked = await forAwait(inner, async event => {
+					switch (event.type) {
+						case "start":
+							projector = new InbandStreamProjector(
+								out,
+								tools,
+								dialect,
+								event.partial,
+								true,
+								model,
+								lacksIntent,
+							);
+							break;
+						case "thinking_start":
+							projector?.thinkingStart();
+							break;
+						case "thinking_delta":
+							projector?.thinkingDelta(event.delta);
+							break;
+						case "thinking_end":
+							projector?.thinkingEnd();
+							break;
+						case "image_end":
+							projector?.keep(event.content);
+							break;
+						case "text_delta":
+							// `text()` returns true once the model starts fabricating its own
+							// tool result. In abort mode we cut the turn immediately so the
+							// provider stops spending tokens on the hallucinated continuation; in
+							// discard mode we keep draining the stream — the projector is now
+							// stopped, so `finish` (on `done`) drops everything past the boundary.
+							if (projector?.text(event.delta) && abortOnFabrication) {
+								projector.finish(event.partial, true);
+								onAbort?.();
+								return returning(undefined);
+							}
+							break;
+						case "toolcall_start": {
+							// Provider emitted a native structured tool call (e.g. Gemini via
+							// OpenRouter still returns `functionCall` parts even when owned mode
+							// sends no `tools`). Forward the native lifecycle live so the UI
+							// streams it; otherwise the turn loses its only actionable content
+							// and the loop retries forever on a reasoning-only message. The
+							// projector ignores nameless "ghost" parts and de-conflicts with the
+							// in-band channel.
+							const src = event.partial.content[event.contentIndex];
+							projector?.nativeToolStart(event.contentIndex, src?.type === "toolCall" ? src : undefined);
+							break;
 						}
-						break;
-					case "toolcall_start": {
-						// Provider emitted a native structured tool call (e.g. Gemini via
-						// OpenRouter still returns `functionCall` parts even when owned mode
-						// sends no `tools`). Forward the native lifecycle live so the UI
-						// streams it; otherwise the turn loses its only actionable content
-						// and the loop retries forever on a reasoning-only message. The
-						// projector ignores nameless "ghost" parts and de-conflicts with the
-						// in-band channel.
-						const src = event.partial.content[event.contentIndex];
-						projector?.nativeToolStart(event.contentIndex, src?.type === "toolCall" ? src : undefined);
-						break;
+						case "toolcall_delta": {
+							const src = event.partial.content[event.contentIndex];
+							projector?.nativeToolDelta(
+								event.contentIndex,
+								event.delta,
+								src?.type === "toolCall" ? src : undefined,
+							);
+							break;
+						}
+						case "toolcall_end":
+							projector?.nativeToolEnd(event.contentIndex, event.toolCall);
+							break;
+						case "done":
+							projector ??= new InbandStreamProjector(out, tools, dialect, event.message, true, model);
+							projector.finish(event.message, true);
+							return returning(undefined);
+						case "error":
+							out.push(event);
+							return returning(undefined);
 					}
-					case "toolcall_delta": {
-						const src = event.partial.content[event.contentIndex];
-						projector?.nativeToolDelta(
-							event.contentIndex,
-							event.delta,
-							src?.type === "toolCall" ? src : undefined,
-						);
-						break;
-					}
-					case "toolcall_end":
-						projector?.nativeToolEnd(event.contentIndex, event.toolCall);
-						break;
-					case "done":
-						projector ??= new InbandStreamProjector(out, tools, dialect, event.message, true, model);
-						projector.finish(event.message, true);
-						return;
-					case "error":
-						out.push(event);
-						return;
-				}
+				});
+				if (walked) return walked.value;
 			}
 		} catch (err) {
 			out.fail(err);
@@ -343,7 +355,9 @@ class InbandStreamProjector {
 
 	finish(message: AssistantMessage, emitDone: boolean): AssistantMessage {
 		let fullText = "";
-		for (const block of message.content) if (block.type === "text") fullText += block.text;
+		each(message.content, block => {
+			if (block.type === "text") fullText += block.text;
+		});
 		if (!this.#stopped && fullText.length > this.#fedLen) this.text(fullText.slice(this.#fedLen));
 		if (!this.#stopped && this.#responsePending.length > 0) {
 			this.#apply(this.#feedScanner(this.#responsePending));
@@ -354,7 +368,7 @@ class InbandStreamProjector {
 		// live in the message. Refuse those calls instead of executing partial fields.
 		// The unfinished envelope ends the scanner-fed text, so the diagnostic keeps
 		// that tail rather than any prose before the call.
-		for (const entry of this.#toolBlocks.values()) {
+		each(this.#toolBlocks.values(), entry => {
 			entry.block.arguments = invalidToolCallArguments(this.#scannerTail, "Incomplete in-band tool call");
 			if (this.#emitEvents) {
 				this.#out.push({
@@ -364,7 +378,7 @@ class InbandStreamProjector {
 					partial: this.#partial,
 				});
 			}
-		}
+		});
 		this.#toolBlocks.clear();
 		this.#closeText();
 		this.#closeThinking();
@@ -382,7 +396,7 @@ class InbandStreamProjector {
 	}
 
 	#apply(events: InbandScanEvent[]): void {
-		for (const event of events) {
+		each(events, event => {
 			switch (event.type) {
 				case "text":
 					this.#emitText(event.text);
@@ -409,7 +423,7 @@ class InbandStreamProjector {
 					this.#endTool(event);
 					break;
 			}
-		}
+		});
 	}
 
 	#emitText(text: string): void {

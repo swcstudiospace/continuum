@@ -48,6 +48,16 @@ import {
 	usageResetAtMs,
 	windowRequiredDrain,
 } from "./usage-report";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	firstAsync,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Temporary block after a transient OAuth refresh failure. */
 export const OAUTH_REFRESH_FAILURE_BACKOFF_MS = 5 * 60 * 1000;
@@ -144,11 +154,11 @@ export class CredentialSelector {
 
 	/** Restart round-robin assignments after a provider's credential set changes. */
 	resetRoundRobin(provider: string): void {
-		for (const key of this.#providerRoundRobinIndex.keys()) {
+		each(this.#providerRoundRobinIndex.keys(), key => {
 			if (key.startsWith(`${provider}:`)) {
 				this.#providerRoundRobinIndex.delete(key);
 			}
-		}
+		});
 	}
 
 	/**
@@ -184,8 +194,19 @@ export class CredentialSelector {
 			? this.#getHashedIndex(sessionId, total)
 			: this.#getNextRoundRobinIndex(providerKey, total);
 		const order: number[] = [];
-		for (let i = 0; i < total; i++) {
-			order.push((start + i) % total);
+		{
+			let cursor = 0;
+			const spin = (i: number, budget: number): Break | undefined => {
+				if (!(i < total)) return BREAK;
+				order.push((start + i) % total);
+
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 		return order;
 	}
@@ -229,11 +250,21 @@ export class CredentialSelector {
 			: credentials.map((_, index) => index);
 		const fallback = credentials[order[0]];
 
-		for (const idx of order) {
-			const candidate = credentials[idx];
-			if (!this.#deps.blocks.isBlocked(provider, providerKey, candidate.index)) {
-				return candidate;
-			}
+		{
+			const walked = first(
+				order,
+				(
+					idx,
+				):
+					| Returned<{ credential: Extract<AuthCredential, { type: T }>; index: number } | undefined>
+					| undefined => {
+					const candidate = credentials[idx];
+					if (!this.#deps.blocks.isBlocked(provider, providerKey, candidate.index)) {
+						return returning(candidate);
+					}
+				},
+			);
+			if (walked) return walked.value;
 		}
 
 		return fallback;
@@ -272,33 +303,50 @@ export class CredentialSelector {
 			}),
 		);
 
-		for (let orderPos = 0; orderPos < usageResults.length; orderPos += 1) {
-			const result = usageResults[orderPos];
-			if (!result) continue;
-			const { selection, usage, usageChecked } = result;
-			const { blockedUntil, primary, secondary } = this.#gateOnUsage(args, result, strategy, nowMs);
-			const blocked = blockedUntil !== undefined;
-			const usageMeasured = primary !== undefined || secondary !== undefined;
-			const primaryUncapped = primary === undefined && secondary !== undefined;
-			ranked.push({
-				selection,
-				usage,
-				usageChecked,
-				blocked,
-				blockedUntil,
-				inReserve: false,
-				accountPriority: 0,
-				allowanceSpent: remainingUsageFraction(strategy, usage, args.rankingContext, nowMs) === 0,
-				usageMeasured,
-				hasPriorityBoost:
-					strategy.hasPriorityBoost?.(primary, primaryUncapped, args.rankingContext, usage) ?? false,
-				planPriority: 0,
-				secondaryUsed: normalizeUsageFraction(secondary),
-				secondaryRequiredDrain: windowRequiredDrain(secondary, nowMs, strategy.windowDefaults.secondaryMs),
-				primaryUsed: normalizeUsageFraction(primary),
-				primaryRequiredDrain: windowRequiredDrain(primary, nowMs, strategy.windowDefaults.primaryMs),
-				orderPos,
-			});
+		{
+			let cursor2 = 0;
+			const spin2 = (orderPos: number, budget2: number): Break | undefined => {
+				if (!(orderPos < usageResults.length)) return BREAK;
+				const result = usageResults[orderPos];
+				if (!result) {
+					if (budget2 === 0) {
+						cursor2 = orderPos + 1;
+						return;
+					}
+					return spin2(orderPos + 1, budget2 - 1);
+				}
+				const { selection, usage, usageChecked } = result;
+				const { blockedUntil, primary, secondary } = this.#gateOnUsage(args, result, strategy, nowMs);
+				const blocked = blockedUntil !== undefined;
+				const usageMeasured = primary !== undefined || secondary !== undefined;
+				const primaryUncapped = primary === undefined && secondary !== undefined;
+				ranked.push({
+					selection,
+					usage,
+					usageChecked,
+					blocked,
+					blockedUntil,
+					inReserve: false,
+					accountPriority: 0,
+					allowanceSpent: remainingUsageFraction(strategy, usage, args.rankingContext, nowMs) === 0,
+					usageMeasured,
+					hasPriorityBoost:
+						strategy.hasPriorityBoost?.(primary, primaryUncapped, args.rankingContext, usage) ?? false,
+					planPriority: 0,
+					secondaryUsed: normalizeUsageFraction(secondary),
+					secondaryRequiredDrain: windowRequiredDrain(secondary, nowMs, strategy.windowDefaults.secondaryMs),
+					primaryUsed: normalizeUsageFraction(primary),
+					primaryRequiredDrain: windowRequiredDrain(primary, nowMs, strategy.windowDefaults.primaryMs),
+					orderPos,
+				});
+
+				if (budget2 === 0) {
+					cursor2 = orderPos + 1;
+					return;
+				}
+				return spin2(orderPos + 1, budget2 - 1);
+			};
+			unfold(() => spin2(cursor2, 64));
 		}
 		return orderUsageRankedCandidates(ranked, false);
 	}
@@ -325,11 +373,14 @@ export class CredentialSelector {
 		const fallback = credentials[order[0]];
 		const strategy = this.#deps.strategies(provider);
 		if (!strategy) {
-			for (const idx of order) {
-				const candidate = credentials[idx];
-				if (!this.#deps.blocks.isBlocked(provider, providerKey, candidate.index)) {
-					return candidate;
-				}
+			{
+				const walked1 = first(order, (idx): Returned<ApiKeySelection | undefined> | undefined => {
+					const candidate = credentials[idx];
+					if (!this.#deps.blocks.isBlocked(provider, providerKey, candidate.index)) {
+						return returning(candidate);
+					}
+				});
+				if (walked1) return walked1.value;
 			}
 			return fallback;
 		}
@@ -648,16 +699,16 @@ export class CredentialSelector {
 		const { tier, planGate } = args;
 		if (args.waitForTierUsage && tier && (tier.gate || planGate)) {
 			let pending: number[] | undefined;
-			for (const [index, result] of usageResults.entries()) {
-				if (!result || result.blockedUntil !== undefined) continue;
+			first(usageResults.entries(), ([index, result]) => {
+				if (!result || result.blockedUntil !== undefined) return;
 				const currentIndex = this.#currentCredentialIndex(
 					args.provider,
 					args.credentialIds,
 					result.selection.index,
 				);
-				if (currentIndex === -1) continue;
+				if (currentIndex === -1) return;
 				const plan = planGate ? planGate(result.usage) : true;
-				if (plan === false) continue;
+				if (plan === false) return;
 				const offers = this.#offersServiceTier(
 					args.provider,
 					args.providerKey,
@@ -666,14 +717,14 @@ export class CredentialSelector {
 					tier,
 					currentIndex,
 				);
-				if (offers === false) continue;
-				if (this.#gateOnUsage(args, result, strategy, nowMs, currentIndex).blockedUntil !== undefined) continue;
+				if (offers === false) return;
+				if (this.#gateOnUsage(args, result, strategy, nowMs, currentIndex).blockedUntil !== undefined) return;
 				if (offers === true && plan === true) {
 					pending = undefined;
-					break;
+					return BREAK;
 				}
 				if (offers === true || tier.gate) (pending ??= []).push(index);
-			}
+			});
 			if (pending) {
 				const options = { ...args.options, waitForRefresh: true };
 				await Promise.all(
@@ -692,58 +743,86 @@ export class CredentialSelector {
 			}
 		}
 
-		for (let orderPos = 0; orderPos < usageResults.length; orderPos += 1) {
-			const result = usageResults[orderPos];
-			if (!result) continue;
-			const { selection, usage, usageChecked } = result;
-			const currentIndex = this.#currentCredentialIndex(args.provider, args.credentialIds, selection.index);
-			if (currentIndex === -1) continue;
-			const { blockedUntil, primary, secondary } = this.#gateOnUsage(args, result, strategy, nowMs, currentIndex);
-			const blocked = blockedUntil !== undefined;
-			const remainingFraction = remainingUsageFraction(strategy, usage, args.rankingContext, nowMs);
-			const usageMeasured =
-				strategy === undefined ? remainingFraction !== undefined : primary !== undefined || secondary !== undefined;
-			const primaryUncapped = primary === undefined && secondary !== undefined;
-			const policy = this.#deps.policies.forCredential(args.provider, selection.credential);
-			const reservePct = policy?.reservePct ?? args.defaultReservePct;
-			const reserveFraction =
-				reservePct === undefined || !Number.isFinite(reservePct)
-					? undefined
-					: Math.max(0, Math.min(1, reservePct / 100));
-			const serviceTierOffered = args.tier
-				? this.#offersServiceTier(args.provider, args.providerKey, selection, usage, args.tier, currentIndex)
-				: undefined;
-			ranked.push({
-				selection,
-				usage,
-				usageChecked,
-				blocked,
-				blockedUntil,
-				inReserve:
-					reserveFraction !== undefined &&
-					remainingFraction !== undefined &&
-					isWithinUsageReserve(remainingFraction, reserveFraction),
-				reserveMeasured: reserveFraction !== undefined && remainingFraction !== undefined,
-				accountPriority: policy?.priority === undefined || !Number.isFinite(policy.priority) ? 0 : policy.priority,
-				allowanceSpent: remainingFraction === 0,
-				reclaimReady:
-					!blocked &&
-					policy?.reclaimAbovePct !== undefined &&
-					remainingFraction !== undefined &&
-					remainingFraction * 100 >= policy.reclaimAbovePct,
-				usageMeasured,
-				hasPriorityBoost:
-					strategy?.hasPriorityBoost?.(primary, primaryUncapped, args.rankingContext, usage) ?? false,
-				planPriority: planPriority(args.planGate, usage),
-				serviceTierOffered,
-				secondaryUsed: strategy ? normalizeUsageFraction(secondary) : 0,
-				secondaryRequiredDrain:
-					strategy === undefined ? 0 : windowRequiredDrain(secondary, nowMs, strategy.windowDefaults.secondaryMs),
-				primaryUsed: strategy ? normalizeUsageFraction(primary) : 0,
-				primaryRequiredDrain:
-					strategy === undefined ? 0 : windowRequiredDrain(primary, nowMs, strategy.windowDefaults.primaryMs),
-				orderPos,
-			});
+		{
+			let cursor3 = 0;
+			const spin3 = (orderPos: number, budget3: number): Break | undefined => {
+				if (!(orderPos < usageResults.length)) return BREAK;
+				const result = usageResults[orderPos];
+				if (!result) {
+					if (budget3 === 0) {
+						cursor3 = orderPos + 1;
+						return;
+					}
+					return spin3(orderPos + 1, budget3 - 1);
+				}
+				const { selection, usage, usageChecked } = result;
+				const currentIndex = this.#currentCredentialIndex(args.provider, args.credentialIds, selection.index);
+				if (currentIndex === -1) {
+					if (budget3 === 0) {
+						cursor3 = orderPos + 1;
+						return;
+					}
+					return spin3(orderPos + 1, budget3 - 1);
+				}
+				const { blockedUntil, primary, secondary } = this.#gateOnUsage(args, result, strategy, nowMs, currentIndex);
+				const blocked = blockedUntil !== undefined;
+				const remainingFraction = remainingUsageFraction(strategy, usage, args.rankingContext, nowMs);
+				const usageMeasured =
+					strategy === undefined
+						? remainingFraction !== undefined
+						: primary !== undefined || secondary !== undefined;
+				const primaryUncapped = primary === undefined && secondary !== undefined;
+				const policy = this.#deps.policies.forCredential(args.provider, selection.credential);
+				const reservePct = policy?.reservePct ?? args.defaultReservePct;
+				const reserveFraction =
+					reservePct === undefined || !Number.isFinite(reservePct)
+						? undefined
+						: Math.max(0, Math.min(1, reservePct / 100));
+				const serviceTierOffered = args.tier
+					? this.#offersServiceTier(args.provider, args.providerKey, selection, usage, args.tier, currentIndex)
+					: undefined;
+				ranked.push({
+					selection,
+					usage,
+					usageChecked,
+					blocked,
+					blockedUntil,
+					inReserve:
+						reserveFraction !== undefined &&
+						remainingFraction !== undefined &&
+						isWithinUsageReserve(remainingFraction, reserveFraction),
+					reserveMeasured: reserveFraction !== undefined && remainingFraction !== undefined,
+					accountPriority:
+						policy?.priority === undefined || !Number.isFinite(policy.priority) ? 0 : policy.priority,
+					allowanceSpent: remainingFraction === 0,
+					reclaimReady:
+						!blocked &&
+						policy?.reclaimAbovePct !== undefined &&
+						remainingFraction !== undefined &&
+						remainingFraction * 100 >= policy.reclaimAbovePct,
+					usageMeasured,
+					hasPriorityBoost:
+						strategy?.hasPriorityBoost?.(primary, primaryUncapped, args.rankingContext, usage) ?? false,
+					planPriority: planPriority(args.planGate, usage),
+					serviceTierOffered,
+					secondaryUsed: strategy ? normalizeUsageFraction(secondary) : 0,
+					secondaryRequiredDrain:
+						strategy === undefined
+							? 0
+							: windowRequiredDrain(secondary, nowMs, strategy.windowDefaults.secondaryMs),
+					primaryUsed: strategy ? normalizeUsageFraction(primary) : 0,
+					primaryRequiredDrain:
+						strategy === undefined ? 0 : windowRequiredDrain(primary, nowMs, strategy.windowDefaults.primaryMs),
+					orderPos,
+				});
+
+				if (budget3 === 0) {
+					cursor3 = orderPos + 1;
+					return;
+				}
+				return spin3(orderPos + 1, budget3 - 1);
+			};
+			unfold(() => spin3(cursor3, 64));
 		}
 		return orderUsageRankedCandidates(ranked, args.planGate !== undefined);
 	}
@@ -943,10 +1022,10 @@ export class CredentialSelector {
 		// Ranking and preflight await, and a row leaving the pool meanwhile moves the
 		// ones after it. Remember the snapshot id so each selection keeps its account.
 		const selectionIds = new Map<OAuthSelection, number>();
-		for (const candidate of candidates) {
+		each(candidates, candidate => {
 			const credentialId = credentialIds[candidate.selection.index];
 			if (credentialId !== undefined) selectionIds.set(candidate.selection, credentialId);
-		}
+		});
 		const currentIndex = (selection: OAuthSelection): number => {
 			const credentialId = selectionIds.get(selection);
 			return credentialId === undefined ? -1 : this.#credentialIndexById(provider, credentialId, selection.index);
@@ -984,29 +1063,32 @@ export class CredentialSelector {
 			) {
 				return "reclaim";
 			}
-			for (const candidate of candidates) {
-				if (candidate === preferredCandidate) continue;
-				if (excludePreflightFailures && preflightFailures.has(candidate)) continue;
-				if (candidate.serviceTierOffered !== true) {
-					if (pinOffersTier) continue;
-				} else if (!pinOffersTier && !blockedNow(candidate.selection)) {
-					return "service-tier";
-				}
-				if (
-					preferredCandidate.inReserve === true &&
-					candidate.reserveMeasured === true &&
-					candidate.inReserve === false
-				) {
-					return "reserve";
-				}
-				if (
-					preferredCandidate.allowanceSpent === true &&
-					candidate.usage !== null &&
-					candidate.allowanceSpent === false &&
-					!blockedNow(candidate.selection)
-				) {
-					return "allowance-spent";
-				}
+			{
+				const walked2 = first(candidates, (candidate): Returned<AccountSwitchReason | undefined> | undefined => {
+					if (candidate === preferredCandidate) return;
+					if (excludePreflightFailures && preflightFailures.has(candidate)) return;
+					if (candidate.serviceTierOffered !== true) {
+						if (pinOffersTier) return;
+					} else if (!pinOffersTier && !blockedNow(candidate.selection)) {
+						return returning("service-tier");
+					}
+					if (
+						preferredCandidate.inReserve === true &&
+						candidate.reserveMeasured === true &&
+						candidate.inReserve === false
+					) {
+						return returning("reserve");
+					}
+					if (
+						preferredCandidate.allowanceSpent === true &&
+						candidate.usage !== null &&
+						candidate.allowanceSpent === false &&
+						!blockedNow(candidate.selection)
+					) {
+						return returning("allowance-spent");
+					}
+				});
+				if (walked2) return walked2.value;
 			}
 			return undefined;
 		};
@@ -1216,56 +1298,80 @@ export class CredentialSelector {
 			: candidates;
 
 		let checkPoolExhaustion = this.#deps.affinity.isRestricted(provider, sessionId);
-		for (const pass of passes) {
-			if (pass.allowBlocked && checkPoolExhaustion) {
-				checkPoolExhaustion = false;
-				const reason = this.#deps.blocks.describeOrgPolicyPoolExhaustion(
-					provider,
-					sessionId,
-					this.#deps.affinity,
-					blockScopes,
-				);
-				if (reason) throw new AIError.MissingApiKeyError(provider, reason);
-			}
-			for (const candidate of pass.allowBlocked ? lastResortCandidates : candidates) {
-				if (preflightFailures.has(candidate)) continue;
-				const index = currentIndex(candidate.selection);
-				if (index === -1) continue;
-				candidate.selection.index = index;
-				const candidateAccountKey = oauthAccountKey(candidate.selection.credential);
-				if (pass.enforceAccounts && (candidateAccountKey === undefined || !accountIds?.has(candidateAccountKey))) {
-					if (candidate === pinCandidate) pinRefused("model-unavailable");
-					continue;
-				}
-				const resolved = await this.tryOAuth(provider, candidate.selection, providerKey, sessionId, options, {
-					checkUsage,
-					allowBlocked: pass.allowBlocked,
-					prefetchedUsage: candidate.usage,
-					usagePrechecked: candidate.usageChecked,
-					planGate,
-					enforcePlanRequirement: pass.enforcePlanRequirement,
-					strategy,
-					rankingContext,
-					blockScope,
-					blockScopes,
-					onTransientRefreshFailure: recordTransientRefreshFailure,
-					onRefused: candidate === pinCandidate ? pinRefused : undefined,
-					sessionBasis: sessionCredential,
-					switchReason,
-				});
-				if (!resolved) {
-					if (candidate === pinCandidate) pinRefused("unavailable");
-					continue;
-				}
-				// A dead grant makes `tryOAuth` re-resolve onto a sibling, whose own
-				// verdict that inner pass already attached.
-				const servedByCandidate =
-					resolved.credentialId !== undefined &&
-					resolved.credentialId === this.#deps.pool.entries(provider)[candidate.selection.index]?.id;
-				return servedByCandidate && candidate.serviceTierOffered !== undefined
-					? { ...resolved, serviceTierOffered: candidate.serviceTierOffered }
-					: resolved;
-			}
+		{
+			const walked4 = await firstAsync(
+				passes,
+				async (pass): Promise<Returned<OAuthResolutionResult | undefined> | undefined> => {
+					if (pass.allowBlocked && checkPoolExhaustion) {
+						checkPoolExhaustion = false;
+						const reason = this.#deps.blocks.describeOrgPolicyPoolExhaustion(
+							provider,
+							sessionId,
+							this.#deps.affinity,
+							blockScopes,
+						);
+						if (reason) throw new AIError.MissingApiKeyError(provider, reason);
+					}
+					{
+						const walked3 = await firstAsync(
+							pass.allowBlocked ? lastResortCandidates : candidates,
+							async (candidate): Promise<Returned<OAuthResolutionResult | undefined> | undefined> => {
+								if (preflightFailures.has(candidate)) return;
+								const index = currentIndex(candidate.selection);
+								if (index === -1) return;
+								candidate.selection.index = index;
+								const candidateAccountKey = oauthAccountKey(candidate.selection.credential);
+								if (
+									pass.enforceAccounts &&
+									(candidateAccountKey === undefined || !accountIds?.has(candidateAccountKey))
+								) {
+									if (candidate === pinCandidate) pinRefused("model-unavailable");
+									return;
+								}
+								const resolved = await this.tryOAuth(
+									provider,
+									candidate.selection,
+									providerKey,
+									sessionId,
+									options,
+									{
+										checkUsage,
+										allowBlocked: pass.allowBlocked,
+										prefetchedUsage: candidate.usage,
+										usagePrechecked: candidate.usageChecked,
+										planGate,
+										enforcePlanRequirement: pass.enforcePlanRequirement,
+										strategy,
+										rankingContext,
+										blockScope,
+										blockScopes,
+										onTransientRefreshFailure: recordTransientRefreshFailure,
+										onRefused: candidate === pinCandidate ? pinRefused : undefined,
+										sessionBasis: sessionCredential,
+										switchReason,
+									},
+								);
+								if (!resolved) {
+									if (candidate === pinCandidate) pinRefused("unavailable");
+									return;
+								}
+								// A dead grant makes `tryOAuth` re-resolve onto a sibling, whose own
+								// verdict that inner pass already attached.
+								const servedByCandidate =
+									resolved.credentialId !== undefined &&
+									resolved.credentialId === this.#deps.pool.entries(provider)[candidate.selection.index]?.id;
+								return returning(
+									servedByCandidate && candidate.serviceTierOffered !== undefined
+										? { ...resolved, serviceTierOffered: candidate.serviceTierOffered }
+										: resolved,
+								);
+							},
+						);
+						if (walked3) return walked3;
+					}
+				},
+			);
+			if (walked4) return walked4.value;
 		}
 
 		if (transientRefreshFailure !== undefined) {

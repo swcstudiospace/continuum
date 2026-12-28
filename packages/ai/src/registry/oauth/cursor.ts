@@ -3,6 +3,7 @@ import type { FetchImpl } from "../../types";
 import { isRecord } from "../../utils";
 import { generatePKCE } from "./pkce";
 import type { OAuthController, OAuthCredentials } from "./types";
+import { type Returned, iterateAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const CURSOR_LOGIN_URL = "https://cursor.com/loginDeepControl";
 const CURSOR_POLL_URL = "https://api2.cursor.sh/auth/poll";
@@ -51,43 +52,51 @@ export async function pollCursorAuth(
 	let delay = POLL_BASE_DELAY;
 	let consecutiveErrors = 0;
 
-	for (let attempt = 0; attempt < POLL_MAX_ATTEMPTS; attempt++) {
-		await Bun.sleep(delay);
+	{
+		const walked = await iterateAsync(
+			0 as number,
+			attempt => attempt < POLL_MAX_ATTEMPTS,
+			attempt => attempt + 1,
+			async (): Promise<Returned<{ accessToken: string; refreshToken: string }> | undefined> => {
+				await Bun.sleep(delay);
 
-		try {
-			const response = await fetch(`${CURSOR_POLL_URL}?uuid=${uuid}&verifier=${verifier}`);
+				try {
+					const response = await fetch(`${CURSOR_POLL_URL}?uuid=${uuid}&verifier=${verifier}`);
 
-			if (response.status === 404) {
-				consecutiveErrors = 0;
-				delay = Math.min(delay * POLL_BACKOFF_MULTIPLIER, POLL_MAX_DELAY);
-				continue;
-			}
+					if (response.status === 404) {
+						consecutiveErrors = 0;
+						delay = Math.min(delay * POLL_BACKOFF_MULTIPLIER, POLL_MAX_DELAY);
+						return;
+					}
 
-			if (response.ok) {
-				const data = (await response.json()) as {
-					accessToken: string;
-					refreshToken: string;
-				};
-				return {
-					accessToken: data.accessToken,
-					refreshToken: data.refreshToken,
-				};
-			}
+					if (response.ok) {
+						const data = (await response.json()) as {
+							accessToken: string;
+							refreshToken: string;
+						};
+						return returning({
+							accessToken: data.accessToken,
+							refreshToken: data.refreshToken,
+						});
+					}
 
-			throw new AIError.OAuthError(`Poll failed: ${response.status}`, {
-				kind: "polling",
-				provider: "cursor",
-				status: response.status,
-			});
-		} catch {
-			consecutiveErrors++;
-			if (consecutiveErrors >= 3) {
-				throw new AIError.OAuthError("Too many consecutive errors during Cursor auth polling", {
-					kind: "polling",
-					provider: "cursor",
-				});
-			}
-		}
+					throw new AIError.OAuthError(`Poll failed: ${response.status}`, {
+						kind: "polling",
+						provider: "cursor",
+						status: response.status,
+					});
+				} catch {
+					consecutiveErrors++;
+					if (consecutiveErrors >= 3) {
+						throw new AIError.OAuthError("Too many consecutive errors during Cursor auth polling", {
+							kind: "polling",
+							provider: "cursor",
+						});
+					}
+				}
+			},
+		);
+		if (walked) return walked.value;
 	}
 
 	throw new AIError.OAuthError("Cursor authentication polling timeout", {

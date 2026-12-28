@@ -22,6 +22,7 @@ import {
 	type TemplateVars,
 	throwIfCancelled,
 } from "./common";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 function isLoopbackHost(hostname: string): boolean {
 	return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]";
@@ -183,7 +184,9 @@ export class DeclarativeOAuthCodeFlow extends OAuthCallbackFlow {
 			}
 			if (state) params.set("state", state);
 		}
-		for (const key in rule.authorizeParams) params.set(key, template(rule.authorizeParams[key], vars));
+		each(forInKeys(rule.authorizeParams), key => {
+			params.set(key, template(rule.authorizeParams[key], vars));
+		});
 		const authorizeUrl = template(await resolveValue(rule.authorizeUrl, signal), vars);
 		return { url: `${authorizeUrl}?${params.toString()}`, instructions: rule.instructions };
 	}

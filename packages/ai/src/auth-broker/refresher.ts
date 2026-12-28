@@ -14,6 +14,7 @@ import { logger } from "@oh-my-pi/pi-utils";
 import type { AuthStorage } from "../auth-storage";
 import { isDefinitiveOAuthFailure } from "../error/auth-classify";
 import { DEFAULT_REFRESH_INTERVAL_MS, DEFAULT_REFRESH_SKEW_MS } from "./types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface AuthBrokerRefresherOptions {
 	storage: AuthStorage;
@@ -91,13 +92,13 @@ export class AuthBrokerRefresher {
 			const now = this.#now();
 			const deadline = now + this.#refreshSkewMs;
 			const targets: number[] = [];
-			for (const entry of snapshot.credentials) {
-				if (entry.credential.type !== "oauth") continue;
+			each(snapshot.credentials, entry => {
+				if (entry.credential.type !== "oauth") return;
 				const expires = entry.credential.expires;
-				if (typeof expires !== "number" || !Number.isFinite(expires)) continue;
-				if (expires > deadline) continue;
+				if (typeof expires !== "number" || !Number.isFinite(expires)) return;
+				if (expires > deadline) return;
 				targets.push(entry.id);
-			}
+			});
 			await Promise.all(targets.map(id => this.#refreshOne(id)));
 		} catch (error) {
 			logger.warn("auth-broker refresh sweep failed", { error: String(error) });

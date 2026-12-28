@@ -22,6 +22,7 @@
  */
 
 import { effectWaitsFor, type ToolEffect } from "../../tool-effects";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 interface OrderedCall {
 	readonly effect: ToolEffect | undefined;
@@ -44,9 +45,9 @@ export class CursorExecOrder {
 		if (this.#calls.has(callId)) return Promise.resolve(true);
 		const blockers: Promise<void>[] = [];
 		if (effect !== undefined) {
-			for (const call of this.#calls.values()) {
+			each(this.#calls.values(), call => {
 				if (call.effect !== undefined && effectWaitsFor(effect, call.effect)) blockers.push(call.done);
-			}
+			});
 		}
 		const { promise, resolve } = Promise.withResolvers<void>();
 		this.#calls.set(callId, { effect, done: promise, release: resolve });

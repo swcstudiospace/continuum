@@ -5,6 +5,7 @@
  */
 import { isRecord } from "@oh-my-pi/pi-utils";
 import type { Socket, TCPSocketListener } from "bun";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One fixed tool advertised over MCP tools/list. */
 export interface McpToolDefinition {
@@ -76,14 +77,18 @@ export class McpBridge {
 						socket.terminate();
 						return;
 					}
-					for (
+					{
 						let newline = socket.data.buffer.indexOf("\n");
-						newline >= 0;
-						newline = socket.data.buffer.indexOf("\n")
-					) {
-						const line = socket.data.buffer.slice(0, newline).trim();
-						socket.data.buffer = socket.data.buffer.slice(newline + 1);
-						if (line) handleLine(socket, line, tools, byName, onCall);
+						const spin = (budget: number): Break | undefined => {
+							if (!(newline >= 0)) return BREAK;
+							const line = socket.data.buffer.slice(0, newline).trim();
+							socket.data.buffer = socket.data.buffer.slice(newline + 1);
+							if (line) handleLine(socket, line, tools, byName, onCall);
+
+							newline = socket.data.buffer.indexOf("\n");
+							return budget === 0 ? undefined : spin(budget - 1);
+						};
+						unfold(() => spin(64));
 					}
 				},
 				close: socket => {
@@ -104,11 +109,11 @@ export class McpBridge {
 	close(): void {
 		if (this.#closed) return;
 		this.#closed = true;
-		for (const socket of this.#sockets) {
+		each(this.#sockets, socket => {
 			socket.data.closed = true;
 			socket.data.ended.resolve();
 			socket.terminate();
-		}
+		});
 		this.#sockets.clear();
 		this.#server.stop(true);
 	}

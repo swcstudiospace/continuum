@@ -11,6 +11,7 @@ import {
 	refreshAgyCredentials,
 } from "../../providers/antigravity-cli/credentials";
 import type { OAuthController, OAuthCredentials } from "./types";
+import { eachAsync, forAwait } from "@oh-my-pi/pi-continuum/unfold";
 
 const PROVIDER = "antigravity-cli";
 const START_TIMEOUT_MS = 60_000;
@@ -117,13 +118,13 @@ export async function cleanupAbandonedLoginDirectories(
 ): Promise<number> {
 	const entries = await fs.readdir(root, { withFileTypes: true }).catch(() => []);
 	let removed = 0;
-	for (const entry of entries) {
-		if (!entry.isDirectory() || !entry.name.startsWith(LOGIN_DIRECTORY_PREFIX)) continue;
+	await eachAsync(entries, async entry => {
+		if (!entry.isDirectory() || !entry.name.startsWith(LOGIN_DIRECTORY_PREFIX)) return;
 		const directory = path.join(root, entry.name);
 		try {
-			if (await Bun.file(path.join(directory, LOGIN_TOKEN_FILE)).exists()) continue;
+			if (await Bun.file(path.join(directory, LOGIN_TOKEN_FILE)).exists()) return;
 			const stat = await fs.stat(directory);
-			if (now - stat.mtimeMs < LOGIN_DIRECTORY_RETENTION_MS) continue;
+			if (now - stat.mtimeMs < LOGIN_DIRECTORY_RETENTION_MS) return;
 			const claimed = path.join(root, `cleanup-${crypto.randomUUID()}`);
 			await fs.rename(directory, claimed);
 			try {
@@ -136,7 +137,7 @@ export async function cleanupAbandonedLoginDirectories(
 							.rename(claimed, path.join(root, `${LOGIN_DIRECTORY_PREFIX}${crypto.randomUUID()}`))
 							.catch(() => {});
 					}
-					continue;
+					return;
 				}
 				await fs.rm(claimed, { recursive: true, force: true });
 				removed++;
@@ -146,7 +147,7 @@ export async function cleanupAbandonedLoginDirectories(
 		} catch {
 			// Best effort: a directory that disappears or cannot be read is left alone.
 		}
-	}
+	});
 	return removed;
 }
 
@@ -186,14 +187,14 @@ export async function loginAntigravityCli(ctrl: OAuthController): Promise<OAuthC
 			const collect = async (stream: ReadableStream<Uint8Array>) => {
 				const decoder = new TextDecoder();
 				const parser = new AgyAuthUrlParser();
-				for await (const chunk of stream) {
-					if (foundUrl) continue;
+				await forAwait(stream, async chunk => {
+					if (foundUrl) return;
 					const url = parser.push(decoder.decode(chunk, { stream: true }));
 					if (url) {
 						foundUrl = true;
 						authUrl.resolve(url);
 					}
-				}
+				});
 				if (!foundUrl) {
 					const url = parser.push(decoder.decode(), true);
 					if (url) {

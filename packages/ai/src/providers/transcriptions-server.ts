@@ -7,6 +7,7 @@ import type {
 	TranscriptionResult,
 	TranscriptionTimestampGranularity,
 } from "../transcription/types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export const MAX_TRANSCRIPTION_BODY_BYTES = 25 * 1024 * 1024;
 
@@ -60,12 +61,12 @@ function responseFormat(value: string | undefined): TranscriptionResponseFormat 
 function timestampGranularities(values: readonly string[]): TranscriptionTimestampGranularity[] | undefined {
 	if (values.length === 0) return undefined;
 	const granularities: TranscriptionTimestampGranularity[] = [];
-	for (const value of values) {
+	each(values, value => {
 		if (value !== "word" && value !== "segment") {
 			throw new TranscriptionWireError(400, `Unsupported timestamp granularity: ${value}`);
 		}
 		if (!granularities.includes(value)) granularities.push(value);
-	}
+	});
 	return granularities;
 }
 

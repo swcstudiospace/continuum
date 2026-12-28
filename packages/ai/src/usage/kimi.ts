@@ -15,6 +15,7 @@ import type {
 } from "../usage";
 import { isRecord } from "../utils";
 import { parseIsoTimestamp, usageStatus } from "./shared";
+import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 // (Refresh is the sole responsibility of AuthStorage; no provider-direct refresh here.)
 
@@ -44,21 +45,27 @@ function buildUsageUrl(baseUrl: string): string {
 
 function parseResetTime(data: Record<string, unknown>, nowMs: number): number | undefined {
 	const timeKeys = ["reset_at", "resetAt", "reset_time", "resetTime"] as const;
-	for (const key of timeKeys) {
-		const value = data[key];
-		if (typeof value === "string" && value.trim()) {
-			const parsed = parseIsoTimestamp(value);
-			if (parsed !== undefined) return parsed;
-		}
-		if (typeof value === "number" && Number.isFinite(value)) {
-			return value > 1_000_000_000_000 ? value : value * 1000;
-		}
+	{
+		const walked = first(timeKeys, (key): Returned<number | undefined> | undefined => {
+			const value = data[key];
+			if (typeof value === "string" && value.trim()) {
+				const parsed = parseIsoTimestamp(value);
+				if (parsed !== undefined) return returning(parsed);
+			}
+			if (typeof value === "number" && Number.isFinite(value)) {
+				return returning(value > 1_000_000_000_000 ? value : value * 1000);
+			}
+		});
+		if (walked) return walked.value;
 	}
 
 	const secondsKeys = ["reset_in", "resetIn", "ttl", "window"] as const;
-	for (const key of secondsKeys) {
-		const seconds = toNumber(data[key]);
-		if (seconds !== undefined) return nowMs + seconds * 1000;
+	{
+		const walked1 = first(secondsKeys, (key): Returned<number | undefined> | undefined => {
+			const seconds = toNumber(data[key]);
+			if (seconds !== undefined) return returning(nowMs + seconds * 1000);
+		});
+		if (walked1) return walked1.value;
 	}
 
 	return undefined;
@@ -252,13 +259,14 @@ function parseUsagePayload(payload: unknown, nowMs: number): { rows: KimiUsageRo
 		});
 	}
 
-	if (isRecord(data.usages)) {
-		for (const key in data.usages) {
-			const aggregate = data.usages[key];
-			if (key === "limit_5h" || !isRecord(aggregate)) continue;
+	const usages = data.usages;
+	if (isRecord(usages)) {
+		each(forInKeys(usages), key => {
+			const aggregate = usages[key];
+			if (key === "limit_5h" || !isRecord(aggregate)) return;
 			const row = buildAggregateUsageRow(key, aggregate, nowMs);
 			if (row) rows.push(row);
-		}
+		});
 	}
 
 	return { rows, raw: data };

@@ -2,6 +2,7 @@ import { compilePattern } from "@oh-my-pi/omptype/jsonschema/runtime";
 import { isRecord } from "@oh-my-pi/pi-utils";
 import { areJsonValuesEqual } from "./equality";
 import { epochNext, once } from "./stamps";
+import { type Break, type Returned, BREAK, first, forInKeys, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Hand-rolled JSON Schema meta-validator.
@@ -29,9 +30,37 @@ function isNonNegativeInteger(value: Json): value is number {
 }
 
 function hasUniqueJsonValues(values: readonly unknown[]): boolean {
-	for (let i = 0; i < values.length; i += 1) {
-		for (let j = i + 1; j < values.length; j += 1) {
-			if (areJsonValuesEqual(values[i], values[j])) return false;
+	{
+		let cursor = 0;
+		const spin2 = (i: number, budget: number): Returned<boolean> | Break | undefined => {
+			if (!(i < values.length)) return BREAK;
+			{
+				let cursor2 = i + 1;
+				const spin = (j: number, budget2: number): Returned<boolean> | Break | undefined => {
+					if (!(j < values.length)) return BREAK;
+					if (areJsonValuesEqual(values[i], values[j])) return returning(false);
+
+					if (budget2 === 0) {
+						cursor2 = j + 1;
+						return;
+					}
+					return spin(j + 1, budget2 - 1);
+				};
+				{
+					const walked = unfold(() => spin(cursor2, 64));
+					if (walked !== undefined && walked !== BREAK) return walked;
+				}
+			}
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget - 1);
+		};
+		{
+			const walked1 = unfold(() => spin2(cursor, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
 	}
 	return true;
@@ -41,9 +70,12 @@ function checkTypeKeyword(value: Json): boolean {
 	if (typeof value === "string") return value in TYPE_NAMES;
 	if (!Array.isArray(value) || value.length === 0) return false;
 	const seen = new Set<string>();
-	for (const entry of value) {
-		if (typeof entry !== "string" || !(entry in TYPE_NAMES) || seen.has(entry)) return false;
-		seen.add(entry);
+	{
+		const walked2 = first(value, (entry): Returned<boolean> | undefined => {
+			if (typeof entry !== "string" || !(entry in TYPE_NAMES) || seen.has(entry)) return returning(false);
+			seen.add(entry);
+		});
+		if (walked2) return walked2.value;
 	}
 	return true;
 }
@@ -54,8 +86,11 @@ function checkSchemaArray(value: Json, epoch: number): boolean {
 
 function checkSchemaMap(value: Json, epoch: number): boolean {
 	if (!isRecord(value)) return false;
-	for (const k in value) {
-		if (!checkNode(value[k], epoch)) return false;
+	{
+		const walked3 = first(forInKeys(value), (k): Returned<boolean> | undefined => {
+			if (!checkNode(value[k], epoch)) return returning(false);
+		});
+		if (walked3) return walked3.value;
 	}
 	return true;
 }
@@ -69,16 +104,28 @@ function checkNode(node: Json, epoch: number): boolean {
 
 	if ("type" in node && !checkTypeKeyword(node.type)) return false;
 
-	for (const key of ["anyOf", "oneOf", "allOf"] as const) {
-		if (key in node && !checkSchemaArray(node[key], epoch)) return false;
+	{
+		const walked4 = first(["anyOf", "oneOf", "allOf"] as const, (key): Returned<boolean> | undefined => {
+			if (key in node && !checkSchemaArray(node[key], epoch)) return returning(false);
+		});
+		if (walked4) return walked4.value;
 	}
 	if ("not" in node && !checkNode(node.not, epoch)) return false;
-	for (const key of ["if", "then", "else"] as const) {
-		if (key in node && !checkNode(node[key], epoch)) return false;
+	{
+		const walked5 = first(["if", "then", "else"] as const, (key): Returned<boolean> | undefined => {
+			if (key in node && !checkNode(node[key], epoch)) return returning(false);
+		});
+		if (walked5) return walked5.value;
 	}
 
-	for (const key of ["properties", "patternProperties", "$defs", "definitions"] as const) {
-		if (key in node && !checkSchemaMap(node[key], epoch)) return false;
+	{
+		const walked6 = first(
+			["properties", "patternProperties", "$defs", "definitions"] as const,
+			(key): Returned<boolean> | undefined => {
+				if (key in node && !checkSchemaMap(node[key], epoch)) return returning(false);
+			},
+		);
+		if (walked6) return walked6.value;
 	}
 
 	if ("propertyNames" in node && !checkNode(node.propertyNames, epoch)) return false;
@@ -88,9 +135,12 @@ function checkNode(node: Json, epoch: number): boolean {
 		const value = node.required;
 		if (!Array.isArray(value)) return false;
 		const seenRequired = new Set<string>();
-		for (const entry of value) {
-			if (typeof entry !== "string" || seenRequired.has(entry)) return false;
-			seenRequired.add(entry);
+		{
+			const walked7 = first(value, (entry): Returned<boolean> | undefined => {
+				if (typeof entry !== "string" || seenRequired.has(entry)) return returning(false);
+				seenRequired.add(entry);
+			});
+			if (walked7) return walked7.value;
 		}
 	}
 
@@ -104,19 +154,28 @@ function checkNode(node: Json, epoch: number): boolean {
 	// shape we emit and forward.
 	if ("additionalItems" in node || "dependencies" in node) return false;
 
-	for (const key of ["additionalProperties", "unevaluatedProperties", "unevaluatedItems"] as const) {
-		if (!(key in node)) continue;
-		const value = node[key];
-		if (typeof value !== "boolean" && !checkNode(value, epoch)) return false;
+	{
+		const walked8 = first(
+			["additionalProperties", "unevaluatedProperties", "unevaluatedItems"] as const,
+			(key): Returned<boolean> | undefined => {
+				if (!(key in node)) return;
+				const value = node[key];
+				if (typeof value !== "boolean" && !checkNode(value, epoch)) return returning(false);
+			},
+		);
+		if (walked8) return walked8.value;
 	}
 
 	if ("dependentSchemas" in node && !checkSchemaMap(node.dependentSchemas, epoch)) return false;
 	if ("dependentRequired" in node) {
 		const value = node.dependentRequired;
 		if (!isRecord(value)) return false;
-		for (const k in value) {
-			const entry = value[k];
-			if (!Array.isArray(entry) || !entry.every(item => typeof item === "string")) return false;
+		{
+			const walked9 = first(forInKeys(value), (k): Returned<boolean> | undefined => {
+				const entry = value[k];
+				if (!Array.isArray(entry) || !entry.every(item => typeof item === "string")) return returning(false);
+			});
+			if (walked9) return walked9.value;
 		}
 	}
 
@@ -124,18 +183,36 @@ function checkNode(node: Json, epoch: number): boolean {
 		if (!Array.isArray(node.enum) || node.enum.length === 0 || !hasUniqueJsonValues(node.enum)) return false;
 	}
 
-	for (const key of ["minimum", "maximum", "multipleOf"] as const) {
-		if (key in node && typeof node[key] !== "number") return false;
+	{
+		const walked10 = first(["minimum", "maximum", "multipleOf"] as const, (key): Returned<boolean> | undefined => {
+			if (key in node && typeof node[key] !== "number") return returning(false);
+		});
+		if (walked10) return walked10.value;
 	}
 	if (node.multipleOf !== undefined && typeof node.multipleOf === "number" && node.multipleOf <= 0) return false;
-	for (const key of ["exclusiveMinimum", "exclusiveMaximum"] as const) {
-		if (key in node && typeof node[key] !== "number" && typeof node[key] !== "boolean") return false;
+	{
+		const walked11 = first(
+			["exclusiveMinimum", "exclusiveMaximum"] as const,
+			(key): Returned<boolean> | undefined => {
+				if (key in node && typeof node[key] !== "number" && typeof node[key] !== "boolean") return returning(false);
+			},
+		);
+		if (walked11) return walked11.value;
 	}
-	for (const key of ["minLength", "maxLength", "minItems", "maxItems", "minProperties", "maxProperties"] as const) {
-		if (key in node && !isNonNegativeInteger(node[key])) return false;
+	{
+		const walked12 = first(
+			["minLength", "maxLength", "minItems", "maxItems", "minProperties", "maxProperties"] as const,
+			(key): Returned<boolean> | undefined => {
+				if (key in node && !isNonNegativeInteger(node[key])) return returning(false);
+			},
+		);
+		if (walked12) return walked12.value;
 	}
-	for (const key of ["minContains", "maxContains"] as const) {
-		if (key in node && !isNonNegativeInteger(node[key])) return false;
+	{
+		const walked13 = first(["minContains", "maxContains"] as const, (key): Returned<boolean> | undefined => {
+			if (key in node && !isNonNegativeInteger(node[key])) return returning(false);
+		});
+		if (walked13) return walked13.value;
 	}
 	if ("uniqueItems" in node && typeof node.uniqueItems !== "boolean") return false;
 	if ("pattern" in node) {

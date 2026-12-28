@@ -20,6 +20,7 @@
  */
 
 import * as path from "node:path";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * A `pi_read` range composed onto the path as `read`'s inline `:raw:N+K`
@@ -252,9 +253,9 @@ export function omitUndefinedArgs<T extends Record<string, unknown>>(
 	args: T,
 ): { [K in keyof T]?: Exclude<T[K], undefined> } {
 	const out: Record<string, unknown> = {};
-	for (const key of Object.keys(args)) {
+	each(Object.keys(args), key => {
 		const value = args[key];
 		if (value !== undefined) out[key] = value;
-	}
+	});
 	return out as { [K in keyof T]?: Exclude<T[K], undefined> };
 }

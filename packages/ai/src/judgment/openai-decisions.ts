@@ -25,6 +25,7 @@ import { embeddedImageDataUrl } from "../images/shared";
 import predicateTemplate from "./openai-decisions-predicate.md" with { type: "text" };
 import { type Answer, idMap, type Question, tokenUsage } from "./types";
 import { finiteNumber, type JudgmentWire } from "./wire";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 type DecisionQuestion =
 	| { type: "predicate"; name: string; instructions: string }
@@ -70,12 +71,15 @@ function encodeQuestion(name: string, question: Question): DecisionQuestion {
 function probabilityMap(value: unknown): Record<string, number> | undefined {
 	if (!Array.isArray(value)) return undefined;
 	const map: Record<string, number> = {};
-	for (const entry of value) {
-		if (!isRecord(entry) || typeof entry.probability !== "number") return undefined;
-		if (typeof entry.value !== "string" && typeof entry.value !== "boolean" && typeof entry.value !== "number") {
-			return undefined;
-		}
-		map[String(entry.value)] = entry.probability;
+	{
+		const walked = first(value, (entry): Returned<Record<string, number> | undefined> | undefined => {
+			if (!isRecord(entry) || typeof entry.probability !== "number") return returning(undefined);
+			if (typeof entry.value !== "string" && typeof entry.value !== "boolean" && typeof entry.value !== "number") {
+				return returning(undefined);
+			}
+			map[String(entry.value)] = entry.probability;
+		});
+		if (walked) return walked.value;
 	}
 	return map;
 }
@@ -133,15 +137,15 @@ export const openaiDecisionsWire: JudgmentWire = {
 		if (!isRecord(payload) || !Array.isArray(payload.answers)) return undefined;
 		const answers: Record<string, Answer> = idMap();
 		const refused: string[] = [];
-		for (const entry of payload.answers) {
-			if (!isRecord(entry) || typeof entry.name !== "string") continue;
+		each(payload.answers, entry => {
+			if (!isRecord(entry) || typeof entry.name !== "string") return;
 			if (entry.type === "refusal") {
 				refused.push(entry.name);
-				continue;
+				return;
 			}
 			const answer = decodeAnswer(entry);
 			if (answer) answers[entry.name] = answer;
-		}
+		});
 		// Responses-style keys first; gateways such as Bifrost report chat-style `prompt_tokens`/`completion_tokens`.
 		const usage = isRecord(payload.usage) ? payload.usage : {};
 		return {

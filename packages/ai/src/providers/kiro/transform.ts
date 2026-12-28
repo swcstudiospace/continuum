@@ -10,6 +10,7 @@ import continuationPrompt from "./prompts/continuation.md" with { type: "text" }
 import historicalToolDescriptionPrompt from "./prompts/historical-tool-description.md" with { type: "text" };
 import joinedContentPrompt from "./prompts/joined-content.md" with { type: "text" };
 import toolResultTruncatedPrompt from "./prompts/tool-result-truncated.md" with { type: "text" };
+import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
 
 interface KiroToolUse {
 	name: string;
@@ -117,7 +118,9 @@ function joinPromptContent(prefix: string, content: string): string {
 function textOf(message: UserMessage | DeveloperMessage | ToolResultMessage): string {
 	if (typeof message.content === "string") return message.content.toWellFormed();
 	let text = "";
-	for (const part of flattenFallbackMediaBlocks(message.content)) if (part.type === "text") text += part.text;
+	each(flattenFallbackMediaBlocks(message.content), part => {
+		if (part.type === "text") text += part.text;
+	});
 	return text.toWellFormed();
 }
 
@@ -148,13 +151,13 @@ function truncateToolResultText(text: string, totalBytes: number, maxBytes: numb
 
 /** Shrink `results` in order until `total` bytes fit `limit`; adjusts the total without re-serializing. */
 function shrinkToolResults(results: readonly BudgetedToolResult[], total: number, limit: number): number {
-	for (const result of results) {
-		if (total <= limit) break;
-		if (result.fullBytes <= TOOL_RESULT_SHRUNK_BYTES) continue;
+	first(results, result => {
+		if (total <= limit) return BREAK;
+		if (result.fullBytes <= TOOL_RESULT_SHRUNK_BYTES) return;
 		const before = jsonBytes(result.part.text);
 		result.part.text = truncateToolResultText(result.full, result.fullBytes, TOOL_RESULT_SHRUNK_BYTES);
 		total += jsonBytes(result.part.text) - before;
-	}
+	});
 	return total;
 }
 
@@ -205,28 +208,31 @@ function toTurns(context: Context, model: Model): Array<UserTurn | AssistantTurn
 		return turn;
 	};
 	// The shared pipeline sanitizes ids and keeps calls and results paired and unique.
-	for (const message of transformMessages(context.messages, model, id => normalizeToolCallId(id))) {
-		if (message.role === "toolResult") userTurn().results.push(message);
-		else if (message.role !== "assistant") userTurn().messages.push(message);
-		else {
-			let text = "";
-			const toolUses: KiroToolUse[] = [];
-			for (const part of message.content) {
-				if (part.type === "text") text += part.text;
-				else if (part.type === "toolCall")
-					toolUses.push({ name: part.name, toolUseId: part.id, input: part.arguments });
+	each(
+		transformMessages(context.messages, model, id => normalizeToolCallId(id)),
+		message => {
+			if (message.role === "toolResult") userTurn().results.push(message);
+			else if (message.role !== "assistant") userTurn().messages.push(message);
+			else {
+				let text = "";
+				const toolUses: KiroToolUse[] = [];
+				each(message.content, part => {
+					if (part.type === "text") text += part.text;
+					else if (part.type === "toolCall")
+						toolUses.push({ name: part.name, toolUseId: part.id, input: part.arguments });
+				});
+				if (!text && toolUses.length === 0) return;
+				const last = turns.at(-1);
+				if (last?.role === "assistant") {
+					last.text += text;
+					last.toolUses.push(...toolUses);
+				} else {
+					if (!last) userTurn();
+					turns.push({ role: "assistant", text, toolUses });
+				}
 			}
-			if (!text && toolUses.length === 0) continue;
-			const last = turns.at(-1);
-			if (last?.role === "assistant") {
-				last.text += text;
-				last.toolUses.push(...toolUses);
-			} else {
-				if (!last) userTurn();
-				turns.push({ role: "assistant", text, toolUses });
-			}
-		}
-	}
+		},
+	);
 	userTurn();
 	return turns;
 }
@@ -261,10 +267,10 @@ export function transformKiroRequest(
 		});
 	const userContent = (turn: UserTurn, index: number, imagePlaceholder: string): string => {
 		let content = "";
-		for (const message of turn.messages) {
+		each(turn.messages, message => {
 			const text = textOf(message);
 			if (text) content = content ? joinPromptContent(content, text) : text;
-		}
+		});
 		if (!content && turn.messages.some(message => imagesOf(message).length > 0)) content = imagePlaceholder;
 		// The first user turn carries the system prompt.
 		if (index === 0 && context.systemPrompt?.length) {
@@ -306,10 +312,10 @@ export function transformKiroRequest(
 	}));
 	// Kiro rejects history tool uses whose tool is not declared; declare retired ones as placeholders.
 	const declared = new Set(tools.map(tool => tool.toolSpecification.name));
-	for (const turn of turns) {
-		if (turn.role !== "assistant") continue;
-		for (const { name } of turn.toolUses) {
-			if (declared.has(name)) continue;
+	each(turns, turn => {
+		if (turn.role !== "assistant") return;
+		each(turn.toolUses, ({ name }) => {
+			if (declared.has(name)) return;
 			declared.add(name);
 			tools.push({
 				toolSpecification: {
@@ -318,8 +324,8 @@ export function transformKiroRequest(
 					inputSchema: { json: { type: "object", properties: {} } },
 				},
 			});
-		}
-	}
+		});
+	});
 	const fields = requestFields(model, options);
 	const request: KiroRequest = {
 		agentMode: "vibe",
@@ -355,7 +361,9 @@ export function transformKiroRequest(
 		BUDGET_BASE_BYTES * ((model.contextWindow ?? BUDGET_BASE_TOKENS) / BUDGET_BASE_TOKENS),
 	);
 	let requestBytes = jsonBytes(history) + jsonBytes(currentContent) + jsonBytes(images);
-	for (const result of currentResults) requestBytes += jsonBytes(result.part.text);
+	each(currentResults, result => {
+		requestBytes += jsonBytes(result.part.text);
+	});
 	requestBytes = shrinkToolResults(historicalResults, requestBytes, maxRequestBytes);
 	requestBytes = shrinkToolResults(currentResults, requestBytes, maxRequestBytes);
 	if (requestBytes > maxRequestBytes) {

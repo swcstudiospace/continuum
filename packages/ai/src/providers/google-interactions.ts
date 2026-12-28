@@ -68,6 +68,7 @@ import {
 	sendsAudioInputOnWire,
 	sendsVideoInputOnWire,
 } from "./vision-guard";
+import { type Returned, BREAK, each, first, forAwait, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Default base URL; the model row's `baseUrl` (which includes the API version) wins. */
 export const GOOGLE_INTERACTIONS_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
@@ -199,7 +200,7 @@ function userContent(
 	}
 	const parts: InteractionContent[] = [];
 	let omittedImages = false;
-	for (const item of flattenFallbackMediaBlocks(content, inlineMedia)) {
+	each(flattenFallbackMediaBlocks(content, inlineMedia), item => {
 		if (item.type === "text") {
 			const text = item.text.toWellFormed();
 			if (text.trim()) parts.push({ type: "text", text });
@@ -210,7 +211,7 @@ function userContent(
 		} else {
 			omittedImages = true;
 		}
-	}
+	});
 	if (omittedImages) parts.push({ type: "text", text: NON_VISION_IMAGE_PLACEHOLDER });
 	return parts;
 }
@@ -225,7 +226,9 @@ function toolResultValue(content: readonly UserContentBlock[], supportsImages: b
 	if (images.length === 0) return text;
 	if (!supportsImages) return text ? `${text}\n${NON_VISION_IMAGE_PLACEHOLDER}` : NON_VISION_IMAGE_PLACEHOLDER;
 	const parts: InteractionContent[] = text ? [{ type: "text", text }] : [];
-	for (const image of images) parts.push({ type: "image", mime_type: image.mimeType, data: image.data });
+	each(images, image => {
+		parts.push({ type: "image", mime_type: image.mimeType, data: image.data });
+	});
 	return parts;
 }
 
@@ -249,58 +252,61 @@ export function convertInteractionSteps(model: Model<"google-interactions">, con
 			steps.push({ type: "user_input", content: [{ type: "text", text: "Tool result media:" }, ...clips] });
 		clips = [];
 	};
-	for (const msg of transformMessages(context.messages, model, id => normalizeToolCallId(id))) {
-		if (msg.role !== "toolResult") flushClips();
-		if (msg.role === "user" || msg.role === "developer") {
-			const content = userContent(msg.content, supportsImages, inlineMedia);
-			if (content.length > 0) steps.push({ type: "user_input", content });
-			continue;
-		}
-		if (msg.role === "toolResult") {
-			const content = flattenFallbackMediaBlocks(msg.content, inlineMedia);
-			const attached = content.filter(item => item.type === "audio" || item.type === "video");
-			clips.push(...attached.map(clipContent));
-			steps.push({
-				type: "function_result",
-				call_id: msg.toolCallId,
-				name: msg.toolName,
-				result: toolResultValue(content, supportsImages) || (attached.length > 0 ? "(see attached media)" : ""),
-				is_error: msg.isError,
-			});
-			continue;
-		}
-		let signed = false;
-		for (const block of msg.content) {
-			if (block.type === "thinking") {
-				// An unsigned thought cannot replay: Gemini validates the signature, not the summary.
-				const signature = block.thinkingSignature;
-				if (!signature || !isValidThoughtSignature(signature)) continue;
-				signed = true;
-				const summary = block.thinking.toWellFormed();
-				steps.push(
-					summary.trim()
-						? { type: "thought", signature, summary: [{ type: "text", text: summary }] }
-						: { type: "thought", signature },
-				);
-			} else if (block.type === "text") {
-				const text = block.text.toWellFormed();
-				if (text.trim()) steps.push({ type: "model_output", content: [{ type: "text", text }] });
-			} else if (block.type === "toolCall") {
-				const own =
-					block.thoughtSignature && isValidThoughtSignature(block.thoughtSignature)
-						? block.thoughtSignature
-						: undefined;
-				const signature = own ?? (signed ? undefined : SKIP_THOUGHT_SIGNATURE);
-				steps.push({
-					type: "function_call",
-					id: block.id,
-					name: block.name,
-					arguments: block.arguments ?? {},
-					...(signature ? { signature } : {}),
-				});
+	each(
+		transformMessages(context.messages, model, id => normalizeToolCallId(id)),
+		msg => {
+			if (msg.role !== "toolResult") flushClips();
+			if (msg.role === "user" || msg.role === "developer") {
+				const content = userContent(msg.content, supportsImages, inlineMedia);
+				if (content.length > 0) steps.push({ type: "user_input", content });
+				return;
 			}
-		}
-	}
+			if (msg.role === "toolResult") {
+				const content = flattenFallbackMediaBlocks(msg.content, inlineMedia);
+				const attached = content.filter(item => item.type === "audio" || item.type === "video");
+				clips.push(...attached.map(clipContent));
+				steps.push({
+					type: "function_result",
+					call_id: msg.toolCallId,
+					name: msg.toolName,
+					result: toolResultValue(content, supportsImages) || (attached.length > 0 ? "(see attached media)" : ""),
+					is_error: msg.isError,
+				});
+				return;
+			}
+			let signed = false;
+			each(msg.content, block => {
+				if (block.type === "thinking") {
+					// An unsigned thought cannot replay: Gemini validates the signature, not the summary.
+					const signature = block.thinkingSignature;
+					if (!signature || !isValidThoughtSignature(signature)) return;
+					signed = true;
+					const summary = block.thinking.toWellFormed();
+					steps.push(
+						summary.trim()
+							? { type: "thought", signature, summary: [{ type: "text", text: summary }] }
+							: { type: "thought", signature },
+					);
+				} else if (block.type === "text") {
+					const text = block.text.toWellFormed();
+					if (text.trim()) steps.push({ type: "model_output", content: [{ type: "text", text }] });
+				} else if (block.type === "toolCall") {
+					const own =
+						block.thoughtSignature && isValidThoughtSignature(block.thoughtSignature)
+							? block.thoughtSignature
+							: undefined;
+					const signature = own ?? (signed ? undefined : SKIP_THOUGHT_SIGNATURE);
+					steps.push({
+						type: "function_call",
+						id: block.id,
+						name: block.name,
+						arguments: block.arguments ?? {},
+						...(signature ? { signature } : {}),
+					});
+				}
+			});
+		},
+	);
 	flushClips();
 	return steps;
 }
@@ -399,39 +405,42 @@ function isScopeInsufficient(status: number, error: InteractionError | undefined
 /** `{"error":{message,code}}` from a JSON body or from the SSE `event: error` frame Google sends on a rejected stream. */
 export function parseInteractionsErrorBody(bodyText: string): InteractionError | undefined {
 	const candidates = [bodyText];
-	for (const line of bodyText.split(/\r?\n/)) {
+	each(bodyText.split(/\r?\n/), line => {
 		if (line.startsWith("data:")) candidates.push(line.slice(5).trim());
-	}
-	for (const candidate of candidates) {
-		const trimmed = candidate.trim();
-		if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) continue;
-		let parsed: unknown;
-		try {
-			parsed = JSON.parse(trimmed);
-		} catch {
-			continue;
-		}
-		// 401s and gateway 403s arrive as a one-element array of google.rpc.Status.
-		const status = Array.isArray(parsed) ? parsed[0] : parsed;
-		if (!isRecord(status) || !isRecord(status.error)) continue;
-		const { error } = status;
-		const message = typeof error.message === "string" ? error.message : undefined;
-		const code = typeof error.code === "string" || typeof error.code === "number" ? error.code : undefined;
-		const details = Array.isArray(error.details) ? error.details.filter(isRecord) : [];
-		const typed = (suffix: string) => details.find(item => String(item["@type"]).endsWith(suffix));
-		const info = typed("google.rpc.ErrorInfo") ?? details.find(item => typeof item.reason === "string");
-		const reason = typeof info?.reason === "string" ? info.reason : undefined;
-		const violations = typed("google.rpc.QuotaFailure")?.violations;
-		const quota = Array.isArray(violations) ? quotaViolation(violations.filter(isRecord)) : undefined;
-		const retryDelay = typed("google.rpc.RetryInfo")?.retryDelay;
-		const retryDelayMatch = typeof retryDelay === "string" ? RETRY_DELAY_PATTERN.exec(retryDelay) : null;
-		return {
-			message,
-			code,
-			reason,
-			...(quota ? { quota } : {}),
-			...(retryDelayMatch ? { retryDelayMs: Math.round(Number(retryDelayMatch[1]) * 1000) } : {}),
-		};
+	});
+	{
+		const walked = first(candidates, (candidate): Returned<InteractionError | undefined> | undefined => {
+			const trimmed = candidate.trim();
+			if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return;
+			let parsed: unknown;
+			try {
+				parsed = JSON.parse(trimmed);
+			} catch {
+				return;
+			}
+			// 401s and gateway 403s arrive as a one-element array of google.rpc.Status.
+			const status = Array.isArray(parsed) ? parsed[0] : parsed;
+			if (!isRecord(status) || !isRecord(status.error)) return;
+			const { error } = status;
+			const message = typeof error.message === "string" ? error.message : undefined;
+			const code = typeof error.code === "string" || typeof error.code === "number" ? error.code : undefined;
+			const details = Array.isArray(error.details) ? error.details.filter(isRecord) : [];
+			const typed = (suffix: string) => details.find(item => String(item["@type"]).endsWith(suffix));
+			const info = typed("google.rpc.ErrorInfo") ?? details.find(item => typeof item.reason === "string");
+			const reason = typeof info?.reason === "string" ? info.reason : undefined;
+			const violations = typed("google.rpc.QuotaFailure")?.violations;
+			const quota = Array.isArray(violations) ? quotaViolation(violations.filter(isRecord)) : undefined;
+			const retryDelay = typed("google.rpc.RetryInfo")?.retryDelay;
+			const retryDelayMatch = typeof retryDelay === "string" ? RETRY_DELAY_PATTERN.exec(retryDelay) : null;
+			return returning({
+				message,
+				code,
+				reason,
+				...(quota ? { quota } : {}),
+				...(retryDelayMatch ? { retryDelayMs: Math.round(Number(retryDelayMatch[1]) * 1000) } : {}),
+			});
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -728,7 +737,12 @@ class InteractionStepFolder {
 
 	/** Ends every step still open (a stream may end steps only implicitly). */
 	closeAll(): void {
-		for (const index of [...this.#open.keys()].sort((a, b) => a - b)) this.#stop(index);
+		each(
+			[...this.#open.keys()].sort((a, b) => a - b),
+			index => {
+				this.#stop(index);
+			},
+		);
 	}
 
 	#start(index: number, step: StreamedStep): void {
@@ -737,9 +751,13 @@ class InteractionStepFolder {
 		if (!open) return;
 		if (open.kind === "thought") {
 			if (step.signature) open.block.thinkingSignature = step.signature;
-			for (const part of step.summary ?? []) if (part.text) this.#appendThinking(open, part.text);
+			each(step.summary ?? [], part => {
+				if (part.text) this.#appendThinking(open, part.text);
+			});
 		} else if (open.kind === "text") {
-			for (const part of step.content ?? []) if (part.text) this.#appendText(open, part.text);
+			each(step.content ?? [], part => {
+				if (part.text) this.#appendText(open, part.text);
+			});
 		} else if (step.signature) {
 			open.block.thoughtSignature = step.signature;
 		}
@@ -903,54 +921,60 @@ const streamGoogleInteractionsOnce = (
 				options.streamFirstEventTimeoutMs ??
 				getStreamFirstEventTimeoutMs(options.streamIdleTimeoutMs ?? getStreamIdleTimeoutMs());
 
-			let response: Response;
-			for (let propagationRetry = 0; ; propagationRetry++) {
-				let clearWatchdog: (() => void) | undefined;
-				try {
-					response = await fetchWithRetry(url, {
-						method: "POST",
-						headers,
-						body: bodyJson,
-						signal: options.signal,
-						onRetry: retry => notifyProviderRetry(options, model, retry),
-						prepareInit: () => {
-							clearWatchdog?.();
-							const watchdog = armPreResponseTimeout(options.signal, firstEventTimeoutMs);
-							clearWatchdog = watchdog.clear;
-							return { signal: watchdog.signal };
-						},
-						maxAttempts: TRANSIENT_MAX_ATTEMPTS,
-						defaultDelayMs: TRANSIENT_RETRY_DELAYS_MS,
-						maxDelayMs: options.maxRetryDelayMs,
-						shouldRetryResponse: isRetryableInteractionResponse,
-						fetch: options.fetch,
-						timeout: false,
-					});
-				} finally {
-					clearWatchdog?.();
-				}
-				if (response.ok) break;
-				const bodyText = await response.text().catch(() => "");
-				const error = parseInteractionsErrorBody(bodyText);
-				const delayMs = PERMISSION_PROPAGATION_RETRY_DELAYS_MS[propagationRetry];
-				if (
-					response.status === 403 &&
-					delayMs !== undefined &&
-					PERMISSION_PROPAGATION_PATTERN.test(error?.message ?? bodyText)
-				) {
-					notifyProviderRetry(options, model, {
-						attempt: propagationRetry + 1,
-						maxAttempts: PERMISSION_PROPAGATION_RETRY_DELAYS_MS.length + 1,
-						status: response.status,
-						reason: error?.message ?? "permission propagation pending",
-						delayMs,
-					});
-					await waitForRetry(options.providerRetryWait, delayMs, options.signal);
-					continue;
-				}
-				transportOwnedStatus = AIError.isTransientStatus(response.status);
-				transportRetriedStatus = response.status === 503 || response.status === 504;
-				throw await interactionRefusal(response, bodyText, model.id);
+			let response!: Response;
+			{
+				let propagationRetry = 0;
+				await unfoldAsync(async () => {
+					let clearWatchdog: (() => void) | undefined;
+					try {
+						response = await fetchWithRetry(url, {
+							method: "POST",
+							headers,
+							body: bodyJson,
+							signal: options.signal,
+							onRetry: retry => notifyProviderRetry(options, model, retry),
+							prepareInit: () => {
+								clearWatchdog?.();
+								const watchdog = armPreResponseTimeout(options.signal, firstEventTimeoutMs);
+								clearWatchdog = watchdog.clear;
+								return { signal: watchdog.signal };
+							},
+							maxAttempts: TRANSIENT_MAX_ATTEMPTS,
+							defaultDelayMs: TRANSIENT_RETRY_DELAYS_MS,
+							maxDelayMs: options.maxRetryDelayMs,
+							shouldRetryResponse: isRetryableInteractionResponse,
+							fetch: options.fetch,
+							timeout: false,
+						});
+					} finally {
+						clearWatchdog?.();
+					}
+					if (response.ok) return BREAK;
+					const bodyText = await response.text().catch(() => "");
+					const error = parseInteractionsErrorBody(bodyText);
+					const delayMs = PERMISSION_PROPAGATION_RETRY_DELAYS_MS[propagationRetry];
+					if (
+						response.status === 403 &&
+						delayMs !== undefined &&
+						PERMISSION_PROPAGATION_PATTERN.test(error?.message ?? bodyText)
+					) {
+						notifyProviderRetry(options, model, {
+							attempt: propagationRetry + 1,
+							maxAttempts: PERMISSION_PROPAGATION_RETRY_DELAYS_MS.length + 1,
+							status: response.status,
+							reason: error?.message ?? "permission propagation pending",
+							delayMs,
+						});
+						await waitForRetry(options.providerRetryWait, delayMs, options.signal);
+						{
+							propagationRetry++;
+							return;
+						}
+					}
+					transportOwnedStatus = AIError.isTransientStatus(response.status);
+					transportRetriedStatus = response.status === 503 || response.status === 504;
+					throw await interactionRefusal(response, bodyText, model.id);
+				});
 			}
 			await notifyProviderResponse(options, response, model, response.headers.get("x-goog-request-id"));
 			if (!response.body) {
@@ -968,9 +992,9 @@ const streamGoogleInteractionsOnce = (
 			const folder = new InteractionStepFolder(output, stream, () => {
 				firstTokenTime ??= performance.now();
 			});
-			for await (const event of readSseJson<InteractionEvent>(response.body, options.signal, sseObserver)) {
+			await forAwait(readSseJson<InteractionEvent>(response.body, options.signal, sseObserver), async event => {
 				folder.handle(event, model);
-			}
+			});
 			folder.closeAll();
 			if (options.signal?.aborted) throw new AIError.AbortError();
 			const status = folder.completedStatus;
@@ -991,9 +1015,9 @@ const streamGoogleInteractionsOnce = (
 			stream.push({ type: "done", reason, message: output });
 			stream.end();
 		} catch (error) {
-			for (const block of output.content) {
+			each(output.content, block => {
 				if (block.type === "toolCall") clearToolCallStreamingState(block);
-			}
+			});
 			const result = await AIError.finalize(error, {
 				api: model.api,
 				provider: model.provider,

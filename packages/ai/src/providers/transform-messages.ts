@@ -29,6 +29,7 @@ import {
 	type SyntheticUserCarrier,
 } from "../utils/block-symbols";
 import { dropReasoningDetailsEnvelopes } from "../utils/reasoning-source";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const enum ToolCallStatus {
 	/** A tool result has already been emitted for this tool call; later duplicates must be skipped. */
@@ -121,11 +122,11 @@ function recordToolCallOriginScope(
 	opaqueCompositeCallIds: Set<string>,
 ): void {
 	const responsesOrigin = isResponsesFamilyApi(msg.api);
-	for (const block of content) {
-		if (block.type !== "toolCall") continue;
+	each(content, block => {
+		if (block.type !== "toolCall") return;
 		if (responsesOrigin) responsesComponents.add(responsesCallComponent(block.id));
 		else if (block.id.includes("|")) opaqueCompositeCallIds.add(block.id);
-	}
+	});
 }
 
 /**
@@ -325,13 +326,19 @@ function deduplicateToolCallIds(
 				`${duplicateSuffixPrefix}${duplicateIndex}`,
 				maxToolCallIdLength,
 			);
-			while (seenToolCallIds.has(toolCallPairingKey(replacementId, originScope))) {
-				duplicateIndex += 1;
-				replacementId = appendDuplicateSuffix(
-					block.id,
-					`${duplicateSuffixPrefix}${duplicateIndex}`,
-					maxToolCallIdLength,
-				);
+			{
+				const spin = (budget: number): Break | undefined => {
+					if (!seenToolCallIds.has(toolCallPairingKey(replacementId, originScope))) return BREAK;
+					duplicateIndex += 1;
+					replacementId = appendDuplicateSuffix(
+						block.id,
+						`${duplicateSuffixPrefix}${duplicateIndex}`,
+						maxToolCallIdLength,
+					);
+
+					return budget === 0 ? undefined : spin(budget - 1);
+				};
+				unfold(() => spin(64));
 			}
 			seenToolCallIds.set(blockKey, duplicateIndex + 1);
 			seenToolCallIds.set(toolCallPairingKey(replacementId, originScope), 1);
@@ -344,10 +351,10 @@ function deduplicateToolCallIds(
 		// pass emits — a rewrite changes the id, so the keys must come from here and
 		// not from the input message. Recorded before the early-out because
 		// `!contentChanged` still returns element-identical content.
-		for (const block of content) {
-			if (block.type !== "toolCall") continue;
+		each(content, block => {
+			if (block.type !== "toolCall") return;
 			validToolUseIds.add(toolCallPairingKey(block.id, originScope));
-		}
+		});
 
 		if (!contentChanged) return msg;
 		return { ...msg, content: dropReasoningDetailsEnvelopes(content) };
@@ -416,11 +423,11 @@ function isMalformedToolCallId(id: unknown): boolean {
 export function collectDeclaredToolNames(tools?: readonly Pick<Tool, "name">[]): ReadonlySet<string> | undefined {
 	if (!tools || tools.length === 0) return undefined;
 	const names = new Set<string>();
-	for (const tool of tools) {
+	each(tools, tool => {
 		if (typeof tool.name === "string" && tool.name.trim().length > 0) {
 			names.add(tool.name);
 		}
-	}
+	});
 	return names.size > 0 ? names : undefined;
 }
 
@@ -441,8 +448,11 @@ function hasMalformedToolCalls(
 	limits: ToolCallReplayLimits,
 	declaredToolNames?: ReadonlySet<string>,
 ): boolean {
-	for (const block of msg.content) {
-		if (block.type === "toolCall" && isMalformedToolCall(block, limits, declaredToolNames)) return true;
+	{
+		const walked = first(msg.content, (block): Returned<boolean> | undefined => {
+			if (block.type === "toolCall" && isMalformedToolCall(block, limits, declaredToolNames)) return returning(true);
+		});
+		if (walked) return walked.value;
 	}
 	return false;
 }
@@ -488,11 +498,11 @@ function sanitizeMalformedToolCalls(
 	const limits = toolCallReplayLimits(model);
 	// Fast path: skip the rewrite entirely when nothing is malformed.
 	let hasMalformed = false;
-	for (const msg of messages) {
-		if (msg.role !== "assistant" || !hasMalformedToolCalls(msg, limits, declaredToolNames)) continue;
+	first(messages, msg => {
+		if (msg.role !== "assistant" || !hasMalformedToolCalls(msg, limits, declaredToolNames)) return;
 		hasMalformed = true;
-		break;
-	}
+		return BREAK;
+	});
 	if (!hasMalformed) return messages;
 
 	// Positional FIFO pairing within one assistant→tool-result window: a tool-call
@@ -507,39 +517,39 @@ function sanitizeMalformedToolCalls(
 	// valid call's real result when the id is reused.
 	const dropQueues = new Map<string, boolean[]>();
 	const result: Message[] = [];
-	for (const msg of messages) {
+	each(messages, msg => {
 		if (msg.role === "assistant") {
 			dropQueues.clear();
 			const filtered: AssistantMessage["content"] = [];
-			for (const block of msg.content) {
+			each(msg.content, block => {
 				if (block.type === "toolCall") {
 					const malformed = isMalformedToolCall(block, limits, declaredToolNames);
 					const queue = dropQueues.get(block.id);
 					if (queue) queue.push(malformed);
 					else dropQueues.set(block.id, [malformed]);
-					if (malformed) continue;
+					if (malformed) return;
 				}
 				filtered.push(block);
-			}
-			if (filtered.length === 0) continue;
+			});
+			if (filtered.length === 0) return;
 			result.push(
 				filtered.length === msg.content.length ? msg : { ...msg, content: dropReasoningDetailsEnvelopes(filtered) },
 			);
-			continue;
+			return;
 		}
 		if (msg.role === "toolResult") {
 			const queue = dropQueues.get(msg.toolCallId);
 			if (queue && queue.length > 0) {
 				const drop = queue.shift() === true;
 				if (queue.length === 0) dropQueues.delete(msg.toolCallId);
-				if (drop) continue;
+				if (drop) return;
 			}
 			result.push(msg);
-			continue;
+			return;
 		}
 		dropQueues.clear();
 		result.push(msg);
-	}
+	});
 	return result;
 }
 
@@ -604,10 +614,24 @@ function getLatestSurvivingAssistantIndex(
 	model: Model,
 	declaredToolNames?: ReadonlySet<string>,
 ): number {
-	for (let index = messages.length - 1; index >= 0; index -= 1) {
-		const msg = messages[index]!;
-		if (msg.role === "assistant" && isSurvivingAssistant(msg, model, declaredToolNames)) {
-			return index;
+	{
+		let cursor = messages.length - 1;
+		const spin2 = (index: number, budget2: number): Returned<number> | Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const msg = messages[index]!;
+			if (msg.role === "assistant" && isSurvivingAssistant(msg, model, declaredToolNames)) {
+				return returning(index);
+			}
+
+			if (budget2 === 0) {
+				cursor = index - 1;
+				return;
+			}
+			return spin2(index - 1, budget2 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin2(cursor, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
 	}
 	return -1;
@@ -799,21 +823,27 @@ function splitInbandThinking(text: string, model: Model): (TextContent & Demoted
 		if (visible.trim().length > 0) blocks.push({ type: "text", text: visible });
 		visible = "";
 	};
-	for (const event of [...scanner.feed(text), ...scanner.flush()]) {
-		if (event.type === "text") {
-			visibleSeen ||= event.text.trim().length > 0;
-			visible += event.text;
-		} else if (event.type === "thinkingStart") {
-			// Only the leading run of spans is reasoning; a span after visible text is quoted prose.
-			if (visibleSeen) return undefined;
-			open = true;
-		} else if (event.type === "thinkingEnd") {
-			open = false;
-			split = true;
-			pushVisible();
-			if (event.thinking.trim().length === 0) continue;
-			blocks.push(demotedThinkingBlock(model, event.thinking));
-		}
+	{
+		const walked2 = first(
+			[...scanner.feed(text), ...scanner.flush()],
+			(event): Returned<(TextContent & DemotedThinkingCarrier)[] | undefined> | undefined => {
+				if (event.type === "text") {
+					visibleSeen ||= event.text.trim().length > 0;
+					visible += event.text;
+				} else if (event.type === "thinkingStart") {
+					// Only the leading run of spans is reasoning; a span after visible text is quoted prose.
+					if (visibleSeen) return returning(undefined);
+					open = true;
+				} else if (event.type === "thinkingEnd") {
+					open = false;
+					split = true;
+					pushVisible();
+					if (event.thinking.trim().length === 0) return;
+					blocks.push(demotedThinkingBlock(model, event.thinking));
+				}
+			},
+		);
+		if (walked2) return walked2.value;
 	}
 	if (!split || open) return undefined;
 	pushVisible();
@@ -962,23 +992,34 @@ export function redactSensitiveInObject(val: unknown): { result: unknown; change
 	// contains a credential, so unchanged subtrees are returned as-is.
 	if (Array.isArray(val)) {
 		let result: unknown[] | undefined;
-		for (let i = 0; i < val.length; i++) {
-			const sub = redactSensitiveInObject(val[i]);
-			if (!sub.changed) continue;
-			result ??= val.slice();
-			result[i] = sub.result;
+		{
+			let i = 0;
+			const spin3 = (budget3: number): Break | undefined => {
+				if (!(i < val.length)) return BREAK;
+				const sub = redactSensitiveInObject(val[i]);
+				if (!sub.changed) {
+					i++;
+					return budget3 === 0 ? undefined : spin3(budget3 - 1);
+				}
+				result ??= val.slice();
+				result[i] = sub.result;
+
+				i++;
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			};
+			unfold(() => spin3(64));
 		}
 		return result ? { result, changed: true } : { result: val, changed: false };
 	}
 	if (val !== null && typeof val === "object") {
 		const entries = Object.entries(val);
 		let result: Record<string, unknown> | undefined;
-		for (const [k, v] of entries) {
+		each(entries, ([k, v]) => {
 			const sub = redactSensitiveInObject(v);
-			if (!sub.changed) continue;
+			if (!sub.changed) return;
 			result ??= Object.fromEntries(entries);
 			result[k] = sub.result;
-		}
+		});
 		return result ? { result, changed: true } : { result: val, changed: false };
 	}
 	return { result: val, changed: false };
@@ -1120,25 +1161,36 @@ export function transformMessages<TApi extends Api>(
 	const invalidBoundThinkingAssistantIndexes = new Set<number>();
 	if (model.thinking?.prefixBinding) {
 		let latestRewriteAt = Number.NEGATIVE_INFINITY;
-		for (let index = 0; index < messages.length; index++) {
-			const message = messages[index]!;
-			// A shake can rewrite an assistant's text or tool calls without changing
-			// the prefix of the thinking that leads that same turn.
-			if (message.role === "assistant" && message.timestamp <= latestRewriteAt) {
-				invalidBoundThinkingAssistantIndexes.add(index);
-			}
-			if (message.role === "user" && message.historyRewriteAt !== undefined) {
-				latestRewriteAt = Math.max(latestRewriteAt, message.historyRewriteAt);
-			} else if (message.role === "toolResult") {
-				latestRewriteAt = Math.max(
-					latestRewriteAt,
-					message.prunedAt ?? -Infinity,
-					message.compactedAt ?? -Infinity,
-				);
-			}
-			if (message.shakeRewriteAt !== undefined) {
-				latestRewriteAt = Math.max(latestRewriteAt, message.shakeRewriteAt);
-			}
+		{
+			let cursor2 = 0;
+			const spin4 = (index: number, budget4: number): Break | undefined => {
+				if (!(index < messages.length)) return BREAK;
+				const message = messages[index]!;
+				// A shake can rewrite an assistant's text or tool calls without changing
+				// the prefix of the thinking that leads that same turn.
+				if (message.role === "assistant" && message.timestamp <= latestRewriteAt) {
+					invalidBoundThinkingAssistantIndexes.add(index);
+				}
+				if (message.role === "user" && message.historyRewriteAt !== undefined) {
+					latestRewriteAt = Math.max(latestRewriteAt, message.historyRewriteAt);
+				} else if (message.role === "toolResult") {
+					latestRewriteAt = Math.max(
+						latestRewriteAt,
+						message.prunedAt ?? -Infinity,
+						message.compactedAt ?? -Infinity,
+					);
+				}
+				if (message.shakeRewriteAt !== undefined) {
+					latestRewriteAt = Math.max(latestRewriteAt, message.shakeRewriteAt);
+				}
+
+				if (budget4 === 0) {
+					cursor2 = index + 1;
+					return;
+				}
+				return spin4(index + 1, budget4 - 1);
+			};
+			unfold(() => spin4(cursor2, 64));
 		}
 	}
 	const targetHasReasoningSlot = targetReplaysPlaintextReasoning(model, targetCompat);
@@ -1635,10 +1687,13 @@ export function transformMessages<TApi extends Api>(
 	const takeRealToolResult = (id: string, afterIndex: number): ToolResultMessage | undefined => {
 		const entries = realToolResultsById.get(toolCallPairingKey(id, originScope));
 		if (!entries) return undefined;
-		for (const entry of entries) {
-			if (entry.consumed || entry.index <= afterIndex) continue;
-			entry.consumed = true;
-			return entry.msg;
+		{
+			const walked3 = first(entries, (entry): Returned<ToolResultMessage | undefined> | undefined => {
+				if (entry.consumed || entry.index <= afterIndex) return;
+				entry.consumed = true;
+				return returning(entry.msg);
+			});
+			if (walked3) return walked3.value;
 		}
 		return undefined;
 	};
@@ -1659,14 +1714,14 @@ export function transformMessages<TApi extends Api>(
 
 	const flushPendingToolCalls = (timestamp: number): void => {
 		if (pendingToolCalls.length === 0) return;
-		for (const tc of pendingToolCalls) {
+		each(pendingToolCalls, tc => {
 			const statusKey = toolCallPairingKey(tc.id, originScope);
-			if (toolCallStatus.has(statusKey)) continue;
+			if (toolCallStatus.has(statusKey)) return;
 			const realToolResult = takeRealToolResult(tc.id, pendingToolCallsStartIndex);
 			if (realToolResult) {
 				result.push(realToolResult);
 				toolCallStatus.set(statusKey, ToolCallStatus.Resolved);
-				continue;
+				return;
 			}
 			result.push({
 				role: "toolResult",
@@ -1677,20 +1732,20 @@ export function transformMessages<TApi extends Api>(
 				timestamp,
 			} as ToolResultMessage);
 			toolCallStatus.set(statusKey, ToolCallStatus.Resolved);
-		}
+		});
 		pendingToolCalls = [];
 	};
 
 	const flushPendingAbortedToolCalls = (): void => {
 		if (pendingAbortedTimestamp === undefined) return;
-		for (const tc of pendingAbortedToolCalls.values()) {
+		each(pendingAbortedToolCalls.values(), tc => {
 			const statusKey = toolCallPairingKey(tc.id, originScope);
-			if (toolCallStatus.has(statusKey)) continue;
+			if (toolCallStatus.has(statusKey)) return;
 			const realToolResult = takeRealToolResult(tc.id, pendingAbortedStartIndex);
 			if (realToolResult) {
 				result.push(realToolResult);
 				toolCallStatus.set(statusKey, ToolCallStatus.Resolved);
-				continue;
+				return;
 			}
 			result.push({
 				role: "toolResult",
@@ -1701,152 +1756,205 @@ export function transformMessages<TApi extends Api>(
 				timestamp: pendingAbortedTimestamp,
 			} as ToolResultMessage);
 			toolCallStatus.set(statusKey, ToolCallStatus.Aborted);
-		}
+		});
 		pendingAbortedToolCalls = new Map();
 		pendingAbortedTimestamp = undefined;
 	};
 
-	for (let i = 0; i < transformed.length; i++) {
-		let msg = transformed[i];
-		const messageTimestamp = "timestamp" in msg && typeof msg.timestamp === "number" ? msg.timestamp : Date.now();
+	{
+		let cursor3 = 0;
+		const spin5 = (i: number, budget5: number): Break | undefined => {
+			if (!(i < transformed.length)) return BREAK;
+			let msg = transformed[i];
+			const messageTimestamp = "timestamp" in msg && typeof msg.timestamp === "number" ? msg.timestamp : Date.now();
 
-		if (msg.role === "assistant") {
-			flushPendingToolCalls(messageTimestamp);
-			flushPendingAbortedToolCalls();
+			if (msg.role === "assistant") {
+				flushPendingToolCalls(messageTimestamp);
+				flushPendingAbortedToolCalls();
 
-			if (stripsForeignReasoning && msg.content.some(isDemotedThinking)) {
-				const content = msg.content.filter(block => !isDemotedThinking(block));
-				if (!content.length) continue;
-				msg = { ...msg, content };
-			}
-			const assistantMsg = msg;
-
-			// Drop assistant turns that carry no actionable content (no `text`, no `toolCall`)
-			// AND were terminated by a truncating stop reason (`length` / `error` / `aborted`).
-			// These are produced when the provider returns `stop_reason: "max_tokens"` (or a
-			// stream error) mid-thinking, leaving a `[thinking]`-only message with a valid
-			// signature but nothing for the next turn to anchor on. Keeping it creates
-			// back-to-back assistant turns once the next response lands, which Anthropic
-			// rejects with "messages.X.content.Y: `thinking` blocks in the latest assistant
-			// message cannot be modified".
-			//
-			// `stopReason: "stop"` thinking-only messages are intentionally preserved: they
-			// represent reasoning-only assistant turns used for replay round-trips
-			// (OpenAI completions `reasoning_text`, Google signed thought parts).
-			const originalMsg = messages[i]!;
-			if (originalMsg.role === "assistant" && shouldDropTruncatedThinkingOnlyAssistant(originalMsg)) {
-				continue;
-			}
-
-			const toolCalls = assistantMsg.content.filter(b => b.type === "toolCall") as ToolCall[];
-
-			if (assistantMsg.stopReason === "error" || assistantMsg.stopReason === "aborted") {
-				// Keep the assistant message with tool calls intact. Real tool results are
-				// emitted immediately if available; otherwise synthesize aborted results
-				// before the next turn boundary.
-				result.push(msg);
-				pendingAbortedToolCalls = new Map(
-					toolCalls.map(toolCall => [toolCallPairingKey(toolCall.id, originScope), toolCall] as const),
-				);
-				pendingAbortedTimestamp = assistantMsg.timestamp;
-				pendingAbortedStartIndex = i;
-				continue;
-			}
-
-			if (toolCalls.length > 0) {
-				pendingToolCalls = toolCalls;
-				pendingToolCallsStartIndex = i;
-			}
-
-			result.push(msg);
-		} else if (msg.role === "toolResult") {
-			const resultKey = toolCallPairingKey(msg.toolCallId, originScope);
-			if (toolCallStatus.has(resultKey)) continue;
-
-			if (pendingAbortedToolCalls.has(resultKey)) {
-				pendingAbortedToolCalls.delete(resultKey);
-				toolCallStatus.set(resultKey, ToolCallStatus.Resolved);
-				result.push(msg);
-				continue;
-			}
-
-			if (pendingToolCalls.some(tc => toolCallPairingKey(tc.id, originScope) === resultKey)) {
-				toolCallStatus.set(resultKey, ToolCallStatus.Resolved);
-				result.push(msg);
-				continue;
-			}
-
-			if (!validToolUseIds.has(resultKey)) {
-				// Orphan `tool_result`: the originating `tool_use` is not present in the
-				// transformed history (typically because handoff/compaction folded the
-				// assistant message into a summary string while the user-side result
-				// survived). Sending the block as-is would 400 the request, so it must
-				// be dropped.
-				//
-				// If a pending tool-call window is still open (either normal or
-				// aborted), the orphan cannot be replaced with a developer note here:
-				//
-				// * Anthropic requires the next message after an assistant `tool_use`
-				//   to be the matching `tool_result`. Inserting a developer message
-				//   would break that contiguity.
-				// * Flushing pending aborted calls here would wedge synthetic results
-				//   between the assistant turn and a real result that may still arrive
-				//   inside the current contiguous result window.
-				//
-				// Drop the orphan silently in that case; the pending calls will be
-				// resolved in their own contiguous result window or at the next boundary.
-				if (
-					pendingToolCalls.some(tc => !toolCallStatus.has(toolCallPairingKey(tc.id, originScope))) ||
-					pendingAbortedToolCalls.size > 0
-				) {
-					continue;
+				if (stripsForeignReasoning && msg.content.some(isDemotedThinking)) {
+					const content = msg.content.filter(block => !isDemotedThinking(block));
+					if (!content.length) {
+						if (budget5 === 0) {
+							cursor3 = i + 1;
+							return;
+						}
+						return spin5(i + 1, budget5 - 1);
+					}
+					msg = { ...msg, content };
 				}
-				// No pending tool-call window: safe to preserve the text payload so the
-				// model still sees what the tool returned.
+				const assistantMsg = msg;
+
+				// Drop assistant turns that carry no actionable content (no `text`, no `toolCall`)
+				// AND were terminated by a truncating stop reason (`length` / `error` / `aborted`).
+				// These are produced when the provider returns `stop_reason: "max_tokens"` (or a
+				// stream error) mid-thinking, leaving a `[thinking]`-only message with a valid
+				// signature but nothing for the next turn to anchor on. Keeping it creates
+				// back-to-back assistant turns once the next response lands, which Anthropic
+				// rejects with "messages.X.content.Y: `thinking` blocks in the latest assistant
+				// message cannot be modified".
 				//
-				// The note is emitted with `role: "user"` rather than `role: "developer"`
-				// because the developer role is elevated by some providers:
-				//
-				// * Ollama maps `developer` -> `system` (highest instruction priority).
-				// * OpenAI chat-completions reasoning models forward `developer` as
-				//   `developer` (above-user instruction priority).
-				//
-				// Stale, model-untrusted tool output must not gain instruction priority
-				// above user/developer messages it lived alongside before compaction.
-				// `user` role is mapped to plain user content by every provider, so the
-				// content survives without ever being treated as an instruction the
-				// model should obey.
-				const textParts: string[] = [];
-				for (const part of msg.content) {
-					if (part.type === "text" && part.text.trim() !== "") textParts.push(part.text);
+				// `stopReason: "stop"` thinking-only messages are intentionally preserved: they
+				// represent reasoning-only assistant turns used for replay round-trips
+				// (OpenAI completions `reasoning_text`, Google signed thought parts).
+				const originalMsg = messages[i]!;
+				if (originalMsg.role === "assistant" && shouldDropTruncatedThinkingOnlyAssistant(originalMsg)) {
+					{
+						if (budget5 === 0) {
+							cursor3 = i + 1;
+							return;
+						}
+						return spin5(i + 1, budget5 - 1);
+					}
 				}
-				if (textParts.length > 0) {
-					const errorAttr = msg.isError ? ' is-error="true"' : "";
-					const note: UserMessage & SyntheticUserCarrier = {
-						role: "user",
-						content: `<stale-tool-result tool="${msg.toolName}" id="${msg.toolCallId}"${errorAttr}>\n${textParts.join("\n")}\n</stale-tool-result>`,
-						timestamp: messageTimestamp,
-					} as UserMessage;
-					// Synthesized, not sent by the user: prompt-cache decimation counts
-					// conversational turns and must skip this note.
-					note[kSyntheticUser] = true;
-					result.push(note);
+
+				const toolCalls = assistantMsg.content.filter(b => b.type === "toolCall") as ToolCall[];
+
+				if (assistantMsg.stopReason === "error" || assistantMsg.stopReason === "aborted") {
+					// Keep the assistant message with tool calls intact. Real tool results are
+					// emitted immediately if available; otherwise synthesize aborted results
+					// before the next turn boundary.
+					result.push(msg);
+					pendingAbortedToolCalls = new Map(
+						toolCalls.map(toolCall => [toolCallPairingKey(toolCall.id, originScope), toolCall] as const),
+					);
+					pendingAbortedTimestamp = assistantMsg.timestamp;
+					pendingAbortedStartIndex = i;
+					{
+						if (budget5 === 0) {
+							cursor3 = i + 1;
+							return;
+						}
+						return spin5(i + 1, budget5 - 1);
+					}
 				}
+
+				if (toolCalls.length > 0) {
+					pendingToolCalls = toolCalls;
+					pendingToolCallsStartIndex = i;
+				}
+
+				result.push(msg);
+			} else if (msg.role === "toolResult") {
+				const resultKey = toolCallPairingKey(msg.toolCallId, originScope);
+				if (toolCallStatus.has(resultKey)) {
+					if (budget5 === 0) {
+						cursor3 = i + 1;
+						return;
+					}
+					return spin5(i + 1, budget5 - 1);
+				}
+
+				if (pendingAbortedToolCalls.has(resultKey)) {
+					pendingAbortedToolCalls.delete(resultKey);
+					toolCallStatus.set(resultKey, ToolCallStatus.Resolved);
+					result.push(msg);
+					{
+						if (budget5 === 0) {
+							cursor3 = i + 1;
+							return;
+						}
+						return spin5(i + 1, budget5 - 1);
+					}
+				}
+
+				if (pendingToolCalls.some(tc => toolCallPairingKey(tc.id, originScope) === resultKey)) {
+					toolCallStatus.set(resultKey, ToolCallStatus.Resolved);
+					result.push(msg);
+					{
+						if (budget5 === 0) {
+							cursor3 = i + 1;
+							return;
+						}
+						return spin5(i + 1, budget5 - 1);
+					}
+				}
+
+				if (!validToolUseIds.has(resultKey)) {
+					// Orphan `tool_result`: the originating `tool_use` is not present in the
+					// transformed history (typically because handoff/compaction folded the
+					// assistant message into a summary string while the user-side result
+					// survived). Sending the block as-is would 400 the request, so it must
+					// be dropped.
+					//
+					// If a pending tool-call window is still open (either normal or
+					// aborted), the orphan cannot be replaced with a developer note here:
+					//
+					// * Anthropic requires the next message after an assistant `tool_use`
+					//   to be the matching `tool_result`. Inserting a developer message
+					//   would break that contiguity.
+					// * Flushing pending aborted calls here would wedge synthetic results
+					//   between the assistant turn and a real result that may still arrive
+					//   inside the current contiguous result window.
+					//
+					// Drop the orphan silently in that case; the pending calls will be
+					// resolved in their own contiguous result window or at the next boundary.
+					if (
+						pendingToolCalls.some(tc => !toolCallStatus.has(toolCallPairingKey(tc.id, originScope))) ||
+						pendingAbortedToolCalls.size > 0
+					) {
+						{
+							if (budget5 === 0) {
+								cursor3 = i + 1;
+								return;
+							}
+							return spin5(i + 1, budget5 - 1);
+						}
+					}
+					// No pending tool-call window: safe to preserve the text payload so the
+					// model still sees what the tool returned.
+					//
+					// The note is emitted with `role: "user"` rather than `role: "developer"`
+					// because the developer role is elevated by some providers:
+					//
+					// * Ollama maps `developer` -> `system` (highest instruction priority).
+					// * OpenAI chat-completions reasoning models forward `developer` as
+					//   `developer` (above-user instruction priority).
+					//
+					// Stale, model-untrusted tool output must not gain instruction priority
+					// above user/developer messages it lived alongside before compaction.
+					// `user` role is mapped to plain user content by every provider, so the
+					// content survives without ever being treated as an instruction the
+					// model should obey.
+					const textParts: string[] = [];
+					each(msg.content, part => {
+						if (part.type === "text" && part.text.trim() !== "") textParts.push(part.text);
+					});
+					if (textParts.length > 0) {
+						const errorAttr = msg.isError ? ' is-error="true"' : "";
+						const note: UserMessage & SyntheticUserCarrier = {
+							role: "user",
+							content: `<stale-tool-result tool="${msg.toolName}" id="${msg.toolCallId}"${errorAttr}>\n${textParts.join("\n")}\n</stale-tool-result>`,
+							timestamp: messageTimestamp,
+						} as UserMessage;
+						// Synthesized, not sent by the user: prompt-cache decimation counts
+						// conversational turns and must skip this note.
+						note[kSyntheticUser] = true;
+						result.push(note);
+					}
+				}
+
+				// The matching tool_use exists elsewhere, but this result is not in
+				// the currently open result window. Emitting it here would break the
+				// provider invariant; the first real result is pulled into the correct
+				// slot by the pending-call flush instead.
+			} else if (msg.role === "user" || msg.role === "developer") {
+				flushPendingToolCalls(messageTimestamp);
+				flushPendingAbortedToolCalls();
+				result.push(msg);
+			} else {
+				flushPendingToolCalls(messageTimestamp);
+				flushPendingAbortedToolCalls();
+				result.push(msg);
 			}
 
-			// The matching tool_use exists elsewhere, but this result is not in
-			// the currently open result window. Emitting it here would break the
-			// provider invariant; the first real result is pulled into the correct
-			// slot by the pending-call flush instead.
-		} else if (msg.role === "user" || msg.role === "developer") {
-			flushPendingToolCalls(messageTimestamp);
-			flushPendingAbortedToolCalls();
-			result.push(msg);
-		} else {
-			flushPendingToolCalls(messageTimestamp);
-			flushPendingAbortedToolCalls();
-			result.push(msg);
-		}
+			if (budget5 === 0) {
+				cursor3 = i + 1;
+				return;
+			}
+			return spin5(i + 1, budget5 - 1);
+		};
+		unfold(() => spin5(cursor3, 64));
 	}
 
 	flushPendingToolCalls(Date.now());
@@ -1870,26 +1978,45 @@ export function transformMessages<TApi extends Api>(
  */
 function splitAssistantToolCalls(messages: Message[]): Message[] {
 	const split: Message[] = [];
-	for (let i = 0; i < messages.length; i++) {
-		const msg = messages[i];
-		const calls = msg.role === "assistant" ? msg.content.filter(block => block.type === "toolCall") : [];
-		if (msg.role !== "assistant" || calls.length < 2) {
-			split.push(msg);
-			continue;
-		}
-		const results: ToolResultMessage[] = [];
-		for (let next = messages[i + 1]; next?.role === "toolResult"; next = messages[i + 1]) {
-			results.push(next);
+	{
+		let i = 0;
+		const spin7 = (budget6: number): Break | undefined => {
+			if (!(i < messages.length)) return BREAK;
+			const msg = messages[i];
+			const calls = msg.role === "assistant" ? msg.content.filter(block => block.type === "toolCall") : [];
+			if (msg.role !== "assistant" || calls.length < 2) {
+				split.push(msg);
+				{
+					i++;
+					return budget6 === 0 ? undefined : spin7(budget6 - 1);
+				}
+			}
+			const results: ToolResultMessage[] = [];
+			{
+				let next = messages[i + 1];
+				const spin6 = (budget7: number): Break | undefined => {
+					if (!(next?.role === "toolResult")) return BREAK;
+					results.push(next);
+					i++;
+
+					next = messages[i + 1];
+					return budget7 === 0 ? undefined : spin6(budget7 - 1);
+				};
+				unfold(() => spin6(64));
+			}
+			const { providerPayload: _native, ...turn } = msg;
+			const rest = msg.content.filter(block => block.type !== "toolCall");
+			each(calls.entries(), ([n, call]) => {
+				split.push({ ...turn, content: n === 0 ? [...rest, call] : [call] });
+				const at = results.findIndex(result => result.toolCallId === call.id);
+				if (at >= 0) split.push(...results.splice(at, 1));
+			});
+			split.push(...results);
+
 			i++;
-		}
-		const { providerPayload: _native, ...turn } = msg;
-		const rest = msg.content.filter(block => block.type !== "toolCall");
-		for (const [n, call] of calls.entries()) {
-			split.push({ ...turn, content: n === 0 ? [...rest, call] : [call] });
-			const at = results.findIndex(result => result.toolCallId === call.id);
-			if (at >= 0) split.push(...results.splice(at, 1));
-		}
-		split.push(...results);
+			return budget6 === 0 ? undefined : spin7(budget6 - 1);
+		};
+		unfold(() => spin7(64));
 	}
 	return split;
 }
@@ -1903,7 +2030,7 @@ function splitAssistantToolCalls(messages: Message[]): Message[] {
  */
 function foldUserMessagesIntoToolResults(messages: Message[]): Message[] {
 	const folded: Message[] = [];
-	for (const msg of messages) {
+	each(messages, msg => {
 		const previous = folded.at(-1);
 		if (
 			previous?.role !== "toolResult" ||
@@ -1912,7 +2039,7 @@ function foldUserMessagesIntoToolResults(messages: Message[]): Message[] {
 			(msg.role === "developer" && msg.additionalTools)
 		) {
 			folded.push(msg);
-			continue;
+			return;
 		}
 		const content: ToolResultMessage["content"] =
 			typeof msg.content === "string"
@@ -1921,6 +2048,6 @@ function foldUserMessagesIntoToolResults(messages: Message[]): Message[] {
 					: [{ type: "text", text: msg.content }]
 				: msg.content;
 		folded[folded.length - 1] = { ...previous, content: [...previous.content, ...content] };
-	}
+	});
 	return folded;
 }

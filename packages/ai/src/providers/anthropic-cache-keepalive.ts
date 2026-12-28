@@ -20,6 +20,7 @@
  */
 import { logger } from "@oh-my-pi/pi-utils";
 import * as AIError from "../error";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Response header naming the request's keepalive record live. */
 export const CACHE_KEEPALIVE_HEADER = "anthropic-cache-keepalive";
@@ -117,7 +118,9 @@ export function stopClaudeCacheKeepalive(sessionId: string, requestId?: string):
 
 /** Test hook: stops every sender and forgets activity and refusals. */
 export function resetClaudeCacheKeepaliveForTesting(): void {
-	for (const sender of senders.values()) clearInterval(sender.timer);
+	each(senders.values(), sender => {
+		clearInterval(sender.timer);
+	});
 	senders.clear();
 	consecutiveFailures = 0;
 	refusedUntil = 0;

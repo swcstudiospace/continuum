@@ -25,6 +25,7 @@ import type {
 	ValueHook,
 } from "../hooks/types";
 import type { OAuthCredentials } from "../oauth/types";
+import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Far-future epoch ms: credentials that never expire (durable minted keys, session JWTs). */
 export const NEVER_EXPIRES = 8.64e15;
@@ -63,9 +64,12 @@ async function loadValueHook(name: string): Promise<ValueHook> {
 
 /** Resolves a KDL value node: env overrides first, then the (possibly encoded) literal or hook. */
 export async function resolveValue(value: CompiledAuthValue, signal?: AbortSignal): Promise<string> {
-	for (const name of value.env ?? []) {
-		const fromEnv = $env[name]?.trim();
-		if (fromEnv) return fromEnv;
+	{
+		const walked = first(value.env ?? [], (name): Returned<string> | undefined => {
+			const fromEnv = $env[name]?.trim();
+			if (fromEnv) return returning(fromEnv);
+		});
+		if (walked) return walked.value;
 	}
 	if (value.hook) return (await loadValueHook(value.hook))(signal);
 	const literal = value.value ?? "";
@@ -79,16 +83,21 @@ export function template(text: string, vars: TemplateVars): string {
 
 function templateMap(map: Record<string, string>, vars: TemplateVars): Record<string, string> {
 	const out: Record<string, string> = {};
-	for (const key in map) out[key] = template(map[key], vars);
+	each(forInKeys(map), key => {
+		out[key] = template(map[key], vars);
+	});
 	return out;
 }
 
 /** Reads a dot path (`data.user.email`) from a parsed JSON body. */
 export function jsonPath(body: unknown, path: string): unknown {
 	let current: unknown = body;
-	for (const segment of path.split(".")) {
-		if (current === null || typeof current !== "object") return undefined;
-		current = (current as Record<string, unknown>)[segment];
+	{
+		const walked1 = first(path.split("."), (segment): Returned<unknown> | undefined => {
+			if (current === null || typeof current !== "object") return returning(undefined);
+			current = (current as Record<string, unknown>)[segment];
+		});
+		if (walked1) return walked1.value;
 	}
 	return current;
 }
@@ -123,9 +132,12 @@ function readField(field: CompiledCredentialField | undefined, body: unknown, cl
 		const value = scalarString(jsonPath(body, field.path));
 		if (value !== undefined) return value;
 	}
-	for (const claim of field.claim ?? []) {
-		const value = scalarString(claims?.[claim]);
-		if (value !== undefined) return value;
+	{
+		const walked2 = first(field.claim ?? [], claim => {
+			const value = scalarString(claims?.[claim]);
+			if (value !== undefined) return returning(value);
+		});
+		if (walked2) return walked2.value;
 	}
 	return field.literal;
 }
@@ -207,10 +219,10 @@ export function mapCredentials(
 		"enterpriseUrl",
 		"scope",
 	] as const;
-	for (const key of optional) {
+	each(optional, key => {
 		const value = readField(map[key], body, claims);
 		if (value !== undefined) credentials[key] = value;
-	}
+	});
 	const refreshSeconds = map.refreshExpiresIn === undefined ? undefined : jsonPath(body, map.refreshExpiresIn);
 	if (typeof refreshSeconds === "number" && Number.isFinite(refreshSeconds)) {
 		credentials.refreshExpires = Date.now() + refreshSeconds * 1000;
@@ -270,15 +282,15 @@ export async function postTokenRequest(
 	const url = template(await resolveValue(request.url, context.signal), vars);
 	const params: Record<string, string | number> = {};
 	if (request.standard) {
-		for (const key in standardParams) {
+		each(forInKeys(standardParams), key => {
 			const value = standardParams[key];
 			if (value !== undefined) params[key] = value;
-		}
+		});
 	}
-	for (const key in request.params) {
+	each(forInKeys(request.params), key => {
 		const value = request.params[key];
 		params[key] = typeof value === "string" ? template(value, vars) : value;
-	}
+	});
 	const headers: Record<string, string> = {
 		...context.headers,
 		...templateMap(request.headers, vars),
@@ -289,7 +301,9 @@ export async function postTokenRequest(
 		payload = JSON.stringify(params);
 	} else {
 		const form = new URLSearchParams();
-		for (const key in params) form.set(key, String(params[key]));
+		each(forInKeys(params), key => {
+			form.set(key, String(params[key]));
+		});
 		payload = form.toString();
 	}
 	const timeoutSignal = AbortSignal.timeout(request.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS);

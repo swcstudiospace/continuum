@@ -21,6 +21,7 @@ import type {
 import { isRecord } from "../utils";
 import { fetchOkJson } from "../utils/fetch-json";
 import { parseIsoTimestamp } from "./shared";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 type CopilotQuotaDetail = {
 	entitlement: number;
@@ -354,9 +355,9 @@ function normalizeBillingUsage(data: BillingUsageResponse): UsageLimit[] {
 		status: deriveStatus(totalAmount, false),
 	});
 
-	for (const item of data.usageItems) {
-		if (!item.model) continue;
-		if (item.grossQuantity <= 0) continue;
+	each(data.usageItems, item => {
+		if (!item.model) return;
+		if (item.grossQuantity <= 0) return;
 		// Each model row is metered in its own item's unit, not the legacy default.
 		const amount = buildAmount(item.grossQuantity, item.limit, resolveBillingUnit(item.unitType).unit);
 		limits.push({
@@ -372,7 +373,7 @@ function normalizeBillingUsage(data: BillingUsageResponse): UsageLimit[] {
 			amount,
 			status: deriveStatus(amount, false),
 		});
-	}
+	});
 
 	return limits;
 }

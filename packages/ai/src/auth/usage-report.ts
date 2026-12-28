@@ -11,6 +11,7 @@ import type {
 import type { UsageLimitBlock } from "./blocks";
 import type { StoredCredential } from "./pool";
 import type { OAuthAccountIdentity } from "./types";
+import { type Returned, BREAK, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Read a string identity field from report metadata. */
 export function usageReportMetadataValue(report: UsageReport, key: string): string | undefined {
@@ -28,11 +29,14 @@ export function usageReportScopeAccountId(report: UsageReport): string | undefin
 // Null distinguishes conflicting scopes from a report that supplies no scope ID.
 function usageReportScopeId(report: UsageReport, key: "accountId" | "projectId"): string | null | undefined {
 	let id: string | undefined;
-	for (const limit of report.limits) {
-		const value = limit.scope[key]?.trim();
-		if (!value) continue;
-		if (id !== undefined && id !== value) return null;
-		id = value;
+	{
+		const walked = first(report.limits, (limit): Returned<string | null | undefined> | undefined => {
+			const value = limit.scope[key]?.trim();
+			if (!value) return;
+			if (id !== undefined && id !== value) return returning(null);
+			id = value;
+		});
+		if (walked) return walked.value;
 	}
 	return id;
 }
@@ -63,21 +67,24 @@ export function matchesUsageAccount(
 
 	let comparable = false;
 	let hasMemberId = false;
-	for (const field of MEMBER_ID_FIELDS) {
-		const id = account[field]?.trim().toLowerCase();
-		if (!id) continue;
-		hasMemberId = true;
+	{
+		const walked1 = first(MEMBER_ID_FIELDS, (field): Returned<boolean> | undefined => {
+			const id = account[field]?.trim().toLowerCase();
+			if (!id) return;
+			hasMemberId = true;
 
-		let reportId = usageReportMetadataValue(report, field);
-		if (!reportId && field === "accountId") reportId = usageReportMetadataValue(report, "account_id");
-		if (!reportId && field !== "email") {
-			const scoped = options?.limit ? options.limit.scope[field]?.trim() : usageReportScopeId(report, field);
-			if (scoped === null) return false;
-			reportId = scoped;
-		}
-		if (!reportId) continue;
-		if (reportId.toLowerCase() !== id) return false;
-		comparable = true;
+			let reportId = usageReportMetadataValue(report, field);
+			if (!reportId && field === "accountId") reportId = usageReportMetadataValue(report, "account_id");
+			if (!reportId && field !== "email") {
+				const scoped = options?.limit ? options.limit.scope[field]?.trim() : usageReportScopeId(report, field);
+				if (scoped === null) return returning(false);
+				reportId = scoped;
+			}
+			if (!reportId) return;
+			if (reportId.toLowerCase() !== id) return returning(false);
+			comparable = true;
+		});
+		if (walked1) return walked1.value;
 	}
 	if (!hasMemberId) return options?.allowOrgOnly === true && !!org && org === reportOrg;
 	return comparable;
@@ -138,16 +145,16 @@ function mergeUsageReportGroup(reports: UsageReport[]): UsageReport {
 	const mergedMetadata: Record<string, unknown> = { ...base.metadata };
 	let fetchedAt = base.fetchedAt;
 
-	for (const report of sorted.slice(1)) {
+	each(sorted.slice(1), report => {
 		fetchedAt = Math.max(fetchedAt, report.fetchedAt);
-		for (const limit of report.limits) {
+		each(report.limits, limit => {
 			if (!limitIds.has(limit.id)) {
 				limitIds.add(limit.id);
 				mergedLimits.push(limit);
 			}
-		}
+		});
 		if (report.metadata) {
-			for (const [key, value] of Object.entries(report.metadata)) {
+			each(Object.entries(report.metadata), ([key, value]) => {
 				if (mergedMetadata[key] === undefined) {
 					mergedMetadata[key] = value;
 				} else if (key === "credentialId" && value !== mergedMetadata.credentialId) {
@@ -165,9 +172,9 @@ function mergeUsageReportGroup(reports: UsageReport[]): UsageReport {
 					if (typeof value === "number") ids.add(value);
 					mergedMetadata.credentialIds = [...ids].sort((a, b) => a - b);
 				}
-			}
+			});
 		}
-	}
+	});
 
 	return {
 		...base,
@@ -224,10 +231,10 @@ export function blockUsageReports(
 			};
 		});
 		const metadata: Record<string, unknown> = { credentialId: id };
-		for (const key of ["email", "accountId", "projectId", "orgId"] as const) {
+		each(["email", "accountId", "projectId", "orgId"] as const, key => {
 			const value = identity?.[key];
 			if (value) metadata[key] = value;
-		}
+		});
 		return { provider, fetchedAt: nowMs, limits, notes: [RETRY_AFTER_NOTE], metadata };
 	});
 }
@@ -237,25 +244,25 @@ export function dedupeUsageReports(reports: UsageReport[], logger?: UsageLogger)
 	const groups: UsageReport[][] = [];
 	const idToGroup = new Map<string, number>();
 
-	for (const report of reports) {
+	each(reports, report => {
 		const identifiers = usageReportIdentifiers(report);
 		let groupIndex: number | undefined;
-		for (const identifier of identifiers) {
+		first(identifiers, identifier => {
 			const existing = idToGroup.get(identifier);
 			if (existing !== undefined) {
 				groupIndex = existing;
-				break;
+				return BREAK;
 			}
-		}
+		});
 		if (groupIndex === undefined) {
 			groupIndex = groups.length;
 			groups.push([]);
 		}
 		groups[groupIndex].push(report);
-		for (const identifier of identifiers) {
-			idToGroup.set(identifier, groupIndex);
-		}
-	}
+		each(identifiers, identifier => {
+			idToGroup.set(identifier, groupIndex!);
+		});
+	});
 
 	const deduped = groups.map(group => mergeUsageReportGroup(group));
 	if (deduped.length !== reports.length) {
@@ -296,13 +303,13 @@ export function isUsageLimitReached(limits: UsageLimit[]): boolean {
 /** Extracts when every currently exhausted window has reset (in ms). */
 export function usageResetAtMs(limits: UsageLimit[], nowMs: number): number | undefined {
 	const candidates: number[] = [];
-	for (const limit of limits) {
-		if (!isUsageLimitExhausted(limit)) continue;
+	each(limits, limit => {
+		if (!isUsageLimitExhausted(limit)) return;
 		const window = limit.window;
 		if (window?.resetsAt && window.resetsAt > nowMs) {
 			candidates.push(window.resetsAt);
 		}
-	}
+	});
 	if (candidates.length === 0) return undefined;
 	return Math.max(...candidates);
 }

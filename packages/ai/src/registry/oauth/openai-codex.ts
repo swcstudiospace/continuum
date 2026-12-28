@@ -8,6 +8,7 @@ import type { FetchImpl } from "../../types";
 import { isRecord } from "../../utils";
 import type { AfterExchangeHook } from "../hooks/types";
 import type { OAuthController, OAuthCredentials } from "./types";
+import { type Returned, iterateAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann";
 const AUTHORIZE_URL = "https://auth.openai.com/oauth/authorize";
@@ -252,48 +253,58 @@ export async function loginOpenAICodexDevice(ctrl: OAuthController): Promise<OAu
 
 	ctrl.onProgress?.(`Waiting for browser authorization (code: ${userCode})…`);
 
-	for (let poll = 0; poll < DEVICE_MAX_POLLS; poll++) {
-		await Bun.sleep(poll === 0 ? Math.min(pollIntervalMs, DEVICE_POLL_INTERVAL_MS) : pollIntervalMs);
+	{
+		const walked = await iterateAsync(
+			0 as number,
+			poll => poll < DEVICE_MAX_POLLS,
+			poll => poll + 1,
+			async (poll: number): Promise<Returned<OAuthCredentials> | undefined> => {
+				await Bun.sleep(poll === 0 ? Math.min(pollIntervalMs, DEVICE_POLL_INTERVAL_MS) : pollIntervalMs);
 
-		if (ctrl.signal?.aborted) {
-			throw new AIError.LoginCancelledError("Device authorization cancelled");
-		}
+				if (ctrl.signal?.aborted) {
+					throw new AIError.LoginCancelledError("Device authorization cancelled");
+				}
 
-		const pollResponse = await fetch(DEVICE_TOKEN_URL, {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({
-				device_auth_id: initData.device_auth_id,
-				user_code: userCode,
-			}),
-			signal: AbortSignal.timeout(TOKEN_REQUEST_TIMEOUT_MS),
-		});
+				const pollResponse = await fetch(DEVICE_TOKEN_URL, {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						device_auth_id: initData.device_auth_id,
+						user_code: userCode,
+					}),
+					signal: AbortSignal.timeout(TOKEN_REQUEST_TIMEOUT_MS),
+				});
 
-		// 403/404 = authorization pending, keep polling
-		if (pollResponse.status === 403 || pollResponse.status === 404) {
-			continue;
-		}
+				// 403/404 = authorization pending, keep polling
+				if (pollResponse.status === 403 || pollResponse.status === 404) {
+					return;
+				}
 
-		if (!pollResponse.ok) {
-			throw new AIError.OAuthError(`Device token polling failed: ${pollResponse.status}`, {
-				kind: "polling",
-				status: pollResponse.status,
-			});
-		}
+				if (!pollResponse.ok) {
+					throw new AIError.OAuthError(`Device token polling failed: ${pollResponse.status}`, {
+						kind: "polling",
+						status: pollResponse.status,
+					});
+				}
 
-		const pollData = (await pollResponse.json()) as {
-			authorization_code?: string;
-			code_verifier?: string;
-		};
+				const pollData = (await pollResponse.json()) as {
+					authorization_code?: string;
+					code_verifier?: string;
+				};
 
-		if (!pollData.authorization_code || !pollData.code_verifier) {
-			throw new AIError.OAuthError("Device token response missing authorization_code or code_verifier", {
-				kind: "validation",
-			});
-		}
+				if (!pollData.authorization_code || !pollData.code_verifier) {
+					throw new AIError.OAuthError("Device token response missing authorization_code or code_verifier", {
+						kind: "validation",
+					});
+				}
 
-		ctrl.onProgress?.("Exchanging authorization code for tokens…");
-		return exchangeCodeForToken(pollData.authorization_code, pollData.code_verifier, DEVICE_REDIRECT_URI);
+				ctrl.onProgress?.("Exchanging authorization code for tokens…");
+				return returning(
+					await exchangeCodeForToken(pollData.authorization_code, pollData.code_verifier, DEVICE_REDIRECT_URI),
+				);
+			},
+		);
+		if (walked) return walked.value;
 	}
 
 	throw new AIError.OAuthError("Device authorization timed out — user did not complete login in time", {

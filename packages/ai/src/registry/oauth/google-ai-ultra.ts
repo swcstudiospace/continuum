@@ -34,6 +34,7 @@ import {
 } from "./dpop";
 import { generatePKCE } from "./pkce";
 import type { OAuthController, OAuthCredentials } from "./types";
+import { type Returned, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const PROVIDER = "google-ai-ultra";
 // Desktop app client of the `stencil-omp` Google Cloud project, the one Google
@@ -243,46 +244,53 @@ export class GoogleTokenEndpoint {
 		let nonce = params.nonce;
 		let nonceRetried = false;
 		let clockRetried = false;
-		while (true) {
-			const proof = await signDpopProof(key, {
-				htm: "POST",
-				htu: GOOGLE_TOKEN_URL,
-				jti: randomDpopJti(),
-				nonce,
-				iat: this.#now(),
-			});
-			const response = await this.#post(
-				new URLSearchParams({
-					grant_type: "refresh_token",
-					refresh_token: params.refreshToken,
-					client_id: CLIENT_ID,
-					client_secret: CLIENT_SECRET,
-				}),
-				signal,
-				proof,
-			);
-			nonce = response.headers.get("DPoP-Nonce") ?? nonce;
-			if (response.ok) return { tokens: await this.#tokens(response, "token-refresh"), nonce };
+		return (
+			await unfoldAsync(async (): Promise<Returned<RefreshResult> | undefined> => {
+				const proof = await signDpopProof(key, {
+					htm: "POST",
+					htu: GOOGLE_TOKEN_URL,
+					jti: randomDpopJti(),
+					nonce,
+					iat: this.#now(),
+				});
+				const response = await this.#post(
+					new URLSearchParams({
+						grant_type: "refresh_token",
+						refresh_token: params.refreshToken,
+						client_id: CLIENT_ID,
+						client_secret: CLIENT_SECRET,
+					}),
+					signal,
+					proof,
+				);
+				nonce = response.headers.get("DPoP-Nonce") ?? nonce;
+				if (response.ok) return returning({ tokens: await this.#tokens(response, "token-refresh"), nonce });
 
-			const { code, description } = await readErrorCode(response);
-			if (response.status === 400 && code === "use_dpop_nonce" && nonce && !nonceRetried) {
-				nonceRetried = true;
-				continue;
-			}
-			const serverTime = Date.parse(response.headers.get("Date") ?? "");
-			if (response.status === 400 && code === "invalid_dpop_proof" && !clockRetried && Number.isFinite(serverTime)) {
-				clockRetried = true;
-				this.#clockOffsetS = Math.round((serverTime - Date.now()) / 1000);
-				continue;
-			}
-			const definitive = code !== undefined && DEAD_GRANT_CODES.includes(code);
-			throw new AIError.OAuthError(
-				definitive
-					? `Google sign-in ended (${description ?? code}); ${RELOGIN}`
-					: `Google token refresh failed (${response.status} ${description ?? code ?? ""})`,
-				{ kind: "token-refresh", provider: PROVIDER, status: response.status, code, definitive },
-			);
-		}
+				const { code, description } = await readErrorCode(response);
+				if (response.status === 400 && code === "use_dpop_nonce" && nonce && !nonceRetried) {
+					nonceRetried = true;
+					return;
+				}
+				const serverTime = Date.parse(response.headers.get("Date") ?? "");
+				if (
+					response.status === 400 &&
+					code === "invalid_dpop_proof" &&
+					!clockRetried &&
+					Number.isFinite(serverTime)
+				) {
+					clockRetried = true;
+					this.#clockOffsetS = Math.round((serverTime - Date.now()) / 1000);
+					return;
+				}
+				const definitive = code !== undefined && DEAD_GRANT_CODES.includes(code);
+				throw new AIError.OAuthError(
+					definitive
+						? `Google sign-in ended (${description ?? code}); ${RELOGIN}`
+						: `Google token refresh failed (${response.status} ${description ?? code ?? ""})`,
+					{ kind: "token-refresh", provider: PROVIDER, status: response.status, code, definitive },
+				);
+			})
+		).value;
 	}
 
 	/**

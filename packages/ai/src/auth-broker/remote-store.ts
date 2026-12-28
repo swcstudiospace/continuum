@@ -36,6 +36,19 @@ import type {
 	SnapshotResponse,
 	SnapshotStreamEvent,
 } from "./types";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first,
+	firstAsync,
+	forAwait,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 // Bound both the number of distinct session pins and the size of caller-supplied
 // keys/values; an evicted session falls back to normal credential selection.
@@ -85,14 +98,14 @@ interface ResolvedProviderPool {
 /** Copies `pool` so later caller mutation cannot widen it, normalizing both value forms. */
 function resolveAccountPool(pool: AuthBrokerAccountPool): ReadonlyMap<string, ResolvedProviderPool> {
 	const resolved = new Map<string, ResolvedProviderPool>();
-	for (const [provider, value] of pool) {
+	each(pool, ([provider, value]) => {
 		resolved.set(
 			provider,
 			"has" in value
 				? { accounts: new Set(value), apiKeys: true }
 				: { accounts: value.accounts && new Set(value.accounts), apiKeys: value.apiKeys ?? true },
 		);
-	}
+	});
 	return resolved;
 }
 
@@ -149,16 +162,30 @@ function credentialBlockSnapshotsEqual(
 	const leftBlocks = left ?? [];
 	const rightBlocks = right ?? [];
 	if (leftBlocks.length !== rightBlocks.length) return false;
-	for (let index = 0; index < leftBlocks.length; index += 1) {
-		const leftBlock = leftBlocks[index]!;
-		const rightBlock = rightBlocks[index]!;
-		if (
-			leftBlock.providerKey !== rightBlock.providerKey ||
-			leftBlock.blockScope !== rightBlock.blockScope ||
-			leftBlock.blockedUntilMs !== rightBlock.blockedUntilMs ||
-			leftBlock.updatedAtMs !== rightBlock.updatedAtMs
-		) {
-			return false;
+	{
+		let cursor = 0;
+		const spin = (index: number, budget: number): Returned<boolean> | Break | undefined => {
+			if (!(index < leftBlocks.length)) return BREAK;
+			const leftBlock = leftBlocks[index]!;
+			const rightBlock = rightBlocks[index]!;
+			if (
+				leftBlock.providerKey !== rightBlock.providerKey ||
+				leftBlock.blockScope !== rightBlock.blockScope ||
+				leftBlock.blockedUntilMs !== rightBlock.blockedUntilMs ||
+				leftBlock.updatedAtMs !== rightBlock.updatedAtMs
+			) {
+				return returning(false);
+			}
+
+			if (budget === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 	}
 	return true;
@@ -166,14 +193,22 @@ function credentialBlockSnapshotsEqual(
 
 function snapshotBlocksChanged(previous: readonly SnapshotEntry[], next: readonly SnapshotEntry[]): boolean {
 	const previousBlocksById = new Map<number, readonly CredentialBlockSnapshot[] | undefined>();
-	for (const entry of previous) previousBlocksById.set(entry.id, entry.blocks);
-	for (const entry of next) {
-		const previousBlocks = previousBlocksById.get(entry.id);
-		if (!credentialBlockSnapshotsEqual(previousBlocks, entry.blocks)) return true;
-		previousBlocksById.delete(entry.id);
+	each(previous, entry => {
+		previousBlocksById.set(entry.id, entry.blocks);
+	});
+	{
+		const walked1 = first(next, (entry): Returned<boolean> | undefined => {
+			const previousBlocks = previousBlocksById.get(entry.id);
+			if (!credentialBlockSnapshotsEqual(previousBlocks, entry.blocks)) return returning(true);
+			previousBlocksById.delete(entry.id);
+		});
+		if (walked1) return walked1.value;
 	}
-	for (const previousBlocks of previousBlocksById.values()) {
-		if (previousBlocks && previousBlocks.length > 0) return true;
+	{
+		const walked2 = first(previousBlocksById.values(), (previousBlocks): Returned<boolean> | undefined => {
+			if (previousBlocks && previousBlocks.length > 0) return returning(true);
+		});
+		if (walked2) return walked2.value;
 	}
 	return false;
 }
@@ -256,8 +291,8 @@ function usageOverlayKey(
 
 function mergeUsageReports(base: UsageReport, overlay: UsageReport): UsageReport {
 	const overlayLimitsById = new Map(overlay.limits.map(limit => [limit.id, limit]));
-	const limits = [];
-	for (const limit of base.limits) {
+	const limits: UsageReport["limits"] = [];
+	each(base.limits, limit => {
 		const replacement = overlayLimitsById.get(limit.id);
 		if (replacement) {
 			limits.push(replacement);
@@ -265,8 +300,10 @@ function mergeUsageReports(base: UsageReport, overlay: UsageReport): UsageReport
 		} else {
 			limits.push(limit);
 		}
-	}
-	for (const limit of overlayLimitsById.values()) limits.push(limit);
+	});
+	each(overlayLimitsById.values(), limit => {
+		limits.push(limit);
+	});
 	const overlayMetadata = (overlay.metadata ?? {}) as Record<string, unknown>;
 	return {
 		...base,
@@ -452,11 +489,11 @@ export class RemoteAuthCredentialStore implements AuthCredentialStore {
 		const previous = this.#credentialHashes;
 		const next = new Map<number, number | bigint>();
 		let changed = false;
-		for (const entry of this.#snapshot.credentials) {
+		each(this.#snapshot.credentials, entry => {
 			const hash = credentialContentHash(entry);
 			next.set(entry.id, hash);
 			if (previous.get(entry.id) !== hash) changed = true;
-		}
+		});
 		this.#credentialHashes = next;
 		this.#dirtyCredentialIds.clear();
 		if (changed || next.size !== previous.size) this.#credentialRevision += 1;
@@ -471,47 +508,47 @@ export class RemoteAuthCredentialStore implements AuthCredentialStore {
 		const dirty = this.#dirtyCredentialIds;
 		if (dirty.size === 0) return;
 		let changed = false;
-		for (const entry of this.#snapshot.credentials) {
-			if (!dirty.delete(entry.id)) continue;
+		first(this.#snapshot.credentials, entry => {
+			if (!dirty.delete(entry.id)) return;
 			const hash = credentialContentHash(entry);
 			if (this.#credentialHashes.get(entry.id) !== hash) {
 				this.#credentialHashes.set(entry.id, hash);
 				changed = true;
 			}
-			if (dirty.size === 0) break;
-		}
+			if (dirty.size === 0) return BREAK;
+		});
 		// Dirty ids no longer in the snapshot were removed.
-		for (const id of dirty) {
+		each(dirty, id => {
 			if (this.#credentialHashes.delete(id)) changed = true;
-		}
+		});
 		dirty.clear();
 		if (changed) this.#credentialRevision += 1;
 	}
 
 	#protectNewSnapshotBlocks(previous: readonly SnapshotEntry[], next: readonly SnapshotEntry[], nowMs: number): void {
 		const previousBlocksByKey = new Map<string, string>();
-		for (const entry of previous) {
-			for (const block of entry.blocks ?? []) {
+		each(previous, entry => {
+			each(entry.blocks ?? [], block => {
 				previousBlocksByKey.set(blockKey(entry.id, block), `${block.blockedUntilMs}\0${block.updatedAtMs ?? ""}`);
-			}
-		}
+			});
+		});
 		const activeKeys = new Set<string>();
-		for (const entry of next) {
-			for (const block of entry.blocks ?? []) {
+		each(next, entry => {
+			each(entry.blocks ?? [], block => {
 				const key = blockKey(entry.id, block);
 				activeKeys.add(key);
 				const signature = `${block.blockedUntilMs}\0${block.updatedAtMs ?? ""}`;
-				if (previousBlocksByKey.get(key) === signature) continue;
+				if (previousBlocksByKey.get(key) === signature) return;
 				const updatedAtMs = block.updatedAtMs ?? nowMs;
 				this.#credentialBlockReconcileAfter.set(
 					key,
 					Math.min(block.blockedUntilMs, updatedAtMs + CREDENTIAL_BLOCK_RECONCILE_DELAY_MS),
 				);
-			}
-		}
-		for (const key of this.#credentialBlockReconcileAfter.keys()) {
+			});
+		});
+		each(this.#credentialBlockReconcileAfter.keys(), key => {
 			if (!activeKeys.has(key)) this.#credentialBlockReconcileAfter.delete(key);
-		}
+		});
 	}
 
 	/**
@@ -529,11 +566,12 @@ export class RemoteAuthCredentialStore implements AuthCredentialStore {
 		// One long-poll before the next stream attempt; set when the stream
 		// path answers a 404 that is not the broker's own.
 		let pollBeforeStream = false;
-		while (!this.#closed && !this.#backgroundAbort.signal.aborted) {
+		await unfoldAsync(async () => {
+			if (!(!this.#closed && !this.#backgroundAbort.signal.aborted)) return BREAK;
 			if (this.#idleRemainingMs() <= 0) {
 				this.#activityWakeup ??= Promise.withResolvers<void>();
 				await this.#activityWakeup.promise;
-				continue;
+				return;
 			}
 			const watchdog = this.#startIdleWatchdog();
 			try {
@@ -542,12 +580,12 @@ export class RemoteAuthCredentialStore implements AuthCredentialStore {
 						await this.#consumeSnapshotStream(watchdog.signal);
 						backoffMs = BACKGROUND_BACKOFF_INITIAL_MS;
 					} catch (error) {
-						if (this.#closed || this.#backgroundAbort.signal.aborted) break;
-						if (watchdog.idled()) continue;
+						if (this.#closed || this.#backgroundAbort.signal.aborted) return BREAK;
+						if (watchdog.idled()) return;
 						if (error instanceof AIError.AuthBrokerStreamUnsupportedError) {
 							this.#streamingUnsupported = true;
 							logger.debug("auth-broker snapshot stream unsupported; falling back to long-poll");
-							continue;
+							return;
 						}
 						if (error instanceof AIError.AuthBrokerError && error.status === 404) {
 							// A proxy 404: transient while the broker restarts, or permanent
@@ -557,13 +595,13 @@ export class RemoteAuthCredentialStore implements AuthCredentialStore {
 							logger.debug("auth-broker snapshot stream not routed; long-polling once", {
 								error: String(error),
 							});
-							continue;
+							return;
 						}
 						logger.debug("auth-broker snapshot stream failed; backing off", { error: String(error) });
 						await this.#backoffWait(backoffMs);
 						backoffMs = Math.min(BACKGROUND_BACKOFF_MAX_MS, backoffMs * 2);
 					}
-					continue;
+					return;
 				}
 				pollBeforeStream = false;
 				try {
@@ -575,8 +613,8 @@ export class RemoteAuthCredentialStore implements AuthCredentialStore {
 					if (result.status === 200) this.#applySnapshot(result.snapshot, result.generation);
 					backoffMs = BACKGROUND_BACKOFF_INITIAL_MS;
 				} catch (error) {
-					if (this.#closed || this.#backgroundAbort.signal.aborted) break;
-					if (watchdog.idled()) continue;
+					if (this.#closed || this.#backgroundAbort.signal.aborted) return BREAK;
+					if (watchdog.idled()) return;
 					logger.debug("auth-broker background snapshot sync failed", { error: String(error) });
 					await this.#backoffWait(backoffMs);
 					backoffMs = Math.min(BACKGROUND_BACKOFF_MAX_MS, backoffMs * 2);
@@ -584,7 +622,7 @@ export class RemoteAuthCredentialStore implements AuthCredentialStore {
 			} finally {
 				watchdog.stop();
 			}
-		}
+		});
 	}
 
 	/** Record a foreground store use; wakes the parked background sync. */
@@ -652,11 +690,11 @@ export class RemoteAuthCredentialStore implements AuthCredentialStore {
 	async #consumeSnapshotStream(signal: AbortSignal): Promise<void> {
 		const iterator = this.#client.openSnapshotStream({ signal });
 		try {
-			for await (const event of iterator) {
-				if (this.#closed || signal.aborted) break;
+			await forAwait(iterator, async event => {
+				if (this.#closed || signal.aborted) return BREAK;
 				this.#streamingActive = true;
 				this.#applyStreamEvent(event);
-			}
+			});
 		} finally {
 			this.#streamingActive = false;
 		}
@@ -774,15 +812,15 @@ export class RemoteAuthCredentialStore implements AuthCredentialStore {
 	listAuthCredentials(provider?: string): StoredAuthCredential[] {
 		this.#noteActivity();
 		const out: StoredAuthCredential[] = [];
-		for (const entry of this.#snapshot.credentials) {
-			if (provider !== undefined && entry.provider !== provider) continue;
+		each(this.#snapshot.credentials, entry => {
+			if (provider !== undefined && entry.provider !== provider) return;
 			out.push({
 				id: entry.id,
 				provider: entry.provider,
 				credential: entry.credential as AuthCredential,
 				disabledCause: null,
 			});
-		}
+		});
 		return out;
 	}
 
@@ -809,10 +847,10 @@ export class RemoteAuthCredentialStore implements AuthCredentialStore {
 		const nowMs = Date.now();
 		const scopes = new Map<string, number>();
 		const entry = this.#snapshot.credentials.find(candidate => candidate.id === credentialId);
-		for (const block of entry?.blocks ?? []) {
-			if (block.providerKey !== providerKey || block.blockedUntilMs <= nowMs) continue;
+		each(entry?.blocks ?? [], block => {
+			if (block.providerKey !== providerKey || block.blockedUntilMs <= nowMs) return;
 			scopes.set(block.blockScope, block.blockedUntilMs);
-		}
+		});
 		return scopes;
 	}
 
@@ -828,10 +866,10 @@ export class RemoteAuthCredentialStore implements AuthCredentialStore {
 		const nowMs = Date.now();
 		const ids = new Set(credentialIds);
 		const blocks: StoredCredentialBlock[] = [];
-		for (const entry of this.#snapshot.credentials) {
-			if (!ids.has(entry.id) || !entry.blocks) continue;
-			for (const block of entry.blocks) {
-				if (block.blockedUntilMs <= nowMs) continue;
+		each(this.#snapshot.credentials, entry => {
+			if (!ids.has(entry.id) || !entry.blocks) return;
+			each(entry.blocks, block => {
+				if (block.blockedUntilMs <= nowMs) return;
 				blocks.push({
 					credentialId: entry.id,
 					providerKey: block.providerKey,
@@ -839,8 +877,8 @@ export class RemoteAuthCredentialStore implements AuthCredentialStore {
 					blockedUntilMs: block.blockedUntilMs,
 					updatedAtMs: block.updatedAtMs,
 				});
-			}
-		}
+			});
+		});
 		blocks.sort((a, b) => a.credentialId - b.credentialId || compareCredentialBlockSnapshots(a, b));
 		return blocks;
 	}
@@ -902,13 +940,13 @@ export class RemoteAuthCredentialStore implements AuthCredentialStore {
 
 	deleteCredentialBlocks(credentialId: number): void {
 		this.#noteActivity();
-		for (const key of this.#pendingCredentialBlocks.keys()) {
+		each(this.#pendingCredentialBlocks.keys(), key => {
 			if (key.startsWith(`${credentialId}\0`)) this.#pendingCredentialBlocks.delete(key);
-		}
+		});
 		this.#deleteSnapshotBlocks(credentialId);
-		for (const key of this.#credentialBlockReconcileAfter.keys()) {
+		each(this.#credentialBlockReconcileAfter.keys(), key => {
 			if (key.startsWith(`${credentialId}\0`)) this.#credentialBlockReconcileAfter.delete(key);
-		}
+		});
 		this.#invalidateUsageCache();
 		void this.#client
 			.deleteCredentialBlocks(credentialId)
@@ -925,15 +963,15 @@ export class RemoteAuthCredentialStore implements AuthCredentialStore {
 
 	cleanExpiredCredentialBlocks(nowMs: number): void {
 		this.#pruneExpiredCredentialBlocks(nowMs);
-		for (const [key, block] of this.#deletedCredentialBlocks) {
+		each(this.#deletedCredentialBlocks, ([key, block]) => {
 			if (block.blockedUntilMs <= nowMs) this.#deletedCredentialBlocks.delete(key);
-		}
-		for (const [key, block] of this.#pendingCredentialBlocks) {
+		});
+		each(this.#pendingCredentialBlocks, ([key, block]) => {
 			if (block.blockedUntilMs <= nowMs) this.#pendingCredentialBlocks.delete(key);
-		}
-		for (const [key, reconcileAfterMs] of this.#credentialBlockReconcileAfter) {
+		});
+		each(this.#credentialBlockReconcileAfter, ([key, reconcileAfterMs]) => {
 			if (reconcileAfterMs <= nowMs) this.#credentialBlockReconcileAfter.delete(key);
-		}
+		});
 	}
 
 	/**
@@ -943,11 +981,14 @@ export class RemoteAuthCredentialStore implements AuthCredentialStore {
 	 */
 	updateAuthCredential(id: number, credential: AuthCredential): void {
 		this.#noteActivity();
-		for (const entry of this.#snapshot.credentials) {
-			if (entry.id !== id) continue;
-			entry.credential = credential as typeof entry.credential;
-			this.#dirtyCredentialIds.add(id);
-			return;
+		{
+			const walked3 = first(this.#snapshot.credentials, entry => {
+				if (entry.id !== id) return;
+				entry.credential = credential as typeof entry.credential;
+				this.#dirtyCredentialIds.add(id);
+				return returning(undefined);
+			});
+			if (walked3) return walked3.value;
 		}
 	}
 
@@ -1037,7 +1078,7 @@ export class RemoteAuthCredentialStore implements AuthCredentialStore {
 	 */
 	async replaceAuthCredentials(provider: string, credentials: AuthCredential[]): Promise<StoredAuthCredential[]> {
 		const existing = this.listAuthCredentials(provider);
-		for (const entry of existing) {
+		await eachAsync(existing, async entry => {
 			try {
 				await this.#client.disableCredential(entry.id, "replaced by newer credential");
 			} catch (error) {
@@ -1047,16 +1088,16 @@ export class RemoteAuthCredentialStore implements AuthCredentialStore {
 					error: String(error),
 				});
 			}
-		}
+		});
 		// Snapshot reflects the disables before we add the new rows so a concurrent
 		// reader cannot momentarily see old + new together for the same provider.
 		this.#removeProviderEntries(provider);
 		let uploaded: AuthCredentialSnapshotEntry[] = [];
-		for (const credential of credentials) {
+		await eachAsync(credentials, async credential => {
 			const { entries } = await this.#client.uploadCredential(provider, credential);
 			this.#applyProviderEntries(provider, entries);
 			uploaded = entries;
-		}
+		});
 		await this.#confirmServed(provider, uploaded);
 		return this.listAuthCredentials(provider);
 	}
@@ -1068,7 +1109,7 @@ export class RemoteAuthCredentialStore implements AuthCredentialStore {
 	 */
 	async deleteAuthCredentials(provider: string, disabledCause: string): Promise<void> {
 		const existing = this.listAuthCredentials(provider);
-		for (const entry of existing) {
+		await eachAsync(existing, async entry => {
 			try {
 				await this.#client.disableCredential(entry.id, disabledCause);
 			} catch (error) {
@@ -1078,7 +1119,7 @@ export class RemoteAuthCredentialStore implements AuthCredentialStore {
 					error: String(error),
 				});
 			}
-		}
+		});
 		this.#removeProviderEntries(provider);
 		this.#maybeRefreshSnapshot("delete");
 	}
@@ -1112,18 +1153,20 @@ export class RemoteAuthCredentialStore implements AuthCredentialStore {
 		// the fresh set — preserving every other provider's rows in place.
 		const existingBlocks = new Map<number, readonly CredentialBlockSnapshot[] | undefined>();
 		const others: SnapshotEntry[] = [];
-		for (const entry of this.#snapshot.credentials) {
+		each(this.#snapshot.credentials, entry => {
 			if (entry.provider !== provider) {
 				others.push(entry);
-				continue;
+				return;
 			}
 			this.#dirtyCredentialIds.add(entry.id);
 			if (entry.blocks !== undefined) existingBlocks.set(entry.id, entry.blocks);
-		}
+		});
 		const incoming = entries
 			.filter(entry => isCredentialInAccountPool(entry, this.#accountPool))
 			.map(entry => credentialEntryWithBlocks(entry, existingBlocks.get(entry.id)));
-		for (const entry of incoming) this.#dirtyCredentialIds.add(entry.id);
+		each(incoming, entry => {
+			this.#dirtyCredentialIds.add(entry.id);
+		});
 		this.#snapshot = { ...this.#snapshot, credentials: [...others, ...incoming] };
 	}
 	#applyCredentialEntry(entry: AuthCredentialSnapshotEntry): boolean {
@@ -1147,10 +1190,10 @@ export class RemoteAuthCredentialStore implements AuthCredentialStore {
 
 	#removeProviderEntries(provider: string): void {
 		const next: SnapshotEntry[] = [];
-		for (const entry of this.#snapshot.credentials) {
+		each(this.#snapshot.credentials, entry => {
 			if (entry.provider === provider) this.#dirtyCredentialIds.add(entry.id);
 			else next.push(entry);
-		}
+		});
 		this.#snapshot = { ...this.#snapshot, credentials: next };
 	}
 
@@ -1207,17 +1250,17 @@ export class RemoteAuthCredentialStore implements AuthCredentialStore {
 		if (this.#pendingCredentialBlocks.size === 0) return [];
 		const pending: CredentialBlockSnapshot[] = [];
 		const prefix = `${entry.id}\0`;
-		for (const [key, block] of this.#pendingCredentialBlocks) {
-			if (!key.startsWith(prefix)) continue;
+		each(this.#pendingCredentialBlocks, ([key, block]) => {
+			if (!key.startsWith(prefix)) return;
 			const reported = entry.blocks?.find(
 				candidate => candidate.providerKey === block.providerKey && candidate.blockScope === block.blockScope,
 			);
 			if (block.blockedUntilMs <= nowMs || (reported && reported.blockedUntilMs >= block.blockedUntilMs)) {
 				this.#pendingCredentialBlocks.delete(key);
-				continue;
+				return;
 			}
 			pending.push(block);
-		}
+		});
 		return pending;
 	}
 
@@ -1315,10 +1358,17 @@ export class RemoteAuthCredentialStore implements AuthCredentialStore {
 		if (size > REMOTE_CACHE_MAX_CHARACTERS) return;
 		this.#cache.set(key, { value, expiresAtSec });
 		this.#cacheCharacters += size;
-		while (this.#cache.size > REMOTE_CACHE_MAX_ENTRIES || this.#cacheCharacters > REMOTE_CACHE_MAX_CHARACTERS) {
-			const oldest = this.#cache.keys().next().value;
-			if (oldest === undefined) break;
-			this.#deleteCache(oldest);
+		{
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(this.#cache.size > REMOTE_CACHE_MAX_ENTRIES || this.#cacheCharacters > REMOTE_CACHE_MAX_CHARACTERS))
+					return BREAK;
+				const oldest = this.#cache.keys().next().value;
+				if (oldest === undefined) return BREAK;
+				this.#deleteCache(oldest);
+
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
 		}
 	}
 
@@ -1331,26 +1381,26 @@ export class RemoteAuthCredentialStore implements AuthCredentialStore {
 
 	/** Drop all cache rows whose keys start with `prefix`, sparing keys that start with any of `except`. */
 	deleteCachePrefix(prefix: string, except?: readonly string[]): void {
-		for (const key of this.#cache.keys()) {
+		each(this.#cache.keys(), key => {
 			if (key.startsWith(prefix) && !except?.some(spared => key.startsWith(spared))) this.#deleteCache(key);
-		}
+		});
 	}
 
 	/** Keys of the unexpired cache rows that start with `prefix`. */
 	listCacheKeys(prefix: string): string[] {
 		const now = Date.now();
 		const keys: string[] = [];
-		for (const [key, entry] of this.#cache) {
+		each(this.#cache, ([key, entry]) => {
 			if (key.startsWith(prefix) && entry.expiresAtSec * 1000 > now) keys.push(key);
-		}
+		});
 		return keys;
 	}
 
 	cleanExpiredCache(): void {
 		const nowSec = Math.floor(Date.now() / 1000);
-		for (const [key, entry] of this.#cache) {
+		each(this.#cache, ([key, entry]) => {
 			if (entry.expiresAtSec <= nowSec) this.#deleteCache(key);
-		}
+		});
 	}
 
 	async invalidateUsageCache(provider?: string, signal?: AbortSignal): Promise<void> {
@@ -1393,9 +1443,9 @@ export class RemoteAuthCredentialStore implements AuthCredentialStore {
 		// Snapshot/block updates invalidate quota evidence, not a failed broker
 		// connection's cooldown. Keep the flight too: its completion will queue
 		// one current-generation successor instead of overlapping broker calls.
-		for (const [provider, cached] of this.#usageCache) {
+		each(this.#usageCache, ([provider, cached]) => {
 			if (cached.reports !== null) this.#usageCache.delete(provider);
-		}
+		});
 		this.#usageCacheEpoch += 1;
 	}
 
@@ -1533,12 +1583,12 @@ export class RemoteAuthCredentialStore implements AuthCredentialStore {
 		let lookup = this.#usageFilterLookup;
 		if (!lookup || lookup.snapshot !== this.#snapshot) {
 			const byProvider = new Map<Provider, OAuthCredential[]>();
-			for (const entry of this.#snapshot.credentials) {
-				if (entry.credential.type !== "oauth") continue;
+			each(this.#snapshot.credentials, entry => {
+				if (entry.credential.type !== "oauth") return;
 				const list = byProvider.get(entry.provider);
 				if (list) list.push(entry.credential);
 				else byProvider.set(entry.provider, [entry.credential]);
-			}
+			});
 			lookup = { snapshot: this.#snapshot, byProvider };
 			this.#usageFilterLookup = lookup;
 		}
@@ -1586,21 +1636,23 @@ export class RemoteAuthCredentialStore implements AuthCredentialStore {
 		);
 		if (overlays.length === 0) return reports;
 		const merged = [...reports];
-		for (const overlay of overlays) {
+		each(overlays, overlay => {
 			const matchIndex = findMatchingReportIndex(merged, overlay);
 			if (matchIndex === -1) {
 				merged.push(overlay);
 			} else {
 				merged[matchIndex] = mergeUsageReports(merged[matchIndex]!, overlay);
 			}
-		}
+		});
 		return merged;
 	}
 
 	#replaceBrokerUsageAccounts(entries: readonly SnapshotEntry[]): void {
 		this.#brokerUsageProviderByCredentialId.clear();
 		this.#brokerUsageAccountCounts.clear();
-		for (const entry of entries) this.#upsertBrokerUsageAccount(entry);
+		each(entries, entry => {
+			this.#upsertBrokerUsageAccount(entry);
+		});
 	}
 
 	#upsertBrokerUsageAccount(entry: Pick<SnapshotEntry, "id" | "provider">): void {
@@ -1627,7 +1679,9 @@ export class RemoteAuthCredentialStore implements AuthCredentialStore {
 	#maxBrokerUsageAccounts(provider?: Provider): number {
 		if (provider !== undefined) return this.#brokerUsageAccountCounts.get(provider) ?? 1;
 		let maximum = 1;
-		for (const count of this.#brokerUsageAccountCounts.values()) maximum = Math.max(maximum, count);
+		each(this.#brokerUsageAccountCounts.values(), count => {
+			maximum = Math.max(maximum, count);
+		});
 		return maximum;
 	}
 
@@ -1695,7 +1749,7 @@ export class RemoteAuthCredentialStore implements AuthCredentialStore {
 		if (this.#closed || this.#observedUsageUnsupported) return;
 		const relayed = client !== undefined;
 		const identity = client ?? { installId: getInstallId(), hostname: os.hostname(), app: getAppName() };
-		for (const entry of entries) {
+		each(entries, entry => {
 			const key = `${relayed}\u0000${identity.installId}\u0000${identity.app ?? ""}\u0000${entry.provider}\u0000${entry.model}`;
 			const pending = this.#observedUsage.get(key);
 			if (pending) {
@@ -1709,7 +1763,7 @@ export class RemoteAuthCredentialStore implements AuthCredentialStore {
 			} else {
 				this.#observedUsage.set(key, { client: identity, relayed, entry: { ...entry } });
 			}
-		}
+		});
 		if (this.#observedUsage.size > 0 && this.#observedUsageTimer === undefined) {
 			this.#observedUsageTimer = setTimeout(() => {
 				this.#observedUsageTimer = undefined;
@@ -1751,43 +1805,46 @@ export class RemoteAuthCredentialStore implements AuthCredentialStore {
 			string,
 			{ client: ClientUsageIdentity; relayed: boolean; entries: ObservedUsageEntry[] }
 		>();
-		for (const { client, relayed, entry } of batch) {
+		each(batch, ({ client, relayed, entry }) => {
 			const key = `${relayed}\u0000${client.installId}\u0000${client.app ?? ""}`;
 			const group = groups.get(key);
 			if (group) group.entries.push(entry);
 			else groups.set(key, { client, relayed, entries: [entry] });
-		}
-		for (const { client, relayed, entries } of groups.values()) {
-			try {
-				await this.#client.reportClientUsage(
-					{
-						installId: client.installId,
-						hostname: client.hostname,
-						app: client.app,
-						entries,
-					},
-					undefined,
-					{ relayed },
-				);
-			} catch (error) {
-				const status = error instanceof AIError.AuthBrokerError ? error.status : undefined;
-				// Only the broker's own 404 means the endpoint is missing; a proxy
-				// 404 (no route yet while the broker restarts) retries next flush.
-				const missingEndpoint =
-					error instanceof AIError.AuthBrokerError && error.status === 404 && isBrokerNoRouteBody(error.body);
-				if (status === 400 || missingEndpoint || status === 501) {
-					// Broker predates the endpoint or its request schema (or the store
-					// can't persist) — stop trying for the life of this process.
-					this.#observedUsageUnsupported = true;
-					logger.debug("auth-broker does not accept observed usage; reporting disabled", { status });
-					return;
+		});
+		{
+			const walked4 = await firstAsync(groups.values(), async ({ client, relayed, entries }) => {
+				try {
+					await this.#client.reportClientUsage(
+						{
+							installId: client.installId,
+							hostname: client.hostname,
+							app: client.app,
+							entries,
+						},
+						undefined,
+						{ relayed },
+					);
+				} catch (error) {
+					const status = error instanceof AIError.AuthBrokerError ? error.status : undefined;
+					// Only the broker's own 404 means the endpoint is missing; a proxy
+					// 404 (no route yet while the broker restarts) retries next flush.
+					const missingEndpoint =
+						error instanceof AIError.AuthBrokerError && error.status === 404 && isBrokerNoRouteBody(error.body);
+					if (status === 400 || missingEndpoint || status === 501) {
+						// Broker predates the endpoint or its request schema (or the store
+						// can't persist) — stop trying for the life of this process.
+						this.#observedUsageUnsupported = true;
+						logger.debug("auth-broker does not accept observed usage; reporting disabled", { status });
+						return returning(undefined);
+					}
+					logger.debug("auth-broker observed usage flush failed; retrying next flush", { error: String(error) });
+					// Merge the failed group back under the (possibly refilled) buffer so
+					// nothing is lost; bounded because entries are keyed per
+					// (identity, provider, model).
+					if (!this.#closed) this.recordObservedUsage(entries, relayed ? client : undefined);
 				}
-				logger.debug("auth-broker observed usage flush failed; retrying next flush", { error: String(error) });
-				// Merge the failed group back under the (possibly refilled) buffer so
-				// nothing is lost; bounded because entries are keyed per
-				// (identity, provider, model).
-				if (!this.#closed) this.recordObservedUsage(entries, relayed ? client : undefined);
-			}
+			});
+			if (walked4) return walked4.value;
 		}
 	}
 
@@ -1838,13 +1895,13 @@ function matchUsageReport(reports: UsageReport[], provider: Provider, credential
 	if (orgId) {
 		const sameOrg: UsageReport[] = [];
 		let sawReportOrg = false;
-		for (const report of all) {
+		each(all, report => {
 			const metaOrg = readMetadataString((report.metadata ?? {}) as Record<string, unknown>, "orgId");
 			if (metaOrg) {
 				sawReportOrg = true;
 				if (metaOrg.toLowerCase() === orgId) sameOrg.push(report);
 			}
-		}
+		});
 		// Org-attributed reports exist: the shared org is a GATE, not a match.
 		// Two Team members share the org id while drawing on per-user pools,
 		// so the credential's own base identity must still line up inside the
@@ -1854,8 +1911,11 @@ function matchUsageReport(reports: UsageReport[], provider: Provider, credential
 		// rather than mis-attributing another org's pool.
 		if (sawReportOrg) {
 			if (accountId || email || projectId) {
-				for (const report of sameOrg) {
-					if (reportMatchesIdentity(report, accountId, email, projectId)) return report;
+				{
+					const walked5 = first(sameOrg, (report): Returned<UsageReport | null> | undefined => {
+						if (reportMatchesIdentity(report, accountId, email, projectId)) return returning(report);
+					});
+					if (walked5) return walked5.value;
 				}
 				return null;
 			}
@@ -1882,8 +1942,11 @@ function matchUsageReport(reports: UsageReport[], provider: Provider, credential
 	) {
 		return candidates[0];
 	}
-	for (const report of candidates) {
-		if (reportMatchesIdentity(report, accountId, email, projectId)) return report;
+	{
+		const walked6 = first(candidates, (report): Returned<UsageReport | null> | undefined => {
+			if (reportMatchesIdentity(report, accountId, email, projectId)) return returning(report);
+		});
+		if (walked6) return walked6.value;
 	}
 	return null;
 }
@@ -1921,17 +1984,21 @@ function findMatchingReportIndex(reports: UsageReport[], overlay: UsageReport): 
 	if (overlayOrg) {
 		const sameOrg: { report: UsageReport; index: number }[] = [];
 		let sawReportOrg = false;
-		for (const candidate of all) {
+		each(all, candidate => {
 			const candidateOrg = readMetadataString((candidate.report.metadata ?? {}) as Record<string, unknown>, "orgId");
 			if (candidateOrg) {
 				sawReportOrg = true;
 				if (candidateOrg.toLowerCase() === overlayOrg) sameOrg.push(candidate);
 			}
-		}
+		});
 		if (sawReportOrg) {
 			if (accountId || email || projectId) {
-				for (const candidate of sameOrg) {
-					if (reportMatchesIdentity(candidate.report, accountId, email, projectId)) return candidate.index;
+				{
+					const walked7 = first(sameOrg, (candidate): Returned<number> | undefined => {
+						if (reportMatchesIdentity(candidate.report, accountId, email, projectId))
+							return returning(candidate.index);
+					});
+					if (walked7) return walked7.value;
 				}
 				return -1;
 			}
@@ -1952,8 +2019,11 @@ function findMatchingReportIndex(reports: UsageReport[], overlay: UsageReport): 
 	) {
 		return candidates[0]!.index;
 	}
-	for (const candidate of candidates) {
-		if (reportMatchesIdentity(candidate.report, accountId, email, projectId)) return candidate.index;
+	{
+		const walked8 = first(candidates, (candidate): Returned<number> | undefined => {
+			if (reportMatchesIdentity(candidate.report, accountId, email, projectId)) return returning(candidate.index);
+		});
+		if (walked8) return walked8.value;
 	}
 	return -1;
 }
@@ -1972,15 +2042,21 @@ function reportMatchesIdentity(
 	if (accountId) {
 		const metaAccount = readMetadataString(metadata, "accountId") ?? readMetadataString(metadata, "account_id");
 		if (metaAccount && metaAccount.toLowerCase() === accountId) return true;
-		for (const limit of report.limits) {
-			if (limit.scope.accountId?.trim().toLowerCase() === accountId) return true;
+		{
+			const walked9 = first(report.limits, (limit): Returned<boolean> | undefined => {
+				if (limit.scope.accountId?.trim().toLowerCase() === accountId) return returning(true);
+			});
+			if (walked9) return walked9.value;
 		}
 	}
 	if (projectId) {
 		const metaProject = readMetadataString(metadata, "projectId") ?? readMetadataString(metadata, "project_id");
 		if (metaProject && metaProject.toLowerCase() === projectId) return true;
-		for (const limit of report.limits) {
-			if (limit.scope.projectId?.trim().toLowerCase() === projectId) return true;
+		{
+			const walked10 = first(report.limits, (limit): Returned<boolean> | undefined => {
+				if (limit.scope.projectId?.trim().toLowerCase() === projectId) return returning(true);
+			});
+			if (walked10) return walked10.value;
 		}
 	}
 	return false;

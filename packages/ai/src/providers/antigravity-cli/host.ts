@@ -58,6 +58,7 @@ import {
 	transcriptDigest,
 } from "./reconcile";
 import type { StepWriter } from "./step-writer";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const AGENT_NAME = "bridge";
 const STARTUP_TIMEOUT_MS = 60_000;
@@ -301,7 +302,9 @@ export class AgyHost implements ProviderSessionState {
 	replayedDigests(): ReadonlySet<string> | undefined {
 		if (!this.#conversation || !this.#ledger) return undefined;
 		const digests = new Set<string>();
-		for (const entry of this.#ledger.entries) digests.add(entry.turnDigest ?? entry.digest);
+		each(this.#ledger.entries, entry => {
+			digests.add(entry.turnDigest ?? entry.digest);
+		});
 		return digests;
 	}
 
@@ -664,11 +667,11 @@ export class AgyHost implements ProviderSessionState {
 		if (this.#turn || this.#pending) this.#ledger = undefined;
 		this.#turn?.stopped.reject(new Error("Antigravity CLI turn stopped"));
 		this.#turn = undefined;
-		for (const turn of this.#turns) {
+		each(this.#turns, turn => {
 			const error = new Error("Antigravity CLI turn stopped");
 			turn.stopped.reject(error);
 			turn.response.reject(error);
-		}
+		});
 		this.#turns.clear();
 		const cancelled = errorOutput("Tool call cancelled: the host stopped this turn.");
 		this.#releasePending()?.settle(cancelled);
@@ -1038,15 +1041,17 @@ export class AgyHost implements ProviderSessionState {
 
 	/** Answer every queued sibling call; none of them ran. */
 	#dropQueued(output: McpToolOutput): void {
-		for (const call of this.#queued.splice(0)) {
+		each(this.#queued.splice(0), call => {
 			call.expiry.cancel();
 			call.settle(output);
-		}
+		});
 	}
 
 	/** A finished prompt owes no announcements; dropping them keeps one turn's misses from delaying the next. */
 	#resetAnnouncements(): void {
-		for (const waiter of this.#announcementWaiters) waiter.finish(false);
+		each(this.#announcementWaiters, waiter => {
+			waiter.finish(false);
+		});
 		this.#announced.clear();
 		this.#unannounced.clear();
 	}
@@ -1285,8 +1290,11 @@ function modelValues(options: SessionConfigOption[] | null | undefined): string[
  */
 function agyModelValue(model: Model, effort: string | undefined, advertised: string[] | undefined): string {
 	if (!advertised || advertised.includes(model.id)) return model.id;
-	for (const level of [effort, model.thinking?.defaultLevel]) {
-		if (level && advertised.includes(`${model.id}-${level}`)) return `${model.id}-${level}`;
+	{
+		const walked = first([effort, model.thinking?.defaultLevel], (level): Returned<string> | undefined => {
+			if (level && advertised.includes(`${model.id}-${level}`)) return returning(`${model.id}-${level}`);
+		});
+		if (walked) return walked.value;
 	}
 	return model.id;
 }

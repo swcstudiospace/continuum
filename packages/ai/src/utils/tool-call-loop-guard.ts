@@ -1,5 +1,6 @@
 import { INTENT_FIELD } from "@oh-my-pi/pi-wire";
 import type { AssistantMessage, ToolCall, ToolResultMessage } from "../types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const LEGACY_INTENT_FIELD = "__intent";
 const RESULT_SUMMARY_LIMIT = 200;
@@ -55,10 +56,10 @@ function canonicalizeToolCallValue(value: unknown): unknown {
 
 	const input = value as Record<string, unknown>;
 	const output: Record<string, unknown> = {};
-	for (const key of Object.keys(input).sort()) {
-		if (key === INTENT_FIELD || key === LEGACY_INTENT_FIELD) continue;
+	each(Object.keys(input).sort(), key => {
+		if (key === INTENT_FIELD || key === LEGACY_INTENT_FIELD) return;
 		output[key] = canonicalizeToolCallValue(input[key]);
-	}
+	});
 	return output;
 }
 
@@ -87,18 +88,18 @@ function normalizeToolCallValue(value: unknown, key?: string): unknown {
 
 	const input = value as Record<string, unknown>;
 	const output: Record<string, unknown> = {};
-	for (const key of Object.keys(input).sort()) {
-		if (key === INTENT_FIELD || key === LEGACY_INTENT_FIELD) continue;
+	each(Object.keys(input).sort(), key => {
+		if (key === INTENT_FIELD || key === LEGACY_INTENT_FIELD) return;
 		output[key] = normalizeToolCallValue(input[key], key);
-	}
+	});
 	return output;
 }
 
 function normalizeAssistantText(message: AssistantMessage): string {
 	const textParts: string[] = [];
-	for (const part of message.content) {
+	each(message.content, part => {
 		if (part.type === "text") textParts.push(part.text);
-	}
+	});
 	return textParts.join(" ").replace(/\s+/g, " ").trim();
 }
 
@@ -115,11 +116,11 @@ function summarizeToolResult(toolResults: readonly ToolResultMessage[], toolCall
 	if (!result) return "";
 
 	const textParts: string[] = [];
-	for (const block of result.content) {
+	each(result.content, block => {
 		if (block.type === "text") {
 			textParts.push(block.text);
 		}
-	}
+	});
 	return summarizeText(textParts.join("\n"), RESULT_SUMMARY_LIMIT);
 }
 

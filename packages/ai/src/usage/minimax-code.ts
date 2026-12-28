@@ -2,6 +2,7 @@ import { toNumber } from "@oh-my-pi/pi-catalog/utils";
 import type { UsageFetchContext, UsageFetchParams, UsageLimit, UsageProvider, UsageReport } from "../usage";
 import { isRecord } from "../utils";
 import { HOUR_MS, parsePositiveTimestamp, usageStatus } from "./shared";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const INTL_PROVIDER = "minimax-code";
 const INTL_BASE_URL = "https://api.minimax.io";
@@ -236,16 +237,16 @@ async function fetchMiniMaxCodeUsage(params: UsageFetchParams, ctx: UsageFetchCo
 		const limits: UsageLimit[] = [];
 		const models: string[] = [];
 		const unavailableModels: string[] = [];
-		for (const entry of payload.model_remains) {
+		each(payload.model_remains, entry => {
 			const bucket = parseBucket(entry);
-			if (!bucket) continue;
+			if (!bucket) return;
 			models.push(bucket.modelName);
 			if (isUnavailablePlan(bucket)) {
 				unavailableModels.push(bucket.modelName);
-				continue;
+				return;
 			}
 			limits.push(...buildBucketLimits(params.provider, bucket, accountId));
-		}
+		});
 		if (limits.length === 0) return null;
 
 		return {

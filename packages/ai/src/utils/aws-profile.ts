@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { $env } from "@oh-my-pi/pi-utils";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** INI sections with `profile ` / `sso-session ` prefixes normalized. */
 export type AwsIniFile = Record<string, Record<string, string>>;
@@ -9,9 +10,9 @@ export type AwsIniFile = Record<string, Record<string, string>>;
 export function parseAwsIni(text: string): AwsIniFile {
 	const out: AwsIniFile = {};
 	let current: Record<string, string> | null = null;
-	for (const rawLine of text.split(/\r?\n/)) {
+	each(text.split(/\r?\n/), rawLine => {
 		const line = rawLine.trim();
-		if (!line || line.startsWith("#") || line.startsWith(";")) continue;
+		if (!line || line.startsWith("#") || line.startsWith(";")) return;
 		if (line.startsWith("[") && line.endsWith("]")) {
 			let name = line.slice(1, -1).trim();
 			if (name.startsWith("profile ")) name = name.slice(8).trim();
@@ -22,13 +23,13 @@ export function parseAwsIni(text: string): AwsIniFile {
 				out[name] = section;
 			}
 			current = section;
-			continue;
+			return;
 		}
-		if (!current) continue;
+		if (!current) return;
 		const eq = line.indexOf("=");
-		if (eq === -1) continue;
+		if (eq === -1) return;
 		current[line.slice(0, eq).trim()] = line.slice(eq + 1).trim();
-	}
+	});
 	return out;
 }
 

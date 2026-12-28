@@ -6,6 +6,7 @@ import {
 	getRetryAfterMsFromHeaders,
 	type HeadersLike,
 } from "./utils/retry-after";
+import { type Returned, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Transient-failure retry for **oneshot** (non-agent-loop) completions.
@@ -167,83 +168,92 @@ export async function retryTransientCompletion(
 	const maxDelayMs = options?.maxDelayMs ?? DEFAULT_MAX_DELAY_MS;
 	const signal = options?.signal;
 
-	for (let attempt = 1; ; attempt++) {
-		let message: AssistantMessage | undefined;
-		let thrown: unknown;
-		try {
-			message = await run(attempt);
-			options?.onAttempt?.(message);
-			if (message.stopReason !== "error") return message;
-		} catch (error) {
-			thrown = error;
-		}
-		// A caller abort is never a transient failure — surface it immediately so
-		// cancellation stays responsive.
-		if (signal?.aborted) {
-			if (thrown !== undefined) throw thrown;
-			return message as AssistantMessage;
-		}
+	{
+		let attempt = 1;
+		return (
+			await unfoldAsync(async (): Promise<Returned<AssistantMessage> | undefined> => {
+				let message: AssistantMessage | undefined;
+				let thrown: unknown;
+				try {
+					message = await run(attempt);
+					options?.onAttempt?.(message);
+					if (message.stopReason !== "error") return returning(message);
+				} catch (error) {
+					thrown = error;
+				}
+				// A caller abort is never a transient failure — surface it immediately so
+				// cancellation stays responsive.
+				if (signal?.aborted) {
+					if (thrown !== undefined) throw thrown;
+					return returning(message as AssistantMessage);
+				}
 
-		const errorId =
-			thrown !== undefined ? AIError.classify(thrown) : AIError.classifyMessage(message as AssistantMessage);
-		if (AIError.is(errorId, AIError.Flag.Abort) || AIError.is(errorId, AIError.Flag.UserInterrupt)) {
-			if (thrown !== undefined) throw thrown;
-			return message as AssistantMessage;
-		}
-		const errorMessage =
-			thrown !== undefined
-				? thrown instanceof Error
-					? thrown.message
-					: String(thrown)
-				: ((message as AssistantMessage).errorMessage ?? "unknown error");
-		const errorStatus = thrown !== undefined ? AIError.status(thrown) : (message as AssistantMessage).errorStatus;
-		const lastAttempt = attempt >= maxAttempts;
-		if (lastAttempt || !isRetryableOneshotFailure(errorId, errorStatus, errorMessage)) {
-			if (thrown !== undefined) throw thrown;
-			return message as AssistantMessage;
-		}
+				const errorId =
+					thrown !== undefined ? AIError.classify(thrown) : AIError.classifyMessage(message as AssistantMessage);
+				if (AIError.is(errorId, AIError.Flag.Abort) || AIError.is(errorId, AIError.Flag.UserInterrupt)) {
+					if (thrown !== undefined) throw thrown;
+					return returning(message as AssistantMessage);
+				}
+				const errorMessage =
+					thrown !== undefined
+						? thrown instanceof Error
+							? thrown.message
+							: String(thrown)
+						: ((message as AssistantMessage).errorMessage ?? "unknown error");
+				const errorStatus =
+					thrown !== undefined ? AIError.status(thrown) : (message as AssistantMessage).errorStatus;
+				const lastAttempt = attempt >= maxAttempts;
+				if (lastAttempt || !isRetryableOneshotFailure(errorId, errorStatus, errorMessage)) {
+					if (thrown !== undefined) throw thrown;
+					return returning(message as AssistantMessage);
+				}
 
-		// Headers first: a real Anthropic 429/529 carries `retry-after` /
-		// `x-ratelimit-reset*` in the response, and the resolved AssistantMessage
-		// has none — the caller supplies them via `getResponseHeaders`. Thrown
-		// errors (e.g. AnthropicApiError) carry their own headers.
-		const headers: HeadersLike = thrown !== undefined ? getHeadersFromError(thrown) : options?.getResponseHeaders?.();
-		const headerHintMs = getRetryAfterMsFromHeaders(headers);
-		const extractedTextHintMs = extractProviderRetryHint(options?.provider, errorMessage, options?.baseUrl);
-		const suffixValue = RETRY_AFTER_MS_SUFFIX.exec(errorMessage)?.[1];
-		const parsedSuffixMs = suffixValue === undefined ? undefined : Number(suffixValue);
-		const suffixHintMs =
-			parsedSuffixMs !== undefined && Number.isFinite(parsedSuffixMs) && parsedSuffixMs > 0
-				? Math.ceil(parsedSuffixMs)
-				: undefined;
-		const textHintMs =
-			extractedTextHintMs === undefined && suffixHintMs === undefined
-				? undefined
-				: Math.max(extractedTextHintMs ?? 0, suffixHintMs ?? 0);
-		const hintMs =
-			headerHintMs === undefined && textHintMs === undefined
-				? undefined
-				: Math.max(headerHintMs ?? 0, textHintMs ?? 0);
-		// An over-cap hint means "come back much later"; parking a oneshot that
-		// long is worse than surfacing the failure to the caller.
-		if (hintMs !== undefined && hintMs > maxDelayMs) {
-			if (thrown !== undefined) throw thrown;
-			return message as AssistantMessage;
-		}
-		const backoff = backoffDelayMs(attempt, baseDelayMs);
-		const delayMs = Math.min(Math.max(hintMs ?? 0, backoff), maxDelayMs);
+				// Headers first: a real Anthropic 429/529 carries `retry-after` /
+				// `x-ratelimit-reset*` in the response, and the resolved AssistantMessage
+				// has none — the caller supplies them via `getResponseHeaders`. Thrown
+				// errors (e.g. AnthropicApiError) carry their own headers.
+				const headers: HeadersLike =
+					thrown !== undefined ? getHeadersFromError(thrown) : options?.getResponseHeaders?.();
+				const headerHintMs = getRetryAfterMsFromHeaders(headers);
+				const extractedTextHintMs = extractProviderRetryHint(options?.provider, errorMessage, options?.baseUrl);
+				const suffixValue = RETRY_AFTER_MS_SUFFIX.exec(errorMessage)?.[1];
+				const parsedSuffixMs = suffixValue === undefined ? undefined : Number(suffixValue);
+				const suffixHintMs =
+					parsedSuffixMs !== undefined && Number.isFinite(parsedSuffixMs) && parsedSuffixMs > 0
+						? Math.ceil(parsedSuffixMs)
+						: undefined;
+				const textHintMs =
+					extractedTextHintMs === undefined && suffixHintMs === undefined
+						? undefined
+						: Math.max(extractedTextHintMs ?? 0, suffixHintMs ?? 0);
+				const hintMs =
+					headerHintMs === undefined && textHintMs === undefined
+						? undefined
+						: Math.max(headerHintMs ?? 0, textHintMs ?? 0);
+				// An over-cap hint means "come back much later"; parking a oneshot that
+				// long is worse than surfacing the failure to the caller.
+				if (hintMs !== undefined && hintMs > maxDelayMs) {
+					if (thrown !== undefined) throw thrown;
+					return returning(message as AssistantMessage);
+				}
+				const backoff = backoffDelayMs(attempt, baseDelayMs);
+				const delayMs = Math.min(Math.max(hintMs ?? 0, backoff), maxDelayMs);
 
-		options?.onRetry?.({
-			attempt,
-			maxAttempts,
-			delayMs,
-			fromRetryHint: hintMs !== undefined && hintMs >= backoff,
-			errorMessage,
-			errorId,
-		});
-		// Aborting mid-backoff rejects with the caller's abort reason: a user
-		// cancel must stay a cancel, not get relabelled as the provider failure we
-		// happened to be waiting on.
-		await sleep(delayMs, signal);
+				options?.onRetry?.({
+					attempt,
+					maxAttempts,
+					delayMs,
+					fromRetryHint: hintMs !== undefined && hintMs >= backoff,
+					errorMessage,
+					errorId,
+				});
+				// Aborting mid-backoff rejects with the caller's abort reason: a user
+				// cancel must stay a cancel, not get relabelled as the provider failure we
+				// happened to be waiting on.
+				await sleep(delayMs, signal);
+
+				attempt++;
+			})
+		).value;
 	}
 }

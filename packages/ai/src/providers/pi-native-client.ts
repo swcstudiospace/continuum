@@ -38,6 +38,7 @@ import {
 } from "../utils/idle-iterator";
 import { notifyProviderResponse } from "../utils/provider-response";
 import { createInitialAssistantMessage } from "./assistant-stream";
+import { BREAK, each, first, forAwait, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 const PI_NATIVE_STREAM_IDLE_TIMEOUT_ERROR = "pi-native stream stalled while waiting for the next event";
 const PI_NATIVE_STREAM_FIRST_EVENT_TIMEOUT_ERROR = "pi-native stream timed out while waiting for the first event";
@@ -58,11 +59,11 @@ function isPiNativeProgressEvent(event: unknown): boolean {
 function buildWireOptions(model: Model<Api>, options: SimpleStreamOptions | undefined): Record<string, unknown> {
 	if (!options) return {};
 	const wire: Record<string, unknown> = {};
-	for (const k in options) {
-		if (!WIRE_OPTION_KEYS.has(k)) continue;
+	each(forInKeys(options), k => {
+		if (!WIRE_OPTION_KEYS.has(k)) return;
 		const v: unknown = Reflect.get(options, k);
 		if (v !== undefined) wire[k] = v;
-	}
+	});
 	if (wire.maxTokens !== undefined && !supportsOutputTokenLimit(model)) delete wire.maxTokens;
 	return wire;
 }
@@ -134,12 +135,12 @@ function buildHeaders(model: Model<Api>, apiKey: string | undefined): Record<str
 	};
 	if (apiKey) {
 		let authHeader = "Authorization";
-		for (const name in model.headers) {
+		first(forInKeys(model.headers), name => {
 			if (name.toLowerCase() === "authorization") {
 				authHeader = name;
-				break;
+				return BREAK;
 			}
-		}
+		});
 		if (!headers[authHeader]) headers[authHeader] = `Bearer ${apiKey}`;
 	}
 	return headers;
@@ -256,7 +257,7 @@ export function streamPiNative<TApi extends Api>(
 				isProgressItem: isPiNativeProgressEvent,
 			});
 			let sawTerminal = false;
-			for await (const frame of watchedSource) {
+			await forAwait(watchedSource, async frame => {
 				const event = isGatewayFailureFrame(frame) ? gatewayFailureEvent(model as Model<Api>, frame) : frame;
 				if (event.type === "done" || event.type === "error") sawTerminal = true;
 				stream.push(event);
@@ -264,7 +265,7 @@ export function streamPiNative<TApi extends Api>(
 				// pushes are silently dropped by the base class. We still iterate
 				// to drain any trailing bytes from the wire so the underlying TCP
 				// stream closes cleanly.
-			}
+			});
 
 			if (!sawTerminal) {
 				const aborted = abortTracker.wasCallerAbort();

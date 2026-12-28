@@ -25,6 +25,7 @@ import type {
 } from "../types";
 import { AssistantMessageEventStream } from "./event-stream";
 import { notifyProviderRetry, waitForRetry } from "./retry-wait";
+import { type Returned, BREAK, each, first, forAwait, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 export const MAX_EMPTY_COMPLETION_RETRIES = 2;
 export const EMPTY_COMPLETION_BASE_DELAY_MS = 500;
@@ -37,10 +38,13 @@ const NON_WHITESPACE_RE = /\S/;
  * — or one that only ever produced thinking — is the "empty response" failure.
  */
 export function hasVisibleAssistantContent(message: AssistantMessage): boolean {
-	for (const block of message.content) {
-		if (block.type === "image") return true;
-		if (block.type === "toolCall") return true;
-		if (block.type === "text" && NON_WHITESPACE_RE.test(block.text)) return true;
+	{
+		const walked = first(message.content, (block): Returned<boolean> | undefined => {
+			if (block.type === "image") return returning(true);
+			if (block.type === "toolCall") return returning(true);
+			if (block.type === "text" && NON_WHITESPACE_RE.test(block.text)) return returning(true);
+		});
+		if (walked) return walked.value;
 	}
 	return false;
 }
@@ -121,133 +125,140 @@ export function withReplaySafeStreamRetry<M extends Model<Api>, O extends Stream
 	void (async () => {
 		let emptyRetries = 0;
 		let providerErrorRetries = 0;
-		while (true) {
-			const buffered: AssistantMessageEvent[] = [];
-			let committed = options?.acceptEmptyResponse === true;
-			let terminal: AssistantMessageEvent | undefined;
-			const flush = (): void => {
-				for (const event of buffered) outer.push(event);
-				buffered.length = 0;
-			};
-			let inner: AssistantMessageEventStream;
-			try {
-				// The attempt factory can throw synchronously (e.g. a config error
-				// raised before it creates its stream); surface it on the outer stream
-				// rather than leaking an unhandled rejection that never settles.
-				inner = attempt(model, context, options);
-				for await (const event of inner) {
-					if (event.type === "done" || event.type === "error") {
-						terminal = event;
-						break;
-					}
-					if (!committed && !isMeaningfulCompletionEvent(event)) {
-						buffered.push(event);
-						continue;
-					}
-					committed = true;
-					flush();
-					outer.push(event);
-					if (outer.done) return;
-				}
-			} catch (error) {
-				flush();
-				outer.fail(error);
-				return;
-			}
-
-			const completedMessage = terminal?.type === "done" ? terminal.message : undefined;
-			const retryEmpty =
-				(typeof policy.retryEmptyCompletion === "function"
-					? policy.retryEmptyCompletion()
-					: policy.retryEmptyCompletion === true) &&
-				options?.acceptEmptyResponse !== true &&
-				!committed &&
-				completedMessage !== undefined &&
-				completedMessage.stopReason === "stop" &&
-				completedMessage.stopDetails?.type !== "pause_turn" &&
-				completedMessage.stopDetails?.type !== "compaction" &&
-				!completedMessage.errorMessage &&
-				(completedMessage.usage?.output ?? 0) <= 1 &&
-				!hasVisibleAssistantContent(completedMessage) &&
-				emptyRetries < MAX_EMPTY_COMPLETION_RETRIES;
-			const failedMessage = terminal?.type === "error" ? terminal.error : undefined;
-			const retryProviderError =
-				policy.retryProviderErrors === true &&
-				!committed &&
-				failedMessage?.stopReason === "error" &&
-				failedMessage.errorMessage !== undefined &&
-				providerErrorRetries < (policy.maxProviderErrorRetries ?? 0) &&
-				!transportExhaustedMessages.has(failedMessage) &&
-				AIError.isProviderRetryableError(
-					new FinalizedProviderStreamError(
-						failedMessage.errorMessage,
-						failedMessage.errorStatus,
-						failedMessage.errorId,
-					),
-				);
-
-			let delayMs: number | undefined;
-			if (retryEmpty) {
-				delayMs = EMPTY_COMPLETION_BASE_DELAY_MS * 2 ** emptyRetries;
-				emptyRetries++;
-			} else if (retryProviderError) {
-				delayMs = EMPTY_COMPLETION_BASE_DELAY_MS * 2 ** providerErrorRetries;
-				providerErrorRetries++;
-			}
-
-			if (delayMs !== undefined && !signal?.aborted) {
-				notifyProviderRetry(
-					options,
-					model,
-					retryEmpty
-						? {
-								attempt: emptyRetries,
-								maxAttempts: MAX_EMPTY_COMPLETION_RETRIES + 1,
-								reason: "empty completion",
-								delayMs,
-							}
-						: {
-								attempt: providerErrorRetries,
-								maxAttempts: (policy.maxProviderErrorRetries ?? 0) + 1,
-								status: failedMessage?.errorStatus,
-								reason: failedMessage?.errorMessage,
-								delayMs,
-							},
-				);
+		return (
+			await unfoldAsync(async () => {
+				const buffered: AssistantMessageEvent[] = [];
+				let committed = options?.acceptEmptyResponse === true;
+				let terminal: AssistantMessageEvent | undefined;
+				const flush = (): void => {
+					each(buffered, event => {
+						outer.push(event);
+					});
+					buffered.length = 0;
+				};
+				let inner: AssistantMessageEventStream;
 				try {
-					await waitForRetry(options?.providerRetryWait, delayMs, signal);
-				} catch (waitError) {
-					flush();
-					if (signal?.aborted) {
-						if (terminal) outer.push(terminal);
-					} else {
-						outer.fail(waitError);
+					// The attempt factory can throw synchronously (e.g. a config error
+					// raised before it creates its stream); surface it on the outer stream
+					// rather than leaking an unhandled rejection that never settles.
+					inner = attempt(model, context, options);
+					{
+						const walked1 = await forAwait(inner, async event => {
+							if (event.type === "done" || event.type === "error") {
+								terminal = event;
+								return BREAK;
+							}
+							if (!committed && !isMeaningfulCompletionEvent(event)) {
+								buffered.push(event);
+								return;
+							}
+							committed = true;
+							flush();
+							outer.push(event);
+							if (outer.done) return returning(undefined);
+						});
+						if (walked1 !== undefined && walked1 !== BREAK) return walked1;
 					}
+				} catch (error) {
+					flush();
+					outer.fail(error);
+					return returning(undefined);
+				}
+
+				const completedMessage = terminal?.type === "done" ? terminal.message : undefined;
+				const retryEmpty =
+					(typeof policy.retryEmptyCompletion === "function"
+						? policy.retryEmptyCompletion()
+						: policy.retryEmptyCompletion === true) &&
+					options?.acceptEmptyResponse !== true &&
+					!committed &&
+					completedMessage !== undefined &&
+					completedMessage.stopReason === "stop" &&
+					completedMessage.stopDetails?.type !== "pause_turn" &&
+					completedMessage.stopDetails?.type !== "compaction" &&
+					!completedMessage.errorMessage &&
+					(completedMessage.usage?.output ?? 0) <= 1 &&
+					!hasVisibleAssistantContent(completedMessage) &&
+					emptyRetries < MAX_EMPTY_COMPLETION_RETRIES;
+				const failedMessage = terminal?.type === "error" ? terminal.error : undefined;
+				const retryProviderError =
+					policy.retryProviderErrors === true &&
+					!committed &&
+					failedMessage?.stopReason === "error" &&
+					failedMessage.errorMessage !== undefined &&
+					providerErrorRetries < (policy.maxProviderErrorRetries ?? 0) &&
+					!transportExhaustedMessages.has(failedMessage) &&
+					AIError.isProviderRetryableError(
+						new FinalizedProviderStreamError(
+							failedMessage.errorMessage,
+							failedMessage.errorStatus,
+							failedMessage.errorId,
+						),
+					);
+
+				let delayMs: number | undefined;
+				if (retryEmpty) {
+					delayMs = EMPTY_COMPLETION_BASE_DELAY_MS * 2 ** emptyRetries;
+					emptyRetries++;
+				} else if (retryProviderError) {
+					delayMs = EMPTY_COMPLETION_BASE_DELAY_MS * 2 ** providerErrorRetries;
+					providerErrorRetries++;
+				}
+
+				if (delayMs !== undefined && !signal?.aborted) {
+					notifyProviderRetry(
+						options,
+						model,
+						retryEmpty
+							? {
+									attempt: emptyRetries,
+									maxAttempts: MAX_EMPTY_COMPLETION_RETRIES + 1,
+									reason: "empty completion",
+									delayMs,
+								}
+							: {
+									attempt: providerErrorRetries,
+									maxAttempts: (policy.maxProviderErrorRetries ?? 0) + 1,
+									status: failedMessage?.errorStatus,
+									reason: failedMessage?.errorMessage,
+									delayMs,
+								},
+					);
+					try {
+						await waitForRetry(options?.providerRetryWait, delayMs, signal);
+					} catch (waitError) {
+						flush();
+						if (signal?.aborted) {
+							if (terminal) outer.push(terminal);
+						} else {
+							outer.fail(waitError);
+						}
+						return returning(undefined);
+					}
+					// The discarded attempt reached the provider and may be billed; report it before replacing
+					// it. One that carried no token and no billing frame (a bare 429 or 5xx) billed nothing.
+					// Accounting never fails the request it accounts for.
+					const discarded = retryEmpty ? completedMessage : failedMessage;
+					try {
+						if (discarded && ((discarded.usage?.totalTokens ?? 0) > 0 || discarded.usage?.aiu !== undefined))
+							options?.onDiscardedAttempt?.(discarded, retryEmpty ? "empty-completion" : "provider-error");
+					} catch {}
 					return;
 				}
-				// The discarded attempt reached the provider and may be billed; report it before replacing
-				// it. One that carried no token and no billing frame (a bare 429 or 5xx) billed nothing.
-				// Accounting never fails the request it accounts for.
-				const discarded = retryEmpty ? completedMessage : failedMessage;
-				try {
-					if (discarded && ((discarded.usage?.totalTokens ?? 0) > 0 || discarded.usage?.aiu !== undefined))
-						options?.onDiscardedAttempt?.(discarded, retryEmpty ? "empty-completion" : "provider-error");
-				} catch {}
-				continue;
-			}
 
-			flush();
-			if (terminal) {
-				outer.push(terminal);
-			} else if (!outer.done) {
-				try {
-					outer.end(await inner.result());
-				} catch (error) {
-					outer.fail(error);
+				flush();
+				if (terminal) {
+					outer.push(terminal);
+				} else if (!outer.done) {
+					try {
+						outer.end(await inner.result());
+					} catch (error) {
+						outer.fail(error);
+					}
 				}
-			}
-			return;
-		}
+				return returning(undefined);
+			})
+		).value;
 	})();
 	return outer;
 }

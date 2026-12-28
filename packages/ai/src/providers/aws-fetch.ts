@@ -8,6 +8,7 @@
 import type { FetchImpl } from "../types";
 import { invalidateAwsCredentialCache, resolveAwsCredentials } from "./aws-credentials";
 import { signRequest } from "./aws-sigv4";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Endpoint and credential scope for {@link createAwsAuthenticatedFetch}. */
 export interface AwsFetchOptions {
@@ -37,7 +38,9 @@ async function requestBody(input: string | URL | Request, init?: RequestInit): P
 
 function mergedHeaders(input: string | URL | Request, init?: RequestInit): Headers {
 	const headers = new Headers(input instanceof Request ? input.headers : undefined);
-	for (const [name, value] of new Headers(init?.headers)) headers.set(name, value);
+	each(new Headers(init?.headers), ([name, value]) => {
+		headers.set(name, value);
+	});
 	return headers;
 }
 

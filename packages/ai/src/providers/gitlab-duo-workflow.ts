@@ -26,6 +26,18 @@ import { toolWireSchema } from "../utils/schema/wire";
 import chatmlHistoryNote from "./gitlab-duo-workflow-chatml-note.md" with { type: "text" };
 import { redactSensitiveCredentials } from "./transform-messages";
 import { createInitialAssistantMessage } from "./assistant-stream";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	firstAsync,
+	iterateAsync,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 export const GITLAB_DUO_WORKFLOW_PROVIDER_ID = "gitlab-duo-agent";
 export const GITLAB_DUO_WORKFLOW_API = "gitlab-duo-agent";
@@ -627,26 +639,40 @@ const GITLAB_DUO_WORKFLOW_TAG_PATTERNS = GITLAB_DUO_WORKFLOW_DANGEROUS_TAGS.map(
 function sanitizeGitLabDuoWorkflowFlowPrompt(prompt: string): string {
 	let text = prompt.toWellFormed();
 	const maxPasses = text.length + 2;
-	for (let pass = 0; pass < maxPasses; pass++) {
-		let next = text
-			// Unicode tag characters (U+E0000–U+E007F) and Variation Selectors Supplement (U+E0100–U+E01EF), as UTF-16 surrogate pairs.
-			.replace(/\uDB40[\uDC00-\uDC7F\uDD00-\uDDEF]/g, "")
-			.replace(/\\udb40\\ud[c-f][0-9a-f]{2}/gi, "")
-			.replace(/<!--[\s\S]*?-->/g, "")
-			.replace(/\\+u003c!--|<!--/gi, "&lt;!--");
-		if (/\[(?:\/\/|comment)\]:/i.test(next)) {
-			// A marker left mid-line still makes the service decode `\u003c` escapes; a
-			// zero-width space keeps it readable but out of the service's pattern.
-			next = next
-				.replace(GITLAB_DUO_WORKFLOW_MARKDOWN_COMMENT, "$1")
-				.replace(/\[(\/\/|comment)\]:/gi, "[$1]\u200b:");
+	{
+		let cursor = 0;
+		const spin = (pass: number, budget: number): Returned<string> | Break | undefined => {
+			if (!(pass < maxPasses)) return BREAK;
+			let next = text
+				// Unicode tag characters (U+E0000–U+E007F) and Variation Selectors Supplement (U+E0100–U+E01EF), as UTF-16 surrogate pairs.
+				.replace(/\uDB40[\uDC00-\uDC7F\uDD00-\uDDEF]/g, "")
+				.replace(/\\udb40\\ud[c-f][0-9a-f]{2}/gi, "")
+				.replace(/<!--[\s\S]*?-->/g, "")
+				.replace(/\\+u003c!--|<!--/gi, "&lt;!--");
+			if (/\[(?:\/\/|comment)\]:/i.test(next)) {
+				// A marker left mid-line still makes the service decode `\u003c` escapes; a
+				// zero-width space keeps it readable but out of the service's pattern.
+				next = next
+					.replace(GITLAB_DUO_WORKFLOW_MARKDOWN_COMMENT, "$1")
+					.replace(/\[(\/\/|comment)\]:/gi, "[$1]\u200b:");
+			}
+			each(GITLAB_DUO_WORKFLOW_TAG_PATTERNS, ({ tag, plain, escaped }) => {
+				next = next.replace(plain, (_m, slash: string) => `&lt;${slash}${tag}&gt;`);
+				next = next.replace(escaped, (_m, slash: string) => `&lt;${slash}${tag}&gt;`);
+			});
+			if (next === text) return returning(text);
+			text = next;
+
+			if (budget === 0) {
+				cursor = pass + 1;
+				return;
+			}
+			return spin(pass + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
-		for (const { tag, plain, escaped } of GITLAB_DUO_WORKFLOW_TAG_PATTERNS) {
-			next = next.replace(plain, (_m, slash: string) => `&lt;${slash}${tag}&gt;`);
-			next = next.replace(escaped, (_m, slash: string) => `&lt;${slash}${tag}&gt;`);
-		}
-		if (next === text) return text;
-		text = next;
 	}
 	throw new Error("GitLab Duo flow prompt sanitization did not converge");
 }
@@ -695,9 +721,23 @@ function findGitLabDuoWorkflowToolResultById(
 	messages: readonly Message[],
 	requestID: string,
 ): ToolResultMessage | undefined {
-	for (let index = messages.length - 1; index >= 0; index--) {
-		const message = messages[index];
-		if (message?.role === "toolResult" && message.toolCallId === requestID) return message;
+	{
+		let cursor2 = messages.length - 1;
+		const spin2 = (index: number, budget2: number): Returned<ToolResultMessage | undefined> | Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const message = messages[index];
+			if (message?.role === "toolResult" && message.toolCallId === requestID) return returning(message);
+
+			if (budget2 === 0) {
+				cursor2 = index - 1;
+				return;
+			}
+			return spin2(index - 1, budget2 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin2(cursor2, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
 	}
 	return undefined;
 }
@@ -711,10 +751,16 @@ function resolveGitLabDuoWorkflowActionBatch(
 	actions: readonly GitLabDuoWorkflowActionDescriptor[],
 ): { requestID: string; result: ToolResultMessage }[] | undefined {
 	const resolved: { requestID: string; result: ToolResultMessage }[] = [];
-	for (const action of actions) {
-		const result = findGitLabDuoWorkflowToolResultById(messages, action.requestID);
-		if (!result) return undefined;
-		resolved.push({ requestID: action.requestID, result });
+	{
+		const walked2 = firstKernel(
+			actions,
+			(action): Returned<{ requestID: string; result: ToolResultMessage }[] | undefined> | undefined => {
+				const result = findGitLabDuoWorkflowToolResultById(messages, action.requestID);
+				if (!result) return returning(undefined);
+				resolved.push({ requestID: action.requestID, result });
+			},
+		);
+		if (walked2) return walked2.value;
 	}
 	return resolved;
 }
@@ -733,17 +779,42 @@ function hasGitLabDuoWorkflowSteerAfterBatch(
 ): boolean {
 	let lastBatchResultIndex = -1;
 	const requestIds = new Set(batch.map(entry => entry.requestID));
-	for (let index = messages.length - 1; index >= 0; index--) {
-		const message = messages[index];
-		if (message?.role === "toolResult" && requestIds.has(message.toolCallId)) {
-			lastBatchResultIndex = index;
-			break;
-		}
+	{
+		let cursor3 = messages.length - 1;
+		const spin3 = (index: number, budget3: number): Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const message = messages[index];
+			if (message?.role === "toolResult" && requestIds.has(message.toolCallId)) {
+				lastBatchResultIndex = index;
+				return BREAK;
+			}
+
+			if (budget3 === 0) {
+				cursor3 = index - 1;
+				return;
+			}
+			return spin3(index - 1, budget3 - 1);
+		};
+		unfold(() => spin3(cursor3, 64));
 	}
 	if (lastBatchResultIndex < 0) return false;
-	for (let index = lastBatchResultIndex + 1; index < messages.length; index++) {
-		const role = messages[index]?.role;
-		if (role === "user" || role === "developer") return true;
+	{
+		let cursor4 = lastBatchResultIndex + 1;
+		const spin4 = (index: number, budget4: number): Returned<boolean> | Break | undefined => {
+			if (!(index < messages.length)) return BREAK;
+			const role = messages[index]?.role;
+			if (role === "user" || role === "developer") return returning(true);
+
+			if (budget4 === 0) {
+				cursor4 = index + 1;
+				return;
+			}
+			return spin4(index + 1, budget4 - 1);
+		};
+		{
+			const walked3 = unfold(() => spin4(cursor4, 64));
+			if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
+		}
 	}
 	return false;
 }
@@ -1369,129 +1440,134 @@ async function runGitLabDuoWorkflow(
 		startPayload = { ...startPayload, workflowID: workflowId };
 	};
 	try {
-		for (let attempt = 0; attempt < 12; attempt++) {
-			const ws = openGitLabDuoWorkflowSocket(workflowConnection.baseUrl ?? baseUrl, {
-				token: workflowConnection.token,
-				projectId: webSocketProjectId,
-				// Pass the resolved namespace/root even when no numeric project id is
-				// available (project path unresolved, or auto-discovery found none): the
-				// REST direct_access/create calls may be namespace- or path-scoped, but the
-				// socket must still route inside the selected namespace. Dropping them with
-				// the project left the socket scope-less and could route/fail outside it.
-				namespaceId: restNamespaceId,
-				rootNamespaceId: restNamespaceId,
-				selectedModelIdentifier,
-				workflowDefinition,
-				serviceEndpoint: workflowConnection.serviceEndpoint,
-				extraHeaders: workflowConnection.headers,
-				originBaseUrl: baseUrl,
-				webSocketFactory: options.webSocketFactory,
-			});
-			if (providerSessionState) {
-				// Capture the CURRENT workflow id (it is reassigned across timeout/step-limit/
-				// retry restarts) so a later session-dispose stops the right workflow.
-				const stopWorkflowId = workflowId;
-				providerSessionState.active = {
-					workflowId,
-					startPayload,
-					ws,
-					stop: () => {
-						void stopGitLabDuoWorkflow(fetchImpl, baseUrl, apiKey, stopWorkflowId);
-					},
-				};
-			}
-			lastSocketResult = await runGitLabDuoWorkflowSocket(ws, startPayload, state, options);
-			if (lastSocketResult === "approval") {
-				startPayload = buildGitLabDuoWorkflowApprovalStartRequest(startPayload);
-				state.lastApprovalStatus = undefined;
-				continue;
-			}
-			// A silent half-open socket (no frame within the idle window) leaves the
-			// remote workflow stuck. Same-id reconnect is NOT recoverable on an inline
-			// flow: a second connection re-compiles the flow from the live `flowConfig`
-			// and the LangGraph checkpoint replay rejects the rebuilt graph topology
-			// (server-side FAILED, agent never runs — verified live). So recover the
-			// same way step_limit does: stop the dead workflow and create a FRESH one
-			// (status CREATED → START branch, no checkpoint replay), then reopen the
-			// socket. The accumulated conversation replays through the goal transcript.
-			// Bounded to a single retry so a persistently dead endpoint can't loop on quota.
-			if (lastSocketResult === "timeout" && !timeoutReconnected) {
-				timeoutReconnected = true;
-				traceGitLabDuoWorkflow("websocket.idle_restart", { workflowId });
-				await restartOnFreshWorkflow();
-				continue;
-			}
-			// The server caps each workflow at a fixed step (graph-recursion) limit.
-			// A long but healthy OMP tool-call loop legitimately overruns it; that is
-			// not a real failure. Stop the exhausted run and create a FRESH workflow
-			// (a new id resets the step budget — unlike the timeout case, resending on
-			// the same id would not), then reopen the socket. The conversation so far
-			// (assistant text + tool results accumulated in `context`) replays through
-			// the goal envelope, so the new workflow continues where it left off; the
-			// checkpoint dedupe drops any re-sent ui_chat_log entries. Bounded so a
-			// task that perpetually overruns degrades to a graceful stop, not a quota
-			// sink.
-			if (lastSocketResult === "step_limit" && stepLimitRestarts < GITLAB_DUO_WORKFLOW_MAX_STEP_LIMIT_RESTARTS) {
-				stepLimitRestarts++;
-				state.stepLimitRequested = false;
-				traceGitLabDuoWorkflow("websocket.step_limit_restart", { workflowId, restart: stepLimitRestarts });
-				await restartOnFreshWorkflow();
-				continue;
-			}
-			// The server emitted a fresh tool-call boundary whose `ui_chat_log` total did
-			// not advance past the previous boundary of this workflow — the server-side
-			// turn stopped progressing (captured live: total pinned while the model
-			// repeated one tool call). Recover exactly like step_limit: stop the stalled
-			// workflow and create a FRESH one (a new id with no checkpoint replay), then
-			// reopen the socket. The conversation replays through the goal transcript,
-			// rebuilt from the agent loop's intact `context.messages`, so no in-flight
-			// tool result is lost. Bounded so a persistently stalling endpoint degrades to
-			// a surfaced result instead of looping on quota.
-			if (lastSocketResult === "stalled" && stallRestarts < GITLAB_DUO_WORKFLOW_MAX_STALL_RESTARTS) {
-				stallRestarts++;
-				state.stalledRequested = false;
-				traceGitLabDuoWorkflow("websocket.stall_restart", { workflowId, restart: stallRestarts });
-				await restartOnFreshWorkflow();
-				continue;
-			}
-			// The server returned its de-identified catch-all FAILED — a wrapper over a
-			// transient upstream fault (model 5xx, AgentStuckError, …). Retry on a FRESH
-			// workflow exactly like step_limit (same-id reconnect is broken on inline
-			// flows): the conversation replays through the goal transcript. Bounded low
-			// so a deterministic failure surfaces instead of looping on quota.
-			if (
-				lastSocketResult === "retryable_error" &&
-				genericErrorRetries < GITLAB_DUO_WORKFLOW_MAX_GENERIC_ERROR_RETRIES
-			) {
-				genericErrorRetries++;
-				state.retryableErrorRequested = false;
-				// Clear the stashed message: it only surfaces if the retry also fails.
-				state.output.errorMessage = undefined;
-				traceGitLabDuoWorkflow("websocket.generic_error_retry", { workflowId, retry: genericErrorRetries });
-				await restartOnFreshWorkflow();
-				continue;
-			}
-			// A retryable error that exhausted its retries must surface as a real error;
-			// the FAILED branch suppressed the error event expecting a retry, so emit it
-			// now before falling through to the terminal break.
-			if (lastSocketResult === "retryable_error" && !state.stream.done) {
-				state.output.stopReason = "error";
-				// An oversized goal that exhausted its retry is almost certainly failing on
-				// the byte size, not a transient fault — surface it as a context-overflow so
-				// the session auto-compacts instead of hard-failing.
-				if (state.goalOverflowMessage) state.output.errorMessage = state.goalOverflowMessage;
-				state.stream.push({ type: "error", reason: "error", error: state.output });
-			}
-			// A stall that exhausted its fresh-workflow restarts is a persistent failure to
-			// progress; surface it as a real error so the run does not stop silently.
-			if (lastSocketResult === "stalled" && !state.stream.done) {
-				state.output.stopReason = "error";
-				state.output.errorMessage =
-					state.goalOverflowMessage ?? state.output.errorMessage ?? GITLAB_DUO_WORKFLOW_STALL_ERROR_MESSAGE;
-				state.stream.push({ type: "error", reason: "error", error: state.output });
-			}
-			break;
-		}
+		await iterateAsync(
+			0 as number,
+			attempt => attempt < 12,
+			attempt => attempt + 1,
+			async () => {
+				const ws = openGitLabDuoWorkflowSocket(workflowConnection.baseUrl ?? baseUrl, {
+					token: workflowConnection.token,
+					projectId: webSocketProjectId,
+					// Pass the resolved namespace/root even when no numeric project id is
+					// available (project path unresolved, or auto-discovery found none): the
+					// REST direct_access/create calls may be namespace- or path-scoped, but the
+					// socket must still route inside the selected namespace. Dropping them with
+					// the project left the socket scope-less and could route/fail outside it.
+					namespaceId: restNamespaceId,
+					rootNamespaceId: restNamespaceId,
+					selectedModelIdentifier,
+					workflowDefinition,
+					serviceEndpoint: workflowConnection.serviceEndpoint,
+					extraHeaders: workflowConnection.headers,
+					originBaseUrl: baseUrl,
+					webSocketFactory: options.webSocketFactory,
+				});
+				if (providerSessionState) {
+					// Capture the CURRENT workflow id (it is reassigned across timeout/step-limit/
+					// retry restarts) so a later session-dispose stops the right workflow.
+					const stopWorkflowId = workflowId;
+					providerSessionState.active = {
+						workflowId,
+						startPayload,
+						ws,
+						stop: () => {
+							void stopGitLabDuoWorkflow(fetchImpl, baseUrl, apiKey, stopWorkflowId);
+						},
+					};
+				}
+				lastSocketResult = await runGitLabDuoWorkflowSocket(ws, startPayload, state, options);
+				if (lastSocketResult === "approval") {
+					startPayload = buildGitLabDuoWorkflowApprovalStartRequest(startPayload);
+					state.lastApprovalStatus = undefined;
+					return;
+				}
+				// A silent half-open socket (no frame within the idle window) leaves the
+				// remote workflow stuck. Same-id reconnect is NOT recoverable on an inline
+				// flow: a second connection re-compiles the flow from the live `flowConfig`
+				// and the LangGraph checkpoint replay rejects the rebuilt graph topology
+				// (server-side FAILED, agent never runs — verified live). So recover the
+				// same way step_limit does: stop the dead workflow and create a FRESH one
+				// (status CREATED → START branch, no checkpoint replay), then reopen the
+				// socket. The accumulated conversation replays through the goal transcript.
+				// Bounded to a single retry so a persistently dead endpoint can't loop on quota.
+				if (lastSocketResult === "timeout" && !timeoutReconnected) {
+					timeoutReconnected = true;
+					traceGitLabDuoWorkflow("websocket.idle_restart", { workflowId });
+					await restartOnFreshWorkflow();
+					return;
+				}
+				// The server caps each workflow at a fixed step (graph-recursion) limit.
+				// A long but healthy OMP tool-call loop legitimately overruns it; that is
+				// not a real failure. Stop the exhausted run and create a FRESH workflow
+				// (a new id resets the step budget — unlike the timeout case, resending on
+				// the same id would not), then reopen the socket. The conversation so far
+				// (assistant text + tool results accumulated in `context`) replays through
+				// the goal envelope, so the new workflow continues where it left off; the
+				// checkpoint dedupe drops any re-sent ui_chat_log entries. Bounded so a
+				// task that perpetually overruns degrades to a graceful stop, not a quota
+				// sink.
+				if (lastSocketResult === "step_limit" && stepLimitRestarts < GITLAB_DUO_WORKFLOW_MAX_STEP_LIMIT_RESTARTS) {
+					stepLimitRestarts++;
+					state.stepLimitRequested = false;
+					traceGitLabDuoWorkflow("websocket.step_limit_restart", { workflowId, restart: stepLimitRestarts });
+					await restartOnFreshWorkflow();
+					return;
+				}
+				// The server emitted a fresh tool-call boundary whose `ui_chat_log` total did
+				// not advance past the previous boundary of this workflow — the server-side
+				// turn stopped progressing (captured live: total pinned while the model
+				// repeated one tool call). Recover exactly like step_limit: stop the stalled
+				// workflow and create a FRESH one (a new id with no checkpoint replay), then
+				// reopen the socket. The conversation replays through the goal transcript,
+				// rebuilt from the agent loop's intact `context.messages`, so no in-flight
+				// tool result is lost. Bounded so a persistently stalling endpoint degrades to
+				// a surfaced result instead of looping on quota.
+				if (lastSocketResult === "stalled" && stallRestarts < GITLAB_DUO_WORKFLOW_MAX_STALL_RESTARTS) {
+					stallRestarts++;
+					state.stalledRequested = false;
+					traceGitLabDuoWorkflow("websocket.stall_restart", { workflowId, restart: stallRestarts });
+					await restartOnFreshWorkflow();
+					return;
+				}
+				// The server returned its de-identified catch-all FAILED — a wrapper over a
+				// transient upstream fault (model 5xx, AgentStuckError, …). Retry on a FRESH
+				// workflow exactly like step_limit (same-id reconnect is broken on inline
+				// flows): the conversation replays through the goal transcript. Bounded low
+				// so a deterministic failure surfaces instead of looping on quota.
+				if (
+					lastSocketResult === "retryable_error" &&
+					genericErrorRetries < GITLAB_DUO_WORKFLOW_MAX_GENERIC_ERROR_RETRIES
+				) {
+					genericErrorRetries++;
+					state.retryableErrorRequested = false;
+					// Clear the stashed message: it only surfaces if the retry also fails.
+					state.output.errorMessage = undefined;
+					traceGitLabDuoWorkflow("websocket.generic_error_retry", { workflowId, retry: genericErrorRetries });
+					await restartOnFreshWorkflow();
+					return;
+				}
+				// A retryable error that exhausted its retries must surface as a real error;
+				// the FAILED branch suppressed the error event expecting a retry, so emit it
+				// now before falling through to the terminal break.
+				if (lastSocketResult === "retryable_error" && !state.stream.done) {
+					state.output.stopReason = "error";
+					// An oversized goal that exhausted its retry is almost certainly failing on
+					// the byte size, not a transient fault — surface it as a context-overflow so
+					// the session auto-compacts instead of hard-failing.
+					if (state.goalOverflowMessage) state.output.errorMessage = state.goalOverflowMessage;
+					state.stream.push({ type: "error", reason: "error", error: state.output });
+				}
+				// A stall that exhausted its fresh-workflow restarts is a persistent failure to
+				// progress; surface it as a real error so the run does not stop silently.
+				if (lastSocketResult === "stalled" && !state.stream.done) {
+					state.output.stopReason = "error";
+					state.output.errorMessage =
+						state.goalOverflowMessage ?? state.output.errorMessage ?? GITLAB_DUO_WORKFLOW_STALL_ERROR_MESSAGE;
+					state.stream.push({ type: "error", reason: "error", error: state.output });
+				}
+				return BREAK;
+			},
+		);
 		settledNormally = true;
 		finalizeGitLabDuoWorkflowResumeResult(state, providerSessionState, lastSocketResult);
 	} finally {
@@ -1629,26 +1705,32 @@ async function discoverGitLabDuoWorkflowProject(
 		`/api/v4/groups/${encodeURIComponent(restNamespaceId)}/projects?include_subgroups=true&${query}`,
 		`/api/v4/projects?membership=true&${query}`,
 	];
-	for (const endpoint of endpoints) {
-		try {
-			const response = await fetchImpl(gitLabApiUrl(baseUrl, endpoint), {
-				method: "GET",
-				headers: {
-					Authorization: `Bearer ${apiKey}`,
-					"content-type": "application/json",
-				},
-				signal: gitLabDuoWorkflowRestSignal(signal),
-			});
-			if (!response.ok) continue;
-			const payload: unknown = await response.json();
-			const first = Array.isArray(payload) ? payload[0] : undefined;
-			const id = getRecordString(first, "id");
-			const path = getRecordString(first, "path_with_namespace");
-			if (id && path) return { id, path };
-		} catch {
-			// Timeout/abort on one endpoint: fall through to the next fallback rather than
-			// aborting discovery. Each endpoint gets its own fresh REST budget.
-		}
+	{
+		const walked4 = await firstAsync(
+			endpoints,
+			async (endpoint): Promise<Returned<GitLabDuoWorkflowDiscoveredProject | undefined> | undefined> => {
+				try {
+					const response = await fetchImpl(gitLabApiUrl(baseUrl, endpoint), {
+						method: "GET",
+						headers: {
+							Authorization: `Bearer ${apiKey}`,
+							"content-type": "application/json",
+						},
+						signal: gitLabDuoWorkflowRestSignal(signal),
+					});
+					if (!response.ok) return;
+					const payload: unknown = await response.json();
+					const first = Array.isArray(payload) ? payload[0] : undefined;
+					const id = getRecordString(first, "id");
+					const path = getRecordString(first, "path_with_namespace");
+					if (id && path) return returning({ id, path });
+				} catch {
+					// Timeout/abort on one endpoint: fall through to the next fallback rather than
+					// aborting discovery. Each endpoint gets its own fresh REST budget.
+				}
+			},
+		);
+		if (walked4) return walked4.value;
 	}
 	return undefined;
 }
@@ -2017,36 +2099,40 @@ export function runGitLabDuoWorkflowSocket(
 		void (async () => {
 			if (active) active.paused = true;
 			const pending: unknown[] = [...replayMessages];
-			while (!settled) {
-				if (pending.length === 0) {
+			{
+				const walked5 = await unfoldAsync(async () => {
+					if (settled) return BREAK;
+					if (pending.length === 0) {
+						if (active?.pauseBuffer && active.pauseBuffer.length > 0) {
+							pending.push(...active.pauseBuffer);
+							active.pauseBuffer = [];
+							return;
+						}
+						// Replay queue fully drained and no buffered frames remain.
+						return BREAK;
+					}
+					const data = pending.shift();
+					let result: GitLabDuoWorkflowMessageResult;
+					try {
+						result = await handleGitLabDuoWorkflowSocketMessage(data, state);
+					} catch (error) {
+						settle("closed", error);
+						return returning(undefined);
+					}
+					if (!handleSocketResult(result, data, pending)) {
+						// An `action` result stops the replay loop to hand the tool call back
+						// to OMP. Clear the pause flag first: the live `onmessage` handler must
+						// process the resume continuation directly instead of buffering it
+						// (a buffered continuation would idle the turn until timeout).
+						if (active) active.paused = false;
+						return returning(undefined);
+					}
 					if (active?.pauseBuffer && active.pauseBuffer.length > 0) {
 						pending.push(...active.pauseBuffer);
 						active.pauseBuffer = [];
-						continue;
 					}
-					// Replay queue fully drained and no buffered frames remain.
-					break;
-				}
-				const data = pending.shift();
-				let result: GitLabDuoWorkflowMessageResult;
-				try {
-					result = await handleGitLabDuoWorkflowSocketMessage(data, state);
-				} catch (error) {
-					settle("closed", error);
-					return;
-				}
-				if (!handleSocketResult(result, data, pending)) {
-					// An `action` result stops the replay loop to hand the tool call back
-					// to OMP. Clear the pause flag first: the live `onmessage` handler must
-					// process the resume continuation directly instead of buffering it
-					// (a buffered continuation would idle the turn until timeout).
-					if (active) active.paused = false;
-					return;
-				}
-				if (active?.pauseBuffer && active.pauseBuffer.length > 0) {
-					pending.push(...active.pauseBuffer);
-					active.pauseBuffer = [];
-				}
+				});
+				if (walked5 !== undefined && walked5 !== BREAK) return walked5.value;
 			}
 			if (!settled && active) active.paused = false;
 		})();
@@ -2057,9 +2143,9 @@ export function runGitLabDuoWorkflowSocket(
 		// inline flow only ever has one.) DWS matches it by requestID to the awaiting
 		// outbox future and the workflow continues on the same connection.
 		const responses = Array.isArray(resumeResponse) ? resumeResponse : [resumeResponse];
-		for (const response of responses) {
+		each(responses, response => {
 			ws.send(JSON.stringify(response));
-		}
+		});
 	} else {
 		ws.onopen = () => {
 			traceGitLabDuoWorkflow("websocket.open", {
@@ -2327,61 +2413,64 @@ function emitGitLabDuoWorkflowCheckpoint(
 	// LATER turn (after an extra boundary), so its signature differs and it still
 	// emits — repeated assistant output across turns is no longer swallowed.
 	let turnIndex = 0;
-	for (const entry of checkpoint.entries) {
-		if (entry.kind === "boundary") {
-			if (deltaThisCheckpoint && state.providerSessionState?.active) {
-				state.pauseRequested = true;
+	{
+		const walked6 = firstKernel(checkpoint.entries, entry => {
+			if (entry.kind === "boundary") {
+				if (deltaThisCheckpoint && state.providerSessionState?.active) {
+					state.pauseRequested = true;
+					return returning(undefined);
+				}
+				endGitLabDuoWorkflowText(state);
+				endGitLabDuoWorkflowThinking(state);
+				turnIndex += 1;
 				return;
 			}
-			endGitLabDuoWorkflowText(state);
-			endGitLabDuoWorkflowThinking(state);
-			turnIndex += 1;
-			continue;
-		}
 
-		const contentByKey = state.checkpointAgentContentByKey ?? {};
-		const contentSignatures = state.checkpointAgentContentSignatures ?? {};
-		const previousContent = contentByKey[entry.messageKey];
-		// Keyed by a content hash: every frame is a full snapshot, so keying on the
-		// text itself kept two copies of each message prefix seen per stream.
-		const contentHash = Bun.hash(entry.content).toString(36);
-		const contentSignature = `${turnIndex}\u0000${entry.kind}\u0000${contentHash}`;
-		const contentOnlySignature = `${turnIndex}\u0000content\u0000${contentHash}`;
-		const duplicateContent =
-			previousContent === undefined &&
-			(contentSignatures[contentSignature] === true || contentSignatures[contentOnlySignature] === true);
-		const rewroteExistingContent =
-			previousContent !== undefined &&
-			!entry.content.startsWith(previousContent) &&
-			previousContent !== entry.content;
-		const delta = duplicateContent
-			? ""
-			: rewroteExistingContent
+			const contentByKey = state.checkpointAgentContentByKey ?? {};
+			const contentSignatures = state.checkpointAgentContentSignatures ?? {};
+			const previousContent = contentByKey[entry.messageKey];
+			// Keyed by a content hash: every frame is a full snapshot, so keying on the
+			// text itself kept two copies of each message prefix seen per stream.
+			const contentHash = Bun.hash(entry.content).toString(36);
+			const contentSignature = `${turnIndex}\u0000${entry.kind}\u0000${contentHash}`;
+			const contentOnlySignature = `${turnIndex}\u0000content\u0000${contentHash}`;
+			const duplicateContent =
+				previousContent === undefined &&
+				(contentSignatures[contentSignature] === true || contentSignatures[contentOnlySignature] === true);
+			const rewroteExistingContent =
+				previousContent !== undefined &&
+				!entry.content.startsWith(previousContent) &&
+				previousContent !== entry.content;
+			const delta = duplicateContent
 				? ""
-				: previousContent !== undefined
-					? entry.content.slice(previousContent.length)
-					: entry.content;
+				: rewroteExistingContent
+					? ""
+					: previousContent !== undefined
+						? entry.content.slice(previousContent.length)
+						: entry.content;
 
-		contentByKey[entry.messageKey] = entry.content;
-		contentSignatures[contentSignature] = true;
-		contentSignatures[contentOnlySignature] = true;
-		state.checkpointAgentContentByKey = contentByKey;
-		state.checkpointAgentContentSignatures = contentSignatures;
-		syncGitLabDuoWorkflowCheckpointState(state);
+			contentByKey[entry.messageKey] = entry.content;
+			contentSignatures[contentSignature] = true;
+			contentSignatures[contentOnlySignature] = true;
+			state.checkpointAgentContentByKey = contentByKey;
+			state.checkpointAgentContentSignatures = contentSignatures;
+			syncGitLabDuoWorkflowCheckpointState(state);
 
-		if (delta.length === 0) continue;
+			if (delta.length === 0) return;
 
-		if (
-			state.activeCheckpointMessageKey &&
-			state.activeCheckpointMessageKey !== entry.messageKey &&
-			previousContent === undefined
-		) {
-			endGitLabDuoWorkflowText(state);
-			endGitLabDuoWorkflowThinking(state);
-		}
-		emitGitLabDuoWorkflowCheckpointSegment(state, entry.kind, delta);
-		state.activeCheckpointMessageKey = entry.messageKey;
-		deltaThisCheckpoint = true;
+			if (
+				state.activeCheckpointMessageKey &&
+				state.activeCheckpointMessageKey !== entry.messageKey &&
+				previousContent === undefined
+			) {
+				endGitLabDuoWorkflowText(state);
+				endGitLabDuoWorkflowThinking(state);
+			}
+			emitGitLabDuoWorkflowCheckpointSegment(state, entry.kind, delta);
+			state.activeCheckpointMessageKey = entry.messageKey;
+			deltaThisCheckpoint = true;
+		});
+		if (walked6) return walked6.value;
 	}
 }
 
@@ -2642,9 +2731,9 @@ function gitLabDuoWorkflowChatMlBody(message: GitLabDuoWorkflowReplayMessage): s
 	const parts: string[] = [];
 	if (message.content.length > 0) parts.push(message.content);
 	if (message.role === "assistant" && message.toolCalls) {
-		for (const toolCall of message.toolCalls) {
+		each(message.toolCalls, toolCall => {
 			parts.push(renderGitLabDuoWorkflowChatMlToolCall(toolCall));
-		}
+		});
 	}
 	if (message.role === "tool") {
 		const header = gitLabDuoWorkflowChatMlToolResultHeader(message);
@@ -2682,9 +2771,20 @@ function renderGitLabDuoWorkflowChatMlToolCall(toolCall: GitLabDuoWorkflowReplay
 // actual task. A flat transcript ending naturally on the last turn removes that skew.
 function buildGitLabDuoWorkflowConversationHistory(messages: readonly Message[]): GitLabDuoWorkflowReplayMessage[] {
 	const history: GitLabDuoWorkflowReplayMessage[] = [];
-	for (let index = 0; index < messages.length; index++) {
-		const replayMessage = buildGitLabDuoWorkflowReplayMessage(messages[index]);
-		if (replayMessage) history.push(replayMessage);
+	{
+		let cursor5 = 0;
+		const spin5 = (index: number, budget5: number): Break | undefined => {
+			if (!(index < messages.length)) return BREAK;
+			const replayMessage = buildGitLabDuoWorkflowReplayMessage(messages[index]);
+			if (replayMessage) history.push(replayMessage);
+
+			if (budget5 === 0) {
+				cursor5 = index + 1;
+				return;
+			}
+			return spin5(index + 1, budget5 - 1);
+		};
+		unfold(() => spin5(cursor5, 64));
 	}
 	return history;
 }
@@ -2714,7 +2814,7 @@ function buildGitLabDuoWorkflowReplayMessage(message: Message | undefined): GitL
 
 function gitLabDuoWorkflowAssistantToolCalls(message: AssistantMessage): GitLabDuoWorkflowReplayToolCall[] {
 	const toolCalls: GitLabDuoWorkflowReplayToolCall[] = [];
-	for (const item of message.content) {
+	each(message.content, item => {
 		if (item.type === "toolCall") {
 			toolCalls.push({
 				id: item.id,
@@ -2722,7 +2822,7 @@ function gitLabDuoWorkflowAssistantToolCalls(message: AssistantMessage): GitLabD
 				arguments: stripGitLabDuoWorkflowReplayIntent(item.arguments),
 			});
 		}
-	}
+	});
 	return toolCalls;
 }
 
@@ -2744,9 +2844,23 @@ function extractLatestUserPrompt(messages: readonly Message[]): string {
 }
 
 function findLatestGitLabDuoWorkflowUserMessageIndex(messages: readonly Message[]): number {
-	for (let index = messages.length - 1; index >= 0; index--) {
-		const message = messages[index];
-		if (message?.role === "user" || message?.role === "developer") return index;
+	{
+		let cursor6 = messages.length - 1;
+		const spin6 = (index: number, budget6: number): Returned<number> | Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const message = messages[index];
+			if (message?.role === "user" || message?.role === "developer") return returning(index);
+
+			if (budget6 === 0) {
+				cursor6 = index - 1;
+				return;
+			}
+			return spin6(index - 1, budget6 - 1);
+		};
+		{
+			const walked7 = unfold(() => spin6(cursor6, 64));
+			if (walked7 !== undefined && walked7 !== BREAK) return walked7.value;
+		}
 	}
 	return -1;
 }
@@ -2812,9 +2926,9 @@ export function traceGitLabDuoWorkflow(event: string, data: Record<string, unkno
 
 function truncateGitLabTraceData(data: Record<string, unknown>): Record<string, unknown> {
 	const truncated: Record<string, unknown> = {};
-	for (const [key, value] of Object.entries(data)) {
+	each(Object.entries(data), ([key, value]) => {
 		truncated[key] = truncateGitLabTraceValue(value);
-	}
+	});
 	return truncated;
 }
 
@@ -3003,11 +3117,17 @@ function extractGitLabDuoWorkflowCheckpoint(
 function extractGitLabDuoWorkflowContextUsage(
 	...sources: (Record<string, unknown> | undefined)[]
 ): GitLabDuoWorkflowContextUsage | undefined {
-	for (const source of sources) {
-		const usageMap = getRecord(source, "agent_context_usage");
-		if (!usageMap) continue;
-		const selected = selectGitLabDuoWorkflowContextUsageAgent(usageMap);
-		if (selected) return selected;
+	{
+		const walked8 = firstKernel(
+			sources,
+			(source): Returned<GitLabDuoWorkflowContextUsage | undefined> | undefined => {
+				const usageMap = getRecord(source, "agent_context_usage");
+				if (!usageMap) return;
+				const selected = selectGitLabDuoWorkflowContextUsageAgent(usageMap);
+				if (selected) return returning(selected);
+			},
+		);
+		if (walked8) return walked8.value;
 	}
 	return undefined;
 }
@@ -3017,13 +3137,25 @@ const GITLAB_DUO_WORKFLOW_CONTEXT_AGENT_PRIORITY = ["Chat Agent", "context_build
 function selectGitLabDuoWorkflowContextUsageAgent(
 	usageMap: Record<string, unknown>,
 ): GitLabDuoWorkflowContextUsage | undefined {
-	for (const preferred of GITLAB_DUO_WORKFLOW_CONTEXT_AGENT_PRIORITY) {
-		const usage = readGitLabDuoWorkflowAgentUsage(usageMap[preferred]);
-		if (usage) return usage;
+	{
+		const walked9 = firstKernel(
+			GITLAB_DUO_WORKFLOW_CONTEXT_AGENT_PRIORITY,
+			(preferred): Returned<GitLabDuoWorkflowContextUsage | undefined> | undefined => {
+				const usage = readGitLabDuoWorkflowAgentUsage(usageMap[preferred]);
+				if (usage) return returning(usage);
+			},
+		);
+		if (walked9) return walked9.value;
 	}
-	for (const value of Object.values(usageMap)) {
-		const usage = readGitLabDuoWorkflowAgentUsage(value);
-		if (usage) return usage;
+	{
+		const walked10 = firstKernel(
+			Object.values(usageMap),
+			(value): Returned<GitLabDuoWorkflowContextUsage | undefined> | undefined => {
+				const usage = readGitLabDuoWorkflowAgentUsage(value);
+				if (usage) return returning(usage);
+			},
+		);
+		if (walked10) return walked10.value;
 	}
 	return undefined;
 }
@@ -3043,31 +3175,60 @@ function extractGitLabCheckpointEntries(checkpointJson: string): GitLabDuoWorkfl
 	const chatLog = channelValues?.ui_chat_log;
 	if (!Array.isArray(chatLog)) return undefined;
 	const entries: GitLabDuoWorkflowCheckpointEntry[] = [];
-	for (let index = 0; index < chatLog.length; index++) {
-		const entry = chatLog[index];
-		if (!entry || typeof entry !== "object") continue;
-		const record = entry as Record<string, unknown>;
-		const messageType = getRecordString(record, "message_type");
-		if (messageType === "agent") {
-			const content = getRecordString(record, "content");
-			if (!content) continue;
-			const messageId = getRecordString(record, "message_id");
-			// `message_sub_type: "reasoning"` is the agent's pre-tool-call
-			// commentary the inline flow opts into via `on_agent_reasoning`; map it
-			// to a thinking block. Other agent text is the answer → text.
-			const isReasoning = getRecordString(record, "message_sub_type") === "reasoning";
-			const fallbackKey = isReasoning ? `reasoning:${index}` : `agent:${index}`;
-			entries.push({
-				kind: isReasoning ? "thinking" : "text",
-				messageIndex: index,
-				messageKey: messageId ? `agent:${messageId}` : fallbackKey,
-				content,
-			});
-			continue;
-		}
-		if (messageType === "request" || messageType === "tool") {
-			entries.push({ kind: "boundary", messageIndex: index });
-		}
+	{
+		let cursor7 = 0;
+		const spin7 = (index: number, budget7: number): Break | undefined => {
+			if (!(index < chatLog.length)) return BREAK;
+			const entry = chatLog[index];
+			if (!entry || typeof entry !== "object") {
+				if (budget7 === 0) {
+					cursor7 = index + 1;
+					return;
+				}
+				return spin7(index + 1, budget7 - 1);
+			}
+			const record = entry as Record<string, unknown>;
+			const messageType = getRecordString(record, "message_type");
+			if (messageType === "agent") {
+				const content = getRecordString(record, "content");
+				if (!content) {
+					if (budget7 === 0) {
+						cursor7 = index + 1;
+						return;
+					}
+					return spin7(index + 1, budget7 - 1);
+				}
+				const messageId = getRecordString(record, "message_id");
+				// `message_sub_type: "reasoning"` is the agent's pre-tool-call
+				// commentary the inline flow opts into via `on_agent_reasoning`; map it
+				// to a thinking block. Other agent text is the answer → text.
+				const isReasoning = getRecordString(record, "message_sub_type") === "reasoning";
+				const fallbackKey = isReasoning ? `reasoning:${index}` : `agent:${index}`;
+				entries.push({
+					kind: isReasoning ? "thinking" : "text",
+					messageIndex: index,
+					messageKey: messageId ? `agent:${messageId}` : fallbackKey,
+					content,
+				});
+				{
+					if (budget7 === 0) {
+						cursor7 = index + 1;
+						return;
+					}
+					return spin7(index + 1, budget7 - 1);
+				}
+			}
+			if (messageType === "request" || messageType === "tool") {
+				entries.push({ kind: "boundary", messageIndex: index });
+			}
+
+			if (budget7 === 0) {
+				cursor7 = index + 1;
+				return;
+			}
+			return spin7(index + 1, budget7 - 1);
+		};
+		unfold(() => spin7(cursor7, 64));
 	}
 	return {
 		entries,
@@ -3077,11 +3238,31 @@ function extractGitLabCheckpointEntries(checkpointJson: string): GitLabDuoWorkfl
 }
 
 function getGitLabDuoWorkflowLatestMessageType(chatLog: unknown[]): string | undefined {
-	for (let index = chatLog.length - 1; index >= 0; index--) {
-		const entry = chatLog[index];
-		if (!entry || typeof entry !== "object") continue;
-		const messageType = getRecordString(entry, "message_type");
-		if (messageType) return messageType;
+	{
+		let cursor8 = chatLog.length - 1;
+		const spin8 = (index: number, budget8: number): Returned<string | undefined> | Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const entry = chatLog[index];
+			if (!entry || typeof entry !== "object") {
+				if (budget8 === 0) {
+					cursor8 = index - 1;
+					return;
+				}
+				return spin8(index - 1, budget8 - 1);
+			}
+			const messageType = getRecordString(entry, "message_type");
+			if (messageType) return returning(messageType);
+
+			if (budget8 === 0) {
+				cursor8 = index - 1;
+				return;
+			}
+			return spin8(index - 1, budget8 - 1);
+		};
+		{
+			const walked11 = unfold(() => spin8(cursor8, 64));
+			if (walked11 !== undefined && walked11 !== BREAK) return walked11.value;
+		}
 	}
 	return undefined;
 }
@@ -3107,13 +3288,23 @@ function extractGitLabDuoWorkflowAction(event: Record<string, unknown>): GitLabD
 		const args = getRecord(wrappedAction, "args") ?? getRecord(wrappedAction, "arguments") ?? wrappedAction;
 		return { requestID: resolvedRequestID, name, args: withGitLabDuoWorkflowToolCallId(args, resolvedRequestID) };
 	}
-	for (const name of GITLAB_DUO_WORKFLOW_ACTION_NAMES) {
-		const args = getRecord(event, name);
-		if (args) {
-			const requestID = getRecordString(event, "requestID") ?? getRecordString(event, "requestId");
-			const resolvedRequestID = requireGitLabDuoWorkflowRequestID(requestID, name, event);
-			return { requestID: resolvedRequestID, name, args: withGitLabDuoWorkflowToolCallId(args, resolvedRequestID) };
-		}
+	{
+		const walked12 = firstKernel(
+			GITLAB_DUO_WORKFLOW_ACTION_NAMES,
+			(name): Returned<GitLabDuoWorkflowActionDescriptor | undefined> | undefined => {
+				const args = getRecord(event, name);
+				if (args) {
+					const requestID = getRecordString(event, "requestID") ?? getRecordString(event, "requestId");
+					const resolvedRequestID = requireGitLabDuoWorkflowRequestID(requestID, name, event);
+					return returning({
+						requestID: resolvedRequestID,
+						name,
+						args: withGitLabDuoWorkflowToolCallId(args, resolvedRequestID),
+					});
+				}
+			},
+		);
+		if (walked12) return walked12.value;
 	}
 	return undefined;
 }

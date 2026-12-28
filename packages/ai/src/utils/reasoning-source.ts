@@ -14,6 +14,7 @@
 import type { OpenAICompat } from "@oh-my-pi/pi-catalog/types";
 import { isRecord, tryParseJson } from "@oh-my-pi/pi-utils";
 import type { AssistantMessage } from "../types";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Last-resort text on Responses hosts that reject empty reasoning items (#10690). */
 export const SYNTHETIC_REASONING_REPLAY_PLACEHOLDER = "reasoning unavailable";
@@ -126,13 +127,27 @@ export function replaysSignedReasoningText(signature: string | undefined): boole
  */
 export function dropReasoningDetailsEnvelopes(content: AssistantMessage["content"]): AssistantMessage["content"] {
 	let result: AssistantMessage["content"] | undefined;
-	for (let index = 0; index < content.length; index++) {
-		const block = content[index]!;
-		if (block.type !== "thinking") continue;
-		const envelope = parseReasoningDetailsSignature(block.thinkingSignature);
-		if (!envelope) continue;
-		result ??= content.slice();
-		result[index] = { ...block, thinkingSignature: envelope.field };
+	{
+		let index = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(index < content.length)) return BREAK;
+			const block = content[index]!;
+			if (block.type !== "thinking") {
+				index++;
+				return budget === 0 ? undefined : spin(budget - 1);
+			}
+			const envelope = parseReasoningDetailsSignature(block.thinkingSignature);
+			if (!envelope) {
+				index++;
+				return budget === 0 ? undefined : spin(budget - 1);
+			}
+			result ??= content.slice();
+			result[index] = { ...block, thinkingSignature: envelope.field };
+
+			index++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return result ?? content;
 }

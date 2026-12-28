@@ -28,6 +28,7 @@ import {
 	type Questions,
 	type ScoreQuestion,
 } from "./types";
+import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One question as a JSON question file writes it; {@link QuestionFor} gives its kind. */
 export interface QuestionSpec {
@@ -62,7 +63,9 @@ export type QuestionsFor<F extends QuestionFile> = { [K in keyof F]: QuestionFor
 export function judgeQuestions<F extends QuestionFile>(file: F): QuestionsFor<F>;
 export function judgeQuestions(file: QuestionFile): Questions {
 	const questions: Questions = idMap();
-	for (const id in file) questions[id] = toQuestion(id, file[id]);
+	each(forInKeys(file), id => {
+		questions[id] = toQuestion(id, file[id]);
+	});
 	return questions;
 }
 
@@ -87,11 +90,14 @@ function toQuestion(id: string, { instructions, criteria }: QuestionSpec): Quest
 /** `criteria` as a yes/no rubric when its only labels are `true` and `false`; else `undefined`. */
 function noulRubric(criteria: { readonly [label: string]: string | null }): NoulQuestion["criteria"] {
 	let rubric: { true?: string; false?: string } | undefined;
-	for (const label in criteria) {
-		if (label !== "true" && label !== "false") return undefined;
-		rubric ??= {};
-		const text = criteria[label];
-		if (text !== null) rubric[label] = text;
+	{
+		const walked = first(forInKeys(criteria), (label): Returned<NoulQuestion["criteria"]> | undefined => {
+			if (label !== "true" && label !== "false") return returning(undefined);
+			rubric ??= {};
+			const text = criteria[label];
+			if (text !== null) rubric[label] = text;
+		});
+		if (walked) return walked.value;
 	}
 	return rubric;
 }

@@ -1,5 +1,6 @@
 import { isCatalogEndpointUrl } from "@oh-my-pi/pi-catalog/compat/catalog-endpoint";
 import type { AssistantMessage, Model } from "../types";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Whether `model` sends Responses `additional_tools` items: the OpenAI Responses API on a host the
@@ -46,9 +47,23 @@ export function toolRedefinition(model: Model): "any" | "added" | undefined {
 export function redefinableTools(model: Model, messages: readonly object[]): (name: string) => boolean {
 	const scope = toolRedefinition(model);
 	if (scope !== "added") return () => scope === "any";
-	for (let index = messages.length - 1; index >= 0; index--) {
-		const { responsesToolControls } = messages[index] as Partial<AssistantMessage>;
-		if (responsesToolControls) return name => !responsesToolControls.declared.includes(name);
+	{
+		let cursor = messages.length - 1;
+		const spin = (index: number, budget: number): Returned<(name: string) => boolean> | Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const { responsesToolControls } = messages[index] as Partial<AssistantMessage>;
+			if (responsesToolControls) return returning(name => !responsesToolControls.declared.includes(name));
+
+			if (budget === 0) {
+				cursor = index - 1;
+				return;
+			}
+			return spin(index - 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return () => true;
 }

@@ -31,6 +31,7 @@ import * as AIError from "../../error";
 import type { FetchImpl } from "../../types";
 import { fetchOkJson } from "../../utils/fetch-json";
 import type { OAuthController, OAuthCredentials, OAuthPrompt } from "./types";
+import { BREAK, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const OPENCODE_CLIENT_ID = "Ov23li8tweQw6odWQebz";
 const COPILOT_CLI_CLIENT_ID = "Ov23ctDVkRmgkPke0Mmm";
@@ -153,55 +154,59 @@ async function pollForGitHubAccessToken(
 	let intervalMultiplier = INITIAL_POLL_INTERVAL_MULTIPLIER;
 	let slowDownResponses = 0;
 
-	while (Date.now() < deadline) {
-		if (signal?.aborted) {
-			throw new AIError.LoginCancelledError();
-		}
-
-		const remainingMs = deadline - Date.now();
-		const waitMs = Math.min(Math.ceil(intervalMs * intervalMultiplier), remainingMs);
-		try {
-			await scheduler.wait(waitMs, { signal });
-		} catch {
-			throw new AIError.LoginCancelledError();
-		}
-
-		const raw = await fetchOkJson(fetchImpl, urls.accessTokenUrl, {
-			method: "POST",
-			headers: OAUTH_HEADERS,
-			body: new URLSearchParams({
-				client_id: resolveOAuthClientId(domain),
-				device_code: deviceCode,
-				grant_type: "urn:ietf:params:oauth:grant-type:device_code",
-			}),
-		});
-
-		if (raw && typeof raw === "object" && typeof (raw as DeviceTokenSuccessResponse).access_token === "string") {
-			return (raw as DeviceTokenSuccessResponse).access_token;
-		}
-
-		if (raw && typeof raw === "object" && typeof (raw as DeviceTokenErrorResponse).error === "string") {
-			const { error, error_description: description, interval } = raw as DeviceTokenErrorResponse;
-			if (error === "authorization_pending") {
-				continue;
+	{
+		const walked = await unfoldAsync(async () => {
+			if (!(Date.now() < deadline)) return BREAK;
+			if (signal?.aborted) {
+				throw new AIError.LoginCancelledError();
 			}
 
-			if (error === "slow_down") {
-				slowDownResponses += 1;
-				intervalMs =
-					typeof interval === "number" && interval > 0
-						? Math.max(pollIntervalFloorMs, interval * pollIntervalScaleMs)
-						: Math.max(pollIntervalFloorMs, intervalMs + 5 * pollIntervalScaleMs);
-				intervalMultiplier = SLOW_DOWN_POLL_INTERVAL_MULTIPLIER;
-				continue;
+			const remainingMs = deadline - Date.now();
+			const waitMs = Math.min(Math.ceil(intervalMs * intervalMultiplier), remainingMs);
+			try {
+				await scheduler.wait(waitMs, { signal });
+			} catch {
+				throw new AIError.LoginCancelledError();
 			}
 
-			const descriptionSuffix = description ? `: ${description}` : "";
-			throw new AIError.OAuthError(`Device flow failed: ${error}${descriptionSuffix}`, {
-				kind: "polling",
-				provider: "github-copilot",
+			const raw = await fetchOkJson(fetchImpl, urls.accessTokenUrl, {
+				method: "POST",
+				headers: OAUTH_HEADERS,
+				body: new URLSearchParams({
+					client_id: resolveOAuthClientId(domain),
+					device_code: deviceCode,
+					grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+				}),
 			});
-		}
+
+			if (raw && typeof raw === "object" && typeof (raw as DeviceTokenSuccessResponse).access_token === "string") {
+				return returning((raw as DeviceTokenSuccessResponse).access_token);
+			}
+
+			if (raw && typeof raw === "object" && typeof (raw as DeviceTokenErrorResponse).error === "string") {
+				const { error, error_description: description, interval } = raw as DeviceTokenErrorResponse;
+				if (error === "authorization_pending") {
+					return;
+				}
+
+				if (error === "slow_down") {
+					slowDownResponses += 1;
+					intervalMs =
+						typeof interval === "number" && interval > 0
+							? Math.max(pollIntervalFloorMs, interval * pollIntervalScaleMs)
+							: Math.max(pollIntervalFloorMs, intervalMs + 5 * pollIntervalScaleMs);
+					intervalMultiplier = SLOW_DOWN_POLL_INTERVAL_MULTIPLIER;
+					return;
+				}
+
+				const descriptionSuffix = description ? `: ${description}` : "";
+				throw new AIError.OAuthError(`Device flow failed: ${error}${descriptionSuffix}`, {
+					kind: "polling",
+					provider: "github-copilot",
+				});
+			}
+		});
+		if (walked !== undefined && walked !== BREAK) return walked.value;
 	}
 
 	if (slowDownResponses > 0) {
@@ -291,21 +296,27 @@ async function enableAllGitHubCopilotModels(
 	const resolvedId = normalizeCopilotIntegrationId(integrationId) ?? resolveCopilotIntegrationIdOverride();
 	const copilotFetch = wrapFetchForCopilotFallback(fetchImpl, true, resolvedId);
 	const BATCH_SIZE = 5;
-	for (let i = 0; i < wireModelIds.length; i += BATCH_SIZE) {
-		const batch = wireModelIds.slice(i, i + BATCH_SIZE);
-		await Promise.all(
-			batch.map(async modelId => {
-				const success = await enableGitHubCopilotModel(
-					token,
-					modelId,
-					copilotFetch,
-					enterpriseDomain,
-					apiEndpoint,
-					resolvedId,
-				);
-				onProgress?.(modelId, success);
-			}),
-		);
+	{
+		let i = 0;
+		await unfoldAsync(async () => {
+			if (!(i < wireModelIds.length)) return BREAK;
+			const batch = wireModelIds.slice(i, i + BATCH_SIZE);
+			await Promise.all(
+				batch.map(async modelId => {
+					const success = await enableGitHubCopilotModel(
+						token,
+						modelId,
+						copilotFetch,
+						enterpriseDomain,
+						apiEndpoint,
+						resolvedId,
+					);
+					onProgress?.(modelId, success);
+				}),
+			);
+
+			i += BATCH_SIZE;
+		});
 	}
 }
 

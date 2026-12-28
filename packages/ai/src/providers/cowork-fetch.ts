@@ -6,6 +6,7 @@ import * as zlib from "node:zlib";
 import { logger } from "@oh-my-pi/pi-utils";
 import { ConnectionLostBeforeResponseError } from "../error";
 import type { FetchImpl } from "../types";
+import { type Break, BREAK, each, forInKeys, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** `host/path` for logging; query strings can carry keys. */
 function logTarget(input: string | URL | Request): string {
@@ -65,7 +66,7 @@ function buildOrderedHeaders(
 	const headers: Record<string, string> = {};
 	let hasHost = false;
 	let hasContentLength = false;
-	for (const name in source) {
+	each(forInKeys(source), name => {
 		const lowerName = name.toLowerCase();
 		if (lowerName === "host") hasHost = true;
 		if (lowerName === "content-length") hasContentLength = true;
@@ -74,7 +75,7 @@ function buildOrderedHeaders(
 			hasHost = true;
 		}
 		headers[name] = source[name];
-	}
+	});
 	if (!hasHost) headers.Host = url.host;
 	if (!hasContentLength && bodyBytes !== undefined) headers["Content-Length"] = String(bodyBytes);
 	return headers;
@@ -95,8 +96,19 @@ function resolveTlsOptions(url: URL, options: CoworkTlsOptions | undefined): tls
 
 function responseHeaders(message: IncomingMessage): Headers {
 	const headers = new Headers();
-	for (let index = 0; index < message.rawHeaders.length; index += 2) {
-		headers.append(message.rawHeaders[index], message.rawHeaders[index + 1]);
+	{
+		let cursor = 0;
+		const spin = (index: number, budget: number): Break | undefined => {
+			if (!(index < message.rawHeaders.length)) return BREAK;
+			headers.append(message.rawHeaders[index], message.rawHeaders[index + 1]);
+
+			if (budget === 0) {
+				cursor = index + 2;
+				return;
+			}
+			return spin(index + 2, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return headers;
 }
@@ -198,14 +210,18 @@ const BODY_CHUNK_BYTES = 64 * 1024;
 function writeBody(request: ClientRequest, body: Uint8Array | undefined): void {
 	let offset = 0;
 	const writeNext = (): void => {
-		while (body !== undefined && offset < body.byteLength) {
-			if (request.destroyed) return;
-			const chunk = body.subarray(offset, offset + BODY_CHUNK_BYTES);
-			offset += chunk.byteLength;
-			if (!request.write(chunk)) {
-				request.once("drain", writeNext);
-				return;
-			}
+		{
+			const walked = unfold(() => {
+				if (!(body !== undefined && offset < body.byteLength)) return BREAK;
+				if (request.destroyed) return returning(undefined);
+				const chunk = body.subarray(offset, offset + BODY_CHUNK_BYTES);
+				offset += chunk.byteLength;
+				if (!request.write(chunk)) {
+					request.once("drain", writeNext);
+					return returning(undefined);
+				}
+			});
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 		request.end();
 	};

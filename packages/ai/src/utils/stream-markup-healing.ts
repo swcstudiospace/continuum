@@ -15,6 +15,7 @@ import { ThinkingInbandScanner } from "../dialect/thinking";
 import type { InbandScanEvent, InbandScanner } from "../dialect/types";
 import type { Api, Context, Model, StreamOptions, ToolCall } from "../types";
 import { invalidToolCallArguments } from "./tool-call-arguments";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export type StreamMarkupHealingPattern = "kimi" | "dsml" | "qwen" | "thinking";
 
@@ -116,7 +117,7 @@ export class MarkupHealingScanner implements InbandScanner {
 	/** Heal the tool grammar's text for reasoning, in stream order; its other events pass through. */
 	#healThinking(events: readonly InbandScanEvent[]): InbandScanEvent[] {
 		const out: InbandScanEvent[] = [];
-		for (const event of events) {
+		each(events, event => {
 			if (event.type === "text" && this.#thinking) out.push(...this.#thinking.feed(event.text));
 			else if (event.type === "toolEnd") {
 				const lacksIntent = this.#lacksIntent?.(event.name, event.arguments) === true;
@@ -129,7 +130,7 @@ export class MarkupHealingScanner implements InbandScanner {
 					});
 				}
 			} else out.push(event);
-		}
+		});
 		return out;
 	}
 }

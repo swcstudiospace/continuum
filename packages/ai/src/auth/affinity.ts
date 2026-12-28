@@ -6,6 +6,7 @@ import type { AuthCredentialStore } from "./store";
 import type { CredentialPool } from "./pool";
 import type { KeyOverrides } from "./cascade";
 import { resolveCredentialIdentityKey } from "./sqlite-credential-store";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Prefix for persisted session-to-credential affinity. */
 export const SESSION_STICKY_CACHE_PREFIX = "session:sticky:";
@@ -201,9 +202,9 @@ export class SessionAffinity implements SessionsApi {
 
 	/** Drop every pin for a provider, both in memory and in the persisted cache. */
 	clearProvider(provider: string): void {
-		for (const [sessionId, pin] of this.#sessionLastCredential.get(provider)?.entries() ?? []) {
+		each(this.#sessionLastCredential.get(provider)?.entries() ?? [], ([sessionId, pin]) => {
 			this.#depart(provider, sessionId, pin, "accounts-changed");
-		}
+		});
 		this.#sessionLastCredential.delete(provider);
 		this.#persistedSticky.delete(provider);
 		const prefix = `${SESSION_STICKY_CACHE_PREFIX}${provider}:`;
@@ -527,10 +528,10 @@ export class SessionAffinity implements SessionsApi {
 	): number {
 		if (!sourceSessionId || !targetSessionId || sourceSessionId === targetSessionId) return 0;
 		let inherited = 0;
-		for (const provider of this.#pool.providers()) {
+		each(this.#pool.providers(), provider => {
 			const credential = this.get(provider, sourceSessionId);
-			if (!credential || !this.#permits(provider, targetSessionId, credential.index)) continue;
-			if (include && !include(provider, credential.explicit === true)) continue;
+			if (!credential || !this.#permits(provider, targetSessionId, credential.index)) return;
+			if (include && !include(provider, credential.explicit === true)) return;
 			this.record(
 				provider,
 				targetSessionId,
@@ -540,7 +541,7 @@ export class SessionAffinity implements SessionsApi {
 				credential.explicit === true,
 			);
 			inherited += 1;
-		}
+		});
 		return inherited;
 	}
 

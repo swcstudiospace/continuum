@@ -30,6 +30,7 @@
 import { isRecord } from "@oh-my-pi/pi-utils";
 import type { SessionRestrictionLease, SessionsApi } from "../auth/types";
 import type { Api, Model } from "../types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One scoped client. */
 export interface AuthGatewayClient {
@@ -100,11 +101,11 @@ export function parseAuthGatewayClients(text: string): AuthGatewayClient[] {
 		throw new Error("Invalid auth-gateway clients: expected an object mapping each client name to its entry");
 	}
 	const clients: AuthGatewayClient[] = [];
-	for (const [name, entry] of Object.entries(value)) {
+	each(Object.entries(value), ([name, entry]) => {
 		if (!isRecord(entry)) throw invalid(name, "expected an object");
-		for (const field of Object.keys(entry)) {
+		each(Object.keys(entry), field => {
 			if (!Object.hasOwn(CLIENT_FIELDS, field)) throw invalid(name, `unknown field "${field}"`);
-		}
+		});
 		const { tokenSha256, models, accounts } = entry;
 		if (typeof tokenSha256 !== "string") throw invalid(`${name}.tokenSha256`, "expected a hex SHA-256 digest");
 		const client: AuthGatewayClient = { name, tokenSha256 };
@@ -119,16 +120,16 @@ export function parseAuthGatewayClients(text: string): AuthGatewayClient[] {
 				throw invalid(`${name}.accounts`, "expected an object mapping provider to identity keys");
 			// Null prototype: a provider named `__proto__` stays an own entry.
 			const pools: Record<string, readonly string[]> = Object.create(null);
-			for (const [provider, keys] of Object.entries(accounts)) {
+			each(Object.entries(accounts), ([provider, keys]) => {
 				if (!Array.isArray(keys) || !keys.every((key): key is string => typeof key === "string")) {
 					throw invalid(`${name}.accounts.${provider}`, "expected a list of OAuth identity keys");
 				}
 				pools[provider] = keys;
-			}
+			});
 			client.accounts = pools;
 		}
 		clients.push(client);
-	}
+	});
 	// Validate every entry here too, so a bad file fails where it is read.
 	compileClients(clients);
 	return clients;
@@ -175,7 +176,7 @@ class ClientScope implements AuthGatewayClientScope {
 		this.#grantsModels = client.models !== undefined;
 		this.#bindsAccounts = client.accounts !== undefined;
 		this.limitsModels = this.#grantsModels || this.#bindsAccounts;
-		for (const grant of client.models ?? []) {
+		each(client.models ?? [], grant => {
 			const slash = grant.indexOf("/");
 			const provider = grant.slice(0, slash);
 			const id = grant.slice(slash + 1);
@@ -190,8 +191,8 @@ class ClientScope implements AuthGatewayClientScope {
 			}
 			if (id === "*") this.#providers.add(provider);
 			else this.#models.add(grant);
-		}
-		for (const [provider, keys] of Object.entries(client.accounts ?? {})) {
+		});
+		each(Object.entries(client.accounts ?? {}), ([provider, keys]) => {
 			// A provider id that matches no request would leave that provider unbound, so it must be exact.
 			if (provider.length === 0 || provider.trim() !== provider) {
 				throw invalid(`${name}.accounts`, "a provider id must be non-empty with no surrounding whitespace");
@@ -200,7 +201,7 @@ class ClientScope implements AuthGatewayClientScope {
 				throw invalid(`${name}.accounts`, 'expected identity keys such as "email:you@example.com|org:<org-id>"');
 			}
 			this.#accounts.set(provider, keys);
-		}
+		});
 		if (this.#bindsAccounts) {
 			// A grant `accounts` cannot serve is a typo or a misunderstanding; refusing it at load beats a silent 404.
 			const granted = [...this.#providers, ...Array.from(this.#models, grant => grant.slice(0, grant.indexOf("/")))];
@@ -246,9 +247,9 @@ class ClientScope implements AuthGatewayClientScope {
 	/** Restrict this scope's session to its accounts. */
 	restrict(sessions: RestrictionSessions): void {
 		this.#sessions = sessions;
-		for (const [provider, keys] of this.#accounts) {
+		each(this.#accounts, ([provider, keys]) => {
 			this.#leases.push([provider, sessions.restrict(provider, this.#sessionId, keys)]);
-		}
+		});
 	}
 
 	/** No longer admitted: lift the restriction once the last request holding it is done. */
@@ -260,7 +261,9 @@ class ClientScope implements AuthGatewayClientScope {
 	#releaseIfDone(): void {
 		if (!this.#retired || this.#holds > 0) return;
 		this.#released = true;
-		for (const [provider, lease] of this.#leases) this.#sessions?.unrestrict(provider, this.#sessionId, lease);
+		each(this.#leases, ([provider, lease]) => {
+			this.#sessions?.unrestrict(provider, this.#sessionId, lease);
+		});
 		this.#leases = [];
 	}
 }
@@ -269,13 +272,13 @@ class ClientScope implements AuthGatewayClientScope {
 function compileClients(clients: readonly AuthGatewayClient[]): Map<string, ClientScope> {
 	const compiled = new Map<string, ClientScope>();
 	const names = new Set<string>();
-	for (const client of clients) {
+	each(clients, client => {
 		const scope = new ClientScope(client);
 		if (names.has(scope.name)) throw invalid(scope.name, "duplicate client name");
 		if (compiled.has(scope.tokenSha256)) throw invalid(scope.name, "another client has the same tokenSha256");
 		names.add(scope.name);
 		compiled.set(scope.tokenSha256, scope);
-	}
+	});
 	return compiled;
 }
 
@@ -304,21 +307,21 @@ export class AuthGatewayClientTable {
 	set(clients: readonly AuthGatewayClient[]): void {
 		if (this.#closed) return;
 		const next = compileClients(clients);
-		for (const scope of next.values()) {
+		each(next.values(), scope => {
 			if (this.#reserved.has(scope.tokenSha256)) {
 				throw invalid(scope.name, "tokenSha256 is the gateway token's digest; give the client its own token");
 			}
-		}
-		for (const [digest, scope] of next) {
+		});
+		each(next, ([digest, scope]) => {
 			const current = this.#byDigest.get(digest);
 			if (current?.policy === scope.policy) next.set(digest, current);
 			else scope.restrict(this.#sessions);
-		}
+		});
 		const previous = this.#byDigest;
 		this.#byDigest = next;
-		for (const [digest, scope] of previous) {
+		each(previous, ([digest, scope]) => {
 			if (next.get(digest) !== scope) scope.retire();
-		}
+		});
 	}
 
 	/** The client `token` authenticates, if any. */
@@ -329,7 +332,9 @@ export class AuthGatewayClientTable {
 	/** Admit no more clients and retire every scope. */
 	close(): void {
 		this.#closed = true;
-		for (const scope of this.#byDigest.values()) scope.retire();
+		each(this.#byDigest.values(), scope => {
+			scope.retire();
+		});
 		this.#byDigest = new Map();
 	}
 }

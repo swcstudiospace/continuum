@@ -2,6 +2,7 @@
  * Shared utilities for the Google Generative AI and Vertex AI providers.
  */
 
+import { emit, end, generateAsync } from "@oh-my-pi/pi-continuum/generate";
 import { scheduler } from "node:timers/promises";
 import { calculateCost } from "@oh-my-pi/pi-catalog/models";
 import { fetchWithRetry, readSseJson, type SseEventObserver } from "@oh-my-pi/pi-utils";
@@ -62,6 +63,7 @@ import {
 	sendsVideoInputOnWire,
 } from "./vision-guard";
 import { assertStreamSucceeded, failStream, finishStream } from "./assistant-stream";
+import { type Returned, BREAK, each, first, forAwait, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 export type {
 	Content,
@@ -221,9 +223,9 @@ class FunctionCallOrder {
 	}
 
 	apply(contents: readonly { parts?: Part[] }[]): void {
-		for (const content of contents) {
+		each(contents, content => {
 			if (content.parts) sortKnownInPlace(content.parts, part => this.#responses.get(part));
-		}
+		});
 	}
 }
 
@@ -250,12 +252,12 @@ export function convertMessages<T extends GoogleApiType>(model: Model<T>, contex
 		pendingToolImages = [];
 	};
 
-	for (const msg of transformedMessages) {
+	each(transformedMessages, msg => {
 		if (msg.role !== "toolResult") flushPendingToolImages();
 		if (msg.role === "user" || msg.role === "developer") {
 			if (typeof msg.content === "string") {
 				// Skip empty user messages
-				if (!msg.content || msg.content.trim() === "") continue;
+				if (!msg.content || msg.content.trim() === "") return;
 				contents.push({
 					role: "user",
 					parts: [{ text: msg.content.toWellFormed() }],
@@ -264,10 +266,10 @@ export function convertMessages<T extends GoogleApiType>(model: Model<T>, contex
 				const supportsImages = model.input.includes("image");
 				const parts: Part[] = [];
 				let omittedImages = false;
-				for (const item of flattenFallbackMediaBlocks(msg.content, inlineMedia)) {
+				each(flattenFallbackMediaBlocks(msg.content, inlineMedia), item => {
 					if (item.type === "text") {
 						const text = item.text.toWellFormed();
-						if (text.trim().length === 0) continue;
+						if (text.trim().length === 0) return;
 						parts.push({ text });
 					} else if (item.type !== "image") {
 						parts.push(convertGoogleClipPart(item));
@@ -276,11 +278,11 @@ export function convertMessages<T extends GoogleApiType>(model: Model<T>, contex
 					} else {
 						omittedImages = true;
 					}
-				}
+				});
 				if (omittedImages) {
 					parts.push({ text: NON_VISION_IMAGE_PLACEHOLDER });
 				}
-				if (parts.length === 0) continue;
+				if (parts.length === 0) return;
 				contents.push({
 					role: "user",
 					parts,
@@ -292,10 +294,10 @@ export function convertMessages<T extends GoogleApiType>(model: Model<T>, contex
 			const isSameProviderAndModel = msg.provider === model.provider && msg.model === model.id;
 			let isFirstToolCall = true;
 
-			for (const block of msg.content) {
+			each(msg.content, block => {
 				if (block.type === "text") {
 					// Skip empty text blocks - some models reject them
-					if (!block.text || block.text.trim() === "") continue;
+					if (!block.text || block.text.trim() === "") return;
 					const thoughtSignature = resolveThoughtSignature(isSameProviderAndModel, block.textSignature);
 					parts.push({
 						text: block.text.toWellFormed(),
@@ -304,7 +306,7 @@ export function convertMessages<T extends GoogleApiType>(model: Model<T>, contex
 				} else if (block.type === "thinking") {
 					const thoughtSignature = resolveThoughtSignature(isSameProviderAndModel, block.thinkingSignature);
 					// Skip empty thinking unless it carries the signature of a signature-only thought part
-					if ((!block.thinking || block.thinking.trim() === "") && !thoughtSignature) continue;
+					if ((!block.thinking || block.thinking.trim() === "") && !thoughtSignature) return;
 					if (isSameProviderAndModel) {
 						// The model's own thinking replays in the thought slot even unsigned: Gemini
 						// signs the part after a thought summary, not the summary, and replayed as
@@ -349,9 +351,9 @@ export function convertMessages<T extends GoogleApiType>(model: Model<T>, contex
 					}
 					parts.push(part);
 				}
-			}
+			});
 
-			if (parts.length === 0) continue;
+			if (parts.length === 0) return;
 			contents.push({
 				role: "model",
 				parts,
@@ -424,7 +426,7 @@ export function convertMessages<T extends GoogleApiType>(model: Model<T>, contex
 				});
 			}
 		}
-	}
+	});
 	flushPendingToolImages();
 	callOrder.apply(contents);
 
@@ -525,9 +527,12 @@ export const CONTINUATION_MAX_ATTEMPTS = 4;
  * must be retried instead of surfaced.
  */
 export function hasMeaningfulGoogleContent(output: AssistantMessage): boolean {
-	for (const block of output.content) {
-		if (block.type === "toolCall") return true;
-		if (block.type === "text" && block.text.trim().length > 0) return true;
+	{
+		const walked = first(output.content, (block): Returned<boolean> | undefined => {
+			if (block.type === "toolCall") return returning(true);
+			if (block.type === "text" && block.text.trim().length > 0) return returning(true);
+		});
+		if (walked) return walked.value;
 	}
 	return false;
 }
@@ -603,10 +608,10 @@ const USAGE_COUNTS = [
  */
 function addGoogleUsage(earlier: UsageMetadata, segment: UsageMetadata): ContinuedUsageMetadata {
 	const sum: ContinuedUsageMetadata = { ...segment };
-	for (const key of USAGE_COUNTS) {
+	each(USAGE_COUNTS, key => {
 		if (earlier[key] !== undefined || segment[key] !== undefined)
 			sum[key] = (earlier[key] ?? 0) + (segment[key] ?? 0);
-	}
+	});
 	// Some chunks omit `totalTokenCount`; fall back to the segment's parts, as `mapGoogleUsage` does.
 	const segmentTotal =
 		segment.totalTokenCount ||
@@ -631,7 +636,7 @@ function addGoogleUsage(earlier: UsageMetadata, segment: UsageMetadata): Continu
  * the Gemini API, ending at exactly the requested total), which passes through as `length`.
  * Ref: https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/guides/gemini-4-hydrogen
  */
-export async function* followGoogleContinuations<C>(
+export function followGoogleContinuations<C>(
 	firstSegment: AsyncIterable<C>,
 	responseOf: (chunk: C) =>
 		| {
@@ -644,28 +649,52 @@ export async function* followGoogleContinuations<C>(
 	let segment: AsyncIterable<C> | undefined = firstSegment;
 	// Unset until a segment ends in CONTINUATION, so an unsplit generation keeps Google's usage as sent.
 	let earlierUsage: UsageMetadata | undefined;
-	while (segment) {
-		let continuationToken: string | undefined;
-		let segmentUsage: UsageMetadata | undefined;
-		for await (const chunk of segment) {
-			const response = responseOf(chunk);
-			const candidate = response?.candidates?.[0];
-			if (candidate?.finishReason === "CONTINUATION" && candidate.continuationToken) {
-				continuationToken = candidate.continuationToken;
-				candidate.finishReason = undefined;
-			}
-			if (response?.usageMetadata) {
-				segmentUsage = response.usageMetadata;
-				if (earlierUsage) response.usageMetadata = addGoogleUsage(earlierUsage, segmentUsage);
-			}
-			yield chunk;
-		}
+	let chunks: AsyncIterator<C> | undefined;
+	let continuationToken: string | undefined;
+	let segmentUsage: UsageMetadata | undefined;
+	const finishSegment = () => {
+		chunks = undefined;
 		segment = undefined;
-		if (continuationToken) {
-			earlierUsage = addGoogleUsage(earlierUsage ?? {}, segmentUsage ?? {});
-			segment = await resume(continuationToken);
+		if (!continuationToken) return undefined;
+		earlierUsage = addGoogleUsage(earlierUsage ?? {}, segmentUsage ?? {});
+		return resume(continuationToken).then(next => {
+			segment = next;
+			return undefined;
+		});
+	};
+	const accept = (next: IteratorResult<C>) => {
+		if (next.done) return finishSegment();
+		const chunk = next.value;
+		const response = responseOf(chunk);
+		const candidate = response?.candidates?.[0];
+		if (candidate?.finishReason === "CONTINUATION" && candidate.continuationToken) {
+			continuationToken = candidate.continuationToken;
+			candidate.finishReason = undefined;
 		}
-	}
+		if (response?.usageMetadata) {
+			segmentUsage = response.usageMetadata;
+			if (earlierUsage) response.usageMetadata = addGoogleUsage(earlierUsage, segmentUsage);
+		}
+		return emit(chunk);
+	};
+	const failed = (error: unknown) => {
+		chunks = undefined;
+		throw error;
+	};
+	return generateAsync<C>(
+		() => {
+			if (!chunks) {
+				if (!segment) return end();
+				chunks = segment[Symbol.asyncIterator]();
+				continuationToken = undefined;
+				segmentUsage = undefined;
+			}
+			return chunks.next().then(accept, failed);
+		},
+		async () => {
+			await chunks?.return?.();
+		},
+	);
 }
 
 /**
@@ -934,7 +963,9 @@ class GoogleFunctionCalls {
 		if (call.name && this.#open && call.name !== this.#open.block.name) this.close();
 		const open = this.#open ?? this.#start(part, call);
 		if (part.thoughtSignature) open.block.thoughtSignature ??= part.thoughtSignature;
-		for (const arg of call.partialArgs ?? []) this.#append(open, open.json.push(arg));
+		each(call.partialArgs ?? [], arg => {
+			this.#append(open, open.json.push(arg));
+		});
 		if (!call.willContinue) this.close();
 	}
 
@@ -1033,7 +1064,7 @@ export async function consumeGoogleStream<T extends GoogleApiType>(args: {
 	let firstTokenSeen = false;
 	let sawFinishReason = false;
 
-	for await (const chunk of googleStream) {
+	await forAwait(googleStream, async chunk => {
 		if (chunk.error) throw googleStreamChunkError(chunk.error, model.provider);
 		if (!chunk.candidates?.length && chunk.promptFeedback?.blockReason) {
 			const detail = chunk.promptFeedback.blockReasonMessage;
@@ -1044,7 +1075,7 @@ export async function consumeGoogleStream<T extends GoogleApiType>(args: {
 		}
 		const candidate = chunk.candidates?.[0];
 		if (candidate?.content?.parts) {
-			for (const part of candidate.content.parts) {
+			each(candidate.content.parts, part => {
 				if (part.text && !firstTokenSeen) {
 					firstTokenSeen = true;
 					onFirstToken?.();
@@ -1055,7 +1086,7 @@ export async function consumeGoogleStream<T extends GoogleApiType>(args: {
 					textBlocks.close();
 					functionCalls.push(part, part.functionCall);
 				}
-			}
+			});
 		}
 
 		if (candidate?.finishReason) {
@@ -1077,7 +1108,7 @@ export async function consumeGoogleStream<T extends GoogleApiType>(args: {
 			output.usage = mapGoogleUsage(chunk.usageMetadata);
 			calculateCost(model, output.usage, output.timestamp);
 		}
-	}
+	});
 
 	textBlocks.close();
 	functionCalls.close();
@@ -1389,49 +1420,54 @@ function streamGoogleGenAIOnce<T extends "google-generative-ai" | "google-vertex
 			// Gemini occasionally finishes with `finishReason: STOP` while emitting only an empty
 			// text part and no tool call. Delivered as-is the agent receives a blank message and
 			// silently halts mid-task, so retry a bounded number of times before giving up.
-			for (let emptyAttempt = 0; ; emptyAttempt++) {
-				const googleStream = followGoogleContinuations(
-					readSseJson<GenerateContentResponse>(body, options?.signal, sseObserver),
-					chunk => chunk,
-					async continuationToken =>
-						readSseJson<GenerateContentResponse>(
-							await openStream(JSON.stringify({ ...wireBody, continuationToken }), CONTINUATION_MAX_ATTEMPTS),
-							options?.signal,
-							sseObserver,
-						),
-				);
-				await consumeGoogleStream({
-					googleStream,
-					output,
-					stream,
-					model,
-					options,
-					onFirstToken: () => {
-						firstTokenTime = performance.now();
-					},
-				});
-
-				if (
-					output.stopReason !== "stop" ||
-					hasMeaningfulGoogleContent(output) ||
-					options?.acceptEmptyResponse === true
-				) {
-					break;
-				}
-				if (emptyAttempt >= MAX_EMPTY_STREAM_RETRIES) {
-					skipOuterProviderRetry = true;
-					throw new AIError.ProviderResponseError(
-						`Google API returned an empty response (finishReason STOP with no content) after ${MAX_EMPTY_STREAM_RETRIES + 1} attempts`,
-						{ provider: model.provider, kind: "empty-body" },
+			{
+				let emptyAttempt = 0;
+				await unfoldAsync(async () => {
+					const googleStream = followGoogleContinuations(
+						readSseJson<GenerateContentResponse>(body, options?.signal, sseObserver),
+						chunk => chunk,
+						async continuationToken =>
+							readSseJson<GenerateContentResponse>(
+								await openStream(JSON.stringify({ ...wireBody, continuationToken }), CONTINUATION_MAX_ATTEMPTS),
+								options?.signal,
+								sseObserver,
+							),
 					);
-				}
-				try {
-					await scheduler.wait(EMPTY_STREAM_BASE_DELAY_MS * 2 ** emptyAttempt, { signal: options?.signal });
-				} catch {
-					throw new AIError.AbortError();
-				}
-				resetGoogleStreamOutputForRetry(output);
-				body = await openStream();
+					await consumeGoogleStream({
+						googleStream,
+						output,
+						stream,
+						model,
+						options,
+						onFirstToken: () => {
+							firstTokenTime = performance.now();
+						},
+					});
+
+					if (
+						output.stopReason !== "stop" ||
+						hasMeaningfulGoogleContent(output) ||
+						options?.acceptEmptyResponse === true
+					) {
+						return BREAK;
+					}
+					if (emptyAttempt >= MAX_EMPTY_STREAM_RETRIES) {
+						skipOuterProviderRetry = true;
+						throw new AIError.ProviderResponseError(
+							`Google API returned an empty response (finishReason STOP with no content) after ${MAX_EMPTY_STREAM_RETRIES + 1} attempts`,
+							{ provider: model.provider, kind: "empty-body" },
+						);
+					}
+					try {
+						await scheduler.wait(EMPTY_STREAM_BASE_DELAY_MS * 2 ** emptyAttempt, { signal: options?.signal });
+					} catch {
+						throw new AIError.AbortError();
+					}
+					resetGoogleStreamOutputForRetry(output);
+					body = await openStream();
+
+					emptyAttempt++;
+				});
 			}
 
 			finishStream(stream, output, output.stopReason as "length" | "stop" | "toolUse", startTime, firstTokenTime);

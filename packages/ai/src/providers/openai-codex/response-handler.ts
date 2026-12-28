@@ -1,5 +1,6 @@
 import { toNumber } from "@oh-my-pi/pi-catalog/utils";
 import { ProviderHttpError } from "../../error";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export type CodexRateLimit = {
 	used_percent?: number;
@@ -83,10 +84,10 @@ export async function parseCodexError(response: Response): Promise<CodexErrorInf
 			// the error's own `resets_at` or an exhausted window's reset applies;
 			// with both windows spent, the later reset is the one that unblocks.
 			let exhaustedResetsAt: number | undefined;
-			for (const window of [primary, secondary]) {
-				if (window.used_percent === undefined || window.used_percent < 100 || !window.resets_at) continue;
+			each([primary, secondary], window => {
+				if (window.used_percent === undefined || window.used_percent < 100 || !window.resets_at) return;
 				exhaustedResetsAt = Math.max(exhaustedResetsAt ?? 0, window.resets_at);
-			}
+			});
 			const mins = minutesUntil(errResetsAt ?? exhaustedResetsAt);
 			const when = mins !== undefined ? ` Try again in ~${mins} min.` : "";
 			friendlyMessage = `ChatGPT rate limit exceeded.${when}`.trim();

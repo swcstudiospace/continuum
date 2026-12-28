@@ -8,6 +8,7 @@ import { isFoundryEnabled } from "../utils/foundry";
 import { THINKING_BINDING_CONTROLS_BETA } from "./anthropic-wire";
 import { claudeCodeSdkVersion, getClaudeCodeUserAgent } from "./claude-code-fingerprint";
 import { type ClaudeCodeTurn, claudeCodeTurnHeaders } from "./claude-code-turn";
+import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 export type AnthropicHeaderOptions = {
 	apiKey: string;
@@ -29,13 +30,13 @@ export type AnthropicHeaderOptions = {
 export function buildBetaHeader(baseBetas: readonly string[], extraBetas: readonly string[]): string {
 	const seen = new Set<string>();
 	const result: string[] = [];
-	for (const beta of [...baseBetas, ...extraBetas]) {
+	each([...baseBetas, ...extraBetas], beta => {
 		const trimmed = beta.trim();
 		if (trimmed && !seen.has(trimmed)) {
 			seen.add(trimmed);
 			result.push(trimmed);
 		}
-	}
+	});
 	return result.join(",");
 }
 
@@ -47,10 +48,13 @@ export function buildBetaHeader(baseBetas: readonly string[], extraBetas: readon
  * beta construction.
  */
 export function mergeAnthropicBetaHeader(callerHeaders: Record<string, string>, beta: string): Record<string, string> {
-	for (const key in callerHeaders) {
-		if (key.toLowerCase() === "anthropic-beta") {
-			return { [key]: buildBetaHeader(normalizeExtraBetas(callerHeaders[key]), [beta]) };
-		}
+	{
+		const walked = first(forInKeys(callerHeaders), (key): Returned<Record<string, string>> | undefined => {
+			if (key.toLowerCase() === "anthropic-beta") {
+				return returning({ [key]: buildBetaHeader(normalizeExtraBetas(callerHeaders[key]), [beta]) });
+			}
+		});
+		if (walked) return walked.value;
 	}
 	return { "anthropic-beta": beta };
 }
@@ -201,25 +205,25 @@ export function buildAnthropicHeaders(options: AnthropicHeaderOptions): Record<s
 	const filteredEnforcedKeys: string[] = [];
 	const headerSource = options.modelHeaders;
 	if (headerSource) {
-		for (const key in headerSource) {
+		each(forInKeys(headerSource), key => {
 			const value = headerSource[key];
 			const lowerKey = key.toLowerCase();
 			if (enforcedHeaderKeys.has(lowerKey) && (oauthToken || !coworkHeaderKeys.has(lowerKey))) {
 				if (allowAnthropicHeaderOverrides && overridableAnthropicHeaderKeys.has(lowerKey)) {
 					anthropicHeaderOverrides[key] = value;
-					continue;
+					return;
 				}
 				// user-agent is always re-applied explicitly. authorization / x-api-key
 				// are silently re-applied in honoring branches and dropped + logged
 				// where the branch enforces its own credential.
-				if (lowerKey === "user-agent") continue;
-				if (lowerKey === "authorization" && honorAuthorization) continue;
-				if (lowerKey === "x-api-key" && honorApiKey) continue;
+				if (lowerKey === "user-agent") return;
+				if (lowerKey === "authorization" && honorAuthorization) return;
+				if (lowerKey === "x-api-key" && honorApiKey) return;
 				filteredEnforcedKeys.push(key);
-				continue;
+				return;
 			}
 			modelHeaders[key] = value;
-		}
+		});
 	}
 	if (filteredEnforcedKeys.length > 0) {
 		// Caller/env-supplied values (options.headers, ANTHROPIC_CUSTOM_HEADERS)
@@ -389,16 +393,16 @@ function parseAnthropicCustomHeaders(rawHeaders: string | undefined): Record<str
 	if (!source) return undefined;
 
 	const parsed: Record<string, string> = {};
-	for (const token of source.split(/\r?\n|,/)) {
+	each(source.split(/\r?\n|,/), token => {
 		const entry = token.trim();
-		if (!entry) continue;
+		if (!entry) return;
 		const separatorIndex = entry.indexOf(":");
-		if (separatorIndex <= 0) continue;
+		if (separatorIndex <= 0) return;
 		const key = entry.slice(0, separatorIndex).trim();
 		const value = entry.slice(separatorIndex + 1).trim();
-		if (!key || !value) continue;
+		if (!key || !value) return;
 		parsed[key] = value;
-	}
+	});
 
 	return Object.keys(parsed).length > 0 ? parsed : undefined;
 }
@@ -428,16 +432,16 @@ export function resolveAnthropicCustomHeadersForBaseUrl(
 export function mergeHeaders(...headerSources: (Record<string, string> | undefined)[]): Record<string, string> {
 	const merged: Record<string, string> = {};
 	const keyByLower = new Map<string, string>();
-	for (const headers of headerSources) {
-		if (!headers) continue;
-		for (const [key, value] of Object.entries(headers)) {
+	each(headerSources, headers => {
+		if (!headers) return;
+		each(Object.entries(headers), ([key, value]) => {
 			const lower = key.toLowerCase();
 			const existing = keyByLower.get(lower);
 			if (existing !== undefined && existing !== key) delete merged[existing];
 			keyByLower.set(lower, key);
 			merged[key] = value;
-		}
-	}
+		});
+	});
 	return merged;
 }
 

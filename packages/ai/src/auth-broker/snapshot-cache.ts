@@ -10,6 +10,17 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { asStrictBytes, isEnoent, logger, postmortem } from "@oh-my-pi/pi-utils";
 import type { SnapshotResponse } from "./types";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const MAGIC = new Uint8Array([0x4f, 0x4d, 0x50, 0x53]); // "OMPS"
 const VERSION = 2;
@@ -95,9 +106,9 @@ export async function readAuthBrokerSnapshotCache(
 		// rewrites, so the file can be up to UNCHANGED_REWRITE_MS old: rebase the
 		// countdowns onto now so a restarted reader doesn't push rotations back.
 		if (ageMs > 0) {
-			for (const entry of snapshot.credentials) {
+			each(snapshot.credentials, entry => {
 				if (entry.rotatesInMs !== null) entry.rotatesInMs = Math.max(0, entry.rotatesInMs - ageMs);
-			}
+			});
 		}
 		return snapshot;
 	} catch (error) {
@@ -169,12 +180,13 @@ export function scheduleAuthBrokerSnapshotCacheWrite(opts: WriteAuthBrokerSnapsh
 
 /** Write every pending scheduled snapshot now and wait for in-flight writes to settle. */
 export async function flushAuthBrokerSnapshotCacheWrites(): Promise<void> {
-	for (const [cachePath, queue] of writeQueues) {
-		while (queue.inFlight || queue.pending) {
+	await eachAsync(writeQueues, async ([cachePath, queue]) => {
+		await unfoldAsync(async () => {
+			if (!(queue.inFlight || queue.pending)) return BREAK;
 			pumpCacheWrite(cachePath, queue, true);
 			if (queue.inFlight) await queue.inFlight;
-		}
-	}
+		});
+	});
 }
 
 /**
@@ -187,10 +199,13 @@ function armShutdownFlush(): void {
 	shutdownFlushArmed = true;
 	postmortem.register("auth-broker-snapshot-cache", () => flushAuthBrokerSnapshotCacheWrites());
 	process.on("beforeExit", () => {
-		for (const queue of writeQueues.values()) {
-			if (!queue.pending) continue;
-			void flushAuthBrokerSnapshotCacheWrites();
-			return;
+		{
+			const walked = first(writeQueues.values(), queue => {
+				if (!queue.pending) return;
+				void flushAuthBrokerSnapshotCacheWrites();
+				return returning(undefined);
+			});
+			if (walked) return walked.value;
 		}
 	});
 }
@@ -266,14 +281,14 @@ async function sweepStaleTempFiles(cachePath: string): Promise<void> {
 		return;
 	}
 	const cutoff = Date.now() - STALE_TMP_MAX_AGE_MS;
-	for (const name of names) {
-		if (!name.startsWith(prefix) || !name.endsWith(".tmp")) continue;
+	await eachAsync(names, async name => {
+		if (!name.startsWith(prefix) || !name.endsWith(".tmp")) return;
 		const staleTmp = path.join(dir, name);
 		try {
-			if ((await fs.stat(staleTmp)).mtimeMs > cutoff) continue;
+			if ((await fs.stat(staleTmp)).mtimeMs > cutoff) return;
 			await fs.rm(staleTmp, { force: true });
 		} catch {}
-	}
+	});
 }
 
 async function encryptCachePayload(snapshot: SnapshotResponse, token: string, url: string): Promise<Uint8Array> {
@@ -305,10 +320,24 @@ async function decryptCachePayload(data: Uint8Array, token: string, url: string)
 		logger.debug("auth-broker snapshot cache file too short");
 		return null;
 	}
-	for (let i = 0; i < MAGIC.byteLength; i++) {
-		if (data[i] !== MAGIC[i]) {
-			logger.debug("auth-broker snapshot cache magic mismatch");
-			return null;
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Returned<Uint8Array | null> | Break | undefined => {
+			if (!(i < MAGIC.byteLength)) return BREAK;
+			if (data[i] !== MAGIC[i]) {
+				logger.debug("auth-broker snapshot cache magic mismatch");
+				return returning(null);
+			}
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		{
+			const walked1 = unfold(() => spin(cursor, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
 	}
 	if (data[VERSION_OFFSET] !== VERSION) {
@@ -354,6 +383,8 @@ function randomHex(byteLength: number): string {
 	const bytes = new Uint8Array(byteLength);
 	globalThis.crypto.getRandomValues(bytes);
 	let out = "";
-	for (const byte of bytes) out += HEX[byte >> 4] + HEX[byte & 15];
+	each(bytes, byte => {
+		out += HEX[byte >> 4] + HEX[byte & 15];
+	});
 	return out;
 }

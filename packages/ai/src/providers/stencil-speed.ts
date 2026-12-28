@@ -1,5 +1,6 @@
 import { STENCIL_SPEED_HEADER } from "@oh-my-pi/pi-wire";
 import { getPremiumServiceTierRequests, type Model, parseServiceTier, type ServiceTier, type Usage } from "../types";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Apply only to a freshly merged request header map, never to the model or the tunnel upgrade. */
 export function applyStencilSpeedHeader(
@@ -8,9 +9,9 @@ export function applyStencilSpeedHeader(
 	tier: ServiceTier | undefined,
 ): void {
 	// Model, environment and caller headers cannot override an off switch or grant a model a tier.
-	for (const name in headers) {
+	each(forInKeys(headers), name => {
 		if (name.toLowerCase() === STENCIL_SPEED_HEADER) delete headers[name];
-	}
+	});
 	if ((tier === "priority" || tier === "ultrafast") && model.serviceTiers?.includes(tier)) {
 		headers[STENCIL_SPEED_HEADER] = tier === "priority" ? "fast" : tier;
 	}
