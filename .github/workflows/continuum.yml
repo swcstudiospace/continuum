@@ -204,6 +204,10 @@ jobs:
            with:
               name: natives-linux-x64
               path: packages/natives/native
+         # Upstream's native-artifacts install stamps the release version too;
+         # compiled-mode loading rejects an unstamped addon.
+         - name: Stamp the addon's release version
+           run: bun scripts/stamp-native-version.ts packages/natives/native/*.node
          - name: Install project-local TUI debug tool dependencies
            if: matrix.bucket.script == 'ci:test:ts:native'
            run: bun install --cwd .omp/tools --frozen-lockfile
