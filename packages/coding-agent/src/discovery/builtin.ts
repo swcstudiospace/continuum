@@ -354,7 +354,9 @@ async function loadMCPServers(ctx: LoadContext, root: ConfigRoot): Promise<LoadR
 
 	// User scope tracks the active profile (not ctx.home) for the native root, so it
 	// stays in sync with getMCPConfigPath("user") and the /mcp config writer.
-	const projectDir = root.projectDir(ctx.cwd);
+	// At home, a legacy project folder is the user's own home folder, not a project's.
+	const atHome = normalizePathForComparison(ctx.cwd) === normalizePathForComparison(ctx.home);
+	const projectDir = atHome && root !== NATIVE_ROOT ? undefined : root.projectDir(ctx.cwd);
 	const userAgentDir = profileUserDir(ctx, root);
 	const paths = [
 		...(projectDir ? [{ dir: projectDir, level: "project" as const }] : []),

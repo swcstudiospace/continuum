@@ -6,6 +6,7 @@ import { describe, expect, test } from "bun:test";
 import * as path from "node:path";
 import { loadCapability } from "@swcstudio/continuum-coding-agent/capability";
 import { type Hook, hookCapability } from "@swcstudio/continuum-coding-agent/capability/hook";
+import { mcpCapability } from "@swcstudio/continuum-coding-agent/capability/mcp";
 import { type Skill, skillCapability } from "@swcstudio/continuum-coding-agent/capability/skill";
 import { type SlashCommand, slashCommandCapability } from "@swcstudio/continuum-coding-agent/capability/slash-command";
 import { loadProvider, useDiscoveryDirs, writeFile } from "../helpers/tcodingagen30-discovery-builtin";
@@ -72,6 +73,13 @@ describe("legacy folder roots", () => {
 
 		expect(await loadProvider(skillCapability.id, "omp-dir", ctx)).toEqual([]);
 		expect(await skills()).toEqual([["solo", "native"]]);
+	});
+
+	test("does not take a legacy home folder for a project's when run at home", async () => {
+		writeFile(path.join(dirs.home, ".omp", "mcp.json"), JSON.stringify({ mcpServers: { x: { command: "x" } } }));
+		const ctx = { cwd: dirs.home, home: dirs.home, repoRoot: null };
+
+		expect(await loadProvider(mcpCapability.id, "omp-dir", ctx)).toEqual([]);
 	});
 
 	test("reads no legacy user folder for a load with its own agent dir", async () => {
