@@ -525,6 +525,126 @@ describe("loop codemod", () => {
 		expect(program.find([1, 3, 4, 5])).toBe(4);
 	});
 
+	it("lets only one waiter claim a slot, since a claim after an awaiting loop is left to hand", async () => {
+		const source = [
+			"let busy: Promise<void> | undefined;",
+			"export async function claim(log: string[], name: string): Promise<void> {",
+			"\twhile (busy) await busy;",
+			"\tconst { promise, resolve } = Promise.withResolvers<void>();",
+			"\tbusy = promise.then(() => {",
+			"\t\tbusy = undefined;",
+			"\t});",
+			'\tlog.push("claim " + name);',
+			"\tawait Promise.resolve();",
+			"\tawait Promise.resolve();",
+			'\tlog.push("release " + name);',
+			"\tresolve();",
+			"}",
+		].join("\n");
+		const rewritten = transform("claim.ts", source);
+		// The loaded module is the fixture above.
+		const program = (await load(rewritten.output)) as unknown as {
+			claim(log: string[], name: string): Promise<void>;
+		};
+		const log: string[] = [];
+		await Promise.all([program.claim(log, "a"), program.claim(log, "b"), program.claim(log, "c")]);
+
+		expect(log).toEqual(["claim a", "release a", "claim b", "release b", "claim c", "release c"]);
+		expect(rewritten.manual).toEqual(["claim.ts:3 claims or resets what its exit check reads; rewrite by hand"]);
+	});
+
+	it("runs what follows an awaiting loop that never turns before yielding", async () => {
+		const source = [
+			"export async function flush(rows: string[], log: string[]): Promise<void> {",
+			"\tlet sent = 0;",
+			"\twhile (sent < rows.length) await Promise.resolve(sent++);",
+			'\tlog.push("while");',
+			"\tfor (let i = 0; i < rows.length; i++) await Promise.resolve(rows[i]);",
+			'\tlog.push("counter");',
+			"\tfor (let row = rows[0]; row; row = rows[++sent]) await Promise.resolve(row);",
+			'\tlog.push("for");',
+			"}",
+		].join("\n");
+		const rewritten = transform("flush.ts", source);
+		expect(rewritten.manual).toEqual([]);
+		// The loaded module is the fixture above.
+		const program = (await load(rewritten.output)) as unknown as {
+			flush(rows: string[], log: string[]): Promise<void>;
+		};
+		const log: string[] = [];
+		const done = program.flush([], log);
+		expect(log).toEqual(["while", "counter", "for"]);
+		await done;
+	});
+
+	it("guards an awaiting `for` whose update runs on the next turn, keeping its flag outside the guard", async () => {
+		const source = [
+			"export async function visit(rows: string[], log: string[]): Promise<void> {",
+			"\tfor (let row = rows[0], n = 0; row; row = rows[++n]) {",
+			"\t\ttry {",
+			"\t\t\tawait Promise.resolve();",
+			'\t\t\tif (row === "b") continue;',
+			"\t\t\tlog.push(row);",
+			"\t\t} finally {",
+			'\t\t\tlog.push("-" + row);',
+			"\t\t}",
+			"\t}",
+			'\tlog.push("done");',
+			"}",
+		].join("\n");
+		const rewritten = transform("visit.ts", source);
+		expect(rewritten.manual).toEqual([]);
+		// The loaded module is the fixture above.
+		const program = (await load(rewritten.output)) as unknown as {
+			visit(rows: string[], log: string[]): Promise<void>;
+		};
+		const none: string[] = [];
+		const skipped = program.visit([], none);
+		expect(none).toEqual(["done"]);
+		await skipped;
+		const log: string[] = [];
+		await program.visit(["a", "b", "c"], log);
+		expect(log).toEqual(["a", "-a", "-b", "c", "-c", "done"]);
+	});
+
+	it("lets one caller create when the exit check reads shared state through a loop-body local", async () => {
+		const source = [
+			"export class Units {",
+			"\t#starting = new Map<string, Promise<void>>();",
+			"\t#made = new Set<string>();",
+			"\tasync open(id: string, log: string[]): Promise<void> {",
+			"\t\tfor (;;) {",
+			"\t\t\tconst inFlight = this.#starting.get(id);",
+			"\t\t\tif (!inFlight) break;",
+			"\t\t\tawait inFlight.catch(() => undefined);",
+			"\t\t}",
+			"\t\tif (this.#made.has(id)) return;",
+			"\t\tconst creation = Promise.resolve().then(() => {",
+			"\t\t\tthis.#made.add(id);",
+			'\t\t\tlog.push("create " + id);',
+			"\t\t});",
+			"\t\tthis.#starting.set(id, creation);",
+			"\t\ttry {",
+			"\t\t\tawait creation;",
+			"\t\t} finally {",
+			"\t\t\tthis.#starting.delete(id);",
+			"\t\t}",
+			"\t}",
+			"}",
+		].join("\n");
+		const rewritten = transform("units.ts", source);
+		// The loaded module is the fixture above.
+		const program = (await load(rewritten.output)) as unknown as {
+			Units: new () => { open(id: string, log: string[]): Promise<void> };
+		};
+		const units = new program.Units();
+		const log: string[] = [];
+		await Promise.all([units.open("a", log), units.open("a", log)]);
+
+		expect(log).toEqual(["create a"]);
+		expect(rewritten.manual).toEqual(["units.ts:5 claims or resets what its exit check reads; rewrite by hand"]);
+	});
+
 	it("leaves a drain loop whose idle reset follows an enclosing block", () => {
 		const nested = [
 			"async function pump(q: Q, on: boolean) {",

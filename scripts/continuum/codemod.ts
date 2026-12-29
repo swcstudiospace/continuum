@@ -6,8 +6,9 @@
  *   bun scripts/continuum/codemod.ts [--dry-run] [path or glob ...]
  *
  * Loops it cannot rewrite without changing behaviour (generators, labels,
- * `do…while` with `continue`, loop bindings captured by closures) are listed for
- * a hand rewrite and left unchanged.
+ * `do…while` with `continue`, loop bindings captured by closures, awaiting loops
+ * followed by a claim or reset of what they waited for) are listed for a hand
+ * rewrite and left unchanged.
  */
 import * as path from "node:path";
 import { unfold } from "@oh-my-pi/pi-continuum/unfold";
@@ -498,28 +499,176 @@ function sequenceOf(node: ts.Node): ts.NodeArray<ts.Node> | undefined {
 }
 
 /**
- * An async loop followed by an idle mark, in its own block or any enclosing one of its function: a walk runs the
- * mark a few microtasks after the last check, so a producer in that gap would see the drain busy and never restart it.
+ * Whether `test` holds for code that runs after `loop` in its function: the statement following it or an enclosing
+ * block (`test` reads the later siblings too), or a `finally` around it.
  */
-function strandsProducers(edit: Edit, loop: ts.IterationStatement): boolean {
+function followedBy(loop: ts.IterationStatement, test: (next: ts.Node) => boolean): boolean {
 	let current: ts.Node = loop;
-	let stranded = false;
+	let found = false;
 	unfold(() => {
 		const parent: ts.Node | undefined = current.parent;
 		if (!parent || ts.isFunctionLike(current)) return true;
 		const sequence = sequenceOf(parent);
-		// `marksIdle` reads the node and every sibling after it.
 		const next = sequence?.[sequence.indexOf(current) + 1];
-		if (
-			(next && marksIdle(edit, next)) ||
-			(ts.isTryStatement(parent) && parent.finallyBlock && marksIdle(edit, parent.finallyBlock))
-		) {
-			stranded = true;
+		if ((next && test(next)) || (ts.isTryStatement(parent) && parent.finallyBlock && test(parent.finallyBlock))) {
+			found = true;
 			return true;
 		}
 		current = parent;
 	});
-	return stranded;
+	return found;
+}
+
+const MUTATORS = /^(add|clear|delete|pop|push|set|shift|splice|unshift)$/;
+
+/** The state an expression names, so `q.items.length`, `q.items!` and `q.items` are one. */
+function statePath(edit: Edit, node: ts.Expression): string {
+	if (ts.isNonNullExpression(node) || ts.isParenthesizedExpression(node)) return statePath(edit, node.expression);
+	if (ts.isElementAccessExpression(node)) return statePath(edit, node.expression);
+	if (ts.isPropertyAccessExpression(node)) {
+		const owner = statePath(edit, node.expression);
+		return node.name.text === "length" || node.name.text === "size" ? owner : `${owner}.${node.name.text}`;
+	}
+	return textOf(edit, node);
+}
+
+/** The variable a property or element chain starts at. */
+function rootName(node: ts.Node): string | undefined {
+	if (ts.isIdentifier(node)) return node.text;
+	return ts.isPropertyAccessExpression(node) ||
+		ts.isElementAccessExpression(node) ||
+		ts.isNonNullExpression(node) ||
+		ts.isParenthesizedExpression(node)
+		? rootName(node.expression)
+		: undefined;
+}
+
+/**
+ * The state an exit check reads: the loop's test or iterable and the tests that `break`. A bare variable the function
+ * declares itself is left out, since nothing else can interleave with it, but one the loop body declares stands for
+ * what its initializer reads (`const pending = this.#starting.get(id); if (!pending) break;`).
+ */
+function checkedState(edit: Edit, loop: ts.IterationStatement): string[] {
+	const checks: ts.Expression[] = [];
+	if (ts.isForStatement(loop)) {
+		if (loop.condition) checks.push(loop.condition);
+	} else if (
+		ts.isWhileStatement(loop) ||
+		ts.isDoStatement(loop) ||
+		ts.isForInStatement(loop) ||
+		ts.isForOfStatement(loop)
+	) {
+		checks.push(loop.expression);
+	}
+	walk(loop.statement, node => {
+		if (ts.isIfStatement(node) && (ts.isBreakStatement(node.thenStatement) || breaksOut(node.thenStatement))) {
+			checks.push(node.expression);
+		}
+		return !ts.isFunctionLike(node) && !isLoop(node);
+	});
+	const owner = ts.findAncestor(loop.parent, ts.isFunctionLike);
+	const own = new Set<string>();
+	if (owner) {
+		walk(owner, node => {
+			if (ts.isVariableDeclaration(node)) boundNames(node.name).forEach(name => own.add(name));
+			return !ts.isFunctionLike(node);
+		});
+	}
+	const held = new Map<string, ts.Expression>();
+	walk(loop.statement, node => {
+		if (ts.isVariableDeclaration(node) && node.initializer) {
+			const { initializer } = node;
+			boundNames(node.name).forEach(name => held.set(name, initializer));
+		}
+		return !ts.isFunctionLike(node);
+	});
+	const state: string[] = [];
+	const read = (node: ts.Node): void => {
+		const root = rootName(node);
+		const source = root === undefined ? undefined : held.get(root);
+		if (source) {
+			// Once each, which also ends a self-referring initializer.
+			held.delete(root!);
+			read(source);
+		}
+		if (ts.isCallExpression(node)) {
+			// `queue.some(…)` reads `queue`.
+			const callee = node.expression;
+			if (ts.isPropertyAccessExpression(callee)) read(callee.expression);
+			node.arguments.forEach(read);
+			return;
+		}
+		if (ts.isPropertyAccessExpression(node) || (ts.isIdentifier(node) && !own.has(node.text))) {
+			state.push(statePath(edit, node));
+			return;
+		}
+		node.forEachChild(read);
+	};
+	checks.forEach(read);
+	return state;
+}
+
+/** The expression `node` writes to: an assignment, `++`/`--`, `delete` or a mutating method call. */
+function written(node: ts.Node): ts.Expression | undefined {
+	if (
+		ts.isBinaryExpression(node) &&
+		node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+		node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+	) {
+		return node.left;
+	}
+	if (
+		(ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
+		(node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)
+	) {
+		return node.operand;
+	}
+	if (ts.isDeleteExpression(node)) return node.expression;
+	if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return undefined;
+	return MUTATORS.test(node.expression.name.text) ? node.expression.expression : undefined;
+}
+
+/**
+ * An async loop followed by a claim or reset of what its exit check read (`while (busy) await busy; busy = claim()`,
+ * `for (const p of pending) await p; pending = []`): a walk resumes microtasks after the last check, so another
+ * caller can pass the same check, or add work, in the gap.
+ */
+function claimsAfter(edit: Edit, loop: ts.IterationStatement): boolean {
+	const state = checkedState(edit, loop);
+	if (state.length === 0) return false;
+	const overlaps = (path: string): boolean =>
+		state.some(read => read === path || read.startsWith(`${path}.`) || path.startsWith(`${read}.`));
+	const writes = (node: ts.Node): boolean => {
+		const target = written(node);
+		if (target && overlaps(statePath(edit, target))) return true;
+		return !ts.isFunctionLike(node) && node.forEachChild(child => (writes(child) ? true : undefined)) === true;
+	};
+	return followedBy(loop, next => {
+		const sequence = next.parent && sequenceOf(next.parent);
+		return sequence ? sequence.slice(sequence.indexOf(next)).some(writes) : writes(next);
+	});
+}
+
+/** Whether evaluating `node` again, or first, changes nothing: no call, await, construction or write. */
+function sideEffectFree(node: ts.Node): boolean {
+	if (
+		ts.isCallExpression(node) ||
+		ts.isNewExpression(node) ||
+		ts.isAwaitExpression(node) ||
+		ts.isTaggedTemplateExpression(node) ||
+		written(node) !== undefined
+	) {
+		return false;
+	}
+	return node.forEachChild(child => (sideEffectFree(child) ? undefined : true)) !== true;
+}
+
+/**
+ * `walk`, entered only when `condition` holds, so an awaiting loop that never turns still runs what follows it in the
+ * same turn. Unchanged when testing the condition twice could be observed.
+ */
+function guarded(edit: Edit, condition: ts.Expression, walk: string): string {
+	return sideEffectFree(condition) ? wrap(`if (${textOf(edit, condition)}) ${walk}`) : walk;
 }
 
 /** Whether a `var` declared by the loop would be read by its function after the loop. */
@@ -627,7 +776,13 @@ function emitLoop(edit: Edit, loop: ts.IterationStatement, ctx: Ctx): string {
 	if (facts.yields) return manual(edit, loop, ctx, "yields");
 	// `for…in` skips a key deleted before it is reached; a walk over the keys taken up front does not.
 	if (ts.isForInStatement(loop) && deletes(loop.statement)) return manual(edit, loop, ctx, "deletes during for…in");
-	if (facts.awaits && strandsProducers(edit, loop)) return manual(edit, loop, ctx, "marks itself idle; use drain()");
+	// A walk marks idle microtasks after its last check, so a producer in that gap would never restart the drain.
+	if (facts.awaits && followedBy(loop, next => marksIdle(edit, next))) {
+		return manual(edit, loop, ctx, "marks itself idle; use drain()");
+	}
+	if (facts.awaits && claimsAfter(edit, loop)) {
+		return manual(edit, loop, ctx, "claims or resets what its exit check reads; rewrite by hand");
+	}
 	if (facts.labels) return manual(edit, loop, ctx, "uses labels");
 	const asynchronous = facts.awaits ? "await " : "";
 	const inside: Ctx = { inCallback: true, breaks: true, continues: true };
@@ -692,8 +847,8 @@ function emitLoop(edit: Edit, loop: ts.IterationStatement, ctx: Ctx): string {
 	}
 	const generic = !facts.returns && !stops.breaks ? "<never>" : "";
 	const call = `${asynchronous}${use(edit, `unfold${suffix}`)}${generic}(${callback(edit, stops, annotation, { params: "", body: combined })})`;
-	if (!facts.returns) return `${call};`;
-	return conclude(edit, ctx, stops, call, stops.breaks);
+	const walked = facts.returns ? conclude(edit, ctx, stops, call, stops.breaks) : `${call};`;
+	return facts.awaits && exits && !atEnd ? guarded(edit, condition, walked) : walked;
 }
 
 function emitFor(edit: Edit, loop: ts.ForStatement, ctx: Ctx, facts: Facts, annotation: string | undefined): string {
@@ -720,9 +875,16 @@ function emitFor(edit: Edit, loop: ts.ForStatement, ctx: Ctx, facts: Facts, anno
 				body: statements,
 			});
 			// A literal seed would pin the counter to its literal type.
-			const tested = references(condition!, counter.name) ? counter.name : "()";
-			const call = `${asynchronous}${use(edit, `iterate${suffix}`)}(${counter.seed} as ${counter.type}, ${tested} => ${test}, ${counter.name} => ${counter.next}, ${visit})`;
-			return conclude(edit, ctx, facts, call, true);
+			const reads = references(condition!, counter.name);
+			const tested = reads ? counter.name : "()";
+			// An awaiting walk is entered only when its first test passes, which needs the seed named first.
+			const guard = facts.awaits && sideEffectFree(condition!) && sideEffectFree(initializer!);
+			const seed = guard && reads ? counter.name : counter.seed;
+			const call = `${asynchronous}${use(edit, `iterate${suffix}`)}(${seed} as ${counter.type}, ${tested} => ${test}, ${counter.name} => ${counter.next}, ${visit})`;
+			const walked = conclude(edit, ctx, facts, call, true);
+			if (!guard) return walked;
+			const entered = guarded(edit, condition!, walked);
+			return reads ? wrap(`const ${counter.param} = ${counter.seed};\n${entered}`) : entered;
 		}
 		const stops: Facts = { ...facts, breaks: true };
 		const type = spinType(edit, stops, annotation, true);
@@ -809,6 +971,8 @@ function emitFor(edit: Edit, loop: ts.ForStatement, ctx: Ctx, facts: Facts, anno
 		});
 		const call = `${asynchronous}${use(edit, `unfold${suffix}`)}${generic}(${body})`;
 		walkStatement = facts.returns ? conclude(edit, ctx, stops, call, stops.breaks) : `${call};`;
+		if (facts.awaits && condition) walkStatement = guarded(edit, condition, walkStatement);
+		// Outside the guard: a `let` cannot be the body of an `if`.
 		if (started) walkStatement = `let ${started} = false;\n${walkStatement}`;
 	}
 	if (!initializer) return wrap(walkStatement);

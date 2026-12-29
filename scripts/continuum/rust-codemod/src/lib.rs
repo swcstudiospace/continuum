@@ -5,6 +5,7 @@
 use std::{
 	collections::{BTreeMap, BTreeSet},
 	ops::Range,
+	path::PathBuf,
 };
 
 mod analyze;
@@ -14,6 +15,7 @@ use analyze::{
 };
 use proc_macro2::TokenStream;
 use syn::{
+	ext::IdentExt,
 	spanned::Spanned,
 	visit::{self, Visit},
 };
@@ -30,15 +32,26 @@ pub struct Report {
 	pub uses_kernel: bool,
 }
 
+
 /// What other files need to know about a file.
 #[derive(Default)]
 pub struct FileFacts {
 	/// `macro_rules!` whose expansion can leave the surrounding block.
 	pub exiting_macros: Vec<String>,
 	/// Out-of-line modules that only exist under `cfg(test)`.
-	pub test_modules:   Vec<String>,
+	pub test_modules:   Vec<TestModule>,
 	/// Type aliases of `Result` and `Option`.
 	pub aliases:        Vec<(String, Alias)>,
+}
+
+/// An out-of-line module declaration.
+pub struct TestModule {
+	/// The directories of the inline modules around it, then its name, or its
+	/// `#[path]` target.
+	pub path:     PathBuf,
+	/// The outermost of these is a `#[path]`, which is relative to the declaring
+	/// file's directory even where `mod x;` names a child of the file's stem.
+	pub from_dir: bool,
 }
 
 /// A `type` that names a `Result` or an `Option`.
@@ -100,9 +113,26 @@ fn type_args(segment: &syn::PathSegment) -> Vec<&syn::Type> {
 		.collect()
 }
 
+/// The target of a `#[path = "..."]`.
+fn path_attribute(attrs: &[syn::Attribute]) -> Option<String> {
+	attrs.iter().filter(|attr| attr.path().is_ident("path")).find_map(|attr| {
+		let syn::Meta::NameValue(meta) = &attr.meta else { return None };
+		let syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(target), .. }) = &meta.value else {
+			return None;
+		};
+		Some(target.value())
+	})
+}
+
 struct Facts<'s> {
-	found: FileFacts,
-	src:   &'s str,
+	found:    FileFacts,
+	src:      &'s str,
+	/// Directories of the inline modules around the item being visited.
+	inline:   Vec<String>,
+	/// [`TestModule::from_dir`] of those modules.
+	from_dir: bool,
+	/// One of those modules only exists under `cfg(test)`.
+	test:     bool,
 }
 
 impl<'ast> Visit<'ast> for Facts<'_> {
@@ -131,10 +161,20 @@ impl<'ast> Visit<'ast> for Facts<'_> {
 	}
 
 	fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
-		if item.content.is_none() && is_test(&item.attrs) {
-			self.found.test_modules.push(item.ident.to_string());
+		let test = self.test || is_test(&item.attrs);
+		let target = path_attribute(&item.attrs);
+		let from_dir = self.from_dir || (self.inline.is_empty() && target.is_some());
+		self.inline.push(target.unwrap_or_else(|| item.ident.unraw().to_string()));
+		if item.content.is_none() && test {
+			let path = self.inline.iter().collect();
+			self.found.test_modules.push(TestModule { path, from_dir });
 		}
+		let outer_test = std::mem::replace(&mut self.test, test);
+		let outer_from_dir = std::mem::replace(&mut self.from_dir, from_dir);
 		visit::visit_item_mod(self, item);
+		self.test = outer_test;
+		self.from_dir = outer_from_dir;
+		self.inline.pop();
 	}
 }
 
@@ -143,7 +183,13 @@ pub fn facts(source: &str) -> FileFacts {
 	let body = source.strip_prefix('\u{feff}').unwrap_or(source);
 	let Ok(file) = syn::parse_file(body) else { return FileFacts::default() };
 	let skipped = file.shebang.as_ref().map_or(0, String::len);
-	let mut facts = Facts { found: FileFacts::default(), src: &body[skipped..] };
+	let mut facts = Facts {
+		found:    FileFacts::default(),
+		src:      &body[skipped..],
+		inline:   Vec::new(),
+		from_dir: false,
+		test:     false,
+	};
 	facts.visit_file(&file);
 	facts.found
 }

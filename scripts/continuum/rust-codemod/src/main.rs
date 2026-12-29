@@ -6,11 +6,11 @@
 use std::{
 	collections::{BTreeMap, BTreeSet},
 	fs, io,
-	path::{Path, PathBuf},
+	path::{Component, Path, PathBuf},
 	process::ExitCode,
 };
 
-use continuum_rust_codemod::{FileFacts, Keep, Tree, facts, rewrite};
+use continuum_rust_codemod::{FileFacts, Keep, TestModule, Tree, facts, rewrite};
 
 const SKIPPED_DIRS: [&str; 7] = ["vendor", "target", "tests", "benches", "fixtures", "node_modules", ".git"];
 
@@ -35,11 +35,26 @@ fn test_only(path: &Path, test_modules: &BTreeSet<PathBuf>) -> bool {
 	test_modules.iter().any(|module| path.starts_with(module) || path == module.with_extension("rs"))
 }
 
-/// The paths a `mod name;` in `file` can resolve to, without extension.
-fn module_paths(file: &Path, name: &str) -> [PathBuf; 2] {
+/// Where `file`'s out-of-line `module` lives: the file a `#[path]` names, else
+/// the module's path without extension.
+fn module_path(file: &Path, module: &TestModule) -> PathBuf {
 	let dir = file.parent().unwrap_or_else(|| Path::new(""));
 	let stem = file.file_stem().unwrap_or_default();
-	[dir.join(name), dir.join(stem).join(name)]
+	// `mod x;` names a sibling in `mod.rs` and in a crate root, else a child of the file's stem.
+	let root = matches!(stem.to_str(), Some("mod" | "lib" | "main"))
+		|| dir.ends_with("src/bin")
+		|| (!dir.components().any(|part| part.as_os_str() == "src")
+			&& matches!(dir.file_name().and_then(|n| n.to_str()), Some("tests" | "benches" | "examples")));
+	let base = if module.from_dir || root { dir.to_path_buf() } else { dir.join(stem) };
+	// A `#[path]` may climb with `..`; the walked file paths never do.
+	base.join(&module.path).components().fold(PathBuf::new(), |mut path, part| {
+		if part == Component::ParentDir && path.file_name().is_some() {
+			path.pop();
+		} else {
+			path.push(part);
+		}
+		path
+	})
 }
 
 fn add_dependency(manifest: &Path) -> io::Result<()> {
@@ -103,7 +118,7 @@ fn run(dry_run: bool, keep: &BTreeMap<PathBuf, Keep>, dirs: &[String]) -> io::Re
 			facts(&fs::read_to_string(path)?);
 		tree.exiting_macros.extend(exiting_macros);
 		aliases.into_iter().for_each(|(name, alias)| tree.alias(name, alias));
-		test_modules.extend(declared.iter().flat_map(|name| module_paths(path, name)));
+		test_modules.extend(declared.iter().map(|module| module_path(path, module)));
 		io::Result::Ok(())
 	})?;
 
@@ -137,6 +152,61 @@ fn run(dry_run: bool, keep: &BTreeMap<PathBuf, Keep>, dirs: &[String]) -> io::Re
 	let verb = if dry_run { "would convert" } else { "converted" };
 	println!("{verb} {converted} loops in {changed} files; {manual} MANUAL");
 	Ok(())
+}
+
+#[cfg(test)]
+mod module_path_tests {
+	use super::*;
+
+	#[test]
+	fn test_modules_resolve_from_the_declaring_file_and_its_inline_modules() {
+		let source = "#[cfg(test)]\nmod suites;\nmod outer { #[cfg(test)] mod cases; }\n#[cfg(test)]\nmod inline { mod helper; }\n";
+		let resolved = |file: &str| {
+			facts(source)
+				.test_modules
+				.iter()
+				.map(|module| module_path(Path::new(file), module))
+				.collect::<Vec<_>>()
+		};
+		let under = |base: &str| {
+			["suites", "outer/cases", "inline/helper"].map(|name| Path::new(base).join(name)).to_vec()
+		};
+		assert_eq!(resolved("a/src/trace.rs"), under("a/src/trace"));
+		assert_eq!(resolved("a/src/lib.rs"), under("a/src"));
+		assert_eq!(resolved("a/src/trace/mod.rs"), under("a/src/trace"));
+		let modules = resolved("a/src/trace.rs").into_iter().collect();
+		assert!(!test_only(Path::new("a/src/suites.rs"), &modules));
+		assert!(test_only(Path::new("a/src/trace/suites.rs"), &modules));
+	}
+
+	#[test]
+	fn a_path_attribute_resolves_against_the_declaring_files_directory() {
+		let source = r#"
+			#[cfg(test)]
+			#[path = "remap_tests.rs"]
+			mod remap_tests;
+			#[cfg(test)]
+			#[path = "../shared/cases.rs"]
+			mod cases;
+			mod outer { #[cfg(test)] #[path = "deep.rs"] mod deep; }
+			#[path = "moved"]
+			mod inline { #[cfg(test)] mod helper; }
+		"#;
+		let modules: BTreeSet<PathBuf> = facts(source)
+			.test_modules
+			.iter()
+			.map(|module| module_path(Path::new("a/src/x11/input.rs"), module))
+			.collect();
+		let expected = [
+			"a/src/x11/remap_tests.rs",
+			"a/src/shared/cases.rs",
+			"a/src/x11/input/outer/deep.rs",
+			"a/src/x11/moved/helper",
+		];
+		assert_eq!(modules, expected.into_iter().map(PathBuf::from).collect());
+		assert!(test_only(Path::new("a/src/x11/remap_tests.rs"), &modules));
+		assert!(!test_only(Path::new("a/src/x11/input.rs"), &modules));
+	}
 }
 
 fn main() -> ExitCode {

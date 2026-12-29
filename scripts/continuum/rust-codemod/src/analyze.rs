@@ -92,13 +92,43 @@ pub(crate) fn copy_expr(expr: &syn::Expr) -> bool {
 	}
 }
 
+/// Methods that usually take `self` by value. Syntax cannot tell, so a wrong
+/// guess only leaves a loop to be rewritten by hand.
+fn consumes(method: &str) -> bool {
+	method.starts_with("into")
+		|| matches!(
+			method,
+			"and_then"
+				| "chain" | "collect"
+				| "count" | "err" | "expect"
+				| "filter" | "filter_map"
+				| "flat_map" | "flatten"
+				| "fold" | "last"
+				| "map" | "map_err"
+				| "ok" | "ok_or"
+				| "ok_or_else" | "or_else"
+				| "product" | "rev"
+				| "skip" | "sum"
+				| "take_while" | "unwrap"
+				| "unwrap_or" | "unwrap_or_default"
+				| "unwrap_or_else" | "zip"
+		)
+}
+
 /// Variables that evaluating `expr` as a value moves.
 pub(crate) fn moved(expr: &syn::Expr) -> BTreeSet<String> {
 	fn add(expr: &syn::Expr, out: &mut BTreeSet<String>) {
 		match expr {
 			syn::Expr::Path(path) => out.extend(path.path.get_ident().map(ToString::to_string)),
-			syn::Expr::Call(call) => call.args.iter().for_each(|arg| add(arg, out)),
+			syn::Expr::Call(call) => {
+				// A called local closure may be `FnOnce`.
+				add(&call.func, out);
+				call.args.iter().for_each(|arg| add(arg, out));
+			},
 			syn::Expr::MethodCall(call) => {
+				if consumes(&call.method.to_string()) {
+					add(&call.receiver, out);
+				}
 				call.args.iter().for_each(|arg| add(arg, out));
 			},
 			syn::Expr::Try(inner) => add(&inner.expr, out),
@@ -112,6 +142,22 @@ pub(crate) fn moved(expr: &syn::Expr) -> BTreeSet<String> {
 	let mut out = BTreeSet::new();
 	add(expr, &mut out);
 	out
+}
+
+#[cfg(test)]
+mod moved_tests {
+	use super::*;
+
+	#[test]
+	fn a_consuming_receiver_and_a_callee_are_moved() {
+		let names = |source: &str| {
+			moved(&syn::parse_str(source).expect("parses")).into_iter().collect::<Vec<_>>()
+		};
+		assert_eq!(names("buf.into_iter().chain(local).collect()"), ["buf", "local"]);
+		assert_eq!(names("(make.into_inner())(x)"), ["make", "x"]);
+		assert_eq!(names("finish(x)"), ["finish", "x"]);
+		assert!(names("buf.len()").is_empty());
+	}
 }
 
 /// How control leaves one loop body. `break` and `continue` of nested loops
