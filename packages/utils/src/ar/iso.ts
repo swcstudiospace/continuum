@@ -6,6 +6,17 @@ import { type ArchiveLimits, assertArchiveMemberSizeField, assertEntryCount, ass
 import { assertArchivePathBytes, normalizeArchiveEntryPath, normalizeArchiveLookupPath } from "./paths";
 import type { ByteSource } from "./source";
 import type { ArchiveIndexEntry, FormatReader, MemberSource } from "./types";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	iterateAsync,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const ISO_SECTOR_SIZE = 2048;
 const VOLUME_DESCRIPTOR_START = 16 * ISO_SECTOR_SIZE;
@@ -91,7 +102,7 @@ class IsoMemberSource implements MemberSource {
 		try {
 			const output = new Uint8Array(size);
 			let outputOffset = 0;
-			for (const extent of this.#extents) {
+			await eachAsync(this.#extents, async extent => {
 				if (outputOffset + extent.size > size) throw invalidIso(`invalid multi-extent size for '${memberPath}'`);
 				const unitBytes = extent.fileUnitSize * this.#blockSize;
 				const gapBytes = extent.interleaveGapSize * this.#blockSize;
@@ -99,19 +110,20 @@ class IsoMemberSource implements MemberSource {
 					const bytes = await readPayload(this.#source, extent.start, extent.size, memberPath);
 					output.set(bytes, outputOffset);
 					outputOffset += bytes.byteLength;
-					continue;
+					return;
 				}
 				let remaining = extent.size;
 				let position = extent.start;
-				while (remaining > 0) {
+				await unfoldAsync(async () => {
+					if (!(remaining > 0)) return BREAK;
 					const length = Math.min(unitBytes, remaining);
 					const bytes = await readPayload(this.#source, position, length, memberPath);
 					output.set(bytes, outputOffset);
 					outputOffset += length;
 					remaining -= length;
 					position = safeAdd(position, unitBytes + gapBytes, "interleaved file offset");
-				}
-			}
+				});
+			});
 			if (outputOffset !== size) {
 				throw invalidIso(`member '${memberPath}' produced ${outputOffset} bytes, expected ${size}`);
 			}
@@ -251,7 +263,8 @@ async function readVolume(source: ByteSource, budget: MetadataBudget, limits: Ar
 	let terminated = false;
 	let scanned = 0;
 
-	while (!terminated && position < source.size) {
+	await unfoldAsync(async () => {
+		if (!(!terminated && position < source.size)) return BREAK;
 		const wanted = safeMultiply(chunkSectors, ISO_SECTOR_SIZE, "volume descriptor scan");
 		const remainingBudget = limits.maxIndexSize - scanned;
 		if (remainingBudget < ISO_SECTOR_SIZE) throw invalidIso("volume descriptor set exceeds metadata limit");
@@ -260,41 +273,48 @@ async function readVolume(source: ByteSource, budget: MetadataBudget, limits: Ar
 		const length = availableSectors * ISO_SECTOR_SIZE;
 		pending = await budget.read(source, position, position + length, "volume descriptor set");
 		pendingOffset = 0;
-		while (pendingOffset + ISO_SECTOR_SIZE <= pending.byteLength) {
-			const descriptor = pending.subarray(pendingOffset, pendingOffset + ISO_SECTOR_SIZE);
-			const type = descriptor[0]!;
-			if (bytesMatchAscii(descriptor, 1, "CDROM") || bytesMatchAscii(descriptor, 9, "CDROM")) {
-				sawHighSierra = true;
-			}
-			if (
-				bytesMatchAscii(descriptor, 1, "BEA01") ||
-				bytesMatchAscii(descriptor, 1, "NSR02") ||
-				bytesMatchAscii(descriptor, 1, "NSR03") ||
-				bytesMatchAscii(descriptor, 1, "TEA01")
-			)
-				sawUdf = true;
-			if (bytesMatchAscii(descriptor, 1, "CD001")) {
-				if (descriptor[6] !== 1 && descriptor[6] !== 2) throw invalidIso("unsupported volume descriptor version");
-				if (type === 1) primary = parseVolumeDescriptor(descriptor, false);
+		{
+			const spin = (budget2: number): Break | undefined => {
+				if (!(pendingOffset + ISO_SECTOR_SIZE <= pending.byteLength)) return BREAK;
+				const descriptor = pending.subarray(pendingOffset, pendingOffset + ISO_SECTOR_SIZE);
+				const type = descriptor[0]!;
+				if (bytesMatchAscii(descriptor, 1, "CDROM") || bytesMatchAscii(descriptor, 9, "CDROM")) {
+					sawHighSierra = true;
+				}
 				if (
-					type === 2 &&
-					descriptor[88] === 0x25 &&
-					descriptor[89] === 0x2f &&
-					[0x40, 0x43, 0x45].includes(descriptor[90]!)
-				) {
-					joliet = parseVolumeDescriptor(descriptor, true);
+					bytesMatchAscii(descriptor, 1, "BEA01") ||
+					bytesMatchAscii(descriptor, 1, "NSR02") ||
+					bytesMatchAscii(descriptor, 1, "NSR03") ||
+					bytesMatchAscii(descriptor, 1, "TEA01")
+				)
+					sawUdf = true;
+				if (bytesMatchAscii(descriptor, 1, "CD001")) {
+					if (descriptor[6] !== 1 && descriptor[6] !== 2)
+						throw invalidIso("unsupported volume descriptor version");
+					if (type === 1) primary = parseVolumeDescriptor(descriptor, false);
+					if (
+						type === 2 &&
+						descriptor[88] === 0x25 &&
+						descriptor[89] === 0x2f &&
+						[0x40, 0x43, 0x45].includes(descriptor[90]!)
+					) {
+						joliet = parseVolumeDescriptor(descriptor, true);
+					}
+					if (type === 255) {
+						terminated = true;
+						return BREAK;
+					}
 				}
-				if (type === 255) {
-					terminated = true;
-					break;
-				}
-			}
-			pendingOffset += ISO_SECTOR_SIZE;
-			scanned += ISO_SECTOR_SIZE;
+				pendingOffset += ISO_SECTOR_SIZE;
+				scanned += ISO_SECTOR_SIZE;
+
+				return budget2 === 0 ? undefined : spin(budget2 - 1);
+			};
+			unfold(() => spin(64));
 		}
 		position += pending.byteLength;
 		chunkSectors = Math.min(chunkSectors * 2, Math.ceil(limits.maxIndexSize / ISO_SECTOR_SIZE));
-	}
+	});
 	if (!primary && !joliet) {
 		if (sawHighSierra) throw new ArchiveError("Unsupported High Sierra CD-ROM filesystem (not ISO 9660)");
 		if (sawUdf) throw new ArchiveError("Unsupported UDF-only image (no ISO 9660 volume descriptor)");
@@ -310,10 +330,30 @@ function decodeIdentifier(identifier: Uint8Array, joliet: boolean): string {
 	if (joliet) {
 		if (identifier.byteLength % 2 !== 0) throw invalidIso("Joliet identifier has an odd byte length");
 		const codeUnits = new Uint16Array(identifier.byteLength / 2);
-		for (let index = 0; index < codeUnits.length; index++) codeUnits[index] = readUInt16BE(identifier, index * 2);
+		{
+			let index = 0;
+			const spin2 = (budget3: number): Break | undefined => {
+				if (!(index < codeUnits.length)) return BREAK;
+				codeUnits[index] = readUInt16BE(identifier, index * 2);
+				index++;
+				return budget3 === 0 ? undefined : spin2(budget3 - 1);
+			};
+			unfold(() => spin2(64));
+		}
 		const chunks: string[] = [];
-		for (let index = 0; index < codeUnits.length; index += 4096) {
-			chunks.push(String.fromCharCode(...codeUnits.subarray(index, index + 4096)));
+		{
+			let cursor = 0;
+			const spin3 = (index: number, budget4: number): Break | undefined => {
+				if (!(index < codeUnits.length)) return BREAK;
+				chunks.push(String.fromCharCode(...codeUnits.subarray(index, index + 4096)));
+
+				if (budget4 === 0) {
+					cursor = index + 4096;
+					return;
+				}
+				return spin3(index + 4096, budget4 - 1);
+			};
+			unfold(() => spin3(cursor, 64));
 		}
 		name = chunks.join("");
 	} else {
@@ -324,19 +364,29 @@ function decodeIdentifier(identifier: Uint8Array, joliet: boolean): string {
 
 function findSuspSkip(record: IsoRecord): number | undefined {
 	const bytes = record.systemUse;
-	for (let offset = 0; offset + 7 <= bytes.byteLength;) {
-		const length = bytes[offset + 2]!;
-		if (length < 4 || offset + length > bytes.byteLength) return undefined;
-		if (
-			bytes[offset] === 0x53 &&
-			bytes[offset + 1] === 0x50 &&
-			length === 7 &&
-			bytes[offset + 4] === 0xbe &&
-			bytes[offset + 5] === 0xef
-		) {
-			return bytes[offset + 6]!;
+	{
+		let offset = 0;
+		const spin4 = (budget5: number): Returned<number | undefined> | Break | undefined => {
+			if (!(offset + 7 <= bytes.byteLength)) return BREAK;
+			const length = bytes[offset + 2]!;
+			if (length < 4 || offset + length > bytes.byteLength) return returning(undefined);
+			if (
+				bytes[offset] === 0x53 &&
+				bytes[offset + 1] === 0x50 &&
+				length === 7 &&
+				bytes[offset + 4] === 0xbe &&
+				bytes[offset + 5] === 0xef
+			) {
+				return returning(bytes[offset + 6]!);
+			}
+			offset += length;
+
+			return budget5 === 0 ? undefined : spin4(budget5 - 1);
+		};
+		{
+			const walked = unfold(() => spin4(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
-		offset += length;
 	}
 	return undefined;
 }
@@ -357,77 +407,98 @@ async function parseSusp(
 	let linkComponentContinues = false;
 	let mode: number | undefined;
 	let relocation: SuspData["relocation"];
-	for (let queueIndex = 0; queueIndex < queue.length; queueIndex++) {
-		const area = queue[queueIndex]!;
-		for (let offset = 0; offset + 4 <= area.byteLength;) {
-			const signature = String.fromCharCode(area[offset]!, area[offset + 1]!);
-			const length = area[offset + 2]!;
-			const version = area[offset + 3]!;
-			if (length < 4 || offset + length > area.byteLength) throw invalidIso("malformed SUSP record");
-			if (
-				version !== 1 &&
-				(signature === "CE" ||
-					signature === "NM" ||
-					signature === "PX" ||
-					signature === "RE" ||
-					signature === "CL" ||
-					signature === "PL" ||
-					signature === "SL" ||
-					signature === "ST")
-			) {
-				throw invalidIso(`unsupported SUSP ${signature} version ${version}`);
+	await iterateAsync(
+		0 as number,
+		queueIndex => queueIndex < queue.length,
+		queueIndex => queueIndex + 1,
+		async (queueIndex: number) => {
+			const area = queue[queueIndex]!;
+			{
+				let offset = 0;
+				await unfoldAsync(async () => {
+					if (!(offset + 4 <= area.byteLength)) return BREAK;
+					const signature = String.fromCharCode(area[offset]!, area[offset + 1]!);
+					const length = area[offset + 2]!;
+					const version = area[offset + 3]!;
+					if (length < 4 || offset + length > area.byteLength) throw invalidIso("malformed SUSP record");
+					if (
+						version !== 1 &&
+						(signature === "CE" ||
+							signature === "NM" ||
+							signature === "PX" ||
+							signature === "RE" ||
+							signature === "CL" ||
+							signature === "PL" ||
+							signature === "SL" ||
+							signature === "ST")
+					) {
+						throw invalidIso(`unsupported SUSP ${signature} version ${version}`);
+					}
+					const data = area.subarray(offset + 4, offset + length);
+					if (signature === "ST") return BREAK;
+					if (signature === "CE") {
+						if (data.byteLength < 24) throw invalidIso("short SUSP CE record");
+						const block = bothEndian32(data, 0, "SUSP continuation block");
+						const blockOffset = bothEndian32(data, 8, "SUSP continuation offset");
+						const continuationLength = bothEndian32(data, 16, "SUSP continuation length");
+						assertIndexSize(continuationLength, limits, "ISO SUSP continuation");
+						const start = safeAdd(
+							safeMultiply(block, blockSize, "SUSP continuation location"),
+							blockOffset,
+							"SUSP continuation location",
+						);
+						const end = safeAdd(start, continuationLength, "SUSP continuation range");
+						const key = `${start}:${end}`;
+						if (continuationRanges.has(key)) throw invalidIso("cyclic SUSP continuation");
+						if (continuationRanges.size >= MAX_SUSP_CONTINUATIONS)
+							throw invalidIso("too many SUSP continuations");
+						continuationRanges.add(key);
+						queue.push(await budget.read(source, start, end, "SUSP continuation"));
+					}
+					if (signature === "NM" && data.byteLength >= 1) {
+						const flags = data[0]!;
+						if ((flags & 0x06) === 0) nameParts.push(UTF8_DECODER.decode(data.subarray(1)));
+						else if (flags & 0x02) nameParts.push(".");
+						else if (flags & 0x04) nameParts.push("..");
+					}
+					if (signature === "PX" && data.byteLength >= 8) mode = bothEndian32(data, 0, "Rock Ridge PX mode");
+					if (signature === "RE" || signature === "CL" || signature === "PL") relocation = signature;
+					if (signature === "SL" && data.byteLength >= 1) {
+						let componentOffset = 1;
+						{
+							const spin5 = (budget6: number): Break | undefined => {
+								if (!(componentOffset < data.byteLength)) return BREAK;
+								if (componentOffset + 2 > data.byteLength)
+									throw invalidIso("malformed Rock Ridge SL component");
+								const flags = data[componentOffset]!;
+								const componentLength = data[componentOffset + 1]!;
+								componentOffset += 2;
+								if (componentOffset + componentLength > data.byteLength)
+									throw invalidIso("malformed Rock Ridge SL component");
+								let component: string;
+								if (flags & 0x08) component = "";
+								else if (flags & 0x04) component = "..";
+								else if (flags & 0x02) component = ".";
+								else
+									component = UTF8_DECODER.decode(
+										data.subarray(componentOffset, componentOffset + componentLength),
+									);
+								if (linkComponentContinues && linkParts.length > 0)
+									linkParts[linkParts.length - 1] += component;
+								else linkParts.push(component);
+								linkComponentContinues = (flags & 0x01) !== 0;
+								componentOffset += componentLength;
+
+								return budget6 === 0 ? undefined : spin5(budget6 - 1);
+							};
+							unfold(() => spin5(64));
+						}
+					}
+					offset += length;
+				});
 			}
-			const data = area.subarray(offset + 4, offset + length);
-			if (signature === "ST") break;
-			if (signature === "CE") {
-				if (data.byteLength < 24) throw invalidIso("short SUSP CE record");
-				const block = bothEndian32(data, 0, "SUSP continuation block");
-				const blockOffset = bothEndian32(data, 8, "SUSP continuation offset");
-				const continuationLength = bothEndian32(data, 16, "SUSP continuation length");
-				assertIndexSize(continuationLength, limits, "ISO SUSP continuation");
-				const start = safeAdd(
-					safeMultiply(block, blockSize, "SUSP continuation location"),
-					blockOffset,
-					"SUSP continuation location",
-				);
-				const end = safeAdd(start, continuationLength, "SUSP continuation range");
-				const key = `${start}:${end}`;
-				if (continuationRanges.has(key)) throw invalidIso("cyclic SUSP continuation");
-				if (continuationRanges.size >= MAX_SUSP_CONTINUATIONS) throw invalidIso("too many SUSP continuations");
-				continuationRanges.add(key);
-				queue.push(await budget.read(source, start, end, "SUSP continuation"));
-			}
-			if (signature === "NM" && data.byteLength >= 1) {
-				const flags = data[0]!;
-				if ((flags & 0x06) === 0) nameParts.push(UTF8_DECODER.decode(data.subarray(1)));
-				else if (flags & 0x02) nameParts.push(".");
-				else if (flags & 0x04) nameParts.push("..");
-			}
-			if (signature === "PX" && data.byteLength >= 8) mode = bothEndian32(data, 0, "Rock Ridge PX mode");
-			if (signature === "RE" || signature === "CL" || signature === "PL") relocation = signature;
-			if (signature === "SL" && data.byteLength >= 1) {
-				let componentOffset = 1;
-				while (componentOffset < data.byteLength) {
-					if (componentOffset + 2 > data.byteLength) throw invalidIso("malformed Rock Ridge SL component");
-					const flags = data[componentOffset]!;
-					const componentLength = data[componentOffset + 1]!;
-					componentOffset += 2;
-					if (componentOffset + componentLength > data.byteLength)
-						throw invalidIso("malformed Rock Ridge SL component");
-					let component: string;
-					if (flags & 0x08) component = "";
-					else if (flags & 0x04) component = "..";
-					else if (flags & 0x02) component = ".";
-					else component = UTF8_DECODER.decode(data.subarray(componentOffset, componentOffset + componentLength));
-					if (linkComponentContinues && linkParts.length > 0) linkParts[linkParts.length - 1] += component;
-					else linkParts.push(component);
-					linkComponentContinues = (flags & 0x01) !== 0;
-					componentOffset += componentLength;
-				}
-			}
-			offset += length;
-		}
-	}
+		},
+	);
 	const name = nameParts.length > 0 ? nameParts.join("") : undefined;
 	let symlink: string | undefined;
 	if (linkParts.length > 0) symlink = linkParts[0] === "" ? `/${linkParts.slice(1).join("/")}` : linkParts.join("/");
@@ -435,8 +506,19 @@ async function parseSusp(
 }
 
 function directoryContainsAncestor(ancestor: DirectoryAncestor, key: string): boolean {
-	for (let current: DirectoryAncestor | undefined = ancestor; current; current = current.parent) {
-		if (current.key === key) return true;
+	{
+		let current: DirectoryAncestor | undefined = ancestor;
+		const spin6 = (budget7: number): Returned<boolean> | Break | undefined => {
+			if (!current) return BREAK;
+			if (current.key === key) return returning(true);
+
+			current = current.parent;
+			return budget7 === 0 ? undefined : spin6(budget7 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin6(64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
 	}
 	return false;
 }
@@ -466,18 +548,25 @@ async function readDirectoryRecords(
 	const end = safeAdd(start, record.size, "directory extent range");
 	const bytes = await budget.read(source, start, end, "directory extent");
 	const records: IsoRecord[] = [];
-	for (let offset = 0; offset < bytes.byteLength;) {
-		const sectorRemaining = blockSize - (offset % blockSize);
-		const length = bytes[offset]!;
-		if (length === 0) {
-			offset += sectorRemaining;
-			continue;
-		}
-		if (length > sectorRemaining || length > bytes.byteLength - offset)
-			throw invalidIso("directory record crosses a logical block");
-		records.push(parseRecord(bytes, offset, length, "member"));
-		assertEntryCount(records.length, limits);
-		offset += length;
+	{
+		let offset = 0;
+		const spin7 = (budget8: number): Break | undefined => {
+			if (!(offset < bytes.byteLength)) return BREAK;
+			const sectorRemaining = blockSize - (offset % blockSize);
+			const length = bytes[offset]!;
+			if (length === 0) {
+				offset += sectorRemaining;
+				return budget8 === 0 ? undefined : spin7(budget8 - 1);
+			}
+			if (length > sectorRemaining || length > bytes.byteLength - offset)
+				throw invalidIso("directory record crosses a logical block");
+			records.push(parseRecord(bytes, offset, length, "member"));
+			assertEntryCount(records.length, limits);
+			offset += length;
+
+			return budget8 === 0 ? undefined : spin7(budget8 - 1);
+		};
+		unfold(() => spin7(64));
 	}
 	return records;
 }
@@ -546,15 +635,16 @@ async function mergeRockRidgeMetadata(
 		},
 	];
 	let suspSkip: number | undefined;
-	while (work.length > 0) {
+	await unfoldAsync(async () => {
+		if (!(work.length > 0)) return BREAK;
 		const directory = work.pop()!;
 		if (directory.depth > MAX_DIRECTORY_DEPTH) {
 			throw invalidIso(`directory hierarchy exceeds ${MAX_DIRECTORY_DEPTH} levels`);
 		}
 		const records = await readDirectoryRecords(source, directory.record, blockSize, budget, limits);
 		if (directory.depth === 0) suspSkip = rootSuspSkip(records);
-		for (const record of records) {
-			if (record.identifier.byteLength === 1 && (record.identifier[0] === 0 || record.identifier[0] === 1)) continue;
+		await eachAsync(records, async record => {
+			if (record.identifier.byteLength === 1 && (record.identifier[0] === 0 || record.identifier[0] === 1)) return;
 			const susp = await parseSusp(record, suspSkip, source, blockSize, budget, limits);
 			if (susp.relocation) {
 				throw new ArchiveError(`Unsupported Rock Ridge relocated directory (${susp.relocation})`);
@@ -564,14 +654,14 @@ async function mergeRockRidgeMetadata(
 				susp.name ?? decodeIdentifier(record.identifier, false),
 				limits,
 			);
-			if (!normalizedPath) continue;
+			if (!normalizedPath) return;
 			if (susp.symlink !== undefined) {
 				addSymlinkEntry(entries, normalizedPath, susp.symlink, record, susp.mode, limits);
-				continue;
+				return;
 			}
 			const existing = entries.get(normalizedPath);
 			if (existing && susp.mode !== undefined) entries.set(normalizedPath, { ...existing, mode: susp.mode });
-			if ((record.flags & 0x02) === 0) continue;
+			if ((record.flags & 0x02) === 0) return;
 			const childKey = `${record.extent}:${record.size}`;
 			if (directoryContainsAncestor(directory.ancestor, childKey)) {
 				throw invalidIso(`cyclic directory at '${normalizedPath}'`);
@@ -582,8 +672,8 @@ async function mergeRockRidgeMetadata(
 				depth: directory.depth + 1,
 				ancestor: { key: childKey, parent: directory.ancestor },
 			});
-		}
-	}
+		});
+	});
 }
 
 async function readIsoImpl(source: ByteSource, options: Parameters<FormatReader>[1]): Promise<ArchiveIndexEntry[]> {
@@ -596,96 +686,121 @@ async function readIsoImpl(source: ByteSource, options: Parameters<FormatReader>
 	const entries = new Map<string, ArchiveIndexEntry>();
 	let suspSkip: number | undefined;
 
-	while (work.length > 0) {
+	await unfoldAsync(async () => {
+		if (!(work.length > 0)) return BREAK;
 		const directory = work.pop()!;
 		if (directory.depth > MAX_DIRECTORY_DEPTH)
 			throw invalidIso(`directory hierarchy exceeds ${MAX_DIRECTORY_DEPTH} levels`);
 		const records = await readDirectoryRecords(source, directory.record, volume.blockSize, budget, options.limits);
 		if (directory.depth === 0) suspSkip = rootSuspSkip(records);
-		for (let index = 0; index < records.length;) {
-			const record = records[index]!;
-			if (record.identifier.byteLength === 1 && (record.identifier[0] === 0 || record.identifier[0] === 1)) {
-				index++;
-				continue;
-			}
-			const parts = [record];
-			if ((record.flags & 0x80) !== 0) {
-				if ((record.flags & 0x02) !== 0) throw invalidIso("multi-extent directory is unsupported");
-				while ((parts[parts.length - 1]!.flags & 0x80) !== 0) {
-					const next = records[++index];
-					if (!next || next.identifier.byteLength !== record.identifier.byteLength)
-						throw invalidIso("unterminated multi-extent file");
-					for (let byteIndex = 0; byteIndex < record.identifier.byteLength; byteIndex++) {
-						if (next.identifier[byteIndex] !== record.identifier[byteIndex])
-							throw invalidIso("non-contiguous multi-extent file");
-					}
-					if ((next.flags & ~0x80) !== (record.flags & ~0x80))
-						throw invalidIso("inconsistent multi-extent file flags");
-					parts.push(next);
+		{
+			let index = 0;
+			await unfoldAsync(async () => {
+				if (!(index < records.length)) return BREAK;
+				const record = records[index]!;
+				if (record.identifier.byteLength === 1 && (record.identifier[0] === 0 || record.identifier[0] === 1)) {
+					index++;
+					return;
 				}
-			}
-			index++;
-			const susp = await parseSusp(record, suspSkip, source, volume.blockSize, budget, options.limits);
-			if (susp.relocation) {
-				throw new ArchiveError(`Unsupported Rock Ridge relocated directory (${susp.relocation})`);
-			}
-			const normalizedPath = memberPath(
-				directory.parentPath,
-				susp.name ?? decodeIdentifier(record.identifier, volume.joliet),
-				options.limits,
-			);
-			if (!normalizedPath) continue;
-			const isDirectory = (record.flags & 0x02) !== 0;
-			if (susp.symlink !== undefined) {
-				addSymlinkEntry(entries, normalizedPath, susp.symlink, record, susp.mode, options.limits);
-				continue;
-			}
-			if (isDirectory) {
+				const parts = [record];
+				if ((record.flags & 0x80) !== 0) {
+					if ((record.flags & 0x02) !== 0) throw invalidIso("multi-extent directory is unsupported");
+					{
+						const spin9 = (budget9: number): Break | undefined => {
+							if (!((parts[parts.length - 1]!.flags & 0x80) !== 0)) return BREAK;
+							const next = records[++index];
+							if (!next || next.identifier.byteLength !== record.identifier.byteLength)
+								throw invalidIso("unterminated multi-extent file");
+							{
+								let cursor2 = 0;
+								const spin8 = (byteIndex: number, budget10: number): Break | undefined => {
+									if (!(byteIndex < record.identifier.byteLength)) return BREAK;
+									if (next.identifier[byteIndex] !== record.identifier[byteIndex])
+										throw invalidIso("non-contiguous multi-extent file");
+
+									if (budget10 === 0) {
+										cursor2 = byteIndex + 1;
+										return;
+									}
+									return spin8(byteIndex + 1, budget10 - 1);
+								};
+								unfold(() => spin8(cursor2, 64));
+							}
+							if ((next.flags & ~0x80) !== (record.flags & ~0x80))
+								throw invalidIso("inconsistent multi-extent file flags");
+							parts.push(next);
+
+							return budget9 === 0 ? undefined : spin9(budget9 - 1);
+						};
+						unfold(() => spin9(64));
+					}
+				}
+				index++;
+				const susp = await parseSusp(record, suspSkip, source, volume.blockSize, budget, options.limits);
+				if (susp.relocation) {
+					throw new ArchiveError(`Unsupported Rock Ridge relocated directory (${susp.relocation})`);
+				}
+				const normalizedPath = memberPath(
+					directory.parentPath,
+					susp.name ?? decodeIdentifier(record.identifier, volume.joliet),
+					options.limits,
+				);
+				if (!normalizedPath) return;
+				const isDirectory = (record.flags & 0x02) !== 0;
+				if (susp.symlink !== undefined) {
+					addSymlinkEntry(entries, normalizedPath, susp.symlink, record, susp.mode, options.limits);
+					return;
+				}
+				if (isDirectory) {
+					upsertArchiveEntry(entries, {
+						path: normalizedPath,
+						isDirectory: true,
+						size: 0,
+						mtimeMs: record.mtimeMs,
+						mode: susp.mode,
+					});
+					assertEntryCount(entries.size, options.limits);
+					const childKey = `${record.extent}:${record.size}`;
+					if (directoryContainsAncestor(directory.ancestor, childKey))
+						throw invalidIso(`cyclic directory at '${normalizedPath}'`);
+					work.push({
+						record,
+						parentPath: normalizedPath,
+						depth: directory.depth + 1,
+						ancestor: { key: childKey, parent: directory.ancestor },
+					});
+					return;
+				}
+				let totalSize = 0;
+				each(parts, part => {
+					totalSize = safeAdd(totalSize, part.size, "multi-extent member size");
+				});
+				assertArchiveMemberSizeField(totalSize, normalizedPath);
+				// Zero-length members never read their extents, and writers record
+				// junk locations for them (bsdtar's Joliet records for Rock Ridge
+				// symlinks, empty files at unallocated blocks) — 7-Zip and bsdtar
+				// both accept these, so validate extents only when bytes exist.
+				const extents = totalSize === 0 ? [] : parts.map(part => extentForRecord(part, volume.blockSize));
+				each(extents, extent => {
+					assertSourceRange(
+						source,
+						extent.start,
+						safeAdd(extent.start, extent.size, "file extent range"),
+						`extent for '${normalizedPath}'`,
+					);
+				});
 				upsertArchiveEntry(entries, {
 					path: normalizedPath,
-					isDirectory: true,
-					size: 0,
+					isDirectory: false,
+					size: totalSize,
 					mtimeMs: record.mtimeMs,
 					mode: susp.mode,
+					storage: { type: "member", source: new IsoMemberSource(source, volume.blockSize, extents) },
 				});
 				assertEntryCount(entries.size, options.limits);
-				const childKey = `${record.extent}:${record.size}`;
-				if (directoryContainsAncestor(directory.ancestor, childKey))
-					throw invalidIso(`cyclic directory at '${normalizedPath}'`);
-				work.push({
-					record,
-					parentPath: normalizedPath,
-					depth: directory.depth + 1,
-					ancestor: { key: childKey, parent: directory.ancestor },
-				});
-				continue;
-			}
-			let totalSize = 0;
-			for (const part of parts) totalSize = safeAdd(totalSize, part.size, "multi-extent member size");
-			assertArchiveMemberSizeField(totalSize, normalizedPath);
-			// Zero-length members never read their extents, and writers record
-			// junk locations for them (bsdtar's Joliet records for Rock Ridge
-			// symlinks, empty files at unallocated blocks) — 7-Zip and bsdtar
-			// both accept these, so validate extents only when bytes exist.
-			const extents = totalSize === 0 ? [] : parts.map(part => extentForRecord(part, volume.blockSize));
-			for (const extent of extents)
-				assertSourceRange(
-					source,
-					extent.start,
-					safeAdd(extent.start, extent.size, "file extent range"),
-					`extent for '${normalizedPath}'`,
-				);
-			upsertArchiveEntry(entries, {
-				path: normalizedPath,
-				isDirectory: false,
-				size: totalSize,
-				mtimeMs: record.mtimeMs,
-				mode: susp.mode,
-				storage: { type: "member", source: new IsoMemberSource(source, volume.blockSize, extents) },
 			});
-			assertEntryCount(entries.size, options.limits);
 		}
-	}
+	});
 	if (volume.rockRidgeRoot) {
 		await mergeRockRidgeMetadata(source, volume.rockRidgeRoot, volume.blockSize, budget, options.limits, entries);
 	}

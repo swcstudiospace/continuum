@@ -20,6 +20,8 @@
  */
 
 /** Reads forward; stops before the code unit whose transition ends a match. */
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 export const FIND = 0;
 /** Reads forward; a match ending at `i >= lo` sets `marks[i - lo]`. */
 export const MARK_AHEAD = 1;
@@ -123,15 +125,23 @@ export function load(text: string, span: number): Layout | -1 {
 	if (span < MIN_LOAD_SPAN || text.length > MAX_TEXT_UNITS) return -1;
 	reserve(text.length);
 	loadedLayout = NARROW;
-	for (let start = 0; start < text.length; start += COPY_BLOCK) {
-		const end = Math.min(start + COPY_BLOCK, text.length);
-		const part = start === 0 && end === text.length ? text : text.slice(start, end);
-		// Four extra bytes fit any next UTF-8 scalar, so a write returning exactly
-		// one byte per code unit cannot have stopped early on a multibyte scalar.
-		if (writer.write(part, textAt + start, part.length + 4, "utf8") === part.length) continue;
-		writer.write(text, textAt, "utf16le");
-		loadedLayout = WIDE;
-		break;
+	{
+		let start = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(start < text.length)) return BREAK;
+			const end = Math.min(start + COPY_BLOCK, text.length);
+			const part = start === 0 && end === text.length ? text : text.slice(start, end);
+			// Four extra bytes fit any next UTF-8 scalar, so a write returning exactly
+			// one byte per code unit cannot have stopped early on a multibyte scalar.
+			if (writer.write(part, textAt + start, part.length + 4, "utf8") === part.length) {
+				start += COPY_BLOCK;
+				return budget === 0 ? undefined : spin(budget - 1);
+			}
+			writer.write(text, textAt, "utf16le");
+			loadedLayout = WIDE;
+			return BREAK;
+		};
+		unfold(() => spin(64));
 	}
 	loaded = text;
 	return loadedLayout;
@@ -232,11 +242,27 @@ export function compileKernel(
 ): Kernel | undefined {
 	const plan: Map<number, number[]>[] = [];
 	let tests = 0;
-	for (let state = 0; state < states; state++) {
-		const groups = groupUnits(mode, transitions, state * width, width, runs);
-		for (const units of groups.values()) tests += units.length / 2;
-		if (tests > MAX_TESTS) return undefined;
-		plan.push(groups);
+	{
+		let cursor = 0;
+		const spin2 = (state: number, budget2: number): Returned<Kernel | undefined> | Break | undefined => {
+			if (!(state < states)) return BREAK;
+			const groups = groupUnits(mode, transitions, state * width, width, runs);
+			each(groups.values(), units => {
+				tests += units.length / 2;
+			});
+			if (tests > MAX_TESTS) return returning(undefined);
+			plan.push(groups);
+
+			if (budget2 === 0) {
+				cursor = state + 1;
+				return;
+			}
+			return spin2(state + 1, budget2 - 1);
+		};
+		{
+			const walked = unfold(() => spin2(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return new Kernel(mode, plan);
 }
@@ -253,21 +279,50 @@ export function compileAsciiKernel(
 	asciiClasses: Uint16Array,
 ): Kernel {
 	const plan: Map<number, number[]>[] = [];
-	for (let state = 0; state < states; state++) {
-		const groups = new Map<number, number[]>();
-		const row = state * width;
-		let first = 0;
-		let action = transitionAction(mode, transitions[row + asciiClasses[0]!]!);
-		for (let unit = 1; unit <= LAST_ASCII + 1; unit++) {
-			const next = unit > LAST_ASCII ? undefined : transitionAction(mode, transitions[row + asciiClasses[unit]!]!);
-			if (next === action) continue;
-			let units = groups.get(action);
-			if (!units) groups.set(action, (units = []));
-			units.push(first, unit - 1);
-			first = unit;
-			if (next !== undefined) action = next;
-		}
-		plan.push(groups);
+	{
+		let cursor2 = 0;
+		const spin4 = (state: number, budget3: number): Break | undefined => {
+			if (!(state < states)) return BREAK;
+			const groups = new Map<number, number[]>();
+			const row = state * width;
+			let first = 0;
+			let action = transitionAction(mode, transitions[row + asciiClasses[0]!]!);
+			{
+				let cursor3 = 1;
+				const spin3 = (unit: number, budget4: number): Break | undefined => {
+					if (!(unit <= LAST_ASCII + 1)) return BREAK;
+					const next =
+						unit > LAST_ASCII ? undefined : transitionAction(mode, transitions[row + asciiClasses[unit]!]!);
+					if (next === action) {
+						if (budget4 === 0) {
+							cursor3 = unit + 1;
+							return;
+						}
+						return spin3(unit + 1, budget4 - 1);
+					}
+					let units = groups.get(action);
+					if (!units) groups.set(action, (units = []));
+					units.push(first, unit - 1);
+					first = unit;
+					if (next !== undefined) action = next;
+
+					if (budget4 === 0) {
+						cursor3 = unit + 1;
+						return;
+					}
+					return spin3(unit + 1, budget4 - 1);
+				};
+				unfold(() => spin3(cursor3, 64));
+			}
+			plan.push(groups);
+
+			if (budget3 === 0) {
+				cursor2 = state + 1;
+				return;
+			}
+			return spin4(state + 1, budget3 - 1);
+		};
+		unfold(() => spin4(cursor2, 64));
 	}
 	return new Kernel(mode, plan, NARROW);
 }
@@ -316,7 +371,9 @@ class Code {
 	readonly bytes: number[] = [];
 
 	op(...ops: number[]): this {
-		for (const op of ops) this.bytes.push(op);
+		each(ops, op => {
+			this.bytes.push(op);
+		});
 		return this;
 	}
 	simd(op: number): this {
@@ -324,11 +381,16 @@ class Code {
 	}
 	i32(value: number): this {
 		this.bytes.push(0x41);
-		for (;;) {
-			const low = value & 0x7f;
-			value >>= 7;
-			if ((value === 0 && !(low & 0x40)) || (value === -1 && low & 0x40)) return this.op(low);
-			this.bytes.push(low | 0x80);
+		{
+			const spin5 = (budget5: number): Returned<this> | undefined => {
+				const low = value & 0x7f;
+				value >>= 7;
+				if ((value === 0 && !(low & 0x40)) || (value === -1 && low & 0x40)) return returning(this.op(low));
+				this.bytes.push(low | 0x80);
+
+				return budget5 === 0 ? undefined : spin5(budget5 - 1);
+			};
+			return unfold(() => spin5(64)).value;
 		}
 	}
 	get(local: number): this {
@@ -359,12 +421,18 @@ class Code {
 
 function uleb(value: number): number[] {
 	const out: number[] = [];
-	do {
-		let low = value & 0x7f;
-		value >>>= 7;
-		if (value) low |= 0x80;
-		out.push(low);
-	} while (value);
+	{
+		const spin6 = (budget6: number): Break | undefined => {
+			let low = value & 0x7f;
+			value >>>= 7;
+			if (value) low |= 0x80;
+			out.push(low);
+
+			if (!value) return BREAK;
+			return budget6 === 0 ? undefined : spin6(budget6 - 1);
+		};
+		unfold(() => spin6(64));
+	}
 	return out;
 }
 
@@ -384,9 +452,33 @@ function emit(mode: ScanMode, rows: readonly Map<number, number[]>[], layout: La
 	const states = rows.length;
 	const c = new Code();
 	c.block().loop();
-	for (let state = 0; state < states; state++) c.block();
+	{
+		let cursor4 = 0;
+		const spin7 = (state: number, budget7: number): Break | undefined => {
+			if (!(state < states)) return BREAK;
+			c.block();
+			if (budget7 === 0) {
+				cursor4 = state + 1;
+				return;
+			}
+			return spin7(state + 1, budget7 - 1);
+		};
+		unfold(() => spin7(cursor4, 64));
+	}
 	c.get(STATE).op(0x0e, ...uleb(states));
-	for (let state = 0; state < states; state++) c.op(...uleb(state));
+	{
+		let cursor5 = 0;
+		const spin8 = (state: number, budget8: number): Break | undefined => {
+			if (!(state < states)) return BREAK;
+			c.op(...uleb(state));
+			if (budget8 === 0) {
+				cursor5 = state + 1;
+				return;
+			}
+			return spin8(state + 1, budget8 - 1);
+		};
+		unfold(() => spin8(cursor5, 64));
+	}
 	c.op(...uleb(states + 1));
 
 	/** Pushes the mark address for the code unit at `P` (before the backward `+ 1` store offset). */
@@ -396,94 +488,122 @@ function emit(mode: ScanMode, rows: readonly Map<number, number[]>[], layout: La
 		c.op(OP.add);
 	};
 
-	for (let state = 0; state < states; state++) {
-		c.end();
-		const exitDepth = states - state;
-		const groups = rows[state]!;
-		if (groups.size === 0 || (groups.size === 1 && groups.has(EXIT))) {
-			c.br(exitDepth);
-			continue;
-		}
-		// Leave the most fragmented group implicit; test the self-loop first.
-		let fallback = EXIT;
-		let widest = -1;
-		for (const [action, units] of groups) {
-			if (units.length > widest) {
-				fallback = action;
-				widest = units.length;
-			}
-		}
-		const order = [...groups.keys()].sort((a, b) => Number(b >>> 1 === state) - Number(a >>> 1 === state));
-		const pairs = mode === FIND && narrow && groups.has(state << 1) ? restartPairs(rows, state) : undefined;
-		const shared = mode === FIND && !pairs ? sharedRun(rows, state, layout) : undefined;
-		// The pair scan runs on dispatch, not on every scalar self-loop iteration.
-		if (shared) emitSharedRun(c, shared, exitDepth, layout);
-		/** Takes `action` from inside `nested` blocks of this state's loop. */
-		const act = (action: number, nested: number): void => {
-			if (action === EXIT) {
-				c.br(exitDepth + 1 + nested);
-				return;
-			}
-			if (action === HIT) {
-				c.get(P).i32(-1).op(OP.xor, 0x0f); // return ~P
-				return;
-			}
-			const marked = (action & 1) !== 0;
-			if (marked) {
-				if (back) {
-					markAddress();
-					c.i32(1).op(0x3a, 0, 1);
-				} else {
-					c.get(P).get(LO).op(OP.geU).if();
-					markAddress();
-					c.i32(1).op(0x3a, 0, 0).end();
-				}
-			}
-			c.get(P).i32(step).op(OP.add).set(P);
-			const target = action >>> 1;
-			if (target !== state) {
-				c.i32(target)
-					.set(STATE)
-					.br(exitDepth + nested);
-				return;
-			}
-			c.br(nested);
-		};
-
-		c.loop();
-		const unmarkedStay = groups.get(state << 1);
-		if (unmarkedStay) emitSkip(c, unmarkedStay, { narrow, back, marked: false, markAddress }, pairs);
-		const markedStay = groups.get((state << 1) | 1);
-		if (markedStay) emitSkip(c, markedStay, { narrow, back, marked: true, markAddress });
-		c.get(P)
-			.get(STOP)
-			.op(back ? OP.leU : OP.geU)
-			.brIf(exitDepth + 1);
-		c.get(P)
-			.op(narrow ? 0x2d : 0x2f, narrow ? 0 : 1, 0)
-			.set(C);
-		for (const action of order) {
-			if (action === fallback) continue;
-			const units = groups.get(action)!;
-			const last = narrow ? LAST_ASCII : LAST_UNIT;
-			if (units.length === 2) {
-				emitRange(c, units[0]!, units[1]!, last);
-				c.if();
-			} else {
-				// First range that holds wins: `block $miss { block $hit { … br_if $hit … } act }`.
-				c.block().block();
-				for (let index = 0; index < units.length; index += 2) {
-					emitRange(c, units[index]!, units[index + 1]!, last);
-					if (index + 2 < units.length) c.brIf(0);
-					else c.op(OP.eqz).brIf(1);
-				}
-				c.end();
-			}
-			act(action, 1);
+	{
+		let cursor6 = 0;
+		const spin10 = (state: number, budget9: number): Break | undefined => {
+			if (!(state < states)) return BREAK;
 			c.end();
-		}
-		act(fallback, 0);
-		c.end();
+			const exitDepth = states - state;
+			const groups = rows[state]!;
+			if (groups.size === 0 || (groups.size === 1 && groups.has(EXIT))) {
+				c.br(exitDepth);
+				{
+					if (budget9 === 0) {
+						cursor6 = state + 1;
+						return;
+					}
+					return spin10(state + 1, budget9 - 1);
+				}
+			}
+			// Leave the most fragmented group implicit; test the self-loop first.
+			let fallback = EXIT;
+			let widest = -1;
+			each(groups, ([action, units]) => {
+				if (units.length > widest) {
+					fallback = action;
+					widest = units.length;
+				}
+			});
+			const order = [...groups.keys()].sort((a, b) => Number(b >>> 1 === state) - Number(a >>> 1 === state));
+			const pairs = mode === FIND && narrow && groups.has(state << 1) ? restartPairs(rows, state) : undefined;
+			const shared = mode === FIND && !pairs ? sharedRun(rows, state, layout) : undefined;
+			// The pair scan runs on dispatch, not on every scalar self-loop iteration.
+			if (shared) emitSharedRun(c, shared, exitDepth, layout);
+			/** Takes `action` from inside `nested` blocks of this state's loop. */
+			const act = (action: number, nested: number): void => {
+				if (action === EXIT) {
+					c.br(exitDepth + 1 + nested);
+					return;
+				}
+				if (action === HIT) {
+					c.get(P).i32(-1).op(OP.xor, 0x0f); // return ~P
+					return;
+				}
+				const marked = (action & 1) !== 0;
+				if (marked) {
+					if (back) {
+						markAddress();
+						c.i32(1).op(0x3a, 0, 1);
+					} else {
+						c.get(P).get(LO).op(OP.geU).if();
+						markAddress();
+						c.i32(1).op(0x3a, 0, 0).end();
+					}
+				}
+				c.get(P).i32(step).op(OP.add).set(P);
+				const target = action >>> 1;
+				if (target !== state) {
+					c.i32(target)
+						.set(STATE)
+						.br(exitDepth + nested);
+					return;
+				}
+				c.br(nested);
+			};
+
+			c.loop();
+			const unmarkedStay = groups.get(state << 1);
+			if (unmarkedStay) emitSkip(c, unmarkedStay, { narrow, back, marked: false, markAddress }, pairs);
+			const markedStay = groups.get((state << 1) | 1);
+			if (markedStay) emitSkip(c, markedStay, { narrow, back, marked: true, markAddress });
+			c.get(P)
+				.get(STOP)
+				.op(back ? OP.leU : OP.geU)
+				.brIf(exitDepth + 1);
+			c.get(P)
+				.op(narrow ? 0x2d : 0x2f, narrow ? 0 : 1, 0)
+				.set(C);
+			each(order, action => {
+				if (action === fallback) return;
+				const units = groups.get(action)!;
+				const last = narrow ? LAST_ASCII : LAST_UNIT;
+				if (units.length === 2) {
+					emitRange(c, units[0]!, units[1]!, last);
+					c.if();
+				} else {
+					// First range that holds wins: `block $miss { block $hit { … br_if $hit … } act }`.
+					c.block().block();
+					{
+						let cursor7 = 0;
+						const spin9 = (index: number, budget10: number): Break | undefined => {
+							if (!(index < units.length)) return BREAK;
+							emitRange(c, units[index]!, units[index + 1]!, last);
+							if (index + 2 < units.length) c.brIf(0);
+							else c.op(OP.eqz).brIf(1);
+
+							if (budget10 === 0) {
+								cursor7 = index + 2;
+								return;
+							}
+							return spin9(index + 2, budget10 - 1);
+						};
+						unfold(() => spin9(cursor7, 64));
+					}
+					c.end();
+				}
+				act(action, 1);
+				c.end();
+			});
+			act(fallback, 0);
+			c.end();
+
+			if (budget9 === 0) {
+				cursor6 = state + 1;
+				return;
+			}
+			return spin10(state + 1, budget9 - 1);
+		};
+		unfold(() => spin10(cursor6, 64));
 	}
 	c.end().end();
 	c.i32(0).get(STATE).op(0x36, 2, 0).get(P).end();
@@ -534,21 +654,33 @@ function restartPairs(rows: readonly Map<number, number[]>[], state: number): Re
 	let resets = row.get(state << 1)!;
 	let hasPair = false;
 	const barriers: number[] = [];
-	for (const [action, units] of row) {
-		if (action >>> 1 === state) continue;
+	each(row, ([action, units]) => {
+		if (action >>> 1 === state) return;
 		const back = action < 0 ? undefined : rows[action >>> 1]?.get(state << 1);
 		if (back) {
 			const common = intersect(resets, back);
 			let count = 0;
-			for (let i = 0; i < common.length; i += 2) count += common[i + 1]! - common[i]! + 1;
+			{
+				let cursor8 = 0;
+				const spin11 = (i: number, budget11: number): Break | undefined => {
+					if (!(i < common.length)) return BREAK;
+					count += common[i + 1]! - common[i]! + 1;
+					if (budget11 === 0) {
+						cursor8 = i + 2;
+						return;
+					}
+					return spin11(i + 2, budget11 - 1);
+				};
+				unfold(() => spin11(cursor8, 64));
+			}
 			if (count >= 80) {
 				resets = common;
 				hasPair = true;
-				continue;
+				return;
 			}
 		}
 		barriers.push(...units);
-	}
+	});
 	return hasPair ? { barriers: joinRuns(barriers), exceptions: complement(resets, LAST_ASCII) } : undefined;
 }
 
@@ -658,39 +790,59 @@ function sharedRun(
 	// Require at most 64 exceptional units even on UTF-16; otherwise a pair
 	// scan can spend most of its time immediately returning to scalar dispatch.
 	let shortest = 65;
-	for (const [action, units] of ours) {
-		if (action < 0 || action & 1 || action >>> 1 === state) continue;
+	each(ours, ([action, units]) => {
+		if (action < 0 || action & 1 || action >>> 1 === state) return;
 		const other = action >>> 1;
 		const theirs = rows[other];
-		if (!theirs) continue;
+		if (!theirs) return;
 		const otherStay = theirs.get(action);
 		const otherToUs = theirs.get(state << 1);
-		if (!otherStay || !otherToUs) continue;
+		if (!otherStay || !otherToUs) return;
 		// Cap pair planning and scalar state recovery at the cost of an ASCII row.
-		if (layout === WIDE && Math.max(stay.length, units.length, otherStay.length, otherToUs.length) > 128) continue;
+		if (layout === WIDE && Math.max(stay.length, units.length, otherStay.length, otherToUs.length) > 128) return;
 		const toUs = intersect(stay, otherToUs);
 		const toOther = intersect(units, otherStay);
-		if (toUs.length === 0 || toOther.length === 0) continue;
+		if (toUs.length === 0 || toOther.length === 0) return;
 		const leave = complement(joinRuns([...toUs, ...toOther]), layout === NARROW ? LAST_ASCII : LAST_UNIT);
-		if (layout === WIDE && leave.length > 2 * MAX_SIMD_RUNS) continue;
+		if (layout === WIDE && leave.length > 2 * MAX_SIMD_RUNS) return;
 		let excluded = 0;
-		for (let i = 0; i < leave.length; i += 2) excluded += leave[i + 1]! - leave[i]! + 1;
+		{
+			let cursor9 = 0;
+			const spin12 = (i: number, budget12: number): Break | undefined => {
+				if (!(i < leave.length)) return BREAK;
+				excluded += leave[i + 1]! - leave[i]! + 1;
+				if (budget12 === 0) {
+					cursor9 = i + 2;
+					return;
+				}
+				return spin12(i + 2, budget12 - 1);
+			};
+			unfold(() => spin12(cursor9, 64));
+		}
 		if (excluded < shortest) {
 			shortest = excluded;
 			best = { leave, toOther, other };
 		}
-	}
+	});
 	return best;
 }
 
 function intersect(a: readonly number[], b: readonly number[]): number[] {
 	const out: number[] = [];
-	for (let i = 0, j = 0; i < a.length && j < b.length;) {
-		const lo = Math.max(a[i]!, b[j]!);
-		const hi = Math.min(a[i + 1]!, b[j + 1]!);
-		if (lo <= hi) out.push(lo, hi);
-		if (a[i + 1]! < b[j + 1]!) i += 2;
-		else j += 2;
+	{
+		let i = 0,
+			j = 0;
+		const spin13 = (budget13: number): Break | undefined => {
+			if (!(i < a.length && j < b.length)) return BREAK;
+			const lo = Math.max(a[i]!, b[j]!);
+			const hi = Math.min(a[i + 1]!, b[j + 1]!);
+			if (lo <= hi) out.push(lo, hi);
+			if (a[i + 1]! < b[j + 1]!) i += 2;
+			else j += 2;
+
+			return budget13 === 0 ? undefined : spin13(budget13 - 1);
+		};
+		unfold(() => spin13(64));
 	}
 	return out;
 }
@@ -721,9 +873,20 @@ function emitSharedRun(c: Code, { leave, toOther, other }: SharedRun, exitDepth:
 		.op(OP.sub)
 		.op(narrow ? 0x2d : 0x2f, layout, 0)
 		.set(C);
-	for (let i = 0; i < toOther.length; i += 2) {
-		emitRange(c, toOther[i]!, toOther[i + 1]!, last);
-		if (i > 0) c.op(OP.or);
+	{
+		let cursor10 = 0;
+		const spin14 = (i: number, budget14: number): Break | undefined => {
+			if (!(i < toOther.length)) return BREAK;
+			emitRange(c, toOther[i]!, toOther[i + 1]!, last);
+			if (i > 0) c.op(OP.or);
+
+			if (budget14 === 0) {
+				cursor10 = i + 2;
+				return;
+			}
+			return spin14(i + 2, budget14 - 1);
+		};
+		unfold(() => spin14(cursor10, 64));
 	}
 	c.if()
 		.i32(other)
@@ -747,8 +910,28 @@ function emitAsciiMask(c: Code, ranges: readonly number[]): void {
 function emitAsciiMembership(c: Code, ranges: readonly number[]): void {
 	// For ASCII x, table[x & 15] has bit (x >>> 4) set iff x belongs.
 	const table = Array<number>(16).fill(0);
-	for (let i = 0; i < ranges.length; i += 2) {
-		for (let unit = ranges[i]!; unit <= ranges[i + 1]!; unit++) table[unit & 15]! |= 1 << (unit >>> 4);
+	{
+		let cursor11 = 0;
+		const spin16 = (i: number, budget15: number): Break | undefined => {
+			if (!(i < ranges.length)) return BREAK;
+			{
+				let unit = ranges[i]!;
+				const spin15 = (budget16: number): Break | undefined => {
+					if (!(unit <= ranges[i + 1]!)) return BREAK;
+					table[unit & 15]! |= 1 << (unit >>> 4);
+					unit++;
+					return budget16 === 0 ? undefined : spin15(budget16 - 1);
+				};
+				unfold(() => spin15(64));
+			}
+
+			if (budget15 === 0) {
+				cursor11 = i + 2;
+				return;
+			}
+			return spin16(i + 2, budget15 - 1);
+		};
+		unfold(() => spin16(cursor11, 64));
 	}
 	c.simd(0x0c)
 		.op(...table)
@@ -763,25 +946,36 @@ function emitAsciiMembership(c: Code, ranges: readonly number[]): void {
 
 /** Pushes a vector with all bits set in each lane of `V` that belongs to the given ranges. */
 function emitVectorRanges(c: Code, ranges: readonly number[], lane: Layout, last: number): void {
-	for (let index = 0; index < ranges.length; index += 2) {
-		const first = ranges[index]!;
-		const end = ranges[index + 1]!;
-		const splat = LANE.splat[lane]!;
-		c.get(V);
-		if (first === end) c.i32(first).simd(splat).simd(LANE.eq[lane]!);
-		else if (first === 0)
-			c.i32(end + 1)
-				.simd(splat)
-				.simd(LANE.ltU[lane]!);
-		else if (end === last) c.i32(first).simd(splat).simd(LANE.geU[lane]!);
-		else
-			c.i32(first)
-				.simd(splat)
-				.simd(LANE.sub[lane]!)
-				.i32(end - first + 1)
-				.simd(splat)
-				.simd(LANE.ltU[lane]!);
-		if (index !== 0) c.simd(0x50); // v128.or
+	{
+		let cursor12 = 0;
+		const spin17 = (index: number, budget17: number): Break | undefined => {
+			if (!(index < ranges.length)) return BREAK;
+			const first = ranges[index]!;
+			const end = ranges[index + 1]!;
+			const splat = LANE.splat[lane]!;
+			c.get(V);
+			if (first === end) c.i32(first).simd(splat).simd(LANE.eq[lane]!);
+			else if (first === 0)
+				c.i32(end + 1)
+					.simd(splat)
+					.simd(LANE.ltU[lane]!);
+			else if (end === last) c.i32(first).simd(splat).simd(LANE.geU[lane]!);
+			else
+				c.i32(first)
+					.simd(splat)
+					.simd(LANE.sub[lane]!)
+					.i32(end - first + 1)
+					.simd(splat)
+					.simd(LANE.ltU[lane]!);
+			if (index !== 0) c.simd(0x50); // v128.or
+
+			if (budget17 === 0) {
+				cursor12 = index + 2;
+				return;
+			}
+			return spin17(index + 2, budget17 - 1);
+		};
+		unfold(() => spin17(cursor12, 64));
 	}
 }
 
@@ -801,13 +995,24 @@ function emitRange(c: Code, first: number, end: number, last: number): void {
 /** The groups restricted to ASCII code units, dropping those left empty. */
 function clip(groups: ReadonlyMap<number, number[]>): Map<number, number[]> {
 	const clipped = new Map<number, number[]>();
-	for (const [action, units] of groups) {
+	each(groups, ([action, units]) => {
 		const ascii: number[] = [];
-		for (let index = 0; index < units.length && units[index]! <= LAST_ASCII; index += 2) {
-			ascii.push(units[index]!, Math.min(units[index + 1]!, LAST_ASCII));
+		{
+			let cursor13 = 0;
+			const spin18 = (index: number, budget18: number): Break | undefined => {
+				if (!(index < units.length && units[index]! <= LAST_ASCII)) return BREAK;
+				ascii.push(units[index]!, Math.min(units[index + 1]!, LAST_ASCII));
+
+				if (budget18 === 0) {
+					cursor13 = index + 2;
+					return;
+				}
+				return spin18(index + 2, budget18 - 1);
+			};
+			unfold(() => spin18(cursor13, 64));
 		}
 		if (ascii.length > 0) clipped.set(action, ascii);
-	}
+	});
 	return clipped;
 }
 
@@ -815,9 +1020,20 @@ function clip(groups: ReadonlyMap<number, number[]>): Map<number, number[]> {
 function complement(runs: readonly number[], last: number): number[] {
 	const out: number[] = [];
 	let next = 0;
-	for (let index = 0; index < runs.length; index += 2) {
-		if (runs[index]! > next) out.push(next, runs[index]! - 1);
-		next = runs[index + 1]! + 1;
+	{
+		let cursor14 = 0;
+		const spin19 = (index: number, budget19: number): Break | undefined => {
+			if (!(index < runs.length)) return BREAK;
+			if (runs[index]! > next) out.push(next, runs[index]! - 1);
+			next = runs[index + 1]! + 1;
+
+			if (budget19 === 0) {
+				cursor14 = index + 2;
+				return;
+			}
+			return spin19(index + 2, budget19 - 1);
+		};
+		unfold(() => spin19(cursor14, 64));
 	}
 	if (next <= last) out.push(next, last);
 	return out;
@@ -836,16 +1052,31 @@ function groupUnits(
 	runs: readonly (readonly number[])[],
 ): Map<number, number[]> {
 	const groups = new Map<number, number[]>();
-	for (let id = 0; id < width; id++) {
-		const action = transitionAction(mode, transitions[row + id]!);
-		let units = groups.get(action);
-		if (!units) {
-			units = [];
-			groups.set(action, units);
-		}
-		for (const unit of runs[id]!) units.push(unit);
+	{
+		let cursor15 = 0;
+		const spin20 = (id: number, budget20: number): Break | undefined => {
+			if (!(id < width)) return BREAK;
+			const action = transitionAction(mode, transitions[row + id]!);
+			let units = groups.get(action);
+			if (!units) {
+				units = [];
+				groups.set(action, units);
+			}
+			each(runs[id]!, unit => {
+				units.push(unit);
+			});
+
+			if (budget20 === 0) {
+				cursor15 = id + 1;
+				return;
+			}
+			return spin20(id + 1, budget20 - 1);
+		};
+		unfold(() => spin20(cursor15, 64));
 	}
-	for (const [action, units] of groups) groups.set(action, joinRuns(units));
+	each(groups, ([action, units]) => {
+		groups.set(action, joinRuns(units));
+	});
 	return groups;
 }
 
@@ -857,11 +1088,11 @@ function transitionAction(mode: ScanMode, next: number): number {
 function joinRuns(runs: readonly number[]): number[] {
 	const order = Array.from({ length: runs.length / 2 }, (_, run) => run).sort((a, b) => runs[2 * a]! - runs[2 * b]!);
 	const joined: number[] = [];
-	for (const run of order) {
+	each(order, run => {
 		const first = runs[2 * run]!;
 		const last = runs[2 * run + 1]!;
 		if (joined.length > 0 && joined[joined.length - 1]! + 1 === first) joined[joined.length - 1] = last;
 		else joined.push(first, last);
-	}
+	});
 	return joined;
 }

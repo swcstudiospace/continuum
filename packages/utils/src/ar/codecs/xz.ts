@@ -2,6 +2,7 @@ import { readUInt32BE } from "../bytes";
 import { crc32, crc64 } from "../checksums";
 import { ArchiveError } from "../error";
 import { lzma2Decompress } from "./lzma";
+import { type Break, type Returned, BREAK, each, eachAsync, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const XZ_MAGIC = Uint8Array.of(0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00);
 
@@ -26,7 +27,22 @@ function write32BE(bytes: Uint8Array, offset: number, value: number): void {
 
 function equalBytes(left: Uint8Array, right: Uint8Array): boolean {
 	if (left.byteLength !== right.byteLength) return false;
-	for (let index = 0; index < left.byteLength; index++) if (left[index] !== right[index]) return false;
+	{
+		let cursor2 = 0;
+		const spin = (index: number, budget: number): Returned<boolean> | Break | undefined => {
+			if (!(index < left.byteLength)) return BREAK;
+			if (left[index] !== right[index]) return returning(false);
+			if (budget === 0) {
+				cursor2 = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor2, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
+	}
 	return true;
 }
 
@@ -38,13 +54,28 @@ interface Cursor {
 
 function readVarInt(cursor: Cursor): number {
 	let value = 0;
-	for (let index = 0; index < 9; index++) {
-		if (cursor.pos >= cursor.limit) throw new ArchiveError("Invalid XZ stream: truncated variable-length integer");
-		const byte = cursor.bytes[cursor.pos++]!;
-		if (index > 0 && byte === 0) throw new ArchiveError("Invalid XZ stream: non-canonical variable-length integer");
-		value += (byte & 0x7f) * 2 ** (index * 7);
-		if (!Number.isSafeInteger(value)) throw new ArchiveError("XZ stream uses sizes too large to read safely");
-		if ((byte & 0x80) === 0) return value;
+	{
+		let cursor3 = 0;
+		const spin2 = (index: number, budget2: number): Returned<number> | Break | undefined => {
+			if (!(index < 9)) return BREAK;
+			if (cursor.pos >= cursor.limit) throw new ArchiveError("Invalid XZ stream: truncated variable-length integer");
+			const byte = cursor.bytes[cursor.pos++]!;
+			if (index > 0 && byte === 0)
+				throw new ArchiveError("Invalid XZ stream: non-canonical variable-length integer");
+			value += (byte & 0x7f) * 2 ** (index * 7);
+			if (!Number.isSafeInteger(value)) throw new ArchiveError("XZ stream uses sizes too large to read safely");
+			if ((byte & 0x80) === 0) return returning(value);
+
+			if (budget2 === 0) {
+				cursor3 = index + 1;
+				return;
+			}
+			return spin2(index + 1, budget2 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin2(cursor3, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
 	}
 	throw new ArchiveError("Invalid XZ stream: variable-length integer is too long");
 }
@@ -88,14 +119,31 @@ function parseIndex(bytes: Uint8Array, start: number, size: number): XzRecord[] 
 	const count = readVarInt(cursor);
 	if (count > Math.floor(size / 2)) throw new ArchiveError("Invalid XZ stream: impossible index record count");
 	const records: XzRecord[] = [];
-	for (let index = 0; index < count; index++) {
-		const unpaddedSize = readVarInt(cursor);
-		const uncompressedSize = readVarInt(cursor);
-		if (unpaddedSize === 0) throw new ArchiveError("Invalid XZ stream: zero unpadded block size");
-		records.push({ unpaddedSize, uncompressedSize });
+	{
+		let cursor4 = 0;
+		const spin3 = (index: number, budget3: number): Break | undefined => {
+			if (!(index < count)) return BREAK;
+			const unpaddedSize = readVarInt(cursor);
+			const uncompressedSize = readVarInt(cursor);
+			if (unpaddedSize === 0) throw new ArchiveError("Invalid XZ stream: zero unpadded block size");
+			records.push({ unpaddedSize, uncompressedSize });
+
+			if (budget3 === 0) {
+				cursor4 = index + 1;
+				return;
+			}
+			return spin3(index + 1, budget3 - 1);
+		};
+		unfold(() => spin3(cursor4, 64));
 	}
-	while (cursor.pos < cursor.limit)
-		if (bytes[cursor.pos++] !== 0) throw new ArchiveError("Invalid XZ stream: non-zero index padding");
+	{
+		const spin4 = (budget4: number): Break | undefined => {
+			if (!(cursor.pos < cursor.limit)) return BREAK;
+			if (bytes[cursor.pos++] !== 0) throw new ArchiveError("Invalid XZ stream: non-zero index padding");
+			return budget4 === 0 ? undefined : spin4(budget4 - 1);
+		};
+		unfold(() => spin4(64));
+	}
 	return records;
 }
 
@@ -104,45 +152,67 @@ function discoverStreams(bytes: Uint8Array): XzStream[] {
 		throw new ArchiveError("Invalid XZ stream: size is not a multiple of four bytes");
 	const streams: XzStream[] = [];
 	let end = bytes.byteLength;
-	while (end > 0) {
-		let padding = 0;
-		while (end >= 4 && bytes[end - 1] === 0 && bytes[end - 2] === 0 && bytes[end - 3] === 0 && bytes[end - 4] === 0) {
-			end -= 4;
-			padding += 4;
-		}
-		if (end === 0) throw new ArchiveError("Invalid XZ stream: padding without a stream");
-		if (end < 24) throw new ArchiveError("Invalid XZ stream: truncated stream framing");
-		const footerStart = end - 12;
-		if (bytes[footerStart + 10] !== 0x59 || bytes[footerStart + 11] !== 0x5a)
-			throw new ArchiveError("Invalid XZ stream: footer magic mismatch");
-		if (crc32(bytes.subarray(footerStart + 4, footerStart + 10)) !== read32LE(bytes, footerStart))
-			throw new ArchiveError("Invalid XZ stream: footer CRC32 mismatch");
-		const flag0 = bytes[footerStart + 8]!;
-		const flag1 = bytes[footerStart + 9]!;
-		if (flag0 !== 0 || (flag1 & 0xf0) !== 0) throw new ArchiveError("Unsupported XZ stream flags");
-		const checkId = flag1 & 0x0f;
-		checkSize(checkId);
-		const indexSize = (read32LE(bytes, footerStart + 4) + 1) * 4;
-		if (!Number.isSafeInteger(indexSize) || indexSize > footerStart)
-			throw new ArchiveError("Invalid XZ stream: backward index size is invalid");
-		const indexStart = footerStart - indexSize;
-		const records = parseIndex(bytes, indexStart, indexSize);
-		let blocksSize = 0;
-		for (const record of records) {
-			blocksSize += Math.ceil(record.unpaddedSize / 4) * 4;
-			if (!Number.isSafeInteger(blocksSize)) throw new ArchiveError("XZ stream uses sizes too large to read safely");
-		}
-		const start = indexStart - blocksSize - 12;
-		if (start < 0 || start + 12 > bytes.byteLength || !equalBytes(bytes.subarray(start, start + 6), XZ_MAGIC)) {
-			throw new ArchiveError("Invalid XZ stream: header position or magic is invalid");
-		}
-		if (bytes[start + 6] !== flag0 || bytes[start + 7] !== flag1)
-			throw new ArchiveError("Invalid XZ stream: header and footer flags differ");
-		if (crc32(bytes.subarray(start + 6, start + 8)) !== read32LE(bytes, start + 8))
-			throw new ArchiveError("Invalid XZ stream: header CRC32 mismatch");
-		streams.unshift({ start, indexStart, footerStart, checkId, records });
-		end = start;
-		void padding;
+	{
+		const spin6 = (budget5: number): Break | undefined => {
+			if (!(end > 0)) return BREAK;
+			let padding = 0;
+			{
+				const spin5 = (budget6: number): Break | undefined => {
+					if (
+						!(
+							end >= 4 &&
+							bytes[end - 1] === 0 &&
+							bytes[end - 2] === 0 &&
+							bytes[end - 3] === 0 &&
+							bytes[end - 4] === 0
+						)
+					)
+						return BREAK;
+					end -= 4;
+					padding += 4;
+
+					return budget6 === 0 ? undefined : spin5(budget6 - 1);
+				};
+				unfold(() => spin5(64));
+			}
+			if (end === 0) throw new ArchiveError("Invalid XZ stream: padding without a stream");
+			if (end < 24) throw new ArchiveError("Invalid XZ stream: truncated stream framing");
+			const footerStart = end - 12;
+			if (bytes[footerStart + 10] !== 0x59 || bytes[footerStart + 11] !== 0x5a)
+				throw new ArchiveError("Invalid XZ stream: footer magic mismatch");
+			if (crc32(bytes.subarray(footerStart + 4, footerStart + 10)) !== read32LE(bytes, footerStart))
+				throw new ArchiveError("Invalid XZ stream: footer CRC32 mismatch");
+			const flag0 = bytes[footerStart + 8]!;
+			const flag1 = bytes[footerStart + 9]!;
+			if (flag0 !== 0 || (flag1 & 0xf0) !== 0) throw new ArchiveError("Unsupported XZ stream flags");
+			const checkId = flag1 & 0x0f;
+			checkSize(checkId);
+			const indexSize = (read32LE(bytes, footerStart + 4) + 1) * 4;
+			if (!Number.isSafeInteger(indexSize) || indexSize > footerStart)
+				throw new ArchiveError("Invalid XZ stream: backward index size is invalid");
+			const indexStart = footerStart - indexSize;
+			const records = parseIndex(bytes, indexStart, indexSize);
+			let blocksSize = 0;
+			each(records, record => {
+				blocksSize += Math.ceil(record.unpaddedSize / 4) * 4;
+				if (!Number.isSafeInteger(blocksSize))
+					throw new ArchiveError("XZ stream uses sizes too large to read safely");
+			});
+			const start = indexStart - blocksSize - 12;
+			if (start < 0 || start + 12 > bytes.byteLength || !equalBytes(bytes.subarray(start, start + 6), XZ_MAGIC)) {
+				throw new ArchiveError("Invalid XZ stream: header position or magic is invalid");
+			}
+			if (bytes[start + 6] !== flag0 || bytes[start + 7] !== flag1)
+				throw new ArchiveError("Invalid XZ stream: header and footer flags differ");
+			if (crc32(bytes.subarray(start + 6, start + 8)) !== read32LE(bytes, start + 8))
+				throw new ArchiveError("Invalid XZ stream: header CRC32 mismatch");
+			streams.unshift({ start, indexStart, footerStart, checkId, records });
+			end = start;
+			void padding;
+
+			return budget5 === 0 ? undefined : spin6(budget5 - 1);
+		};
+		unfold(() => spin6(64));
 	}
 	return streams;
 }
@@ -156,11 +226,19 @@ interface XzFilter {
 export function deltaDecode(bytes: Uint8Array, distance: number): void {
 	const history = new Uint8Array(256);
 	let position = 0;
-	for (let index = 0; index < bytes.byteLength; index++) {
-		const value = (bytes[index]! + history[(distance + position) & 0xff]!) & 0xff;
-		history[position] = value;
-		bytes[index] = value;
-		position = (position - 1) & 0xff;
+	{
+		let index = 0;
+		const spin7 = (budget7: number): Break | undefined => {
+			if (!(index < bytes.byteLength)) return BREAK;
+			const value = (bytes[index]! + history[(distance + position) & 0xff]!) & 0xff;
+			history[position] = value;
+			bytes[index] = value;
+			position = (position - 1) & 0xff;
+
+			index++;
+			return budget7 === 0 ? undefined : spin7(budget7 - 1);
+		};
+		unfold(() => spin7(64));
 	}
 }
 
@@ -172,196 +250,351 @@ export function x86Decode(bytes: Uint8Array, startOffset: number): void {
 	if (bytes.byteLength < 5) return;
 	let position = 0;
 	const limit = bytes.byteLength - 5;
-	while (position <= limit) {
-		let byte = bytes[position]!;
-		if (byte !== 0xe8 && byte !== 0xe9) {
-			position++;
-			continue;
-		}
-		const absolutePosition = (startOffset + position) >>> 0;
-		const offset = (absolutePosition - previousPosition) >>> 0;
-		previousPosition = absolutePosition;
-		if (offset > 5) previousMask = 0;
-		else for (let index = 0; index < offset; index++) previousMask = ((previousMask & 0x77) << 1) >>> 0;
-		byte = bytes[position + 4]!;
-		if ((byte === 0 || byte === 0xff) && previousMask >>> 1 <= 4 && previousMask >>> 1 !== 3) {
-			let source = read32LE(bytes, position + 1);
-			let destination = 0;
-			for (;;) {
-				destination = (source - absolutePosition - 5) >>> 0;
-				if (previousMask === 0) break;
-				const bitIndex = maskToBitNumber[previousMask >>> 1]! * 8;
-				const testByte = (destination >>> (24 - bitIndex)) & 0xff;
-				if (testByte !== 0 && testByte !== 0xff) break;
-				const lowMask = bitIndex === 0 ? 0xffffffff : 2 ** (32 - bitIndex) - 1;
-				source = (destination ^ lowMask) >>> 0;
+	{
+		const spin10 = (budget8: number): Break | undefined => {
+			if (!(position <= limit)) return BREAK;
+			let byte = bytes[position]!;
+			if (byte !== 0xe8 && byte !== 0xe9) {
+				position++;
+				return budget8 === 0 ? undefined : spin10(budget8 - 1);
 			}
-			bytes[position + 4] = ~(((destination >>> 24) & 1) - 1) & 0xff;
-			bytes[position + 3] = destination >>> 16;
-			bytes[position + 2] = destination >>> 8;
-			bytes[position + 1] = destination;
-			position += 5;
-			previousMask = 0;
-		} else {
-			position++;
-			previousMask |= 1;
-			if (byte === 0 || byte === 0xff) previousMask |= 0x10;
-		}
+			const absolutePosition = (startOffset + position) >>> 0;
+			const offset = (absolutePosition - previousPosition) >>> 0;
+			previousPosition = absolutePosition;
+			if (offset > 5) previousMask = 0;
+			else {
+				let cursor5 = 0;
+				const spin8 = (index: number, budget9: number): Break | undefined => {
+					if (!(index < offset)) return BREAK;
+					previousMask = ((previousMask & 0x77) << 1) >>> 0;
+					if (budget9 === 0) {
+						cursor5 = index + 1;
+						return;
+					}
+					return spin8(index + 1, budget9 - 1);
+				};
+				unfold(() => spin8(cursor5, 64));
+			}
+			byte = bytes[position + 4]!;
+			if ((byte === 0 || byte === 0xff) && previousMask >>> 1 <= 4 && previousMask >>> 1 !== 3) {
+				let source = read32LE(bytes, position + 1);
+				let destination = 0;
+				{
+					const spin9 = (budget10: number): Break | undefined => {
+						destination = (source - absolutePosition - 5) >>> 0;
+						if (previousMask === 0) return BREAK;
+						const bitIndex = maskToBitNumber[previousMask >>> 1]! * 8;
+						const testByte = (destination >>> (24 - bitIndex)) & 0xff;
+						if (testByte !== 0 && testByte !== 0xff) return BREAK;
+						const lowMask = bitIndex === 0 ? 0xffffffff : 2 ** (32 - bitIndex) - 1;
+						source = (destination ^ lowMask) >>> 0;
+
+						return budget10 === 0 ? undefined : spin9(budget10 - 1);
+					};
+					unfold(() => spin9(64));
+				}
+				bytes[position + 4] = ~(((destination >>> 24) & 1) - 1) & 0xff;
+				bytes[position + 3] = destination >>> 16;
+				bytes[position + 2] = destination >>> 8;
+				bytes[position + 1] = destination;
+				position += 5;
+				previousMask = 0;
+			} else {
+				position++;
+				previousMask |= 1;
+				if (byte === 0 || byte === 0xff) previousMask |= 0x10;
+			}
+
+			return budget8 === 0 ? undefined : spin10(budget8 - 1);
+		};
+		unfold(() => spin10(64));
 	}
 }
 
 function powerPcDecode(bytes: Uint8Array, startOffset: number): void {
-	for (let index = 0; index + 4 <= bytes.byteLength; index += 4) {
-		if (bytes[index]! >>> 2 !== 0x12 || (bytes[index + 3]! & 3) !== 1) continue;
-		const source =
-			(((bytes[index]! & 3) << 24) |
-				(bytes[index + 1]! << 16) |
-				(bytes[index + 2]! << 8) |
-				(bytes[index + 3]! & 0xfc)) >>>
-			0;
-		const destination = (source - startOffset - index) >>> 0;
-		bytes[index] = 0x48 | ((destination >>> 24) & 3);
-		bytes[index + 1] = destination >>> 16;
-		bytes[index + 2] = destination >>> 8;
-		bytes[index + 3] = (bytes[index + 3]! & 3) | (destination & 0xfc);
+	{
+		let index = 0;
+		const spin11 = (budget11: number): Break | undefined => {
+			if (!(index + 4 <= bytes.byteLength)) return BREAK;
+			if (bytes[index]! >>> 2 !== 0x12 || (bytes[index + 3]! & 3) !== 1) {
+				index += 4;
+				return budget11 === 0 ? undefined : spin11(budget11 - 1);
+			}
+			const source =
+				(((bytes[index]! & 3) << 24) |
+					(bytes[index + 1]! << 16) |
+					(bytes[index + 2]! << 8) |
+					(bytes[index + 3]! & 0xfc)) >>>
+				0;
+			const destination = (source - startOffset - index) >>> 0;
+			bytes[index] = 0x48 | ((destination >>> 24) & 3);
+			bytes[index + 1] = destination >>> 16;
+			bytes[index + 2] = destination >>> 8;
+			bytes[index + 3] = (bytes[index + 3]! & 3) | (destination & 0xfc);
+
+			index += 4;
+			return budget11 === 0 ? undefined : spin11(budget11 - 1);
+		};
+		unfold(() => spin11(64));
 	}
 }
 
 function armDecode(bytes: Uint8Array, startOffset: number): void {
-	for (let index = 0; index + 4 <= bytes.byteLength; index += 4) {
-		if (bytes[index + 3] !== 0xeb) continue;
-		const source = ((bytes[index + 2]! << 18) | (bytes[index + 1]! << 10) | (bytes[index]! << 2)) >>> 0;
-		const destination = (source - startOffset - index - 8) >>> 2;
-		bytes[index] = destination;
-		bytes[index + 1] = destination >>> 8;
-		bytes[index + 2] = destination >>> 16;
+	{
+		let index = 0;
+		const spin12 = (budget12: number): Break | undefined => {
+			if (!(index + 4 <= bytes.byteLength)) return BREAK;
+			if (bytes[index + 3] !== 0xeb) {
+				index += 4;
+				return budget12 === 0 ? undefined : spin12(budget12 - 1);
+			}
+			const source = ((bytes[index + 2]! << 18) | (bytes[index + 1]! << 10) | (bytes[index]! << 2)) >>> 0;
+			const destination = (source - startOffset - index - 8) >>> 2;
+			bytes[index] = destination;
+			bytes[index + 1] = destination >>> 8;
+			bytes[index + 2] = destination >>> 16;
+
+			index += 4;
+			return budget12 === 0 ? undefined : spin12(budget12 - 1);
+		};
+		unfold(() => spin12(64));
 	}
 }
 
 function armThumbDecode(bytes: Uint8Array, startOffset: number): void {
-	for (let index = 0; index + 4 <= bytes.byteLength; index += 2) {
-		if ((bytes[index + 1]! & 0xf8) !== 0xf0 || (bytes[index + 3]! & 0xf8) !== 0xf8) continue;
-		const source =
-			((((bytes[index + 1]! & 7) << 19) |
-				(bytes[index]! << 11) |
-				((bytes[index + 3]! & 7) << 8) |
-				bytes[index + 2]!) <<
-				1) >>>
-			0;
-		const destination = (source - startOffset - index - 4) >>> 1;
-		bytes[index + 1] = 0xf0 | ((destination >>> 19) & 7);
-		bytes[index] = destination >>> 11;
-		bytes[index + 3] = 0xf8 | ((destination >>> 8) & 7);
-		bytes[index + 2] = destination;
-		index += 2;
+	{
+		let index = 0;
+		const spin13 = (budget13: number): Break | undefined => {
+			if (!(index + 4 <= bytes.byteLength)) return BREAK;
+			if ((bytes[index + 1]! & 0xf8) !== 0xf0 || (bytes[index + 3]! & 0xf8) !== 0xf8) {
+				index += 2;
+				return budget13 === 0 ? undefined : spin13(budget13 - 1);
+			}
+			const source =
+				((((bytes[index + 1]! & 7) << 19) |
+					(bytes[index]! << 11) |
+					((bytes[index + 3]! & 7) << 8) |
+					bytes[index + 2]!) <<
+					1) >>>
+				0;
+			const destination = (source - startOffset - index - 4) >>> 1;
+			bytes[index + 1] = 0xf0 | ((destination >>> 19) & 7);
+			bytes[index] = destination >>> 11;
+			bytes[index + 3] = 0xf8 | ((destination >>> 8) & 7);
+			bytes[index + 2] = destination;
+			index += 2;
+
+			index += 2;
+			return budget13 === 0 ? undefined : spin13(budget13 - 1);
+		};
+		unfold(() => spin13(64));
 	}
 }
 
 function sparcDecode(bytes: Uint8Array, startOffset: number): void {
-	for (let index = 0; index + 4 <= bytes.byteLength; index += 4) {
-		if (
-			!(
-				(bytes[index] === 0x40 && (bytes[index + 1]! & 0xc0) === 0) ||
-				(bytes[index] === 0x7f && (bytes[index + 1]! & 0xc0) === 0xc0)
-			)
-		)
-			continue;
-		const source = (readUInt32BE(bytes, index) << 2) >>> 0;
-		let destination = (source - startOffset - index) >>> 2;
-		destination = (((0 - ((destination >>> 22) & 1)) << 22) & 0x3fffffff) | (destination & 0x3fffff) | 0x40000000;
-		write32BE(bytes, index, destination >>> 0);
+	{
+		let cursor6 = 0;
+		const spin14 = (index: number, budget14: number): Break | undefined => {
+			if (!(index + 4 <= bytes.byteLength)) return BREAK;
+			if (
+				!(
+					(bytes[index] === 0x40 && (bytes[index + 1]! & 0xc0) === 0) ||
+					(bytes[index] === 0x7f && (bytes[index + 1]! & 0xc0) === 0xc0)
+				)
+			) {
+				if (budget14 === 0) {
+					cursor6 = index + 4;
+					return;
+				}
+				return spin14(index + 4, budget14 - 1);
+			}
+			const source = (readUInt32BE(bytes, index) << 2) >>> 0;
+			let destination = (source - startOffset - index) >>> 2;
+			destination = (((0 - ((destination >>> 22) & 1)) << 22) & 0x3fffffff) | (destination & 0x3fffff) | 0x40000000;
+			write32BE(bytes, index, destination >>> 0);
+
+			if (budget14 === 0) {
+				cursor6 = index + 4;
+				return;
+			}
+			return spin14(index + 4, budget14 - 1);
+		};
+		unfold(() => spin14(cursor6, 64));
 	}
 }
 
 function ia64Decode(bytes: Uint8Array, startOffset: number): void {
 	const branchTable = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 4, 6, 6, 0, 0, 7, 7, 4, 4, 0, 0, 4, 4, 0, 0];
-	for (let index = 0; index + 16 <= bytes.byteLength; index += 16) {
-		const mask = branchTable[bytes[index]! & 0x1f]!;
-		let bitPosition = 5;
-		for (let slot = 0; slot < 3; slot++, bitPosition += 41) {
-			if (((mask >>> slot) & 1) === 0) continue;
-			const bytePosition = bitPosition >>> 3;
-			const bitOffset = bitPosition & 7;
-			let instruction = 0n;
-			for (let byte = 0; byte < 6; byte++)
-				instruction |= BigInt(bytes[index + bytePosition + byte]!) << BigInt(byte * 8);
-			let normalized = instruction >> BigInt(bitOffset);
-			if (((normalized >> 37n) & 15n) !== 5n || ((normalized >> 9n) & 7n) !== 0n) continue;
-			let source = Number((normalized >> 13n) & 0xfffffn) | (Number((normalized >> 36n) & 1n) << 20);
-			source = (source << 4) >>> 0;
-			const destination = ((source - startOffset - index) >>> 4) >>> 0;
-			normalized &= ~(0x8fffffn << 13n);
-			normalized |= BigInt(destination & 0xfffff) << 13n;
-			normalized |= BigInt(destination & 0x100000) << 16n;
-			instruction &= (1n << BigInt(bitOffset)) - 1n;
-			instruction |= normalized << BigInt(bitOffset);
-			for (let byte = 0; byte < 6; byte++)
-				bytes[index + bytePosition + byte] = Number(instruction >> BigInt(byte * 8)) & 0xff;
-		}
+	{
+		let index = 0;
+		const spin18 = (budget15: number): Break | undefined => {
+			if (!(index + 16 <= bytes.byteLength)) return BREAK;
+			const mask = branchTable[bytes[index]! & 0x1f]!;
+			let bitPosition = 5;
+			{
+				let slot = 0;
+				const spin17 = (budget16: number): Break | undefined => {
+					if (!(slot < 3)) return BREAK;
+					if (((mask >>> slot) & 1) === 0) {
+						(slot++, (bitPosition += 41));
+						return budget16 === 0 ? undefined : spin17(budget16 - 1);
+					}
+					const bytePosition = bitPosition >>> 3;
+					const bitOffset = bitPosition & 7;
+					let instruction = 0n;
+					{
+						let cursor7 = 0;
+						const spin15 = (byte: number, budget17: number): Break | undefined => {
+							if (!(byte < 6)) return BREAK;
+							instruction |= BigInt(bytes[index + bytePosition + byte]!) << BigInt(byte * 8);
+							if (budget17 === 0) {
+								cursor7 = byte + 1;
+								return;
+							}
+							return spin15(byte + 1, budget17 - 1);
+						};
+						unfold(() => spin15(cursor7, 64));
+					}
+					let normalized = instruction >> BigInt(bitOffset);
+					if (((normalized >> 37n) & 15n) !== 5n || ((normalized >> 9n) & 7n) !== 0n) {
+						(slot++, (bitPosition += 41));
+						return budget16 === 0 ? undefined : spin17(budget16 - 1);
+					}
+					let source = Number((normalized >> 13n) & 0xfffffn) | (Number((normalized >> 36n) & 1n) << 20);
+					source = (source << 4) >>> 0;
+					const destination = ((source - startOffset - index) >>> 4) >>> 0;
+					normalized &= ~(0x8fffffn << 13n);
+					normalized |= BigInt(destination & 0xfffff) << 13n;
+					normalized |= BigInt(destination & 0x100000) << 16n;
+					instruction &= (1n << BigInt(bitOffset)) - 1n;
+					instruction |= normalized << BigInt(bitOffset);
+					{
+						let byte = 0;
+						const spin16 = (budget18: number): Break | undefined => {
+							if (!(byte < 6)) return BREAK;
+							bytes[index + bytePosition + byte] = Number(instruction >> BigInt(byte * 8)) & 0xff;
+							byte++;
+							return budget18 === 0 ? undefined : spin16(budget18 - 1);
+						};
+						unfold(() => spin16(64));
+					}
+
+					(slot++, (bitPosition += 41));
+					return budget16 === 0 ? undefined : spin17(budget16 - 1);
+				};
+				unfold(() => spin17(64));
+			}
+
+			index += 16;
+			return budget15 === 0 ? undefined : spin18(budget15 - 1);
+		};
+		unfold(() => spin18(64));
 	}
 }
 
 function arm64Decode(bytes: Uint8Array, startOffset: number): void {
-	for (let index = 0; index + 4 <= bytes.byteLength; index += 4) {
-		const pc = (startOffset + index) >>> 0;
-		let instruction = read32LE(bytes, index);
-		if (instruction >>> 26 === 0x25) {
-			instruction = (0x94000000 | ((instruction - (pc >>> 2)) & 0x03ffffff)) >>> 0;
-			write32LE(bytes, index, instruction);
-		} else if ((instruction & 0x9f000000) === 0x90000000) {
-			const source = ((instruction >>> 29) & 3) | ((instruction >>> 3) & 0x001ffffc);
-			if (((source + 0x20000) & 0x1c0000) !== 0) continue;
-			const destination = (source - (pc >>> 12)) >>> 0;
-			instruction &= 0x9000001f;
-			instruction |= (destination & 3) << 29;
-			instruction |= (destination & 0x3fffc) << 3;
-			instruction |= (0 - (destination & 0x20000)) & 0xe00000;
-			write32LE(bytes, index, instruction >>> 0);
-		}
+	{
+		let cursor8 = 0;
+		const spin19 = (index: number, budget19: number): Break | undefined => {
+			if (!(index + 4 <= bytes.byteLength)) return BREAK;
+			const pc = (startOffset + index) >>> 0;
+			let instruction = read32LE(bytes, index);
+			if (instruction >>> 26 === 0x25) {
+				instruction = (0x94000000 | ((instruction - (pc >>> 2)) & 0x03ffffff)) >>> 0;
+				write32LE(bytes, index, instruction);
+			} else if ((instruction & 0x9f000000) === 0x90000000) {
+				const source = ((instruction >>> 29) & 3) | ((instruction >>> 3) & 0x001ffffc);
+				if (((source + 0x20000) & 0x1c0000) !== 0) {
+					if (budget19 === 0) {
+						cursor8 = index + 4;
+						return;
+					}
+					return spin19(index + 4, budget19 - 1);
+				}
+				const destination = (source - (pc >>> 12)) >>> 0;
+				instruction &= 0x9000001f;
+				instruction |= (destination & 3) << 29;
+				instruction |= (destination & 0x3fffc) << 3;
+				instruction |= (0 - (destination & 0x20000)) & 0xe00000;
+				write32LE(bytes, index, instruction >>> 0);
+			}
+
+			if (budget19 === 0) {
+				cursor8 = index + 4;
+				return;
+			}
+			return spin19(index + 4, budget19 - 1);
+		};
+		unfold(() => spin19(cursor8, 64));
 	}
 }
 
 function riscvDecode(bytes: Uint8Array, startOffset: number): void {
 	if (bytes.byteLength < 8) return;
-	for (let index = 0; index <= bytes.byteLength - 8; index += 2) {
-		let instruction = bytes[index]!;
-		if (instruction === 0xef) {
-			const byte1 = bytes[index + 1]!;
-			if ((byte1 & 0x0d) !== 0) continue;
-			const address =
-				((((byte1 & 0xf0) << 13) | (bytes[index + 2]! << 9) | (bytes[index + 3]! << 1)) - startOffset - index) >>>
-				0;
-			bytes[index + 1] = (byte1 & 0x0f) | ((address >>> 8) & 0xf0);
-			bytes[index + 2] = ((address >>> 16) & 0x0f) | ((address >>> 7) & 0x10) | ((address << 4) & 0xe0);
-			bytes[index + 3] = ((address >>> 4) & 0x7f) | ((address >>> 13) & 0x80);
-			index += 2;
-			continue;
-		}
-		if ((instruction & 0x7f) !== 0x17) continue;
-		instruction = read32LE(bytes, index);
-		let instruction2: number;
-		if ((instruction & 0xe80) !== 0) {
-			instruction2 = read32LE(bytes, index + 4);
-			if (((instruction << 8) ^ ((instruction2 - 3) & 0xf8003)) !== 0) {
-				index += 4;
-				continue;
-			}
-			const address = (instruction & 0xfffff000) + (instruction2 >>> 20);
-			instruction = (0x17 | (2 << 7) | (instruction2 << 12)) >>> 0;
-			instruction2 = address >>> 0;
-		} else {
-			const register = instruction >>> 27;
-			if (((instruction - 0x3117) << 18) >>> 0 >= (register & 0x1d)) {
+	{
+		let index = 0;
+		const spin20 = (budget20: number): Break | undefined => {
+			if (!(index <= bytes.byteLength - 8)) return BREAK;
+			let instruction = bytes[index]!;
+			if (instruction === 0xef) {
+				const byte1 = bytes[index + 1]!;
+				if ((byte1 & 0x0d) !== 0) {
+					index += 2;
+					return budget20 === 0 ? undefined : spin20(budget20 - 1);
+				}
+				const address =
+					((((byte1 & 0xf0) << 13) | (bytes[index + 2]! << 9) | (bytes[index + 3]! << 1)) -
+						startOffset -
+						index) >>>
+					0;
+				bytes[index + 1] = (byte1 & 0x0f) | ((address >>> 8) & 0xf0);
+				bytes[index + 2] = ((address >>> 16) & 0x0f) | ((address >>> 7) & 0x10) | ((address << 4) & 0xe0);
+				bytes[index + 3] = ((address >>> 4) & 0x7f) | ((address >>> 13) & 0x80);
 				index += 2;
-				continue;
+				{
+					index += 2;
+					return budget20 === 0 ? undefined : spin20(budget20 - 1);
+				}
 			}
-			const address = (readUInt32BE(bytes, index + 4) - startOffset - index) >>> 0;
-			instruction2 = ((instruction >>> 12) | (address << 20)) >>> 0;
-			instruction = (0x17 | (register << 7) | ((address + 0x800) & 0xfffff000)) >>> 0;
-		}
-		write32LE(bytes, index, instruction);
-		write32LE(bytes, index + 4, instruction2);
-		index += 6;
+			if ((instruction & 0x7f) !== 0x17) {
+				index += 2;
+				return budget20 === 0 ? undefined : spin20(budget20 - 1);
+			}
+			instruction = read32LE(bytes, index);
+			let instruction2: number;
+			if ((instruction & 0xe80) !== 0) {
+				instruction2 = read32LE(bytes, index + 4);
+				if (((instruction << 8) ^ ((instruction2 - 3) & 0xf8003)) !== 0) {
+					index += 4;
+					{
+						index += 2;
+						return budget20 === 0 ? undefined : spin20(budget20 - 1);
+					}
+				}
+				const address = (instruction & 0xfffff000) + (instruction2 >>> 20);
+				instruction = (0x17 | (2 << 7) | (instruction2 << 12)) >>> 0;
+				instruction2 = address >>> 0;
+			} else {
+				const register = instruction >>> 27;
+				if (((instruction - 0x3117) << 18) >>> 0 >= (register & 0x1d)) {
+					index += 2;
+					{
+						index += 2;
+						return budget20 === 0 ? undefined : spin20(budget20 - 1);
+					}
+				}
+				const address = (readUInt32BE(bytes, index + 4) - startOffset - index) >>> 0;
+				instruction2 = ((instruction >>> 12) | (address << 20)) >>> 0;
+				instruction = (0x17 | (register << 7) | ((address + 0x800) & 0xfffff000)) >>> 0;
+			}
+			write32LE(bytes, index, instruction);
+			write32LE(bytes, index + 4, instruction2);
+			index += 6;
+
+			index += 2;
+			return budget20 === 0 ? undefined : spin20(budget20 - 1);
+		};
+		unfold(() => spin20(64));
 	}
 }
 
@@ -416,7 +649,19 @@ function verifyCheck(checkId: number, output: Uint8Array, expected: Uint8Array):
 	if (checkId === 4) {
 		const actual = crc64(output);
 		let stored = 0n;
-		for (let index = 0; index < 8; index++) stored |= BigInt(expected[index]!) << BigInt(index * 8);
+		{
+			let cursor9 = 0;
+			const spin21 = (index: number, budget21: number): Break | undefined => {
+				if (!(index < 8)) return BREAK;
+				stored |= BigInt(expected[index]!) << BigInt(index * 8);
+				if (budget21 === 0) {
+					cursor9 = index + 1;
+					return;
+				}
+				return spin21(index + 1, budget21 - 1);
+			};
+			unfold(() => spin21(cursor9, 64));
+		}
 		if (actual !== stored) throw new ArchiveError("Invalid XZ stream: block CRC64 mismatch");
 		return;
 	}
@@ -439,16 +684,33 @@ async function decodeBlock(bytes: Uint8Array, offset: number, record: XzRecord, 
 	const declaredCompressed = (flags & 0x40) !== 0 ? readVarInt(cursor) : undefined;
 	const declaredUncompressed = (flags & 0x80) !== 0 ? readVarInt(cursor) : undefined;
 	const filters: XzFilter[] = [];
-	for (let index = 0; index < filterCount; index++) {
-		const id = readVarInt(cursor);
-		const propertySize = readVarInt(cursor);
-		if (propertySize > cursor.limit - cursor.pos)
-			throw new ArchiveError("Invalid XZ stream: truncated filter properties");
-		filters.push({ id, properties: bytes.slice(cursor.pos, cursor.pos + propertySize) });
-		cursor.pos += propertySize;
+	{
+		let cursor10 = 0;
+		const spin22 = (index: number, budget22: number): Break | undefined => {
+			if (!(index < filterCount)) return BREAK;
+			const id = readVarInt(cursor);
+			const propertySize = readVarInt(cursor);
+			if (propertySize > cursor.limit - cursor.pos)
+				throw new ArchiveError("Invalid XZ stream: truncated filter properties");
+			filters.push({ id, properties: bytes.slice(cursor.pos, cursor.pos + propertySize) });
+			cursor.pos += propertySize;
+
+			if (budget22 === 0) {
+				cursor10 = index + 1;
+				return;
+			}
+			return spin22(index + 1, budget22 - 1);
+		};
+		unfold(() => spin22(cursor10, 64));
 	}
-	while (cursor.pos < cursor.limit)
-		if (bytes[cursor.pos++] !== 0) throw new ArchiveError("Invalid XZ stream: non-zero block header padding");
+	{
+		const spin23 = (budget23: number): Break | undefined => {
+			if (!(cursor.pos < cursor.limit)) return BREAK;
+			if (bytes[cursor.pos++] !== 0) throw new ArchiveError("Invalid XZ stream: non-zero block header padding");
+			return budget23 === 0 ? undefined : spin23(budget23 - 1);
+		};
+		unfold(() => spin23(64));
+	}
 	const integritySize = checkSize(checkId);
 	const compressedSize = record.unpaddedSize - headerSize - integritySize;
 	if (!Number.isSafeInteger(compressedSize) || compressedSize <= 0)
@@ -473,9 +735,32 @@ async function decodeBlock(bytes: Uint8Array, offset: number, record: XzRecord, 
 	if (output.byteLength !== record.uncompressedSize)
 		throw new ArchiveError("Invalid XZ stream: decoded block size mismatch");
 	output = output.slice();
-	for (let index = filters.length - 2; index >= 0; index--) applyFilter(output, filters[index]!);
-	for (let index = compressedEnd; index < checkStart; index++)
-		if (bytes[index] !== 0) throw new ArchiveError("Invalid XZ stream: non-zero block padding");
+	{
+		let cursor11 = filters.length - 2;
+		const spin24 = (index: number, budget24: number): Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			applyFilter(output, filters[index]!);
+			if (budget24 === 0) {
+				cursor11 = index - 1;
+				return;
+			}
+			return spin24(index - 1, budget24 - 1);
+		};
+		unfold(() => spin24(cursor11, 64));
+	}
+	{
+		let cursor12 = compressedEnd;
+		const spin25 = (index: number, budget25: number): Break | undefined => {
+			if (!(index < checkStart)) return BREAK;
+			if (bytes[index] !== 0) throw new ArchiveError("Invalid XZ stream: non-zero block padding");
+			if (budget25 === 0) {
+				cursor12 = index + 1;
+				return;
+			}
+			return spin25(index + 1, budget25 - 1);
+		};
+		unfold(() => spin25(cursor12, 64));
+	}
 	verifyCheck(checkId, output, bytes.subarray(checkStart, checkStart + integritySize));
 	const paddedEnd = offset + Math.ceil(record.unpaddedSize / 4) * 4;
 	if (checkStart + integritySize !== paddedEnd)
@@ -494,25 +779,26 @@ export async function xzDecompress(bytes: Uint8Array, maxOutput: number): Promis
 	try {
 		const streams = discoverStreams(bytes);
 		let totalSize = 0;
-		for (const stream of streams)
-			for (const record of stream.records) {
+		each(streams, stream => {
+			each(stream.records, record => {
 				totalSize += record.uncompressedSize;
 				if (!Number.isSafeInteger(totalSize) || totalSize > maxOutput)
 					throw new ArchiveError("XZ output exceeds its size limit");
-			}
+			});
+		});
 		const output = new Uint8Array(totalSize);
 		let outputPosition = 0;
-		for (const stream of streams) {
+		await eachAsync(streams, async stream => {
 			let blockPosition = stream.start + 12;
-			for (const record of stream.records) {
+			await eachAsync(stream.records, async record => {
 				const block = await decodeBlock(bytes, blockPosition, record, stream.checkId);
 				output.set(block, outputPosition);
 				outputPosition += block.byteLength;
 				blockPosition += Math.ceil(record.unpaddedSize / 4) * 4;
-			}
+			});
 			if (blockPosition !== stream.indexStart)
 				throw new ArchiveError("Invalid XZ stream: blocks do not align with index");
-		}
+		});
 		return output;
 	} catch (error) {
 		if (error instanceof ArchiveError) throw error;

@@ -27,6 +27,17 @@ import { sanitizeText } from "./sanitize-text";
 import { setTerminalOutputRedirectTarget } from "./terminal-output-guard";
 import { drainModuleLoadEvents, type ModuleLoadEvent, stopModuleLoadTiming, timingModeIncludes } from "./timing-buffer";
 import { isRecord } from "./type-guards";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	forInKeys,
+	iterateAsync,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 /** Severity names accepted by the centralized logger. */
 export type LogLevel = "error" | "warn" | "info" | "debug";
 
@@ -164,13 +175,13 @@ function emitToSinks(level: LogLevel, message: string, context: Record<string, u
 
 function dispatchToSinks(event: LogEvent): void {
 	if (logSinks.size === 0) return;
-	for (const sink of logSinks) {
+	each(logSinks, sink => {
 		try {
 			sink(event);
 		} catch {
 			// Sinks are side channels; they must never break local logging.
 		}
-	}
+	});
 }
 
 const PROCESS_LOG_PATTERN = /^omp\.(\d{4}-\d{2}-\d{2})\.(\d+)\.log(?:\.(\d+))?$/;
@@ -209,27 +220,27 @@ async function pruneStaleProcessLogs(dir: string): Promise<void> {
 	// A lone in-window log survives regardless of PID liveness. Only probe a PID or
 	// stat its files when there is something we might actually delete.
 	const logsByProcessDay = new Map<string, string | string[]>();
-	for (const entry of entries) {
-		if (!entry.isFile()) continue;
+	await eachAsync(entries, async entry => {
+		if (!entry.isFile()) return;
 		const name = entry.name;
 		const log = PROCESS_LOG_PATTERN.exec(name);
 		if (log) {
 			const day = log[1]!;
 			if (day < cutoffDate || day > currentDate) {
 				if (!isPidAlive(Number(log[2]))) await removeBestEffort(path.join(dir, name));
-				continue;
+				return;
 			}
 			const base = log[3] ? name.slice(0, -log[3].length - 1) : name;
 			const previous = logsByProcessDay.get(base);
 			if (previous === undefined) logsByProcessDay.set(base, name);
 			else if (typeof previous === "string") logsByProcessDay.set(base, [previous, name]);
 			else previous.push(name);
-			continue;
+			return;
 		}
 		const audit = PROCESS_AUDIT_PATTERN.exec(name);
 		if (audit) {
 			if (!isPidAlive(Number(audit[1]))) await removeBestEffort(path.join(dir, name));
-			continue;
+			return;
 		}
 		const legacy = LEGACY_LOG_PATTERN.exec(name);
 		if (legacy) {
@@ -242,14 +253,14 @@ async function pruneStaleProcessLogs(dir: string): Promise<void> {
 				// Another process may have pruned the same legacy audit.
 			}
 		}
-	}
+	});
 
-	for (const [base, names] of logsByProcessDay) {
-		if (typeof names === "string" || names.length <= RETAINED_STALE_LOGS_PER_PROCESS_DAY) continue;
+	await eachAsync(logsByProcessDay, async ([base, names]) => {
+		if (typeof names === "string" || names.length <= RETAINED_STALE_LOGS_PER_PROCESS_DAY) return;
 		const pid = Number(PROCESS_LOG_PATTERN.exec(base)![2]);
-		if (isPidAlive(pid)) continue;
+		if (isPidAlive(pid)) return;
 		const ranked: Array<{ path: string; mtimeMs: number; rollover: number }> = [];
-		for (const name of names) {
+		await eachAsync(names, async name => {
 			const file = path.join(dir, name);
 			try {
 				const { mtimeMs } = await fs.promises.stat(file);
@@ -257,15 +268,20 @@ async function pruneStaleProcessLogs(dir: string): Promise<void> {
 			} catch {
 				// Another process may have pruned the same stale namespace.
 			}
-		}
+		});
 		ranked.sort(
 			(a, b) => b.mtimeMs - a.mtimeMs || b.rollover - a.rollover || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0),
 		);
-		for (let i = RETAINED_STALE_LOGS_PER_PROCESS_DAY; i < ranked.length; i++) {
-			if (isPidAlive(pid)) break;
-			await removeBestEffort(ranked[i]!.path);
-		}
-	}
+		await iterateAsync(
+			RETAINED_STALE_LOGS_PER_PROCESS_DAY as number,
+			i => i < ranked.length,
+			i => i + 1,
+			async (i: number) => {
+				if (isPidAlive(pid)) return BREAK;
+				await removeBestEffort(ranked[i]!.path);
+			},
+		);
+	});
 }
 
 async function removeBestEffort(filePath: string): Promise<void> {
@@ -319,7 +335,9 @@ function errorToRecord(value: Error): Record<string, unknown> {
 	};
 	// Preserve `.cause` and any custom enumerable fields the caller attached.
 	const errAsRecord = value as unknown as Record<string, unknown>;
-	for (const k in errAsRecord) out[k] = errAsRecord[k];
+	each(forInKeys(errAsRecord), k => {
+		out[k] = errAsRecord[k];
+	});
 	if (value.cause !== undefined) out.cause = value.cause;
 	return out;
 }
@@ -336,14 +354,25 @@ const ERROR_SCAN_BUDGET = 128;
 function mayContainError(root: unknown): boolean {
 	const stack: unknown[] = [root];
 	let budget = ERROR_SCAN_BUDGET;
-	while (stack.length > 0) {
-		const value = stack.pop();
-		if (value === null || typeof value !== "object") continue;
-		if (value instanceof Error) return true;
-		if (--budget < 0) return true;
-		if (value instanceof Date) continue;
-		if ("toJSON" in value && typeof value.toJSON === "function") return true;
-		for (const child of Object.values(value)) stack.push(child);
+	{
+		const spin = (budget2: number): Returned<boolean> | Break | undefined => {
+			if (!(stack.length > 0)) return BREAK;
+			const value = stack.pop();
+			if (value === null || typeof value !== "object") return budget2 === 0 ? undefined : spin(budget2 - 1);
+			if (value instanceof Error) return returning(true);
+			if (--budget < 0) return returning(true);
+			if (value instanceof Date) return budget2 === 0 ? undefined : spin(budget2 - 1);
+			if ("toJSON" in value && typeof value.toJSON === "function") return returning(true);
+			each(Object.values(value), child => {
+				stack.push(child);
+			});
+
+			return budget2 === 0 ? undefined : spin(budget2 - 1);
+		};
+		{
+			const walked = unfold(() => spin(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return false;
 }
@@ -408,14 +437,14 @@ function formatLogRecord(
 		message: metadata?.message ? `${message} ${metadata.message}` : message,
 	};
 	if (scoped) {
-		for (const key of Object.keys(scoped)) {
+		each(Object.keys(scoped), key => {
 			if (key !== "level" && key !== "timestamp" && key !== "message") entry[key] = scoped[key];
-		}
+		});
 	}
 	if (metadata) {
-		for (const key of Object.keys(metadata)) {
+		each(Object.keys(metadata), key => {
 			if (key !== "level" && key !== "timestamp" && key !== "message") entry[key] = metadata[key];
-		}
+		});
 		// An Error passed as the context carries these as non-enumerable fields.
 		if (metadata.stack) entry.stack = metadata.stack;
 		if (metadata.cause) entry.cause = metadata.cause;
@@ -680,13 +709,17 @@ export function printTimings(endpoint = "report snapshot"): void {
 		`Before app timing: ${fmtMs(root.start)} (not attributed)`,
 	];
 	const minimum = timingModeIncludes("full") ? 0 : LOGGED_TIMING_THRESHOLD_MS;
-	for (const child of root.children) printSpan(child, snapshot, minimum, 0, lines);
+	each(root.children, child => {
+		printSpan(child, snapshot, minimum, 0, lines);
+	});
 
 	const window = snapshot - root.start;
 	const covered = descendantCoverage(root, snapshot);
 	lines.push(`App timing window: ${fmtMs(window)} (${fmtMs(covered)} in spans; ${fmtMs(window - covered)} unmarked)`);
 	const events = drainModuleLoadEvents();
-	for (const event of events) observedModules.push(event);
+	each(events, event => {
+		observedModules.push(event);
+	});
 	if (observedModules.length > 0) printModuleTimings(observedModules, lines);
 	else if (timingModeIncludes("modules") || timingModeIncludes("full"))
 		lines.push("Modules: no completed instrumented TS/TSX modules observed");
@@ -743,17 +776,34 @@ export function endTiming(): void {
 export function openSpanPath(): string[] {
 	const ops: string[] = [];
 	let node = gRootSpan;
-	while (node) {
-		let next: Span | undefined;
-		for (let i = node.children.length - 1; i >= 0; i--) {
-			if (node.children[i].end === undefined) {
-				next = node.children[i];
-				break;
+	{
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!node) return BREAK;
+			let next: Span | undefined;
+			{
+				let cursor = node.children.length - 1;
+				const spin2 = (i: number, budget4: number): Break | undefined => {
+					if (!(i >= 0)) return BREAK;
+					if (node!.children[i].end === undefined) {
+						next = node!.children[i];
+						return BREAK;
+					}
+
+					if (budget4 === 0) {
+						cursor = i - 1;
+						return;
+					}
+					return spin2(i - 1, budget4 - 1);
+				};
+				unfold(() => spin2(cursor, 64));
 			}
-		}
-		if (!next) break;
-		ops.push(next.op);
-		node = next;
+			if (!next) return BREAK;
+			ops.push(next.op);
+			node = next;
+
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 	return ops;
 }
@@ -768,11 +818,11 @@ function coveredWall(intervals: Interval[]): number {
 	intervals.sort((a, b) => a.start - b.start);
 	let covered = 0;
 	let until = -Infinity;
-	for (const { start, end } of intervals) {
-		if (end <= start || end <= until) continue;
+	each(intervals, ({ start, end }) => {
+		if (end <= start || end <= until) return;
 		covered += end - Math.max(start, until);
 		until = end;
-	}
+	});
 	return covered;
 }
 
@@ -782,11 +832,11 @@ function descendantCoverage(span: Span, snapshot: number): number {
 	// Detached tasks can outlive their enclosing span. Count their tails in the root
 	// window, but never charge a parent for a descendant outside the parent's lifetime.
 	const collect = (children: readonly Span[]): void => {
-		for (const child of children) {
-			if (child.point || child.start >= end) continue;
+		each(children, child => {
+			if (child.point || child.start >= end) return;
 			intervals.push({ start: Math.max(span.start, child.start), end: Math.min(end, child.end ?? snapshot) });
 			if (child.children.length) collect(child.children);
-		}
+		});
 	};
 	collect(span.children);
 	return coveredWall(intervals);
@@ -812,7 +862,9 @@ function printSpan(span: Span, snapshot: number, minimum: number, depth: number,
 	const overlap = isParallel(span, snapshot) ? " [overlaps sibling]" : "";
 	const open = span.end === undefined ? " [open at snapshot]" : "";
 	lines.push(`${indent}${span.op}: ${fmtMs(duration)}${unmarked}${overlap}${open} @${fmtMs(span.start)}`);
-	for (const child of span.children) printSpan(child, snapshot, minimum, depth + 1, lines);
+	each(span.children, child => {
+		printSpan(child, snapshot, minimum, depth + 1, lines);
+	});
 }
 
 const MODULE_TOP = 10;
@@ -828,11 +880,22 @@ function printModuleTimings(events: readonly ModuleLoadEvent[], lines: string[])
 	);
 	const ranked = [...events].sort((a, b) => b.bodyEnd - b.bodyStart - (a.bodyEnd - a.bodyStart));
 	const limit = timingModeIncludes("full") ? ranked.length : Math.min(MODULE_TOP, ranked.length);
-	for (let i = 0; i < limit; i++) {
-		const event = ranked[i];
-		lines.push(
-			`  ${timingPath(event.path)}: eval ${fmtMs(event.bodyEnd - event.bodyStart)}, read ${fmtMs(event.readEnd - event.readStart)}`,
-		);
+	{
+		let cursor2 = 0;
+		const spin4 = (i: number, budget5: number): Break | undefined => {
+			if (!(i < limit)) return BREAK;
+			const event = ranked[i];
+			lines.push(
+				`  ${timingPath(event.path)}: eval ${fmtMs(event.bodyEnd - event.bodyStart)}, read ${fmtMs(event.readEnd - event.readStart)}`,
+			);
+
+			if (budget5 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin4(i + 1, budget5 - 1);
+		};
+		unfold(() => spin4(cursor2, 64));
 	}
 	if (limit < ranked.length) lines.push(`  … ${ranked.length - limit} more (PI_TIMING=full to show all)`);
 }

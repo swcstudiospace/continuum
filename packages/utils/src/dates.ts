@@ -1,5 +1,7 @@
 /** Behavior-compatible reimplementation of date-fns's used surface. */
 
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 const MONTHS = [
 	"January",
 	"February",
@@ -100,44 +102,55 @@ export function format(value: Date | number, pattern: string): string {
 	const date = asDate(value);
 	let result = "";
 
-	for (let index = 0; index < pattern.length;) {
-		if (pattern[index] === "'") {
-			if (pattern[index + 1] === "'") {
-				result += "'";
-				index += 2;
-				continue;
-			}
-
-			index++;
-			while (index < pattern.length) {
-				if (pattern[index] !== "'") {
-					result += pattern[index++];
-					continue;
-				}
+	{
+		let index = 0;
+		const spin2 = (budget: number): Break | undefined => {
+			if (!(index < pattern.length)) return BREAK;
+			if (pattern[index] === "'") {
 				if (pattern[index + 1] === "'") {
 					result += "'";
 					index += 2;
-					continue;
+					return budget === 0 ? undefined : spin2(budget - 1);
 				}
+
 				index++;
-				break;
+				{
+					const spin = (budget2: number): Break | undefined => {
+						if (!(index < pattern.length)) return BREAK;
+						if (pattern[index] !== "'") {
+							result += pattern[index++];
+							return budget2 === 0 ? undefined : spin(budget2 - 1);
+						}
+						if (pattern[index + 1] === "'") {
+							result += "'";
+							index += 2;
+							return budget2 === 0 ? undefined : spin(budget2 - 1);
+						}
+						index++;
+						return BREAK;
+					};
+					unfold(() => spin(64));
+				}
+				return budget === 0 ? undefined : spin2(budget - 1);
 			}
-			continue;
-		}
 
-		const rest = pattern.slice(index);
-		const token = TOKENS.find(candidate => rest.startsWith(candidate));
-		if (token) {
-			result += tokenValue(date, token);
-			index += token.length;
-			continue;
-		}
+			const rest = pattern.slice(index);
+			const token = TOKENS.find(candidate => rest.startsWith(candidate));
+			if (token) {
+				result += tokenValue(date, token);
+				index += token.length;
+				return budget === 0 ? undefined : spin2(budget - 1);
+			}
 
-		const character = pattern[index++];
-		if (/[A-Za-z]/.test(character)) {
-			throw new RangeError(`Format string contains an unescaped latin alphabet character \`${character}\``);
-		}
-		result += character;
+			const character = pattern[index++];
+			if (/[A-Za-z]/.test(character)) {
+				throw new RangeError(`Format string contains an unescaped latin alphabet character \`${character}\``);
+			}
+			result += character;
+
+			return budget === 0 ? undefined : spin2(budget - 1);
+		};
+		unfold(() => spin2(64));
 	}
 
 	return result;

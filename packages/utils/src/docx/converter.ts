@@ -2,6 +2,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { ZipPackage } from "../ar";
 import { attribute, childElements, descendants, firstChild, localName, parseXml, type XmlElement } from "./xml";
+import { type Break, BREAK, each, eachAsync, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A mammoth-compatible diagnostic emitted while converting a document. */
 export interface DocxMessage {
@@ -195,10 +196,10 @@ function parseStyles(xml: string | undefined): Map<string, Style> {
 	const styles = new Map<string, Style>();
 	if (!xml) return styles;
 	const root = parseXml(xml);
-	for (const element of childElements(root, "style")) {
+	each(childElements(root, "style"), element => {
 		const id = attribute(element, "w:styleId");
 		const rawType = attribute(element, "w:type");
-		if (!id || (rawType !== "paragraph" && rawType !== "character")) continue;
+		if (!id || (rawType !== "paragraph" && rawType !== "character")) return;
 		styles.set(id, {
 			id,
 			type: rawType,
@@ -208,7 +209,7 @@ function parseStyles(xml: string | undefined): Map<string, Style> {
 			numbering: parseNumberingReference(firstChild(element, "pPr")),
 			isDefault: attribute(element, "w:default") === "1" || attribute(element, "w:default") === "true",
 		});
-	}
+	});
 	return styles;
 }
 
@@ -239,16 +240,16 @@ function parseRelationships(xml: string | undefined): Map<string, Relationship> 
 	const relationships = new Map<string, Relationship>();
 	if (!xml) return relationships;
 	const root = parseXml(xml);
-	for (const element of childElements(root, "Relationship")) {
+	each(childElements(root, "Relationship"), element => {
 		const id = attribute(element, "Id");
 		const target = attribute(element, "Target");
-		if (!id || !target) continue;
+		if (!id || !target) return;
 		relationships.set(id, {
 			target,
 			type: attribute(element, "Type") ?? "",
 			external: attribute(element, "TargetMode") === "External",
 		});
-	}
+	});
 	return relationships;
 }
 
@@ -256,7 +257,7 @@ function parseContentTypes(xml: string | undefined): Map<string, string> {
 	const types = new Map<string, string>();
 	if (!xml) return types;
 	const root = parseXml(xml);
-	for (const element of childElements(root)) {
+	each(childElements(root), element => {
 		if (localName(element.name) === "Default") {
 			const extension = attribute(element, "Extension")?.toLowerCase();
 			const contentType = attribute(element, "ContentType");
@@ -266,7 +267,7 @@ function parseContentTypes(xml: string | undefined): Map<string, string> {
 			const contentType = attribute(element, "ContentType");
 			if (part && contentType) types.set(part.startsWith("/") ? part.slice(1) : part, contentType);
 		}
-	}
+	});
 	return types;
 }
 
@@ -275,46 +276,46 @@ function parseNumbering(xml: string | undefined): Map<string, ReadonlyMap<number
 	if (!xml) return result;
 	const root = parseXml(xml);
 	const abstractLevels = new Map<string, Map<number, NumberingLevel>>();
-	for (const abstract of childElements(root, "abstractNum")) {
+	each(childElements(root, "abstractNum"), abstract => {
 		const id = attribute(abstract, "w:abstractNumId");
-		if (!id) continue;
+		if (!id) return;
 		const levels = new Map<number, NumberingLevel>();
-		for (const level of childElements(abstract, "lvl")) {
+		each(childElements(abstract, "lvl"), level => {
 			const index = Number.parseInt(attribute(level, "w:ilvl") ?? "0", 10) || 0;
 			levels.set(index, { ordered: attribute(firstChild(level, "numFmt"), "w:val") !== "bullet" });
-		}
+		});
 		abstractLevels.set(id, levels);
-	}
-	for (const number of childElements(root, "num")) {
+	});
+	each(childElements(root, "num"), number => {
 		const id = attribute(number, "w:numId");
 		const abstractId = attribute(firstChild(number, "abstractNumId"), "w:val");
 		if (id && abstractId) result.set(id, abstractLevels.get(abstractId) ?? new Map());
-	}
+	});
 	return result;
 }
 
 function parseFootnotes(xml: string | undefined): Map<string, XmlElement> {
 	const notes = new Map<string, XmlElement>();
 	if (!xml) return notes;
-	for (const element of childElements(parseXml(xml), "footnote")) {
+	each(childElements(parseXml(xml), "footnote"), element => {
 		const id = attribute(element, "w:id");
 		if (id && !id.startsWith("-")) notes.set(id, element);
-	}
+	});
 	return notes;
 }
 
 function parseCustomStyles(styleMap: string | readonly string[] | undefined): CustomStyle[] {
 	const lines = typeof styleMap === "string" ? styleMap.split("\n") : (styleMap ?? []);
 	const mappings: CustomStyle[] = [];
-	for (const line of lines) {
+	each(lines, line => {
 		const match = /^\s*(p|r)\s*\[style-name\s*=\s*['"]([^'"]+)['"]\]\s*=>\s*([\w-]+)/i.exec(line);
-		if (!match) continue;
+		if (!match) return;
 		mappings.push({
 			kind: match[1].toLowerCase() === "p" ? "paragraph" : "character",
 			styleName: match[2],
 			tag: match[3],
 		});
-	}
+	});
 	return mappings;
 }
 
@@ -431,8 +432,8 @@ function renderFootnoteReference(element: XmlElement, context: ConversionContext
 
 async function renderInlineChildren(element: XmlElement, context: ConversionContext): Promise<string> {
 	let html = "";
-	for (const child of element.children) {
-		if (child.kind === "text") continue;
+	await eachAsync(element.children, async child => {
+		if (child.kind === "text") return;
 		const name = localName(child.name);
 		if (name === "r") {
 			html += await renderRun(child, context);
@@ -449,7 +450,7 @@ async function renderInlineChildren(element: XmlElement, context: ConversionCont
 		} else if (name !== "del") {
 			html += await renderInlineChildren(child, context);
 		}
-	}
+	});
 	return html;
 }
 
@@ -470,10 +471,12 @@ async function renderRun(run: XmlElement, context: ConversionContext): Promise<s
 		}
 	}
 	let value = "";
-	for (const child of childElements(run)) {
+	await eachAsync(childElements(run), async child => {
 		const name = localName(child.name);
 		if (name === "t" || name === "instrText") {
-			for (const node of child.children) if (node.kind === "text") value += escapeText(node.value);
+			each(child.children, node => {
+				if (node.kind === "text") value += escapeText(node.value);
+			});
 		} else if (name === "tab") {
 			value += "\t";
 		} else if (name === "br") {
@@ -487,7 +490,7 @@ async function renderRun(run: XmlElement, context: ConversionContext): Promise<s
 		} else if (name === "footnoteReference") {
 			value += renderFootnoteReference(child, context);
 		}
-	}
+	});
 	let html = renderFormatting(value, formatting);
 	if (custom) html = `<${custom.tag}>${html}</${custom.tag}>`;
 	return html;
@@ -524,19 +527,31 @@ function renderList(
 	const tag = ordered ? "ol" : "ul";
 	let html = `<${tag}>`;
 	let index = start;
-	while (index < items.length) {
-		const item = items[index];
-		const list = item.list;
-		if (!list || list.level < level || (list.level === level && list.ordered !== ordered)) break;
-		if (list.level > level) break;
-		html += `<li>${item.html}`;
-		index++;
-		while (index < items.length && (items[index].list?.level ?? -1) > level) {
-			const nested = renderList(items, index, items[index].list?.level ?? level + 1);
-			html += nested.html;
-			index = nested.next;
-		}
-		html += "</li>";
+	{
+		const spin2 = (budget: number): Break | undefined => {
+			if (!(index < items.length)) return BREAK;
+			const item = items[index];
+			const list = item.list;
+			if (!list || list.level < level || (list.level === level && list.ordered !== ordered)) return BREAK;
+			if (list.level > level) return BREAK;
+			html += `<li>${item.html}`;
+			index++;
+			{
+				const spin = (budget2: number): Break | undefined => {
+					if (!(index < items.length && (items[index].list?.level ?? -1) > level)) return BREAK;
+					const nested = renderList(items, index, items[index].list?.level ?? level + 1);
+					html += nested.html;
+					index = nested.next;
+
+					return budget2 === 0 ? undefined : spin(budget2 - 1);
+				};
+				unfold(() => spin(64));
+			}
+			html += "</li>";
+
+			return budget === 0 ? undefined : spin2(budget - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	html += `</${tag}>`;
 	return { html, next: index };
@@ -544,30 +559,50 @@ function renderList(
 
 function renderBlocks(blocks: readonly Block[]): string {
 	let html = "";
-	for (let index = 0; index < blocks.length;) {
-		const block = blocks[index];
-		if (block.kind === "html") {
-			html += block.html;
-			index++;
-			continue;
-		}
-		if (!block.list) {
-			html += `<${block.tag}>${block.html}</${block.tag}>`;
-			index++;
-			continue;
-		}
-		const listItems: ParagraphBlock[] = [];
-		while (index < blocks.length) {
-			const candidate = blocks[index];
-			if (candidate.kind !== "paragraph" || !candidate.list) break;
-			listItems.push(candidate);
-			index++;
-		}
-		for (let itemIndex = 0; itemIndex < listItems.length;) {
-			const rendered = renderList(listItems, itemIndex, listItems[itemIndex].list?.level ?? 0);
-			html += rendered.html;
-			itemIndex = rendered.next;
-		}
+	{
+		let index = 0;
+		const spin5 = (budget3: number): Break | undefined => {
+			if (!(index < blocks.length)) return BREAK;
+			const block = blocks[index];
+			if (block.kind === "html") {
+				html += block.html;
+				index++;
+				return budget3 === 0 ? undefined : spin5(budget3 - 1);
+			}
+			if (!block.list) {
+				html += `<${block.tag}>${block.html}</${block.tag}>`;
+				index++;
+				return budget3 === 0 ? undefined : spin5(budget3 - 1);
+			}
+			const listItems: ParagraphBlock[] = [];
+			{
+				const spin3 = (budget4: number): Break | undefined => {
+					if (!(index < blocks.length)) return BREAK;
+					const candidate = blocks[index];
+					if (candidate.kind !== "paragraph" || !candidate.list) return BREAK;
+					listItems.push(candidate);
+					index++;
+
+					return budget4 === 0 ? undefined : spin3(budget4 - 1);
+				};
+				unfold(() => spin3(64));
+			}
+			{
+				let itemIndex = 0;
+				const spin4 = (budget5: number): Break | undefined => {
+					if (!(itemIndex < listItems.length)) return BREAK;
+					const rendered = renderList(listItems, itemIndex, listItems[itemIndex].list?.level ?? 0);
+					html += rendered.html;
+					itemIndex = rendered.next;
+
+					return budget5 === 0 ? undefined : spin4(budget5 - 1);
+				};
+				unfold(() => spin4(64));
+			}
+
+			return budget3 === 0 ? undefined : spin5(budget3 - 1);
+		};
+		unfold(() => spin5(64));
 	}
 	return html;
 }
@@ -585,12 +620,12 @@ async function parseTableCell(element: XmlElement, context: ConversionContext): 
 async function renderTable(element: XmlElement, context: ConversionContext): Promise<string> {
 	const rows: TableCell[][] = [];
 	let active = new Map<number, TableCell>();
-	for (const rowElement of childElements(element, "tr")) {
+	await eachAsync(childElements(element, "tr"), async rowElement => {
 		const row: TableCell[] = [];
 		const nextActive = new Map<number, TableCell>();
 		let column = 0;
 		const extended = new Set<TableCell>();
-		for (const cellElement of childElements(rowElement, "tc")) {
+		await eachAsync(childElements(rowElement, "tc"), async cellElement => {
 			const raw = await parseTableCell(cellElement, context);
 			if (raw.merge === "continue") {
 				const origin = active.get(column);
@@ -599,37 +634,61 @@ async function renderTable(element: XmlElement, context: ConversionContext): Pro
 						origin.rowSpan++;
 						extended.add(origin);
 					}
-					for (let offset = 0; offset < raw.columnSpan; offset++) nextActive.set(column + offset, origin);
+					{
+						let cursor = 0;
+						const spin6 = (offset: number, budget6: number): Break | undefined => {
+							if (!(offset < raw.columnSpan)) return BREAK;
+							nextActive.set(column + offset, origin);
+							if (budget6 === 0) {
+								cursor = offset + 1;
+								return;
+							}
+							return spin6(offset + 1, budget6 - 1);
+						};
+						unfold(() => spin6(cursor, 64));
+					}
 					column += raw.columnSpan;
-					continue;
+					return;
 				}
 			}
 			const cell: TableCell = { html: raw.html, columnSpan: raw.columnSpan, rowSpan: 1 };
 			row.push(cell);
 			if (raw.merge === "restart") {
-				for (let offset = 0; offset < raw.columnSpan; offset++) nextActive.set(column + offset, cell);
+				{
+					let cursor2 = 0;
+					const spin7 = (offset: number, budget7: number): Break | undefined => {
+						if (!(offset < raw.columnSpan)) return BREAK;
+						nextActive.set(column + offset, cell);
+						if (budget7 === 0) {
+							cursor2 = offset + 1;
+							return;
+						}
+						return spin7(offset + 1, budget7 - 1);
+					};
+					unfold(() => spin7(cursor2, 64));
+				}
 			}
 			column += raw.columnSpan;
-		}
+		});
 		rows.push(row);
 		active = nextActive;
-	}
+	});
 	let html = "<table>";
-	for (const row of rows) {
+	each(rows, row => {
 		html += "<tr>";
-		for (const cell of row) {
+		each(row, cell => {
 			const columnSpan = cell.columnSpan > 1 ? ` colspan="${cell.columnSpan}"` : "";
 			const rowSpan = cell.rowSpan > 1 ? ` rowspan="${cell.rowSpan}"` : "";
 			html += `<td${columnSpan}${rowSpan}>${cell.html}</td>`;
-		}
+		});
 		html += "</tr>";
-	}
+	});
 	return `${html}</table>`;
 }
 
 async function parseBlocks(elements: readonly XmlElement[], context: ConversionContext): Promise<Block[]> {
 	const blocks: Block[] = [];
-	for (const element of elements) {
+	await eachAsync(elements, async element => {
 		const name = localName(element.name);
 		if (name === "p") {
 			const paragraph = await parseParagraph(element, context);
@@ -639,23 +698,23 @@ async function parseBlocks(elements: readonly XmlElement[], context: ConversionC
 		} else if (name === "sdt" || name === "customXml") {
 			blocks.push(...(await parseBlocks(childElements(element), context)));
 		}
-	}
+	});
 	return blocks;
 }
 
 async function renderFootnotes(context: ConversionContext): Promise<string> {
 	if (context.usedFootnotes.length === 0) return "";
 	let html = "<ol>";
-	for (const note of context.usedFootnotes) {
+	await eachAsync(context.usedFootnotes, async note => {
 		const element = context.footnotes.get(note.id);
-		if (!element) continue;
+		if (!element) return;
 		let contents = renderBlocks(await parseBlocks(childElements(element), context));
 		const backlink = `<a href="#footnote-ref-${escapeAttribute(note.id)}">↑</a>`;
 		const lastParagraph = contents.lastIndexOf("</p>");
 		if (lastParagraph === -1) contents += backlink;
 		else contents = `${contents.slice(0, lastParagraph)} ${backlink}${contents.slice(lastParagraph)}`;
 		html += `<li id="footnote-${escapeAttribute(note.id)}">${contents}</li>`;
-	}
+	});
 	return `${html}</ol>`;
 }
 

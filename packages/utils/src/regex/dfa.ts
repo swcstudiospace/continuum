@@ -31,6 +31,7 @@ import {
 } from "./jit";
 import { ASSERT, AT_START, CHAR, holds, MATCH, type Nfa, SPLIT } from "./nfa";
 import type { RegexStream } from "./stream";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Pseudo-class for the end of the text. */
 const END = -1;
@@ -195,61 +196,70 @@ export class LazyDfa {
 		let layout: Layout | -1 = -1;
 		/** Units this scan interprets before copying `text`: unset until the cache was asked, Infinity once copying is ruled out. */
 		let loadAfter: number | undefined;
-		while (index !== stop) {
-			if (kernel && layout === -1) {
-				if (loadAfter === undefined) {
-					layout =
-						mode === MARK_BACK
-							? cachedLayout(text, stop + 1, index + 1, true)
-							: cachedLayout(text, index, stop, false);
-					if (this.#coldLength !== text.length) {
-						this.#coldLength = text.length;
-						this.#coldUnits = 0;
+		{
+			const spin = (budget: number): Returned<number> | Break | undefined => {
+				if (!(index !== stop)) return BREAK;
+				if (kernel && layout === -1) {
+					if (loadAfter === undefined) {
+						layout =
+							mode === MARK_BACK
+								? cachedLayout(text, stop + 1, index + 1, true)
+								: cachedLayout(text, index, stop, false);
+						if (this.#coldLength !== text.length) {
+							this.#coldLength = text.length;
+							this.#coldUnits = 0;
+						}
+						loadAfter = (text.length >>> LOAD_SHIFT) - this.#coldUnits;
 					}
-					loadAfter = (text.length >>> LOAD_SHIFT) - this.#coldUnits;
-				}
-				if (layout === -1 && Math.abs(index - start) >= loadAfter) {
-					layout = load(text, mode === MARK_BACK ? index - stop : stop - index);
-					if (layout === -1) {
-						loadAfter = Infinity;
-						kernel = undefined;
-					} else {
-						this.#coldUnits = 0;
+					if (layout === -1 && Math.abs(index - start) >= loadAfter) {
+						layout = load(text, mode === MARK_BACK ? index - stop : stop - index);
+						if (layout === -1) {
+							loadAfter = Infinity;
+							kernel = undefined;
+						} else {
+							this.#coldUnits = 0;
+						}
 					}
 				}
-			}
-			if (kernel && layout !== -1 && !kernel.supports(layout)) {
-				kernel = undefined;
-				loadAfter = Infinity;
-			}
-			if (kernel && layout !== -1) {
-				index = runKernel(kernel, layout, mode, index, stop, state, marks, lo);
-				if (mode === FIND && index < 0) return ~index;
-				state = stoppedState();
-				if (index === stop) break;
-			}
-			// Units to interpret before anything above can change: one to step over what the kernel
-			// left, else up to the point a kernel is due or the text has earned its copy.
-			let quota = Math.abs(stop - index);
-			if (kernel && layout !== -1) {
-				quota = 1;
-			} else if (loadAfter !== Infinity) {
-				quota = Math.min(quota, Math.max(1, due - interpreted));
-				if (kernel) quota = Math.min(quota, Math.max(1, loadAfter! - Math.abs(index - start)));
-			}
-			// An int32 bound keeps the loop's index arithmetic out of doubles.
-			const end = index + step * (quota | 0);
-			index = this.#interpret(mode, text, index, end, state, marks, lo);
-			state = this.#reached;
-			interpreted += quota - Math.abs(end - index);
-			// Only a FIND match stops the interpreter short.
-			if (index !== end) break;
-			// Interpreting can start the cache over, which outdates `kernel`, or make a new one due.
-			if (loadAfter !== Infinity) {
-				this.#interpreted += interpreted;
-				interpreted = 0;
-				kernel = this.#kernel(mode);
-				due = this.#jitAt - this.#interpreted;
+				if (kernel && layout !== -1 && !kernel.supports(layout)) {
+					kernel = undefined;
+					loadAfter = Infinity;
+				}
+				if (kernel && layout !== -1) {
+					index = runKernel(kernel, layout, mode, index, stop, state, marks, lo);
+					if (mode === FIND && index < 0) return returning(~index);
+					state = stoppedState();
+					if (index === stop) return BREAK;
+				}
+				// Units to interpret before anything above can change: one to step over what the kernel
+				// left, else up to the point a kernel is due or the text has earned its copy.
+				let quota = Math.abs(stop - index);
+				if (kernel && layout !== -1) {
+					quota = 1;
+				} else if (loadAfter !== Infinity) {
+					quota = Math.min(quota, Math.max(1, due - interpreted));
+					if (kernel) quota = Math.min(quota, Math.max(1, loadAfter! - Math.abs(index - start)));
+				}
+				// An int32 bound keeps the loop's index arithmetic out of doubles.
+				const end = index + step * (quota | 0);
+				index = this.#interpret(mode, text, index, end, state, marks, lo);
+				state = this.#reached;
+				interpreted += quota - Math.abs(end - index);
+				// Only a FIND match stops the interpreter short.
+				if (index !== end) return BREAK;
+				// Interpreting can start the cache over, which outdates `kernel`, or make a new one due.
+				if (loadAfter !== Infinity) {
+					this.#interpreted += interpreted;
+					interpreted = 0;
+					kernel = this.#kernel(mode);
+					due = this.#jitAt - this.#interpreted;
+				}
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			{
+				const walked = unfold(() => spin(64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
 			}
 		}
 		this.#interpreted += interpreted;
@@ -279,22 +289,28 @@ export class LazyDfa {
 		const width = this.#width;
 		const { blockIndex, blocks } = this.#nfa.classes.alphabet;
 		let transitions = this.#transitions;
-		while (index !== end) {
-			const unit = text.charCodeAt(index);
-			const id = blocks[(blockIndex[unit >>> 8]! << 8) | (unit & 255)]!;
-			let next = transitions[state * width + id]!;
-			if (next < 0) {
-				next = this.#step(state, id);
-				// A step can grow the table or start it over.
-				transitions = this.#transitions;
-			}
-			if (next & 1) {
-				if (mode === FIND) break;
-				if (mode === MARK_BACK) marks![index + 1 - lo] = 1;
-				else if (index >= lo) marks![index - lo] = 1;
-			}
-			state = next >>> 1;
-			index += step;
+		{
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(index !== end)) return BREAK;
+				const unit = text.charCodeAt(index);
+				const id = blocks[(blockIndex[unit >>> 8]! << 8) | (unit & 255)]!;
+				let next = transitions[state * width + id]!;
+				if (next < 0) {
+					next = this.#step(state, id);
+					// A step can grow the table or start it over.
+					transitions = this.#transitions;
+				}
+				if (next & 1) {
+					if (mode === FIND) return BREAK;
+					if (mode === MARK_BACK) marks![index + 1 - lo] = 1;
+					else if (index >= lo) marks![index - lo] = 1;
+				}
+				state = next >>> 1;
+				index += step;
+
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
 		}
 		this.#reached = state;
 		return index;
@@ -342,10 +358,28 @@ export class LazyDfa {
 	/** Complete a small DFA before optimizing; don't renumber a live scan's state. */
 	#prefill(): void {
 		const width = this.#width;
-		for (let state = 0; state < this.#cores.length && (state + 1) * width <= 256; state++) {
-			for (let id = 0; id < width; id++) {
-				if (this.#cores.length >= this.#maxStates) return;
-				if (this.#transitions[state * width + id]! < 0) this.#step(state, id);
+		{
+			let state = 0;
+			{
+				const walked2 = unfold(() => {
+					if (!(state < this.#cores.length && (state + 1) * width <= 256)) return BREAK;
+					{
+						let id = 0;
+						{
+							const walked1 = unfold(() => {
+								if (!(id < width)) return BREAK;
+								if (this.#cores.length >= this.#maxStates) return returning(undefined);
+								if (this.#transitions[state * width + id]! < 0) this.#step(state, id);
+
+								id++;
+							});
+							if (walked1 !== undefined && walked1 !== BREAK) return walked1;
+						}
+					}
+
+					state++;
+				});
+				if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
 			}
 		}
 	}
@@ -436,25 +470,33 @@ export class LazyDfa {
 		}
 		const generation = this.#generation;
 		const stack = this.#stack;
-		for (const node of this.#cores[state]!) stack.push(node);
+		each(this.#cores[state]!, node => {
+			stack.push(node);
+		});
 		let matched = false;
-		while (stack.length > 0) {
-			const node = stack.pop()!;
-			if (visited[node] === generation) continue;
-			visited[node] = generation;
-			switch (kind[node]) {
-				case CHAR:
-					if (successors && sets[out2[node]!]![id]) successors.push(out1[node]!);
-					break;
-				case SPLIT:
-					stack.push(out2[node]!, out1[node]!);
-					break;
-				case ASSERT:
-					if (holds(out2[node]!, before, id === END, after)) stack.push(out1[node]!);
-					break;
-				case MATCH:
-					matched = true;
-			}
+		{
+			const spin3 = (budget3: number): Break | undefined => {
+				if (!(stack.length > 0)) return BREAK;
+				const node = stack.pop()!;
+				if (visited[node] === generation) return budget3 === 0 ? undefined : spin3(budget3 - 1);
+				visited[node] = generation;
+				switch (kind[node]) {
+					case CHAR:
+						if (successors && sets[out2[node]!]![id]) successors.push(out1[node]!);
+						break;
+					case SPLIT:
+						stack.push(out2[node]!, out1[node]!);
+						break;
+					case ASSERT:
+						if (holds(out2[node]!, before, id === END, after)) stack.push(out1[node]!);
+						break;
+					case MATCH:
+						matched = true;
+				}
+
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			};
+			unfold(() => spin3(64));
 		}
 		return matched;
 	}

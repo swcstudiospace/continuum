@@ -13,6 +13,7 @@
  */
 
 import { isRecord } from "./type-guards";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const ESC_CHAR = "\x1b";
 
@@ -55,27 +56,33 @@ export function sanitizeTextDeep(value: unknown): unknown {
 	if (!root) return value;
 	const stack: SanitizerFrame[] = [root];
 	const ancestors = new Set<object>([root.value]);
-	while (true) {
-		const frame = stack[stack.length - 1]!;
-		const length = frame.kind === "array" ? frame.value.length : frame.keys.length;
-		if (frame.index === length) {
-			const clean = frame.copy ?? frame.value;
-			ancestors.delete(frame.value);
-			stack.pop();
-			if (stack.length === 0) return clean;
-			acceptSanitizedValue(stack[stack.length - 1]!, clean);
-			continue;
-		}
-		const child = frame.kind === "array" ? frame.value[frame.index++] : frame.value[frame.keys[frame.index++]!];
-		if (typeof child === "string") {
-			acceptSanitizedValue(frame, sanitizeText(child));
-			continue;
-		}
-		if (child === null || typeof child !== "object" || ancestors.has(child)) continue;
-		const next = sanitizerFrame(child);
-		if (!next) continue;
-		ancestors.add(child);
-		stack.push(next);
+	{
+		const spin = (budget: number): Returned<unknown> | undefined => {
+			const frame = stack[stack.length - 1]!;
+			const length = frame.kind === "array" ? frame.value.length : frame.keys.length;
+			if (frame.index === length) {
+				const clean = frame.copy ?? frame.value;
+				ancestors.delete(frame.value);
+				stack.pop();
+				if (stack.length === 0) return returning(clean);
+				acceptSanitizedValue(stack[stack.length - 1]!, clean);
+				return budget === 0 ? undefined : spin(budget - 1);
+			}
+			const child = frame.kind === "array" ? frame.value[frame.index++] : frame.value[frame.keys[frame.index++]!];
+			if (typeof child === "string") {
+				acceptSanitizedValue(frame, sanitizeText(child));
+				return budget === 0 ? undefined : spin(budget - 1);
+			}
+			if (child === null || typeof child !== "object" || ancestors.has(child))
+				return budget === 0 ? undefined : spin(budget - 1);
+			const next = sanitizerFrame(child);
+			if (!next) return budget === 0 ? undefined : spin(budget - 1);
+			ancestors.add(child);
+			stack.push(next);
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		return unfold(() => spin(64)).value;
 	}
 }
 
@@ -131,23 +138,45 @@ export function escapeXmlAttribute(input: string): string {
 /** Escape `&`, `<`, `>` (and `"` when `quotes`), returning `input` itself when nothing needs escaping. */
 function escapeXml(input: string, quotes: boolean): string {
 	let firstEscapable = -1;
-	for (let index = 0; index < input.length; index++) {
-		const char = input.charCodeAt(index);
-		if (char === 38 || char === 60 || char === 62 || (quotes && char === 34)) {
-			firstEscapable = index;
-			break;
-		}
+	{
+		let cursor = 0;
+		const spin2 = (index: number, budget2: number): Break | undefined => {
+			if (!(index < input.length)) return BREAK;
+			const char = input.charCodeAt(index);
+			if (char === 38 || char === 60 || char === 62 || (quotes && char === 34)) {
+				firstEscapable = index;
+				return BREAK;
+			}
+
+			if (budget2 === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin2(index + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor, 64));
 	}
 	if (firstEscapable === -1) return input;
 
 	let output = input.slice(0, firstEscapable);
-	for (let index = firstEscapable; index < input.length; index++) {
-		const char = input[index];
-		if (char === "&") output += "&amp;";
-		else if (char === "<") output += "&lt;";
-		else if (char === ">") output += "&gt;";
-		else if (quotes && char === '"') output += "&quot;";
-		else output += char;
+	{
+		let cursor2 = firstEscapable;
+		const spin3 = (index: number, budget3: number): Break | undefined => {
+			if (!(index < input.length)) return BREAK;
+			const char = input[index];
+			if (char === "&") output += "&amp;";
+			else if (char === "<") output += "&lt;";
+			else if (char === ">") output += "&gt;";
+			else if (quotes && char === '"') output += "&quot;";
+			else output += char;
+
+			if (budget3 === 0) {
+				cursor2 = index + 1;
+				return;
+			}
+			return spin3(index + 1, budget3 - 1);
+		};
+		unfold(() => spin3(cursor2, 64));
 	}
 	return output;
 }

@@ -5,6 +5,7 @@ import { assertArchiveMemberSizeField, assertEntryCount, assertIndexSize } from 
 import { assertArchivePathBytes, assertArchivePathString, normalizeArchiveEntryPath } from "./paths";
 import { type ByteSource, readWholeArchive } from "./source";
 import type { ArchiveIndexEntry, FormatReader, FormatReadOptions, MemberSource } from "./types";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const LEGACY_DECODER = new TextDecoder("windows-1252");
 // WHATWG maps the "utf-16" label to the UTF-16LE decoder used by LZH name extensions.
@@ -27,18 +28,35 @@ export class MsbBitReader {
 			throw new ArchiveError(`Invalid ${this.#label} compressed data: truncated bitstream`);
 		}
 		let value = 0;
-		for (let index = 0; index < count; index++) {
-			const position = this.#position++;
-			value = value * 2 + ((this.#bytes[position >>> 3]! >>> (7 - (position & 7))) & 1);
+		{
+			let cursor2 = 0;
+			const spin = (index: number, budget: number): Break | undefined => {
+				if (!(index < count)) return BREAK;
+				const position = this.#position++;
+				value = value * 2 + ((this.#bytes[position >>> 3]! >>> (7 - (position & 7))) & 1);
+
+				if (budget === 0) {
+					cursor2 = index + 1;
+					return;
+				}
+				return spin(index + 1, budget - 1);
+			};
+			unfold(() => spin(cursor2, 64));
 		}
 		return value;
 	}
 
 	assertZeroPadding(): void {
-		while (this.#position < this.#bytes.byteLength * 8) {
-			if (this.read(1) !== 0) {
-				throw new ArchiveError(`Invalid ${this.#label} compressed data: non-zero trailing bits`);
-			}
+		{
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(this.#position < this.#bytes.byteLength * 8)) return BREAK;
+				if (this.read(1) !== 0) {
+					throw new ArchiveError(`Invalid ${this.#label} compressed data: non-zero trailing bits`);
+				}
+
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
 		}
 	}
 }
@@ -65,67 +83,128 @@ class CanonicalHuffman {
 	static build(lengths: Uint8Array, symbolCount: number, label: string): CanonicalHuffman {
 		const counts = new Uint32Array(17);
 		let maximumLength = 0;
-		for (let symbol = 0; symbol < symbolCount; symbol++) {
-			const length = lengths[symbol]!;
-			if (length > 16) throw new ArchiveError(`Invalid ${label} Huffman table: code is too long`);
-			if (length !== 0) {
-				counts[length]++;
-				maximumLength = Math.max(maximumLength, length);
-			}
+		{
+			let cursor3 = 0;
+			const spin3 = (symbol: number, budget3: number): Break | undefined => {
+				if (!(symbol < symbolCount)) return BREAK;
+				const length = lengths[symbol]!;
+				if (length > 16) throw new ArchiveError(`Invalid ${label} Huffman table: code is too long`);
+				if (length !== 0) {
+					counts[length]++;
+					maximumLength = Math.max(maximumLength, length);
+				}
+
+				if (budget3 === 0) {
+					cursor3 = symbol + 1;
+					return;
+				}
+				return spin3(symbol + 1, budget3 - 1);
+			};
+			unfold(() => spin3(cursor3, 64));
 		}
 		if (maximumLength === 0) throw new ArchiveError(`Invalid ${label} Huffman table: no symbols`);
 
 		const nextCodes = new Uint32Array(17);
 		let code = 0;
-		for (let length = 1; length <= 16; length++) {
-			code = (code + counts[length - 1]!) * 2;
-			if (code + counts[length]! > 2 ** length) {
-				throw new ArchiveError(`Invalid ${label} Huffman table: oversubscribed codes`);
-			}
-			nextCodes[length] = code;
+		{
+			let length = 1;
+			const spin4 = (budget4: number): Break | undefined => {
+				if (!(length <= 16)) return BREAK;
+				code = (code + counts[length - 1]!) * 2;
+				if (code + counts[length]! > 2 ** length) {
+					throw new ArchiveError(`Invalid ${label} Huffman table: oversubscribed codes`);
+				}
+				nextCodes[length] = code;
+
+				length++;
+				return budget4 === 0 ? undefined : spin4(budget4 - 1);
+			};
+			unfold(() => spin4(64));
 		}
 		if (nextCodes[maximumLength]! + counts[maximumLength]! !== 2 ** maximumLength) {
 			throw new ArchiveError(`Invalid ${label} Huffman table: incomplete codes`);
 		}
 
 		const tree = new CanonicalHuffman(label);
-		for (let symbol = 0; symbol < symbolCount; symbol++) {
-			const length = lengths[symbol]!;
-			if (length === 0) continue;
-			const symbolCode = nextCodes[length]!;
-			nextCodes[length] = symbolCode + 1;
-			let node = 0;
-			for (let bitIndex = length - 1; bitIndex >= 0; bitIndex--) {
-				if (tree.#symbol[node]! >= 0) {
-					throw new ArchiveError(`Invalid ${label} Huffman table: prefix collision`);
+		{
+			let cursor4 = 0;
+			const spin6 = (symbol: number, budget5: number): Break | undefined => {
+				if (!(symbol < symbolCount)) return BREAK;
+				const length = lengths[symbol]!;
+				if (length === 0) {
+					if (budget5 === 0) {
+						cursor4 = symbol + 1;
+						return;
+					}
+					return spin6(symbol + 1, budget5 - 1);
 				}
-				const bit = (symbolCode >>> bitIndex) & 1;
-				let child = bit === 0 ? tree.#zero[node]! : tree.#one[node]!;
-				if (child < 0) {
-					child = tree.#symbol.length;
-					tree.#zero.push(-1);
-					tree.#one.push(-1);
-					tree.#symbol.push(-1);
-					if (bit === 0) tree.#zero[node] = child;
-					else tree.#one[node] = child;
+				const symbolCode = nextCodes[length]!;
+				nextCodes[length] = symbolCode + 1;
+				let node = 0;
+				{
+					let cursor5 = length - 1;
+					const spin5 = (bitIndex: number, budget6: number): Break | undefined => {
+						if (!(bitIndex >= 0)) return BREAK;
+						if (tree.#symbol[node]! >= 0) {
+							throw new ArchiveError(`Invalid ${label} Huffman table: prefix collision`);
+						}
+						const bit = (symbolCode >>> bitIndex) & 1;
+						let child = bit === 0 ? tree.#zero[node]! : tree.#one[node]!;
+						if (child < 0) {
+							child = tree.#symbol.length;
+							tree.#zero.push(-1);
+							tree.#one.push(-1);
+							tree.#symbol.push(-1);
+							if (bit === 0) tree.#zero[node] = child;
+							else tree.#one[node] = child;
+						}
+						node = child;
+
+						if (budget6 === 0) {
+							cursor5 = bitIndex - 1;
+							return;
+						}
+						return spin5(bitIndex - 1, budget6 - 1);
+					};
+					unfold(() => spin5(cursor5, 64));
 				}
-				node = child;
-			}
-			if (tree.#symbol[node]! >= 0 || tree.#zero[node]! >= 0 || tree.#one[node]! >= 0) {
-				throw new ArchiveError(`Invalid ${label} Huffman table: duplicate code`);
-			}
-			tree.#symbol[node] = symbol;
+				if (tree.#symbol[node]! >= 0 || tree.#zero[node]! >= 0 || tree.#one[node]! >= 0) {
+					throw new ArchiveError(`Invalid ${label} Huffman table: duplicate code`);
+				}
+				tree.#symbol[node] = symbol;
+
+				if (budget5 === 0) {
+					cursor4 = symbol + 1;
+					return;
+				}
+				return spin6(symbol + 1, budget5 - 1);
+			};
+			unfold(() => spin6(cursor4, 64));
 		}
 		return tree;
 	}
 
 	decode(reader: MsbBitReader): number {
 		let node = 0;
-		for (let depth = 0; depth <= 16; depth++) {
-			const symbol = this.#symbol[node]!;
-			if (symbol >= 0) return symbol;
-			node = reader.read(1) === 0 ? this.#zero[node]! : this.#one[node]!;
-			if (node < 0) throw new ArchiveError(`Invalid ${this.#label} Huffman code`);
+		{
+			let cursor6 = 0;
+			const spin7 = (depth: number, budget7: number): Returned<number> | Break | undefined => {
+				if (!(depth <= 16)) return BREAK;
+				const symbol = this.#symbol[node]!;
+				if (symbol >= 0) return returning(symbol);
+				node = reader.read(1) === 0 ? this.#zero[node]! : this.#one[node]!;
+				if (node < 0) throw new ArchiveError(`Invalid ${this.#label} Huffman code`);
+
+				if (budget7 === 0) {
+					cursor6 = depth + 1;
+					return;
+				}
+				return spin7(depth + 1, budget7 - 1);
+			};
+			{
+				const walked = unfold(() => spin7(cursor6, 64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
+			}
 		}
 		throw new ArchiveError(`Invalid ${this.#label} Huffman code: excessive depth`);
 	}
@@ -134,9 +213,15 @@ class CanonicalHuffman {
 function readCodeLength(reader: MsbBitReader, label: string): number {
 	let length = reader.read(3);
 	if (length === 7) {
-		while (reader.read(1) !== 0) {
-			length++;
-			if (length > 16) throw new ArchiveError(`Invalid ${label} Huffman table: code is too long`);
+		{
+			const spin8 = (budget8: number): Break | undefined => {
+				if (!(reader.read(1) !== 0)) return BREAK;
+				length++;
+				if (length > 16) throw new ArchiveError(`Invalid ${label} Huffman table: code is too long`);
+
+				return budget8 === 0 ? undefined : spin8(budget8 - 1);
+			};
+			unfold(() => spin8(64));
 		}
 	}
 	return length;
@@ -149,13 +234,19 @@ function readTemporaryTree(reader: MsbBitReader, label: string): CanonicalHuffma
 	if (encodedCount > symbolCount) throw new ArchiveError(`Invalid ${label} temporary Huffman table size`);
 	const lengths = new Uint8Array(symbolCount);
 	let index = 0;
-	while (index < encodedCount) {
-		lengths[index++] = readCodeLength(reader, label);
-		if (index === 3) {
-			const skipped = reader.read(2);
-			if (index + skipped > encodedCount) throw new ArchiveError(`Invalid ${label} temporary Huffman table`);
-			index += skipped;
-		}
+	{
+		const spin9 = (budget9: number): Break | undefined => {
+			if (!(index < encodedCount)) return BREAK;
+			lengths[index++] = readCodeLength(reader, label);
+			if (index === 3) {
+				const skipped = reader.read(2);
+				if (index + skipped > encodedCount) throw new ArchiveError(`Invalid ${label} temporary Huffman table`);
+				index += skipped;
+			}
+
+			return budget9 === 0 ? undefined : spin9(budget9 - 1);
+		};
+		unfold(() => spin9(64));
 	}
 	return CanonicalHuffman.build(lengths, symbolCount, label);
 }
@@ -167,15 +258,21 @@ function readCommandTree(reader: MsbBitReader, temporary: CanonicalHuffman, labe
 	if (encodedCount > symbolCount) throw new ArchiveError(`Invalid ${label} command Huffman table size`);
 	const lengths = new Uint8Array(symbolCount);
 	let index = 0;
-	while (index < encodedCount) {
-		const code = temporary.decode(reader);
-		if (code <= 2) {
-			const skipped = code === 0 ? 1 : code === 1 ? reader.read(4) + 3 : reader.read(9) + 20;
-			if (index + skipped > encodedCount) throw new ArchiveError(`Invalid ${label} command Huffman table`);
-			index += skipped;
-		} else {
-			lengths[index++] = code - 2;
-		}
+	{
+		const spin10 = (budget10: number): Break | undefined => {
+			if (!(index < encodedCount)) return BREAK;
+			const code = temporary.decode(reader);
+			if (code <= 2) {
+				const skipped = code === 0 ? 1 : code === 1 ? reader.read(4) + 3 : reader.read(9) + 20;
+				if (index + skipped > encodedCount) throw new ArchiveError(`Invalid ${label} command Huffman table`);
+				index += skipped;
+			} else {
+				lengths[index++] = code - 2;
+			}
+
+			return budget10 === 0 ? undefined : spin10(budget10 - 1);
+		};
+		unfold(() => spin10(64));
 	}
 	return CanonicalHuffman.build(lengths, symbolCount, label);
 }
@@ -190,7 +287,16 @@ function readPositionTree(
 	if (encodedCount === 0) return CanonicalHuffman.single(reader.read(positionBits), symbolCount, label);
 	if (encodedCount > symbolCount) throw new ArchiveError(`Invalid ${label} position Huffman table size`);
 	const lengths = new Uint8Array(symbolCount);
-	for (let index = 0; index < encodedCount; index++) lengths[index] = readCodeLength(reader, label);
+	{
+		let index = 0;
+		const spin11 = (budget11: number): Break | undefined => {
+			if (!(index < encodedCount)) return BREAK;
+			lengths[index] = readCodeLength(reader, label);
+			index++;
+			return budget11 === 0 ? undefined : spin11(budget11 - 1);
+		};
+		unfold(() => spin11(64));
+	}
 	return CanonicalHuffman.build(lengths, symbolCount, label);
 }
 
@@ -209,35 +315,53 @@ export function decompressLhStatic(
 	let blockRemaining = 0;
 	let commands: CanonicalHuffman | undefined;
 	let positions: CanonicalHuffman | undefined;
-	while (outputPosition < outSize) {
-		if (blockRemaining === 0) {
-			blockRemaining = reader.read(16);
-			if (blockRemaining === 0) throw new ArchiveError(`Invalid ${label} compressed data: empty block`);
-			const temporary = readTemporaryTree(reader, label);
-			commands = readCommandTree(reader, temporary, label);
-			positions = readPositionTree(reader, positionBits, positionSymbols, label);
-		}
-		blockRemaining--;
-		const symbol = commands!.decode(reader);
-		if (symbol < 256) {
-			output[outputPosition++] = symbol;
-			continue;
-		}
-		const length = symbol - 256 + 3;
-		if (length > outSize - outputPosition) {
-			throw new ArchiveError(`Invalid ${label} compressed data: match exceeds declared size`);
-		}
-		const positionCode = positions!.decode(reader);
-		let distance = positionCode;
-		if (positionCode > 1) {
-			const lowBitCount = positionCode - 1;
-			distance = 2 ** lowBitCount + reader.read(lowBitCount);
-		}
-		if (distance >= dictionarySize || distance >= outputPosition) {
-			throw new ArchiveError(`Invalid ${label} compressed data: history distance is out of range`);
-		}
-		let sourcePosition = outputPosition - distance - 1;
-		for (let index = 0; index < length; index++) output[outputPosition++] = output[sourcePosition++]!;
+	{
+		const spin13 = (budget12: number): Break | undefined => {
+			if (!(outputPosition < outSize)) return BREAK;
+			if (blockRemaining === 0) {
+				blockRemaining = reader.read(16);
+				if (blockRemaining === 0) throw new ArchiveError(`Invalid ${label} compressed data: empty block`);
+				const temporary = readTemporaryTree(reader, label);
+				commands = readCommandTree(reader, temporary, label);
+				positions = readPositionTree(reader, positionBits, positionSymbols, label);
+			}
+			blockRemaining--;
+			const symbol = commands!.decode(reader);
+			if (symbol < 256) {
+				output[outputPosition++] = symbol;
+				return budget12 === 0 ? undefined : spin13(budget12 - 1);
+			}
+			const length = symbol - 256 + 3;
+			if (length > outSize - outputPosition) {
+				throw new ArchiveError(`Invalid ${label} compressed data: match exceeds declared size`);
+			}
+			const positionCode = positions!.decode(reader);
+			let distance = positionCode;
+			if (positionCode > 1) {
+				const lowBitCount = positionCode - 1;
+				distance = 2 ** lowBitCount + reader.read(lowBitCount);
+			}
+			if (distance >= dictionarySize || distance >= outputPosition) {
+				throw new ArchiveError(`Invalid ${label} compressed data: history distance is out of range`);
+			}
+			let sourcePosition = outputPosition - distance - 1;
+			{
+				let cursor7 = 0;
+				const spin12 = (index: number, budget13: number): Break | undefined => {
+					if (!(index < length)) return BREAK;
+					output[outputPosition++] = output[sourcePosition++]!;
+					if (budget13 === 0) {
+						cursor7 = index + 1;
+						return;
+					}
+					return spin12(index + 1, budget13 - 1);
+				};
+				unfold(() => spin12(cursor7, 64));
+			}
+
+			return budget12 === 0 ? undefined : spin13(budget12 - 1);
+		};
+		unfold(() => spin13(64));
 	}
 	if (blockRemaining !== 0) throw new ArchiveError(`Invalid ${label} compressed data: block exceeds declared size`);
 	reader.assertZeroPadding();
@@ -257,16 +381,34 @@ function decompressLzs(packed: Uint8Array, outSize: number): Uint8Array {
 		history[historyPosition] = value;
 		historyPosition = (historyPosition + 1) & 2047;
 	};
-	while (outputPosition < outSize) {
-		if (reader.read(1) !== 0) {
-			emit(reader.read(8));
-		} else {
-			const position = reader.read(11);
-			const length = reader.read(4) + 2;
-			if (length > outSize - outputPosition)
-				throw new ArchiveError("Invalid LZH -lzs- data: match exceeds declared size");
-			for (let index = 0; index < length; index++) emit(history[(position + index) & 2047]!);
-		}
+	{
+		const spin15 = (budget14: number): Break | undefined => {
+			if (!(outputPosition < outSize)) return BREAK;
+			if (reader.read(1) !== 0) {
+				emit(reader.read(8));
+			} else {
+				const position = reader.read(11);
+				const length = reader.read(4) + 2;
+				if (length > outSize - outputPosition)
+					throw new ArchiveError("Invalid LZH -lzs- data: match exceeds declared size");
+				{
+					let cursor8 = 0;
+					const spin14 = (index: number, budget15: number): Break | undefined => {
+						if (!(index < length)) return BREAK;
+						emit(history[(position + index) & 2047]!);
+						if (budget15 === 0) {
+							cursor8 = index + 1;
+							return;
+						}
+						return spin14(index + 1, budget15 - 1);
+					};
+					unfold(() => spin14(cursor8, 64));
+				}
+			}
+
+			return budget14 === 0 ? undefined : spin15(budget14 - 1);
+		};
+		unfold(() => spin15(64));
 	}
 	reader.assertZeroPadding();
 	return output;
@@ -296,7 +438,14 @@ function decodeLegacy(bytes: Uint8Array): string {
 function decodeUtf16(bytes: Uint8Array): string {
 	if ((bytes.byteLength & 1) !== 0) throw new ArchiveError("Invalid LZH Unicode path header: odd UTF-16 length");
 	let end = bytes.byteLength;
-	while (end >= 2 && bytes[end - 1] === 0 && bytes[end - 2] === 0) end -= 2;
+	{
+		const spin16 = (budget16: number): Break | undefined => {
+			if (!(end >= 2 && bytes[end - 1] === 0 && bytes[end - 2] === 0)) return BREAK;
+			end -= 2;
+			return budget16 === 0 ? undefined : spin16(budget16 - 1);
+		};
+		unfold(() => spin16(64));
+	}
 	return UTF16LE_DECODER.decode(bytes.subarray(0, end));
 }
 
@@ -463,7 +612,19 @@ function parseLzhHeader(bytes: Uint8Array, offset: number, options: FormatReadOp
 		const baseEnd = offset + headerLength + 2;
 		assertByteRange(bytes, offset, baseEnd, "header", "LZH");
 		let sum = 0;
-		for (let index = offset + 2; index < baseEnd; index++) sum = (sum + bytes[index]!) & 0xff;
+		{
+			let cursor9 = offset + 2;
+			const spin17 = (index: number, budget17: number): Break | undefined => {
+				if (!(index < baseEnd)) return BREAK;
+				sum = (sum + bytes[index]!) & 0xff;
+				if (budget17 === 0) {
+					cursor9 = index + 1;
+					return;
+				}
+				return spin17(index + 1, budget17 - 1);
+			};
+			unfold(() => spin17(cursor9, 64));
+		}
 		if (sum !== bytes[offset + 1]) throw new ArchiveError("Invalid LZH header checksum");
 		const nameLength = bytes[offset + 21]!;
 		if (22 + nameLength + 2 > headerLength + 2) throw new ArchiveError("Invalid LZH filename length");
@@ -488,22 +649,30 @@ function parseLzhHeader(bytes: Uint8Array, offset: number, options: FormatReadOp
 			let cursor = baseEnd;
 			let totalExtensionSize = 0;
 			let extensionCount = 0;
-			while (extensionSize !== 0) {
-				if (extensionSize < 3) throw new ArchiveError("Invalid LZH extended header size");
-				assertByteRange(bytes, cursor, cursor + extensionSize, "extended header", "LZH");
-				totalExtensionSize += extensionSize;
-				assertIndexSize(headerLength + 2 + totalExtensionSize, options.limits, "header metadata");
-				if (++extensionCount > 65_535) throw new ArchiveError("Invalid LZH archive: too many extended headers");
-				const type = bytes[cursor]!;
-				const dataEnd = cursor + extensionSize - 2;
-				const data = bytes.subarray(cursor + 1, dataEnd);
-				if (type === 0x01 || type === 0x02 || type === 0x44 || type === 0x45) {
-					assertArchivePathBytes(data.byteLength, "member path", options.limits.maxPathBytes);
-				}
-				processExtendedHeader(type, data, cursor + 1, fields);
-				const currentSize = extensionSize;
-				extensionSize = readUInt16LE(bytes, dataEnd);
-				cursor += currentSize;
+			{
+				const spin18 = (budget18: number): Break | undefined => {
+					if (!(extensionSize !== 0)) return BREAK;
+					{
+						if (extensionSize < 3) throw new ArchiveError("Invalid LZH extended header size");
+						assertByteRange(bytes, cursor, cursor + extensionSize, "extended header", "LZH");
+						totalExtensionSize += extensionSize;
+						assertIndexSize(headerLength + 2 + totalExtensionSize, options.limits, "header metadata");
+						if (++extensionCount > 65_535)
+							throw new ArchiveError("Invalid LZH archive: too many extended headers");
+						const type = bytes[cursor]!;
+						const dataEnd = cursor + extensionSize - 2;
+						const data = bytes.subarray(cursor + 1, dataEnd);
+						if (type === 0x01 || type === 0x02 || type === 0x44 || type === 0x45) {
+							assertArchivePathBytes(data.byteLength, "member path", options.limits.maxPathBytes);
+						}
+						processExtendedHeader(type, data, cursor + 1, fields);
+						const currentSize = extensionSize;
+						extensionSize = readUInt16LE(bytes, dataEnd);
+						cursor += currentSize;
+					}
+					return budget18 === 0 ? undefined : spin18(budget18 - 1);
+				};
+				unfold(() => spin18(64));
 			}
 			dataStart = baseEnd + totalExtensionSize;
 			packedSize = fields.packedSize ?? packedSize - totalExtensionSize;
@@ -519,22 +688,28 @@ function parseLzhHeader(bytes: Uint8Array, offset: number, options: FormatReadOp
 		mtimeMs = readUInt32LE(bytes, offset + 15) * 1000;
 		let cursor = offset + 24;
 		let extensionCount = 0;
-		while (cursor + 2 <= headerEnd) {
-			const extensionSize = readUInt16LE(bytes, cursor);
-			if (extensionSize === 0) {
-				cursor += 2;
-				break;
-			}
-			if (extensionSize < 3 || cursor + extensionSize > headerEnd)
-				throw new ArchiveError("Invalid LZH extended header size");
-			if (++extensionCount > 65_535) throw new ArchiveError("Invalid LZH archive: too many extended headers");
-			const type = bytes[cursor + 2]!;
-			const data = bytes.subarray(cursor + 3, cursor + extensionSize);
-			if (type === 0x01 || type === 0x02 || type === 0x44 || type === 0x45) {
-				assertArchivePathBytes(data.byteLength, "member path", options.limits.maxPathBytes);
-			}
-			processExtendedHeader(type, data, cursor + 3, fields);
-			cursor += extensionSize;
+		{
+			const spin19 = (budget19: number): Break | undefined => {
+				if (!(cursor + 2 <= headerEnd)) return BREAK;
+				const extensionSize = readUInt16LE(bytes, cursor);
+				if (extensionSize === 0) {
+					cursor += 2;
+					return BREAK;
+				}
+				if (extensionSize < 3 || cursor + extensionSize > headerEnd)
+					throw new ArchiveError("Invalid LZH extended header size");
+				if (++extensionCount > 65_535) throw new ArchiveError("Invalid LZH archive: too many extended headers");
+				const type = bytes[cursor + 2]!;
+				const data = bytes.subarray(cursor + 3, cursor + extensionSize);
+				if (type === 0x01 || type === 0x02 || type === 0x44 || type === 0x45) {
+					assertArchivePathBytes(data.byteLength, "member path", options.limits.maxPathBytes);
+				}
+				processExtendedHeader(type, data, cursor + 3, fields);
+				cursor += extensionSize;
+
+				return budget19 === 0 ? undefined : spin19(budget19 - 1);
+			};
+			unfold(() => spin19(64));
 		}
 		if (cursor !== headerEnd) throw new ArchiveError("Invalid LZH level-2 extended header chain");
 		dataStart = headerEnd;
@@ -590,44 +765,50 @@ export const readLzh: FormatReader = async (
 	let offset = 0;
 	let parsedCount = 0;
 	let metadataSize = 0;
-	while (offset < bytes.byteLength && bytes[offset] !== 0) {
-		const header = parseLzhHeader(bytes, offset, options);
-		metadataSize += header.dataStart - offset;
-		assertIndexSize(metadataSize, options.limits, "index");
-		assertEntryCount(++parsedCount, options.limits);
-		if (header.nextOffset <= offset) throw new ArchiveError("Invalid LZH archive: header did not advance");
-		offset = header.nextOffset;
-		if (!header.path) continue;
-		const isDirectory = header.method === "-lhd-";
-		if (isDirectory && header.mode !== undefined && (header.mode & 0xf000) === 0xa000) {
-			const separator = header.path.indexOf("|");
-			if (separator < 1) throw new ArchiveError(`Invalid LZH symbolic link '${header.path}'`);
-			const path = normalizeArchiveEntryPath(header.path.slice(0, separator));
-			const targetPath = normalizeArchiveEntryPath(header.path.slice(separator + 1));
-			if (!path || !targetPath) continue;
+	{
+		const spin20 = (budget20: number): Break | undefined => {
+			if (!(offset < bytes.byteLength && bytes[offset] !== 0)) return BREAK;
+			const header = parseLzhHeader(bytes, offset, options);
+			metadataSize += header.dataStart - offset;
+			assertIndexSize(metadataSize, options.limits, "index");
+			assertEntryCount(++parsedCount, options.limits);
+			if (header.nextOffset <= offset) throw new ArchiveError("Invalid LZH archive: header did not advance");
+			offset = header.nextOffset;
+			if (!header.path) return budget20 === 0 ? undefined : spin20(budget20 - 1);
+			const isDirectory = header.method === "-lhd-";
+			if (isDirectory && header.mode !== undefined && (header.mode & 0xf000) === 0xa000) {
+				const separator = header.path.indexOf("|");
+				if (separator < 1) throw new ArchiveError(`Invalid LZH symbolic link '${header.path}'`);
+				const path = normalizeArchiveEntryPath(header.path.slice(0, separator));
+				const targetPath = normalizeArchiveEntryPath(header.path.slice(separator + 1));
+				if (!path || !targetPath) return budget20 === 0 ? undefined : spin20(budget20 - 1);
+				entries.push({
+					path,
+					isDirectory: false,
+					size: 0,
+					mtimeMs: header.mtimeMs,
+					mode: header.mode,
+					storage: { type: "link", targetPath, resolveTarget: false },
+				});
+				return budget20 === 0 ? undefined : spin20(budget20 - 1);
+			}
 			entries.push({
-				path,
-				isDirectory: false,
-				size: 0,
+				path: header.path,
+				isDirectory,
+				size: isDirectory ? 0 : header.size,
 				mtimeMs: header.mtimeMs,
 				mode: header.mode,
-				storage: { type: "link", targetPath, resolveTarget: false },
+				storage: isDirectory
+					? undefined
+					: {
+							type: "member",
+							source: new LzhMemberSource(bytes, header.dataStart, header.packedSize, header.method, header.crc),
+						},
 			});
-			continue;
-		}
-		entries.push({
-			path: header.path,
-			isDirectory,
-			size: isDirectory ? 0 : header.size,
-			mtimeMs: header.mtimeMs,
-			mode: header.mode,
-			storage: isDirectory
-				? undefined
-				: {
-						type: "member",
-						source: new LzhMemberSource(bytes, header.dataStart, header.packedSize, header.method, header.crc),
-					},
-		});
+
+			return budget20 === 0 ? undefined : spin20(budget20 - 1);
+		};
+		unfold(() => spin20(64));
 	}
 	if (entries.length === 0 && parsedCount === 0) throw new ArchiveError("Invalid LZH archive: no members");
 	return entries;

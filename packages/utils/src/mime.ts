@@ -1,4 +1,5 @@
 import { peekFile, peekFileSync } from "./peek-file";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export const IMAGE_METADATA_HEADER_BYTES = 256 * 1024;
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -51,45 +52,61 @@ function parseJpegMetadata(header: Uint8Array): ImageMetadata | null {
 
 	const view = new DataView(header.buffer, header.byteOffset, header.byteLength);
 	let offset = 2;
-	while (offset + 9 < header.length) {
-		if (header[offset] !== 0xff) {
-			offset += 1;
-			continue;
+	{
+		const spin2 = (budget: number): Returned<ImageMetadata | null> | Break | undefined => {
+			if (!(offset + 9 < header.length)) return BREAK;
+			if (header[offset] !== 0xff) {
+				offset += 1;
+				return budget === 0 ? undefined : spin2(budget - 1);
+			}
+
+			let markerOffset = offset + 1;
+			{
+				const spin = (budget2: number): Break | undefined => {
+					if (!(markerOffset < header.length && header[markerOffset] === 0xff)) return BREAK;
+					markerOffset += 1;
+
+					return budget2 === 0 ? undefined : spin(budget2 - 1);
+				};
+				unfold(() => spin(64));
+			}
+			if (markerOffset >= header.length) return BREAK;
+
+			const marker = header[markerOffset];
+			const segmentOffset = markerOffset + 1;
+			if (marker === 0xd8 || marker === 0xd9 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+				offset = segmentOffset;
+				return budget === 0 ? undefined : spin2(budget - 1);
+			}
+			if (segmentOffset + 1 >= header.length) return BREAK;
+
+			const segmentLength = view.getUint16(segmentOffset, false);
+			if (segmentLength < 2) return BREAK;
+
+			const isStartOfFrame =
+				marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
+			if (isStartOfFrame) {
+				if (segmentOffset + 7 >= header.length) return BREAK;
+				const height = view.getUint16(segmentOffset + 3, false);
+				const width = view.getUint16(segmentOffset + 5, false);
+				const channels = header[segmentOffset + 7];
+				return returning({
+					mimeType: "image/jpeg",
+					width,
+					height,
+					channels: Number.isFinite(channels) ? channels : undefined,
+					hasAlpha: false,
+				});
+			}
+
+			offset = segmentOffset + segmentLength;
+
+			return budget === 0 ? undefined : spin2(budget - 1);
+		};
+		{
+			const walked = unfold(() => spin2(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
-
-		let markerOffset = offset + 1;
-		while (markerOffset < header.length && header[markerOffset] === 0xff) {
-			markerOffset += 1;
-		}
-		if (markerOffset >= header.length) break;
-
-		const marker = header[markerOffset];
-		const segmentOffset = markerOffset + 1;
-		if (marker === 0xd8 || marker === 0xd9 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
-			offset = segmentOffset;
-			continue;
-		}
-		if (segmentOffset + 1 >= header.length) break;
-
-		const segmentLength = view.getUint16(segmentOffset, false);
-		if (segmentLength < 2) break;
-
-		const isStartOfFrame = marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
-		if (isStartOfFrame) {
-			if (segmentOffset + 7 >= header.length) break;
-			const height = view.getUint16(segmentOffset + 3, false);
-			const width = view.getUint16(segmentOffset + 5, false);
-			const channels = header[segmentOffset + 7];
-			return {
-				mimeType: "image/jpeg",
-				width,
-				height,
-				channels: Number.isFinite(channels) ? channels : undefined,
-				hasAlpha: false,
-			};
-		}
-
-		offset = segmentOffset + segmentLength;
 	}
 
 	return { mimeType: "image/jpeg" };
@@ -171,10 +188,21 @@ export function parseHeifImageMimeType(header: Uint8Array): HeifImageMimeType | 
 	const boxEnd = Math.min(view.getUint32(0, false), header.length);
 	let generic: HeifImageMimeType | null = null;
 	// The major brand sits at 8 and the compatible brands start at 16, after the minor version.
-	for (let offset = 8; offset + 4 <= boxEnd; offset += offset === 8 ? 8 : 4) {
-		const mimeType = HEIF_BRAND_MIME_TYPES[String.fromCharCode(...header.subarray(offset, offset + 4))];
-		if (mimeType === "image/heif") generic ??= mimeType;
-		else if (mimeType) return mimeType;
+	{
+		let offset = 8;
+		const spin3 = (budget3: number): Returned<HeifImageMimeType | null> | Break | undefined => {
+			if (!(offset + 4 <= boxEnd)) return BREAK;
+			const mimeType = HEIF_BRAND_MIME_TYPES[String.fromCharCode(...header.subarray(offset, offset + 4))];
+			if (mimeType === "image/heif") generic ??= mimeType;
+			else if (mimeType) return returning(mimeType);
+
+			offset += offset === 8 ? 8 : 4;
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin3(64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
 	}
 	return generic;
 }

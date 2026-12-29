@@ -24,6 +24,7 @@ import { readTar, readTarEntriesFromBuffer, readTarEntriesFromStream, sniffTar }
 import type { ArchiveFormat, ArchiveIndexEntry, FormatReader, FormatReadOptions, MemberSource } from "./types";
 import { readUnixAr, sniffUnixAr } from "./unix-ar";
 import { readZip, sniffZip } from "./zip";
+import { type Break, type Returned, BREAK, first, forAwait, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Extensions recognized per format, lowercase, without the leading dot.
@@ -72,8 +73,11 @@ export const ARCHIVE_EXTENSION_ALTERNATION = EXTENSION_TABLE.map(([ext]) => ext.
 /** Infer an archive format from a filesystem path's extension. */
 export function archiveFormatFromPath(filePath: string): ArchiveFormat | undefined {
 	const normalized = filePath.toLowerCase();
-	for (const [ext, format] of EXTENSION_TABLE) {
-		if (normalized.endsWith(`.${ext}`)) return format;
+	{
+		const walked = first(EXTENSION_TABLE, ([ext, format]): Returned<ArchiveFormat | undefined> | undefined => {
+			if (normalized.endsWith(`.${ext}`)) return returning(format);
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -83,10 +87,13 @@ function stemMemberName(archivePath: string | undefined): string {
 	if (!archivePath) return "data";
 	const base = path.basename(archivePath.replace(/\\/g, "/"));
 	const lower = base.toLowerCase();
-	for (const [ext] of EXTENSION_TABLE) {
-		if (lower.length > ext.length + 1 && lower.endsWith(`.${ext}`)) {
-			return base.slice(0, base.length - ext.length - 1);
-		}
+	{
+		const walked1 = first(EXTENSION_TABLE, ([ext]): Returned<string> | undefined => {
+			if (lower.length > ext.length + 1 && lower.endsWith(`.${ext}`)) {
+				return returning(base.slice(0, base.length - ext.length - 1));
+			}
+		});
+		if (walked1) return walked1.value;
 	}
 	return base || "data";
 }
@@ -144,11 +151,11 @@ function streamedReader(
 		const { maxInMemorySize, maxStreamSize } = options.limits;
 		const chunks: Uint8Array[] = [];
 		let size = 0;
-		for await (const chunk of decompress(source, maxStreamSize)) {
+		await forAwait(decompress(source, maxStreamSize), async chunk => {
 			chunks.push(chunk);
 			size += chunk.byteLength;
-			if (size > maxInMemorySize) break;
-		}
+			if (size > maxInMemorySize) return BREAK;
+		});
 		// Copy out what is needed, then drop the chunks so they are not held alongside it.
 		const kept = Buffer.concat(chunks, size <= maxInMemorySize ? size : Math.min(size, 512));
 		chunks.length = 0;
@@ -233,15 +240,32 @@ const ZIP_EOCD_MAX_COMMENT_LENGTH = 0xffff;
  * 32769, and the trailing ZIP central-directory scan needs the tail.
  */
 export function sniffArchiveFormat(bytes: Uint8Array): ArchiveFormat | undefined {
-	for (const [format, sniff] of SNIFFERS) {
-		if (sniff(bytes)) return format;
+	{
+		const walked2 = first(SNIFFERS, ([format, sniff]): Returned<ArchiveFormat | undefined> | undefined => {
+			if (sniff(bytes)) return returning(format);
+		});
+		if (walked2) return walked2.value;
 	}
 	// ZIP with prepended data (self-extractors, some installers): bounded
 	// backward scan for the end-of-central-directory record.
 	const scanStart = bytes.byteLength - ZIP_EOCD_MIN_LENGTH;
 	const scanLimit = Math.max(0, bytes.byteLength - ZIP_EOCD_MIN_LENGTH - ZIP_EOCD_MAX_COMMENT_LENGTH);
-	for (let offset = scanStart; offset >= scanLimit; offset--) {
-		if (readUInt32LE(bytes, offset) === ZIP_EOCD_SIGNATURE) return "zip";
+	{
+		let cursor = scanStart;
+		const spin = (offset: number, budget: number): Returned<ArchiveFormat | undefined> | Break | undefined => {
+			if (!(offset >= scanLimit)) return BREAK;
+			if (readUInt32LE(bytes, offset) === ZIP_EOCD_SIGNATURE) return returning("zip");
+
+			if (budget === 0) {
+				cursor = offset - 1;
+				return;
+			}
+			return spin(offset - 1, budget - 1);
+		};
+		{
+			const walked3 = unfold(() => spin(cursor, 64));
+			if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
+		}
 	}
 	return undefined;
 }

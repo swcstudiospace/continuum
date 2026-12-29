@@ -7,6 +7,7 @@ import type {
 	TurndownPlugin,
 	TurndownRule,
 } from "./types";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const BLOCK_ELEMENTS: Readonly<Record<string, true>> = {
 	ADDRESS: true,
@@ -119,14 +120,35 @@ function matchesFilter(
 /** Equivalent to `node.textContent.trim() !== ""` without building the subtree text. */
 function hasNonWhitespaceText(node: TurndownNode): boolean {
 	const stack: TurndownNode[] = [node];
-	while (stack.length > 0) {
-		const current = stack.pop()!;
-		const type = current.nodeType;
-		if (type === 3 || type === 4) {
-			if (/\S/.test(current.textContent ?? "")) return true;
-		} else if (type === 1 || type === 9 || type === 11) {
-			const childNodes = current.childNodes;
-			for (let index = 0; index < childNodes.length; index++) stack.push(childNodes[index]!);
+	{
+		const spin2 = (budget: number): Returned<boolean> | Break | undefined => {
+			if (!(stack.length > 0)) return BREAK;
+			const current = stack.pop()!;
+			const type = current.nodeType;
+			if (type === 3 || type === 4) {
+				if (/\S/.test(current.textContent ?? "")) return returning(true);
+			} else if (type === 1 || type === 9 || type === 11) {
+				const childNodes = current.childNodes;
+				{
+					let cursor = 0;
+					const spin = (index: number, budget2: number): Break | undefined => {
+						if (!(index < childNodes.length)) return BREAK;
+						stack.push(childNodes[index]!);
+						if (budget2 === 0) {
+							cursor = index + 1;
+							return;
+						}
+						return spin(index + 1, budget2 - 1);
+					};
+					unfold(() => spin(cursor, 64));
+				}
+			}
+
+			return budget === 0 ? undefined : spin2(budget - 1);
+		};
+		{
+			const walked = unfold(() => spin2(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 	}
 	return false;
@@ -153,8 +175,11 @@ function listItemPrefix(node: TurndownNode, options: ResolvedTurndownOptions): s
 	return `${(Number.isFinite(start) ? start : 1) + index}.  `;
 }
 function hasNonblankDescendant(node: TurndownNode): boolean {
-	for (const child of Array.from(node.children)) {
-		if (NONBLANK_EMPTY_ELEMENTS[child.nodeName] || hasNonblankDescendant(child)) return true;
+	{
+		const walked1 = first(Array.from(node.children), (child): Returned<boolean> | undefined => {
+			if (NONBLANK_EMPTY_ELEMENTS[child.nodeName] || hasNonblankDescendant(child)) return returning(true);
+		});
+		if (walked1) return walked1.value;
 	}
 	return false;
 }
@@ -197,7 +222,9 @@ export default class TurndownService {
 		if (typeof plugin === "function") {
 			plugin(this);
 		} else {
-			for (const install of plugin) install(this);
+			each(plugin, install => {
+				install(this);
+			});
 		}
 		return this;
 	}
@@ -236,15 +263,28 @@ export default class TurndownService {
 
 	#convertChildren(node: TurndownNode): string {
 		let content = "";
-		for (const child of Array.from(node.childNodes)) content += this.#convertNode(child);
+		each(Array.from(node.childNodes), child => {
+			content += this.#convertNode(child);
+		});
 		return content;
 	}
 
 	#convertNode(node: TurndownNode): string {
 		if (node.nodeType === 3) {
 			const text = node.textContent ?? "";
-			for (let parent = node.parentNode; parent; parent = parent.parentNode)
-				if (parent.nodeName === "PRE") return text;
+			{
+				let parent = node.parentNode;
+				const spin3 = (budget3: number): Returned<string> | Break | undefined => {
+					if (!parent) return BREAK;
+					if (parent.nodeName === "PRE") return returning(text);
+					parent = parent.parentNode;
+					return budget3 === 0 ? undefined : spin3(budget3 - 1);
+				};
+				{
+					const walked2 = unfold(() => spin3(64));
+					if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
+				}
+			}
 			let collapsed = text.replace(/[\t\r\n\f ]+/g, " ");
 			if (this.#previousSourceWhitespace && collapsed.startsWith(" ")) collapsed = collapsed.slice(1);
 			if (collapsed) this.#previousSourceWhitespace = collapsed.endsWith(" ");
@@ -329,10 +369,10 @@ export default class TurndownService {
 		const fenceCharacter = this.options.fence.charAt(0);
 		let longestFence = this.options.fence.length;
 		let run = 0;
-		for (const character of text) {
+		each(text, character => {
 			run = character === fenceCharacter ? run + 1 : 0;
 			longestFence = Math.max(longestFence, run + 1);
-		}
+		});
 		const fence = fenceCharacter.repeat(longestFence);
 		const body = text.replace(/\n$/, "");
 		return `\n\n${fence}${languageFromCode(node)}\n${body}\n${fence}\n\n`;
@@ -343,10 +383,10 @@ export default class TurndownService {
 		if (!body) return "";
 		let longestRun = 0;
 		let run = 0;
-		for (const character of body) {
+		each(body, character => {
 			run = character === "`" ? run + 1 : 0;
 			longestRun = Math.max(longestRun, run);
-		}
+		});
 		const delimiter = "`".repeat(longestRun + 1);
 		const padding = /^`|`$/.test(body) ? " " : "";
 		return `${delimiter}${padding}${body}${padding}${delimiter}`;

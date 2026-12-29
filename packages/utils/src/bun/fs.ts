@@ -12,6 +12,7 @@ import type {
 	FileStatInfo,
 	WriteOptions,
 } from "./types";
+import { type Returned, each, eachAsync, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
@@ -348,11 +349,11 @@ async function toBytesFromData(data: DataInput | Response): Promise<Uint8Array> 
 	if (Array.isArray(data)) {
 		const parts: Uint8Array[] = [];
 		let total = 0;
-		for (const part of data) {
+		await eachAsync(data, async part => {
 			const bytes = await toBytesFromData(part);
 			parts.push(bytes);
 			total += bytes.length;
-		}
+		});
 		return concatByteChunks(parts, total);
 	}
 	if (typeof Response !== "undefined" && data instanceof Response) return new Uint8Array(await data.arrayBuffer());
@@ -366,10 +367,10 @@ async function toBytesFromData(data: DataInput | Response): Promise<Uint8Array> 
 function concatByteChunks(chunks: Uint8Array[], total: number): Uint8Array {
 	const out = new Uint8Array(total);
 	let offset = 0;
-	for (const chunk of chunks) {
+	each(chunks, chunk => {
 		out.set(chunk, offset);
 		offset += chunk.length;
-	}
+	});
 	return out;
 }
 
@@ -726,20 +727,26 @@ export function resolveSync(specifier: string, parent?: string): string {
 	if (isPathSpecifier) {
 		const base = pathMod.resolve(baseDir, specifier);
 		const extensions = ["", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".json"];
-		for (const extension of extensions) {
-			try {
-				if (fs.statSync(base + extension).isFile()) return base + extension;
-			} catch {
-				// Try the next candidate.
-			}
+		{
+			const walked = first(extensions, (extension): Returned<string> | undefined => {
+				try {
+					if (fs.statSync(base + extension).isFile()) return returning(base + extension);
+				} catch {
+					// Try the next candidate.
+				}
+			});
+			if (walked) return walked.value;
 		}
-		for (const extension of extensions.slice(1)) {
-			const indexCandidate = pathMod.join(base, `index${extension}`);
-			try {
-				if (fs.statSync(indexCandidate).isFile()) return indexCandidate;
-			} catch {
-				// Try the next candidate.
-			}
+		{
+			const walked1 = first(extensions.slice(1), (extension): Returned<string> | undefined => {
+				const indexCandidate = pathMod.join(base, `index${extension}`);
+				try {
+					if (fs.statSync(indexCandidate).isFile()) return returning(indexCandidate);
+				} catch {
+					// Try the next candidate.
+				}
+			});
+			if (walked1) return walked1.value;
 		}
 		throw new Error(`Cannot resolve "${specifier}" from "${baseDir}"`);
 	}

@@ -1,4 +1,5 @@
 import { type Document, type DocumentFragment, Element, Node } from "./core";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 interface AttributeTest {
 	name: string;
@@ -70,21 +71,38 @@ function splitTopLevel(value: string, delimiter: string): string[] {
 	let brackets = 0;
 	let parentheses = 0;
 	let quote = "";
-	for (let index = 0; index < value.length; index++) {
-		const character = value[index];
-		if (quote) {
-			if (character === quote && value[index - 1] !== "\\") quote = "";
-			continue;
-		}
-		if (character === '"' || character === "'") quote = character;
-		else if (character === "[") brackets++;
-		else if (character === "]") brackets--;
-		else if (character === "(") parentheses++;
-		else if (character === ")") parentheses--;
-		else if (character === delimiter && brackets === 0 && parentheses === 0) {
-			parts.push(value.slice(start, index).trim());
-			start = index + 1;
-		}
+	{
+		let cursor = 0;
+		const spin = (index: number, budget: number): Break | undefined => {
+			if (!(index < value.length)) return BREAK;
+			const character = value[index];
+			if (quote) {
+				if (character === quote && value[index - 1] !== "\\") quote = "";
+				{
+					if (budget === 0) {
+						cursor = index + 1;
+						return;
+					}
+					return spin(index + 1, budget - 1);
+				}
+			}
+			if (character === '"' || character === "'") quote = character;
+			else if (character === "[") brackets++;
+			else if (character === "]") brackets--;
+			else if (character === "(") parentheses++;
+			else if (character === ")") parentheses--;
+			else if (character === delimiter && brackets === 0 && parentheses === 0) {
+				parts.push(value.slice(start, index).trim());
+				start = index + 1;
+			}
+
+			if (budget === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	parts.push(value.slice(start).trim());
 	return parts.filter(Boolean);
@@ -97,63 +115,113 @@ function splitComplex(selector: string): { simples: string[]; combinators: strin
 	let brackets = 0;
 	let parentheses = 0;
 	let quote = "";
-	for (let index = 0; index < selector.length; index++) {
-		const character = selector[index];
-		if (quote) {
-			current += character;
-			if (character === quote && selector[index - 1] !== "\\") quote = "";
-			continue;
-		}
-		if (character === '"' || character === "'") {
-			quote = character;
-			current += character;
-			continue;
-		}
-		if (character === "[") brackets++;
-		else if (character === "]") brackets--;
-		else if (character === "(") parentheses++;
-		else if (character === ")") parentheses--;
-		if (brackets || parentheses) {
-			current += character;
-			continue;
-		}
-		if (character === ">" || character === "+" || character === "~") {
-			if (current.trim()) simples.push(current.trim());
-			current = "";
-			combinators.push(character);
-			while (/\s/.test(selector[index + 1] ?? "")) index++;
-			continue;
-		}
-		if (/\s/.test(character)) {
-			while (/\s/.test(selector[index + 1] ?? "")) index++;
-			const next = selector[index + 1];
-			if (current.trim()) {
-				simples.push(current.trim());
-				current = "";
-				if (next !== ">" && next !== "+" && next !== "~" && next !== undefined) combinators.push(" ");
+	{
+		let index = 0;
+		const spin4 = (budget2: number): Break | undefined => {
+			if (!(index < selector.length)) return BREAK;
+			const character = selector[index];
+			if (quote) {
+				current += character;
+				if (character === quote && selector[index - 1] !== "\\") quote = "";
+				{
+					index++;
+					return budget2 === 0 ? undefined : spin4(budget2 - 1);
+				}
 			}
-			continue;
-		}
-		current += character;
+			if (character === '"' || character === "'") {
+				quote = character;
+				current += character;
+				{
+					index++;
+					return budget2 === 0 ? undefined : spin4(budget2 - 1);
+				}
+			}
+			if (character === "[") brackets++;
+			else if (character === "]") brackets--;
+			else if (character === "(") parentheses++;
+			else if (character === ")") parentheses--;
+			if (brackets || parentheses) {
+				current += character;
+				{
+					index++;
+					return budget2 === 0 ? undefined : spin4(budget2 - 1);
+				}
+			}
+			if (character === ">" || character === "+" || character === "~") {
+				if (current.trim()) simples.push(current.trim());
+				current = "";
+				combinators.push(character);
+				{
+					const spin2 = (budget3: number): Break | undefined => {
+						if (!/\s/.test(selector[index + 1] ?? "")) return BREAK;
+						index++;
+						return budget3 === 0 ? undefined : spin2(budget3 - 1);
+					};
+					unfold(() => spin2(64));
+				}
+				{
+					index++;
+					return budget2 === 0 ? undefined : spin4(budget2 - 1);
+				}
+			}
+			if (/\s/.test(character)) {
+				{
+					const spin3 = (budget4: number): Break | undefined => {
+						if (!/\s/.test(selector[index + 1] ?? "")) return BREAK;
+						index++;
+						return budget4 === 0 ? undefined : spin3(budget4 - 1);
+					};
+					unfold(() => spin3(64));
+				}
+				const next = selector[index + 1];
+				if (current.trim()) {
+					simples.push(current.trim());
+					current = "";
+					if (next !== ">" && next !== "+" && next !== "~" && next !== undefined) combinators.push(" ");
+				}
+				{
+					index++;
+					return budget2 === 0 ? undefined : spin4(budget2 - 1);
+				}
+			}
+			current += character;
+
+			index++;
+			return budget2 === 0 ? undefined : spin4(budget2 - 1);
+		};
+		unfold(() => spin4(64));
 	}
 	if (current.trim()) simples.push(current.trim());
-	while (combinators.length >= simples.length) combinators.pop();
+	{
+		const spin5 = (budget5: number): Break | undefined => {
+			if (!(combinators.length >= simples.length)) return BREAK;
+			combinators.pop();
+			return budget5 === 0 ? undefined : spin5(budget5 - 1);
+		};
+		unfold(() => spin5(64));
+	}
 	return { simples, combinators };
 }
 
 function readIdentifier(source: string, start: number): { value: string; end: number } {
 	let value = "";
 	let index = start;
-	while (index < source.length) {
-		const character = source[index];
-		if (character === "\\" && index + 1 < source.length) {
-			value += source[index + 1];
-			index += 2;
-			continue;
-		}
-		if (!IDENTIFIER_CHARACTER.test(character)) break;
-		value += character;
-		index++;
+	{
+		const spin6 = (budget6: number): Break | undefined => {
+			if (!(index < source.length)) return BREAK;
+			const character = source[index];
+			if (character === "\\" && index + 1 < source.length) {
+				value += source[index + 1];
+				index += 2;
+				return budget6 === 0 ? undefined : spin6(budget6 - 1);
+			}
+			if (!IDENTIFIER_CHARACTER.test(character)) return BREAK;
+			value += character;
+			index++;
+
+			return budget6 === 0 ? undefined : spin6(budget6 - 1);
+		};
+		unfold(() => spin6(64));
 	}
 	return { value, end: index };
 }
@@ -161,13 +229,27 @@ function readIdentifier(source: string, start: number): { value: string; end: nu
 function findClosing(source: string, start: number, opener: string, closer: string): number {
 	let depth = 1;
 	let quote = "";
-	for (let index = start + 1; index < source.length; index++) {
-		const character = source[index];
-		if (quote) {
-			if (character === quote && source[index - 1] !== "\\") quote = "";
-		} else if (character === '"' || character === "'") quote = character;
-		else if (character === opener) depth++;
-		else if (character === closer && --depth === 0) return index;
+	{
+		let cursor2 = start + 1;
+		const spin7 = (index: number, budget7: number): Returned<number> | Break | undefined => {
+			if (!(index < source.length)) return BREAK;
+			const character = source[index];
+			if (quote) {
+				if (character === quote && source[index - 1] !== "\\") quote = "";
+			} else if (character === '"' || character === "'") quote = character;
+			else if (character === opener) depth++;
+			else if (character === closer && --depth === 0) return returning(index);
+
+			if (budget7 === 0) {
+				cursor2 = index + 1;
+				return;
+			}
+			return spin7(index + 1, budget7 - 1);
+		};
+		{
+			const walked = unfold(() => spin7(cursor2, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return source.length - 1;
 }
@@ -217,48 +299,52 @@ function compileCompound(selector: string): CompoundSelector {
 		compound.tag = tag.value.toLowerCase();
 		index = tag.end;
 	}
-	while (index < selector.length) {
-		const marker = selector[index];
-		if (marker === "#" || marker === ".") {
-			const identifier = readIdentifier(selector, index + 1);
-			if (!identifier.value) {
-				compound.invalid = true;
-				break;
+	{
+		const spin8 = (budget8: number): Break | undefined => {
+			if (!(index < selector.length)) return BREAK;
+			const marker = selector[index];
+			if (marker === "#" || marker === ".") {
+				const identifier = readIdentifier(selector, index + 1);
+				if (!identifier.value) {
+					compound.invalid = true;
+					return BREAK;
+				}
+				(marker === "#" ? compound.ids : compound.classes).push(identifier.value);
+				index = identifier.end;
+				return budget8 === 0 ? undefined : spin8(budget8 - 1);
 			}
-			(marker === "#" ? compound.ids : compound.classes).push(identifier.value);
-			index = identifier.end;
-			continue;
-		}
-		if (marker === "[") {
-			const end = findClosing(selector, index, "[", "]");
-			const attribute = compileAttribute(selector.slice(index + 1, end));
-			if (!attribute) {
-				compound.invalid = true;
-				break;
-			}
-			compound.attributes.push(attribute);
-			index = end + 1;
-			continue;
-		}
-		if (marker === ":") {
-			const identifier = readIdentifier(selector, index + 1);
-			let argument: string | undefined;
-			index = identifier.end;
-			if (selector[index] === "(") {
-				const end = findClosing(selector, index, "(", ")");
-				argument = selector.slice(index + 1, end);
+			if (marker === "[") {
+				const end = findClosing(selector, index, "[", "]");
+				const attribute = compileAttribute(selector.slice(index + 1, end));
+				if (!attribute) {
+					compound.invalid = true;
+					return BREAK;
+				}
+				compound.attributes.push(attribute);
 				index = end + 1;
+				return budget8 === 0 ? undefined : spin8(budget8 - 1);
 			}
-			const pseudo = compilePseudo(identifier.value.toLowerCase(), argument);
-			if (!pseudo) {
-				compound.invalid = true;
-				break;
+			if (marker === ":") {
+				const identifier = readIdentifier(selector, index + 1);
+				let argument: string | undefined;
+				index = identifier.end;
+				if (selector[index] === "(") {
+					const end = findClosing(selector, index, "(", ")");
+					argument = selector.slice(index + 1, end);
+					index = end + 1;
+				}
+				const pseudo = compilePseudo(identifier.value.toLowerCase(), argument);
+				if (!pseudo) {
+					compound.invalid = true;
+					return BREAK;
+				}
+				compound.pseudos.push(pseudo);
+				return budget8 === 0 ? undefined : spin8(budget8 - 1);
 			}
-			compound.pseudos.push(pseudo);
-			continue;
-		}
-		compound.invalid = true;
-		break;
+			compound.invalid = true;
+			return BREAK;
+		};
+		unfold(() => spin8(64));
 	}
 	compound.bare =
 		!compound.invalid &&
@@ -273,18 +359,18 @@ function compileSelector(selector: string): SelectorList {
 	const cached = compiledSelectors.get(selector);
 	if (cached) return cached;
 	const list: SelectorList = { universal: false, tags: null, complexes: [] };
-	for (const part of splitTopLevel(selector, ",")) {
+	each(splitTopLevel(selector, ","), part => {
 		const { simples, combinators } = splitComplex(part);
-		if (!simples.length) continue;
+		if (!simples.length) return;
 		const compounds = simples.map(compileCompound);
 		const only = compounds[0];
 		if (compounds.length === 1 && only.bare) {
 			if (only.tag === null) list.universal = true;
 			else (list.tags ??= new Set()).add(only.tag);
-			continue;
+			return;
 		}
 		list.complexes.push({ compounds, combinators });
-	}
+	});
 	if (compiledSelectors.size >= MAX_CACHED_SELECTORS) compiledSelectors.clear();
 	compiledSelectors.set(selector, list);
 	return list;
@@ -309,19 +395,39 @@ function isWhitespace(code: number): boolean {
 /** Whether a whitespace-separated class string contains a token, without splitting it. */
 export function hasClassToken(className: string, token: string): boolean {
 	if (!token) return false;
-	for (let index = 0; index < token.length; index++) if (isWhitespace(token.charCodeAt(index))) return false;
-	let from = 0;
-	while (true) {
-		const found = className.indexOf(token, from);
-		if (found < 0) return false;
-		const end = found + token.length;
-		if (
-			(found === 0 || isWhitespace(className.charCodeAt(found - 1))) &&
-			(end === className.length || isWhitespace(className.charCodeAt(end)))
-		) {
-			return true;
+	{
+		let cursor3 = 0;
+		const spin9 = (index: number, budget9: number): Returned<boolean> | Break | undefined => {
+			if (!(index < token.length)) return BREAK;
+			if (isWhitespace(token.charCodeAt(index))) return returning(false);
+			if (budget9 === 0) {
+				cursor3 = index + 1;
+				return;
+			}
+			return spin9(index + 1, budget9 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin9(cursor3, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
-		from = found + 1;
+	}
+	let from = 0;
+	{
+		const spin10 = (budget10: number): Returned<boolean> | undefined => {
+			const found = className.indexOf(token, from);
+			if (found < 0) return returning(false);
+			const end = found + token.length;
+			if (
+				(found === 0 || isWhitespace(className.charCodeAt(found - 1))) &&
+				(end === className.length || isWhitespace(className.charCodeAt(end)))
+			) {
+				return returning(true);
+			}
+			from = found + 1;
+
+			return budget10 === 0 ? undefined : spin10(budget10 - 1);
+		};
+		return unfold(() => spin10(64)).value;
 	}
 }
 
@@ -354,10 +460,13 @@ function elementIndex(element: Element): number {
 	const parent = element.parentElement;
 	if (!parent) return 0;
 	let index = 0;
-	for (const sibling of parent.childNodes) {
-		if (!(sibling instanceof Element)) continue;
-		index++;
-		if (sibling === element) return index;
+	{
+		const walked2 = first(parent.childNodes, (sibling): Returned<number> | undefined => {
+			if (!(sibling instanceof Element)) return;
+			index++;
+			if (sibling === element) return returning(index);
+		});
+		if (walked2) return walked2.value;
 	}
 	return 0;
 }
@@ -382,7 +491,12 @@ function matchNth(element: Element, test: NthTest): boolean {
 
 function hasSingleElementChild(parent: Element): boolean {
 	let count = 0;
-	for (const child of parent.childNodes) if (child instanceof Element && ++count > 1) return false;
+	{
+		const walked3 = first(parent.childNodes, (child): Returned<boolean> | undefined => {
+			if (child instanceof Element && ++count > 1) return returning(false);
+		});
+		if (walked3) return walked3.value;
+	}
 	return count === 1;
 }
 
@@ -411,14 +525,36 @@ function matchPseudo(element: Element, pseudo: PseudoTest): boolean {
 		case "nth-child":
 			return matchNth(element, pseudo.nth as NthTest);
 		case "first-of-type": {
-			for (let sibling = element.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
-				if (sibling.tagName === element.tagName) return false;
+			{
+				let sibling = element.previousElementSibling;
+				const spin11 = (budget11: number): Returned<boolean> | Break | undefined => {
+					if (!sibling) return BREAK;
+					if (sibling.tagName === element.tagName) return returning(false);
+
+					sibling = sibling.previousElementSibling;
+					return budget11 === 0 ? undefined : spin11(budget11 - 1);
+				};
+				{
+					const walked4 = unfold(() => spin11(64));
+					if (walked4 !== undefined && walked4 !== BREAK) return walked4.value;
+				}
 			}
 			return true;
 		}
 		case "last-of-type": {
-			for (let sibling = element.nextElementSibling; sibling; sibling = sibling.nextElementSibling) {
-				if (sibling.tagName === element.tagName) return false;
+			{
+				let sibling = element.nextElementSibling;
+				const spin12 = (budget12: number): Returned<boolean> | Break | undefined => {
+					if (!sibling) return BREAK;
+					if (sibling.tagName === element.tagName) return returning(false);
+
+					sibling = sibling.nextElementSibling;
+					return budget12 === 0 ? undefined : spin12(budget12 - 1);
+				};
+				{
+					const walked5 = unfold(() => spin12(64));
+					if (walked5 !== undefined && walked5 !== BREAK) return walked5.value;
+				}
 			}
 			return true;
 		}
@@ -431,13 +567,33 @@ function matchCompound(element: Element, compound: CompoundSelector): boolean {
 	if (compound.invalid) return false;
 	if (compound.tag !== null && element.localName !== compound.tag) return false;
 	if (compound.bare) return true;
-	for (const id of compound.ids) if (element.id !== id) return false;
+	{
+		const walked6 = first(compound.ids, (id): Returned<boolean> | undefined => {
+			if (element.id !== id) return returning(false);
+		});
+		if (walked6) return walked6.value;
+	}
 	if (compound.classes.length) {
 		const className = element.className;
-		for (const token of compound.classes) if (!hasClassToken(className, token)) return false;
+		{
+			const walked7 = first(compound.classes, (token): Returned<boolean> | undefined => {
+				if (!hasClassToken(className, token)) return returning(false);
+			});
+			if (walked7) return walked7.value;
+		}
 	}
-	for (const attribute of compound.attributes) if (!matchAttribute(element, attribute)) return false;
-	for (const pseudo of compound.pseudos) if (!matchPseudo(element, pseudo)) return false;
+	{
+		const walked8 = first(compound.attributes, (attribute): Returned<boolean> | undefined => {
+			if (!matchAttribute(element, attribute)) return returning(false);
+		});
+		if (walked8) return walked8.value;
+	}
+	{
+		const walked9 = first(compound.pseudos, (pseudo): Returned<boolean> | undefined => {
+			if (!matchPseudo(element, pseudo)) return returning(false);
+		});
+		if (walked9) return walked9.value;
+	}
 	return true;
 }
 
@@ -452,13 +608,35 @@ function matchComplexAt(element: Element, complex: ComplexSelector, index: numbe
 		return previous !== null && matchComplexAt(previous, complex, index - 1);
 	}
 	if (combinator === "~") {
-		for (let sibling = element.previousElementSibling; sibling; sibling = sibling.previousElementSibling) {
-			if (matchComplexAt(sibling, complex, index - 1)) return true;
+		{
+			let sibling = element.previousElementSibling;
+			const spin13 = (budget13: number): Returned<boolean> | Break | undefined => {
+				if (!sibling) return BREAK;
+				if (matchComplexAt(sibling, complex, index - 1)) return returning(true);
+
+				sibling = sibling.previousElementSibling;
+				return budget13 === 0 ? undefined : spin13(budget13 - 1);
+			};
+			{
+				const walked10 = unfold(() => spin13(64));
+				if (walked10 !== undefined && walked10 !== BREAK) return walked10.value;
+			}
 		}
 		return false;
 	}
-	for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement) {
-		if (matchComplexAt(ancestor, complex, index - 1)) return true;
+	{
+		let ancestor = element.parentElement;
+		const spin14 = (budget14: number): Returned<boolean> | Break | undefined => {
+			if (!ancestor) return BREAK;
+			if (matchComplexAt(ancestor, complex, index - 1)) return returning(true);
+
+			ancestor = ancestor.parentElement;
+			return budget14 === 0 ? undefined : spin14(budget14 - 1);
+		};
+		{
+			const walked11 = unfold(() => spin14(64));
+			if (walked11 !== undefined && walked11 !== BREAK) return walked11.value;
+		}
 	}
 	return false;
 }
@@ -466,27 +644,55 @@ function matchComplexAt(element: Element, complex: ComplexSelector, index: numbe
 function matchesList(element: Element, list: SelectorList): boolean {
 	if (list.universal) return true;
 	if (list.tags?.has(element.localName)) return true;
-	for (const complex of list.complexes) {
-		if (matchComplexAt(element, complex, complex.compounds.length - 1)) return true;
+	{
+		const walked12 = first(list.complexes, (complex): Returned<boolean> | undefined => {
+			if (matchComplexAt(element, complex, complex.compounds.length - 1)) return returning(true);
+		});
+		if (walked12) return walked12.value;
 	}
 	return false;
 }
 
 function collectMatches(nodes: Node[], list: SelectorList, result: Element[]): void {
-	for (let index = 0; index < nodes.length; index++) {
-		const node = nodes[index];
-		if (node instanceof Element && matchesList(node, list)) result.push(node);
-		if (node.hasChildNodes()) collectMatches(node.childNodes, list, result);
+	{
+		let cursor4 = 0;
+		const spin15 = (index: number, budget15: number): Break | undefined => {
+			if (!(index < nodes.length)) return BREAK;
+			const node = nodes[index];
+			if (node instanceof Element && matchesList(node, list)) result.push(node);
+			if (node.hasChildNodes()) collectMatches(node.childNodes, list, result);
+
+			if (budget15 === 0) {
+				cursor4 = index + 1;
+				return;
+			}
+			return spin15(index + 1, budget15 - 1);
+		};
+		unfold(() => spin15(cursor4, 64));
 	}
 }
 
 function findMatch(nodes: Node[], list: SelectorList): Element | null {
-	for (let index = 0; index < nodes.length; index++) {
-		const node = nodes[index];
-		if (node instanceof Element && matchesList(node, list)) return node;
-		if (node.hasChildNodes()) {
-			const found = findMatch(node.childNodes, list);
-			if (found) return found;
+	{
+		let cursor5 = 0;
+		const spin16 = (index: number, budget16: number): Returned<Element | null> | Break | undefined => {
+			if (!(index < nodes.length)) return BREAK;
+			const node = nodes[index];
+			if (node instanceof Element && matchesList(node, list)) return returning(node);
+			if (node.hasChildNodes()) {
+				const found = findMatch(node.childNodes, list);
+				if (found) return returning(found);
+			}
+
+			if (budget16 === 0) {
+				cursor5 = index + 1;
+				return;
+			}
+			return spin16(index + 1, budget16 - 1);
+		};
+		{
+			const walked13 = unfold(() => spin16(cursor5, 64));
+			if (walked13 !== undefined && walked13 !== BREAK) return walked13.value;
 		}
 	}
 	return null;
@@ -500,8 +706,19 @@ export function matchesSelector(element: Element, selector: string): boolean {
 /** Nearest inclusive ancestor of an element matching a CSS selector list. */
 export function closestMatching(element: Element, selector: string): Element | null {
 	const list = compileSelector(selector);
-	for (let current: Element | null = element; current; current = current.parentElement) {
-		if (matchesList(current, list)) return current;
+	{
+		let current: Element | null = element;
+		const spin17 = (budget17: number): Returned<Element | null> | Break | undefined => {
+			if (!current) return BREAK;
+			if (matchesList(current, list)) return returning(current);
+
+			current = current.parentElement;
+			return budget17 === 0 ? undefined : spin17(budget17 - 1);
+		};
+		{
+			const walked14 = unfold(() => spin17(64));
+			if (walked14 !== undefined && walked14 !== BREAK) return walked14.value;
+		}
 	}
 	return null;
 }

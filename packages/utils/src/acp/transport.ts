@@ -1,5 +1,6 @@
 import type { MaybePromise } from "./protocol";
 import type { Stream } from "./stream";
+import { BREAK, each, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** JSON-RPC request identifier. */
 export type JsonRpcId = string | number | null;
@@ -215,7 +216,9 @@ export class RpcConnection {
 	close(error?: unknown): void {
 		if (this.signal.aborted) return;
 		this.#abort.abort(error);
-		for (const pending of this.#pending.values()) pending.reject(error ?? new Error("Connection closed"));
+		each(this.#pending.values(), pending => {
+			pending.reject(error ?? new Error("Connection closed"));
+		});
 		this.#pending.clear();
 		this.#closed.resolve();
 	}
@@ -236,11 +239,11 @@ export class RpcConnection {
 	async #read(readable: ReadableStream<AnyMessage>): Promise<void> {
 		const reader = readable.getReader();
 		try {
-			while (true) {
+			await unfoldAsync(async () => {
 				const next = await reader.read();
-				if (next.done) break;
+				if (next.done) return BREAK;
 				this.#dispatch(next.value);
-			}
+			});
 			await this.#drainInbound();
 			this.close();
 		} catch (error) {

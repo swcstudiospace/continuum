@@ -15,6 +15,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { unsetEnv } from "./unset-env";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The JSC options (as Bun reads them from the environment) that turn the dump on. */
 const DUMP_VARS = ["BUN_JSC_useJITDump", "BUN_JSC_jitDumpDirectory"] as const;
@@ -44,13 +45,13 @@ function pruneExitedDumps(dir: string): void {
 	} catch {
 		return;
 	}
-	for (const entry of entries) {
+	each(entries, entry => {
 		const pid = Number(DUMP_FILE.exec(entry)?.[1]);
-		if (!pid || pid === process.pid || isAlive(pid)) continue;
+		if (!pid || pid === process.pid || isAlive(pid)) return;
 		try {
 			fs.unlinkSync(path.join(dir, entry));
 		} catch {}
-	}
+	});
 }
 
 /** Whether `pid` names a live process; `EPERM` means it exists under another user. */

@@ -1,6 +1,7 @@
 /** Behavior-compatible reimplementation of @mozilla/readability's used surface. */
 
 import type { ReadabilityDocument, ReadabilityElement, ReadabilityNode } from "./types";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const UNLIKELY =
 	/-ad-|ai2html|banner|breadcrumbs|combx|comment|community|cover-wrap|disqus|extra|footer|gdpr|header|legends|menu|related|remark|replies|rss|shoutbox|sidebar|skyscraper|social|sponsor|supplemental|ad-break|agegate|pagination|pager|popup|yom-remote/i;
@@ -33,19 +34,22 @@ export function isProbablyReaderable(
 			);
 		});
 	const candidates = new Set<ReadabilityElement>(Array.from(document.querySelectorAll("p, pre, article")));
-	for (const br of Array.from(document.querySelectorAll("div > br"))) {
+	each(Array.from(document.querySelectorAll("div > br")), br => {
 		if (br.parentNode) candidates.add(br.parentNode as ReadabilityElement);
-	}
+	});
 	let score = 0;
-	for (const node of candidates) {
-		if (!visible(node)) continue;
-		const label = `${node.className} ${node.id}`;
-		if (UNLIKELY.test(label) && !POSSIBLE.test(label)) continue;
-		if ((node.parentNode as ReadabilityElement | null)?.tagName === "LI" && node.tagName === "P") continue;
-		const length = (node.textContent ?? "").trim().length;
-		if (length < minLength) continue;
-		score += Math.sqrt(length - minLength);
-		if (score > minScore) return true;
+	{
+		const walked = first(candidates, (node): Returned<boolean> | undefined => {
+			if (!visible(node)) return;
+			const label = `${node.className} ${node.id}`;
+			if (UNLIKELY.test(label) && !POSSIBLE.test(label)) return;
+			if ((node.parentNode as ReadabilityElement | null)?.tagName === "LI" && node.tagName === "P") return;
+			const length = (node.textContent ?? "").trim().length;
+			if (length < minLength) return;
+			score += Math.sqrt(length - minLength);
+			if (score > minScore) return returning(true);
+		});
+		if (walked) return walked.value;
 	}
 	return false;
 }

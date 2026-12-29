@@ -12,6 +12,8 @@
  * ```
  */
 
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 export interface HSV {
 	/** Hue in degrees (0-360) */
 	h: number;
@@ -461,10 +463,21 @@ export function oklchToHex(oklch: OKLCH): string {
 		// `lo` always fits (chroma 0 is the gray axis), `hi` never does.
 		let lo = 0;
 		let hi = oklch.c;
-		for (let i = 0; i < 20; i++) {
-			const mid = (lo + hi) / 2;
-			if (inSrgbGamut(at(mid))) lo = mid;
-			else hi = mid;
+		{
+			let cursor = 0;
+			const spin = (i: number, budget: number): Break | undefined => {
+				if (!(i < 20)) return BREAK;
+				const mid = (lo + hi) / 2;
+				if (inSrgbGamut(at(mid))) lo = mid;
+				else hi = mid;
+
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 		rgb = at(lo);
 	}

@@ -6,6 +6,7 @@ import { decompressLhStatic, dosTimeToMs, MsbBitReader } from "./lzh";
 import { assertArchivePathBytes, assertArchivePathString, normalizeArchiveEntryPath } from "./paths";
 import { type ByteSource, readWholeArchive } from "./source";
 import type { ArchiveIndexEntry, FormatReader, FormatReadOptions, MemberSource } from "./types";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const ARJ_SIGNATURE_0 = 0x60;
 const ARJ_SIGNATURE_1 = 0xea;
@@ -14,7 +15,14 @@ const LEGACY_DECODER = new TextDecoder("windows-1252");
 
 function readCString(bytes: Uint8Array, start: number, end: number, field: string): { value: string; next: number } {
 	let terminator = start;
-	while (terminator < end && bytes[terminator] !== 0) terminator++;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(terminator < end && bytes[terminator] !== 0)) return BREAK;
+			terminator++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
 	if (terminator === end) throw new ArchiveError(`Invalid ARJ ${field}: missing terminator`);
 	return { value: LEGACY_DECODER.decode(bytes.subarray(start, terminator)), next: terminator + 1 };
 }
@@ -44,18 +52,23 @@ function parseArjBlock(bytes: Uint8Array, offset: number, options: FormatReadOpt
 	}
 	let cursor = bodyEnd + 4;
 	let extensionCount = 0;
-	for (;;) {
-		assertByteRange(bytes, cursor, cursor + 2, "extended header size", "ARJ");
-		const extensionSize = readUInt16LE(bytes, cursor);
-		cursor += 2;
-		if (extensionSize === 0) break;
-		if (++extensionCount > 65_535) throw new ArchiveError("Invalid ARJ archive: too many extended headers");
-		assertByteRange(bytes, cursor, cursor + extensionSize + 4, "extended header", "ARJ");
-		if (crc32(bytes.subarray(cursor, cursor + extensionSize)) !== readUInt32LE(bytes, cursor + extensionSize)) {
-			throw new ArchiveError("Invalid ARJ extended header CRC32");
-		}
-		cursor += extensionSize + 4;
-		assertIndexSize(cursor - offset, options.limits, "header metadata");
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			assertByteRange(bytes, cursor, cursor + 2, "extended header size", "ARJ");
+			const extensionSize = readUInt16LE(bytes, cursor);
+			cursor += 2;
+			if (extensionSize === 0) return BREAK;
+			if (++extensionCount > 65_535) throw new ArchiveError("Invalid ARJ archive: too many extended headers");
+			assertByteRange(bytes, cursor, cursor + extensionSize + 4, "extended header", "ARJ");
+			if (crc32(bytes.subarray(cursor, cursor + extensionSize)) !== readUInt32LE(bytes, cursor + extensionSize)) {
+				throw new ArchiveError("Invalid ARJ extended header CRC32");
+			}
+			cursor += extensionSize + 4;
+			assertIndexSize(cursor - offset, options.limits, "header metadata");
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	return { bodyStart, bodySize, nextOffset: cursor, metadataSize: cursor - offset, isEnd: false };
 }
@@ -64,34 +77,66 @@ function decompressArjMethod4(packed: Uint8Array, outSize: number): Uint8Array {
 	const reader = new MsbBitReader(packed, "ARJ method-4");
 	const output = new Uint8Array(outSize);
 	let outputPosition = 0;
-	while (outputPosition < outSize) {
-		let lengthCode = 0;
-		let lengthWidth = 0;
-		for (; lengthWidth < 7; lengthWidth++) {
-			if (reader.read(1) === 0) break;
-			lengthCode += 2 ** lengthWidth;
-		}
-		if (lengthWidth !== 0) lengthCode += reader.read(lengthWidth);
-		if (lengthCode === 0) {
-			output[outputPosition++] = reader.read(8);
-			continue;
-		}
-		const length = lengthCode + 2;
-		if (length > outSize - outputPosition) {
-			throw new ArchiveError("Invalid ARJ method-4 compressed data: match exceeds declared size");
-		}
-		let positionCode = 0;
-		let positionWidth = 9;
-		for (; positionWidth < 13; positionWidth++) {
-			if (reader.read(1) === 0) break;
-			positionCode += 2 ** positionWidth;
-		}
-		positionCode += reader.read(positionWidth);
-		if (positionCode >= 26_624 || positionCode >= outputPosition) {
-			throw new ArchiveError("Invalid ARJ method-4 compressed data: history distance is out of range");
-		}
-		let sourcePosition = outputPosition - positionCode - 1;
-		for (let index = 0; index < length; index++) output[outputPosition++] = output[sourcePosition++]!;
+	{
+		const spin6 = (budget3: number): Break | undefined => {
+			if (!(outputPosition < outSize)) return BREAK;
+			let lengthCode = 0;
+			let lengthWidth = 0;
+			{
+				const spin3 = (budget4: number): Break | undefined => {
+					if (!(lengthWidth < 7)) return BREAK;
+					if (reader.read(1) === 0) return BREAK;
+					lengthCode += 2 ** lengthWidth;
+
+					lengthWidth++;
+					return budget4 === 0 ? undefined : spin3(budget4 - 1);
+				};
+				unfold(() => spin3(64));
+			}
+			if (lengthWidth !== 0) lengthCode += reader.read(lengthWidth);
+			if (lengthCode === 0) {
+				output[outputPosition++] = reader.read(8);
+				return budget3 === 0 ? undefined : spin6(budget3 - 1);
+			}
+			const length = lengthCode + 2;
+			if (length > outSize - outputPosition) {
+				throw new ArchiveError("Invalid ARJ method-4 compressed data: match exceeds declared size");
+			}
+			let positionCode = 0;
+			let positionWidth = 9;
+			{
+				const spin4 = (budget5: number): Break | undefined => {
+					if (!(positionWidth < 13)) return BREAK;
+					if (reader.read(1) === 0) return BREAK;
+					positionCode += 2 ** positionWidth;
+
+					positionWidth++;
+					return budget5 === 0 ? undefined : spin4(budget5 - 1);
+				};
+				unfold(() => spin4(64));
+			}
+			positionCode += reader.read(positionWidth);
+			if (positionCode >= 26_624 || positionCode >= outputPosition) {
+				throw new ArchiveError("Invalid ARJ method-4 compressed data: history distance is out of range");
+			}
+			let sourcePosition = outputPosition - positionCode - 1;
+			{
+				let cursor2 = 0;
+				const spin5 = (index: number, budget6: number): Break | undefined => {
+					if (!(index < length)) return BREAK;
+					output[outputPosition++] = output[sourcePosition++]!;
+					if (budget6 === 0) {
+						cursor2 = index + 1;
+						return;
+					}
+					return spin5(index + 1, budget6 - 1);
+				};
+				unfold(() => spin5(cursor2, 64));
+			}
+
+			return budget3 === 0 ? undefined : spin6(budget3 - 1);
+		};
+		unfold(() => spin6(64));
 	}
 	reader.assertZeroPadding();
 	return output;
@@ -186,62 +231,68 @@ export const readArj: FormatReader = async (
 	let offset = main.nextOffset;
 	let metadataSize = main.metadataSize;
 	let parsedCount = 0;
-	for (;;) {
-		const block = parseArjBlock(bytes, offset, options);
-		metadataSize += block.metadataSize;
-		assertIndexSize(metadataSize, options.limits, "index");
-		if (block.isEnd) break;
-		assertEntryCount(++parsedCount, options.limits);
-		const firstHeaderSize = bytes[block.bodyStart]!;
-		if (firstHeaderSize < 30 || firstHeaderSize > block.bodySize) throw new ArchiveError("Invalid ARJ local header");
-		const hostOs = bytes[block.bodyStart + 3]!;
-		const flags = bytes[block.bodyStart + 4]!;
-		const method = bytes[block.bodyStart + 5]!;
-		const fileType = bytes[block.bodyStart + 6]!;
-		if ((flags & 0x01) !== 0) throw new ArchiveError("Encrypted ARJ members are unsupported");
-		if ((flags & 0x0c) !== 0) throw new ArchiveError("Multi-volume ARJ members are unsupported");
-		const packedSize = readUInt32LE(bytes, block.bodyStart + 12);
-		const size = readUInt32LE(bytes, block.bodyStart + 16);
-		const fileCrc = readUInt32LE(bytes, block.bodyStart + 20);
-		const accessMode = readUInt16LE(bytes, block.bodyStart + 26);
-		const filename = readCString(
-			bytes,
-			block.bodyStart + firstHeaderSize,
-			block.bodyStart + block.bodySize,
-			"filename",
-		);
-		readCString(bytes, filename.next, block.bodyStart + block.bodySize, "comment");
-		assertArchivePathBytes(
-			filename.next - (block.bodyStart + firstHeaderSize) - 1,
-			"member path",
-			options.limits.maxPathBytes,
-		);
-		const rawPath = normalizeHostPath(filename.value, hostOs);
-		assertArchivePathString(rawPath, "member path", options.limits.maxPathBytes);
-		assertArchiveMemberSizeField(size, rawPath || "<unnamed>");
-		const dataStart = block.nextOffset;
-		assertByteRange(bytes, dataStart, dataStart + packedSize, "member data", "ARJ");
-		offset = dataStart + packedSize;
-		const path = normalizeArchiveEntryPath(rawPath);
-		if (!path) continue;
-		const isDirectory = fileType === 3;
-		let mode: number | undefined;
-		if ((hostOs === 2 || hostOs === 8) && accessMode !== 0) {
-			mode = (isDirectory ? 0x4000 : 0x8000) | (accessMode & 0x0fff);
-		}
-		const rawMtime = readUInt32LE(bytes, block.bodyStart + 8);
-		const mtimeMs =
-			hostOs === 2 || hostOs === 8 ? (rawMtime === 0 ? undefined : rawMtime * 1000) : dosTimeToMs(rawMtime);
-		entries.push({
-			path,
-			isDirectory,
-			size: isDirectory ? 0 : size,
-			mtimeMs,
-			mode,
-			storage: isDirectory
-				? undefined
-				: { type: "member", source: new ArjMemberSource(bytes, dataStart, packedSize, method, fileCrc) },
-		});
+	{
+		const spin7 = (budget7: number): Break | undefined => {
+			const block = parseArjBlock(bytes, offset, options);
+			metadataSize += block.metadataSize;
+			assertIndexSize(metadataSize, options.limits, "index");
+			if (block.isEnd) return BREAK;
+			assertEntryCount(++parsedCount, options.limits);
+			const firstHeaderSize = bytes[block.bodyStart]!;
+			if (firstHeaderSize < 30 || firstHeaderSize > block.bodySize)
+				throw new ArchiveError("Invalid ARJ local header");
+			const hostOs = bytes[block.bodyStart + 3]!;
+			const flags = bytes[block.bodyStart + 4]!;
+			const method = bytes[block.bodyStart + 5]!;
+			const fileType = bytes[block.bodyStart + 6]!;
+			if ((flags & 0x01) !== 0) throw new ArchiveError("Encrypted ARJ members are unsupported");
+			if ((flags & 0x0c) !== 0) throw new ArchiveError("Multi-volume ARJ members are unsupported");
+			const packedSize = readUInt32LE(bytes, block.bodyStart + 12);
+			const size = readUInt32LE(bytes, block.bodyStart + 16);
+			const fileCrc = readUInt32LE(bytes, block.bodyStart + 20);
+			const accessMode = readUInt16LE(bytes, block.bodyStart + 26);
+			const filename = readCString(
+				bytes,
+				block.bodyStart + firstHeaderSize,
+				block.bodyStart + block.bodySize,
+				"filename",
+			);
+			readCString(bytes, filename.next, block.bodyStart + block.bodySize, "comment");
+			assertArchivePathBytes(
+				filename.next - (block.bodyStart + firstHeaderSize) - 1,
+				"member path",
+				options.limits.maxPathBytes,
+			);
+			const rawPath = normalizeHostPath(filename.value, hostOs);
+			assertArchivePathString(rawPath, "member path", options.limits.maxPathBytes);
+			assertArchiveMemberSizeField(size, rawPath || "<unnamed>");
+			const dataStart = block.nextOffset;
+			assertByteRange(bytes, dataStart, dataStart + packedSize, "member data", "ARJ");
+			offset = dataStart + packedSize;
+			const path = normalizeArchiveEntryPath(rawPath);
+			if (!path) return budget7 === 0 ? undefined : spin7(budget7 - 1);
+			const isDirectory = fileType === 3;
+			let mode: number | undefined;
+			if ((hostOs === 2 || hostOs === 8) && accessMode !== 0) {
+				mode = (isDirectory ? 0x4000 : 0x8000) | (accessMode & 0x0fff);
+			}
+			const rawMtime = readUInt32LE(bytes, block.bodyStart + 8);
+			const mtimeMs =
+				hostOs === 2 || hostOs === 8 ? (rawMtime === 0 ? undefined : rawMtime * 1000) : dosTimeToMs(rawMtime);
+			entries.push({
+				path,
+				isDirectory,
+				size: isDirectory ? 0 : size,
+				mtimeMs,
+				mode,
+				storage: isDirectory
+					? undefined
+					: { type: "member", source: new ArjMemberSource(bytes, dataStart, packedSize, method, fileCrc) },
+			});
+
+			return budget7 === 0 ? undefined : spin7(budget7 - 1);
+		};
+		unfold(() => spin7(64));
 	}
 	if (parsedCount === 0) throw new ArchiveError("Invalid ARJ archive: no members");
 	return entries;

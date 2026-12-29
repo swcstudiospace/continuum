@@ -1,3 +1,5 @@
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
+
 export { once, untilAborted } from "./abortable";
 export * from "./async";
 export type * from "./bun/types";
@@ -100,8 +102,8 @@ function cloneJsonNode(value: unknown): unknown {
 	if (Array.isArray(value)) return value.map(cloneJsonNode);
 	if (!isJsonRecord(value)) return structuredCloneJSON(value);
 	const out: Record<string, unknown> = {};
-	for (const key in value) {
-		if (!Object.hasOwn(value, key)) continue;
+	each(forInKeys(value), key => {
+		if (!Object.hasOwn(value, key)) return;
 		const child = cloneJsonNode(value[key]);
 		// Assigning `__proto__` would swap the copy's prototype instead of
 		// creating the own data property JSON.parse produces.
@@ -110,6 +112,6 @@ function cloneJsonNode(value: unknown): unknown {
 		} else {
 			out[key] = child;
 		}
-	}
+	});
 	return out;
 }

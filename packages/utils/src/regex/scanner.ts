@@ -36,6 +36,15 @@ import {
 } from "./nfa";
 import { capturesWithin, nullable, type ParsedPattern, type RegexNode } from "./parse";
 import { minimumWidth, type ScanPrefix, scanPrefix } from "./scanner-prefix";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** No start in the range matches. */
 export const NONE = -1;
@@ -93,15 +102,43 @@ function isScannerFactory(value: unknown): value is ScannerFactory {
 }
 
 function equalSpans(text: string, a: number, b: number, length: number): boolean {
-	for (let offset = 0; offset < length; offset++) {
-		if (text.charCodeAt(a + offset) !== text.charCodeAt(b + offset)) return false;
+	{
+		let cursor = 0;
+		const spin = (offset: number, budget: number): Returned<boolean> | Break | undefined => {
+			if (!(offset < length)) return BREAK;
+			if (text.charCodeAt(a + offset) !== text.charCodeAt(b + offset)) return returning(false);
+
+			if (budget === 0) {
+				cursor = offset + 1;
+				return;
+			}
+			return spin(offset + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return true;
 }
 
 function equalSpansIgnoringCase(text: string, a: number, b: number, length: number): boolean {
-	for (let offset = 0; offset < length; offset++) {
-		if (!caseFoldEquals(text.charCodeAt(a + offset), text.charCodeAt(b + offset))) return false;
+	{
+		let cursor2 = 0;
+		const spin2 = (offset: number, budget2: number): Returned<boolean> | Break | undefined => {
+			if (!(offset < length)) return BREAK;
+			if (!caseFoldEquals(text.charCodeAt(a + offset), text.charCodeAt(b + offset))) return returning(false);
+
+			if (budget2 === 0) {
+				cursor2 = offset + 1;
+				return;
+			}
+			return spin2(offset + 1, budget2 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin2(cursor2, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
 	}
 	return true;
 }
@@ -114,21 +151,36 @@ function firstClasses(root: RegexNode, classes: CharClasses): Uint8Array | undef
 		switch (node.type) {
 			case "unit": {
 				const members = classes.sets[classes.setOf(node)]!;
-				for (let id = 0; id < members.length; id++) first[id]! |= members[id]!;
+				{
+					let id = 0;
+					const spin3 = (budget3: number): Break | undefined => {
+						if (!(id < members.length)) return BREAK;
+						first[id]! |= members[id]!;
+						id++;
+						return budget3 === 0 ? undefined : spin3(budget3 - 1);
+					};
+					unfold(() => spin3(64));
+				}
 				return false;
 			}
 			case "seq":
-				for (const item of node.items) {
-					const empty = visit(item);
-					if (empty !== true) return empty;
+				{
+					const walked2 = firstKernel(node.items, (item): Returned<boolean | undefined> | undefined => {
+						const empty = visit(item);
+						if (empty !== true) return returning(empty);
+					});
+					if (walked2) return walked2.value;
 				}
 				return true;
 			case "alt": {
 				let empty: boolean | undefined = false;
-				for (const option of node.options) {
-					const optionEmpty = visit(option);
-					if (optionEmpty === undefined) return undefined;
-					empty ||= optionEmpty;
+				{
+					const walked3 = firstKernel(node.options, (option): Returned<boolean | undefined> | undefined => {
+						const optionEmpty = visit(option);
+						if (optionEmpty === undefined) return returning(undefined);
+						empty ||= optionEmpty;
+					});
+					if (walked3) return walked3.value;
 				}
 				return empty;
 			}
@@ -153,21 +205,56 @@ function firstClasses(root: RegexNode, classes: CharClasses): Uint8Array | undef
 /** The union of at most two ranges, regardless of how other atoms split the alphabet. */
 function compactRanges(members: Uint8Array, byClass: readonly (readonly number[])[]): number[] | null {
 	const packed: number[] = [];
-	for (let id = 0; id < members.length; id++) {
-		if (!members[id]) continue;
-		const runs = byClass[id]!;
-		if (packed.length + runs.length / 2 > 32) return null;
-		for (let i = 0; i < runs.length; i += 2) packed.push(runs[i]! * 0x10000 + runs[i + 1]!);
+	{
+		let cursor3 = 0;
+		const spin5 = (id: number, budget4: number): Returned<number[] | null> | Break | undefined => {
+			if (!(id < members.length)) return BREAK;
+			if (!members[id]) {
+				if (budget4 === 0) {
+					cursor3 = id + 1;
+					return;
+				}
+				return spin5(id + 1, budget4 - 1);
+			}
+			const runs = byClass[id]!;
+			if (packed.length + runs.length / 2 > 32) return returning(null);
+			{
+				let cursor4 = 0;
+				const spin4 = (i: number, budget5: number): Break | undefined => {
+					if (!(i < runs.length)) return BREAK;
+					packed.push(runs[i]! * 0x10000 + runs[i + 1]!);
+					if (budget5 === 0) {
+						cursor4 = i + 2;
+						return;
+					}
+					return spin4(i + 2, budget5 - 1);
+				};
+				unfold(() => spin4(cursor4, 64));
+			}
+
+			if (budget4 === 0) {
+				cursor3 = id + 1;
+				return;
+			}
+			return spin5(id + 1, budget4 - 1);
+		};
+		{
+			const walked4 = unfold(() => spin5(cursor3, 64));
+			if (walked4 !== undefined && walked4 !== BREAK) return walked4.value;
+		}
 	}
 	packed.sort((a, b) => a - b);
 	const ranges: number[] = [];
-	for (const interval of packed) {
-		const low = interval >>> 16;
-		const high = interval & 0xffff;
-		const previous = ranges.length - 1;
-		if (previous >= 0 && ranges[previous]! + 1 === low) ranges[previous] = high;
-		else if (ranges.length === 4) return null;
-		else ranges.push(low, high);
+	{
+		const walked5 = firstKernel(packed, (interval): Returned<number[] | null> | undefined => {
+			const low = interval >>> 16;
+			const high = interval & 0xffff;
+			const previous = ranges.length - 1;
+			if (previous >= 0 && ranges[previous]! + 1 === low) ranges[previous] = high;
+			else if (ranges.length === 4) return returning(null);
+			else ranges.push(low, high);
+		});
+		if (walked5) return walked5.value;
 	}
 	return ranges;
 }
@@ -305,14 +392,14 @@ class Generator {
 				return;
 			case "alt":
 				// Each alternative is followed by its own copy of what comes next, in priority order.
-				for (const option of node.options) {
+				each(node.options, option => {
 					const width = minimumWidth(option);
 					this.emit(
 						width > 1 ? `if (${backward ? `${position} >= ${width}` : `${position} <= n - ${width}`}) {` : "{",
 					);
 					this.node(option, backward, position, captures, then, follow);
 					this.emit("}");
-				}
+				});
 				return;
 			case "group": {
 				const { capture } = node;
@@ -375,11 +462,19 @@ class Generator {
 		if (item.type === "unit" && items[index + step]?.type === "unit") {
 			const chars: number[] = [];
 			let last = index;
-			for (let unit = items[last]; unit?.type === "unit"; unit = items[last]) {
-				const code = this.#classes.alphabet.singleUnit(this.#classes.sets[this.#classes.setOf(unit)]!);
-				if (code === undefined) break;
-				chars.push(code);
-				last += step;
+			{
+				let unit = items[last];
+				const spin6 = (budget6: number): Break | undefined => {
+					if (!(unit?.type === "unit")) return BREAK;
+					const code = this.#classes.alphabet.singleUnit(this.#classes.sets[this.#classes.setOf(unit)]!);
+					if (code === undefined) return BREAK;
+					chars.push(code);
+					last += step;
+
+					unit = items[last];
+					return budget6 === 0 ? undefined : spin6(budget6 - 1);
+				};
+				unfold(() => spin6(64));
 			}
 			if (chars.length > 1) {
 				const literal = JSON.stringify(String.fromCharCode(...(backward ? chars.reverse() : chars)));
@@ -412,19 +507,35 @@ class Generator {
 
 	#follow(items: readonly RegexNode[], index: number, step: number, follow: Follow): Follow {
 		if (!items[index]) return follow;
-		for (let item = items[index]; item; item = items[(index += step)]) {
-			while (item.type === "group") item = item.body;
-			switch (item.type) {
-				case "unit":
-					return this.#classes.setOf(item);
-				case "repeat":
-					if (item.min > 0 && item.body.type === "unit") return this.#classes.setOf(item.body);
-					return undefined;
-				case "assert":
-				case "look":
-					continue;
-				default:
-					return undefined;
+		{
+			let item = items[index];
+			const spin8 = (budget7: number): Returned<Follow> | Break | undefined => {
+				if (!item) return BREAK;
+				{
+					const spin7 = (budget8: number): Break | undefined => {
+						if (!(item.type === "group")) return BREAK;
+						item = item.body;
+						return budget8 === 0 ? undefined : spin7(budget8 - 1);
+					};
+					unfold(() => spin7(64));
+				}
+				switch (item.type) {
+					case "unit":
+						return returning(this.#classes.setOf(item));
+					case "repeat":
+						if (item.min > 0 && item.body.type === "unit") return returning(this.#classes.setOf(item.body));
+						return returning(undefined);
+					case "assert":
+					case "look":
+						item = items[(index += step)];
+						return budget7 === 0 ? undefined : spin8(budget7 - 1);
+					default:
+						return returning(undefined);
+				}
+			};
+			{
+				const walked6 = unfold(() => spin8(64));
+				if (walked6 !== undefined && walked6 !== BREAK) return walked6.value;
 			}
 		}
 		return typeof follow === "number" ? follow : undefined;
@@ -525,7 +636,19 @@ class Generator {
 		const cleared = (known: Captures): Captures => {
 			if (!inside) return known;
 			const kept = new Map(known);
-			for (let group = inside[0]; group <= inside[1]; group++) kept.delete(group);
+			{
+				let cursor5 = inside[0];
+				const spin9 = (group: number, budget9: number): Break | undefined => {
+					if (!(group <= inside[1])) return BREAK;
+					kept.delete(group);
+					if (budget9 === 0) {
+						cursor5 = group + 1;
+						return;
+					}
+					return spin9(group + 1, budget9 - 1);
+				};
+				unfold(() => spin9(cursor5, 64));
+			}
 			return kept;
 		};
 		const emptyFails = nullable(body);
@@ -603,12 +726,25 @@ class Generator {
 		const inside = capturesWithin(node.body);
 		const exported = new Map<number, readonly [string, string]>();
 		if (inside && !node.negate) {
-			for (let group = inside[0]; group <= inside[1]; group++) {
-				exported.set(group, [this.#fresh("cs"), this.#fresh("ce")]);
+			{
+				let cursor6 = inside[0];
+				const spin10 = (group: number, budget10: number): Break | undefined => {
+					if (!(group <= inside[1])) return BREAK;
+					exported.set(group, [this.#fresh("cs"), this.#fresh("ce")]);
+
+					if (budget10 === 0) {
+						cursor6 = group + 1;
+						return;
+					}
+					return spin10(group + 1, budget10 - 1);
+				};
+				unfold(() => spin10(cursor6, 64));
 			}
 		}
 		this.emit(`let ${found} = false;`);
-		for (const [start, end] of exported.values()) this.emit(`let ${start} = -1, ${end} = -1;`);
+		each(exported.values(), ([start, end]) => {
+			this.emit(`let ${start} = -1, ${end} = -1;`);
+		});
 		this.emit(`${label}: {`);
 		this.node(
 			node.body,
@@ -616,10 +752,10 @@ class Generator {
 			position,
 			captures,
 			(_end, inner) => {
-				for (const [group, [start, end]] of exported) {
+				each(exported, ([group, [start, end]]) => {
 					const span = inner.get(group);
 					if (span) this.emit(`${start} = ${span[0]}; ${end} = ${span[1]};`);
-				}
+				});
 				this.emit(`${found} = true; break ${label};`);
 			},
 			"accept",
@@ -627,7 +763,9 @@ class Generator {
 		this.emit("}");
 		this.emit(node.negate ? `if (!${found}) {` : `if (${found}) {`);
 		const after = new Map(captures);
-		for (const [group, span] of exported) after.set(group, span);
+		each(exported, ([group, span]) => {
+			after.set(group, span);
+		});
 		then(position, after);
 		this.emit("}");
 	}
@@ -672,9 +810,20 @@ export function compileScanner(
 			"s",
 			new Map(),
 			(end, captures) => {
-				for (let group = 1; group <= groupCount; group++) {
-					const [start, stop] = captures.get(group) ?? ["-1", "-1"];
-					generator.emit(`registers[${2 * group}] = ${start}; registers[${2 * group + 1}] = ${stop};`);
+				{
+					let cursor7 = 1;
+					const spin11 = (group: number, budget11: number): Break | undefined => {
+						if (!(group <= groupCount)) return BREAK;
+						const [start, stop] = captures.get(group) ?? ["-1", "-1"];
+						generator.emit(`registers[${2 * group}] = ${start}; registers[${2 * group + 1}] = ${stop};`);
+
+						if (budget11 === 0) {
+							cursor7 = group + 1;
+							return;
+						}
+						return spin11(group + 1, budget11 - 1);
+					};
+					unfold(() => spin11(cursor7, 64));
 				}
 				generator.emit(`out[0] = s; return ${end};`);
 			},
@@ -693,10 +842,10 @@ export function compileScanner(
 		Uint8Array.from({ length: 128 }, (_, unit) => members[alphabet.classOf(unit)]!);
 	const asciiSets: Uint8Array[] = [];
 	const tables: string[] = [];
-	for (const set of generator.usedSets) {
+	each(generator.usedSets, set => {
 		asciiSets[set] = ascii(sets[set]!);
 		tables.push(`const S${set} = S[${set}], A${set} = A[${set}];`);
-	}
+	});
 	const prelude = [
 		...tables,
 		`function classFlags(u) { return u < 128 ? CA[u] : CF[B[(I[u >>> 8] << 8) | (u & 255)]]; }`,

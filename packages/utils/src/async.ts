@@ -1,4 +1,5 @@
 import { scheduler } from "node:timers/promises";
+import { returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Largest delay `setTimeout` (and `timers/promises` `scheduler.wait`)
@@ -21,12 +22,14 @@ export const MAX_TIMER_DELAY_MS = 2_147_483_647;
 export async function sleepLong(delayMs: number, signal?: AbortSignal): Promise<void> {
 	signal?.throwIfAborted();
 	const deadline = performance.now() + delayMs;
-	while (true) {
-		const remaining = deadline - performance.now();
-		if (!(remaining > 0)) return;
-		await scheduler.wait(Math.min(remaining, MAX_TIMER_DELAY_MS), { signal });
-		signal?.throwIfAborted();
-	}
+	return (
+		await unfoldAsync(async () => {
+			const remaining = deadline - performance.now();
+			if (!(remaining > 0)) return returning(undefined);
+			await scheduler.wait(Math.min(remaining, MAX_TIMER_DELAY_MS), { signal });
+			signal?.throwIfAborted();
+		})
+	).value;
 }
 
 /**
@@ -34,12 +37,14 @@ export async function sleepLong(delayMs: number, signal?: AbortSignal): Promise<
  * exclude suspend from relative timers, so recheck at least once per second.
  */
 export async function sleepUntil(deadlineMs: number, signal?: AbortSignal): Promise<void> {
-	while (true) {
-		signal?.throwIfAborted();
-		const remaining = deadlineMs - Date.now();
-		if (!(remaining > 0)) return;
-		await scheduler.wait(Math.min(remaining, 1_000), { signal });
-	}
+	return (
+		await unfoldAsync(async () => {
+			signal?.throwIfAborted();
+			const remaining = deadlineMs - Date.now();
+			if (!(remaining > 0)) return returning(undefined);
+			await scheduler.wait(Math.min(remaining, 1_000), { signal });
+		})
+	).value;
 }
 
 /**

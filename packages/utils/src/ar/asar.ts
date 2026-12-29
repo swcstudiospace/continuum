@@ -12,6 +12,7 @@ import {
 } from "./paths";
 import type { ByteSource } from "./source";
 import type { ArchiveIndexEntry, FormatReader, FormatReadOptions, MemberSource } from "./types";
+import { type Break, BREAK, each, forInKeys, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const ASAR_HEADER_DECODER = new TextDecoder("utf-8", { fatal: true });
 const ASAR_HEADER_ENCODER = new TextEncoder();
@@ -78,11 +79,11 @@ function parseIntegrity(value: unknown, entryPath: string, size: number): AsarIn
 	if (value.blocks.length !== expectedBlocks) {
 		throw invalidAsar(`file '${label}' has an inconsistent integrity block count`);
 	}
-	for (const block of value.blocks) {
+	each(value.blocks, block => {
 		if (typeof block !== "string" || !SHA256_HEX.test(block)) {
 			throw invalidAsar(`file '${label}' has an invalid integrity block hash`);
 		}
-	}
+	});
 	return { algorithm: "SHA256", hash: value.hash.toLowerCase() };
 }
 
@@ -207,10 +208,21 @@ async function readAsarIndex(source: ByteSource, options: FormatReadOptions): Pr
 		throw invalidAsar("inconsistent pickle lengths");
 	}
 	const jsonEnd = ASAR_INNER_PREFIX_SIZE + jsonSize;
-	for (let index = jsonEnd; index < headerPickle.byteLength; index++) {
-		if (headerPickle[index] !== 0) {
-			throw invalidAsar("non-zero pickle string padding");
-		}
+	{
+		let cursor = jsonEnd;
+		const spin = (index: number, budget: number): Break | undefined => {
+			if (!(index < headerPickle.byteLength)) return BREAK;
+			if (headerPickle[index] !== 0) {
+				throw invalidAsar("non-zero pickle string padding");
+			}
+
+			if (budget === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 
 	let headerText: string;
@@ -233,125 +245,131 @@ async function readAsarIndex(source: ByteSource, options: FormatReadOptions): Pr
 	const work: AsarWorkItem[] = [];
 	let scheduled = 0;
 	const scheduleChildren = (files: Record<string, unknown>, parentPath: string, parentPathBytes: number): void => {
-		for (const name in files) {
+		each(forInKeys(files), name => {
 			assertEntryCount(++scheduled, options.limits);
 			work.push({ parentPath, parentPathBytes, name, node: files[name] });
-		}
+		});
 	};
 	scheduleChildren(header.files, "", 0);
 
-	while (work.length > 0) {
-		const current = work.pop()!;
-		const nameBytes = Buffer.byteLength(current.name, "utf-8");
-		assertArchivePathBytes(nameBytes, "entry name", options.limits.maxPathBytes);
-		if (
-			current.name.length === 0 ||
-			current.name === "." ||
-			current.name === ".." ||
-			current.name.includes("/") ||
-			current.name.includes("\\") ||
-			current.name.includes("\0")
-		) {
-			throw invalidAsar(`invalid entry name '${formatArchivePathForError(current.name)}'`);
-		}
-		if (!isRecord(current.node)) {
-			throw invalidAsar(`entry '${formatArchivePathForError(current.name)}' must be an object`);
-		}
-		const entryPathBytes = current.parentPathBytes + (current.parentPath ? 1 : 0) + nameBytes;
-		assertArchivePathBytes(entryPathBytes, "member path", options.limits.maxPathBytes);
-		const entryPath = current.parentPath ? `${current.parentPath}/${current.name}` : current.name;
-		const normalizedPath = normalizeArchiveEntryPath(entryPath);
-		if (normalizedPath !== entryPath) {
-			throw invalidAsar(`invalid entry path '${formatArchivePathForError(entryPath)}'`);
-		}
-		const entryLabel = formatArchivePathForError(entryPath);
-		if (current.node.unpacked !== undefined && typeof current.node.unpacked !== "boolean") {
-			throw invalidAsar(`entry '${entryLabel}' has a non-boolean unpacked flag`);
-		}
-
-		if ("link" in current.node) {
-			if (typeof current.node.link !== "string" || current.node.link.length === 0) {
-				throw invalidAsar(`entry '${entryLabel}' has an invalid link target`);
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(work.length > 0)) return BREAK;
+			const current = work.pop()!;
+			const nameBytes = Buffer.byteLength(current.name, "utf-8");
+			assertArchivePathBytes(nameBytes, "entry name", options.limits.maxPathBytes);
+			if (
+				current.name.length === 0 ||
+				current.name === "." ||
+				current.name === ".." ||
+				current.name.includes("/") ||
+				current.name.includes("\\") ||
+				current.name.includes("\0")
+			) {
+				throw invalidAsar(`invalid entry name '${formatArchivePathForError(current.name)}'`);
 			}
-			assertArchivePathString(current.node.link, "link target", options.limits.maxPathBytes);
-			const portableTarget = current.node.link.replace(/\\/g, "/");
-			const targetPath =
-				portableTarget.startsWith("/") || /^[A-Za-z]:\//.test(portableTarget)
-					? undefined
-					: normalizeArchiveLookupPath(portableTarget);
-			if (targetPath === undefined) {
-				throw invalidAsar(`entry '${entryLabel}' links outside the archive`);
+			if (!isRecord(current.node)) {
+				throw invalidAsar(`entry '${formatArchivePathForError(current.name)}' must be an object`);
 			}
-			entries.push({
-				path: entryPath,
-				isDirectory: false,
-				size: 0,
-				storage: { type: "link", targetPath, resolveTarget: true },
-			});
-			continue;
-		}
-
-		if ("files" in current.node) {
-			if (!isRecord(current.node.files)) {
-				throw invalidAsar(`directory '${entryLabel}' must contain a files object`);
+			const entryPathBytes = current.parentPathBytes + (current.parentPath ? 1 : 0) + nameBytes;
+			assertArchivePathBytes(entryPathBytes, "member path", options.limits.maxPathBytes);
+			const entryPath = current.parentPath ? `${current.parentPath}/${current.name}` : current.name;
+			const normalizedPath = normalizeArchiveEntryPath(entryPath);
+			if (normalizedPath !== entryPath) {
+				throw invalidAsar(`invalid entry path '${formatArchivePathForError(entryPath)}'`);
 			}
-			entries.push({ path: entryPath, isDirectory: true, size: 0 });
-			scheduleChildren(current.node.files, entryPath, entryPathBytes);
-			continue;
-		}
+			const entryLabel = formatArchivePathForError(entryPath);
+			if (current.node.unpacked !== undefined && typeof current.node.unpacked !== "boolean") {
+				throw invalidAsar(`entry '${entryLabel}' has a non-boolean unpacked flag`);
+			}
 
-		const size = current.node.size;
-		if (typeof size !== "number" || !Number.isSafeInteger(size) || size < 0) {
-			throw invalidAsar(`file '${entryLabel}' has an invalid size`);
-		}
-		assertArchiveMemberSizeField(size, entryPath);
-		if (current.node.executable !== undefined && typeof current.node.executable !== "boolean") {
-			throw invalidAsar(`file '${entryLabel}' has a non-boolean executable flag`);
-		}
-		const mode =
-			typeof current.node.executable === "boolean"
-				? ASAR_FILE_MODE | (current.node.executable ? 0o755 : 0o644)
-				: undefined;
-		const integrity = parseIntegrity(current.node.integrity, entryPath, size);
+			if ("link" in current.node) {
+				if (typeof current.node.link !== "string" || current.node.link.length === 0) {
+					throw invalidAsar(`entry '${entryLabel}' has an invalid link target`);
+				}
+				assertArchivePathString(current.node.link, "link target", options.limits.maxPathBytes);
+				const portableTarget = current.node.link.replace(/\\/g, "/");
+				const targetPath =
+					portableTarget.startsWith("/") || /^[A-Za-z]:\//.test(portableTarget)
+						? undefined
+						: normalizeArchiveLookupPath(portableTarget);
+				if (targetPath === undefined) {
+					throw invalidAsar(`entry '${entryLabel}' links outside the archive`);
+				}
+				entries.push({
+					path: entryPath,
+					isDirectory: false,
+					size: 0,
+					storage: { type: "link", targetPath, resolveTarget: true },
+				});
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			}
 
-		if (current.node.unpacked === true) {
-			const filePath = options.archivePath
-				? path.join(`${options.archivePath}.unpacked`, ...entryPath.split("/"))
-				: undefined;
+			if ("files" in current.node) {
+				if (!isRecord(current.node.files)) {
+					throw invalidAsar(`directory '${entryLabel}' must contain a files object`);
+				}
+				entries.push({ path: entryPath, isDirectory: true, size: 0 });
+				scheduleChildren(current.node.files, entryPath, entryPathBytes);
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			}
+
+			const size = current.node.size;
+			if (typeof size !== "number" || !Number.isSafeInteger(size) || size < 0) {
+				throw invalidAsar(`file '${entryLabel}' has an invalid size`);
+			}
+			assertArchiveMemberSizeField(size, entryPath);
+			if (current.node.executable !== undefined && typeof current.node.executable !== "boolean") {
+				throw invalidAsar(`file '${entryLabel}' has a non-boolean executable flag`);
+			}
+			const mode =
+				typeof current.node.executable === "boolean"
+					? ASAR_FILE_MODE | (current.node.executable ? 0o755 : 0o644)
+					: undefined;
+			const integrity = parseIntegrity(current.node.integrity, entryPath, size);
+
+			if (current.node.unpacked === true) {
+				const filePath = options.archivePath
+					? path.join(`${options.archivePath}.unpacked`, ...entryPath.split("/"))
+					: undefined;
+				entries.push({
+					path: entryPath,
+					isDirectory: false,
+					size,
+					mode,
+					storage: { type: "member", source: new UnpackedAsarMemberSource(filePath, size, integrity) },
+				});
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			}
+
+			if (typeof current.node.offset !== "string" || !/^\d+$/.test(current.node.offset)) {
+				throw invalidAsar(`file '${entryLabel}' has an invalid offset`);
+			}
+			const relativeOffset = Number(current.node.offset);
+			const memberOffset = dataOffset + relativeOffset;
+			const memberEnd = memberOffset + size;
+			if (
+				!Number.isSafeInteger(relativeOffset) ||
+				!Number.isSafeInteger(memberOffset) ||
+				!Number.isSafeInteger(memberEnd) ||
+				memberEnd > source.size
+			) {
+				throw invalidAsar(`file '${entryLabel}' extends beyond archive boundary`);
+			}
 			entries.push({
 				path: entryPath,
 				isDirectory: false,
 				size,
 				mode,
-				storage: { type: "member", source: new UnpackedAsarMemberSource(filePath, size, integrity) },
+				storage: {
+					type: "member",
+					source: new PackedAsarMemberSource(source, memberOffset, size, integrity),
+				},
 			});
-			continue;
-		}
 
-		if (typeof current.node.offset !== "string" || !/^\d+$/.test(current.node.offset)) {
-			throw invalidAsar(`file '${entryLabel}' has an invalid offset`);
-		}
-		const relativeOffset = Number(current.node.offset);
-		const memberOffset = dataOffset + relativeOffset;
-		const memberEnd = memberOffset + size;
-		if (
-			!Number.isSafeInteger(relativeOffset) ||
-			!Number.isSafeInteger(memberOffset) ||
-			!Number.isSafeInteger(memberEnd) ||
-			memberEnd > source.size
-		) {
-			throw invalidAsar(`file '${entryLabel}' extends beyond archive boundary`);
-		}
-		entries.push({
-			path: entryPath,
-			isDirectory: false,
-			size,
-			mode,
-			storage: {
-				type: "member",
-				source: new PackedAsarMemberSource(source, memberOffset, size, integrity),
-			},
-		});
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	return entries;
 }
@@ -404,7 +422,7 @@ export async function encodeAsar(members: Iterable<readonly [string, Uint8Array]
 		const root: AsarDirectoryNode = { files: Object.create(null) as Record<string, AsarNode> };
 		const payloads: Uint8Array[] = [];
 		let payloadSize = 0;
-		for (const member of members) {
+		each(members, member => {
 			if (
 				!Array.isArray(member) ||
 				member.length !== 2 ||
@@ -416,18 +434,29 @@ export async function encodeAsar(members: Iterable<readonly [string, Uint8Array]
 			const memberPath = writerPath(member[0]);
 			const parts = memberPath.split("/");
 			let directory = root;
-			for (let index = 0; index < parts.length - 1; index++) {
-				const part = parts[index]!;
-				const existing = directory.files[part];
-				if (existing && !("files" in existing)) {
-					throw new ArchiveError(
-						`ASAR member path '${memberPath}' crosses file '${parts.slice(0, index + 1).join("/")}'`,
-					);
-				}
-				if (!existing) {
-					directory.files[part] = { files: Object.create(null) as Record<string, AsarNode> };
-				}
-				directory = directory.files[part] as AsarDirectoryNode;
+			{
+				let cursor2 = 0;
+				const spin3 = (index: number, budget3: number): Break | undefined => {
+					if (!(index < parts.length - 1)) return BREAK;
+					const part = parts[index]!;
+					const existing = directory.files[part];
+					if (existing && !("files" in existing)) {
+						throw new ArchiveError(
+							`ASAR member path '${memberPath}' crosses file '${parts.slice(0, index + 1).join("/")}'`,
+						);
+					}
+					if (!existing) {
+						directory.files[part] = { files: Object.create(null) as Record<string, AsarNode> };
+					}
+					directory = directory.files[part] as AsarDirectoryNode;
+
+					if (budget3 === 0) {
+						cursor2 = index + 1;
+						return;
+					}
+					return spin3(index + 1, budget3 - 1);
+				};
+				unfold(() => spin3(cursor2, 64));
 			}
 			const name = parts.at(-1)!;
 			if (directory.files[name]) {
@@ -439,7 +468,7 @@ export async function encodeAsar(members: Iterable<readonly [string, Uint8Array]
 			directory.files[name] = { size: member[1].byteLength, offset: String(payloadSize) };
 			payloads.push(member[1]);
 			payloadSize += member[1].byteLength;
-		}
+		});
 
 		const jsonBytes = ASAR_HEADER_ENCODER.encode(JSON.stringify(root));
 		const paddedJsonSize = alignAsarPayload(jsonBytes.byteLength);
@@ -465,10 +494,10 @@ export async function encodeAsar(members: Iterable<readonly [string, Uint8Array]
 		writeUInt32LE(output, 12, jsonBytes.byteLength);
 		output.set(jsonBytes, ASAR_JSON_OFFSET);
 		let offset = dataOffset;
-		for (const payload of payloads) {
+		each(payloads, payload => {
 			output.set(payload, offset);
 			offset += payload.byteLength;
-		}
+		});
 		return output;
 	} catch (error) {
 		if (error instanceof ArchiveError) throw error;

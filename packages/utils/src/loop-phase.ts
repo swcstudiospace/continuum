@@ -1,4 +1,6 @@
 /** A label and its exclusive in-window time, as named by {@link takeLoopPhaseAttribution}. */
+import { each } from "@oh-my-pi/pi-continuum/unfold";
+
 export interface LoopPhaseAttribution {
 	readonly label: string;
 	/** Total time this label was the innermost active phase inside the late window [start, end]. */
@@ -82,12 +84,12 @@ export function takeLoopPhaseAttribution(end?: number): LoopPhaseAttribution | u
 	const unknownMs = Math.max(0, t - windowStart - labeledMs);
 	let winner: string | undefined;
 	let winnerMs = 0;
-	for (const [label, ms] of totals) {
+	each(totals, ([label, ms]) => {
 		if (ms >= winnerMs) {
 			winner = label;
 			winnerMs = ms;
 		}
-	}
+	});
 	const result = winner !== undefined && winnerMs > unknownMs ? { label: winner, ms: winnerMs } : undefined;
 	resetLoopPhaseWindow();
 	return result;

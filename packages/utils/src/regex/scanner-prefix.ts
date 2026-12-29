@@ -1,5 +1,6 @@
 import type { CharClasses } from "./nfa";
 import type { RegexNode } from "./parse";
+import { type Break, BREAK, each, first, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A mandatory fragment at a fixed distance, or within a bounded range of distances, from a candidate start. */
 export type ScanPrefix =
@@ -61,7 +62,10 @@ function maximumWidth(node: RegexNode): number {
 
 /** The top-level sequence with group boundaries removed, without crossing an alternative or repeat. */
 function flatten(node: RegexNode, into: RegexNode[]): void {
-	if (node.type === "seq") for (const item of node.items) flatten(item, into);
+	if (node.type === "seq")
+		each(node.items, item => {
+			flatten(item, into);
+		});
 	else if (node.type === "group") flatten(node.body, into);
 	else into.push(node);
 }
@@ -93,11 +97,11 @@ function nativeFragment(nodes: readonly RegexNode[], flags: Flags): Fragment {
 	};
 	const seq = (items: readonly RegexNode[], limit: number): Fragment => {
 		let { source, width, branches, literals, whole } = empty;
-		for (const item of items) {
+		first(items, item => {
 			const next = visit(item, limit - width);
 			if (branches * next.branches > MAX_BRANCHES) {
 				whole = false;
-				break;
+				return BREAK;
 			}
 			source += next.source;
 			width += next.width;
@@ -105,9 +109,9 @@ function nativeFragment(nodes: readonly RegexNode[], flags: Flags): Fragment {
 			literals += next.literals;
 			if (!next.whole) {
 				whole = false;
-				break;
+				return BREAK;
 			}
-		}
+		});
 		return { source, width, branches, literals, whole };
 	};
 	const visit = (node: RegexNode, limit: number): Fragment => {
@@ -177,8 +181,8 @@ function literalNeedle(items: readonly RegexNode[], classes: CharClasses): Needl
 	let high = 0;
 	let text = "";
 	let best: Needle | undefined;
-	for (const item of items) {
-		if (item.type === "assert" || item.type === "look") continue;
+	first(items, item => {
+		if (item.type === "assert" || item.type === "look") return;
 		const unit =
 			item.type === "unit" ? item : item.type === "repeat" && item.body.type === "unit" ? item.body : undefined;
 		const char = unit && singleton(unit, classes);
@@ -189,15 +193,15 @@ function literalNeedle(items: readonly RegexNode[], classes: CharClasses): Needl
 			const right = high - text.length;
 			text += char.repeat(Math.min(min, MAX_WIDTH - text.length));
 			if (!best || text.length > best.text.length) best = { text, low: left, high: right };
-			if (text.length === MAX_WIDTH) break;
+			if (text.length === MAX_WIDTH) return BREAK;
 		} else if (max !== 0) {
 			text = "";
 		}
-		if (high + max > MAX_OFFSET) break;
+		if (high + max > MAX_OFFSET) return BREAK;
 		if (min !== max) text = "";
 		low += min;
 		high += max;
-	}
+	});
 	return best;
 }
 
@@ -238,22 +242,51 @@ export function scanPrefix(root: RegexNode, classes: CharClasses, flags: Flags):
 	let prefix = boundedPrefix(items, classes, flags, 0, 0);
 	let score = prefix ? (prefix.kind === "literal" ? prefix.text.length : prefix.width) : 0;
 	let line: Extract<RegexNode, { type: "assert" }> | undefined;
-	for (let i = 0; i < consumes; i++) {
-		const item = items[i]!;
-		if (item.type === "assert" && item.kind === "start") line = item;
-		if (item.type !== "look" || item.negate || !item.behind) continue;
-		const min = minimumWidth(item.body);
-		const max = maximumWidth(item.body);
-		if (min === 0 || max > MAX_OFFSET) continue;
-		const body: RegexNode[] = [];
-		flatten(item.body, body);
-		const candidate = boundedPrefix(body, classes, flags, -max, max - min);
-		if (!candidate) continue;
-		const width = candidate.kind === "literal" ? candidate.text.length : candidate.width;
-		if (width > score) {
-			prefix = candidate;
-			score = width;
-		}
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < consumes)) return BREAK;
+			const item = items[i]!;
+			if (item.type === "assert" && item.kind === "start") line = item;
+			if (item.type !== "look" || item.negate || !item.behind) {
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			}
+			const min = minimumWidth(item.body);
+			const max = maximumWidth(item.body);
+			if (min === 0 || max > MAX_OFFSET) {
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			}
+			const body: RegexNode[] = [];
+			flatten(item.body, body);
+			const candidate = boundedPrefix(body, classes, flags, -max, max - min);
+			if (!candidate) {
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			}
+			const width = candidate.kind === "literal" ? candidate.text.length : candidate.width;
+			if (width > score) {
+				prefix = candidate;
+				score = width;
+			}
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	const leading = items[consumes];
 	if (leading?.type === "repeat" && leading.min !== leading.max && leading.body.type === "unit") {
@@ -314,19 +347,48 @@ function compileRequiredRunProbe(items: readonly RegexNode[], classes: CharClass
 	let best: { members: Uint8Array; width: number; leading: boolean } | undefined;
 	let bestScore = 0;
 	let leading = true;
-	for (const item of items) {
-		if (item.type === "assert" || item.type === "look") continue;
+	each(items, item => {
+		if (item.type === "assert" || item.type === "look") return;
 		if (item.type === "repeat" && item.min >= 2 && item.body.type === "unit") {
 			const members = sets[classes.setOf(item.body)]!;
 			let count = 0;
-			for (let id = 0; id < members.length; id++) {
-				if (!members[id]) continue;
-				const ranges = alphabet.runs[id]!;
-				if (ranges[ranges.length - 1]! >= 128) {
-					count = Infinity;
-					break;
-				}
-				for (let i = 0; i < ranges.length; i += 2) count += ranges[i + 1]! - ranges[i]! + 1;
+			{
+				let cursor2 = 0;
+				const spin3 = (id: number, budget2: number): Break | undefined => {
+					if (!(id < members.length)) return BREAK;
+					if (!members[id]) {
+						if (budget2 === 0) {
+							cursor2 = id + 1;
+							return;
+						}
+						return spin3(id + 1, budget2 - 1);
+					}
+					const ranges = alphabet.runs[id]!;
+					if (ranges[ranges.length - 1]! >= 128) {
+						count = Infinity;
+						return BREAK;
+					}
+					{
+						let cursor3 = 0;
+						const spin2 = (i: number, budget3: number): Break | undefined => {
+							if (!(i < ranges.length)) return BREAK;
+							count += ranges[i + 1]! - ranges[i]! + 1;
+							if (budget3 === 0) {
+								cursor3 = i + 2;
+								return;
+							}
+							return spin2(i + 2, budget3 - 1);
+						};
+						unfold(() => spin2(cursor3, 64));
+					}
+
+					if (budget2 === 0) {
+						cursor2 = id + 1;
+						return;
+					}
+					return spin3(id + 1, budget2 - 1);
+				};
+				unfold(() => spin3(cursor2, 64));
 			}
 			if (count > 0 && count <= 32) {
 				const width = Math.min(item.min, MAX_WIDTH);
@@ -339,16 +401,35 @@ function compileRequiredRunProbe(items: readonly RegexNode[], classes: CharClass
 			}
 		}
 		leading = false;
-	}
+	});
 	if (!best) return undefined;
 
 	const { members, width, leading: atStart } = best;
 	let source = "";
-	for (let unit = 0; unit < 128; unit++) {
-		if (!members[alphabet.classOf(unit)]) continue;
-		const start = unit;
-		while (unit < 127 && members[alphabet.classOf(unit + 1)]) unit++;
-		source += unit === start ? escapeAscii(unit) : `${escapeAscii(start)}-${escapeAscii(unit)}`;
+	{
+		let unit = 0;
+		const spin5 = (budget4: number): Break | undefined => {
+			if (!(unit < 128)) return BREAK;
+			{
+				if (!members[alphabet.classOf(unit)]) {
+					unit++;
+					return budget4 === 0 ? undefined : spin5(budget4 - 1);
+				}
+				const start = unit;
+				{
+					const spin4 = (budget5: number): Break | undefined => {
+						if (!(unit < 127 && members[alphabet.classOf(unit + 1)])) return BREAK;
+						unit++;
+						return budget5 === 0 ? undefined : spin4(budget5 - 1);
+					};
+					unfold(() => spin4(64));
+				}
+				source += unit === start ? escapeAscii(unit) : `${escapeAscii(start)}-${escapeAscii(unit)}`;
+			}
+			unit++;
+			return budget4 === 0 ? undefined : spin5(budget4 - 1);
+		};
+		unfold(() => spin5(64));
 	}
 	// A single class with a small fixed repeat is bounded work at every position.
 	const probe = new RegExp(`[${source}]{${width}}`, "g");
@@ -369,12 +450,12 @@ export function compileRequiredProbe(root: RegexNode, classes: CharClasses): Req
 	if (wide || items.some(item => item.type === "repeat" && item.max === Infinity && item.body.type !== "unit")) {
 		let literal = "";
 		let longest = "";
-		for (const item of items) {
+		first(items, item => {
 			const unit = item.type === "unit" ? singleton(item, classes) : undefined;
 			literal = unit === undefined ? "" : literal + unit;
 			if (literal.length > longest.length) longest = literal;
-			if (longest.length === MAX_WIDTH) break;
-		}
+			if (longest.length === MAX_WIDTH) return BREAK;
+		});
 		if (longest.length > 1) return (text, from) => (text.indexOf(longest, from) < 0 ? -1 : from);
 	}
 	if (!wide) return compileRequiredRunProbe(items, classes);
@@ -384,23 +465,40 @@ export function compileRequiredProbe(root: RegexNode, classes: CharClasses): Req
 	const { runs } = classes.alphabet;
 	let bestLow = 0;
 	let bestHigh = 127;
-	for (const item of items) {
-		if (item.type !== "unit") continue;
+	each(items, item => {
+		if (item.type !== "unit") return;
 		const members = classes.sets[classes.setOf(item)]!;
 		let low = 128;
 		let high = -1;
-		for (let id = 0; id < members.length; id++) {
-			if (!members[id]) continue;
-			const ranges = runs[id]!;
-			low = Math.min(low, ranges[0]!);
-			high = Math.max(high, ranges[ranges.length - 1]!);
-			if (high >= 128 || high - low >= bestHigh - bestLow) break;
+		{
+			let cursor4 = 0;
+			const spin6 = (id: number, budget6: number): Break | undefined => {
+				if (!(id < members.length)) return BREAK;
+				if (!members[id]) {
+					if (budget6 === 0) {
+						cursor4 = id + 1;
+						return;
+					}
+					return spin6(id + 1, budget6 - 1);
+				}
+				const ranges = runs[id]!;
+				low = Math.min(low, ranges[0]!);
+				high = Math.max(high, ranges[ranges.length - 1]!);
+				if (high >= 128 || high - low >= bestHigh - bestLow) return BREAK;
+
+				if (budget6 === 0) {
+					cursor4 = id + 1;
+					return;
+				}
+				return spin6(id + 1, budget6 - 1);
+			};
+			unfold(() => spin6(cursor4, 64));
 		}
 		if (high >= low && high < 128 && high - low < bestHigh - bestLow) {
 			bestLow = low;
 			bestHigh = high;
 		}
-	}
+	});
 	if (bestLow === bestHigh) {
 		const char = String.fromCharCode(bestLow);
 		return (text, from) => (text.indexOf(char, from) < 0 ? -1 : from);

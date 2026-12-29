@@ -1,5 +1,6 @@
 /** Fenced and XML regions that `/shake` can replace with recovery placeholders. */
 import { parseSpillUrl, spillUrl } from "./spill-url";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 // Match prompt formatting: XML tags start at column zero and use lowercase names.
 const OPENING_XML = /^<([a-z_-]+)(?:\s+[^>]*)?>$/;
@@ -26,38 +27,66 @@ export function shakeBlockRanges(text: string): Array<{ start: number; end: numb
 	const tagStack: string[] = [];
 	let xmlStart = -1;
 	let lineStart = 0;
-	for (let i = 0; i <= text.length; i++) {
-		if (i !== text.length && text[i] !== "\n") continue;
-		const line = text.slice(lineStart, i);
-		const trimmedStart = line.trimStart();
-		if (trimmedStart.startsWith("```") || trimmedStart.startsWith("~~~")) {
-			if (fenceStart < 0) {
-				fenceStart = lineStart;
-			} else {
-				ranges.push({ start: fenceStart, end: i });
-				fenceStart = -1;
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i <= text.length)) return BREAK;
+			if (i !== text.length && text[i] !== "\n") {
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
 			}
-		} else if (fenceStart < 0) {
-			const open = line.length === trimmedStart.length ? OPENING_XML.exec(line) : null;
-			if (open) {
-				if (tagStack.length === 0) xmlStart = lineStart;
-				tagStack.push(open[1]);
-			} else {
-				const close = CLOSING_XML.exec(trimmedStart);
-				if (close && tagStack.at(-1) === close[1]) {
-					tagStack.pop();
-					if (tagStack.length === 0) ranges.push({ start: xmlStart, end: i });
+			const line = text.slice(lineStart, i);
+			const trimmedStart = line.trimStart();
+			if (trimmedStart.startsWith("```") || trimmedStart.startsWith("~~~")) {
+				if (fenceStart < 0) {
+					fenceStart = lineStart;
+				} else {
+					ranges.push({ start: fenceStart, end: i });
+					fenceStart = -1;
+				}
+			} else if (fenceStart < 0) {
+				const open = line.length === trimmedStart.length ? OPENING_XML.exec(line) : null;
+				if (open) {
+					if (tagStack.length === 0) xmlStart = lineStart;
+					tagStack.push(open[1]);
+				} else {
+					const close = CLOSING_XML.exec(trimmedStart);
+					if (close && tagStack.at(-1) === close[1]) {
+						tagStack.pop();
+						if (tagStack.length === 0) ranges.push({ start: xmlStart, end: i });
+					}
 				}
 			}
-		}
-		lineStart = i + 1;
+			lineStart = i + 1;
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	if (ranges.length <= 1) return ranges;
 	// Completed XML spans can contain fences or nested XML. Keep only the outer span.
 	ranges.sort((a, b) => a.start - b.start);
 	let kept = 1;
-	for (let i = 1; i < ranges.length; i++) {
-		if (ranges[i].start >= ranges[kept - 1].end) ranges[kept++] = ranges[i];
+	{
+		let cursor2 = 1;
+		const spin2 = (i: number, budget2: number): Break | undefined => {
+			if (!(i < ranges.length)) return BREAK;
+			if (ranges[i].start >= ranges[kept - 1].end) ranges[kept++] = ranges[i];
+
+			if (budget2 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
 	}
 	ranges.length = kept;
 	return ranges;
@@ -126,25 +155,79 @@ export function compactShakeText(text: string, options: CompactShakeTextOptions)
 	}
 
 	const keep = new Set<number>();
-	for (let i = 0; i < headLines && i < totalLines; i++) keep.add(i);
-	for (let i = Math.max(headLines, totalLines - tailLines); i < totalLines; i++) keep.add(i);
+	{
+		let cursor3 = 0;
+		const spin3 = (i: number, budget3: number): Break | undefined => {
+			if (!(i < headLines && i < totalLines)) return BREAK;
+			keep.add(i);
+			if (budget3 === 0) {
+				cursor3 = i + 1;
+				return;
+			}
+			return spin3(i + 1, budget3 - 1);
+		};
+		unfold(() => spin3(cursor3, 64));
+	}
+	{
+		let cursor4 = Math.max(headLines, totalLines - tailLines);
+		const spin4 = (i: number, budget4: number): Break | undefined => {
+			if (!(i < totalLines)) return BREAK;
+			keep.add(i);
+			if (budget4 === 0) {
+				cursor4 = i + 1;
+				return;
+			}
+			return spin4(i + 1, budget4 - 1);
+		};
+		unfold(() => spin4(cursor4, 64));
+	}
 
 	if (budgetForMiddle > 0) {
 		const signalIndices: number[] = [];
 		const midStart = headLines;
 		const midEnd = totalLines - tailLines;
-		for (let i = midStart; i < midEnd; i++) {
-			const trimmed = rawLines[i].trim();
-			if (trimmed.length === 0) continue;
-			if (SIGNAL_LINE.test(trimmed)) signalIndices.push(i);
+		{
+			let cursor5 = midStart;
+			const spin5 = (i: number, budget5: number): Break | undefined => {
+				if (!(i < midEnd)) return BREAK;
+				const trimmed = rawLines[i].trim();
+				if (trimmed.length === 0) {
+					if (budget5 === 0) {
+						cursor5 = i + 1;
+						return;
+					}
+					return spin5(i + 1, budget5 - 1);
+				}
+				if (SIGNAL_LINE.test(trimmed)) signalIndices.push(i);
+
+				if (budget5 === 0) {
+					cursor5 = i + 1;
+					return;
+				}
+				return spin5(i + 1, budget5 - 1);
+			};
+			unfold(() => spin5(cursor5, 64));
 		}
 		if (signalIndices.length <= budgetForMiddle) {
-			for (const idx of signalIndices) keep.add(idx);
+			each(signalIndices, idx => {
+				keep.add(idx);
+			});
 		} else {
 			// Sample evenly across structural signals so both early and late sections stay represented.
-			for (let k = 0; k < budgetForMiddle; k++) {
-				const idx = signalIndices[Math.floor((k * signalIndices.length) / budgetForMiddle)];
-				keep.add(idx);
+			{
+				let cursor6 = 0;
+				const spin6 = (k: number, budget6: number): Break | undefined => {
+					if (!(k < budgetForMiddle)) return BREAK;
+					const idx = signalIndices[Math.floor((k * signalIndices.length) / budgetForMiddle)];
+					keep.add(idx);
+
+					if (budget6 === 0) {
+						cursor6 = k + 1;
+						return;
+					}
+					return spin6(k + 1, budget6 - 1);
+				};
+				unfold(() => spin6(cursor6, 64));
 			}
 		}
 	}
@@ -152,12 +235,12 @@ export function compactShakeText(text: string, options: CompactShakeTextOptions)
 	const keptSorted = [...keep].sort((a, b) => a - b);
 	const out: string[] = [];
 	let prev = -1;
-	for (const idx of keptSorted) {
+	each(keptSorted, idx => {
 		const skipped = idx - prev - 1;
 		if (skipped > 0) out.push(`… [${skipped} ${skipped === 1 ? "line" : "lines"} omitted]`);
 		out.push(clampLine(rawLines[idx], maxLineChars));
 		prev = idx;
-	}
+	});
 	const omittedTotal = Math.max(0, totalLines - keptSorted.length);
 	if (omittedTotal === 0) {
 		const joined = out.join("\n");
@@ -179,31 +262,45 @@ function matchesShakenBlocks(original: string, candidate: string): boolean {
 	let start = 0;
 	let offset = 0;
 	const ranges = shakeBlockRanges(original);
-	for (let i = 0; i < ranges.length; i++) {
-		const range = ranges[i];
-		if (!candidate.startsWith(original.slice(start, range.start), offset)) return false;
-		offset += range.start - start;
-		const block = original.slice(range.start, range.end);
-		if (candidate.startsWith(block, offset)) {
-			offset += block.length;
-		} else {
-			PLACEHOLDER.lastIndex = offset;
-			const match = PLACEHOLDER.exec(candidate);
-			if (match) {
-				if (!isValidSpillUrl(match[1])) return false;
-				offset += match[0].length;
+	{
+		let cursor7 = 0;
+		const spin7 = (i: number, budget7: number): Returned<boolean> | Break | undefined => {
+			if (!(i < ranges.length)) return BREAK;
+			const range = ranges[i];
+			if (!candidate.startsWith(original.slice(start, range.start), offset)) return returning(false);
+			offset += range.start - start;
+			const block = original.slice(range.start, range.end);
+			if (candidate.startsWith(block, offset)) {
+				offset += block.length;
 			} else {
-				const nextLiteral =
-					i + 1 < ranges.length ? original.slice(range.end, ranges[i + 1].start) : original.slice(range.end);
-				const footerMatch = COMPACT_FOOTER.exec(candidate.slice(offset));
-				if (!footerMatch) return false;
-				if (!isValidSpillUrl(footerMatch[1])) return false;
-				const endOfCompact = offset + footerMatch.index + footerMatch[0].length;
-				if (!candidate.startsWith(nextLiteral, endOfCompact)) return false;
-				offset = endOfCompact;
+				PLACEHOLDER.lastIndex = offset;
+				const match = PLACEHOLDER.exec(candidate);
+				if (match) {
+					if (!isValidSpillUrl(match[1])) return returning(false);
+					offset += match[0].length;
+				} else {
+					const nextLiteral =
+						i + 1 < ranges.length ? original.slice(range.end, ranges[i + 1].start) : original.slice(range.end);
+					const footerMatch = COMPACT_FOOTER.exec(candidate.slice(offset));
+					if (!footerMatch) return returning(false);
+					if (!isValidSpillUrl(footerMatch[1])) return returning(false);
+					const endOfCompact = offset + footerMatch.index + footerMatch[0].length;
+					if (!candidate.startsWith(nextLiteral, endOfCompact)) return returning(false);
+					offset = endOfCompact;
+				}
 			}
+			start = range.end;
+
+			if (budget7 === 0) {
+				cursor7 = i + 1;
+				return;
+			}
+			return spin7(i + 1, budget7 - 1);
+		};
+		{
+			const walked = unfold(() => spin7(cursor7, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
-		start = range.end;
 	}
 	return candidate.length - offset === original.length - start && candidate.startsWith(original.slice(start), offset);
 }

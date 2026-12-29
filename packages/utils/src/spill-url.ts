@@ -6,6 +6,8 @@
  * These helpers are the only code that spells the URL.
  */
 
+import { each } from "@oh-my-pi/pi-continuum/unfold";
+
 const SCHEME = "local://";
 const SUFFIX = ".log";
 /** `local://N.log`, then an optional `:selector` (`:raw:5-9`, `:1-30,:-30`). */
@@ -31,7 +33,9 @@ export function parseSpillUrl(text: string): number | undefined {
 export function spillUrlIds(text: string): number[] {
 	if (!text.includes(SCHEME)) return [];
 	const ids = new Set<number>();
-	for (const match of text.matchAll(EMBEDDED_SPILL_RE)) ids.add(Number(match[1]));
+	each(text.matchAll(EMBEDDED_SPILL_RE), match => {
+		ids.add(Number(match[1]));
+	});
 	return [...ids].sort((a, b) => a - b);
 }
 

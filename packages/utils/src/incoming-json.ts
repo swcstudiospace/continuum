@@ -63,6 +63,8 @@ import {
 	SQUOTE,
 } from "./json-lexer";
 import { parseJsonWithRepair } from "./json-parse";
+import { type Returned, BREAK, returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
+import { emit, end, generateAsync } from "@oh-my-pi/pi-continuum/generate";
 
 /** Maximum container nesting before a scan reports the value as pending forever. */
 const MAX_DEPTH = 128;
@@ -216,7 +218,10 @@ class Shared {
 
 	/** Await input completion; rejects with `aborted` when the feed was abandoned. */
 	async finished(): Promise<void> {
-		while (this.end === "open") await this.changed;
+		await unfoldAsync(async () => {
+			if (!(this.end === "open")) return BREAK;
+			await this.changed;
+		});
 		if (this.end === "aborted") throw new IncomingJsonError([], "document", "aborted");
 	}
 
@@ -225,20 +230,24 @@ class Shared {
 	 * when the value's container completed without it.
 	 */
 	async pull(path: readonly PullPathSegment[], expected: string, ready: Ready): Promise<Located | undefined> {
-		for (;;) {
-			const probe = this.#locate(path);
-			switch (probe.tag) {
-				case "located":
-					if (ready(probe)) return probe;
-					break;
-				case "missing":
-					return undefined;
-				case "mismatch":
-					throw new IncomingJsonError(path, probe.expected, "mismatch", { found: probe.found });
-			}
-			if (this.end === "finished") throw new IncomingJsonError(path, expected, "incomplete");
-			if (this.end === "aborted") throw new IncomingJsonError(path, expected, "aborted");
-			await this.changed;
+		{
+			return (
+				await unfoldAsync(async (): Promise<Returned<Located | undefined> | undefined> => {
+					const probe = this.#locate(path);
+					switch (probe.tag) {
+						case "located":
+							if (ready(probe)) return returning(probe);
+							break;
+						case "missing":
+							return returning(undefined);
+						case "mismatch":
+							throw new IncomingJsonError(path, probe.expected, "mismatch", { found: probe.found });
+					}
+					if (this.end === "finished") throw new IncomingJsonError(path, expected, "incomplete");
+					if (this.end === "aborted") throw new IncomingJsonError(path, expected, "aborted");
+					await this.changed;
+				})
+			).value;
 		}
 	}
 
@@ -303,54 +312,59 @@ function selectKey(
 	index: ContainerIndex,
 ): Probe {
 	if (depth >= MAX_DEPTH) return PENDING;
-	for (;;) {
-		index.advance(lex);
-		lex.ws();
-		const c = lex.peek();
-		if (Number.isNaN(c)) return PENDING;
-		if (c === RBRACE) {
+	{
+		const spin = (budget: number): Returned<Probe> | undefined => {
+			index.advance(lex);
+			lex.ws();
+			const c = lex.peek();
+			if (Number.isNaN(c)) return returning(PENDING);
+			if (c === RBRACE) {
+				lex.pos++;
+				return returning(MISSING);
+			}
+			if (c === COMMA) {
+				lex.pos++;
+				return budget === 0 ? undefined : spin(budget - 1);
+			}
+			const memberStart = lex.pos;
+			let key: string;
+			if (c === QUOTE || c === SQUOTE) {
+				const progress = lex.string(c);
+				if (!progress.complete) return returning(PENDING);
+				key = progress.value;
+			} else {
+				key = lex.unquotedKey();
+				if (key.length === 0) return returning(PENDING);
+			}
+			lex.ws();
+			if (lex.peek() !== COLON) return returning(PENDING);
+			// The colon fixes the key's spelling; only now is the member stable.
+			let slot = index.keys.get(key);
+			if (slot === undefined) {
+				slot = { offset: memberStart };
+				index.keys.set(key, slot);
+			}
 			lex.pos++;
-			return MISSING;
-		}
-		if (c === COMMA) {
-			lex.pos++;
-			continue;
-		}
-		const memberStart = lex.pos;
-		let key: string;
-		if (c === QUOTE || c === SQUOTE) {
-			const progress = lex.string(c);
-			if (!progress.complete) return PENDING;
-			key = progress.value;
-		} else {
-			key = lex.unquotedKey();
-			if (key.length === 0) return PENDING;
-		}
-		lex.ws();
-		if (lex.peek() !== COLON) return PENDING;
-		// The colon fixes the key's spelling; only now is the member stable.
-		let slot = index.keys.get(key);
-		if (slot === undefined) {
-			slot = { offset: memberStart };
-			index.keys.set(key, slot);
-		}
-		lex.pos++;
-		lex.ws();
-		if (lex.atEnd) return PENDING;
-		if (key === wanted) return selectValue(lex, path, at, ended, depth + 1, slot);
-		rescannedMembers++;
-		const skipped = scanValue(lex, ended, depth + 1);
-		if (skipped.tag !== "located" || skipped.end === undefined) return PENDING;
-		lex.ws();
-		const d = lex.peek();
-		if (d === COMMA) {
-			lex.pos++;
-		} else if (d === RBRACE) {
-			lex.pos++;
-			return MISSING;
-		} else {
-			return PENDING;
-		}
+			lex.ws();
+			if (lex.atEnd) return returning(PENDING);
+			if (key === wanted) return returning(selectValue(lex, path, at, ended, depth + 1, slot));
+			rescannedMembers++;
+			const skipped = scanValue(lex, ended, depth + 1);
+			if (skipped.tag !== "located" || skipped.end === undefined) return returning(PENDING);
+			lex.ws();
+			const d = lex.peek();
+			if (d === COMMA) {
+				lex.pos++;
+			} else if (d === RBRACE) {
+				lex.pos++;
+				return returning(MISSING);
+			} else {
+				return returning(PENDING);
+			}
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		return unfold(() => spin(64)).value;
 	}
 }
 
@@ -369,39 +383,44 @@ function selectIndex(
 	index: ContainerIndex,
 ): Probe {
 	if (depth >= MAX_DEPTH) return PENDING;
-	for (;;) {
-		index.advance(lex);
-		lex.ws();
-		const c = lex.peek();
-		if (Number.isNaN(c)) return PENDING;
-		if (c === RBRACKET) {
-			lex.pos++;
-			return MISSING;
-		}
-		if (c === COMMA) {
-			lex.pos++;
-			continue;
-		}
-		const slot = index.elements[element] ?? (index.tail ??= { offset: lex.pos });
-		if (element === wanted) return selectValue(lex, path, at, ended, depth + 1, slot);
-		rescannedMembers++;
-		const skipped = scanValue(lex, ended, depth + 1);
-		if (skipped.tag !== "located" || skipped.end === undefined) return PENDING;
-		if (element === index.elements.length) {
-			index.elements.push(slot);
-			index.tail = undefined;
-		}
-		element++;
-		lex.ws();
-		const d = lex.peek();
-		if (d === COMMA) {
-			lex.pos++;
-		} else if (d === RBRACKET) {
-			lex.pos++;
-			return MISSING;
-		} else {
-			return PENDING;
-		}
+	{
+		const spin2 = (budget2: number): Returned<Probe> | undefined => {
+			index.advance(lex);
+			lex.ws();
+			const c = lex.peek();
+			if (Number.isNaN(c)) return returning(PENDING);
+			if (c === RBRACKET) {
+				lex.pos++;
+				return returning(MISSING);
+			}
+			if (c === COMMA) {
+				lex.pos++;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			}
+			const slot = index.elements[element] ?? (index.tail ??= { offset: lex.pos });
+			if (element === wanted) return returning(selectValue(lex, path, at, ended, depth + 1, slot));
+			rescannedMembers++;
+			const skipped = scanValue(lex, ended, depth + 1);
+			if (skipped.tag !== "located" || skipped.end === undefined) return returning(PENDING);
+			if (element === index.elements.length) {
+				index.elements.push(slot);
+				index.tail = undefined;
+			}
+			element++;
+			lex.ws();
+			const d = lex.peek();
+			if (d === COMMA) {
+				lex.pos++;
+			} else if (d === RBRACKET) {
+				lex.pos++;
+				return returning(MISSING);
+			} else {
+				return returning(PENDING);
+			}
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		return unfold(() => spin2(64)).value;
 	}
 }
 
@@ -463,41 +482,46 @@ function scanContainer(lex: JsonLexer, ended: boolean, depth: number, start: num
 	const close = kind === "object" ? RBRACE : RBRACKET;
 	const open = located(start, undefined, { kind });
 	lex.pos++;
-	for (;;) {
-		lex.ws();
-		const c = lex.peek();
-		if (Number.isNaN(c)) return open;
-		if (c === close) {
-			lex.pos++;
-			return located(start, lex.pos, { kind });
-		}
-		if (c === COMMA) {
-			lex.pos++;
-			continue;
-		}
-		if (kind === "object") {
-			if (c === QUOTE || c === SQUOTE) {
-				if (!lex.string(c).complete) return open;
-			} else if (lex.unquotedKey().length === 0) {
-				return open;
+	{
+		const spin3 = (budget3: number): Returned<Probe> | undefined => {
+			lex.ws();
+			const c = lex.peek();
+			if (Number.isNaN(c)) return returning(open);
+			if (c === close) {
+				lex.pos++;
+				return returning(located(start, lex.pos, { kind }));
 			}
+			if (c === COMMA) {
+				lex.pos++;
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			}
+			if (kind === "object") {
+				if (c === QUOTE || c === SQUOTE) {
+					if (!lex.string(c).complete) return returning(open);
+				} else if (lex.unquotedKey().length === 0) {
+					return returning(open);
+				}
+				lex.ws();
+				if (lex.peek() !== COLON) return returning(open);
+				lex.pos++;
+				lex.ws();
+			}
+			const value = scanValue(lex, ended, depth + 1);
+			if (value.tag !== "located" || value.end === undefined) return returning(open);
 			lex.ws();
-			if (lex.peek() !== COLON) return open;
-			lex.pos++;
-			lex.ws();
-		}
-		const value = scanValue(lex, ended, depth + 1);
-		if (value.tag !== "located" || value.end === undefined) return open;
-		lex.ws();
-		const d = lex.peek();
-		if (d === COMMA) {
-			lex.pos++;
-		} else if (d === close) {
-			lex.pos++;
-			return located(start, lex.pos, { kind });
-		} else {
-			return open;
-		}
+			const d = lex.peek();
+			if (d === COMMA) {
+				lex.pos++;
+			} else if (d === close) {
+				lex.pos++;
+				return returning(located(start, lex.pos, { kind }));
+			} else {
+				return returning(open);
+			}
+
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		return unfold(() => spin3(64)).value;
 	}
 }
 
@@ -684,6 +708,12 @@ export class IncomingJson {
 	}
 }
 
+/** Yields what `next` resolves to until it resolves to `undefined`. */
+function drain<T>(next: () => Promise<T | undefined>): AsyncGenerator<T, void, undefined> {
+	const accept = (value: T | undefined) => (value === undefined ? end() : emit(value));
+	return generateAsync<T>(() => next().then(accept));
+}
+
 /** Decoded-string chunk readiness: stable output past `emitted`, or the closing quote. */
 function chunkReady(emitted: number): Ready {
 	return located =>
@@ -762,12 +792,12 @@ export class IncomingString implements AsyncIterable<string> {
 	}
 
 	/** Iterate complete decoded lines. */
-	async *lines(): AsyncGenerator<string, void, undefined> {
-		for (let line = await this.nextLine(); line !== undefined; line = await this.nextLine()) yield line;
+	lines(): AsyncGenerator<string, void, undefined> {
+		return drain(() => this.nextLine());
 	}
 
-	async *[Symbol.asyncIterator](): AsyncGenerator<string, void, undefined> {
-		for (let chunk = await this.nextChunk(); chunk !== undefined; chunk = await this.nextChunk()) yield chunk;
+	[Symbol.asyncIterator](): AsyncGenerator<string, void, undefined> {
+		return drain(() => this.nextChunk());
 	}
 
 	/** Await the closing quote and return the complete decoded string. */
@@ -818,8 +848,8 @@ export class IncomingArray implements AsyncIterable<IncomingJson> {
 		return new IncomingJson(this.#shared, path);
 	}
 
-	async *[Symbol.asyncIterator](): AsyncGenerator<IncomingJson, void, undefined> {
-		for (let element = await this.next(); element !== undefined; element = await this.next()) yield element;
+	[Symbol.asyncIterator](): AsyncGenerator<IncomingJson, void, undefined> {
+		return drain(() => this.next());
 	}
 
 	/** Await the closing bracket and collect the fully parsed elements. */

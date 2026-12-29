@@ -1,4 +1,5 @@
 import { type MermaidRenderOptions, renderMermaidAscii } from "@oh-my-pi/pi-natives";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Native Mermaid → ASCII/Unicode renderer (flowchart, state, sequence, class,
@@ -27,10 +28,18 @@ export function extractMermaidBlocks(markdown: string): { source: string; hash: 
 	const blocks: { source: string; hash: bigint | number }[] = [];
 	const regex = /```mermaid\s*\n([\s\S]*?)```/g;
 
-	for (let match = regex.exec(markdown); match !== null; match = regex.exec(markdown)) {
-		const source = match[1].trim();
-		const hash = Bun.hash(source);
-		blocks.push({ source, hash });
+	{
+		let match = regex.exec(markdown);
+		const spin = (budget: number): Break | undefined => {
+			if (!(match !== null)) return BREAK;
+			const source = match[1].trim();
+			const hash = Bun.hash(source);
+			blocks.push({ source, hash });
+
+			match = regex.exec(markdown);
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 
 	return blocks;

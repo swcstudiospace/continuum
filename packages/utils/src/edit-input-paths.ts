@@ -1,4 +1,6 @@
 /** Read-only header recognition for edit previews and saved transcripts; never validates operations. */
+import { emit, end, generate } from "@oh-my-pi/pi-continuum/generate";
+
 export type PatchInputDialect = "sloppy" | "historical_sloppy" | "apply_patch";
 
 // Only the first section selects a dialect. Later markers of other dialects can be literal source.
@@ -34,28 +36,42 @@ export function sloppyOpenPath(line: string): string | undefined {
 	return /(?:^|\s)all$/i.test(raw) ? undefined : decodePath(raw);
 }
 
+/** The paths `pathOf` reads from the matches of `pattern`, found one at a time. */
+function matchedPaths(
+	input: string,
+	pattern: RegExp,
+	pathOf: (match: RegExpExecArray) => string | undefined,
+): Generator<string, undefined> {
+	const matches = input.matchAll(pattern);
+	return generate<string, undefined>(() => {
+		const next = matches.next();
+		if (next.done) return end(undefined);
+		const path = pathOf(next.value);
+		return path ? emit(path) : undefined;
+	});
+}
+
 /** File references only, not similarly spelled payload rows from another dialect. */
-export function* patchInputPaths(input: string, dialect = patchInputDialect(input)): Generator<string, undefined> {
+export function patchInputPaths(input: string, dialect = patchInputDialect(input)): Generator<string, undefined> {
 	if (dialect === "sloppy") {
 		// JS multiline anchors also recognize bare CR, U+2028 and U+2029. Only LF separates edit rows.
-		for (const match of input.matchAll(/(?:^|\n)(@@:open [^\n]*)/g)) {
-			const path = sloppyOpenPath(match[1]);
-			if (path !== undefined) yield path;
-		}
-	} else if (dialect === "historical_sloppy") {
-		for (const match of input.matchAll(/(?:^|\n)\*{3}[ \t]+Edit[ \t]+File:[ \t]*([^\n]+)/gi)) {
-			const path = decodePath(match[1].trim().replace(/\s+all$/i, ""));
-			if (path !== undefined) yield path;
-		}
-	} else if (dialect === "apply_patch") {
+		return matchedPaths(input, /(?:^|\n)(@@:open [^\n]*)/g, match => sloppyOpenPath(match[1]));
+	}
+
+	if (dialect === "historical_sloppy") {
+		return matchedPaths(input, /(?:^|\n)\*{3}[ \t]+Edit[ \t]+File:[ \t]*([^\n]+)/gi, match =>
+			decodePath(match[1].trim().replace(/\s+all$/i, "")),
+		);
+	}
+	if (dialect === "apply_patch") {
 		// The parser trims entry headers, but an update body ends only at a column-zero header, so indented
 		// header-shaped rows inside an update are context lines. `Move to:` is only read at column zero.
 		let inUpdate = false;
-		for (const match of input.matchAll(/(?:^|\n)([ \t]*)\*\*\* (?:(Add|Update|Delete) File:|Move to:) ([^\n]+)/g)) {
-			if (match[1] && (inUpdate || !match[2])) continue;
+		return matchedPaths(input, /(?:^|\n)([ \t]*)\*\*\* (?:(Add|Update|Delete) File:|Move to:) ([^\n]+)/g, match => {
+			if (match[1] && (inUpdate || !match[2])) return undefined;
 			if (match[2]) inUpdate = match[2] === "Update";
-			const path = match[3].trim();
-			if (path) yield path;
-		}
+			return match[3].trim();
+		});
 	}
+	return generate<string, undefined>(() => end(undefined));
 }

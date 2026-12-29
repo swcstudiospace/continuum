@@ -13,6 +13,16 @@ import { Rar4Decoder } from "./rar/rar4-decoder";
 import { Rar5Decoder } from "./rar/rar5-decoder";
 import type { ByteSource } from "./source";
 import type { ArchiveIndexEntry, FormatReader, FormatReadOptions, MemberSource } from "./types";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	iterateAsync,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const RAR4_MARKER = Uint8Array.of(0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0x00);
 const RAR5_MARKER = Uint8Array.of(0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0x01, 0x00);
@@ -88,62 +98,75 @@ class RarArchive {
 		if (!target) throw new ArchiveError("Invalid RAR member index");
 		let start = index;
 		if (target.solid) {
-			while (start > 0 && this.#records[start]!.solid && this.#records[start - 1]!.format === target.format) start--;
+			{
+				const spin = (budget: number): Break | undefined => {
+					if (!(start > 0 && this.#records[start]!.solid && this.#records[start - 1]!.format === target.format))
+						return BREAK;
+					start--;
+					return budget === 0 ? undefined : spin(budget - 1);
+				};
+				unfold(() => spin(64));
+			}
 		}
 		const rar4Decoder = new Rar4Decoder();
 		const rar5Decoder = new Rar5Decoder();
-		for (let current = start; current <= index; current++) {
-			const record = this.#records[current]!;
-			if (record.isDirectory) continue;
-			assertArchiveMemberSize(record.unpackedSize, record.path, this.#limits);
-			if (record.method === 0 && record.packedSize !== record.unpackedSize) {
-				corrupt("stored member size mismatch");
-			}
-			if (record.method > 5) {
-				throw new ArchiveError(
-					record.format === 4
-						? `Unsupported RAR4 compression method 0x${(record.method + 0x30).toString(16)} for '${record.path}'`
-						: `Unsupported RAR5 compression method ${record.method} for '${record.path}'`,
-				);
-			}
-			if (record.method !== 0) {
-				assertInMemorySize(
-					record.packedSize + 2 * record.unpackedSize + 2 * record.dictionarySize + 8192,
-					this.#limits,
-				);
-			}
-			const end = checkedEnd(record.dataStart, record.packedSize, this.#source.size, "member data");
-			const packed = await this.#source.read(record.dataStart, end);
-			let output: Uint8Array;
-			if (record.method === 0) {
-				output = packed;
-				if (record.solid) {
-					if (record.format === 4) rar4Decoder.reset();
-					else rar5Decoder.reset();
+		await iterateAsync(
+			start as number,
+			current => current <= index,
+			current => current + 1,
+			async (current: number) => {
+				const record = this.#records[current]!;
+				if (record.isDirectory) return;
+				assertArchiveMemberSize(record.unpackedSize, record.path, this.#limits);
+				if (record.method === 0 && record.packedSize !== record.unpackedSize) {
+					corrupt("stored member size mismatch");
 				}
-			} else if (record.format === 5) {
-				output = rar5Decoder.decode(
-					packed,
-					record.unpackedSize,
-					record.dictionarySize,
-					record.solid,
-					record.version,
-				);
-			} else {
-				output = rar4Decoder.decode(
-					packed,
-					record.unpackedSize,
-					record.dictionarySize,
-					record.solid,
-					record.version,
-				);
-			}
-			if (output.byteLength !== record.unpackedSize) corrupt(`member '${record.path}' size mismatch`);
-			if (record.crc !== undefined && crc32(output) !== record.crc) {
-				throw new ArchiveError(`RAR member '${record.path}' CRC32 mismatch`);
-			}
-			this.#cache.set(current, output.slice());
-		}
+				if (record.method > 5) {
+					throw new ArchiveError(
+						record.format === 4
+							? `Unsupported RAR4 compression method 0x${(record.method + 0x30).toString(16)} for '${record.path}'`
+							: `Unsupported RAR5 compression method ${record.method} for '${record.path}'`,
+					);
+				}
+				if (record.method !== 0) {
+					assertInMemorySize(
+						record.packedSize + 2 * record.unpackedSize + 2 * record.dictionarySize + 8192,
+						this.#limits,
+					);
+				}
+				const end = checkedEnd(record.dataStart, record.packedSize, this.#source.size, "member data");
+				const packed = await this.#source.read(record.dataStart, end);
+				let output: Uint8Array;
+				if (record.method === 0) {
+					output = packed;
+					if (record.solid) {
+						if (record.format === 4) rar4Decoder.reset();
+						else rar5Decoder.reset();
+					}
+				} else if (record.format === 5) {
+					output = rar5Decoder.decode(
+						packed,
+						record.unpackedSize,
+						record.dictionarySize,
+						record.solid,
+						record.version,
+					);
+				} else {
+					output = rar4Decoder.decode(
+						packed,
+						record.unpackedSize,
+						record.dictionarySize,
+						record.solid,
+						record.version,
+					);
+				}
+				if (output.byteLength !== record.unpackedSize) corrupt(`member '${record.path}' size mismatch`);
+				if (record.crc !== undefined && crc32(output) !== record.crc) {
+					throw new ArchiveError(`RAR member '${record.path}' CRC32 mismatch`);
+				}
+				this.#cache.set(current, output.slice());
+			},
+		);
 	}
 }
 
@@ -164,25 +187,36 @@ export const readRar: FormatReader = async (source, options) => {
 		marker.version === 5 ? parseRar5(bytes, marker.offset, options) : parseRar4(bytes, marker.offset, options);
 	const archive = new RarArchive(source, records, options);
 	const entries: ArchiveIndexEntry[] = [];
-	for (let index = 0; index < records.length; index++) {
-		const record = records[index]!;
-		const entry: ArchiveIndexEntry = {
-			path: record.path,
-			isDirectory: record.isDirectory,
-			size: record.unpackedSize,
-		};
-		if (record.mtimeMs !== undefined) entry.mtimeMs = record.mtimeMs;
-		if (record.mode !== undefined) entry.mode = record.mode;
-		if (record.linkTarget !== undefined) {
-			entry.storage = {
-				type: "link",
-				targetPath: record.linkTarget,
-				resolveTarget: record.linkResolveTarget ?? false,
+	{
+		let cursor2 = 0;
+		const spin2 = (index: number, budget2: number): Break | undefined => {
+			if (!(index < records.length)) return BREAK;
+			const record = records[index]!;
+			const entry: ArchiveIndexEntry = {
+				path: record.path,
+				isDirectory: record.isDirectory,
+				size: record.unpackedSize,
 			};
-		} else if (!record.isDirectory) {
-			entry.storage = { type: "member", source: archive.member(index) };
-		}
-		entries.push(entry);
+			if (record.mtimeMs !== undefined) entry.mtimeMs = record.mtimeMs;
+			if (record.mode !== undefined) entry.mode = record.mode;
+			if (record.linkTarget !== undefined) {
+				entry.storage = {
+					type: "link",
+					targetPath: record.linkTarget,
+					resolveTarget: record.linkResolveTarget ?? false,
+				};
+			} else if (!record.isDirectory) {
+				entry.storage = { type: "member", source: archive.member(index) };
+			}
+			entries.push(entry);
+
+			if (budget2 === 0) {
+				cursor2 = index + 1;
+				return;
+			}
+			return spin2(index + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
 	}
 	return entries;
 };
@@ -199,7 +233,8 @@ async function indexRarMetadata(
 	let probeEnd = Math.min(source.size, RAR5_MARKER.byteLength);
 	let probe = await source.read(0, probeEnd);
 	let marker = findMarker(probe);
-	while (!marker && probeEnd < Math.min(source.size, 1024 * 1024 + RAR5_MARKER.byteLength)) {
+	await unfoldAsync(async () => {
+		if (!(!marker && probeEnd < Math.min(source.size, 1024 * 1024 + RAR5_MARKER.byteLength))) return BREAK;
 		const nextEnd = Math.min(source.size, 1024 * 1024 + RAR5_MARKER.byteLength, Math.max(64 * 1024, probeEnd * 2));
 		assertIndexSize(nextEnd, options.limits, "RAR signature scan");
 		const next = await source.read(probeEnd, nextEnd);
@@ -209,7 +244,7 @@ async function indexRarMetadata(
 		probe = combined;
 		probeEnd = nextEnd;
 		marker = findMarker(probe);
-	}
+	});
 	if (!marker) throw new ArchiveError("Invalid RAR archive: signature not found");
 	const segments: SparseSegment[] = [{ start: 0, bytes: probe }];
 	let metadataSize = probe.byteLength;
@@ -224,8 +259,9 @@ async function indexRarMetadata(
 		assertIndexSize(metadataSize, options.limits, "RAR metadata");
 		return header;
 	};
-	while (offset < source.size) {
-		if (marker.version === 5) {
+	await unfoldAsync(async () => {
+		if (!(offset < source.size)) return BREAK;
+		if (marker!.version === 5) {
 			if (offset + 5 > source.size) corrupt("truncated RAR5 header");
 			const prefix = await source.read(offset, Math.min(source.size, offset + 16));
 			const sizeCursor = { offset: 4 };
@@ -239,7 +275,7 @@ async function indexRarMetadata(
 			if ((flags & 1) !== 0) readVint(header, cursor, header.byteLength, "extra area size");
 			const dataSize = (flags & 2) !== 0 ? readVint(header, cursor, header.byteLength, "data size") : 0;
 			offset = checkedEnd(headerEnd, dataSize, source.size, "RAR5 data area");
-			if (type === 4 || type === 5) break;
+			if (type === 4 || type === 5) return BREAK;
 		} else {
 			if (offset + 7 > source.size) corrupt("truncated RAR4 base header");
 			const prefix = await source.read(offset, Math.min(source.size, offset + 11));
@@ -265,9 +301,9 @@ async function indexRarMetadata(
 				}
 			}
 			offset = dataEnd;
-			if (type === 0x7b || (type === 0x73 && (flags & 0x80) !== 0)) break;
+			if (type === 0x7b || (type === 0x73 && (flags & 0x80) !== 0)) return BREAK;
 		}
-	}
+	});
 	segments.sort((left, right) => left.start - right.start || right.bytes.byteLength - left.bytes.byteLength);
 	return { marker, segments };
 }
@@ -276,14 +312,34 @@ function sparseBytes(size: number, segments: SparseSegment[]): Uint8Array {
 	const findSegment = (start: number, end: number): SparseSegment => {
 		let low = 0;
 		let high = segments.length;
-		while (low < high) {
-			const middle = (low + high) >>> 1;
-			if (segments[middle]!.start <= start) low = middle + 1;
-			else high = middle;
+		{
+			const spin3 = (budget3: number): Break | undefined => {
+				if (!(low < high)) return BREAK;
+				const middle = (low + high) >>> 1;
+				if (segments[middle]!.start <= start) low = middle + 1;
+				else high = middle;
+
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			};
+			unfold(() => spin3(64));
 		}
-		for (let index = low - 1; index >= 0; index--) {
-			const segment = segments[index]!;
-			if (start >= segment.start && end <= segment.start + segment.bytes.byteLength) return segment;
+		{
+			let cursor3 = low - 1;
+			const spin4 = (index: number, budget4: number): Returned<SparseSegment> | Break | undefined => {
+				if (!(index >= 0)) return BREAK;
+				const segment = segments[index]!;
+				if (start >= segment.start && end <= segment.start + segment.bytes.byteLength) return returning(segment);
+
+				if (budget4 === 0) {
+					cursor3 = index - 1;
+					return;
+				}
+				return spin4(index - 1, budget4 - 1);
+			};
+			{
+				const walked = unfold(() => spin4(cursor3, 64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
+			}
 		}
 		corrupt("RAR parser accessed member payload while indexing");
 	};
@@ -314,145 +370,152 @@ function parseRar5(bytes: Uint8Array, marker: number, options: FormatReadOptions
 	const records: RarRecord[] = [];
 	let offset = marker + RAR5_MARKER.byteLength;
 	let sawMain = false;
-	while (offset < bytes.byteLength) {
-		if (offset + 5 > bytes.byteLength) corrupt("truncated RAR5 header");
-		const expectedHeaderCrc = readUInt32LE(bytes, offset);
-		const sizeAt = offset + 4;
-		const sizeCursor = { offset: sizeAt };
-		const headerSize = readVint(bytes, sizeCursor, bytes.byteLength, "header size");
-		if (headerSize > 2 * 1024 * 1024) corrupt("RAR5 header exceeds format limit");
-		assertIndexSize(headerSize, options.limits, "RAR5 header");
-		const headerStart = sizeCursor.offset;
-		const headerEnd = checkedEnd(headerStart, headerSize, bytes.byteLength, "RAR5 header");
-		if (crc32(bytes.subarray(sizeAt, headerEnd)) !== expectedHeaderCrc) corrupt("RAR5 header CRC32 mismatch");
-		const cursor = { offset: headerStart };
-		const type = readVint(bytes, cursor, headerEnd, "header type");
-		const flags = readVint(bytes, cursor, headerEnd, "header flags");
-		const extraSize = (flags & 1) !== 0 ? readVint(bytes, cursor, headerEnd, "extra area size") : 0;
-		const dataSize = (flags & 2) !== 0 ? readVint(bytes, cursor, headerEnd, "data size") : 0;
-		if ((flags & 0x18) !== 0) throw new ArchiveError("Unsupported multi-volume RAR5 archive");
-		const dataStart = headerEnd;
-		const dataEnd = checkedEnd(dataStart, dataSize, bytes.byteLength, "RAR5 data area");
-		if (extraSize > headerEnd - cursor.offset) corrupt("invalid RAR5 extra area size");
-		const extraStart = headerEnd - extraSize;
+	{
+		const spin5 = (budget5: number): Break | undefined => {
+			if (!(offset < bytes.byteLength)) return BREAK;
+			if (offset + 5 > bytes.byteLength) corrupt("truncated RAR5 header");
+			const expectedHeaderCrc = readUInt32LE(bytes, offset);
+			const sizeAt = offset + 4;
+			const sizeCursor = { offset: sizeAt };
+			const headerSize = readVint(bytes, sizeCursor, bytes.byteLength, "header size");
+			if (headerSize > 2 * 1024 * 1024) corrupt("RAR5 header exceeds format limit");
+			assertIndexSize(headerSize, options.limits, "RAR5 header");
+			const headerStart = sizeCursor.offset;
+			const headerEnd = checkedEnd(headerStart, headerSize, bytes.byteLength, "RAR5 header");
+			if (crc32(bytes.subarray(sizeAt, headerEnd)) !== expectedHeaderCrc) corrupt("RAR5 header CRC32 mismatch");
+			const cursor = { offset: headerStart };
+			const type = readVint(bytes, cursor, headerEnd, "header type");
+			const flags = readVint(bytes, cursor, headerEnd, "header flags");
+			const extraSize = (flags & 1) !== 0 ? readVint(bytes, cursor, headerEnd, "extra area size") : 0;
+			const dataSize = (flags & 2) !== 0 ? readVint(bytes, cursor, headerEnd, "data size") : 0;
+			if ((flags & 0x18) !== 0) throw new ArchiveError("Unsupported multi-volume RAR5 archive");
+			const dataStart = headerEnd;
+			const dataEnd = checkedEnd(dataStart, dataSize, bytes.byteLength, "RAR5 data area");
+			if (extraSize > headerEnd - cursor.offset) corrupt("invalid RAR5 extra area size");
+			const extraStart = headerEnd - extraSize;
 
-		if (type === 4) throw new ArchiveError("Encrypted RAR5 headers are not supported");
-		if (type === 1) {
-			const archiveFlags = readVint(bytes, cursor, extraStart, "archive flags");
-			if ((archiveFlags & 1) !== 0) throw new ArchiveError("Unsupported multi-volume RAR5 archive");
-			if ((archiveFlags & 8) !== 0) throw new ArchiveError("Unsupported RAR5 recovery record");
-			if ((archiveFlags & 2) !== 0) readVint(bytes, cursor, extraStart, "volume number");
-			sawMain = true;
-		} else if (type === 2 || type === 3) {
-			const fileFlags = readVint(bytes, cursor, extraStart, "file flags");
-			const unpackedSize = readVint(bytes, cursor, extraStart, "unpacked size");
-			if ((fileFlags & 8) !== 0) throw new ArchiveError("RAR5 member with unknown unpacked size is not supported");
-			const attributes = readVint(bytes, cursor, extraStart, "file attributes");
-			let mtimeMs: number | undefined;
-			if ((fileFlags & 2) !== 0) {
-				need(cursor.offset, 4, extraStart, "RAR5 modification time");
-				mtimeMs = readUInt32LE(bytes, cursor.offset) * 1000;
-				cursor.offset += 4;
-			}
-			let dataCrc: number | undefined;
-			if ((fileFlags & 4) !== 0) {
-				need(cursor.offset, 4, extraStart, "RAR5 data CRC32");
-				dataCrc = readUInt32LE(bytes, cursor.offset);
-				cursor.offset += 4;
-			}
-			const compression = readVint(bytes, cursor, extraStart, "compression information");
-			let version = compression & 0x3f;
-			if (version === 1 && (compression & 0x100000) !== 0) version = 0;
-			const solid = (compression & 0x40) !== 0;
-			const method = (compression >>> 7) & 7;
-			const dictionaryPower = (compression >>> 10) & 0x1f;
-			let dictionarySize = 128 * 1024 * 2 ** dictionaryPower;
-			if ((compression & 0x3f) === 1) dictionarySize += (dictionarySize * ((compression >>> 15) & 0x1f)) / 32;
-			if (!Number.isSafeInteger(dictionarySize) || dictionarySize > options.limits.maxInMemorySize) {
-				throw new ArchiveError(`RAR5 dictionary is too large (${dictionarySize} bytes)`);
-			}
-			const hostOs = readVint(bytes, cursor, extraStart, "host OS");
-			const nameSize = readVint(bytes, cursor, extraStart, "file name size");
-			assertArchivePathBytes(nameSize, "member path", options.limits.maxPathBytes);
-			need(cursor.offset, nameSize, extraStart, "RAR5 file name");
-			let rawPath: string;
-			try {
-				rawPath = UTF8.decode(bytes.subarray(cursor.offset, cursor.offset + nameSize));
-			} catch {
-				throw new ArchiveError("Invalid RAR5 UTF-8 member name");
-			}
-			cursor.offset += nameSize;
-			let linkTarget: string | undefined;
-			for (const extra of readExtraRecords(bytes, extraStart, headerEnd)) {
-				const extraCursor = { offset: extra.start };
-				if (extra.type === 1) throw new ArchiveError(`Encrypted RAR5 member '${rawPath}' is not supported`);
-				if (extra.type === 3) {
-					const timeFlags = readVint(bytes, extraCursor, extra.end, "time flags");
-					if ((timeFlags & 2) !== 0) {
-						if ((timeFlags & 1) !== 0) {
-							need(extraCursor.offset, 4, extra.end, "Unix modification time");
-							mtimeMs = readUInt32LE(bytes, extraCursor.offset) * 1000;
-						} else {
-							need(extraCursor.offset, 8, extra.end, "Windows modification time");
-							mtimeMs = filetimeMs(bytes, extraCursor.offset);
+			if (type === 4) throw new ArchiveError("Encrypted RAR5 headers are not supported");
+			if (type === 1) {
+				const archiveFlags = readVint(bytes, cursor, extraStart, "archive flags");
+				if ((archiveFlags & 1) !== 0) throw new ArchiveError("Unsupported multi-volume RAR5 archive");
+				if ((archiveFlags & 8) !== 0) throw new ArchiveError("Unsupported RAR5 recovery record");
+				if ((archiveFlags & 2) !== 0) readVint(bytes, cursor, extraStart, "volume number");
+				sawMain = true;
+			} else if (type === 2 || type === 3) {
+				const fileFlags = readVint(bytes, cursor, extraStart, "file flags");
+				const unpackedSize = readVint(bytes, cursor, extraStart, "unpacked size");
+				if ((fileFlags & 8) !== 0)
+					throw new ArchiveError("RAR5 member with unknown unpacked size is not supported");
+				const attributes = readVint(bytes, cursor, extraStart, "file attributes");
+				let mtimeMs: number | undefined;
+				if ((fileFlags & 2) !== 0) {
+					need(cursor.offset, 4, extraStart, "RAR5 modification time");
+					mtimeMs = readUInt32LE(bytes, cursor.offset) * 1000;
+					cursor.offset += 4;
+				}
+				let dataCrc: number | undefined;
+				if ((fileFlags & 4) !== 0) {
+					need(cursor.offset, 4, extraStart, "RAR5 data CRC32");
+					dataCrc = readUInt32LE(bytes, cursor.offset);
+					cursor.offset += 4;
+				}
+				const compression = readVint(bytes, cursor, extraStart, "compression information");
+				let version = compression & 0x3f;
+				if (version === 1 && (compression & 0x100000) !== 0) version = 0;
+				const solid = (compression & 0x40) !== 0;
+				const method = (compression >>> 7) & 7;
+				const dictionaryPower = (compression >>> 10) & 0x1f;
+				let dictionarySize = 128 * 1024 * 2 ** dictionaryPower;
+				if ((compression & 0x3f) === 1) dictionarySize += (dictionarySize * ((compression >>> 15) & 0x1f)) / 32;
+				if (!Number.isSafeInteger(dictionarySize) || dictionarySize > options.limits.maxInMemorySize) {
+					throw new ArchiveError(`RAR5 dictionary is too large (${dictionarySize} bytes)`);
+				}
+				const hostOs = readVint(bytes, cursor, extraStart, "host OS");
+				const nameSize = readVint(bytes, cursor, extraStart, "file name size");
+				assertArchivePathBytes(nameSize, "member path", options.limits.maxPathBytes);
+				need(cursor.offset, nameSize, extraStart, "RAR5 file name");
+				let rawPath: string;
+				try {
+					rawPath = UTF8.decode(bytes.subarray(cursor.offset, cursor.offset + nameSize));
+				} catch {
+					throw new ArchiveError("Invalid RAR5 UTF-8 member name");
+				}
+				cursor.offset += nameSize;
+				let linkTarget: string | undefined;
+				each(readExtraRecords(bytes, extraStart, headerEnd), extra => {
+					const extraCursor = { offset: extra.start };
+					if (extra.type === 1) throw new ArchiveError(`Encrypted RAR5 member '${rawPath}' is not supported`);
+					if (extra.type === 3) {
+						const timeFlags = readVint(bytes, extraCursor, extra.end, "time flags");
+						if ((timeFlags & 2) !== 0) {
+							if ((timeFlags & 1) !== 0) {
+								need(extraCursor.offset, 4, extra.end, "Unix modification time");
+								mtimeMs = readUInt32LE(bytes, extraCursor.offset) * 1000;
+							} else {
+								need(extraCursor.offset, 8, extra.end, "Windows modification time");
+								mtimeMs = filetimeMs(bytes, extraCursor.offset);
+							}
+						}
+					} else if (extra.type === 5) {
+						const redirectionType = readVint(bytes, extraCursor, extra.end, "redirection type");
+						readVint(bytes, extraCursor, extra.end, "redirection flags");
+						const targetSize = readVint(bytes, extraCursor, extra.end, "link target size");
+						assertArchivePathBytes(targetSize, "link target", options.limits.maxPathBytes);
+						need(extraCursor.offset, targetSize, extra.end, "link target");
+						if (redirectionType < 1 || redirectionType > 5)
+							throw new ArchiveError(`Unsupported RAR5 redirection type ${redirectionType}`);
+						try {
+							linkTarget = UTF8.decode(bytes.subarray(extraCursor.offset, extraCursor.offset + targetSize));
+						} catch {
+							throw new ArchiveError("Invalid RAR5 UTF-8 link target");
 						}
 					}
-				} else if (extra.type === 5) {
-					const redirectionType = readVint(bytes, extraCursor, extra.end, "redirection type");
-					readVint(bytes, extraCursor, extra.end, "redirection flags");
-					const targetSize = readVint(bytes, extraCursor, extra.end, "link target size");
-					assertArchivePathBytes(targetSize, "link target", options.limits.maxPathBytes);
-					need(extraCursor.offset, targetSize, extra.end, "link target");
-					if (redirectionType < 1 || redirectionType > 5)
-						throw new ArchiveError(`Unsupported RAR5 redirection type ${redirectionType}`);
-					try {
-						linkTarget = UTF8.decode(bytes.subarray(extraCursor.offset, extraCursor.offset + targetSize));
-					} catch {
-						throw new ArchiveError("Invalid RAR5 UTF-8 link target");
+				});
+				if (type === 2) {
+					assertArchiveMemberSizeField(unpackedSize, rawPath);
+					const path = normalizeArchiveEntryPath(rawPath);
+					if (path) {
+						let linkResolveTarget: boolean | undefined;
+						if (linkTarget !== undefined) {
+							const canonical = canonicalLinkTarget(path, linkTarget);
+							linkTarget = canonical.targetPath;
+							linkResolveTarget = canonical.resolveTarget;
+						}
+						const isDirectory = (fileFlags & 1) !== 0;
+						records.push({
+							format: 5,
+							path,
+							dataStart,
+							packedSize: dataSize,
+							unpackedSize,
+							method,
+							version,
+							dictionarySize,
+							solid,
+							crc: dataCrc,
+							isDirectory,
+							mtimeMs,
+							mode: hostOs === 1 ? attributes : undefined,
+							linkTarget,
+							linkResolveTarget,
+						});
+						assertEntryCount(records.length, options.limits);
 					}
+				} else if (rawPath === "RR") {
+					throw new ArchiveError("Unsupported RAR5 recovery record");
 				}
+			} else if (type === 5) {
+				const endFlags = readVint(bytes, cursor, extraStart, "end flags");
+				if ((endFlags & 1) !== 0) throw new ArchiveError("Unsupported multi-volume RAR5 archive");
+				return BREAK;
+			} else if ((flags & 4) === 0) {
+				throw new ArchiveError(`Unsupported RAR5 header type ${type}`);
 			}
-			if (type === 2) {
-				assertArchiveMemberSizeField(unpackedSize, rawPath);
-				const path = normalizeArchiveEntryPath(rawPath);
-				if (path) {
-					let linkResolveTarget: boolean | undefined;
-					if (linkTarget !== undefined) {
-						const canonical = canonicalLinkTarget(path, linkTarget);
-						linkTarget = canonical.targetPath;
-						linkResolveTarget = canonical.resolveTarget;
-					}
-					const isDirectory = (fileFlags & 1) !== 0;
-					records.push({
-						format: 5,
-						path,
-						dataStart,
-						packedSize: dataSize,
-						unpackedSize,
-						method,
-						version,
-						dictionarySize,
-						solid,
-						crc: dataCrc,
-						isDirectory,
-						mtimeMs,
-						mode: hostOs === 1 ? attributes : undefined,
-						linkTarget,
-						linkResolveTarget,
-					});
-					assertEntryCount(records.length, options.limits);
-				}
-			} else if (rawPath === "RR") {
-				throw new ArchiveError("Unsupported RAR5 recovery record");
-			}
-		} else if (type === 5) {
-			const endFlags = readVint(bytes, cursor, extraStart, "end flags");
-			if ((endFlags & 1) !== 0) throw new ArchiveError("Unsupported multi-volume RAR5 archive");
-			break;
-		} else if ((flags & 4) === 0) {
-			throw new ArchiveError(`Unsupported RAR5 header type ${type}`);
-		}
-		offset = dataEnd;
+			offset = dataEnd;
+
+			return budget5 === 0 ? undefined : spin5(budget5 - 1);
+		};
+		unfold(() => spin5(64));
 	}
 	if (!sawMain) corrupt("RAR5 main header is missing");
 	return records;
@@ -462,134 +525,168 @@ function parseRar4(bytes: Uint8Array, marker: number, options: FormatReadOptions
 	const records: RarRecord[] = [];
 	let offset = marker + RAR4_MARKER.byteLength;
 	let sawMain = false;
-	while (offset < bytes.byteLength) {
-		need(offset, 7, bytes.byteLength, "RAR4 base header");
-		const headerCrc = readUInt16LE(bytes, offset);
-		const type = bytes[offset + 2]!;
-		const flags = readUInt16LE(bytes, offset + 3);
-		const headerSize = readUInt16LE(bytes, offset + 5);
-		if (headerSize < 7) corrupt("invalid RAR4 header size");
-		assertIndexSize(headerSize, options.limits, "RAR4 header");
-		const headerEnd = checkedEnd(offset, headerSize, bytes.byteLength, "RAR4 header");
-		if ((crc32(bytes.subarray(offset + 2, headerEnd)) & 0xffff) !== headerCrc) corrupt("RAR4 header CRC mismatch");
-		let dataSize = 0;
-		let cursor = offset + 7;
-		if ((flags & 0x8000) !== 0) {
-			need(cursor, 4, headerEnd, "RAR4 additional size");
-			dataSize = readUInt32LE(bytes, cursor);
-			cursor += 4;
-		}
-		const dataStart = headerEnd;
-		let dataEnd = checkedEnd(dataStart, dataSize, bytes.byteLength, "RAR4 data area");
-		if (type === 0x73) {
-			if ((flags & 1) !== 0) throw new ArchiveError("Unsupported multi-volume RAR4 archive");
-			if ((flags & 0x40) !== 0) throw new ArchiveError("Unsupported RAR4 recovery record");
-			if ((flags & 0x80) !== 0) throw new ArchiveError("Encrypted RAR4 headers are not supported");
-			sawMain = true;
-		} else if (type === 0x74) {
-			need(cursor, 21, headerEnd, "RAR4 file header");
-			const unpackedLow = readUInt32LE(bytes, cursor);
-			cursor += 4;
-			const hostOs = bytes[cursor++]!;
-			const dataCrc = readUInt32LE(bytes, cursor);
-			cursor += 4;
-			const dosTime = readUInt32LE(bytes, cursor);
-			cursor += 4;
-			const version = bytes[cursor++]!;
-			const methodByte = bytes[cursor++]!;
-			const nameSize = readUInt16LE(bytes, cursor);
-			cursor += 2;
-			const attributes = readUInt32LE(bytes, cursor);
-			cursor += 4;
-			let packedSize = dataSize;
-			let unpackedSize = unpackedLow;
-			if ((flags & 0x100) !== 0) {
-				need(cursor, 8, headerEnd, "RAR4 high sizes");
-				packedSize += readUInt32LE(bytes, cursor) * 0x100000000;
+	{
+		const spin8 = (budget6: number): Break | undefined => {
+			if (!(offset < bytes.byteLength)) return BREAK;
+			need(offset, 7, bytes.byteLength, "RAR4 base header");
+			const headerCrc = readUInt16LE(bytes, offset);
+			const type = bytes[offset + 2]!;
+			const flags = readUInt16LE(bytes, offset + 3);
+			const headerSize = readUInt16LE(bytes, offset + 5);
+			if (headerSize < 7) corrupt("invalid RAR4 header size");
+			assertIndexSize(headerSize, options.limits, "RAR4 header");
+			const headerEnd = checkedEnd(offset, headerSize, bytes.byteLength, "RAR4 header");
+			if ((crc32(bytes.subarray(offset + 2, headerEnd)) & 0xffff) !== headerCrc) corrupt("RAR4 header CRC mismatch");
+			let dataSize = 0;
+			let cursor = offset + 7;
+			if ((flags & 0x8000) !== 0) {
+				need(cursor, 4, headerEnd, "RAR4 additional size");
+				dataSize = readUInt32LE(bytes, cursor);
 				cursor += 4;
-				unpackedSize += readUInt32LE(bytes, cursor) * 0x100000000;
+			}
+			const dataStart = headerEnd;
+			let dataEnd = checkedEnd(dataStart, dataSize, bytes.byteLength, "RAR4 data area");
+			if (type === 0x73) {
+				if ((flags & 1) !== 0) throw new ArchiveError("Unsupported multi-volume RAR4 archive");
+				if ((flags & 0x40) !== 0) throw new ArchiveError("Unsupported RAR4 recovery record");
+				if ((flags & 0x80) !== 0) throw new ArchiveError("Encrypted RAR4 headers are not supported");
+				sawMain = true;
+			} else if (type === 0x74) {
+				need(cursor, 21, headerEnd, "RAR4 file header");
+				const unpackedLow = readUInt32LE(bytes, cursor);
 				cursor += 4;
-				dataEnd = checkedEnd(dataStart, packedSize, bytes.byteLength, "RAR4 file data");
-			}
-			if ((flags & 3) !== 0) throw new ArchiveError("Unsupported multi-volume RAR4 member");
-			if ((flags & 4) !== 0) throw new ArchiveError("Encrypted RAR4 file data is not supported");
-			if (methodByte < 0x30 || methodByte > 0x35)
-				throw new ArchiveError(`Unsupported RAR4 compression method 0x${methodByte.toString(16)}`);
-			assertArchivePathBytes(nameSize, "member path", options.limits.maxPathBytes);
-			need(cursor, nameSize, headerEnd, "RAR4 file name");
-			const nameBytes = bytes.subarray(cursor, cursor + nameSize);
-			const rawPath = (flags & 0x200) !== 0 ? decodeRar4UnicodeName(nameBytes) : LATIN1.decode(nameBytes);
-			cursor += nameSize;
-			if ((flags & 0x400) !== 0) {
-				need(cursor, 8, headerEnd, "RAR4 salt");
-				cursor += 8;
-			}
-			let mtimeMs = dosTimeMs(dosTime);
-			if ((flags & 0x1000) !== 0) {
-				need(cursor, 2, headerEnd, "RAR4 extended time flags");
-				const timeFlags = readUInt16LE(bytes, cursor);
+				const hostOs = bytes[cursor++]!;
+				const dataCrc = readUInt32LE(bytes, cursor);
+				cursor += 4;
+				const dosTime = readUInt32LE(bytes, cursor);
+				cursor += 4;
+				const version = bytes[cursor++]!;
+				const methodByte = bytes[cursor++]!;
+				const nameSize = readUInt16LE(bytes, cursor);
 				cursor += 2;
-				for (let timeIndex = 0; timeIndex < 4; timeIndex++) {
-					const mode = (timeFlags >>> ((3 - timeIndex) * 4)) & 15;
-					if ((mode & 8) === 0) continue;
-					let timeValue = dosTime;
-					if (timeIndex !== 0) {
-						need(cursor, 4, headerEnd, "RAR4 extended time");
-						timeValue = readUInt32LE(bytes, cursor);
-						cursor += 4;
-					}
-					let preciseMs = dosTimeMs(timeValue) + ((mode & 4) !== 0 ? 1000 : 0);
-					let remainder = 0;
-					const count = mode & 3;
-					need(cursor, count, headerEnd, "RAR4 extended time precision");
-					for (let index = 0; index < count; index++) {
-						remainder |= bytes[cursor++]! << ((index + 3 - count) * 8);
-					}
-					preciseMs += remainder / 10000;
-					if (timeIndex === 0) mtimeMs = preciseMs;
+				const attributes = readUInt32LE(bytes, cursor);
+				cursor += 4;
+				let packedSize = dataSize;
+				let unpackedSize = unpackedLow;
+				if ((flags & 0x100) !== 0) {
+					need(cursor, 8, headerEnd, "RAR4 high sizes");
+					packedSize += readUInt32LE(bytes, cursor) * 0x100000000;
+					cursor += 4;
+					unpackedSize += readUInt32LE(bytes, cursor) * 0x100000000;
+					cursor += 4;
+					dataEnd = checkedEnd(dataStart, packedSize, bytes.byteLength, "RAR4 file data");
 				}
-			}
-			assertArchiveMemberSizeField(unpackedSize, rawPath);
-			const path = normalizeArchiveEntryPath(rawPath);
-			if (path) {
-				const directory = ((flags >>> 5) & 7) === 7;
-				const mode = hostOs === 3 ? attributes : undefined;
-				let linkTarget: string | undefined;
-				let linkResolveTarget: boolean | undefined;
-				if (mode !== undefined && (mode & 0xf000) === 0xa000) {
-					if (methodByte !== 0x30 || packedSize !== unpackedSize)
-						throw new ArchiveError(`Unsupported compressed RAR4 symlink '${path}'`);
-					assertArchivePathBytes(packedSize, "link target", options.limits.maxPathBytes);
-					const canonical = canonicalLinkTarget(path, LATIN1.decode(bytes.subarray(dataStart, dataEnd)));
-					linkTarget = canonical.targetPath;
-					linkResolveTarget = canonical.resolveTarget;
+				if ((flags & 3) !== 0) throw new ArchiveError("Unsupported multi-volume RAR4 member");
+				if ((flags & 4) !== 0) throw new ArchiveError("Encrypted RAR4 file data is not supported");
+				if (methodByte < 0x30 || methodByte > 0x35)
+					throw new ArchiveError(`Unsupported RAR4 compression method 0x${methodByte.toString(16)}`);
+				assertArchivePathBytes(nameSize, "member path", options.limits.maxPathBytes);
+				need(cursor, nameSize, headerEnd, "RAR4 file name");
+				const nameBytes = bytes.subarray(cursor, cursor + nameSize);
+				const rawPath = (flags & 0x200) !== 0 ? decodeRar4UnicodeName(nameBytes) : LATIN1.decode(nameBytes);
+				cursor += nameSize;
+				if ((flags & 0x400) !== 0) {
+					need(cursor, 8, headerEnd, "RAR4 salt");
+					cursor += 8;
 				}
-				records.push({
-					format: 4,
-					path,
-					dataStart,
-					packedSize,
-					unpackedSize,
-					method: methodByte - 0x30,
-					version,
-					dictionarySize: rar4Dictionary(flags),
-					solid: (flags & 0x10) !== 0,
-					crc: dataCrc,
-					isDirectory: directory,
-					mtimeMs,
-					mode,
-					linkTarget,
-					linkResolveTarget,
-				});
-				assertEntryCount(records.length, options.limits);
+				let mtimeMs = dosTimeMs(dosTime);
+				if ((flags & 0x1000) !== 0) {
+					need(cursor, 2, headerEnd, "RAR4 extended time flags");
+					const timeFlags = readUInt16LE(bytes, cursor);
+					cursor += 2;
+					{
+						let cursor4 = 0;
+						const spin7 = (timeIndex: number, budget7: number): Break | undefined => {
+							if (!(timeIndex < 4)) return BREAK;
+							const mode = (timeFlags >>> ((3 - timeIndex) * 4)) & 15;
+							if ((mode & 8) === 0) {
+								if (budget7 === 0) {
+									cursor4 = timeIndex + 1;
+									return;
+								}
+								return spin7(timeIndex + 1, budget7 - 1);
+							}
+							let timeValue = dosTime;
+							if (timeIndex !== 0) {
+								need(cursor, 4, headerEnd, "RAR4 extended time");
+								timeValue = readUInt32LE(bytes, cursor);
+								cursor += 4;
+							}
+							let preciseMs = dosTimeMs(timeValue) + ((mode & 4) !== 0 ? 1000 : 0);
+							let remainder = 0;
+							const count = mode & 3;
+							need(cursor, count, headerEnd, "RAR4 extended time precision");
+							{
+								let cursor5 = 0;
+								const spin6 = (index: number, budget8: number): Break | undefined => {
+									if (!(index < count)) return BREAK;
+									remainder |= bytes[cursor++]! << ((index + 3 - count) * 8);
+
+									if (budget8 === 0) {
+										cursor5 = index + 1;
+										return;
+									}
+									return spin6(index + 1, budget8 - 1);
+								};
+								unfold(() => spin6(cursor5, 64));
+							}
+							preciseMs += remainder / 10000;
+							if (timeIndex === 0) mtimeMs = preciseMs;
+
+							if (budget7 === 0) {
+								cursor4 = timeIndex + 1;
+								return;
+							}
+							return spin7(timeIndex + 1, budget7 - 1);
+						};
+						unfold(() => spin7(cursor4, 64));
+					}
+				}
+				assertArchiveMemberSizeField(unpackedSize, rawPath);
+				const path = normalizeArchiveEntryPath(rawPath);
+				if (path) {
+					const directory = ((flags >>> 5) & 7) === 7;
+					const mode = hostOs === 3 ? attributes : undefined;
+					let linkTarget: string | undefined;
+					let linkResolveTarget: boolean | undefined;
+					if (mode !== undefined && (mode & 0xf000) === 0xa000) {
+						if (methodByte !== 0x30 || packedSize !== unpackedSize)
+							throw new ArchiveError(`Unsupported compressed RAR4 symlink '${path}'`);
+						assertArchivePathBytes(packedSize, "link target", options.limits.maxPathBytes);
+						const canonical = canonicalLinkTarget(path, LATIN1.decode(bytes.subarray(dataStart, dataEnd)));
+						linkTarget = canonical.targetPath;
+						linkResolveTarget = canonical.resolveTarget;
+					}
+					records.push({
+						format: 4,
+						path,
+						dataStart,
+						packedSize,
+						unpackedSize,
+						method: methodByte - 0x30,
+						version,
+						dictionarySize: rar4Dictionary(flags),
+						solid: (flags & 0x10) !== 0,
+						crc: dataCrc,
+						isDirectory: directory,
+						mtimeMs,
+						mode,
+						linkTarget,
+						linkResolveTarget,
+					});
+					assertEntryCount(records.length, options.limits);
+				}
+			} else if (type === 0x78) {
+				throw new ArchiveError("Unsupported RAR4 recovery record");
+			} else if (type === 0x7b) {
+				if ((flags & 1) !== 0) throw new ArchiveError("Unsupported multi-volume RAR4 archive");
+				return BREAK;
 			}
-		} else if (type === 0x78) {
-			throw new ArchiveError("Unsupported RAR4 recovery record");
-		} else if (type === 0x7b) {
-			if ((flags & 1) !== 0) throw new ArchiveError("Unsupported multi-volume RAR4 archive");
-			break;
-		}
-		offset = dataEnd;
+			offset = dataEnd;
+
+			return budget6 === 0 ? undefined : spin8(budget6 - 1);
+		};
+		unfold(() => spin8(64));
 	}
 	if (!sawMain) corrupt("RAR4 main header is missing");
 	return records;
@@ -602,13 +699,19 @@ function readExtraRecords(
 ): Array<{ type: number; start: number; end: number }> {
 	const records: Array<{ type: number; start: number; end: number }> = [];
 	const cursor = { offset: start };
-	while (cursor.offset < end) {
-		const recordSize = readVint(bytes, cursor, end, "extra record size");
-		const recordStart = cursor.offset;
-		const recordEnd = checkedEnd(recordStart, recordSize, end, "extra record");
-		const type = readVint(bytes, cursor, recordEnd, "extra record type");
-		records.push({ type, start: cursor.offset, end: recordEnd });
-		cursor.offset = recordEnd;
+	{
+		const spin9 = (budget9: number): Break | undefined => {
+			if (!(cursor.offset < end)) return BREAK;
+			const recordSize = readVint(bytes, cursor, end, "extra record size");
+			const recordStart = cursor.offset;
+			const recordEnd = checkedEnd(recordStart, recordSize, end, "extra record");
+			const type = readVint(bytes, cursor, recordEnd, "extra record type");
+			records.push({ type, start: cursor.offset, end: recordEnd });
+			cursor.offset = recordEnd;
+
+			return budget9 === 0 ? undefined : spin9(budget9 - 1);
+		};
+		unfold(() => spin9(64));
 	}
 	return records;
 }
@@ -616,29 +719,75 @@ function readExtraRecords(
 function readVint(bytes: Uint8Array, cursor: { offset: number }, end: number, what: string): number {
 	let value = 0;
 	let factor = 1;
-	for (let count = 0; count < 10; count++) {
-		if (cursor.offset >= end) corrupt(`truncated ${what}`);
-		const byte = bytes[cursor.offset++]!;
-		value += (byte & 0x7f) * factor;
-		if (!Number.isSafeInteger(value)) corrupt(`${what} is too large`);
-		if ((byte & 0x80) === 0) return value;
-		factor *= 128;
+	{
+		let cursor6 = 0;
+		const spin10 = (count: number, budget10: number): Returned<number> | Break | undefined => {
+			if (!(count < 10)) return BREAK;
+			if (cursor.offset >= end) corrupt(`truncated ${what}`);
+			const byte = bytes[cursor.offset++]!;
+			value += (byte & 0x7f) * factor;
+			if (!Number.isSafeInteger(value)) corrupt(`${what} is too large`);
+			if ((byte & 0x80) === 0) return returning(value);
+			factor *= 128;
+
+			if (budget10 === 0) {
+				cursor6 = count + 1;
+				return;
+			}
+			return spin10(count + 1, budget10 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin10(cursor6, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
 	}
 	corrupt(`${what} vint is too long`);
 }
 
 function findMarker(bytes: Uint8Array): { version: 4 | 5; offset: number } | undefined {
 	const limit = Math.min(bytes.byteLength, 1024 * 1024 + RAR5_MARKER.byteLength);
-	for (let offset = 0; offset < limit; offset++) {
-		if (matches(bytes, offset, RAR5_MARKER)) return { version: 5, offset };
-		if (matches(bytes, offset, RAR4_MARKER)) return { version: 4, offset };
+	{
+		let cursor7 = 0;
+		const spin11 = (
+			offset: number,
+			budget11: number,
+		): Returned<{ version: 4 | 5; offset: number } | undefined> | Break | undefined => {
+			if (!(offset < limit)) return BREAK;
+			if (matches(bytes, offset, RAR5_MARKER)) return returning({ version: 5, offset });
+			if (matches(bytes, offset, RAR4_MARKER)) return returning({ version: 4, offset });
+
+			if (budget11 === 0) {
+				cursor7 = offset + 1;
+				return;
+			}
+			return spin11(offset + 1, budget11 - 1);
+		};
+		{
+			const walked2 = unfold(() => spin11(cursor7, 64));
+			if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
+		}
 	}
 	return undefined;
 }
 
 function matches(bytes: Uint8Array, offset: number, marker: Uint8Array): boolean {
 	if (offset + marker.byteLength > bytes.byteLength) return false;
-	for (let index = 0; index < marker.byteLength; index++) if (bytes[offset + index] !== marker[index]) return false;
+	{
+		let cursor8 = 0;
+		const spin12 = (index: number, budget12: number): Returned<boolean> | Break | undefined => {
+			if (!(index < marker.byteLength)) return BREAK;
+			if (bytes[offset + index] !== marker[index]) return returning(false);
+			if (budget12 === 0) {
+				cursor8 = index + 1;
+				return;
+			}
+			return spin12(index + 1, budget12 - 1);
+		};
+		{
+			const walked3 = unfold(() => spin12(cursor8, 64));
+			if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
+		}
+	}
 	return true;
 }
 
@@ -651,41 +800,61 @@ function decodeRar4UnicodeName(bytes: Uint8Array): string {
 	let flags = 0;
 	let flagBits = 0;
 	let output = "";
-	while (separator < bytes.byteLength) {
-		if (flagBits === 0) {
-			flags = bytes[separator++]!;
-			flagBits = 8;
-			if (separator >= bytes.byteLength) break;
-		}
-		const operation = flags >>> 6;
-		if (operation === 0) {
-			output += String.fromCharCode(bytes[separator++]!);
-			decodedPosition++;
-		} else if (operation === 1) {
-			output += String.fromCharCode(bytes[separator++]! + (highByte << 8));
-			decodedPosition++;
-		} else if (operation === 2) {
-			if (separator + 1 >= bytes.byteLength) corrupt("truncated RAR4 Unicode name");
-			output += String.fromCharCode(bytes[separator]! | (bytes[separator + 1]! << 8));
-			separator += 2;
-			decodedPosition++;
-		} else {
-			let count = bytes[separator++]!;
-			if ((count & 0x80) !== 0) {
-				if (separator >= bytes.byteLength) corrupt("truncated RAR4 Unicode name correction");
-				const correction = bytes[separator++]!;
-				count = (count & 0x7f) + 2;
-				for (; count > 0 && decodedPosition < bytes.byteLength; count--, decodedPosition++) {
-					output += String.fromCharCode((highByte << 8) | ((bytes[decodedPosition]! + correction) & 0xff));
-				}
-			} else {
-				count += 2;
-				for (; count > 0 && decodedPosition < bytes.byteLength; count--, decodedPosition++)
-					output += String.fromCharCode(bytes[decodedPosition]!);
+	{
+		const spin15 = (budget13: number): Break | undefined => {
+			if (!(separator < bytes.byteLength)) return BREAK;
+			if (flagBits === 0) {
+				flags = bytes[separator++]!;
+				flagBits = 8;
+				if (separator >= bytes.byteLength) return BREAK;
 			}
-		}
-		flags = (flags << 2) & 0xff;
-		flagBits -= 2;
+			const operation = flags >>> 6;
+			if (operation === 0) {
+				output += String.fromCharCode(bytes[separator++]!);
+				decodedPosition++;
+			} else if (operation === 1) {
+				output += String.fromCharCode(bytes[separator++]! + (highByte << 8));
+				decodedPosition++;
+			} else if (operation === 2) {
+				if (separator + 1 >= bytes.byteLength) corrupt("truncated RAR4 Unicode name");
+				output += String.fromCharCode(bytes[separator]! | (bytes[separator + 1]! << 8));
+				separator += 2;
+				decodedPosition++;
+			} else {
+				let count = bytes[separator++]!;
+				if ((count & 0x80) !== 0) {
+					if (separator >= bytes.byteLength) corrupt("truncated RAR4 Unicode name correction");
+					const correction = bytes[separator++]!;
+					count = (count & 0x7f) + 2;
+					{
+						const spin13 = (budget14: number): Break | undefined => {
+							if (!(count > 0 && decodedPosition < bytes.byteLength)) return BREAK;
+							output += String.fromCharCode((highByte << 8) | ((bytes[decodedPosition]! + correction) & 0xff));
+
+							(count--, decodedPosition++);
+							return budget14 === 0 ? undefined : spin13(budget14 - 1);
+						};
+						unfold(() => spin13(64));
+					}
+				} else {
+					count += 2;
+					{
+						const spin14 = (budget15: number): Break | undefined => {
+							if (!(count > 0 && decodedPosition < bytes.byteLength)) return BREAK;
+							output += String.fromCharCode(bytes[decodedPosition]!);
+							(count--, decodedPosition++);
+							return budget15 === 0 ? undefined : spin14(budget15 - 1);
+						};
+						unfold(() => spin14(64));
+					}
+				}
+			}
+			flags = (flags << 2) & 0xff;
+			flagBits -= 2;
+
+			return budget13 === 0 ? undefined : spin15(budget13 - 1);
+		};
+		unfold(() => spin15(64));
 	}
 	return output;
 }

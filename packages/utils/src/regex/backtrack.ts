@@ -25,6 +25,15 @@ import { capturesWithin, nullable, type ParsedPattern, type RegexNode } from "./
 import { BAIL, compileScanner, NONE, type Scanner } from "./scanner";
 import { compileLiteralProbe, type RequiredProbe } from "./scanner-prefix";
 import { stepCodePoint, type StringAtom } from "./string-atom";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const CHAR = 0;
 const SPLIT = 1;
@@ -162,15 +171,38 @@ class ProgramBuilder {
 				// Backwards the last item is matched first.
 				const { items } = node;
 				let entry = next;
-				for (let index = 0; index < items.length; index++) {
-					entry = this.compile(items[backward ? index : items.length - 1 - index]!, entry, backward);
+				{
+					let cursor = 0;
+					const spin = (index: number, budget: number): Break | undefined => {
+						if (!(index < items.length)) return BREAK;
+						entry = this.compile(items[backward ? index : items.length - 1 - index]!, entry, backward);
+
+						if (budget === 0) {
+							cursor = index + 1;
+							return;
+						}
+						return spin(index + 1, budget - 1);
+					};
+					unfold(() => spin(cursor, 64));
 				}
 				return entry;
 			}
 			case "alt": {
 				const entries = node.options.map(option => this.compile(option, next, backward));
 				let entry = entries[entries.length - 1]!;
-				for (let index = entries.length - 2; index >= 0; index--) entry = this.add(SPLIT, entries[index]!, entry);
+				{
+					let cursor2 = entries.length - 2;
+					const spin2 = (index: number, budget2: number): Break | undefined => {
+						if (!(index >= 0)) return BREAK;
+						entry = this.add(SPLIT, entries[index]!, entry);
+						if (budget2 === 0) {
+							cursor2 = index - 1;
+							return;
+						}
+						return spin2(index - 1, budget2 - 1);
+					};
+					unfold(() => spin2(cursor2, 64));
+				}
 				return entry;
 			}
 			case "group": {
@@ -244,9 +276,33 @@ class ProgramBuilder {
 			entry = loop;
 		} else {
 			// `x{0,n}` as nested optionals; each one exits straight to `next`.
-			for (let count = min; count < max; count++) entry = split(iteration(true, entry), next);
+			{
+				let cursor3 = min;
+				const spin3 = (count: number, budget3: number): Break | undefined => {
+					if (!(count < max)) return BREAK;
+					entry = split(iteration(true, entry), next);
+					if (budget3 === 0) {
+						cursor3 = count + 1;
+						return;
+					}
+					return spin3(count + 1, budget3 - 1);
+				};
+				unfold(() => spin3(cursor3, 64));
+			}
 		}
-		for (let count = 0; count < min; count++) entry = iteration(false, entry);
+		{
+			let cursor4 = 0;
+			const spin4 = (count: number, budget4: number): Break | undefined => {
+				if (!(count < min)) return BREAK;
+				entry = iteration(false, entry);
+				if (budget4 === 0) {
+					cursor4 = count + 1;
+					return;
+				}
+				return spin4(count + 1, budget4 - 1);
+			};
+			unfold(() => spin4(cursor4, 64));
+		}
 		return entry;
 	}
 }
@@ -280,7 +336,21 @@ function compileProgram(
 	};
 	const inDegree = new Uint32Array(size);
 	inDegree[entry]!++;
-	for (let pc = 0; pc < size; pc++) for (const successor of successors(pc)) inDegree[successor]!++;
+	{
+		let cursor5 = 0;
+		const spin5 = (pc: number, budget5: number): Break | undefined => {
+			if (!(pc < size)) return BREAK;
+			each(successors(pc), successor => {
+				inDegree[successor]!++;
+			});
+			if (budget5 === 0) {
+				cursor5 = pc + 1;
+				return;
+			}
+			return spin5(pc + 1, budget5 - 1);
+		};
+		unfold(() => spin5(cursor5, 64));
+	}
 	// A failed unbounded run rules out the same endpoints from overlapping starts.
 	const memo = Uint8Array.from(inDegree, (degree, pc) => (degree >= 2 || op[pc] === RUN ? 1 : 0));
 	const y = Int32Array.from(builder.y);
@@ -288,28 +358,59 @@ function compileProgram(
 		if (kind !== RUN && kind !== RETRY) return undefined;
 		// Captures open and close without failing; the first thing that can fail decides.
 		let after = next[pc]!;
-		while (op[after] === OPEN || op[after] === CLOSE || op[after] === CLEAR) after = next[after]!;
+		{
+			const spin6 = (budget6: number): Break | undefined => {
+				if (!(op[after] === OPEN || op[after] === CLOSE || op[after] === CLEAR)) return BREAK;
+				after = next[after]!;
+				return budget6 === 0 ? undefined : spin6(budget6 - 1);
+			};
+			unfold(() => spin6(64));
+		}
 		return op[after] === CHAR && y[after] === 0 ? classes.sets[x[after]!] : undefined;
 	});
 	// Groups a reachable backreference reads, by fixpoint over the instruction graph.
 	const reads = Array.from({ length: size }, (): Set<number> | undefined => undefined);
 	if (builder.refs.length > 0) {
-		for (let pc = 0; pc < size; pc++) if (op[pc] === BACKREF) reads[pc] = new Set(builder.refs[x[pc]!]);
-		for (let changed = true; changed;) {
-			changed = false;
-			for (let pc = size - 1; pc >= 0; pc--) {
-				for (const successor of successors(pc)) {
-					const downstream = reads[successor];
-					if (!downstream) continue;
-					const own = (reads[pc] ??= new Set());
-					for (const group of downstream) {
-						if (!own.has(group)) {
-							own.add(group);
-							changed = true;
-						}
-					}
+		{
+			let pc = 0;
+			const spin7 = (budget7: number): Break | undefined => {
+				if (!(pc < size)) return BREAK;
+				if (op[pc] === BACKREF) reads[pc] = new Set(builder.refs[x[pc]!]);
+				pc++;
+				return budget7 === 0 ? undefined : spin7(budget7 - 1);
+			};
+			unfold(() => spin7(64));
+		}
+		{
+			let changed = true;
+			const spin9 = (budget8: number): Break | undefined => {
+				if (!changed) return BREAK;
+				changed = false;
+				{
+					let pc = size - 1;
+					const spin8 = (budget9: number): Break | undefined => {
+						if (!(pc >= 0)) return BREAK;
+						each(successors(pc), successor => {
+							const downstream = reads[successor];
+							if (!downstream) return;
+							const own = (reads[pc] ??= new Set());
+							each(downstream, group => {
+								if (!own.has(group)) {
+									own.add(group);
+									changed = true;
+								}
+							});
+						});
+
+						pc--;
+						return budget9 === 0 ? undefined : spin8(budget9 - 1);
+					};
+					unfold(() => spin8(64));
 				}
-			}
+
+				return budget8 === 0 ? undefined : spin9(budget8 - 1);
+			};
+			unfold(() => spin9(64));
 		}
 	}
 	const readGroups: number[][] = [[]];
@@ -471,25 +572,36 @@ export class Backtracker {
 		}
 		// A scanner that keeps running out of steps here is only delaying the memoized search.
 		let scans = SCAN_BAILS;
-		for (let offset = 0; offset < count; offset++) {
-			if (marks) {
-				offset = marks.indexOf(1, offset);
-				if (offset < 0 || offset >= count) break;
+		{
+			let offset = 0;
+			const spin10 = (budget10: number): Returned<BacktrackMatch | undefined> | Break | undefined => {
+				if (!(offset < count)) return BREAK;
+				if (marks) {
+					offset = marks.indexOf(1, offset);
+					if (offset < 0 || offset >= count) return BREAK;
+				}
+				const start = lo + offset;
+				let end = this.#greedy?.match(text, start, this.#registers) ?? REPLAY_LIMIT;
+				if (end === REPLAY_LIMIT && scans > 0) {
+					end = this.#scan()?.(text, start, start, this.#registers, this.#scanOut) ?? BAIL;
+					if (end === BAIL) scans--;
+				}
+				if (end === BAIL) {
+					this.#registers.fill(-1);
+					this.#version++;
+					this.#undo.length = 0;
+					this.#contextVisits = 0;
+					end = this.#run(this.#program.entry, start);
+				}
+				if (end >= 0) return returning(this.#matched(text, start, end));
+
+				offset++;
+				return budget10 === 0 ? undefined : spin10(budget10 - 1);
+			};
+			{
+				const walked = unfold(() => spin10(64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
 			}
-			const start = lo + offset;
-			let end = this.#greedy?.match(text, start, this.#registers) ?? REPLAY_LIMIT;
-			if (end === REPLAY_LIMIT && scans > 0) {
-				end = this.#scan()?.(text, start, start, this.#registers, this.#scanOut) ?? BAIL;
-				if (end === BAIL) scans--;
-			}
-			if (end === BAIL) {
-				this.#registers.fill(-1);
-				this.#version++;
-				this.#undo.length = 0;
-				this.#contextVisits = 0;
-				end = this.#run(this.#program.entry, start);
-			}
-			if (end >= 0) return this.#matched(text, start, end);
 		}
 		return undefined;
 	}
@@ -531,221 +643,264 @@ export class Backtracker {
 		let position = start;
 		let mask = 0;
 		let stringLimit = -1;
-		for (;;) {
-			fail: {
-				if (memo[pc]) {
-					const context = reads[pc] === 0 && mask === 0 ? 0 : this.#contextOf(reads[pc]!, mask);
-					if (context >= 0) {
-						const key = (context * this.#pageCount + (position >>> PAGE_SHIFT)) * size + pc;
-						const bit = position & PAGE_MASK;
-						const page = failed.get(key);
-						if (page !== undefined && page[bit >> 3]! & (1 << (bit & 7))) break fail;
-						path.push(key, bit);
+		{
+			const spin16 = (budget11: number): Returned<number> | undefined => {
+				fail: {
+					if (memo[pc]) {
+						const context = reads[pc] === 0 && mask === 0 ? 0 : this.#contextOf(reads[pc]!, mask);
+						if (context >= 0) {
+							const key = (context * this.#pageCount + (position >>> PAGE_SHIFT)) * size + pc;
+							const bit = position & PAGE_MASK;
+							const page = failed.get(key);
+							if (page !== undefined && page[bit >> 3]! & (1 << (bit & 7))) break fail;
+							path.push(key, bit);
+						}
 					}
-				}
-				switch (op[pc]) {
-					case CHAR: {
-						const at = y[pc] ? position - 1 : position;
-						if (at < 0 || at >= length) break fail;
-						const unit = text.charCodeAt(at);
-						if (!sets[x[pc]!]![blocks[(blockIndex[unit >>> 8]! << 8) | (unit & 255)]!]) break fail;
-						position = y[pc] ? at : at + 1;
-						mask = 0;
-						pc = next[pc]!;
-						continue;
-					}
-					case STRING:
-					case STRING_RETRY: {
-						const retry = op[pc] === STRING_RETRY;
-						const atomPc = retry ? pc + 1 : pc;
-						const atom = strings[x[atomPc]!]!;
-						const backward = y[atomPc] === 1;
-						const end = retry
-							? atom.retry(text, position, stringLimit, backward)
-							: atom.first(text, position, backward);
-						if (end < 0) break fail;
-						const then = next[atomPc]!;
-						if (end === position) {
-							const single = atom.singleAfterEmpty(text, position, backward);
-							if (single >= 0) choices.push(then, single, 0, undo.length, path.length);
-						} else {
-							const shorter = stepCodePoint(text, end, !backward);
-							if (shorter !== position) {
-								choices.push(shorter, atomPc - 1, position, mask, undo.length, path.length);
-							} else if (atom.nullable) {
-								choices.push(then, position, mask, undo.length, path.length);
-							}
+					switch (op[pc]) {
+						case CHAR: {
+							const at = y[pc] ? position - 1 : position;
+							if (at < 0 || at >= length) break fail;
+							const unit = text.charCodeAt(at);
+							if (!sets[x[pc]!]![blocks[(blockIndex[unit >>> 8]! << 8) | (unit & 255)]!]) break fail;
+							position = y[pc] ? at : at + 1;
 							mask = 0;
+							pc = next[pc]!;
+							return budget11 === 0 ? undefined : spin16(budget11 - 1);
 						}
-						position = end;
-						pc = then;
-						continue;
-					}
-					case SPLIT:
-						choices.push(x[pc]!, position, mask, undo.length, path.length);
-						pc = next[pc]!;
-						continue;
-					case RUN: {
-						const members = sets[x[pc]!]!;
-						const most = z[pc]!;
-						let lowest = position + y[pc]!;
-						let limit = most < 0 || length - position < most ? length : position + most;
-						// Backtracking visits starts in descending order, not necessarily
-						// adjacent ones (e.g. (?:aa)+[a-z]+). A failed unbounded run at
-						// p has tried all reachable endpoints >= p + min. Check *while*
-						// scanning so each earlier start only reads up to that frontier.
-						let context = -1;
-						if (most < 0 && limit > lowest && failed.size) {
-							context = reads[pc] === 0 ? 0 : this.#contextOf(reads[pc]!, 0);
-						}
-						let page: Uint8Array | undefined;
-						let end = position;
-						while (end < limit) {
-							if (context >= 0) {
-								const bit = (end + 1) & PAGE_MASK;
-								if (end === position || bit === 0) {
-									page = failed.get((context * this.#pageCount + ((end + 1) >>> PAGE_SHIFT)) * size + pc);
-								}
-								if (page && page[bit >> 3]! & (1 << (bit & 7))) {
-									limit = Math.min(limit, end + y[pc]!);
-									if (limit === end) break;
-									context = -1;
-								}
-							}
-							const unit = text.charCodeAt(end);
-							if (!members[blocks[(blockIndex[unit >>> 8]! << 8) | (unit & 255)]!]) break;
-							end++;
-						}
-						if (end < lowest) break fail;
-						// Unanchored search visits starts in ascending order. Every suffix
-						// of this run can only try endpoints we are about to try ourselves.
-						// Keep the range speculative until *all* retries fail; only merge
-						// starts with identical (empty) iteration and capture context.
-						if (most < 0 && end > lowest && mask === 0 && reads[pc] === 0) {
-							const last = end - y[pc]!;
-							// Replace this instruction's single pending bit with one interval per page.
-							path.length -= 2;
-							for (let at = position; at <= last;) {
-								const stop = Math.min(last, at | PAGE_MASK);
-								const range = ((at & PAGE_MASK) << PAGE_SHIFT) | (stop & PAGE_MASK);
-								path.push((at >>> PAGE_SHIFT) * size + pc, ~range);
-								at = stop + 1;
-							}
-						}
-						if (lowest === position) {
-							// Taking nothing keeps the iteration mask, so it is its own, last choice.
+						case STRING:
+						case STRING_RETRY: {
+							const retry = op[pc] === STRING_RETRY;
+							const atomPc = retry ? pc + 1 : pc;
+							const atom = strings[x[atomPc]!]!;
+							const backward = y[atomPc] === 1;
+							const end = retry
+								? atom.retry(text, position, stringLimit, backward)
+								: atom.first(text, position, backward);
+							if (end < 0) break fail;
+							const then = next[atomPc]!;
 							if (end === position) {
-								pc = next[pc]!;
-								continue;
-							}
-							choices.push(next[pc]!, position, mask, undo.length, path.length);
-							lowest++;
-						}
-						const after = follow[pc];
-						if (after) {
-							while (end >= lowest) {
-								if (end < length) {
-									const unit = text.charCodeAt(end);
-									if (after[blocks[(blockIndex[unit >>> 8]! << 8) | (unit & 255)]!]) break;
+								const single = atom.singleAfterEmpty(text, position, backward);
+								if (single >= 0) choices.push(then, single, 0, undo.length, path.length);
+							} else {
+								const shorter = stepCodePoint(text, end, !backward);
+								if (shorter !== position) {
+									choices.push(shorter, atomPc - 1, position, mask, undo.length, path.length);
+								} else if (atom.nullable) {
+									choices.push(then, position, mask, undo.length, path.length);
 								}
-								end--;
+								mask = 0;
+							}
+							position = end;
+							pc = then;
+							return budget11 === 0 ? undefined : spin16(budget11 - 1);
+						}
+						case SPLIT:
+							choices.push(x[pc]!, position, mask, undo.length, path.length);
+							pc = next[pc]!;
+							return budget11 === 0 ? undefined : spin16(budget11 - 1);
+						case RUN: {
+							const members = sets[x[pc]!]!;
+							const most = z[pc]!;
+							let lowest = position + y[pc]!;
+							let limit = most < 0 || length - position < most ? length : position + most;
+							// Backtracking visits starts in descending order, not necessarily
+							// adjacent ones (e.g. (?:aa)+[a-z]+). A failed unbounded run at
+							// p has tried all reachable endpoints >= p + min. Check *while*
+							// scanning so each earlier start only reads up to that frontier.
+							let context = -1;
+							if (most < 0 && limit > lowest && failed.size) {
+								context = reads[pc] === 0 ? 0 : this.#contextOf(reads[pc]!, 0);
+							}
+							let page: Uint8Array | undefined;
+							let end = position;
+							{
+								const spin11 = (budget12: number): Break | undefined => {
+									if (!(end < limit)) return BREAK;
+									if (context >= 0) {
+										const bit = (end + 1) & PAGE_MASK;
+										if (end === position || bit === 0) {
+											page = failed.get(
+												(context * this.#pageCount + ((end + 1) >>> PAGE_SHIFT)) * size + pc,
+											);
+										}
+										if (page && page[bit >> 3]! & (1 << (bit & 7))) {
+											limit = Math.min(limit, end + y[pc]!);
+											if (limit === end) return BREAK;
+											context = -1;
+										}
+									}
+									const unit = text.charCodeAt(end);
+									if (!members[blocks[(blockIndex[unit >>> 8]! << 8) | (unit & 255)]!]) return BREAK;
+									end++;
+
+									return budget12 === 0 ? undefined : spin11(budget12 - 1);
+								};
+								unfold(() => spin11(64));
 							}
 							if (end < lowest) break fail;
-						}
-						// The choice's mask slot carries the shortest length left to try.
-						if (end > lowest) choices.push(pc - 1, end - 1, lowest, undo.length, path.length);
-						position = end;
-						mask = 0;
-						pc = next[pc]!;
-						continue;
-					}
-					case RETRY: {
-						const lowest = mask;
-						const after = follow[pc];
-						if (after) {
-							while (position >= lowest) {
-								if (position < length) {
-									const unit = text.charCodeAt(position);
-									if (after[blocks[(blockIndex[unit >>> 8]! << 8) | (unit & 255)]!]) break;
+							// Unanchored search visits starts in ascending order. Every suffix
+							// of this run can only try endpoints we are about to try ourselves.
+							// Keep the range speculative until *all* retries fail; only merge
+							// starts with identical (empty) iteration and capture context.
+							if (most < 0 && end > lowest && mask === 0 && reads[pc] === 0) {
+								const last = end - y[pc]!;
+								// Replace this instruction's single pending bit with one interval per page.
+								path.length -= 2;
+								{
+									let at = position;
+									const spin12 = (budget13: number): Break | undefined => {
+										if (!(at <= last)) return BREAK;
+										const stop = Math.min(last, at | PAGE_MASK);
+										const range = ((at & PAGE_MASK) << PAGE_SHIFT) | (stop & PAGE_MASK);
+										path.push((at >>> PAGE_SHIFT) * size + pc, ~range);
+										at = stop + 1;
+
+										return budget13 === 0 ? undefined : spin12(budget13 - 1);
+									};
+									unfold(() => spin12(64));
 								}
-								position--;
 							}
-							if (position < lowest) break fail;
-						}
-						if (position > lowest) choices.push(pc, position - 1, lowest, undo.length, path.length);
-						mask = 0;
-						pc = next[pc]!;
-						continue;
-					}
-					case OPEN:
-						this.#set(pending + x[pc]!, position);
-						pc = next[pc]!;
-						continue;
-					case CLOSE: {
-						const group = x[pc]!;
-						const opened = registers[pending + group]!;
-						this.#set(2 * group, y[pc] ? position : opened);
-						this.#set(2 * group + 1, y[pc] ? opened : position);
-						pc = next[pc]!;
-						continue;
-					}
-					case CLEAR:
-						for (let group = x[pc]!; group <= y[pc]!; group++) {
-							if (registers[2 * group]! >= 0) {
-								this.#set(2 * group, -1);
-								this.#set(2 * group + 1, -1);
+							if (lowest === position) {
+								// Taking nothing keeps the iteration mask, so it is its own, last choice.
+								if (end === position) {
+									pc = next[pc]!;
+									return budget11 === 0 ? undefined : spin16(budget11 - 1);
+								}
+								choices.push(next[pc]!, position, mask, undo.length, path.length);
+								lowest++;
 							}
+							const after = follow[pc];
+							if (after) {
+								{
+									const spin13 = (budget14: number): Break | undefined => {
+										if (!(end >= lowest)) return BREAK;
+										if (end < length) {
+											const unit = text.charCodeAt(end);
+											if (after[blocks[(blockIndex[unit >>> 8]! << 8) | (unit & 255)]!]) return BREAK;
+										}
+										end--;
+
+										return budget14 === 0 ? undefined : spin13(budget14 - 1);
+									};
+									unfold(() => spin13(64));
+								}
+								if (end < lowest) break fail;
+							}
+							// The choice's mask slot carries the shortest length left to try.
+							if (end > lowest) choices.push(pc - 1, end - 1, lowest, undo.length, path.length);
+							position = end;
+							mask = 0;
+							pc = next[pc]!;
+							return budget11 === 0 ? undefined : spin16(budget11 - 1);
 						}
-						pc = next[pc]!;
-						continue;
-					case MARK:
-						mask |= 1 << x[pc]!;
-						pc = next[pc]!;
-						continue;
-					case CHECK:
-						if (mask & (1 << x[pc]!)) break fail;
-						pc = next[pc]!;
-						continue;
-					case ASSERT: {
-						const before = this.#classes.flagsBefore(text, position);
-						if (!holds(x[pc]!, before, position === length, this.#classes.flagsAt(text, position))) break fail;
-						pc = next[pc]!;
-						continue;
+						case RETRY: {
+							const lowest = mask;
+							const after = follow[pc];
+							if (after) {
+								{
+									const spin14 = (budget15: number): Break | undefined => {
+										if (!(position >= lowest)) return BREAK;
+										if (position < length) {
+											const unit = text.charCodeAt(position);
+											if (after[blocks[(blockIndex[unit >>> 8]! << 8) | (unit & 255)]!]) return BREAK;
+										}
+										position--;
+
+										return budget15 === 0 ? undefined : spin14(budget15 - 1);
+									};
+									unfold(() => spin14(64));
+								}
+								if (position < lowest) break fail;
+							}
+							if (position > lowest) choices.push(pc, position - 1, lowest, undo.length, path.length);
+							mask = 0;
+							pc = next[pc]!;
+							return budget11 === 0 ? undefined : spin16(budget11 - 1);
+						}
+						case OPEN:
+							this.#set(pending + x[pc]!, position);
+							pc = next[pc]!;
+							return budget11 === 0 ? undefined : spin16(budget11 - 1);
+						case CLOSE: {
+							const group = x[pc]!;
+							const opened = registers[pending + group]!;
+							this.#set(2 * group, y[pc] ? position : opened);
+							this.#set(2 * group + 1, y[pc] ? opened : position);
+							pc = next[pc]!;
+							return budget11 === 0 ? undefined : spin16(budget11 - 1);
+						}
+						case CLEAR:
+							{
+								let cursor6 = x[pc]!;
+								const spin15 = (group: number, budget16: number): Break | undefined => {
+									if (!(group <= y[pc]!)) return BREAK;
+									if (registers[2 * group]! >= 0) {
+										this.#set(2 * group, -1);
+										this.#set(2 * group + 1, -1);
+									}
+
+									if (budget16 === 0) {
+										cursor6 = group + 1;
+										return;
+									}
+									return spin15(group + 1, budget16 - 1);
+								};
+								unfold(() => spin15(cursor6, 64));
+							}
+							pc = next[pc]!;
+							return budget11 === 0 ? undefined : spin16(budget11 - 1);
+						case MARK:
+							mask |= 1 << x[pc]!;
+							pc = next[pc]!;
+							return budget11 === 0 ? undefined : spin16(budget11 - 1);
+						case CHECK:
+							if (mask & (1 << x[pc]!)) break fail;
+							pc = next[pc]!;
+							return budget11 === 0 ? undefined : spin16(budget11 - 1);
+						case ASSERT: {
+							const before = this.#classes.flagsBefore(text, position);
+							if (!holds(x[pc]!, before, position === length, this.#classes.flagsAt(text, position))) break fail;
+							pc = next[pc]!;
+							return budget11 === 0 ? undefined : spin16(budget11 - 1);
+						}
+						case BACKREF: {
+							const consumed = this.#backreference(refs[x[pc]!]!, position, y[pc] === 1, z[pc] === 1);
+							if (consumed < 0) break fail;
+							position += y[pc] ? -consumed : consumed;
+							if (consumed > 0) mask = 0;
+							pc = next[pc]!;
+							return budget11 === 0 ? undefined : spin16(budget11 - 1);
+						}
+						case LOOK: {
+							const mark = undo.length;
+							const found = this.#run(x[pc]!, position) >= 0;
+							// A positive lookaround keeps the captures of its first success; nothing else does.
+							if (!found || y[pc]) this.#undoTo(mark);
+							if (found === (y[pc] === 1)) break fail;
+							pc = next[pc]!;
+							return budget11 === 0 ? undefined : spin16(budget11 - 1);
+						}
+						default:
+							// Success: what is still on the path led here, so none of it failed.
+							choices.length = base;
+							if (path.length > pathBase) path.length = pathBase;
+							return returning(position);
 					}
-					case BACKREF: {
-						const consumed = this.#backreference(refs[x[pc]!]!, position, y[pc] === 1, z[pc] === 1);
-						if (consumed < 0) break fail;
-						position += y[pc] ? -consumed : consumed;
-						if (consumed > 0) mask = 0;
-						pc = next[pc]!;
-						continue;
-					}
-					case LOOK: {
-						const mark = undo.length;
-						const found = this.#run(x[pc]!, position) >= 0;
-						// A positive lookaround keeps the captures of its first success; nothing else does.
-						if (!found || y[pc]) this.#undoTo(mark);
-						if (found === (y[pc] === 1)) break fail;
-						pc = next[pc]!;
-						continue;
-					}
-					default:
-						// Success: what is still on the path led here, so none of it failed.
-						choices.length = base;
-						if (path.length > pathBase) path.length = pathBase;
-						return position;
 				}
-			}
-			if (choices.length === base) {
-				this.#confirm(pathBase);
-				return -1;
-			}
-			this.#confirm(choices.pop()!);
-			this.#undoTo(choices.pop()!);
-			mask = choices.pop()!;
-			position = choices.pop()!;
-			pc = choices.pop()!;
-			if (op[pc] === STRING_RETRY) stringLimit = choices.pop()!;
+				if (choices.length === base) {
+					this.#confirm(pathBase);
+					return returning(-1);
+				}
+				this.#confirm(choices.pop()!);
+				this.#undoTo(choices.pop()!);
+				mask = choices.pop()!;
+				position = choices.pop()!;
+				pc = choices.pop()!;
+				if (op[pc] === STRING_RETRY) stringLimit = choices.pop()!;
+
+				return budget11 === 0 ? undefined : spin16(budget11 - 1);
+			};
+			return unfold(() => spin16(64)).value;
 		}
 	}
 
@@ -753,26 +908,44 @@ export class Backtracker {
 	#confirm(length: number): void {
 		const path = this.#path;
 		const failed = this.#failed;
-		for (let index = length; index < path.length; index += 2) {
-			const key = path[index]!;
-			let page = failed.get(key);
-			if (page === undefined) {
-				if (failed.size >= this.#limits.memoPages) {
-					this.#resetMemo();
-					return;
-				}
-				page = this.#freePages.pop()?.fill(0) ?? new Uint8Array(PAGE_BYTES);
-				failed.set(key, page);
-			}
-			const bit = path[index + 1]!;
-			if (bit >= 0) {
-				page[bit >> 3]! |= 1 << (bit & 7);
-				this.#recorded++;
-			} else {
-				const first = ~bit >>> PAGE_SHIFT;
-				const last = ~bit & PAGE_MASK;
-				for (let i = first; i <= last; i++) page[i >> 3]! |= 1 << (i & 7);
-				this.#recorded += last - first + 1;
+		{
+			let index = length;
+			{
+				const walked1 = unfold(() => {
+					if (!(index < path.length)) return BREAK;
+					const key = path[index]!;
+					let page = failed.get(key);
+					if (page === undefined) {
+						if (failed.size >= this.#limits.memoPages) {
+							this.#resetMemo();
+							return returning(undefined);
+						}
+						page = this.#freePages.pop()?.fill(0) ?? new Uint8Array(PAGE_BYTES);
+						failed.set(key, page);
+					}
+					const bit = path[index + 1]!;
+					if (bit >= 0) {
+						page[bit >> 3]! |= 1 << (bit & 7);
+						this.#recorded++;
+					} else {
+						const first = ~bit >>> PAGE_SHIFT;
+						const last = ~bit & PAGE_MASK;
+						{
+							let i = first;
+							const spin17 = (budget17: number): Break | undefined => {
+								if (!(i <= last)) return BREAK;
+								page[i >> 3]! |= 1 << (i & 7);
+								i++;
+								return budget17 === 0 ? undefined : spin17(budget17 - 1);
+							};
+							unfold(() => spin17(64));
+						}
+						this.#recorded += last - first + 1;
+					}
+
+					index += 2;
+				});
+				if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 			}
 		}
 		if (path.length > length) path.length = length;
@@ -800,9 +973,9 @@ export class Backtracker {
 		}
 		const registers = this.#registers;
 		let key = `${reads}:${mask}`;
-		for (const group of this.#program.readGroups[reads]!) {
+		each(this.#program.readGroups[reads]!, group => {
 			key += `:${registers[2 * group]},${registers[2 * group + 1]},${registers[this.#pending + group]}`;
-		}
+		});
 		let id = this.#contexts.get(key);
 		if (id === undefined) {
 			id = this.#newContext();
@@ -822,10 +995,10 @@ export class Backtracker {
 	/** Drops every recorded failure; keys on the path would name contexts that no longer exist. */
 	#resetMemo(): void {
 		if (this.#failed.size > 0) {
-			for (const page of this.#failed.values()) {
-				if (this.#freePages.length >= PAGE_POOL) break;
+			firstKernel(this.#failed.values(), page => {
+				if (this.#freePages.length >= PAGE_POOL) return BREAK;
 				this.#freePages.push(page);
-			}
+			});
 			this.#failed.clear();
 		}
 		if (this.#nextContext > 1) {
@@ -842,22 +1015,40 @@ export class Backtracker {
 	#backreference(groups: number[], position: number, backward: boolean, ignoreCase: boolean): number {
 		const registers = this.#registers;
 		const text = this.#text!;
-		for (const group of groups) {
-			const start = registers[2 * group]!;
-			if (start < 0) continue;
-			const end = registers[2 * group + 1]!;
-			if (start === end) return 0;
-			if (ignoreCase && this.#pattern.unicode) return this.#foldedReference(text, start, end, position, backward);
-			const length = end - start;
-			const at = backward ? position - length : position;
-			if (at < 0 || at + length > text.length) return -1;
-			if (this.#pattern.unicode && insideSurrogatePair(text, backward ? at : at + length)) return -1;
-			for (let offset = 0; offset < length; offset++) {
-				const expected = text.charCodeAt(start + offset);
-				const actual = text.charCodeAt(at + offset);
-				if (expected !== actual && !(ignoreCase && caseFoldEquals(expected, actual))) return -1;
-			}
-			return length;
+		{
+			const walked3 = firstKernel(groups, (group): Returned<number> | undefined => {
+				const start = registers[2 * group]!;
+				if (start < 0) return;
+				const end = registers[2 * group + 1]!;
+				if (start === end) return returning(0);
+				if (ignoreCase && this.#pattern.unicode)
+					return returning(this.#foldedReference(text, start, end, position, backward));
+				const length = end - start;
+				const at = backward ? position - length : position;
+				if (at < 0 || at + length > text.length) return returning(-1);
+				if (this.#pattern.unicode && insideSurrogatePair(text, backward ? at : at + length)) return returning(-1);
+				{
+					let cursor7 = 0;
+					const spin18 = (offset: number, budget18: number): Returned<number> | Break | undefined => {
+						if (!(offset < length)) return BREAK;
+						const expected = text.charCodeAt(start + offset);
+						const actual = text.charCodeAt(at + offset);
+						if (expected !== actual && !(ignoreCase && caseFoldEquals(expected, actual))) return returning(-1);
+
+						if (budget18 === 0) {
+							cursor7 = offset + 1;
+							return;
+						}
+						return spin18(offset + 1, budget18 - 1);
+					};
+					{
+						const walked2 = unfold(() => spin18(cursor7, 64));
+						if (walked2 !== undefined && walked2 !== BREAK) return walked2;
+					}
+				}
+				return returning(length);
+			});
+			if (walked3) return walked3.value;
 		}
 		// A reference to a group that did not participate matches the empty string.
 		return 0;
@@ -868,21 +1059,39 @@ export class Backtracker {
 		if (insideSurrogatePair(text, position)) return -1;
 		let at = position;
 		if (backward) {
-			while (end > start) {
-				if (at === 0) return -1;
-				end -= insideSurrogatePair(text, end - 1) ? 2 : 1;
-				at -= insideSurrogatePair(text, at - 1) ? 2 : 1;
-				if (!unicodeCaseFoldEquals(text.codePointAt(end)!, text.codePointAt(at)!)) return -1;
+			{
+				const spin19 = (budget19: number): Returned<number> | Break | undefined => {
+					if (!(end > start)) return BREAK;
+					if (at === 0) return returning(-1);
+					end -= insideSurrogatePair(text, end - 1) ? 2 : 1;
+					at -= insideSurrogatePair(text, at - 1) ? 2 : 1;
+					if (!unicodeCaseFoldEquals(text.codePointAt(end)!, text.codePointAt(at)!)) return returning(-1);
+
+					return budget19 === 0 ? undefined : spin19(budget19 - 1);
+				};
+				{
+					const walked4 = unfold(() => spin19(64));
+					if (walked4 !== undefined && walked4 !== BREAK) return walked4.value;
+				}
 			}
 			return position - at;
 		}
-		while (start < end) {
-			if (at === text.length) return -1;
-			const expected = text.codePointAt(start)!;
-			const actual = text.codePointAt(at)!;
-			if (!unicodeCaseFoldEquals(expected, actual)) return -1;
-			start += expected > 0xffff ? 2 : 1;
-			at += actual > 0xffff ? 2 : 1;
+		{
+			const spin20 = (budget20: number): Returned<number> | Break | undefined => {
+				if (!(start < end)) return BREAK;
+				if (at === text.length) return returning(-1);
+				const expected = text.codePointAt(start)!;
+				const actual = text.codePointAt(at)!;
+				if (!unicodeCaseFoldEquals(expected, actual)) return returning(-1);
+				start += expected > 0xffff ? 2 : 1;
+				at += actual > 0xffff ? 2 : 1;
+
+				return budget20 === 0 ? undefined : spin20(budget20 - 1);
+			};
+			{
+				const walked5 = unfold(() => spin20(64));
+				if (walked5 !== undefined && walked5 !== BREAK) return walked5.value;
+			}
 		}
 		return at - position;
 	}
@@ -897,9 +1106,15 @@ export class Backtracker {
 		const undo = this.#undo;
 		if (undo.length <= length) return;
 		const registers = this.#registers;
-		while (undo.length > length) {
-			const value = undo.pop()!;
-			registers[undo.pop()!] = value;
+		{
+			const spin21 = (budget21: number): Break | undefined => {
+				if (!(undo.length > length)) return BREAK;
+				const value = undo.pop()!;
+				registers[undo.pop()!] = value;
+
+				return budget21 === 0 ? undefined : spin21(budget21 - 1);
+			};
+			unfold(() => spin21(64));
 		}
 		this.#version++;
 	}

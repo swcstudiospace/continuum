@@ -14,6 +14,14 @@ import {
 	SQUOTE,
 	VALID_ESCAPE_CHAR,
 } from "./json-lexer";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	first as firstKernel,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const U = 0x75;
 
@@ -24,8 +32,16 @@ const CONTROL_ESCAPES: readonly string[] = (() => {
 	e[0x0a] = "\\n";
 	e[0x0c] = "\\f";
 	e[0x0d] = "\\r";
-	for (let cp = 0; cp <= 0x1f; cp++) {
-		e[cp] ??= `\\u${cp.toString(16).padStart(4, "0")}`;
+	{
+		let cp = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(cp <= 0x1f)) return BREAK;
+			e[cp] ??= `\\u${cp.toString(16).padStart(4, "0")}`;
+
+			cp++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return e;
 })();
@@ -50,77 +66,96 @@ export function repairJson(json: string): string {
 	let inString = false;
 	let i = 0;
 
-	while (i < len) {
-		if (!inString) {
-			// Fast scan: skip to next quote.
-			while (i < len && json.charCodeAt(i) !== QUOTE) i++;
-			if (i >= len) break;
-			inString = true;
-			i++;
-			continue;
-		}
-
-		// Fast scan inside string: advance past chars that need no handling.
-		while (i < len) {
-			const cp = json.charCodeAt(i);
-			if (cp < 0x20 || cp === QUOTE || cp === BACKSLASH) break;
-			i++;
-		}
-		if (i >= len) break;
-
-		const cp = json.charCodeAt(i);
-
-		if (cp === QUOTE) {
-			inString = false;
-			i++;
-			continue;
-		}
-
-		if (cp === BACKSLASH) {
-			// Need at least one char after the backslash; treat EOI as invalid escape.
-			if (i + 1 >= len) {
-				parts.push(json.slice(lastEmit, i), "\\\\");
-				lastEmit = i + 1;
-				i++;
-				continue;
-			}
-
-			const nextCp = json.charCodeAt(i + 1);
-
-			if (nextCp === U) {
-				// Need full \uXXXX, all four digits, all hex.
-				if (
-					i + 5 < len &&
-					isHexDigit(json.charCodeAt(i + 2)) &&
-					isHexDigit(json.charCodeAt(i + 3)) &&
-					isHexDigit(json.charCodeAt(i + 4)) &&
-					isHexDigit(json.charCodeAt(i + 5))
-				) {
-					i += 6;
-					continue;
+	{
+		const spin4 = (budget2: number): Break | undefined => {
+			if (!(i < len)) return BREAK;
+			if (!inString) {
+				// Fast scan: skip to next quote.
+				{
+					const spin2 = (budget3: number): Break | undefined => {
+						if (!(i < len && json.charCodeAt(i) !== QUOTE)) return BREAK;
+						i++;
+						return budget3 === 0 ? undefined : spin2(budget3 - 1);
+					};
+					unfold(() => spin2(64));
 				}
-				// Truncated or non-hex \u — escape the backslash, re-process the rest.
+				if (i >= len) return BREAK;
+				inString = true;
+				i++;
+				return budget2 === 0 ? undefined : spin4(budget2 - 1);
+			}
+
+			// Fast scan inside string: advance past chars that need no handling.
+			{
+				const spin3 = (budget4: number): Break | undefined => {
+					if (!(i < len)) return BREAK;
+					const cp = json.charCodeAt(i);
+					if (cp < 0x20 || cp === QUOTE || cp === BACKSLASH) return BREAK;
+					i++;
+
+					return budget4 === 0 ? undefined : spin3(budget4 - 1);
+				};
+				unfold(() => spin3(64));
+			}
+			if (i >= len) return BREAK;
+
+			const cp = json.charCodeAt(i);
+
+			if (cp === QUOTE) {
+				inString = false;
+				i++;
+				return budget2 === 0 ? undefined : spin4(budget2 - 1);
+			}
+
+			if (cp === BACKSLASH) {
+				// Need at least one char after the backslash; treat EOI as invalid escape.
+				if (i + 1 >= len) {
+					parts.push(json.slice(lastEmit, i), "\\\\");
+					lastEmit = i + 1;
+					i++;
+					return budget2 === 0 ? undefined : spin4(budget2 - 1);
+				}
+
+				const nextCp = json.charCodeAt(i + 1);
+
+				if (nextCp === U) {
+					// Need full \uXXXX, all four digits, all hex.
+					if (
+						i + 5 < len &&
+						isHexDigit(json.charCodeAt(i + 2)) &&
+						isHexDigit(json.charCodeAt(i + 3)) &&
+						isHexDigit(json.charCodeAt(i + 4)) &&
+						isHexDigit(json.charCodeAt(i + 5))
+					) {
+						i += 6;
+						return budget2 === 0 ? undefined : spin4(budget2 - 1);
+					}
+					// Truncated or non-hex \u — escape the backslash, re-process the rest.
+					parts.push(json.slice(lastEmit, i), "\\\\");
+					lastEmit = i + 1;
+					i++;
+					return budget2 === 0 ? undefined : spin4(budget2 - 1);
+				}
+
+				if (nextCp < 128 && VALID_ESCAPE_CHAR[nextCp] === 1) {
+					i += 2;
+					return budget2 === 0 ? undefined : spin4(budget2 - 1);
+				}
+
 				parts.push(json.slice(lastEmit, i), "\\\\");
 				lastEmit = i + 1;
 				i++;
-				continue;
+				return budget2 === 0 ? undefined : spin4(budget2 - 1);
 			}
 
-			if (nextCp < 128 && VALID_ESCAPE_CHAR[nextCp] === 1) {
-				i += 2;
-				continue;
-			}
-
-			parts.push(json.slice(lastEmit, i), "\\\\");
+			// Control character (cp < 0x20).
+			parts.push(json.slice(lastEmit, i), CONTROL_ESCAPES[cp]);
 			lastEmit = i + 1;
 			i++;
-			continue;
-		}
 
-		// Control character (cp < 0x20).
-		parts.push(json.slice(lastEmit, i), CONTROL_ESCAPES[cp]);
-		lastEmit = i + 1;
-		i++;
+			return budget2 === 0 ? undefined : spin4(budget2 - 1);
+		};
+		unfold(() => spin4(64));
 	}
 
 	if (!parts.length) return json;
@@ -160,9 +195,15 @@ class RelaxedJson {
 		if (value === INCOMPLETE) return undefined;
 		lex.ws();
 		// Weak models close a complete value twice (`{"a":{}}}`); stray closers carry no content.
-		while (lex.peek() === RBRACE || lex.peek() === RBRACKET) {
-			lex.pos++;
-			lex.ws();
+		{
+			const spin5 = (budget5: number): Break | undefined => {
+				if (!(lex.peek() === RBRACE || lex.peek() === RBRACKET)) return BREAK;
+				lex.pos++;
+				lex.ws();
+
+				return budget5 === 0 ? undefined : spin5(budget5 - 1);
+			};
+			unfold(() => spin5(64));
 		}
 		if (!this.#partial && !lex.atEnd) {
 			throw new SyntaxError(`Unexpected trailing characters at position ${lex.pos}`);
@@ -196,58 +237,61 @@ class RelaxedJson {
 		const lex = this.#lex;
 		lex.pos++; // consume {
 		const out: Record<string, unknown> = {};
-		for (;;) {
-			lex.ws();
-			if (lex.atEnd) {
-				if (this.#partial) return out;
-				throw new SyntaxError("Unterminated object");
-			}
-			const c = lex.peek();
-			if (c === RBRACE) {
-				lex.pos++;
-				return out;
-			}
-			if (c === COMMA) {
-				// Tolerate leading / doubled / trailing commas.
-				lex.pos++;
-				continue;
-			}
-			const key = this.#key();
-			lex.ws();
-			if (lex.peek() === COLON) {
-				lex.pos++;
-			} else if (this.#partial) {
-				return out;
-			} else {
-				throw new SyntaxError("Expected ':' in object");
-			}
-			lex.ws();
-			if (lex.atEnd) {
-				if (this.#partial) return out;
-				throw new SyntaxError("Expected value after ':'");
-			}
-			const value = this.#value(true);
-			if (value === INCOMPLETE) return out;
-			// A decoded __proto__ key must become an own property, not invoke
-			// the legacy prototype setter on the result object (same guard as
-			// schema/normalize.ts and validation.ts).
-			if (key === "__proto__") {
-				Object.defineProperty(out, key, { value, enumerable: true, writable: true, configurable: true });
-			} else {
-				out[key] = value;
-			}
-			lex.ws();
-			const d = lex.peek();
-			if (d === COMMA) {
-				lex.pos++;
-				continue;
-			}
-			if (d === RBRACE) {
-				lex.pos++;
-				return out;
-			}
-			if (this.#partial) return out;
-			throw new SyntaxError("Expected ',' or '}' in object");
+		{
+			const spin6 = (budget6: number): Returned<Record<string, unknown>> | undefined => {
+				lex.ws();
+				if (lex.atEnd) {
+					if (this.#partial) return returning(out);
+					throw new SyntaxError("Unterminated object");
+				}
+				const c = lex.peek();
+				if (c === RBRACE) {
+					lex.pos++;
+					return returning(out);
+				}
+				if (c === COMMA) {
+					// Tolerate leading / doubled / trailing commas.
+					lex.pos++;
+					return budget6 === 0 ? undefined : spin6(budget6 - 1);
+				}
+				const key = this.#key();
+				lex.ws();
+				if (lex.peek() === COLON) {
+					lex.pos++;
+				} else if (this.#partial) {
+					return returning(out);
+				} else {
+					throw new SyntaxError("Expected ':' in object");
+				}
+				lex.ws();
+				if (lex.atEnd) {
+					if (this.#partial) return returning(out);
+					throw new SyntaxError("Expected value after ':'");
+				}
+				const value = this.#value(true);
+				if (value === INCOMPLETE) return returning(out);
+				// A decoded __proto__ key must become an own property, not invoke
+				// the legacy prototype setter on the result object (same guard as
+				// schema/normalize.ts and validation.ts).
+				if (key === "__proto__") {
+					Object.defineProperty(out, key, { value, enumerable: true, writable: true, configurable: true });
+				} else {
+					out[key] = value;
+				}
+				lex.ws();
+				const d = lex.peek();
+				if (d === COMMA) {
+					lex.pos++;
+					return budget6 === 0 ? undefined : spin6(budget6 - 1);
+				}
+				if (d === RBRACE) {
+					lex.pos++;
+					return returning(out);
+				}
+				if (this.#partial) return returning(out);
+				throw new SyntaxError("Expected ',' or '}' in object");
+			};
+			return unfold(() => spin6(64)).value;
 		}
 	}
 
@@ -255,36 +299,39 @@ class RelaxedJson {
 		const lex = this.#lex;
 		lex.pos++; // consume [
 		const out: unknown[] = [];
-		for (;;) {
-			lex.ws();
-			if (lex.atEnd) {
-				if (this.#partial) return out;
-				throw new SyntaxError("Unterminated array");
-			}
-			const c = lex.peek();
-			if (c === RBRACKET) {
-				lex.pos++;
-				return out;
-			}
-			if (c === COMMA) {
-				lex.pos++;
-				continue;
-			}
-			const value = this.#value(true);
-			if (value === INCOMPLETE) return out;
-			out.push(value);
-			lex.ws();
-			const d = lex.peek();
-			if (d === COMMA) {
-				lex.pos++;
-				continue;
-			}
-			if (d === RBRACKET) {
-				lex.pos++;
-				return out;
-			}
-			if (this.#partial) return out;
-			throw new SyntaxError("Expected ',' or ']' in array");
+		{
+			const spin7 = (budget7: number): Returned<unknown[]> | undefined => {
+				lex.ws();
+				if (lex.atEnd) {
+					if (this.#partial) return returning(out);
+					throw new SyntaxError("Unterminated array");
+				}
+				const c = lex.peek();
+				if (c === RBRACKET) {
+					lex.pos++;
+					return returning(out);
+				}
+				if (c === COMMA) {
+					lex.pos++;
+					return budget7 === 0 ? undefined : spin7(budget7 - 1);
+				}
+				const value = this.#value(true);
+				if (value === INCOMPLETE) return returning(out);
+				out.push(value);
+				lex.ws();
+				const d = lex.peek();
+				if (d === COMMA) {
+					lex.pos++;
+					return budget7 === 0 ? undefined : spin7(budget7 - 1);
+				}
+				if (d === RBRACKET) {
+					lex.pos++;
+					return returning(out);
+				}
+				if (this.#partial) return returning(out);
+				throw new SyntaxError("Expected ',' or ']' in array");
+			};
+			return unfold(() => spin7(64)).value;
 		}
 	}
 
@@ -338,11 +385,25 @@ export function parseStreamingJson<T = Record<string, unknown>>(partialJson: str
 
 /** True when the last non-whitespace character is `}` or `]`. */
 function canCloseContainer(text: string): boolean {
-	for (let i = text.length - 1; i >= 0; i--) {
-		const code = text.charCodeAt(i);
-		// JSON whitespace: space, \t, \n, \r
-		if (code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d) continue;
-		return code === 0x7d || code === 0x5d;
+	{
+		let cursor = text.length - 1;
+		const spin8 = (i: number, budget8: number): Returned<boolean> | Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			const code = text.charCodeAt(i);
+			// JSON whitespace: space, \t, \n, \r
+			if (code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d) {
+				if (budget8 === 0) {
+					cursor = i - 1;
+					return;
+				}
+				return spin8(i - 1, budget8 - 1);
+			}
+			return returning(code === 0x7d || code === 0x5d);
+		};
+		{
+			const walked = unfold(() => spin8(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return false;
 }
@@ -435,33 +496,53 @@ export function classifyJsonPrefix(text: string): JsonPrefixState {
 	let i = 0;
 	// Container stack: true = object, false = array.
 	const stack: boolean[] = [];
-	let expect = JsonExpect.Value;
+	let expect = JsonExpect.Value as JsonExpect;
 
 	/** Consume a string starting at the opening quote. 1 = ok, 0 = prefix, -1 = invalid. */
 	const scanString = (): 1 | 0 | -1 => {
 		i++; // opening quote
-		while (i < n) {
-			const c = text.charCodeAt(i);
-			if (c === QUOTE) {
-				i++;
-				return 1;
-			}
-			if (c === BACKSLASH) {
-				i++;
-				if (i >= n) return 0;
-				const e = text.charCodeAt(i);
-				if (e >= 128 || !VALID_ESCAPE_CHAR[e]) return -1;
-				i++;
-				if (e === U) {
-					for (let k = 0; k < 4; k++, i++) {
-						if (i >= n) return 0;
-						if (!isHexDigit(text.charCodeAt(i))) return -1;
-					}
+		{
+			const spin10 = (budget9: number): Returned<1 | 0 | -1> | Break | undefined => {
+				if (!(i < n)) return BREAK;
+				const c = text.charCodeAt(i);
+				if (c === QUOTE) {
+					i++;
+					return returning(1);
 				}
-				continue;
+				if (c === BACKSLASH) {
+					i++;
+					if (i >= n) return returning(0);
+					const e = text.charCodeAt(i);
+					if (e >= 128 || !VALID_ESCAPE_CHAR[e]) return returning(-1);
+					i++;
+					if (e === U) {
+						{
+							let k = 0;
+							const spin9 = (budget10: number): Returned<1 | 0 | -1> | Break | undefined => {
+								if (!(k < 4)) return BREAK;
+								if (i >= n) return returning(0);
+								if (!isHexDigit(text.charCodeAt(i))) return returning(-1);
+
+								(k++, i++);
+								return budget10 === 0 ? undefined : spin9(budget10 - 1);
+							};
+							{
+								const walked1 = unfold(() => spin9(64));
+								if (walked1 !== undefined && walked1 !== BREAK) return walked1;
+							}
+						}
+					}
+					return budget9 === 0 ? undefined : spin10(budget9 - 1);
+				}
+				if (c < 0x20) return returning(-1); // raw control char: strict JSON forbids it
+				i++;
+
+				return budget9 === 0 ? undefined : spin10(budget9 - 1);
+			};
+			{
+				const walked2 = unfold(() => spin10(64));
+				if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
 			}
-			if (c < 0x20) return -1; // raw control char: strict JSON forbids it
-			i++;
 		}
 		return 0;
 	};
@@ -474,7 +555,14 @@ export function classifyJsonPrefix(text: string): JsonPrefixState {
 		if (c === 0x30) {
 			i++; // 0: no further integer digits allowed
 		} else if (c >= 0x31 && c <= 0x39) {
-			while (i < n && text.charCodeAt(i) >= 0x30 && text.charCodeAt(i) <= 0x39) i++;
+			{
+				const spin11 = (budget11: number): Break | undefined => {
+					if (!(i < n && text.charCodeAt(i) >= 0x30 && text.charCodeAt(i) <= 0x39)) return BREAK;
+					i++;
+					return budget11 === 0 ? undefined : spin11(budget11 - 1);
+				};
+				unfold(() => spin11(64));
+			}
 		} else {
 			return -1;
 		}
@@ -482,7 +570,14 @@ export function classifyJsonPrefix(text: string): JsonPrefixState {
 			i++; // .
 			if (i >= n) return 0;
 			if (text.charCodeAt(i) < 0x30 || text.charCodeAt(i) > 0x39) return -1;
-			while (i < n && text.charCodeAt(i) >= 0x30 && text.charCodeAt(i) <= 0x39) i++;
+			{
+				const spin12 = (budget12: number): Break | undefined => {
+					if (!(i < n && text.charCodeAt(i) >= 0x30 && text.charCodeAt(i) <= 0x39)) return BREAK;
+					i++;
+					return budget12 === 0 ? undefined : spin12(budget12 - 1);
+				};
+				unfold(() => spin12(64));
+			}
 		}
 		c = i < n ? text.charCodeAt(i) : 0;
 		if (c === 0x65 || c === 0x45) {
@@ -490,19 +585,29 @@ export function classifyJsonPrefix(text: string): JsonPrefixState {
 			if (i < n && (text.charCodeAt(i) === 0x2b || text.charCodeAt(i) === 0x2d)) i++;
 			if (i >= n) return 0;
 			if (text.charCodeAt(i) < 0x30 || text.charCodeAt(i) > 0x39) return -1;
-			while (i < n && text.charCodeAt(i) >= 0x30 && text.charCodeAt(i) <= 0x39) i++;
+			{
+				const spin13 = (budget13: number): Break | undefined => {
+					if (!(i < n && text.charCodeAt(i) >= 0x30 && text.charCodeAt(i) <= 0x39)) return BREAK;
+					i++;
+					return budget13 === 0 ? undefined : spin13(budget13 - 1);
+				};
+				unfold(() => spin13(64));
+			}
 		}
 		return 1;
 	};
 
 	/** Consume `true`/`false`/`null`. 1 = done, 0 = prefix, -1 = invalid. */
 	const scanKeyword = (): 1 | 0 | -1 => {
-		for (const word of ["true", "false", "null"] as const) {
-			if (word.charCodeAt(0) !== text.charCodeAt(i)) continue;
-			const available = Math.min(word.length, n - i);
-			if (!word.startsWith(text.slice(i, i + available))) return -1;
-			i += available;
-			return available === word.length ? 1 : 0;
+		{
+			const walked3 = firstKernel(["true", "false", "null"] as const, (word): Returned<1 | 0 | -1> | undefined => {
+				if (word.charCodeAt(0) !== text.charCodeAt(i)) return;
+				const available = Math.min(word.length, n - i);
+				if (!word.startsWith(text.slice(i, i + available))) return returning(-1);
+				i += available;
+				return returning(available === word.length ? 1 : 0);
+			});
+			if (walked3) return walked3.value;
 		}
 		return -1;
 	};
@@ -515,87 +620,96 @@ export function classifyJsonPrefix(text: string): JsonPrefixState {
 				? JsonExpect.ObjCommaOrEnd
 				: JsonExpect.ArrCommaOrEnd;
 
-	while (i < n) {
-		const c = text.charCodeAt(i);
-		if (isWhitespace(c)) {
-			i++;
-			continue;
-		}
-		switch (expect) {
-			case JsonExpect.Value:
-			case JsonExpect.ArrValueOrEnd: {
-				if (c === 0x5d && expect === JsonExpect.ArrValueOrEnd) {
-					stack.pop();
-					i++;
-					expect = valueDone();
-					break;
-				}
-				if (c === 0x7b) {
-					stack.push(true);
-					i++;
-					expect = JsonExpect.ObjKeyOrEnd;
-					break;
-				}
-				if (c === 0x5b) {
-					stack.push(false);
-					i++;
-					expect = JsonExpect.ArrValueOrEnd;
-					break;
-				}
-				let r: 1 | 0 | -1;
-				if (c === QUOTE) r = scanString();
-				else if (c === 0x2d || (c >= 0x30 && c <= 0x39)) r = scanNumber();
-				else if (c === 0x74 || c === 0x66 || c === 0x6e) r = scanKeyword();
-				else return "invalid";
-				if (r === -1) return "invalid";
-				if (r === 0) return "prefix";
-				expect = valueDone();
-				break;
+	{
+		const spin14 = (budget14: number): Returned<JsonPrefixState> | Break | undefined => {
+			if (!(i < n)) return BREAK;
+			const c = text.charCodeAt(i);
+			if (isWhitespace(c)) {
+				i++;
+				return budget14 === 0 ? undefined : spin14(budget14 - 1);
 			}
-			case JsonExpect.ObjKeyOrEnd:
-			case JsonExpect.ObjKey: {
-				if (c === 0x7d && expect === JsonExpect.ObjKeyOrEnd) {
-					stack.pop();
-					i++;
+			switch (expect) {
+				case JsonExpect.Value:
+				case JsonExpect.ArrValueOrEnd: {
+					if (c === 0x5d && expect === JsonExpect.ArrValueOrEnd) {
+						stack.pop();
+						i++;
+						expect = valueDone();
+						break;
+					}
+					if (c === 0x7b) {
+						stack.push(true);
+						i++;
+						expect = JsonExpect.ObjKeyOrEnd;
+						break;
+					}
+					if (c === 0x5b) {
+						stack.push(false);
+						i++;
+						expect = JsonExpect.ArrValueOrEnd;
+						break;
+					}
+					let r: 1 | 0 | -1;
+					if (c === QUOTE) r = scanString();
+					else if (c === 0x2d || (c >= 0x30 && c <= 0x39)) r = scanNumber();
+					else if (c === 0x74 || c === 0x66 || c === 0x6e) r = scanKeyword();
+					else return returning("invalid");
+					if (r === -1) return returning("invalid");
+					if (r === 0) return returning("prefix");
 					expect = valueDone();
 					break;
 				}
-				if (c !== QUOTE) return "invalid";
-				const r = scanString();
-				if (r === -1) return "invalid";
-				if (r === 0) return "prefix";
-				expect = JsonExpect.ObjColon;
-				break;
+				case JsonExpect.ObjKeyOrEnd:
+				case JsonExpect.ObjKey: {
+					if (c === 0x7d && expect === JsonExpect.ObjKeyOrEnd) {
+						stack.pop();
+						i++;
+						expect = valueDone();
+						break;
+					}
+					if (c !== QUOTE) return returning("invalid");
+					const r = scanString();
+					if (r === -1) return returning("invalid");
+					if (r === 0) return returning("prefix");
+					expect = JsonExpect.ObjColon;
+					break;
+				}
+				case JsonExpect.ObjColon:
+					if (c !== 0x3a) return returning("invalid");
+					i++;
+					expect = JsonExpect.Value;
+					break;
+				case JsonExpect.ObjCommaOrEnd:
+					if (c === 0x7d) {
+						stack.pop();
+						i++;
+						expect = valueDone();
+						break;
+					}
+					if (c !== 0x2c) return returning("invalid");
+					i++;
+					expect = JsonExpect.ObjKey;
+					break;
+				case JsonExpect.ArrCommaOrEnd:
+					if (c === 0x5d) {
+						stack.pop();
+						i++;
+						expect = valueDone();
+						break;
+					}
+					if (c !== 0x2c) return returning("invalid");
+					i++;
+					expect = JsonExpect.Value;
+					break;
+				case JsonExpect.End:
+					return returning("invalid"); // trailing non-whitespace after a complete value
 			}
-			case JsonExpect.ObjColon:
-				if (c !== 0x3a) return "invalid";
-				i++;
-				expect = JsonExpect.Value;
-				break;
-			case JsonExpect.ObjCommaOrEnd:
-				if (c === 0x7d) {
-					stack.pop();
-					i++;
-					expect = valueDone();
-					break;
-				}
-				if (c !== 0x2c) return "invalid";
-				i++;
-				expect = JsonExpect.ObjKey;
-				break;
-			case JsonExpect.ArrCommaOrEnd:
-				if (c === 0x5d) {
-					stack.pop();
-					i++;
-					expect = valueDone();
-					break;
-				}
-				if (c !== 0x2c) return "invalid";
-				i++;
-				expect = JsonExpect.Value;
-				break;
-			case JsonExpect.End:
-				return "invalid"; // trailing non-whitespace after a complete value
+
+			return budget14 === 0 ? undefined : spin14(budget14 - 1);
+		};
+		{
+			const walked4 = unfold(() => spin14(64));
+			if (walked4 !== undefined && walked4 !== BREAK) return walked4.value;
 		}
 	}
 	return expect === JsonExpect.End ? "complete" : "prefix";

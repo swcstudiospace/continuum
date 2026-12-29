@@ -1,6 +1,7 @@
 /** Behavior-compatible reimplementation of chalk's used surface. */
 
 import { hexToRgb } from "./color";
+import { type Break, BREAK, each, forInKeys, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** ANSI color capability level. */
 export type ColorLevel = 0 | 1 | 2 | 3;
@@ -221,12 +222,29 @@ function applyStyles(input: string, styles: readonly Style[]): string {
 	let output = input;
 	let opening = "";
 	let closing = "";
-	for (let index = styles.length - 1; index >= 0; index--) {
-		const style = styles[index];
-		if (!style) continue;
-		if (output.includes(style.close)) output = output.split(style.close).join(style.close + style.open);
-		opening = style.open + opening;
-		closing += style.close;
+	{
+		let cursor = styles.length - 1;
+		const spin = (index: number, budget: number): Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const style = styles[index];
+			if (!style) {
+				if (budget === 0) {
+					cursor = index - 1;
+					return;
+				}
+				return spin(index - 1, budget - 1);
+			}
+			if (output.includes(style.close)) output = output.split(style.close).join(style.close + style.open);
+			opening = style.open + opening;
+			closing += style.close;
+
+			if (budget === 0) {
+				cursor = index - 1;
+				return;
+			}
+			return spin(index - 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	if (output.includes("\n")) output = output.replace(/\r?\n/g, match => `${closing}${match}${opening}`);
 	return opening + output + closing;
@@ -266,10 +284,10 @@ Object.defineProperty(builderPrototype, "level", {
 		this[BUILDER_CONTEXT].level = level;
 	},
 });
-for (const name in STYLES) {
+each(forInKeys(STYLES), name => {
 	const style = STYLES[name];
 	if (style) defineStyleGetter(builderPrototype, name, style);
-}
+});
 defineStyleGetter(builderPrototype, "grey", STYLES.gray!);
 defineStyleGetter(builderPrototype, "bgGray", STYLES.bgBlackBright!);
 defineStyleGetter(builderPrototype, "bgGrey", STYLES.bgBlackBright!);
@@ -296,9 +314,20 @@ Object.defineProperty(builderPrototype, "hex", {
 function createBuilder(context: ChalkContext, styles: readonly Style[]): ChalkInstance {
 	const builder = ((...values: unknown[]) => {
 		let text = "";
-		for (let index = 0; index < values.length; index++) {
-			if (index > 0) text += " ";
-			text += String(values[index]);
+		{
+			let cursor2 = 0;
+			const spin2 = (index: number, budget2: number): Break | undefined => {
+				if (!(index < values.length)) return BREAK;
+				if (index > 0) text += " ";
+				text += String(values[index]);
+
+				if (budget2 === 0) {
+					cursor2 = index + 1;
+					return;
+				}
+				return spin2(index + 1, budget2 - 1);
+			};
+			unfold(() => spin2(cursor2, 64));
 		}
 		if (text.length === 0 || styles.length === 0 || activeLevel(context) === 0) return text;
 		return applyStyles(text, styles);
