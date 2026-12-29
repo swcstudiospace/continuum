@@ -12,6 +12,7 @@ import { completeSideRequest, type SideRequestOptions } from "../session/side-re
 import type { JobWidgetSourceSample } from "./runtime";
 import { JOB_WIDGET_SPEC_SCHEMA, type JobWidgetSpec } from "./spec";
 import type { JobWidgetBrief } from "./types";
+import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
 
 /** What the author is asked to write a spec for. */
 export interface JobWidgetAuthorRequest {
@@ -53,10 +54,10 @@ const CREDENTIAL_REGEXES = CREDENTIAL_PATTERNS.map(pattern => ({
  */
 export function redactWidgetSample(text: string, obfuscate?: (text: string) => string): string {
 	let out = obfuscate ? obfuscate(text) : text;
-	for (const { name, regex } of CREDENTIAL_REGEXES) {
+	each(CREDENTIAL_REGEXES, ({ name, regex }) => {
 		regex.lastIndex = 0;
 		if (regex.test(out)) out = out.replace(regex, `[${name} redacted]`);
-	}
+	});
 	return out;
 }
 
@@ -91,19 +92,19 @@ export function buildPromptSources(
 			const out: string[] = [];
 			const shapes = new Map<string, number>();
 			let used = 0;
-			for (const line of lines) {
+			first(lines, line => {
 				const trimmed = line.trimStart();
-				if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) continue;
+				if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) return;
 				const shape = trimmed.replace(/\d+/g, "0").replace(/\s+/g, " ");
 				const repeats = shapes.get(shape) ?? 0;
-				if (repeats >= MAX_SHAPE_REPEATS) continue;
+				if (repeats >= MAX_SHAPE_REPEATS) return;
 				shapes.set(shape, repeats + 1);
 				const sample = truncate(redact(line), MAX_SAMPLE_LINE_CHARS);
 				const bytes = Buffer.byteLength(sample) + 1;
-				if (used + bytes > limit) break;
+				if (used + bytes > limit) return BREAK;
 				used += bytes;
 				out.push(sample);
-			}
+			});
 			budget -= used;
 			return out;
 		};

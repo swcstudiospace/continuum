@@ -31,6 +31,16 @@ import {
 	ruleReadsSource,
 } from "./spec";
 import { type JobTextSource, TOOL_CALL_MARK, TOOLS_SOURCE_ID } from "./types";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Longest line kept; longer lines are cut. */
 export const MAX_LINE_CHARS = 4096;
@@ -160,7 +170,14 @@ function pushMatch(
 		series.recent.push({ t, n: 1 });
 		const horizon = t - RATE_WINDOW_MS;
 		let stale = 0;
-		while (stale < series.recent.length && series.recent[stale].t < horizon) stale += 1;
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(stale < series.recent.length && series.recent[stale].t < horizon)) return BREAK;
+				stale += 1;
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
+		}
 		if (stale > 0) series.recent.splice(0, stale);
 	}
 	if (value !== undefined) {
@@ -199,7 +216,9 @@ export function aggregateSeries(
 	if (agg === "rate") {
 		const horizon = now - RATE_WINDOW_MS;
 		let inWindow = 0;
-		for (const bucket of series.recent) if (bucket.t >= horizon) inWindow += bucket.n;
+		each(series.recent, bucket => {
+			if (bucket.t >= horizon) inWindow += bucket.n;
+		});
 		return inWindow / (rateWindowMs(now, startTime) / 1000);
 	}
 	if (series.values === 0) return undefined;
@@ -228,12 +247,35 @@ export function aggregateSeries(
 export function downsample(ring: readonly { t: number; v: number }[], points: number): { t: number; v: number }[] {
 	if (ring.length <= points) return ring.slice();
 	const out: { t: number; v: number }[] = [];
-	for (let bucket = 0; bucket < points; bucket++) {
-		const from = Math.floor((bucket * ring.length) / points);
-		const to = Math.floor(((bucket + 1) * ring.length) / points);
-		let sum = 0;
-		for (let index = from; index < to; index++) sum += ring[index].v;
-		out.push({ t: ring[to - 1].t, v: sum / (to - from) });
+	{
+		let cursor = 0;
+		const spin3 = (bucket: number, budget2: number): Break | undefined => {
+			if (!(bucket < points)) return BREAK;
+			const from = Math.floor((bucket * ring.length) / points);
+			const to = Math.floor(((bucket + 1) * ring.length) / points);
+			let sum = 0;
+			{
+				let cursor2 = from;
+				const spin2 = (index: number, budget3: number): Break | undefined => {
+					if (!(index < to)) return BREAK;
+					sum += ring[index].v;
+					if (budget3 === 0) {
+						cursor2 = index + 1;
+						return;
+					}
+					return spin2(index + 1, budget3 - 1);
+				};
+				unfold(() => spin2(cursor2, 64));
+			}
+			out.push({ t: ring[to - 1].t, v: sum / (to - from) });
+
+			if (budget2 === 0) {
+				cursor = bucket + 1;
+				return;
+			}
+			return spin3(bucket + 1, budget2 - 1);
+		};
+		unfold(() => spin3(cursor, 64));
 	}
 	return out;
 }
@@ -355,13 +397,15 @@ export class JobWidgetRuntime {
 		readonly startTime: number,
 		readonly now: () => number = Date.now,
 	) {
-		for (const rule of spec?.rules ?? []) {
-			if (rule.key === undefined) continue;
-			for (const { field } of ruleFields(rule)) this.#keyLimits.set(field, MAX_GRID_ITEMS);
-		}
-		for (const block of spec?.blocks ?? []) {
+		each(spec?.rules ?? [], rule => {
+			if (rule.key === undefined) return;
+			each(ruleFields(rule), ({ field }) => {
+				this.#keyLimits.set(field, MAX_GRID_ITEMS);
+			});
+		});
+		each(spec?.blocks ?? [], block => {
 			if (block.kind === "bars" && this.#keyLimits.has(block.field)) this.#keyLimits.set(block.field, MAX_BAR_ITEMS);
-		}
+		});
 	}
 
 	/** Lines seen since the last match on a source some rule reads. */
@@ -377,7 +421,9 @@ export class JobWidgetRuntime {
 	/** Non-empty lines read across every source. */
 	get totalLines(): number {
 		let total = 0;
-		for (const stats of this.#stats.values()) total += stats.lines;
+		each(this.#stats.values(), stats => {
+			total += stats.lines;
+		});
 		return total;
 	}
 
@@ -396,28 +442,28 @@ export class JobWidgetRuntime {
 		const spec = this.spec;
 		if (!spec) return [];
 		const problems: string[] = [];
-		for (const [index, tools] of this.#ruleTools) {
-			if (tools.size < 2) continue;
+		each(this.#ruleTools, ([index, tools]) => {
+			if (tools.size < 2) return;
 			problems.push(
 				`rules[${index}]: matches lines in the results of ${[...tools].join(", ")}, which mix file contents, search hits and command output; match only the literal text of the lines one command prints about its progress`,
 			);
-		}
-		for (const [field, limit] of this.#keyLimits) {
+		});
+		each(this.#keyLimits, ([field, limit]) => {
 			const keys = this.#fields.get(field)?.keys.size ?? 0;
-			if (keys <= limit) continue;
+			if (keys <= limit) return;
 			problems.push(
 				`field "${field}": split into ${keys} keys, more than the ${limit} it may draw; its key group captures words of lines that carry no data, so anchor the rule on the literal text of the lines that do`,
 			);
-		}
+		});
 		spec.blocks.forEach((block, index) => {
 			if (block.kind !== "grid") return;
 			const keys = this.#fields.get(block.field)?.keys;
 			if (!keys) return;
 			const unnamed: string[] = [];
-			for (const series of keys.values()) {
+			each(keys.values(), series => {
 				const text = cellText(series);
 				if (gridTone(block.tones, text) === undefined) unnamed.push(text);
-			}
+			});
 			if (unnamed.length * 2 <= keys.size) return;
 			const examples = unnamed.slice(0, 3).map(text => `"${truncate(text, 24)}"`);
 			problems.push(
@@ -431,7 +477,7 @@ export class JobWidgetRuntime {
 	ingest(sources: readonly JobTextSource[], flush: boolean): boolean {
 		const t = this.now();
 		let changed = false;
-		for (const source of sources) {
+		each(sources, source => {
 			let reader = this.#readers.get(source.id);
 			if (!reader || reader.source !== source) {
 				reader = new SourceLineReader(source);
@@ -453,11 +499,11 @@ export class JobWidgetRuntime {
 				this.#stats.set(source.id, stats);
 			}
 			stats.size = end;
-			if (lines.length === 0) continue;
+			if (lines.length === 0) return;
 			changed = true;
 			this.#recordLines(stats, lines, t);
 			this.#matchLines(source.id, lines, t);
-		}
+		});
 		return changed;
 	}
 
@@ -465,18 +511,46 @@ export class JobWidgetRuntime {
 		let fresh = 0;
 		// Lines before `tailFrom` filled the head; the tail only needs the newest non-empty ones.
 		let tailFrom = 0;
-		for (let index = 0; index < lines.length; index++) {
-			if (lines[index].trim().length === 0) continue;
-			fresh += 1;
-			if (stats.head.length < SAMPLE_HEAD_LINES) {
-				stats.head.push(lines[index]);
-				tailFrom = index + 1;
-			}
+		{
+			let cursor3 = 0;
+			const spin4 = (index: number, budget4: number): Break | undefined => {
+				if (!(index < lines.length)) return BREAK;
+				if (lines[index].trim().length === 0) {
+					if (budget4 === 0) {
+						cursor3 = index + 1;
+						return;
+					}
+					return spin4(index + 1, budget4 - 1);
+				}
+				fresh += 1;
+				if (stats.head.length < SAMPLE_HEAD_LINES) {
+					stats.head.push(lines[index]);
+					tailFrom = index + 1;
+				}
+
+				if (budget4 === 0) {
+					cursor3 = index + 1;
+					return;
+				}
+				return spin4(index + 1, budget4 - 1);
+			};
+			unfold(() => spin4(cursor3, 64));
 		}
 		if (fresh === 0) return;
 		const newest: string[] = [];
-		for (let index = lines.length - 1; index >= tailFrom && newest.length < SAMPLE_TAIL_LINES; index--) {
-			if (lines[index].trim().length > 0) newest.push(lines[index]);
+		{
+			let cursor4 = lines.length - 1;
+			const spin5 = (index: number, budget5: number): Break | undefined => {
+				if (!(index >= tailFrom && newest.length < SAMPLE_TAIL_LINES)) return BREAK;
+				if (lines[index].trim().length > 0) newest.push(lines[index]);
+
+				if (budget5 === 0) {
+					cursor4 = index - 1;
+					return;
+				}
+				return spin5(index - 1, budget5 - 1);
+			};
+			unfold(() => spin5(cursor4, 64));
 		}
 		if (newest.length > 0) {
 			stats.lastLine = newest[0];
@@ -492,7 +566,14 @@ export class JobWidgetRuntime {
 		stats.lastActiveAt = t;
 		this.#lastLineAt = t;
 		stats.recent.push({ t, n: fresh });
-		while (stats.recent.length > 0 && stats.recent[0].t < t - RATE_WINDOW_MS) stats.recent.shift();
+		{
+			const spin6 = (budget6: number): Break | undefined => {
+				if (!(stats.recent.length > 0 && stats.recent[0].t < t - RATE_WINDOW_MS)) return BREAK;
+				stats.recent.shift();
+				return budget6 === 0 ? undefined : spin6(budget6 - 1);
+			};
+			unfold(() => spin6(64));
+		}
 	}
 
 	/** The matcher of the rules reading source `id`, compiled on first use. */
@@ -537,56 +618,124 @@ export class JobWidgetRuntime {
 		/** Lines of `tools` scanned for tool-call markers so far. */
 		let scanned = 0;
 		let offset = 0;
-		for (let hit = 0; hit < hits.rules.length; hit++) {
-			const pattern = hits.rules[hit];
-			const start = offset;
-			offset += entry.strides[pattern];
-			const lineIndex = hits.lines[hit];
-			const line = lines[lineIndex];
-			if (tools) {
-				for (; scanned <= lineIndex; scanned++) this.#scanToolCall(lines[scanned]);
-				// omp's marker of a tool call is not output of the subagent's work.
-				if (line.startsWith(TOOL_CALL_MARK)) continue;
-			}
-			if (matched.at(-1) !== lineIndex) matched.push(lineIndex);
-			for (const rule of entry.rules[pattern]) {
-				if (tools && this.#toolCall !== undefined) {
-					const seen = this.#ruleTools.get(rule.index);
-					if (seen) seen.add(this.#toolCall);
-					else this.#ruleTools.set(rule.index, new Set([this.#toolCall]));
+		{
+			let cursor5 = 0;
+			const spin8 = (hit: number, budget7: number): Break | undefined => {
+				if (!(hit < hits.rules.length)) return BREAK;
+				const pattern = hits.rules[hit];
+				const start = offset;
+				offset += entry.strides[pattern];
+				const lineIndex = hits.lines[hit];
+				const line = lines[lineIndex];
+				if (tools) {
+					{
+						const spin7 = (budget8: number): Break | undefined => {
+							if (!(scanned <= lineIndex)) return BREAK;
+							this.#scanToolCall(lines[scanned]);
+							scanned++;
+							return budget8 === 0 ? undefined : spin7(budget8 - 1);
+						};
+						unfold(() => spin7(64));
+					}
+					// omp's marker of a tool call is not output of the subagent's work.
+					if (line.startsWith(TOOL_CALL_MARK)) {
+						if (budget7 === 0) {
+							cursor5 = hit + 1;
+							return;
+						}
+						return spin8(hit + 1, budget7 - 1);
+					}
 				}
-				const keyAt = start + rule.key * 2;
-				const key = rule.key < 0 || spans[keyAt] < 0 ? "" : line.slice(spans[keyAt], spans[keyAt + 1]).trim();
-				for (const capture of rule.captures) {
-					const at = start + capture.index * 2;
-					if (spans[at] < 0) continue;
-					const captured = line.slice(spans[at], spans[at + 1]);
-					const value = capture.text ? Number.NaN : parseWidgetValue(captured) * rule.scale;
-					// A capture holding no number is kept as text, so a status word still reaches grids.
-					if (Number.isFinite(value)) this.#push(capture.field, key, value, undefined, line, t);
-					else this.#push(capture.field, key, undefined, captured.trim(), line, t);
+				if (matched.at(-1) !== lineIndex) matched.push(lineIndex);
+				each(entry.rules[pattern], rule => {
+					if (tools && this.#toolCall !== undefined) {
+						const seen = this.#ruleTools.get(rule.index);
+						if (seen) seen.add(this.#toolCall);
+						else this.#ruleTools.set(rule.index, new Set([this.#toolCall]));
+					}
+					const keyAt = start + rule.key * 2;
+					const key = rule.key < 0 || spans[keyAt] < 0 ? "" : line.slice(spans[keyAt], spans[keyAt + 1]).trim();
+					each(rule.captures, capture => {
+						const at = start + capture.index * 2;
+						if (spans[at] < 0) return;
+						const captured = line.slice(spans[at], spans[at + 1]);
+						const value = capture.text ? Number.NaN : parseWidgetValue(captured) * rule.scale;
+						// A capture holding no number is kept as text, so a status word still reaches grids.
+						if (Number.isFinite(value)) this.#push(capture.field, key, value, undefined, line, t);
+						else this.#push(capture.field, key, undefined, captured.trim(), line, t);
+					});
+					if (rule.count !== undefined) this.#push(rule.count, key, undefined, undefined, line, t);
+				});
+
+				if (budget7 === 0) {
+					cursor5 = hit + 1;
+					return;
 				}
-				if (rule.count !== undefined) this.#push(rule.count, key, undefined, undefined, line, t);
-			}
+				return spin8(hit + 1, budget7 - 1);
+			};
+			unfold(() => spin8(cursor5, 64));
 		}
-		if (tools) for (; scanned < lines.length; scanned++) this.#scanToolCall(lines[scanned]);
+		if (tools) {
+			const spin9 = (budget9: number): Break | undefined => {
+				if (!(scanned < lines.length)) return BREAK;
+				this.#scanToolCall(lines[scanned]);
+				scanned++;
+				return budget9 === 0 ? undefined : spin9(budget9 - 1);
+			};
+			unfold(() => spin9(64));
+		}
 		const matchCount = matched.length;
 		if (matchCount > 0) this.#lastMatchAt = t;
 		const lastMatchedLine = matchCount > 0 ? matched[matchCount - 1] : -1;
 		let unmatched = 0;
-		for (let index = lastMatchedLine + 1; index < lines.length; index++) {
-			if (lines[index].trim().length > 0) unmatched += 1;
+		{
+			let cursor6 = lastMatchedLine + 1;
+			const spin10 = (index: number, budget10: number): Break | undefined => {
+				if (!(index < lines.length)) return BREAK;
+				if (lines[index].trim().length > 0) unmatched += 1;
+
+				if (budget10 === 0) {
+					cursor6 = index + 1;
+					return;
+				}
+				return spin10(index + 1, budget10 - 1);
+			};
+			unfold(() => spin10(cursor6, 64));
 		}
 		this.#unmatchedLines = lastMatchedLine >= 0 ? unmatched : this.#unmatchedLines + unmatched;
 		// Walk the lines and the matched ones backwards to the newest line no rule matched.
 		let next = matchCount - 1;
-		for (let index = lines.length - 1; index >= 0; index--) {
-			while (next >= 0 && matched[next] > index) next -= 1;
-			if (next >= 0 && matched[next] === index) continue;
-			const line = lines[index].trim();
-			if (line.length === 0) continue;
-			this.#lastUnmatchedLine = truncate(line, MAX_STAGE_CHARS);
-			break;
+		{
+			let cursor7 = lines.length - 1;
+			const spin12 = (index: number, budget11: number): Break | undefined => {
+				if (!(index >= 0)) return BREAK;
+				{
+					const spin11 = (budget12: number): Break | undefined => {
+						if (!(next >= 0 && matched[next] > index)) return BREAK;
+						next -= 1;
+						return budget12 === 0 ? undefined : spin11(budget12 - 1);
+					};
+					unfold(() => spin11(64));
+				}
+				if (next >= 0 && matched[next] === index) {
+					if (budget11 === 0) {
+						cursor7 = index - 1;
+						return;
+					}
+					return spin12(index - 1, budget11 - 1);
+				}
+				const line = lines[index].trim();
+				if (line.length === 0) {
+					if (budget11 === 0) {
+						cursor7 = index - 1;
+						return;
+					}
+					return spin12(index - 1, budget11 - 1);
+				}
+				this.#lastUnmatchedLine = truncate(line, MAX_STAGE_CHARS);
+				return BREAK;
+			};
+			unfold(() => spin12(cursor7, 64));
 		}
 	}
 
@@ -672,9 +821,11 @@ export class JobWidgetRuntime {
 		const total = this.totalLines;
 		if (total === 0) return [];
 		let recent = 0;
-		for (const stats of this.#stats.values()) {
-			for (const entry of stats.recent) if (entry.t >= now - RATE_WINDOW_MS) recent += entry.n;
-		}
+		each(this.#stats.values(), stats => {
+			each(stats.recent, entry => {
+				if (entry.t >= now - RATE_WINDOW_MS) recent += entry.n;
+			});
+		});
 		const perSecond = recent / (rateWindowMs(now, this.startTime) / 1000);
 		return [
 			{
@@ -700,8 +851,8 @@ export class JobWidgetRuntime {
 	#lastLine(): string | undefined {
 		let best: SourceStats | undefined;
 		let bestIsStream = false;
-		for (const stats of this.#stats.values()) {
-			if (!stats.lastLine) continue;
+		each(this.#stats.values(), stats => {
+			if (!stats.lastLine) return;
 			const isStream = /(?:^|:)(?:pipe|file):/.test(stats.id);
 			if (
 				!best ||
@@ -711,7 +862,7 @@ export class JobWidgetRuntime {
 				best = stats;
 				bestIsStream = isStream;
 			}
-		}
+		});
 		return best?.lastLine ? truncate(best.lastLine.trim(), MAX_STAGE_CHARS) : undefined;
 	}
 
@@ -920,11 +1071,25 @@ function cellText(series: WidgetSeries): string {
  */
 function gridTone(tones: Record<string, TspTone>, text: string): TspTone | undefined {
 	const lower = text.toLowerCase();
-	for (const status in tones) {
-		const word = status.toLowerCase();
-		for (let at = lower.indexOf(word); at !== -1; at = lower.indexOf(word, at + 1)) {
-			if (at === 0 || !WORD_CHAR.test(lower[at - 1])) return tones[status];
-		}
+	{
+		const walked1 = firstKernel(forInKeys(tones), (status): Returned<TspTone | undefined> | undefined => {
+			const word = status.toLowerCase();
+			{
+				let at = lower.indexOf(word);
+				const spin13 = (budget13: number): Returned<TspTone | undefined> | Break | undefined => {
+					if (!(at !== -1)) return BREAK;
+					if (at === 0 || !WORD_CHAR.test(lower[at - 1])) return returning(tones[status]);
+
+					at = lower.indexOf(word, at + 1);
+					return budget13 === 0 ? undefined : spin13(budget13 - 1);
+				};
+				{
+					const walked = unfold(() => spin13(64));
+					if (walked !== undefined && walked !== BREAK) return walked;
+				}
+			}
+		});
+		if (walked1) return walked1.value;
 	}
 	return undefined;
 }

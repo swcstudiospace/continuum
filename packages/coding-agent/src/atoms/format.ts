@@ -15,6 +15,7 @@ import type { SecretObfuscator } from "../secrets/obfuscator";
 import { isMintedPlaceholderShape, PLACEHOLDER_RE } from "../secrets/placeholder";
 import { splitCardTitle } from "../utils/title-card";
 import { formatWireXmlTag, modelAgentRefNumber, type WireReferenceKind } from "./wire-reference";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export type AtomSymbols = (key: string) => string;
 type FileLink = { readonly path: string; readonly line?: number };
@@ -154,9 +155,9 @@ function atomPlainCopy(atom: RichTextAtom): string {
 
 export function richTextToPlainCopy(rich: RichText): string {
 	let text = "";
-	for (const part of flattenRichText(rich)) {
+	each(flattenRichText(rich), part => {
 		text += typeof part === "string" ? part : part.type === "md" ? part.data : atomPlainCopy(part);
-	}
+	});
 	return text;
 }
 
@@ -193,14 +194,14 @@ function chipSpan(chip: AtomChip, atom: RichTextAtom, options: RichTextViewOptio
 export function richTextToSpans(rich: RichText, options: RichTextViewOptions = {}): TspSpan[] {
 	const spans: TspSpan[] = [];
 	const symbols = options.symbols ?? themeSymbols();
-	for (const part of flattenRichText(rich)) {
+	each(flattenRichText(rich), part => {
 		if (typeof part === "string" || part.type === "md") {
 			const t = lineText(typeof part === "string" ? part : part.data, options.singleLine);
 			if (t) spans.push({ t });
 		} else {
 			spans.push(chipSpan(formatAtomChip(part, symbols), part, options));
 		}
-	}
+	});
 	return spans;
 }
 
@@ -226,10 +227,10 @@ export function richTextToMarkdownView(
 	const termChips: RichTextTermChip[] = [];
 	const expanded = new Set<string>();
 	const symbols = options.symbols ?? themeSymbols();
-	for (const part of flattenRichText(rich)) {
+	each(flattenRichText(rich), part => {
 		if (typeof part === "string" || part.type === "md") {
 			text += lineText(typeof part === "string" ? part : part.data, options.singleLine);
-			continue;
+			return;
 		}
 		const chip = formatAtomChip(part, symbols);
 		const span = chipSpan(chip, part, options);
@@ -251,7 +252,7 @@ export function richTextToMarkdownView(
 			pill: !chip.fg,
 			link: typeof chip.link === "object" ? chip.link : undefined,
 		});
-	}
+	});
 	return { text, marks, termChips };
 }
 
@@ -264,10 +265,10 @@ export interface RichTextLlmContext {
 export function richTextToLlmText(rich: RichText, context: RichTextLlmContext = {}): string {
 	const { obfuscator, resolveModelTag, resolveMediaPath } = context;
 	let text = "";
-	for (const part of flattenRichText(rich)) {
+	each(flattenRichText(rich), part => {
 		if (typeof part === "string" || part.type === "md") {
 			text += typeof part === "string" ? part : part.data;
-			continue;
+			return;
 		}
 		switch (part.type) {
 			case "secret": {
@@ -320,7 +321,7 @@ export function richTextToLlmText(rich: RichText, context: RichTextLlmContext = 
 			default:
 				text += atomPlainCopy(part);
 		}
-	}
+	});
 	return obfuscator?.obfuscates() ? obfuscator.obfuscate(text) : text;
 }
 
@@ -346,29 +347,43 @@ export function richTextFromProviderText(
 	const parts: RichTextPart[] = [];
 	let at = 0;
 	const scan = new RegExp(PLACEHOLDER_RE.source, "g");
-	for (let match = scan.exec(text); match; match = scan.exec(text)) {
-		const token = match[0];
-		const body = token.slice(2, -2);
-		const wire = WIRE_BODY_RE.exec(body);
-		let atom: RichTextAtom | undefined;
-		if (wire) {
-			const kind = wire[1] as WireReferenceKind;
-			const n = Number(wire[2]);
-			// Authorized `$$SECn$$` tokens were canonicalized to HMAC placeholders upstream; bare SEC stays literal.
-			if (kind !== "SEC" && Number.isSafeInteger(n)) atom = resolver?.resolveAtom(kind, n);
-			if (!atom) continue;
-		} else {
-			const info = obfuscator?.describePlaceholder(token);
-			if (keepMath && !info && !isMintedPlaceholderShape(token)) {
-				// Its closing `$$` can open a real token.
-				scan.lastIndex -= 2;
-				continue;
+	{
+		let match = scan.exec(text);
+		const spin = (budget: number): Break | undefined => {
+			if (!match) return BREAK;
+			const token = match[0];
+			const body = token.slice(2, -2);
+			const wire = WIRE_BODY_RE.exec(body);
+			let atom: RichTextAtom | undefined;
+			if (wire) {
+				const kind = wire[1] as WireReferenceKind;
+				const n = Number(wire[2]);
+				// Authorized `$$SECn$$` tokens were canonicalized to HMAC placeholders upstream; bare SEC stays literal.
+				if (kind !== "SEC" && Number.isSafeInteger(n)) atom = resolver?.resolveAtom(kind, n);
+				if (!atom) {
+					match = scan.exec(text);
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			} else {
+				const info = obfuscator?.describePlaceholder(token);
+				if (keepMath && !info && !isMintedPlaceholderShape(token)) {
+					// Its closing `$$` can open a real token.
+					scan.lastIndex -= 2;
+					{
+						match = scan.exec(text);
+						return budget === 0 ? undefined : spin(budget - 1);
+					}
+				}
+				atom = info?.id ? { type: "secret", ...info, id: info.id } : { type: "secret", id: "", ref: body };
 			}
-			atom = info?.id ? { type: "secret", ...info, id: info.id } : { type: "secret", id: "", ref: body };
-		}
-		if (at < match.index) parts.push(text.slice(at, match.index));
-		parts.push(atom);
-		at = match.index + token.length;
+			if (at < match.index) parts.push(text.slice(at, match.index));
+			parts.push(atom);
+			at = match.index + token.length;
+
+			match = scan.exec(text);
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	if (!at) return text;
 	if (at < text.length) parts.push(text.slice(at));

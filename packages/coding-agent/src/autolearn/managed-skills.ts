@@ -12,6 +12,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { getAgentDir, isEnoent, parseFrontmatter } from "@oh-my-pi/pi-utils";
 import { YAML } from "bun";
+import { BREAK, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Provider id stamped on discovered managed skills (distinguishes them from authored). */
 export const MANAGED_SKILLS_PROVIDER_ID = "omp-managed";
@@ -351,10 +352,11 @@ export async function writeManagedSkill(input: WriteManagedSkillInput): Promise<
 			await handle.truncate(0);
 			// Positional writes: the read above advanced the handle's file position.
 			let offset = 0;
-			while (offset < content.byteLength) {
+			await unfoldAsync(async () => {
+				if (!(offset < content.byteLength)) return BREAK;
 				const { bytesWritten } = await handle.write(content, offset, content.byteLength - offset, offset);
 				offset += bytesWritten;
-			}
+			});
 		} finally {
 			await handle.close();
 		}

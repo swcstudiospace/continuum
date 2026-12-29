@@ -18,6 +18,7 @@ import {
 	VALUELESS_FLAGS,
 } from "./cli/flag-tables";
 import type * as LaunchHelp from "./commands/launch-help";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 function loadLaunchHelp(): typeof LaunchHelp.launchHelp {
 	const module: typeof LaunchHelp = require("./commands/launch-help");
@@ -355,12 +356,14 @@ export const commands: CommandEntry[] = [
 ];
 
 const SUBCOMMAND_NAMES = new Set<string>();
-for (const command of commands) {
+each(commands, command => {
 	SUBCOMMAND_NAMES.add(command.name);
 	if (command.aliases) {
-		for (const alias of command.aliases) SUBCOMMAND_NAMES.add(alias);
+		each(command.aliases, alias => {
+			SUBCOMMAND_NAMES.add(alias);
+		});
 	}
-}
+});
 
 /** Commands that accept launch-global flags before their command token. */
 export const LAUNCH_FLAG_COMMANDS: Readonly<Record<string, true>> = { launch: true, acp: true };
@@ -425,9 +428,23 @@ export function reservedTopLevelWordMessage(argv: readonly string[]): string | u
 	const second = argv[1];
 	if (second === undefined) return hint;
 	if (first === "marketplace" && MARKETPLACE_SUBCOMMANDS[second]) return hint;
-	for (let index = 1; index < argv.length; index += 1) {
-		const arg = argv[index];
-		if (!arg.startsWith("-") && arg.includes("@")) return hint;
+	{
+		let cursor = 1;
+		const spin = (index: number, budget: number): Returned<string | undefined> | Break | undefined => {
+			if (!(index < argv.length)) return BREAK;
+			const arg = argv[index];
+			if (!arg.startsWith("-") && arg.includes("@")) return returning(hint);
+
+			if (budget === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return undefined;
 }
@@ -442,11 +459,22 @@ export type ResolvedCliArgv = { argv: string[] } | { error: string };
  * of argv first.
  */
 function leadingSubcommandIndex(argv: string[]): number {
-	for (let index = 0; index < argv.length; index += 1) {
-		const arg = argv[index];
-		if (arg === "--") return -1;
-		if (!arg.startsWith("-")) return isSubcommand(arg) ? index : -1;
-		if (flagConsumesValue(arg, argv[index + 1])) index += 1;
+	{
+		let index = 0;
+		const spin2 = (budget2: number): Returned<number> | Break | undefined => {
+			if (!(index < argv.length)) return BREAK;
+			const arg = argv[index];
+			if (arg === "--") return returning(-1);
+			if (!arg.startsWith("-")) return returning(isSubcommand(arg) ? index : -1);
+			if (flagConsumesValue(arg, argv[index + 1])) index += 1;
+
+			index += 1;
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin2(64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
 	}
 	return -1;
 }
@@ -477,18 +505,32 @@ const CONFIG_OVERLAY_COMMANDS: ReadonlySet<string> = new Set(["config", "models"
 function stripLaunchGlobalFlags(sub: string, leading: readonly string[]): string[] {
 	const keepsConfig = CONFIG_OVERLAY_COMMANDS.has(sub);
 	const kept: string[] = [];
-	for (let index = 0; index < leading.length; index += 1) {
-		const arg = leading[index];
-		if (keepsConfig && (arg === "--config" || arg.startsWith("--config="))) {
+	{
+		let index = 0;
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(index < leading.length)) return BREAK;
+			const arg = leading[index];
+			if (keepsConfig && (arg === "--config" || arg.startsWith("--config="))) {
+				kept.push(arg);
+				if (arg === "--config" && index + 1 < leading.length) kept.push(leading[++index]);
+				{
+					index += 1;
+					return budget3 === 0 ? undefined : spin3(budget3 - 1);
+				}
+			}
+			if (isLaunchGlobalFlag(arg)) {
+				if (flagConsumesValue(arg, leading[index + 1])) index += 1;
+				{
+					index += 1;
+					return budget3 === 0 ? undefined : spin3(budget3 - 1);
+				}
+			}
 			kept.push(arg);
-			if (arg === "--config" && index + 1 < leading.length) kept.push(leading[++index]);
-			continue;
-		}
-		if (isLaunchGlobalFlag(arg)) {
-			if (flagConsumesValue(arg, leading[index + 1])) index += 1;
-			continue;
-		}
-		kept.push(arg);
+
+			index += 1;
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 	return kept;
 }

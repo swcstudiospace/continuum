@@ -38,6 +38,7 @@ import { lineReader } from "../../irc/mesh-protocol";
 import { daemonClient, openTunnel } from "../client";
 import type { DaemonModule, ModuleTunnel, ModuleUnit } from "../module";
 import { type DaemonClient, type DaemonTunnel, GLOBAL_SCOPE, type UnitPolicy } from "../protocol";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Unit kind and `caps` key. */
 export const PROVIDER_SLOTS_KIND = "provider-slots";
@@ -131,7 +132,9 @@ class ProviderSlotsUnit implements ModuleUnit {
 			}),
 			() => {
 				this.#tunnels.delete(tunnel);
-				for (const lane of running.values()) this.#finish(lane);
+				each(running.values(), lane => {
+					this.#finish(lane);
+				});
 				running.clear();
 				this.#pending = this.#pending.filter(request => request.tunnel !== tunnel);
 				this.#grant();
@@ -165,21 +168,23 @@ class ProviderSlotsUnit implements ModuleUnit {
 	/** Start every waiting request whose lane runs fewer than its limit, in the order they asked. */
 	#grant(): void {
 		const pending: Pending[] = [];
-		for (const request of this.#pending) {
+		each(this.#pending, request => {
 			if ((this.#counts.get(request.lane) ?? 0) >= request.limit) {
 				pending.push(request);
-				continue;
+				return;
 			}
 			this.#start(request.running, request.id, request.lane);
 			emit(request.tunnel, { t: "granted", id: request.id });
-		}
+		});
 		this.#pending = pending;
 	}
 
 	async stop(reason: string): Promise<void> {
 		this.#pending = [];
 		this.#counts.clear();
-		for (const tunnel of this.#tunnels) tunnel.close();
+		each(this.#tunnels, tunnel => {
+			tunnel.close();
+		});
 		this.#tunnels.clear();
 		this.#exit.resolve({ reason });
 	}
@@ -363,9 +368,9 @@ export class DaemonProviderSlots implements ProviderSlotBroker {
 			() => this.#lost(link),
 		);
 		// Requests that went ahead without a unit, or outlived the last one, still run: count them.
-		for (const [id, request] of this.#requests) {
+		each(this.#requests, ([id, request]) => {
 			if (request.running) emit(tunnel, { t: "adopt", id, provider: request.provider, lane: request.lane });
-		}
+		});
 		return link;
 	}
 
@@ -385,7 +390,9 @@ export class DaemonProviderSlots implements ProviderSlotBroker {
 		this.#link = undefined;
 		link.tunnel.close();
 		if (link.lease) void link.daemon.release(link.lease).catch(() => {});
-		for (const request of this.#requests.values()) request.grant?.();
+		each(this.#requests.values(), request => {
+			request.grant?.();
+		});
 	}
 }
 

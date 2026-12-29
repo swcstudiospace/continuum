@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { prompt } from "@oh-my-pi/pi-utils";
 import { Glob } from "bun";
+import { forAwait } from "@oh-my-pi/pi-continuum/unfold";
 
 const SOURCE_DIR = `${import.meta.dir}/../src`;
 
@@ -15,7 +16,7 @@ async function main() {
 	let changed = 0;
 	const check = process.argv.includes("--check");
 
-	for await (const fullPath of glob.scan({ cwd: SOURCE_DIR, absolute: true })) {
+	await forAwait(glob.scan({ cwd: SOURCE_DIR, absolute: true }), async fullPath => {
 		const original = await Bun.file(fullPath).text();
 		const formatted = prompt.format(original, PROMPT_FORMAT_OPTIONS);
 
@@ -28,7 +29,7 @@ async function main() {
 			}
 			changed++;
 		}
-	}
+	});
 
 	if (check && changed > 0) {
 		console.log(`\n${changed} file(s) need formatting. Run 'bun run format-prompts' to fix.`);

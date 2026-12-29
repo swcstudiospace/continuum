@@ -1,6 +1,17 @@
 import * as path from "node:path";
 import { isEnoent } from "@oh-my-pi/pi-utils/fs-error";
 import { isRecord } from "@oh-my-pi/pi-utils/type-guards";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	forAwait,
+	forInKeys,
+	returning,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Build-time specifier resolved to bundled legacy Pi module namespaces. */
 export const LEGACY_PI_MODULES_SPECIFIER = "omp-legacy-pi-modules";
@@ -147,16 +158,21 @@ async function resolveInstalledPackage(
 	}
 	// The entry lives inside the package; walk up to the manifest that names it.
 	let dir = path.dirname(entry);
-	while (true) {
-		try {
-			const manifest: unknown = await Bun.file(path.join(dir, "package.json")).json();
-			if (isRecord(manifest) && manifest.name === specifier) return { root: dir, manifest };
-		} catch (error) {
-			if (!isEnoent(error)) throw error;
-		}
-		const parent = path.dirname(dir);
-		if (parent === dir) break;
-		dir = parent;
+	{
+		const walked = await unfoldAsync(
+			async (): Promise<Returned<{ root: string; manifest: unknown }> | Break | undefined> => {
+				try {
+					const manifest: unknown = await Bun.file(path.join(dir, "package.json")).json();
+					if (isRecord(manifest) && manifest.name === specifier) return returning({ root: dir, manifest });
+				} catch (error) {
+					if (!isEnoent(error)) throw error;
+				}
+				const parent = path.dirname(dir);
+				if (parent === dir) return BREAK;
+				dir = parent;
+			},
+		);
+		if (walked !== undefined && walked !== BREAK) return walked.value;
 	}
 	throw new Error(`Bundled Pi package manifest not found for ${specifier} (resolved to ${entry})`);
 }
@@ -198,7 +214,7 @@ export async function collectBundledPiEntries(layout: LegacyPiLayout = DEFAULT_L
 		entries.push({ key, binding, importSpecifier });
 	}
 
-	for (const pkg of BUNDLED_PACKAGES) {
+	await eachAsync(BUNDLED_PACKAGES, async pkg => {
 		const { root: packageRoot, manifest } = await resolvePackageRoot(pkg, layout);
 		const manifestPath = path.join(packageRoot, "package.json");
 		if (!isRecord(manifest) || typeof manifest.name !== "string") {
@@ -208,21 +224,21 @@ export async function collectBundledPiEntries(layout: LegacyPiLayout = DEFAULT_L
 		const rootSpecifier = pkg.rootShim ? shimSpecifier(pkg.rootShim, layout) : manifest.name;
 		addEntry(manifest.name, `bundled${pkg.identifier}`, rootSpecifier);
 
-		for (const exportKey in exportsField) {
-			if (!exportKey.startsWith("./") || exportKey === "." || exportKey.includes("*")) continue;
+		each(forInKeys(exportsField), exportKey => {
+			if (!exportKey.startsWith("./") || exportKey === "." || exportKey.includes("*")) return;
 			const subpath = exportKey.slice(2);
 			const key = `${manifest.name}/${subpath}`;
 			addEntry(key, bindingForSubpath(pkg.identifier, subpath), key);
-		}
+		});
 
-		for (const exportKey in exportsField) {
-			if (!exportKey.startsWith("./") || exportKey === "." || !exportKey.includes("*")) continue;
+		await eachAsync(forInKeys(exportsField), async exportKey => {
+			if (!exportKey.startsWith("./") || exportKey === "." || !exportKey.includes("*")) return;
 			const sourcePattern = exportImportTarget(exportsField[exportKey]);
-			if (!sourcePattern) continue;
+			if (!sourcePattern) return;
 			const pattern = parseWildcardPattern(exportKey, sourcePattern);
-			if (!pattern || !/\.(ts|tsx|mts|cts|js|mjs|cjs|jsx)$/.test(pattern.sourceSuffix)) continue;
+			if (!pattern || !/\.(ts|tsx|mts|cts|js|mjs|cjs|jsx)$/.test(pattern.sourceSuffix)) return;
 			const rootWildcard = pattern.exportPrefix === "" || pattern.exportPrefix === "/";
-			if (rootWildcard && !pkg.rootWildcard) continue;
+			if (rootWildcard && !pkg.rootWildcard) return;
 
 			const sourceDir = path.join(packageRoot, pattern.sourcePrefix);
 			// A `.js` target names TypeScript sources: Bun resolves `x.js` to `x.ts` / `x.tsx`.
@@ -236,32 +252,32 @@ export async function collectBundledPiEntries(layout: LegacyPiLayout = DEFAULT_L
 				// an import worked from source and failed inside a binary.
 				const glob = new Bun.Glob(pattern.sourceSuffix === ".js" ? "**/*.{ts,tsx}" : `**/*${pattern.sourceSuffix}`);
 				const matches: string[] = [];
-				for await (const match of glob.scan({ cwd: sourceDir, onlyFiles: true })) {
+				await forAwait(glob.scan({ cwd: sourceDir, onlyFiles: true }), async match => {
 					// Bun.Glob yields host separators; the export keys and generated
 					// identifiers below are `/`-shaped. Same normalization as
 					// `generate-docs-index.ts`.
 					matches.push(match.split(path.sep).join("/"));
-				}
+				});
 				matches.sort();
-				for (const match of matches) {
+				each(matches, match => {
 					const suffix = sourceSuffixes.find(candidate => match.endsWith(candidate));
-					if (!suffix) continue;
-					if (rootWildcard && pkg.rootWildcard === "flat" && match.includes("/")) continue;
+					if (!suffix) return;
+					if (rootWildcard && pkg.rootWildcard === "flat" && match.includes("/")) return;
 					const basename = match.slice(0, match.length - suffix.length);
 					const segments = basename.split("/");
 					// Every directory on the way has to be importable too: a private or
 					// hidden folder is no more exported than a private file.
-					if (segments.some(segment => segment.startsWith(".") || segment.startsWith("_"))) continue;
-					if (!isSafeWildcardBasename(segments.at(-1) ?? "")) continue;
+					if (segments.some(segment => segment.startsWith(".") || segment.startsWith("_"))) return;
+					if (!isSafeWildcardBasename(segments.at(-1) ?? "")) return;
 					const subpath = `${pattern.exportPrefix}${basename}${pattern.exportSuffix}`;
 					const key = `${manifest.name}/${subpath}`;
 					addEntry(key, bindingForSubpath(pkg.identifier, subpath), key);
-				}
+				});
 			} catch (error) {
 				if (!isEnoent(error)) throw error;
 			}
-		}
-	}
+		});
+	});
 
 	addEntry(TYPEBOX_MODULE_KEY, "bundledTypeBoxShim", shimSpecifier(TYPEBOX_COMPAT_MODULE, layout));
 	return entries;

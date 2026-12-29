@@ -6,6 +6,7 @@ import type { ToolDefinition } from "../../extensibility/extensions";
 import { buildExperimentState } from "../state";
 import { NO_ACTIVE_SESSION_ERROR, openActiveSession } from "../storage";
 import type { AutoresearchToolFactoryOptions } from "../types";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const updateNotesSchema = type({
 	"body?": type("string").describe("replacement notes body"),
@@ -77,11 +78,22 @@ function appendIdea(currentNotes: string, idea: string): string {
 	if (ideasIndex >= 0) {
 		// find end of ideas section (next heading or end of file)
 		let insertAt = lines.length;
-		for (let i = ideasIndex + 1; i < lines.length; i += 1) {
-			if (/^#{1,6}\s/.test(lines[i] ?? "")) {
-				insertAt = i;
-				break;
-			}
+		{
+			let cursor = ideasIndex + 1;
+			const spin = (i: number, budget: number): Break | undefined => {
+				if (!(i < lines.length)) return BREAK;
+				if (/^#{1,6}\s/.test(lines[i] ?? "")) {
+					insertAt = i;
+					return BREAK;
+				}
+
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 		lines.splice(insertAt, 0, `- ${idea}`);
 		return `${lines.join("\n")}\n`;

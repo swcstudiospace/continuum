@@ -11,6 +11,7 @@ import * as path from "node:path";
 import { isEnoent, logger, withFileLock } from "@oh-my-pi/pi-utils";
 import { sha256File } from "../utils/file-hash";
 import { downloadFile } from "./file";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One file fetched from `repo` at `revision` into the install directory. */
 export interface PinnedHubFile {
@@ -122,7 +123,7 @@ export async function installPinnedHubFiles(
 	await withFileLock(`${dir}.install`, async () => {
 		if ((await readReadyMarker(dir)) === stamp) return;
 		let finished = 0;
-		for (const file of files) {
+		await eachAsync(files, async file => {
 			signal?.throwIfAborted();
 			const report = (loaded: number) =>
 				onProgress?.({ target: file.target, loaded, size: file.size, totalLoaded: finished + loaded });
@@ -130,7 +131,7 @@ export async function installPinnedHubFiles(
 			await fetchVerified(dir, file, signal, report);
 			finished += file.size;
 			report(file.size);
-		}
+		});
 		await Bun.write(path.join(dir, READY_MARKER), `${stamp}\n`);
 		logger.debug("pinned hub files: ready", { dir, files: files.map(file => file.target) });
 	});

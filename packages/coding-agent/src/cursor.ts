@@ -66,6 +66,7 @@ import { cfgToolInterceptorEnabled, cfgToolInterceptorRules } from "./tools/sett
 import { checkToolInterception, formatInterceptionDenyReason } from "./tools/tool-interceptor";
 import type { EditToolDetails } from "./tools/details/edit";
 import type { TodoPhase, TodoStatus } from "./tools/details/todo";
+import { type Break, BREAK, each, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Phase used for Cursor-owned tasks with no local phase grouping. */
 const CURSOR_TODO_PHASE = "Tasks";
@@ -630,15 +631,27 @@ async function resolveCursorReadOffset(
 			let lines = stat.size > 0 ? 1 : 0;
 			let position = 0;
 			let endsWithNewline = false;
-			while (position < stat.size) {
+			await unfoldAsync(async () => {
+				if (!(position < stat.size)) return BREAK;
 				const { bytesRead } = await handle.read(chunk, 0, Math.min(chunk.length, stat.size - position), position);
-				if (bytesRead === 0) break;
-				for (let i = 0; i < bytesRead; i++) {
-					if (chunk[i] === 10) lines++;
+				if (bytesRead === 0) return BREAK;
+				{
+					let cursor = 0;
+					const spin = (i: number, budget: number): Break | undefined => {
+						if (!(i < bytesRead)) return BREAK;
+						if (chunk[i] === 10) lines++;
+
+						if (budget === 0) {
+							cursor = i + 1;
+							return;
+						}
+						return spin(i + 1, budget - 1);
+					};
+					unfold(() => spin(cursor, 64));
 				}
 				endsWithNewline = chunk[bytesRead - 1] === 10;
 				position += bytesRead;
-			}
+			});
 			if (endsWithNewline) lines--;
 			return Math.max(1, lines + Math.floor(offset) + 1);
 		} finally {
@@ -655,14 +668,14 @@ function decodeToolCallId(toolCallId?: string): string {
 
 function decodeMcpArgs(rawArgs: Record<string, Uint8Array>): Record<string, unknown> {
 	const decoded: Record<string, unknown> = {};
-	for (const [key, value] of Object.entries(rawArgs)) {
+	each(Object.entries(rawArgs), ([key, value]) => {
 		const text = new TextDecoder().decode(value);
 		try {
 			decoded[key] = JSON.parse(text);
 		} catch {
 			decoded[key] = text;
 		}
-	}
+	});
 	return decoded;
 }
 
@@ -1089,8 +1102,8 @@ export class CursorExecHandlers implements ICursorExecHandlers {
 		// and a slow server should not delay the rest of the listing.
 		const catalogs = await Promise.all(names.map(async name => [name, await mcp.getServerResources(name)] as const));
 		const listed: CursorMcpResource[] = [];
-		for (const [name, catalog] of catalogs) {
-			for (const resource of catalog?.resources ?? []) {
+		each(catalogs, ([name, catalog]) => {
+			each(catalog?.resources ?? [], resource => {
 				listed.push({
 					uri: resource.uri,
 					name: resource.name,
@@ -1098,8 +1111,8 @@ export class CursorExecHandlers implements ICursorExecHandlers {
 					mimeType: resource.mimeType,
 					server: name,
 				});
-			}
-		}
+			});
+		});
 		return listed;
 	}
 
@@ -1231,12 +1244,14 @@ export class CursorExecHandlers implements ICursorExecHandlers {
 		let phases: TodoPhase[] | undefined;
 		if (snapshot && commitPhases) {
 			const phaseByContent = new Map<string, string>();
-			for (const phase of existing) {
-				for (const task of phase.tasks) phaseByContent.set(task.content, phase.name);
-			}
+			each(existing, phase => {
+				each(phase.tasks, task => {
+					phaseByContent.set(task.content, phase.name);
+				});
+			});
 
 			const grouped = new Map<string, TodoPhase["tasks"]>();
-			for (const todo of snapshot.todos) {
+			each(snapshot.todos, todo => {
 				const name = phaseByContent.get(todo.content) ?? CURSOR_TODO_PHASE;
 				let tasks = grouped.get(name);
 				if (!tasks) {
@@ -1244,17 +1259,19 @@ export class CursorExecHandlers implements ICursorExecHandlers {
 					grouped.set(name, tasks);
 				}
 				tasks.push({ content: todo.content, status: todo.status as TodoStatus });
-			}
+			});
 
 			// Preserve the local phase order; phases new to this snapshot append.
 			const next: TodoPhase[] = [];
-			for (const phase of existing) {
+			each(existing, phase => {
 				const tasks = grouped.get(phase.name);
-				if (!tasks) continue;
+				if (!tasks) return;
 				next.push({ name: phase.name, tasks });
 				grouped.delete(phase.name);
-			}
-			for (const [name, tasks] of grouped) next.push({ name, tasks });
+			});
+			each(grouped, ([name, tasks]) => {
+				next.push({ name, tasks });
+			});
 			if (origin !== "read" || !Bun.deepEquals(next, existing)) {
 				commitPhases(next);
 				phases = next;

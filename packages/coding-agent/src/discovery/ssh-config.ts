@@ -16,6 +16,7 @@ import { type SSHHost, sshCapability } from "../capability/ssh";
 import type { LoadContext, LoadResult } from "../capability/types";
 import { expandTilde } from "../tools/path-utils";
 import { createSourceMeta } from "./helpers";
+import { BREAK, each, eachAsync, first } from "@oh-my-pi/pi-continuum/unfold";
 
 const PROVIDER_ID = "ssh-config";
 const DISPLAY_NAME = "OpenSSH Config";
@@ -41,10 +42,10 @@ interface Scan {
 /** Directive arguments, unquoted; an unquoted `#` token starts a trailing comment. */
 function splitArgs(rest: string): string[] {
 	const args: string[] = [];
-	for (const [, doubleQuoted, singleQuoted, bare] of rest.matchAll(ARGUMENT)) {
-		if (bare?.startsWith("#")) break;
+	first(rest.matchAll(ARGUMENT), ([, doubleQuoted, singleQuoted, bare]) => {
+		if (bare?.startsWith("#")) return BREAK;
 		args.push(doubleQuoted ?? singleQuoted ?? bare ?? "");
-	}
+	});
 	return args;
 }
 
@@ -71,26 +72,28 @@ async function scanFile(file: string, depth: number, scan: Scan): Promise<void> 
 	const content = await readFile(file);
 	if (content === null) return;
 	const source = createSourceMeta(PROVIDER_ID, file, "user");
-	for (const line of content.split(/\r?\n/)) {
+	await eachAsync(content.split(/\r?\n/), async line => {
 		const directive = DIRECTIVE.exec(line);
-		if (!directive) continue;
+		if (!directive) return;
 		const keyword = directive[1].toLowerCase();
 		if (keyword === "host") {
-			for (const name of splitArgs(directive[2])) {
+			each(splitArgs(directive[2]), name => {
 				// Negated (`!bastion`) and wildcard (`*.corp`, `db?`) patterns name no single destination.
-				if (name.startsWith("!") || /[*?]/.test(name) || scan.hosts.has(name)) continue;
+				if (name.startsWith("!") || /[*?]/.test(name) || scan.hosts.has(name)) return;
 				scan.hosts.set(name, { name, host: name, _source: source });
-			}
+			});
 		} else if (keyword === "include") {
 			if (depth >= MAX_INCLUDE_DEPTH) {
 				scan.warnings.push(`Include nested deeper than ${MAX_INCLUDE_DEPTH} levels in ${file}`);
-				continue;
+				return;
 			}
-			for (const arg of splitArgs(directive[2])) {
-				for (const included of await resolveInclude(arg, scan)) await scanFile(included, depth + 1, scan);
-			}
+			await eachAsync(splitArgs(directive[2]), async arg => {
+				await eachAsync(await resolveInclude(arg, scan), async included => {
+					await scanFile(included, depth + 1, scan);
+				});
+			});
 		}
-	}
+	});
 }
 
 async function load(ctx: LoadContext): Promise<LoadResult<SSHHost>> {
@@ -99,12 +102,15 @@ async function load(ctx: LoadContext): Promise<LoadResult<SSHHost>> {
 	const warnings: string[] = [];
 	const userDir = path.join(ctx.home, ".ssh");
 	// OpenSSH reads the user config before the system one; the first definition of a name wins.
-	for (const [file, baseDir] of [
-		[path.join(userDir, "config"), userDir],
-		[SYSTEM_CONFIG, path.dirname(SYSTEM_CONFIG)],
-	]) {
-		await scanFile(file, 0, { home: ctx.home, baseDir, hosts, visited, warnings });
-	}
+	await eachAsync(
+		[
+			[path.join(userDir, "config"), userDir],
+			[SYSTEM_CONFIG, path.dirname(SYSTEM_CONFIG)],
+		],
+		async ([file, baseDir]) => {
+			await scanFile(file, 0, { home: ctx.home, baseDir, hosts, visited, warnings });
+		},
+	);
 	return { items: [...hosts.values()], warnings: warnings.length > 0 ? warnings : undefined };
 }
 

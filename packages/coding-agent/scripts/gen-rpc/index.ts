@@ -15,6 +15,7 @@ import { buildWireModel } from "./model";
 import { emitPython } from "./python";
 import { emitRust } from "./rust";
 import { emitTypeScript } from "./typescript";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const PACKAGE_DIR = path.resolve(import.meta.dir, "../..");
 const WIRE_DIR = path.join(PACKAGE_DIR, "src/modes/rpc/wire");
@@ -34,8 +35,8 @@ export function generateRpcArtifacts(): Map<string, string> {
 }
 
 if (import.meta.main) {
-	for (const [file, contents] of generateRpcArtifacts()) {
+	await eachAsync(generateRpcArtifacts(), async ([file, contents]) => {
 		await Bun.write(file, contents);
 		console.log(`wrote ${path.relative(process.cwd(), file)}`);
-	}
+	});
 }

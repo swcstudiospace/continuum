@@ -9,6 +9,7 @@ import type { FetchImpl } from "@oh-my-pi/pi-ai/types";
 import { wrapFetchForExtraCa } from "@oh-my-pi/pi-utils";
 import { withTimeoutSignal } from "../utils/fetch-timeout";
 import { MCPOAuthLoginRequiredError } from "./errors";
+import { type Returned, each, first, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Per-request abort deadline for each OAuth discovery metadata fetch. */
 const DISCOVERY_FETCH_TIMEOUT_MS = 10_000;
@@ -79,11 +80,14 @@ export function extractMcpAuthServerUrl(error: Error, serverUrl?: string): strin
  */
 export function extractOAuthChallengeScopes(error: Error): string | undefined {
 	const entries = error.message.matchAll(/([a-zA-Z_][a-zA-Z0-9_-]*)="([^"]+)"/g);
-	for (const [, rawKey, value] of entries) {
-		const key = rawKey.toLowerCase();
-		if ((key === "scope" || key === "scopes") && value.trim() !== "") {
-			return value;
-		}
+	{
+		const walked = first(entries, ([, rawKey, value]): Returned<string | undefined> | undefined => {
+			const key = rawKey.toLowerCase();
+			if ((key === "scope" || key === "scopes") && value.trim() !== "") {
+				return returning(value);
+			}
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -96,9 +100,12 @@ export function extractOAuthChallengeScopes(error: Error): string | undefined {
  * request; `reauthorizeMcpServer` adds the scopes to the grant.
  */
 export function insufficientScopeOf(challenges: readonly string[]): string | undefined {
-	for (const challenge of challenges) {
-		if (!/\berror\s*=\s*"?insufficient_scope\b/i.test(challenge)) continue;
-		return challenge.match(/\bscope\s*=\s*"([^"]*)"/i)?.[1]?.trim() ?? "";
+	{
+		const walked1 = first(challenges, (challenge): Returned<string | undefined> | undefined => {
+			if (!/\berror\s*=\s*"?insufficient_scope\b/i.test(challenge)) return;
+			return returning(challenge.match(/\bscope\s*=\s*"([^"]*)"/i)?.[1]?.trim() ?? "");
+		});
+		if (walked1) return walked1.value;
 	}
 	return undefined;
 }
@@ -206,9 +213,9 @@ export function extractOAuthEndpoints(error: Error): OAuthEndpoints | null {
 	const challengeEntries = Array.from(errorMsg.matchAll(/([a-zA-Z_][a-zA-Z0-9_-]*)="([^"]+)"/g));
 	if (challengeEntries.length > 0) {
 		const challengeValues = new Map<string, string>();
-		for (const [, rawKey, value] of challengeEntries) {
+		each(challengeEntries, ([, rawKey, value]) => {
 			challengeValues.set(rawKey.toLowerCase(), value);
-		}
+		});
 
 		const authorizationUrl =
 			challengeValues.get("authorization_uri") ||
@@ -553,9 +560,9 @@ export async function discoverOAuthEndpoints(
 			protectedResource = meta.resource;
 		}
 		if (authServers.length > 0) advertisedAuthServers ??= new Set(authServers);
-		for (const s of authServers) {
+		each(authServers, s => {
 			addDiscoveryBase(s, true, metadataUrl);
-		}
+		});
 	};
 	// The first authorization-server list protected-resource metadata gives; commits
 	// discovery to those servers (no resource-server fallback, no unlisted issuer).
@@ -647,14 +654,15 @@ export async function discoverOAuthEndpoints(
 		return null;
 	};
 
-	bases: for (const base of urlsToQuery) {
+	// `urlsToQuery` grows while it is walked; an inner `null` skips to the next base.
+	const found = await firstAsync(urlsToQuery, async base => {
 		// RFC 9728 §7.6: an advertised list rules out every other issuer, including a header hint.
-		if (base.issuerCandidate && advertisedAuthServers && !advertisedAuthServers.has(base.url)) continue;
+		if (base.issuerCandidate && advertisedAuthServers && !advertisedAuthServers.has(base.url)) return;
 		const wellKnownPaths = base.issuerCandidate ? issuerWellKnownPaths : resourceWellKnownPaths;
-		for (const path of wellKnownPaths) {
+		const outcome = await firstAsync(wellKnownPaths, async path => {
 			// Try each well-known path at both the absolute origin and relative
 			const urlsToTry = buildWellKnownUrls(path, base.url, base.issuerCandidate);
-			for (const url of urlsToTry) {
+			return firstAsync(urlsToTry, async url => {
 				try {
 					const response = await fetchImpl(url.toString(), {
 						method: "GET",
@@ -698,16 +706,18 @@ export async function discoverOAuthEndpoints(
 							const authServers = readAuthorizationServers(metadata);
 							if (authServers.length > 0) {
 								adoptResourceMetadata(metadata, authServers, url.toString());
-								continue bases;
+								return null;
 							}
 						}
 					}
 				} catch {
 					// Ignore errors, try next path
 				}
-			}
-		}
-	}
+			});
+		});
+		return outcome ?? undefined;
+	});
+	if (found) return found;
 
 	if (issuerRejections.size > 0) throw new OAuthIssuerMismatchError([...issuerRejections.values()]);
 	return null;

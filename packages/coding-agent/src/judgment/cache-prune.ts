@@ -3,6 +3,7 @@ import type { Database } from "bun:sqlite";
 import { judgeQuestions, renderQuestion } from "@oh-my-pi/pi-ai";
 import { isSqliteBusyError, stableStringifyJson } from "@oh-my-pi/pi-utils";
 import findQuestions from "../prompts/judge/find.json" with { type: "json" };
+import { type Returned, BREAK, each, eachAsync, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Maximum number of answer samples retained per rendered question across all models, newest ID first. */
 export const JUDGMENT_SAMPLES_PER_QUESTION = 10_000;
@@ -17,13 +18,17 @@ const PASSAGE =
 
 /** Retry a busy SQLite operation outside its transaction, so clients can commit while the worker waits. */
 export async function workerBatch<T>(run: () => T): Promise<T> {
-	for (;;) {
-		try {
-			return run();
-		} catch (error) {
-			if (!isSqliteBusyError(error)) throw error;
-			await Bun.sleep(50);
-		}
+	{
+		return (
+			await unfoldAsync(async (): Promise<Returned<T> | undefined> => {
+				try {
+					return returning(run());
+				} catch (error) {
+					if (!isSqliteBusyError(error)) throw error;
+					await Bun.sleep(50);
+				}
+			})
+		).value;
 	}
 }
 
@@ -70,33 +75,40 @@ CREATE TEMP TABLE find_answer(id INTEGER PRIMARY KEY, target INTEGER NOT NULL)`)
 		return selected;
 	});
 	let after = 0;
-	for (;;) {
-		const rows = candidates.all(after);
-		if (!rows.length) break;
-		after = rows[rows.length - 1]!.id;
-		const mappings = new Map<string, { key: [string, string, string, string]; ids: number[] }>();
-		for (const { id, name, instruction } of rows) {
-			const file = name.startsWith("e");
-			if ((file ? FILE : PASSAGE).exec(instruction)?.[1] !== name) continue;
-			let group = mappings.get(name);
-			if (!group) {
-				const q = renderQuestion(file ? FIND.name : FIND.passage, { key: name });
-				group = { key: [name, q.type, q.instructions, stableStringifyJson(q.criteria ?? null)], ids: [] };
-				mappings.set(name, group);
-			}
-			group.ids.push(id);
-		}
-		if (!mappings.size) continue;
-		await workerBatch(
-			db.transaction(() => {
-				db.run("DELETE FROM find_question");
-				for (const { key, ids } of mappings.values()) {
-					const target = find.get(...key) ?? insert.get(...key)!;
-					for (const id of ids) map.run(id, target.id);
+	{
+		await unfoldAsync(async () => {
+			const rows = candidates.all(after);
+			if (!rows.length) return BREAK;
+			after = rows[rows.length - 1]!.id;
+			const mappings = new Map<string, { key: [string, string, string, string]; ids: number[] }>();
+			each(rows, ({ id, name, instruction }) => {
+				const file = name.startsWith("e");
+				if ((file ? FILE : PASSAGE).exec(instruction)?.[1] !== name) return;
+				let group = mappings.get(name);
+				if (!group) {
+					const q = renderQuestion(file ? FIND.name : FIND.passage, { key: name });
+					group = { key: [name, q.type, q.instructions, stableStringifyJson(q.criteria ?? null)], ids: [] };
+					mappings.set(name, group);
 				}
-			}).immediate,
-		);
-		while (await workerBatch(batch.immediate)) await Bun.sleep(0);
+				group.ids.push(id);
+			});
+			if (!mappings.size) return;
+			await workerBatch(
+				db.transaction(() => {
+					db.run("DELETE FROM find_question");
+					each(mappings.values(), ({ key, ids }) => {
+						const target = find.get(...key) ?? insert.get(...key)!;
+						each(ids, id => {
+							map.run(id, target.id);
+						});
+					});
+				}).immediate,
+			);
+			await unfoldAsync(async () => {
+				if (!(await workerBatch(batch.immediate))) return BREAK;
+				await Bun.sleep(0);
+			});
+		});
 	}
 }
 
@@ -118,13 +130,15 @@ async function deleteOrphans(db: Database, dimension: "state" | "question"): Pro
 		remove.run(ids);
 	});
 	let after = 0;
-	for (;;) {
-		const rows = candidates.all(after);
-		if (!rows.length) break;
-		after = rows[rows.length - 1]!.id;
-		const ids = JSON.stringify(rows.map(row => row.id));
-		await workerBatch(() => batch.immediate(ids));
-		await Bun.sleep(0);
+	{
+		await unfoldAsync(async () => {
+			const rows = candidates.all(after);
+			if (!rows.length) return BREAK;
+			after = rows[rows.length - 1]!.id;
+			const ids = JSON.stringify(rows.map(row => row.id));
+			await workerBatch(() => batch.immediate(ids));
+			await Bun.sleep(0);
+		});
 	}
 }
 
@@ -142,11 +156,14 @@ export async function pruneJudgmentCache(db: Database): Promise<void> {
 	);
 	const remove = db.query(`DELETE FROM judgment_answer WHERE id IN (SELECT id FROM judgment_answer
  WHERE question=? AND id<=? LIMIT ${JUDGMENT_BATCH_SIZE})`);
-	for (const { question } of groups) {
+	await eachAsync(groups, async ({ question }) => {
 		const row = cutoff.get(question);
-		if (!row) continue;
-		while (await workerBatch(() => remove.run(question, row.id).changes)) await Bun.sleep(0);
-	}
+		if (!row) return;
+		await unfoldAsync(async () => {
+			if (!(await workerBatch(() => remove.run(question, row.id).changes))) return BREAK;
+			await Bun.sleep(0);
+		});
+	});
 	await deleteOrphans(db, "question");
 	await deleteOrphans(db, "state");
 }
@@ -155,8 +172,9 @@ export async function pruneJudgmentCache(db: Database): Promise<void> {
 export async function reclaimJudgmentPages(db: Database): Promise<void> {
 	if (db.query<{ auto_vacuum: number }, []>("PRAGMA auto_vacuum").get()!.auto_vacuum !== 2) return;
 	const free = db.query<{ freelist_count: number }, []>("PRAGMA freelist_count");
-	while (free.get()!.freelist_count > 0) {
+	await unfoldAsync(async () => {
+		if (!(free.get()!.freelist_count > 0)) return BREAK;
 		await workerBatch(() => db.run(`PRAGMA incremental_vacuum(${JUDGMENT_BATCH_SIZE})`));
 		await Bun.sleep(0);
-	}
+	});
 }

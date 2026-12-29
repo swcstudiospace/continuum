@@ -7,6 +7,7 @@ import { hasRootMarkers, parseConfigContent, resolveCommand } from "../lsp/confi
 import { type ConfigFileAdapter, configFileSources } from "../utils/config-file-sources";
 import DEFAULTS from "./defaults.json" with { type: "json" };
 import type { DapAdapterConfig, DapResolvedAdapter } from "./types";
+import { type Returned, each, first, forInKeys, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const EXTENSIONLESS_DEBUGGER_ORDER: readonly string[] = ["gdb", "lldb-dap"];
 const JS_DEBUG_SERVER_ENV = "JS_DEBUG_DAP_SERVER";
@@ -53,12 +54,12 @@ const adaptConfig: ConfigFileAdapter<NormalizedConfig> = (content, filePath) =>
 
 function getDefaults(): Record<string, DapAdapterConfig> {
 	const adapters: Record<string, DapAdapterConfig> = {};
-	for (const [name, config] of Object.entries(DEFAULTS)) {
+	each(Object.entries(DEFAULTS), ([name, config]) => {
 		const normalized = normalizeAdapterConfig(config);
 		if (normalized) {
 			adapters[name] = normalized;
 		}
-	}
+	});
 	return adapters;
 }
 
@@ -69,7 +70,7 @@ function mergeAdapters(
 	overrides: Record<string, unknown>,
 ): Record<string, DapAdapterConfig> {
 	const merged: Record<string, DapAdapterConfig> = { ...base };
-	for (const [name, config] of Object.entries(overrides)) {
+	each(Object.entries(overrides), ([name, config]) => {
 		const existing = merged[name];
 		const candidate =
 			isRecord(existing) && isRecord(config)
@@ -94,17 +95,17 @@ function mergeAdapters(
 		} else {
 			logger.warn("Ignoring invalid DAP adapter config.", { name });
 		}
-	}
+	});
 	return merged;
 }
 
 function loadAdapterConfigs(cwd: string): Record<string, DapAdapterConfig> {
 	let adapters = { ...DEFAULT_ADAPTERS };
-	for (const source of configFileSources("dap", cwd, adaptConfig).reverse()) {
+	each(configFileSources("dap", cwd, adaptConfig).reverse(), source => {
 		const parsed = source.read();
-		if (!parsed) continue;
+		if (!parsed) return;
 		adapters = mergeAdapters(adapters, parsed.adapters);
-	}
+	});
 	return adapters;
 }
 
@@ -133,8 +134,11 @@ function resolveJsDebugServerPath(cwd: string): string | null {
 		path.join(dataHome, "nvim", "mason", "packages", "js-debug-adapter", "js-debug", "src", "dapDebugServer.js"),
 		path.join(os.homedir(), ".local", "opt", "js-debug", "src", "dapDebugServer.js"),
 	];
-	for (const candidate of candidates) {
-		if (fs.existsSync(candidate)) return candidate;
+	{
+		const walked = first(candidates, (candidate): Returned<string | null> | undefined => {
+			if (fs.existsSync(candidate)) return returning(candidate);
+		});
+		if (walked) return walked.value;
 	}
 	return null;
 }
@@ -235,11 +239,16 @@ function findRootMarkerInLaunchAncestry(
 ): string | null {
 	if (markers.length === 0) return null;
 	let dir = programKind === "directory" ? path.resolve(cwd, program) : path.dirname(path.resolve(cwd, program));
-	while (true) {
-		if (hasRootMarkers(dir, markers)) return dir;
-		const parent = path.dirname(dir);
-		if (parent === dir) return null;
-		dir = parent;
+	{
+		const spin = (budget: number): Returned<string | null> | undefined => {
+			if (hasRootMarkers(dir, markers)) return returning(dir);
+			const parent = path.dirname(dir);
+			if (parent === dir) return returning(null);
+			dir = parent;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		return unfold(() => spin(64)).value;
 	}
 }
 
@@ -272,14 +281,14 @@ function selectAutomaticLaunchAdapter(
 	if (extension) {
 		const configured: LaunchAdapterCandidate[] = [];
 		const available: DapResolvedAdapter[] = [];
-		for (const name in configs) {
+		each(forInKeys(configs), name => {
 			const config = configs[name];
-			if (!config || !(config.fileTypes ?? []).includes(extension)) continue;
+			if (!config || !(config.fileTypes ?? []).includes(extension)) return;
 			const rootDir = findRootMarkerInLaunchAncestry(program, cwd, config.rootMarkers ?? [], programKind);
 			configured.push({ name, rootDir });
 			const adapter = resolveAdapterForLaunch(name, configs, cwd, rootDir);
 			if (adapter) available.push(adapter);
-		}
+		});
 		const selected = sortAdaptersForLaunch(program, cwd, programKind, available)[0];
 		if (selected) return { kind: "adapter", adapter: selected };
 		const rootMatch = configured.find(candidate => candidate.rootDir !== null);
@@ -290,19 +299,19 @@ function selectAutomaticLaunchAdapter(
 	const available: DapResolvedAdapter[] = [];
 	const rootMatches: LaunchAdapterCandidate[] = [];
 	const directoryMatches: LaunchAdapterCandidate[] = [];
-	for (const name in configs) {
+	each(forInKeys(configs), name => {
 		const config = configs[name];
-		if (!config) continue;
+		if (!config) return;
 		const rootDir = findRootMarkerInLaunchAncestry(program, cwd, config.rootMarkers ?? [], programKind);
 		const candidate = { name, rootDir };
 		if (rootDir) {
 			rootMatches.push(candidate);
 			if (config.acceptsDirectoryProgram === true) directoryMatches.push(candidate);
 		}
-		if (!EXTENSIONLESS_DEBUGGER_ORDER.includes(name) && !rootDir) continue;
+		if (!EXTENSIONLESS_DEBUGGER_ORDER.includes(name) && !rootDir) return;
 		const adapter = resolveAdapterForLaunch(name, configs, cwd, rootDir);
 		if (adapter) available.push(adapter);
-	}
+	});
 
 	if (programKind === "directory" && directoryMatches.length > 0) {
 		const matchingNames = new Set(directoryMatches.map(candidate => candidate.name));
@@ -433,9 +442,15 @@ export async function selectAttachAdapter(
 		const debugpy = byName("debugpy");
 		if (debugpy) return debugpy;
 	}
-	for (const preferred of EXTENSIONLESS_DEBUGGER_ORDER) {
-		const match = available.find(adapter => adapter.name === preferred);
-		if (match) return match;
+	{
+		const walked1 = first(
+			EXTENSIONLESS_DEBUGGER_ORDER,
+			(preferred): Returned<DapResolvedAdapter | null> | undefined => {
+				const match = available.find(adapter => adapter.name === preferred);
+				if (match) return returning(match);
+			},
+		);
+		if (walked1) return walked1.value;
 	}
 	return available[0] ?? null;
 }

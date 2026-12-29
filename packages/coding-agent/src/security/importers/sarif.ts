@@ -20,6 +20,7 @@ import {
 	parseSecurityScanBundle,
 } from "../contracts";
 import { pathIsWithin } from "../preflight";
+import { type Returned, each, eachAsync, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 interface SarifRegion {
 	startLine?: number;
@@ -133,12 +134,12 @@ async function normalizeSarifLocations(
 	repositoryRoot: string,
 ): Promise<SecurityLocation[]> {
 	const locations: SecurityLocation[] = [];
-	for (const item of result.locations ?? []) {
+	await eachAsync(result.locations ?? [], async item => {
 		const physical = item.physicalLocation;
 		const artifact = physical?.artifactLocation;
 		const region = physical?.region;
 		const startLine = region?.startLine;
-		if (!artifact?.uri || !startLine || startLine < 1) continue;
+		if (!artifact?.uri || !startLine || startLine < 1) return;
 		const location: SecurityLocation = {
 			path: await resolveSarifArtifactPath(artifact, run, repositoryRoot),
 			startLine,
@@ -148,16 +149,16 @@ async function normalizeSarifLocations(
 		if (region.startColumn !== undefined) location.startColumn = region.startColumn;
 		if (region.endColumn !== undefined) location.endColumn = region.endColumn;
 		locations.push(location);
-	}
+	});
 	return locations.length > 0 ? locations : [{ path: "unknown", startLine: 1, role: "unknown" }];
 }
 
 function stringRecord(value: unknown): Record<string, string> {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return {};
 	const result: Record<string, string> = {};
-	for (const [key, item] of Object.entries(value)) {
+	each(Object.entries(value), ([key, item]) => {
 		if (typeof item === "string") result[key] = item;
-	}
+	});
 	return result;
 }
 
@@ -166,10 +167,14 @@ function tagsForRule(rule: SarifRule | undefined): string[] {
 	return Array.isArray(tags) ? tags.filter((tag): tag is string => typeof tag === "string") : [];
 }
 function selectFirstVendorFingerprint(vendorFingerprints: Record<string, string>): string | undefined {
-	for (const [, value] of Object.entries(vendorFingerprints).sort(([left], [right]) =>
-		left < right ? -1 : left > right ? 1 : 0,
-	)) {
-		if (value) return value;
+	{
+		const walked = first(
+			Object.entries(vendorFingerprints).sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0)),
+			([, value]): Returned<string | undefined> | undefined => {
+				if (value) return returning(value);
+			},
+		);
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -231,12 +236,12 @@ export async function importSarif(input: unknown, options: SarifImportOptions): 
 	let producerName = "SARIF importer";
 	let producerVersion: string | undefined;
 
-	for (const run of sarif.runs) {
+	await eachAsync(sarif.runs, async run => {
 		const driver = run.tool?.driver;
 		producerName = driver?.name || producerName;
 		producerVersion = driver?.version ?? producerVersion;
 		const rules = new Map((driver?.rules ?? []).filter(rule => rule.id).map(rule => [rule.id as string, rule]));
-		for (const result of run.results ?? []) {
+		await eachAsync(run.results ?? [], async result => {
 			const ruleId = result.ruleId || "sarif.unknown";
 			const rule = rules.get(ruleId);
 			const locations = await normalizeSarifLocations(result, run, canonicalRoot);
@@ -257,7 +262,7 @@ export async function importSarif(input: unknown, options: SarifImportOptions): 
 				anchor,
 				locations,
 			});
-			if (seenFingerprints.has(fingerprint)) continue;
+			if (seenFingerprints.has(fingerprint)) return;
 			seenFingerprints.add(fingerprint);
 			const tags = tagsForRule(rule);
 			const provenance: SecurityProvenance = {
@@ -292,8 +297,8 @@ export async function importSarif(input: unknown, options: SarifImportOptions): 
 			const score = Number(result.properties?.["security-severity"]);
 			if (Number.isFinite(score)) finding.severity.score = score;
 			findings.push(finding);
-		}
-	}
+		});
+	});
 
 	const coverage: SecurityCoverage = {
 		mode: "imported",

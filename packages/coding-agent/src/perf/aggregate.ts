@@ -25,6 +25,16 @@ import * as path from "node:path";
 import { isRecord, logger, parseJsonlLenient } from "@oh-my-pi/pi-utils";
 import type { PerfStall, PerfWindow } from "./protocol";
 import { drainWals, type WalDrain } from "./wal";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const SCHEMA_VERSION = 1;
 const RETENTION_DAYS = 30;
@@ -96,14 +106,14 @@ class PerfDb {
 			const windows = parseJsonlLenient(text, {
 				onMalformedRecord: () => logger.debug("perf: skipped a torn WAL line"),
 			});
-			for (const window of windows) {
+			each(windows, window => {
 				if (!isPerfWindow(window)) {
 					logger.debug("perf: skipped a malformed WAL line");
-					continue;
+					return;
 				}
 				this.#recordWindow(window);
 				recorded++;
-			}
+			});
 		})();
 		return recorded;
 	}
@@ -112,34 +122,47 @@ class PerfDb {
 		const { at, pid, build, thread } = window;
 		const day = new Date(at).toISOString().slice(0, 10);
 		let maxStallMs = 0;
-		for (const stall of window.stalls) {
+		each(window.stalls, stall => {
 			maxStallMs = Math.max(maxStallMs, stall.ms);
 			this.#insertStall.run(stall.at, pid, build, thread, stall.ms, stall.cause, stall.stack);
-		}
+		});
 		this.#insertWindow.run(at, pid, build, thread, window.wallMs, window.busyMs, maxStallMs);
 		const frames = new Map<string, { self: number; total: number }>();
 		const seen = new Set<string>();
-		for (const stack in window.stacks) {
+		each(forInKeys(window.stacks), stack => {
 			const us = window.stacks[stack]!;
 			this.#addStack.run(day, build, thread, stack, us);
 			const names = stack.split(";");
 			seen.clear();
-			for (let i = 0; i < names.length; i++) {
-				const name = names[i]!;
-				let frame = frames.get(name);
-				if (!frame) {
-					frame = { self: 0, total: 0 };
-					frames.set(name, frame);
-				}
-				if (i === names.length - 1) frame.self += us;
-				// Recursion: a function counts once per stack toward its inclusive time.
-				if (!seen.has(name)) {
-					seen.add(name);
-					frame.total += us;
-				}
+			{
+				let cursor = 0;
+				const spin = (i: number, budget: number): Break | undefined => {
+					if (!(i < names.length)) return BREAK;
+					const name = names[i]!;
+					let frame = frames.get(name);
+					if (!frame) {
+						frame = { self: 0, total: 0 };
+						frames.set(name, frame);
+					}
+					if (i === names.length - 1) frame.self += us;
+					// Recursion: a function counts once per stack toward its inclusive time.
+					if (!seen.has(name)) {
+						seen.add(name);
+						frame.total += us;
+					}
+
+					if (budget === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin(i + 1, budget - 1);
+				};
+				unfold(() => spin(cursor, 64));
 			}
-		}
-		for (const [name, { self, total }] of frames) this.#addFrame.run(day, build, thread, name, self, total);
+		});
+		each(frames, ([name, { self, total }]) => {
+			this.#addFrame.run(day, build, thread, name, self, total);
+		});
 	}
 
 	/** Drop rows from before epoch ms `cutoff`. */
@@ -188,8 +211,11 @@ function migrate(db: Database): void {
 }
 
 function hasNumberValues(record: Record<string, unknown>): boolean {
-	for (const key in record) {
-		if (typeof record[key] !== "number") return false;
+	{
+		const walked = first(forInKeys(record), (key): Returned<boolean> | undefined => {
+			if (typeof record[key] !== "number") return returning(false);
+		});
+		if (walked) return walked.value;
 	}
 	return true;
 }

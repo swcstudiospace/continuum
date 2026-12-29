@@ -77,6 +77,18 @@ import { getTinyLocalModelSpec } from "../tiny/models";
 import localPromptTemplate from "../prompts/system/judgment-local.md" with { type: "text" };
 import { tinyModelClient } from "../tiny/title-client";
 import { type JudgmentCache, judgmentStateId, sharedJudgmentCache } from "./cache";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first as firstKernel,
+	firstAsync,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 export * from "./cache";
 
@@ -323,7 +335,12 @@ function nativeTakesImages(model: Model, images: readonly ImageContent[]): boole
 
 /** Whether `questions` include a box question, which only natives whose wire forwards them answer. */
 function asksForBoxes(questions: Questions): boolean {
-	for (const id in questions) if (questions[id].type === "box") return true;
+	{
+		const walked = firstKernel(forInKeys(questions), (id): Returned<boolean> | undefined => {
+			if (questions[id].type === "box") return returning(true);
+		});
+		if (walked) return walked.value;
+	}
 	return false;
 }
 
@@ -347,13 +364,13 @@ async function fitNativeImages(model: Model, images: readonly ImageContent[]): P
 	}
 	const fitted: FittedImage[] = [];
 	// Sequential on purpose: each fit decodes and re-encodes a whole image.
-	for (const image of images) {
+	await eachAsync(images, async image => {
 		fitted.push(
 			judgmentImagesWithin([image], share)
 				? { image, content: WHOLE_IMAGE }
 				: await fitImage(image, { ...share, maxPatches: share.maxTotalPatches }),
 		);
-	}
+	});
 	return fitted;
 }
 
@@ -368,13 +385,13 @@ function sourceBoxes<Q extends Questions>(
 	fitted: readonly FittedImage[],
 ): JudgmentResult<Q> {
 	let answers: Record<string, Answer> | undefined;
-	for (const id in questions) {
+	each(forInKeys(questions), id => {
 		const question: Question = questions[id];
 		const answer: Answer = result.answers[id];
-		if (question.type !== "box" || answer.type !== "box") continue;
+		if (question.type !== "box" || answer.type !== "box") return;
 		answers ??= { ...result.answers };
 		answers[id] = { ...answer, box: unfitBox(answer.box, fitted[question.image].content) };
-	}
+	});
 	// Only box answers change, and they stay box answers.
 	return answers ? { ...result, answers: answers as JudgmentResult<Q>["answers"] } : result;
 }
@@ -514,12 +531,18 @@ export function nativeJudgeRejection(
 	// Skip resolving the role chain until some candidate was rejected.
 	if (!(registry as RegistryWithRejections)[kRejections]?.size) return undefined;
 	let first: string | undefined;
-	for (const candidate of allowedJudgeCandidates(judgeRoleChain(settings, registry), settings, sessionModel)) {
-		const rejection = activeRejection(registry, candidate);
-		if (!rejection) return undefined;
-		if (kindOf(candidate) === "native") {
-			first ??= `${formatModelStringWithRouting(candidate.model)} ${rejection.reason}`;
-		}
+	{
+		const walked1 = firstKernel(
+			allowedJudgeCandidates(judgeRoleChain(settings, registry), settings, sessionModel),
+			(candidate): Returned<string | undefined> | undefined => {
+				const rejection = activeRejection(registry, candidate);
+				if (!rejection) return returning(undefined);
+				if (kindOf(candidate) === "native") {
+					first ??= `${formatModelStringWithRouting(candidate.model)} ${rejection.reason}`;
+				}
+			},
+		);
+		if (walked1) return walked1.value;
 	}
 	return first;
 }
@@ -627,13 +650,13 @@ export class ChainJudge implements Judge {
 	): Promise<JudgmentResult<Q>> {
 		const requestImages = request.images ?? [];
 		// Malformed input is the caller's error, not a candidate failure: reject it before trying any candidate.
-		for (const [index, image] of requestImages.entries()) {
+		each(requestImages.entries(), ([index, image]) => {
 			if (!isEmbeddedImageContent(image)) {
 				throw new AIError.ValidationError(
 					`judgment: images[${index}] must contain non-empty base64 data and an image MIME type`,
 				);
 			}
-		}
+		});
 		checkBoxQuestions(request);
 		return this.#withCandidate(
 			async (candidateJudge, _kind, _model, prepared) => {
@@ -692,79 +715,92 @@ export class ChainJudge implements Judge {
 		// to an implicit (priority-default or session) candidate.
 		const lastExplicitIndex = candidates.findLastIndex(candidate => candidate.explicit);
 		let timedOutBefore = false;
-		for (const [index, candidate] of candidates.entries()) {
-			if (signal?.aborted) {
-				throw signal.reason instanceof Error ? signal.reason : new AIError.AbortError("judgment aborted");
-			}
-			if (timedOutBefore && !candidate.explicit) continue;
-			const configuredFallbackRemains = index < lastExplicitIndex;
-			const identity = formatModelStringWithRouting(candidate.model);
-			const rejection = rejections.get(identity);
-			if (rejection !== undefined) {
-				if (rejection.until > Date.now()) {
-					lastUnavailable = `${identity} ${rejection.reason} recently`;
-					continue;
-				}
-				rejections.delete(identity);
-			}
-			const timeoutKey = `${this.#deps.sessionId ?? ""}\0${identity}`;
-			if (configuredFallbackRemains && (timeouts.get(timeoutKey) ?? 0) > Date.now()) {
-				lastUnavailable = `${identity} timed out recently`;
-				timedOutBefore = true;
-				continue;
-			}
-			// Outside the candidate's failure handling: a refusal ends the judgment.
-			this.#deps.costGate?.admit();
-			const kind = kindOf(candidate);
-			let timeout: AbortSignal | undefined;
-			try {
-				// Image fitting is local work, not evidence that a provider route has stalled.
-				const prepared = prepare ? await untilAborted(signal, () => prepare(candidate.model, kind)) : undefined;
-				timeout = kind === "native" && configuredFallbackRemains ? AbortSignal.timeout(timeoutMs) : undefined;
-				const candidateSignal = timeout ? (signal ? AbortSignal.any([signal, timeout]) : timeout) : signal;
-				const judge = await untilAborted(candidateSignal, () => this.#createJudge(candidate, candidateSignal));
-				if (!judge) {
-					lastUnavailable = `no API key for ${candidate.model.provider}/${candidate.model.id}`;
-					continue;
-				}
-				if (requiresImages && judge.supportsImages !== true) {
-					unsupportedCandidate = true;
-					lastUnavailable = `${identity} does not support image inputs`;
-					continue;
-				}
-				compatibleCandidate = true;
-				return await untilAborted(candidateSignal, () => run(judge, kind, candidate.model, prepared));
-			} catch (error) {
-				if (signal?.aborted) {
-					throw signal.reason instanceof Error ? signal.reason : new AIError.AbortError("judgment aborted");
-				}
-				const timedOut =
-					timeout !== undefined && (timeout.aborted || (error instanceof Error && error.name === "TimeoutError"));
-				if (!timedOut && isAbortOrTimeout(error)) throw error;
-				const rejected = rejectionOf(error, candidate.model);
-				if (rejected) {
-					const fresh = !rejections.has(identity);
-					rejections.set(identity, { until: Date.now() + rejected.cooldownMs, reason: rejected.reason });
-					if (fresh) this.#notifyRejection();
-				}
-				if (timedOut) {
-					timeouts.set(timeoutKey, Date.now() + CANDIDATE_TIMEOUT_COOLDOWN_MS);
-					timedOutBefore = true;
-				}
-				lastFailure = error instanceof Error ? error.message : String(error);
-				logger.warn("judgment candidate failed", {
-					candidate: identity,
-					status: AIError.status(error),
-					error: lastFailure,
-					skippedForMs: rejected
-						? Number.isFinite(rejected.cooldownMs)
-							? rejected.cooldownMs
-							: "session"
-						: timedOut
-							? CANDIDATE_TIMEOUT_COOLDOWN_MS
-							: undefined,
-				});
-			}
+		{
+			const walked2 = await firstAsync(
+				candidates.entries(),
+				async ([index, candidate]): Promise<Returned<T> | undefined> => {
+					if (signal?.aborted) {
+						throw signal.reason instanceof Error ? signal.reason : new AIError.AbortError("judgment aborted");
+					}
+					if (timedOutBefore && !candidate.explicit) return;
+					const configuredFallbackRemains = index < lastExplicitIndex;
+					const identity = formatModelStringWithRouting(candidate.model);
+					const rejection = rejections.get(identity);
+					if (rejection !== undefined) {
+						if (rejection.until > Date.now()) {
+							lastUnavailable = `${identity} ${rejection.reason} recently`;
+							return;
+						}
+						rejections.delete(identity);
+					}
+					const timeoutKey = `${this.#deps.sessionId ?? ""}\0${identity}`;
+					if (configuredFallbackRemains && (timeouts.get(timeoutKey) ?? 0) > Date.now()) {
+						lastUnavailable = `${identity} timed out recently`;
+						timedOutBefore = true;
+						return;
+					}
+					// Outside the candidate's failure handling: a refusal ends the judgment.
+					this.#deps.costGate?.admit();
+					const kind = kindOf(candidate);
+					let timeout: AbortSignal | undefined;
+					try {
+						// Image fitting is local work, not evidence that a provider route has stalled.
+						const prepared = prepare
+							? await untilAborted(signal, () => prepare(candidate.model, kind))
+							: undefined;
+						timeout = kind === "native" && configuredFallbackRemains ? AbortSignal.timeout(timeoutMs) : undefined;
+						const candidateSignal = timeout ? (signal ? AbortSignal.any([signal, timeout]) : timeout) : signal;
+						const judge = await untilAborted(candidateSignal, () =>
+							this.#createJudge(candidate, candidateSignal),
+						);
+						if (!judge) {
+							lastUnavailable = `no API key for ${candidate.model.provider}/${candidate.model.id}`;
+							return;
+						}
+						if (requiresImages && judge.supportsImages !== true) {
+							unsupportedCandidate = true;
+							lastUnavailable = `${identity} does not support image inputs`;
+							return;
+						}
+						compatibleCandidate = true;
+						return returning(
+							await untilAborted(candidateSignal, () => run(judge, kind, candidate.model, prepared)),
+						);
+					} catch (error) {
+						if (signal?.aborted) {
+							throw signal.reason instanceof Error ? signal.reason : new AIError.AbortError("judgment aborted");
+						}
+						const timedOut =
+							timeout !== undefined &&
+							(timeout.aborted || (error instanceof Error && error.name === "TimeoutError"));
+						if (!timedOut && isAbortOrTimeout(error)) throw error;
+						const rejected = rejectionOf(error, candidate.model);
+						if (rejected) {
+							const fresh = !rejections.has(identity);
+							rejections.set(identity, { until: Date.now() + rejected.cooldownMs, reason: rejected.reason });
+							if (fresh) this.#notifyRejection();
+						}
+						if (timedOut) {
+							timeouts.set(timeoutKey, Date.now() + CANDIDATE_TIMEOUT_COOLDOWN_MS);
+							timedOutBefore = true;
+						}
+						lastFailure = error instanceof Error ? error.message : String(error);
+						logger.warn("judgment candidate failed", {
+							candidate: identity,
+							status: AIError.status(error),
+							error: lastFailure,
+							skippedForMs: rejected
+								? Number.isFinite(rejected.cooldownMs)
+									? rejected.cooldownMs
+									: "session"
+								: timedOut
+									? CANDIDATE_TIMEOUT_COOLDOWN_MS
+									: undefined,
+						});
+					}
+				},
+			);
+			if (walked2) return walked2.value;
 		}
 		if (requiresImages && !compatibleCandidate && unsupportedCandidate) {
 			throw new Error("judgment: no compatible judge candidate supports images");
@@ -808,13 +844,13 @@ export class ChainJudge implements Judge {
 
 	#notifyRejection(): void {
 		const registry: RegistryWithRejections = this.#deps.registry;
-		for (const listener of registry[kRejectionListeners] ?? []) {
+		each(registry[kRejectionListeners] ?? [], listener => {
 			try {
 				listener();
 			} catch (error) {
 				logger.warn("judgment rejection listener failed", { error: String(error) });
 			}
-		}
+		});
 	}
 
 	#timeouts(): Map<string, number> {
@@ -824,9 +860,9 @@ export class ChainJudge implements Judge {
 				? (this.#anonymousTimeouts ??= new Map())
 				: (registry[kTimeouts] ??= new Map());
 		const now = Date.now();
-		for (const [identity, expiresAt] of timeouts) {
+		each(timeouts, ([identity, expiresAt]) => {
 			if (expiresAt <= now) timeouts.delete(identity);
-		}
+		});
 		return timeouts;
 	}
 
@@ -988,7 +1024,7 @@ function withCandidateSignal(judge: Judge, parent: AbortSignal | undefined): Jud
 /** `answers` reduced to the headline values a `model_usage` entry journals. */
 function journaledAnswers(answers: Readonly<Record<string, Answer>>): Record<string, JudgmentRecordAnswer> {
 	const journaled: Record<string, JudgmentRecordAnswer> = idMap();
-	for (const id in answers) {
+	each(forInKeys(answers), id => {
 		const answer = answers[id];
 		switch (answer.type) {
 			case "noul":
@@ -1004,7 +1040,7 @@ function journaledAnswers(answers: Readonly<Record<string, Answer>>): Record<str
 				journaled[id] = [answer.box.top, answer.box.bottom, answer.box.left, answer.box.right, answer.confidence];
 				break;
 		}
-	}
+	});
 	return journaled;
 }
 
@@ -1020,11 +1056,14 @@ function servedCatalogModel(registry: ModelRegistry, requested: Model, route: Ju
 		[requested.provider, qualified],
 		[route.provider, route.model],
 	];
-	for (const [provider, id] of references) {
-		const served = registry.find(provider, id);
-		if (!served) continue;
-		const pricing = getModelPricingStatus(served);
-		if (pricing !== "unknown" && pricing !== "variable") return served;
+	{
+		const walked3 = firstKernel(references, ([provider, id]): Returned<Model | undefined> | undefined => {
+			const served = registry.find(provider, id);
+			if (!served) return;
+			const pricing = getModelPricingStatus(served);
+			if (pricing !== "unknown" && pricing !== "variable") return returning(served);
+		});
+		if (walked3) return walked3.value;
 	}
 	return undefined;
 }
@@ -1073,12 +1112,12 @@ function nativeJudge(
 			const pending: Questions = idMap();
 			let questions = 0;
 			let pendingCount = 0;
-			for (const id in request.questions) {
+			each(forInKeys(request.questions), id => {
 				questions++;
-				if (known[id] !== undefined) continue;
+				if (known[id] !== undefined) return;
 				pending[id] = request.questions[id];
 				pendingCount++;
-			}
+			});
 			const attempt = {
 				role: TYPESAFE_PROVIDER,
 				api: judge.api,
@@ -1141,10 +1180,10 @@ function nativeJudge(
 				judgment: fresh ? { ...judgment, answers: journaledAnswers(fresh.answers) } : judgment,
 			});
 			const answers: Record<string, Answer> = idMap();
-			for (const id in request.questions) {
+			each(forInKeys(request.questions), id => {
 				const answer = known[id] ?? fresh?.answers[id];
 				if (answer) answers[id] = answer;
-			}
+			});
 			return {
 				api: judge.api,
 				provider: judge.provider,
@@ -1208,8 +1247,16 @@ function deniesServingModel(error: unknown, model: Model): boolean {
 	if (!MODEL_NOT_SERVED_PATTERN.test(message)) return false;
 	const wire = model.requestModelId ?? model.id;
 	const ids = [wire];
-	for (let slash = wire.indexOf("/"); slash >= 0; slash = wire.indexOf("/", slash + 1))
-		ids.push(wire.slice(slash + 1));
+	{
+		let slash = wire.indexOf("/");
+		const spin = (budget: number): Break | undefined => {
+			if (!(slash >= 0)) return BREAK;
+			ids.push(wire.slice(slash + 1));
+			slash = wire.indexOf("/", slash + 1);
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
 	// Whole ids only: `jev-1` must not match `jev-1.14`, though a sentence may end right after one.
 	const named = new RegExp(
 		`(?<![\\w.:@/-])(?:${ids.map(id => RegExp.escape(id)).join("|")})(?![\\w:@/-]|\\.[\\w])`,

@@ -77,6 +77,20 @@ import {
 	cfgMemoriesThreadScanLimit,
 } from "./settings";
 import { cfgMemoryBackend } from "../memory-backend/settings";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first,
+	forAwait,
+	iterateAsync,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
+import { emit, end, generateAsync } from "@oh-my-pi/pi-continuum/generate";
 
 interface MemoryRuntimeConfig {
 	enabled: boolean;
@@ -243,13 +257,30 @@ function readPersistedMemoryToolDeveloperInstructionsSnapshot(
 	root: string,
 ): MemoryToolDeveloperInstructionsSnapshot | undefined {
 	const branch = session.sessionManager.getBranch();
-	for (let i = branch.length - 1; i >= 0; i--) {
-		const entry = branch[i];
-		if (entry.type === "custom" && entry.customType === MEMORY_SNAPSHOT_ENTRY_TYPE) {
-			if (!isPersistedMemoryToolDeveloperInstructionsSnapshot(entry.data) || entry.data.root !== root) {
-				return undefined;
+	{
+		let cursor = branch.length - 1;
+		const spin = (
+			i: number,
+			budget: number,
+		): Returned<MemoryToolDeveloperInstructionsSnapshot | undefined> | Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			const entry = branch[i];
+			if (entry.type === "custom" && entry.customType === MEMORY_SNAPSHOT_ENTRY_TYPE) {
+				if (!isPersistedMemoryToolDeveloperInstructionsSnapshot(entry.data) || entry.data.root !== root) {
+					return returning(undefined);
+				}
+				return returning({ summary: entry.data.summary, learned: entry.data.learned });
 			}
-			return { summary: entry.data.summary, learned: entry.data.learned };
+
+			if (budget === 0) {
+				cursor = i - 1;
+				return;
+			}
+			return spin(i - 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 	}
 	return undefined;
@@ -778,14 +809,14 @@ export async function collectThreads(session: AgentSession, currentThreadId?: st
 	const sessionDir = session.sessionManager.getSessionDir();
 	const files = await fs.readdir(sessionDir);
 	const threads: MemoryThread[] = [];
-	for (const name of files) {
-		if (!name.endsWith(".jsonl")) continue;
+	await eachAsync(files, async name => {
+		if (!name.endsWith(".jsonl")) return;
 		const fullPath = path.join(sessionDir, name);
 		let stat: fsNode.Stats;
 		try {
 			stat = await fs.stat(fullPath);
 		} catch {
-			continue;
+			return;
 		}
 		let cwd = "";
 		let id = name.slice(0, -6);
@@ -802,32 +833,37 @@ export async function collectThreads(session: AgentSession, currentThreadId?: st
 				: await Bun.file(fullPath).text();
 			let lines = fileText.split(/\r?\n/);
 			let sawTitleSlot = false;
-			for (let i = 0; i < lines.length; i++) {
-				// If the slice was cut before this line terminated, fall back to full read
-				if (isLarge && i === lines.length - 1) {
-					fileText = await Bun.file(fullPath).text();
-					lines = fileText.split(/\r?\n/);
-					isLarge = false;
-				}
-				const line = lines[i].trim();
-				if (!line) continue;
-				const parsed = parseJsonlLenient<Record<string, unknown>>(line);
-				const header = Array.isArray(parsed) && parsed.length > 0 ? parsed[0] : undefined;
-				if (!sawTitleSlot && header?.type === "title") {
-					sawTitleSlot = true;
-					continue;
-				}
-				if (header?.type === "session") {
-					if (typeof header.cwd === "string") cwd = header.cwd;
-					if (typeof header.id === "string") id = header.id;
-				}
-				break;
-			}
+			await iterateAsync(
+				0 as number,
+				i => i < lines.length,
+				i => i + 1,
+				async (i: number) => {
+					// If the slice was cut before this line terminated, fall back to full read
+					if (isLarge && i === lines.length - 1) {
+						fileText = await Bun.file(fullPath).text();
+						lines = fileText.split(/\r?\n/);
+						isLarge = false;
+					}
+					const line = lines[i].trim();
+					if (!line) return;
+					const parsed = parseJsonlLenient<Record<string, unknown>>(line);
+					const header = Array.isArray(parsed) && parsed.length > 0 ? parsed[0] : undefined;
+					if (!sawTitleSlot && header?.type === "title") {
+						sawTitleSlot = true;
+						return;
+					}
+					if (header?.type === "session") {
+						if (typeof header.cwd === "string") cwd = header.cwd;
+						if (typeof header.id === "string") id = header.id;
+					}
+					return BREAK;
+				},
+			);
 		} catch {
 			// ignore malformed session files
 		}
 
-		if (currentThreadId && id === currentThreadId) continue;
+		if (currentThreadId && id === currentThreadId) return;
 		threads.push({
 			id,
 			updatedAt: Math.floor(stat.mtimeMs / 1000),
@@ -835,7 +871,7 @@ export async function collectThreads(session: AgentSession, currentThreadId?: st
 			cwd,
 			sourceKind: "cli",
 		});
-	}
+	});
 	return threads;
 }
 
@@ -878,17 +914,17 @@ function extractPersistableMessages(payload: string): AgentMessage[] {
 	const rows = parseJsonlLenient(payload);
 	if (!Array.isArray(rows)) return [];
 	const messages: AgentMessage[] = [];
-	for (const row of rows) {
-		if (!row || typeof row !== "object") continue;
+	each(rows, row => {
+		if (!row || typeof row !== "object") return;
 		const entry = row as Record<string, unknown>;
-		if (entry.type !== "message") continue;
+		if (entry.type !== "message") return;
 		const maybeMessage = entry.message;
-		if (!maybeMessage || typeof maybeMessage !== "object") continue;
+		if (!maybeMessage || typeof maybeMessage !== "object") return;
 		const message = maybeMessage as AgentMessage;
-		if (!shouldPersistResponseItemForMemories(message)) continue;
+		if (!shouldPersistResponseItemForMemories(message)) return;
 		if (message.role !== "assistant") {
 			messages.push(message);
-			continue;
+			return;
 		}
 		const content = message.content.some(block => block.type === "thinking" || block.type === "redactedThinking")
 			? message.content.filter(block => block.type !== "thinking" && block.type !== "redactedThinking")
@@ -898,7 +934,7 @@ function extractPersistableMessages(payload: string): AgentMessage[] {
 				? message
 				: { ...message, content, providerPayload: undefined },
 		);
-	}
+	});
 	return messages;
 }
 
@@ -914,41 +950,54 @@ const MEMORY_CACHE_RETENTION: CacheRetention = "none";
 const STAGE1_ROLLOUT_WINDOW_BYTES = 1024 * 1024;
 
 /** Persistable messages from the start of the rollout, in file order, read window by window. */
-async function* persistableMessagesFromFront(file: Bun.BunFile, size: number): AsyncGenerator<AgentMessage> {
+function persistableMessagesFromFront(file: Bun.BunFile, size: number): AsyncGenerator<AgentMessage> {
 	const decoder = new TextDecoder();
 	let carry: Uint8Array | undefined;
 	let offset = 0;
-	while (offset < size) {
-		const end = Math.min(size, offset + STAGE1_ROLLOUT_WINDOW_BYTES);
-		const window = await file.slice(offset, end).bytes();
-		offset = end;
+	let pending: Iterator<AgentMessage> | undefined;
+	return generateAsync(async () => {
+		const next = pending?.next();
+		if (next && !next.done) return emit(next.value);
+		pending = undefined;
+		if (offset >= size) return end();
+		const stop = Math.min(size, offset + STAGE1_ROLLOUT_WINDOW_BYTES);
+		const window = await file.slice(offset, stop).bytes();
+		offset = stop;
 		const bytes = carry ? Buffer.concat([carry, window]) : window;
 		const cut = offset >= size ? bytes.length : bytes.lastIndexOf(0x0a) + 1;
 		carry = cut < bytes.length ? bytes.subarray(cut) : undefined;
-		if (cut > 0) yield* extractPersistableMessages(decoder.decode(bytes.subarray(0, cut)));
-	}
+		if (cut > 0) pending = extractPersistableMessages(decoder.decode(bytes.subarray(0, cut))).values();
+		return undefined;
+	});
 }
 
 /** Persistable messages from the end of the rollout, in reverse file order, read window by window. */
-async function* persistableMessagesFromBack(file: Bun.BunFile, size: number): AsyncGenerator<AgentMessage> {
+function persistableMessagesFromBack(file: Bun.BunFile, size: number): AsyncGenerator<AgentMessage> {
 	const decoder = new TextDecoder();
 	let carry: Uint8Array | undefined;
-	let end = size;
-	while (end > 0) {
-		const start = Math.max(0, end - STAGE1_ROLLOUT_WINDOW_BYTES);
-		const window = await file.slice(start, end).bytes();
-		end = start;
+	let remaining = size;
+	let pending: Iterator<AgentMessage> | undefined;
+	return generateAsync(async () => {
+		const next = pending?.next();
+		if (next && !next.done) return emit(next.value);
+		pending = undefined;
+		if (remaining <= 0) return end();
+		const start = Math.max(0, remaining - STAGE1_ROLLOUT_WINDOW_BYTES);
+		const window = await file.slice(start, remaining).bytes();
+		remaining = start;
 		const bytes = carry ? Buffer.concat([window, carry]) : window;
 		// Bytes before the first newline belong to a line that starts in an earlier window.
 		const cut = start === 0 ? 0 : bytes.indexOf(0x0a) + 1;
 		if (start > 0 && cut === 0) {
 			carry = bytes;
-			continue;
+			return undefined;
 		}
 		carry = cut > 0 ? bytes.subarray(0, cut) : undefined;
-		const messages = extractPersistableMessages(decoder.decode(bytes.subarray(cut)));
-		for (let i = messages.length - 1; i >= 0; i--) yield messages[i];
-	}
+		pending = extractPersistableMessages(decoder.decode(bytes.subarray(cut)))
+			.reverse()
+			.values();
+		return undefined;
+	});
 }
 
 /**
@@ -970,13 +1019,13 @@ export async function buildStage1RolloutItems(rolloutPath: string, tokenLimit: n
 
 	let head = "[";
 	let truncated = false;
-	for await (const message of persistableMessagesFromFront(file, size)) {
+	await forAwait(persistableMessagesFromFront(file, size), async message => {
 		head += head.length === 1 ? JSON.stringify(message) : `,${JSON.stringify(message)}`;
 		if (head.length > maxChars) {
 			truncated = true;
-			break;
+			return BREAK;
 		}
-	}
+	});
 	if (!truncated) {
 		const full = `${head}]`;
 		if (full.length <= maxChars) return full;
@@ -984,13 +1033,13 @@ export async function buildStage1RolloutItems(rolloutPath: string, tokenLimit: n
 
 	let tail = "]";
 	let exhausted = true;
-	for await (const message of persistableMessagesFromBack(file, size)) {
+	await forAwait(persistableMessagesFromBack(file, size), async message => {
 		tail = `,${JSON.stringify(message)}${tail}`;
 		if (tail.length >= tailChars) {
 			exhausted = false;
-			break;
+			return BREAK;
 		}
-	}
+	});
 	// Every message consumed: the leading separator is really the array opener.
 	if (exhausted) tail = `[${tail.slice(1)}`;
 	return `${head.slice(0, headChars)}\n\n...[truncated]...\n\n${tail.slice(-tailChars)}`;
@@ -1072,7 +1121,7 @@ async function syncPhase2Artifacts(memoryRoot: string, outputs: Stage1OutputRow[
 	await fs.mkdir(summariesDir, { recursive: true });
 
 	const keepFiles = new Set<string>();
-	for (const row of outputs) {
+	await eachAsync(outputs, async row => {
 		const stem = formatRolloutFilename(row.threadId, row.rolloutSlug);
 		const filename = `${stem}.md`;
 		keepFiles.add(filename);
@@ -1080,14 +1129,14 @@ async function syncPhase2Artifacts(memoryRoot: string, outputs: Stage1OutputRow[
 			"\n",
 		);
 		await Bun.write(path.join(summariesDir, filename), `${body.trim()}\n`);
-	}
+	});
 
 	const currentFiles = await fs.readdir(summariesDir).catch(() => [] as string[]);
-	for (const file of currentFiles) {
-		if (!file.endsWith(".md")) continue;
-		if (keepFiles.has(file)) continue;
+	await eachAsync(currentFiles, async file => {
+		if (!file.endsWith(".md")) return;
+		if (keepFiles.has(file)) return;
 		await fs.rm(path.join(summariesDir, file), { force: true });
-	}
+	});
 
 	const rawBody = buildRawMemoriesMarkdown(outputs);
 	await Bun.write(path.join(memoryRoot, "raw_memories.md"), rawBody);
@@ -1113,12 +1162,12 @@ function buildRawMemoriesMarkdown(outputs: Stage1OutputRow[], maxChars = Number.
 
 	let body = "# Raw Memories\n\n";
 	let kept = 0;
-	for (const row of outputs) {
+	first(outputs, row => {
 		const block = `${kept > 0 ? "\n" : ""}## ${row.threadId}\nupdated_at: ${row.sourceUpdatedAt}\n${row.rawMemory.trim()}\n`;
-		if (body.length + block.length > maxChars) break;
+		if (body.length + block.length > maxChars) return BREAK;
 		body += block;
 		kept++;
-	}
+	});
 	const omitted = outputs.length - kept;
 	return omitted > 0 ? `${body}\n...[${omitted} older raw memories omitted]...\n` : body;
 }
@@ -1130,13 +1179,13 @@ async function readRolloutSummaries(memoryRoot: string): Promise<string> {
 	if (summaryNames.length === 0) return "No rollout summaries yet.";
 
 	const blocks: string[] = [];
-	for (const name of summaryNames) {
+	await eachAsync(summaryNames, async name => {
 		const text = await Bun.file(path.join(summariesDir, name))
 			.text()
 			.catch(() => "");
-		if (!text.trim()) continue;
+		if (!text.trim()) return;
 		blocks.push(`--- ${name} ---\n${text.trim()}`);
-	}
+	});
 	if (blocks.length === 0) return "No rollout summaries yet.";
 	return blocks.join("\n\n");
 }
@@ -1232,67 +1281,70 @@ async function applyConsolidation(
 	const skillsDir = path.join(memoryRoot, "skills");
 	await fs.mkdir(skillsDir, { recursive: true });
 	const keep = new Set<string>();
-	for (const skill of consolidated.skills) {
+	await eachAsync(consolidated.skills, async skill => {
 		const dir = path.join(skillsDir, skill.name);
 		keep.add(skill.name);
 		await fs.mkdir(dir, { recursive: true });
 		const files = new Map<string, string>();
 		files.set("SKILL.md", `${skill.content.trim()}\n`);
-		for (const item of skill.scripts) {
+		each(skill.scripts, item => {
 			files.set(path.posix.join("scripts", item.path), `${item.content.trim()}\n`);
-		}
-		for (const item of skill.templates) {
+		});
+		each(skill.templates, item => {
 			files.set(path.posix.join("templates", item.path), `${item.content.trim()}\n`);
-		}
-		for (const item of skill.examples) {
+		});
+		each(skill.examples, item => {
 			files.set(path.posix.join("examples", item.path), `${item.content.trim()}\n`);
-		}
+		});
 
-		for (const [relativePath, content] of [...files.entries()].sort(([a], [b]) => a.localeCompare(b))) {
-			await Bun.write(path.join(dir, ...relativePath.split("/")), content);
-		}
+		await eachAsync(
+			[...files.entries()].sort(([a], [b]) => a.localeCompare(b)),
+			async ([relativePath, content]) => {
+				await Bun.write(path.join(dir, ...relativePath.split("/")), content);
+			},
+		);
 
 		const keepFiles = new Set(files.keys());
 		const existingFiles = await listRelativeFiles(dir);
-		for (const relativePath of existingFiles) {
-			if (keepFiles.has(relativePath)) continue;
+		await eachAsync(existingFiles, async relativePath => {
+			if (keepFiles.has(relativePath)) return;
 			await fs.rm(path.join(dir, ...relativePath.split("/")), { force: true });
-		}
+		});
 		await pruneEmptyDirectories(dir);
-	}
+	});
 	const dirs = await fs.readdir(skillsDir, { withFileTypes: true }).catch(() => []);
-	for (const dirent of dirs) {
-		if (!dirent.isDirectory()) continue;
-		if (keep.has(dirent.name)) continue;
+	await eachAsync(dirs, async dirent => {
+		if (!dirent.isDirectory()) return;
+		if (keep.has(dirent.name)) return;
 		await fs.rm(path.join(skillsDir, dirent.name), { recursive: true, force: true });
-	}
+	});
 }
 
 async function listRelativeFiles(rootDir: string, prefix = ""): Promise<string[]> {
 	const entries = await fs.readdir(rootDir, { withFileTypes: true }).catch(() => []);
 	const files: string[] = [];
-	for (const entry of entries) {
+	await eachAsync(entries, async entry => {
 		const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
 		if (entry.isDirectory()) {
 			files.push(...(await listRelativeFiles(path.join(rootDir, entry.name), relative)));
-			continue;
+			return;
 		}
 		if (entry.isFile()) files.push(relative);
-	}
+	});
 	return files;
 }
 
 async function pruneEmptyDirectories(rootDir: string): Promise<void> {
 	const entries = await fs.readdir(rootDir, { withFileTypes: true }).catch(() => []);
-	for (const entry of entries) {
-		if (!entry.isDirectory()) continue;
+	await eachAsync(entries, async entry => {
+		if (!entry.isDirectory()) return;
 		const child = path.join(rootDir, entry.name);
 		await pruneEmptyDirectories(child);
 		const childEntries = await fs.readdir(child).catch(() => []);
 		if (childEntries.length === 0) {
 			await fs.rm(child, { recursive: true, force: true });
 		}
-	}
+	});
 }
 
 function computeCompletionWatermark(claimedInputWatermark: number, outputs: Stage1OutputRow[]): number {
@@ -1410,23 +1462,27 @@ function parseConsolidationOutputSchema(value: Record<string, unknown>): Consoli
 	if (typeof value.memory_summary !== "string") return undefined;
 	if (!Array.isArray(value.skills)) return undefined;
 	const skills: ConsolidationSkillSchema[] = [];
-	for (const item of value.skills) {
-		if (!item || typeof item !== "object" || Array.isArray(item)) return undefined;
-		const data = item as Record<string, unknown>;
-		if (!hasExactKeys(data, ["name", "content", "scripts", "templates", "examples"], true)) return undefined;
-		if (typeof data.name !== "string") return undefined;
-		if (!(typeof data.content === "string" || data.content === undefined)) return undefined;
-		const scripts = parseConsolidationSkillFileArray(data.scripts);
-		const templates = parseConsolidationSkillFileArray(data.templates);
-		const examples = parseConsolidationSkillFileArray(data.examples);
-		if (!scripts || !templates || !examples) return undefined;
-		skills.push({
-			name: data.name,
-			content: data.content,
-			scripts,
-			templates,
-			examples,
+	{
+		const walked1 = first(value.skills, (item): Returned<ConsolidationOutputSchema | undefined> | undefined => {
+			if (!item || typeof item !== "object" || Array.isArray(item)) return returning(undefined);
+			const data = item as Record<string, unknown>;
+			if (!hasExactKeys(data, ["name", "content", "scripts", "templates", "examples"], true))
+				return returning(undefined);
+			if (typeof data.name !== "string") return returning(undefined);
+			if (!(typeof data.content === "string" || data.content === undefined)) return returning(undefined);
+			const scripts = parseConsolidationSkillFileArray(data.scripts);
+			const templates = parseConsolidationSkillFileArray(data.templates);
+			const examples = parseConsolidationSkillFileArray(data.examples);
+			if (!scripts || !templates || !examples) return returning(undefined);
+			skills.push({
+				name: data.name,
+				content: data.content,
+				scripts,
+				templates,
+				examples,
+			});
 		});
+		if (walked1) return walked1.value;
 	}
 	return {
 		memory_md: value.memory_md,
@@ -1439,12 +1495,29 @@ function hasExactKeys(value: Record<string, unknown>, expectedKeys: string[], al
 	const sortedKeys = Object.keys(value).sort();
 	const sortedExpected = [...expectedKeys].sort();
 	if (!allowMissing && sortedKeys.length !== sortedExpected.length) return false;
-	for (const key of sortedKeys) {
-		if (!sortedExpected.includes(key)) return false;
+	{
+		const walked2 = first(sortedKeys, (key): Returned<boolean> | undefined => {
+			if (!sortedExpected.includes(key)) return returning(false);
+		});
+		if (walked2) return walked2.value;
 	}
 	if (allowMissing) return true;
-	for (let i = 0; i < sortedExpected.length; i += 1) {
-		if (sortedKeys[i] !== sortedExpected[i]) return false;
+	{
+		let cursor2 = 0;
+		const spin2 = (i: number, budget2: number): Returned<boolean> | Break | undefined => {
+			if (!(i < sortedExpected.length)) return BREAK;
+			if (sortedKeys[i] !== sortedExpected[i]) return returning(false);
+
+			if (budget2 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget2 - 1);
+		};
+		{
+			const walked3 = unfold(() => spin2(cursor2, 64));
+			if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
+		}
 	}
 	return true;
 }
@@ -1461,12 +1534,15 @@ function parseConsolidationSkillFileArray(value: unknown): ConsolidationSkillFil
 	if (value === undefined) return [];
 	if (!Array.isArray(value)) return undefined;
 	const files: ConsolidationSkillFileSchema[] = [];
-	for (const item of value) {
-		if (!item || typeof item !== "object" || Array.isArray(item)) return undefined;
-		const data = item as Record<string, unknown>;
-		if (!hasExactKeys(data, ["path", "content"])) return undefined;
-		if (typeof data.path !== "string" || typeof data.content !== "string") return undefined;
-		files.push({ path: data.path, content: data.content });
+	{
+		const walked4 = first(value, (item): Returned<ConsolidationSkillFileSchema[] | undefined> | undefined => {
+			if (!item || typeof item !== "object" || Array.isArray(item)) return returning(undefined);
+			const data = item as Record<string, unknown>;
+			if (!hasExactKeys(data, ["path", "content"])) return returning(undefined);
+			if (typeof data.path !== "string" || typeof data.content !== "string") return returning(undefined);
+			files.push({ path: data.path, content: data.content });
+		});
+		if (walked4) return walked4.value;
 	}
 	return files;
 }
@@ -1477,13 +1553,13 @@ function sanitizeConsolidationSkillFiles(
 ): ConsolidationSkillFileSchema[] {
 	if (!files || files.length === 0) return [];
 	const sanitized = new Map<string, string>();
-	for (const file of files) {
+	each(files, file => {
 		const relativePath = sanitizeSkillRelativePath(file.path);
-		if (!relativePath) continue;
+		if (!relativePath) return;
 		const content = redactSecrets(file.content).trim();
-		if (!content) continue;
+		if (!content) return;
 		sanitized.set(path.posix.join(bucket, relativePath), content);
-	}
+	});
 	return [...sanitized.entries()]
 		.sort(([a], [b]) => a.localeCompare(b))
 		.map(([fullPath, content]) => ({
@@ -1500,9 +1576,12 @@ function sanitizeSkillRelativePath(rawPath: string): string | undefined {
 	if (normalized.includes(":")) return undefined;
 	const parts = normalized.split("/").filter(Boolean);
 	if (parts.length === 0) return undefined;
-	for (const part of parts) {
-		if (part === "." || part === "..") return undefined;
-		if (!/^[A-Za-z0-9._-]+$/.test(part)) return undefined;
+	{
+		const walked5 = first(parts, (part): Returned<string | undefined> | undefined => {
+			if (part === "." || part === "..") return returning(undefined);
+			if (!/^[A-Za-z0-9._-]+$/.test(part)) return returning(undefined);
+		});
+		if (walked5) return walked5.value;
 	}
 	return parts.join("/");
 }
@@ -1692,12 +1771,25 @@ async function appendLearnedLine(filePath: string, line: string): Promise<void> 
 	if (firstBullet === -1) out.push(line);
 	else out.splice(firstBullet, 0, line);
 	let lessonCount = 0;
-	for (const l of out) if (isLesson(l)) lessonCount++;
-	for (let i = out.length - 1; i >= 0 && lessonCount > MAX_LEARNED_LESSONS; i--) {
-		if (isLesson(out[i])) {
-			out.splice(i, 1);
-			lessonCount--;
-		}
+	each(out, l => {
+		if (isLesson(l)) lessonCount++;
+	});
+	{
+		let cursor3 = out.length - 1;
+		const spin3 = (i: number, budget3: number): Break | undefined => {
+			if (!(i >= 0 && lessonCount > MAX_LEARNED_LESSONS)) return BREAK;
+			if (isLesson(out[i])) {
+				out.splice(i, 1);
+				lessonCount--;
+			}
+
+			if (budget3 === 0) {
+				cursor3 = i - 1;
+				return;
+			}
+			return spin3(i - 1, budget3 - 1);
+		};
+		unfold(() => spin3(cursor3, 64));
 	}
 	await Bun.write(filePath, `${out.join("\n")}\n`);
 }
@@ -1739,10 +1831,14 @@ async function runWithConcurrency<T>(
 	const queue = [...items];
 	// oxlint-disable-next-line unicorn/no-new-array -- length preallocation
 	const workers = new Array(Math.max(1, concurrency)).fill(0).map(async () => {
-		while (queue.length > 0) {
-			const item = queue.shift();
-			if (!item) return;
-			await worker(item);
+		{
+			const walked6 = await unfoldAsync(async () => {
+				if (!(queue.length > 0)) return BREAK;
+				const item = queue.shift();
+				if (!item) return returning(undefined);
+				await worker(item);
+			});
+			if (walked6 !== undefined && walked6 !== BREAK) return walked6.value;
 		}
 	});
 	await Promise.all(workers);

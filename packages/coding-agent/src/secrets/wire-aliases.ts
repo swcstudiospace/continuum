@@ -9,6 +9,8 @@ import {
 import type { JsonValue, SecretObfuscator } from "./obfuscator";
 import { PLACEHOLDER_RE, placeholderWithoutFriendlyName } from "./placeholder";
 import { mapJsonStrings } from "./placeholder-scan";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+import { flatMapLazy } from "@oh-my-pi/pi-continuum/generate";
 
 type TextTransform = (text: string, allowDeclarations: boolean) => string;
 
@@ -16,11 +18,9 @@ type TextTransform = (text: string, allowDeclarations: boolean) => string;
 const KEYED_RE = new RegExp(PLACEHOLDER_RE.source, "g");
 
 /** Scan keyed secret placeholders while ignoring bare reserved typed tokens (`$$SEC1$$`, `$$IMG1$$`, ...). */
-function* scanKeyed(text: string): IterableIterator<RegExpExecArray> {
-	if (!text.includes("$$")) return;
-	for (const match of text.matchAll(KEYED_RE)) {
-		if (!isReservedWireReferenceBase(match[0].slice(2, -2))) yield match;
-	}
+function scanKeyed(text: string): IterableIterator<RegExpExecArray> {
+	const matches = text.includes("$$") ? text.matchAll(KEYED_RE) : [];
+	return flatMapLazy(matches, match => (isReservedWireReferenceBase(match[0].slice(2, -2)) ? [] : [match]));
 }
 
 /** Stable numbering is cosmetic. Only a request's actual projection authorizes a number. */
@@ -54,9 +54,9 @@ export class SecretWireRequest {
 		context: Context,
 	) {
 		mapContext(context, text => {
-			for (const [token] of scanKeyed(text)) {
+			each(scanKeyed(text), ([token]) => {
 				if (obfuscator.describePlaceholder(token)) this.#eligible.add(token);
-			}
+			});
 			return text;
 		});
 	}
@@ -71,9 +71,9 @@ export class SecretWireRequest {
 		const eligible = new Set<string>();
 		if (this.#eligible.size) {
 			mapPayload(original, text => {
-				for (const [token] of scanKeyed(text)) {
+				each(scanKeyed(text), ([token]) => {
 					if (this.#eligible.has(token)) eligible.add(token);
-				}
+				});
 				return text;
 			});
 		}
@@ -85,7 +85,9 @@ export class SecretWireRequest {
 		if (!eligible.size) return value;
 		const occupied = new Set<number>();
 		walk(value, text => {
-			for (const ref of scanWireReferences(text)) if (ref.kind === "SEC") occupied.add(ref.n);
+			each(scanWireReferences(text), ref => {
+				if (ref.kind === "SEC") occupied.add(ref.n);
+			});
 			return text;
 		});
 		const projected = new Map<string, ProjectedSecret | null>();
@@ -95,22 +97,22 @@ export class SecretWireRequest {
 				let result = "";
 				let cursor = 0;
 				let declarations: string[] | undefined;
-				for (const match of scanKeyed(text)) {
+				each(scanKeyed(text), match => {
 					const token = match[0];
-					if (!eligible.has(token)) continue;
+					if (!eligible.has(token)) return;
 					let entry = projected.get(token);
 					if (entry === undefined) {
 						entry = this.#define(token, occupied);
 						projected.set(token, entry);
 					}
-					if (entry === null) continue;
+					if (entry === null) return;
 					result += text.slice(cursor, match.index) + entry.bare;
 					cursor = match.index + token.length;
 					if (allowDeclarations && entry.declaration && !declared.has(entry.bare)) {
 						declared.add(entry.bare);
 						(declarations ??= []).push(entry.declaration);
 					}
-				}
+				});
 				if (!cursor) return text;
 				const replaced = result + text.slice(cursor);
 				return declarations ? `${replaced}\n${declarations.join("\n")}` : replaced;
@@ -153,25 +155,33 @@ export function canonicalizeSecretWireReferences(
 	if (!sent?.size || !text.includes("$$SEC")) return text;
 	let result = "";
 	let cursor = 0;
-	for (const ref of scanWireReferences(text)) {
-		if (ref.kind !== "SEC") continue;
+	each(scanWireReferences(text), ref => {
+		if (ref.kind !== "SEC") return;
 		const canonical = sent.get(ref.n);
-		if (canonical === undefined) continue;
+		if (canonical === undefined) return;
 		result += text.slice(cursor, ref.index) + canonical;
 		cursor = ref.index + ref.token.length;
-	}
+	});
 	return cursor ? result + text.slice(cursor) : text;
 }
 
 function mapArray<T>(items: T[], map: (item: T) => T): T[] {
 	let next: T[] | undefined;
-	for (let i = 0; i < items.length; i++) {
-		const item = items[i];
-		const mapped = map(item);
-		if (mapped !== item) {
-			next ??= items.slice();
-			next[i] = mapped;
-		}
+	{
+		let i = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(i < items.length)) return BREAK;
+			const item = items[i];
+			const mapped = map(item);
+			if (mapped !== item) {
+				next ??= items.slice();
+				next[i] = mapped;
+			}
+
+			i++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return next ?? items;
 }

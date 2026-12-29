@@ -10,6 +10,7 @@ import {
 } from "./models";
 import { runFramedStdioWorker } from "../daemon/modules/speech-frames";
 import type { TtsTransport, TtsWorkerInbound, TtsWorkerOutbound } from "./tts-protocol";
+import { type Break, BREAK, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const TTS_TASK = "text-to-speech";
 
@@ -154,8 +155,14 @@ async function handleQueuedRequest(
  */
 function takeBatch(queue: string[], first: string, spoke: boolean): string {
 	let batch = first;
-	while (spoke && queue.length > 0 && batch.length + queue[0]!.length < BATCH_CHARS) {
-		batch = `${SENTENCE_END_RE.test(batch) ? batch : `${batch}.`} ${queue.shift()}`;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(spoke && queue.length > 0 && batch.length + queue[0]!.length < BATCH_CHARS)) return BREAK;
+			batch = `${SENTENCE_END_RE.test(batch) ? batch : `${batch}.`} ${queue.shift()}`;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return batch;
 }
@@ -174,10 +181,11 @@ async function runStreamSession(transport: TtsTransport, id: string, session: St
 		const model = await loadModel(session.modelKey, transport, id);
 		if (session.cancelled) return;
 		let index = 0;
-		while (!session.cancelled) {
+		await unfoldAsync(async () => {
+			if (session.cancelled) return BREAK;
 			const segment = session.queue.shift();
 			if (segment === undefined) {
-				if (session.ended) break;
+				if (session.ended) return BREAK;
 				const { promise, resolve } = Promise.withResolvers<void>();
 				session.wake = resolve;
 				// Re-check after arming: a push/end/cancel racing the empty shift.
@@ -186,12 +194,12 @@ async function runStreamSession(transport: TtsTransport, id: string, session: St
 					resolve();
 				}
 				await promise;
-				continue;
+				return;
 			}
 			const text = takeBatch(session.queue, segment, index > 0);
 			const pcm = await model.synthesize(text, options);
-			if (session.cancelled) break;
-			if (pcm.length === 0) continue;
+			if (session.cancelled) return BREAK;
+			if (pcm.length === 0) return;
 			// Drain each chunk before the next segment so playback starts on the
 			// first segment instead of after a burst at the end of the session.
 			await transport.sendAndFlush({
@@ -202,7 +210,7 @@ async function runStreamSession(transport: TtsTransport, id: string, session: St
 				pcm,
 				sampleRate: model.sampleRate,
 			});
-		}
+		});
 		if (!session.cancelled) transport.send({ type: "stream-done", id });
 	} catch (error) {
 		if (!session.cancelled) transport.send({ type: "error", id, error: errorText(error) });

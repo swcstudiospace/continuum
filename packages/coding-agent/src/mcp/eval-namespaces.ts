@@ -39,6 +39,7 @@ import namespaceJavascript from "./eval-namespace.js" with { type: "text" };
 import namespacePython from "./eval-namespace.py" with { type: "text" };
 import type { MCPManagerApi } from "./manager";
 import { buildMCPServerTrees, type MCPTreeMember, mcpToolRoute, PYTHON_KEYWORDS } from "./namespaces";
+import { type Break, BREAK, each, eachAsync, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Eval bridge op a namespace method calls with an {@link MCPNamespaceCall}. */
 export const EVAL_MCP_BRIDGE_NAME = "__mcp__";
@@ -136,7 +137,19 @@ export function groupMCPNamespaces(
 		if (!free.has(base)) {
 			const stem = /^\d/.test(base) ? `mcp_${base}` : `${base}_mcp`;
 			name = stem;
-			for (let suffix = 2; assigned.has(name) || RESERVED_NAMESPACES.has(name); suffix++) name = `${stem}${suffix}`;
+			{
+				let cursor = 2;
+				const spin = (suffix: number, budget: number): Break | undefined => {
+					if (!(assigned.has(name) || RESERVED_NAMESPACES.has(name))) return BREAK;
+					name = `${stem}${suffix}`;
+					if (budget === 0) {
+						cursor = suffix + 1;
+						return;
+					}
+					return spin(suffix + 1, budget - 1);
+				};
+				unfold(() => spin(cursor, 64));
+			}
 			assigned.add(name);
 		}
 		const tree = trees.get(base)!;
@@ -155,7 +168,7 @@ export function groupMCPNamespaces(
 /** Members as methods named by {@link methodName}, sorted; a name escaping makes collide keeps the first. */
 function escapeMethods(members: readonly MCPTreeMember<AgentTool>[], scope: string): MCPNamespaceMethod[] {
 	const methods = new Map<string, AgentTool>();
-	for (const member of members) {
+	each(members, member => {
 		const method = methodName(member.name);
 		const existing = methods.get(method);
 		if (existing) {
@@ -165,10 +178,10 @@ function escapeMethods(members: readonly MCPTreeMember<AgentTool>[], scope: stri
 				kept: existing.name,
 				ignored: member.tool.name,
 			});
-			continue;
+			return;
 		}
 		methods.set(method, member.tool);
-	}
+	});
 	return [...methods]
 		.sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
 		.map(([method, tool]) => ({ name: method, tool }));
@@ -228,11 +241,11 @@ function namespacePrelude(
 	const methods = toMap(namespace.methods);
 	const groups = Object.fromEntries(namespace.groups.map(group => [group.name, toMap(group.methods)]));
 	// Load the resource catalogs now, so the docs list them by the time they are read.
-	for (const server of namespace.servers) {
+	each(namespace.servers, server => {
 		resources?.()
 			?.ensureServerResources(server)
 			.catch(error => logger.debug("MCP namespace resources unavailable", { server, error: String(error) }));
-	}
+	});
 	// Schemas are printed once, on the first read: large servers are costly to print.
 	const schemas = new Map<AgentTool, MethodDoc>();
 	const methodDocs = (methods: readonly MCPNamespaceMethod[]): MethodDoc[] =>
@@ -359,7 +372,7 @@ export class MCPEvalNamespaceCatalog {
 		const hints = this.#hints.hints(stale.map(hintRequest));
 		const next = new Map<string, { namespace: MCPNamespace; prelude: EvalPreludeDefinition }>();
 		let index = 0;
-		for (const namespace of namespaces) {
+		each(namespaces, namespace => {
 			const built = this.#built.get(namespace.name);
 			next.set(
 				namespace.name,
@@ -367,7 +380,7 @@ export class MCPEvalNamespaceCatalog {
 					? built
 					: { namespace, prelude: namespacePrelude(namespace, hints[index++], this.#resources) },
 			);
-		}
+		});
 		this.#built = next;
 		return [...next.values()].map(entry => entry.prelude);
 	}
@@ -428,9 +441,9 @@ export type MCPNamespaceValue = string | Record<string, unknown> | MCPNamespaceR
 
 function contentText(content: readonly unknown[]): string {
 	const texts: string[] = [];
-	for (const item of content) {
+	each(content, item => {
 		if (isRecord(item) && item.type === "text" && typeof item.text === "string") texts.push(item.text);
-	}
+	});
 	return texts.join("\n\n");
 }
 
@@ -468,8 +481,8 @@ export async function mcpNamespaceValue(
 	const images: string[] = [];
 	const audio: string[] = [];
 	const resources: MCPNamespaceResource[] = [];
-	for (const item of content) {
-		if (!isRecord(item)) continue;
+	await eachAsync(content, async item => {
+		if (!isRecord(item)) return;
 		if ((item.type === "image" || item.type === "audio") && typeof item.data === "string") {
 			(item.type === "image" ? images : audio).push(await saveLocal(label, item.data, item.mimeType, local));
 		} else if (item.type === "resource" && isRecord(item.resource) && typeof item.resource.uri === "string") {
@@ -487,7 +500,7 @@ export async function mcpNamespaceValue(
 			if (typeof item.mimeType === "string") entry.mimeType = item.mimeType;
 			resources.push(entry);
 		}
-	}
+	});
 	const text = contentText(content);
 	const structured = isRecord(details.structuredContent) ? details.structuredContent : undefined;
 	if (images.length === 0 && audio.length === 0 && resources.length === 0 && (!structured || !text)) {

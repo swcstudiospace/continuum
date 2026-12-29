@@ -16,6 +16,7 @@
 
 import { startRemoteDebugger } from "bun:jsc";
 import * as net from "node:net";
+import { type Break, type Returned, BREAK, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const DEFAULT_HOST = "127.0.0.1";
 /** How long to keep probing for the inspector socket before giving up. */
@@ -86,10 +87,15 @@ function tryConnect(host: string, port: number, timeoutMs: number): Promise<bool
 /** Poll the inspector socket until it accepts a connection or the deadline passes. */
 async function waitForListening(host: string, port: number): Promise<boolean> {
 	const deadline = Date.now() + PROBE_DEADLINE_MS;
-	do {
-		if (await tryConnect(host, port, PROBE_INTERVAL_MS)) return true;
-		await Bun.sleep(PROBE_INTERVAL_MS);
-	} while (Date.now() < deadline);
+	{
+		const walked = await unfoldAsync(async (): Promise<Returned<boolean> | Break | undefined> => {
+			if (await tryConnect(host, port, PROBE_INTERVAL_MS)) return returning(true);
+			await Bun.sleep(PROBE_INTERVAL_MS);
+
+			if (!(Date.now() < deadline)) return BREAK;
+		});
+		if (walked !== undefined && walked !== BREAK) return walked.value;
+	}
 	return false;
 }
 

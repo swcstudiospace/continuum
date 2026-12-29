@@ -15,6 +15,7 @@
  */
 import type { TtsrManager } from "../export/ttsr";
 import { BUILTIN_DEFAULTS_PROVIDER_ID, type Rule, ruleAppliesToAgent } from "./rule";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface RuleBuckets {
 	rulebookRules: Rule[];
@@ -39,10 +40,10 @@ export interface BucketRulesOptions {
 /** Trimmed, non-blank names from the `disabledRules` setting; shared by rule bucketing and `omp ttsr scan`. */
 export function disabledRuleNames(disabledRules: readonly string[] | undefined): Set<string> {
 	const disabled = new Set<string>();
-	for (const raw of disabledRules ?? []) {
+	each(disabledRules ?? [], raw => {
 		const name = raw.trim();
 		if (name.length > 0) disabled.add(name);
-	}
+	});
 	return disabled;
 }
 
@@ -60,32 +61,32 @@ export function bucketRules(
 	const disabled = disabledRuleNames(options.disabledRules);
 
 	const includedRules: Rule[] = [];
-	for (const rule of rules) {
-		if (disabled.has(rule.name)) continue;
-		if (!includeBuiltin && rule._source?.provider === BUILTIN_DEFAULTS_PROVIDER_ID) continue;
-		if (!ruleAppliesToAgent(rule, options.agentName)) continue;
+	each(rules, rule => {
+		if (disabled.has(rule.name)) return;
+		if (!includeBuiltin && rule._source?.provider === BUILTIN_DEFAULTS_PROVIDER_ID) return;
+		if (!ruleAppliesToAgent(rule, options.agentName)) return;
 		includedRules.push(rule);
-	}
+	});
 
 	const replacedTtsrNames = options.replaceTtsrRules ? ttsrManager.replaceRules(includedRules) : undefined;
 	const rulebookRules: Rule[] = [];
 	const alwaysApplyRules: Rule[] = [];
 
-	for (const rule of includedRules) {
+	each(includedRules, rule => {
 		const hasTtsrCondition =
 			(rule.condition && rule.condition.length > 0) ||
 			(rule.astCondition && rule.astCondition.length > 0) ||
 			rule.question !== undefined;
 		const isTtsrRule = hasTtsrCondition ? (replacedTtsrNames?.has(rule.name) ?? ttsrManager.addRule(rule)) : false;
-		if (isTtsrRule) continue;
+		if (isTtsrRule) return;
 		if (rule.alwaysApply === true) {
 			alwaysApplyRules.push(rule);
-			continue;
+			return;
 		}
 		if (rule.description) {
 			rulebookRules.push(rule);
 		}
-	}
+	});
 
 	return { rulebookRules, alwaysApplyRules };
 }

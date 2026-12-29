@@ -23,6 +23,7 @@ import { captureWindow } from "./capture";
 import { PERF_CHANNEL, type PerfChannelMessage, type PerfWindow } from "./protocol";
 import { cfgDevPerfSampling } from "./settings";
 import { appendWal, walPath } from "./wal";
+import { type Returned, BREAK, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Mean active time between windows. */
 const MEAN_GAP_MS = 2 * 60_000;
@@ -100,16 +101,19 @@ class PerfSampler {
 	#isActive(): boolean {
 		if (!this.#enabled || agentPauseGate.paused) return false;
 		const now = Date.now();
-		for (const [session, asks] of this.#sessions) {
-			if (!session.isRunActive) continue;
-			let blocked = false;
-			for (const since of asks.values()) {
-				if (now - since >= ASK_IDLE_MS) {
-					blocked = true;
-					break;
-				}
-			}
-			if (!blocked) return true;
+		{
+			const walked = first(this.#sessions, ([session, asks]): Returned<boolean> | undefined => {
+				if (!session.isRunActive) return;
+				let blocked = false;
+				first(asks.values(), since => {
+					if (now - since >= ASK_IDLE_MS) {
+						blocked = true;
+						return BREAK;
+					}
+				});
+				if (!blocked) return returning(true);
+			});
+			if (walked) return walked.value;
 		}
 		return false;
 	}

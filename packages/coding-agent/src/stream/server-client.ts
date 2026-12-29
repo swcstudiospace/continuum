@@ -10,6 +10,7 @@ import {
 	type StreamPaneFrame,
 	type StreamServerToHost,
 } from "@oh-my-pi/pi-wire";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const INITIAL_RECONNECT_MS = 1_000;
 const MAX_RECONNECT_MS = 30_000;
@@ -110,7 +111,9 @@ export class StreamServerClient {
 		socket.onopen = () => {
 			if (this.#socket !== socket || this.#closed) return;
 			socket.send(JSON.stringify({ t: "hello", proto: STREAM_PROTO, title: this.#title } satisfies StreamHostFrame));
-			for (const frame of this.#options.replay()) socket.send(JSON.stringify(frame));
+			each(this.#options.replay(), frame => {
+				socket.send(JSON.stringify(frame));
+			});
 		};
 		socket.onmessage = event => {
 			if (this.#socket !== socket || this.#closed) return;

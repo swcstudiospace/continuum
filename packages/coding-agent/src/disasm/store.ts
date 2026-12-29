@@ -4,6 +4,7 @@ import { getAgentDir, peekFile } from "@oh-my-pi/pi-utils";
 import { shortenPath } from "../utils/render-utils";
 import { ToolError } from "../tools/tool-errors";
 import type { DisasmBackend } from "./backend";
+import { type Break, BREAK, forAwait, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Number of leading bytes needed by {@link isExecutableHeader} (a full 64-byte DOS header for PE). */
 export const EXECUTABLE_SNIFF_BYTES = 64;
@@ -115,12 +116,23 @@ export function parseFatSlices(header: Uint8Array): MachOSlice[] | null {
 	const entrySize = is64 ? FAT_ARCH_64_SIZE : FAT_ARCH_SIZE;
 	if (header.length < FAT_HEADER_SIZE + count * entrySize) return null;
 	const slices: MachOSlice[] = [];
-	for (let i = 0; i < count; i++) {
-		const at = FAT_HEADER_SIZE + i * entrySize;
-		const cpuType = view.getUint32(at);
-		const offset = is64 ? Number(view.getBigUint64(at + 8)) : view.getUint32(at + 8);
-		const size = is64 ? Number(view.getBigUint64(at + 16)) : view.getUint32(at + 12);
-		slices.push({ arch: sliceArchName(cpuType, view.getUint32(at + 4)), cpuType, offset, size });
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < count)) return BREAK;
+			const at = FAT_HEADER_SIZE + i * entrySize;
+			const cpuType = view.getUint32(at);
+			const offset = is64 ? Number(view.getBigUint64(at + 8)) : view.getUint32(at + 8);
+			const size = is64 ? Number(view.getBigUint64(at + 16)) : view.getUint32(at + 12);
+			slices.push({ arch: sliceArchName(cpuType, view.getUint32(at + 4)), cpuType, offset, size });
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return slices;
 }
@@ -219,9 +231,9 @@ async function hashFileContent(absPath: string): Promise<string> {
 	const cached = contentHashes.get(absPath);
 	if (cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs) return cached.sha;
 	const hasher = new Bun.CryptoHasher("sha256");
-	for await (const chunk of Bun.file(absPath).stream()) {
+	await forAwait(Bun.file(absPath).stream(), async chunk => {
 		hasher.update(chunk);
-	}
+	});
 	const sha = hasher.digest("hex");
 	contentHashes.set(absPath, { size: stat.size, mtimeMs: stat.mtimeMs, sha });
 	return sha;

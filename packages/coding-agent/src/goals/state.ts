@@ -2,6 +2,7 @@ import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
 import { stableStringifyJson } from "@oh-my-pi/pi-utils";
 import { type Goal } from "../tools/details/goal";
 import type { UsageStatistics } from "../session/session-entries";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface GoalModeState {
 	enabled: boolean;
@@ -57,14 +58,14 @@ export function goalContinuationActivity(messages: readonly AgentMessage[]): str
 		const serialized = stableStringifyJson(value);
 		digests.push(`${serialized.length}:${Bun.hash(serialized).toString(16)}`);
 	};
-	for (const message of messages) {
+	each(messages, message => {
 		if (message.role === "assistant") {
-			for (const block of message.content) {
+			each(message.content, block => {
 				if (block.type === "toolCall") record(["call", block.name, block.arguments]);
-			}
+			});
 		} else if (message.role === "toolResult") {
 			record(["result", message.toolName, message.content, message.isError === true]);
 		}
-	}
+	});
 	return digests.join(":");
 }

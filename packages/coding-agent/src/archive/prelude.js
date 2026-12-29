@@ -3,16 +3,18 @@
 	const normalize = params => {
 		const normalized = {};
 		let flags = typeof params.flags === "string" ? params.flags : "";
-		for (const key in params) {
+		Object.keys(params).forEach(key => {
 			let value = params[key];
-			if (value === undefined) continue;
+			if (value === undefined) return;
 			if (value instanceof Date) value = value.toISOString();
 			else if (value instanceof RegExp) {
-				for (const flag of value.flags) if ("ims".includes(flag) && !flags.includes(flag)) flags += flag;
+				Array.from(value.flags).forEach(flag => {
+					if ("ims".includes(flag) && !flags.includes(flag)) flags += flag;
+				});
 				value = value.source;
 			}
 			normalized[key] = value;
-		}
+		});
 		if (flags) normalized.flags = flags;
 		return normalized;
 	};

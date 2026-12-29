@@ -11,6 +11,7 @@
 // A leaf import, not the pi-utils root: RPC hosts bundle this module (via
 // `tiny/text`) for Node, and the root pulls in `bun:sqlite` and `bun:ffi`.
 import { countNewlines, formatCount } from "@oh-my-pi/pi-utils/format";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Maximum characters emitted by {@link preprocessTinyMessage}. */
 export const MAX_TINY_MESSAGE_CHARS = 2000;
@@ -89,12 +90,23 @@ export function truncateTinyMessage(message: string, max = MAX_TINY_MESSAGE_CHAR
 	let tailChars = 0;
 	// The omitted count changes the marker width; two passes converge because
 	// only the decimal digit count can change.
-	for (let pass = 0; pass < 2; pass++) {
-		marker = `\n[… ${omitted} chars omitted …]\n`;
-		const keptChars = Math.max(0, max - marker.length);
-		headChars = Math.ceil((keptChars * 2) / 3);
-		tailChars = keptChars - headChars;
-		omitted = message.length - headChars - tailChars;
+	{
+		let cursor = 0;
+		const spin = (pass: number, budget: number): Break | undefined => {
+			if (!(pass < 2)) return BREAK;
+			marker = `\n[… ${omitted} chars omitted …]\n`;
+			const keptChars = Math.max(0, max - marker.length);
+			headChars = Math.ceil((keptChars * 2) / 3);
+			tailChars = keptChars - headChars;
+			omitted = message.length - headChars - tailChars;
+
+			if (budget === 0) {
+				cursor = pass + 1;
+				return;
+			}
+			return spin(pass + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	marker = `\n[… ${omitted} chars omitted …]\n`;
 	// `slice(-0)` would keep the whole message.
@@ -191,7 +203,7 @@ export interface TitleConversationTurn {
 /** Format preprocessed recent context for title generation after a todo replan. */
 export function formatTitleConversationContext(turns: readonly TitleConversationTurn[]): string {
 	const formattedTurns: string[] = [];
-	for (const turn of turns) {
+	each(turns, turn => {
 		const sections: string[] = [];
 		// Clean raw content before adding structural tags so paired-tag stripping
 		// cannot consume the `<user>`/`<assistant>` scaffolding added below.
@@ -199,9 +211,9 @@ export function formatTitleConversationContext(turns: readonly TitleConversation
 		if (text) sections.push(text);
 		const thinking = turn.role === "assistant" ? cleanTinyMessage(turn.thinking ?? "").trim() : "";
 		if (thinking) sections.push(`<think>\n${thinking}\n</think>`);
-		if (sections.length === 0) continue;
+		if (sections.length === 0) return;
 		formattedTurns.push(`<${turn.role}>\n${sections.join("\n\n")}\n</${turn.role}>`);
-	}
+	});
 	if (formattedTurns.length === 0) return "";
 	return truncateTinyMessage(`<chat>\n${formattedTurns.join("\n\n")}\n</chat>`);
 }

@@ -16,6 +16,7 @@
  */
 import * as net from "node:net";
 import { isRecord, untilAborted } from "@oh-my-pi/pi-utils";
+import { each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The ovnfs admin protocol generation this client speaks. */
 export const PROTOCOL_VERSION = 5;
@@ -155,7 +156,9 @@ class Connection {
 		this.#onClose();
 		this.#conn.destroy();
 		this.#ready.reject(err);
-		for (const pending of this.#pending.values()) pending.reject(err);
+		each(this.#pending.values(), pending => {
+			pending.reject(err);
+		});
 		this.#pending.clear();
 	}
 
@@ -163,22 +166,24 @@ class Connection {
 	#receive(chunk: Buffer): void {
 		this.#chunks.push(chunk);
 		this.#buffered += chunk.length;
-		for (;;) {
-			if (this.#frameLength < 0) {
-				if (this.#buffered < 4) return;
-				this.#frameLength = this.#take(4).readUInt32LE(0);
-			}
-			if (this.#buffered < this.#frameLength) return;
-			const body = this.#take(this.#frameLength);
-			this.#frameLength = -1;
-			let message: unknown;
-			try {
-				message = JSON.parse(body.toString("utf8"));
-			} catch (err) {
-				this.#close(err instanceof Error ? err : new Error(String(err)));
-				return;
-			}
-			if (isRecord(message)) this.#dispatch(message);
+		{
+			return unfold(() => {
+				if (this.#frameLength < 0) {
+					if (this.#buffered < 4) return returning(undefined);
+					this.#frameLength = this.#take(4).readUInt32LE(0);
+				}
+				if (this.#buffered < this.#frameLength) return returning(undefined);
+				const body = this.#take(this.#frameLength);
+				this.#frameLength = -1;
+				let message: unknown;
+				try {
+					message = JSON.parse(body.toString("utf8"));
+				} catch (err) {
+					this.#close(err instanceof Error ? err : new Error(String(err)));
+					return returning(undefined);
+				}
+				if (isRecord(message)) this.#dispatch(message);
+			}).value;
 		}
 	}
 

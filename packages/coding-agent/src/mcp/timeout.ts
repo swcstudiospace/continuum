@@ -1,4 +1,5 @@
 import { logger } from "@oh-my-pi/pi-utils";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const DEFAULT_MCP_TIMEOUT_MS = 30_000;
 const DEFAULT_MCP_TOOL_CALL_TIMEOUT_MS = 600_000;
@@ -37,11 +38,11 @@ const TIMEOUT_ARG = /^(?:timeout|wait|deadline|max_?wait)/i;
 export function requestedToolTimeoutMs(args: unknown): number | undefined {
 	if (typeof args !== "object" || args === null || Array.isArray(args)) return undefined;
 	let longest: number | undefined;
-	for (const [key, value] of Object.entries(args)) {
-		if (typeof value !== "number" || !Number.isFinite(value) || value <= 0 || !TIMEOUT_ARG.test(key)) continue;
+	each(Object.entries(args), ([key, value]) => {
+		if (typeof value !== "number" || !Number.isFinite(value) || value <= 0 || !TIMEOUT_ARG.test(key)) return;
 		const ms = MILLISECONDS_ARG.test(key) ? value : SECONDS_ARG.test(key) || value <= 1000 ? value * 1000 : value;
 		longest = longest === undefined ? ms : Math.max(longest, ms);
-	}
+	});
 	return longest;
 }
 

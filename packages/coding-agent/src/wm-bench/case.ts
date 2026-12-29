@@ -1,5 +1,6 @@
 import { seededRandom } from "@oh-my-pi/pi-utils/seeded-random";
 import namePools from "./names.json";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 interface NamePool {
 	surnames: string[];
@@ -35,22 +36,36 @@ function sampleNames(
 ): void {
 	const poolSize = surnames.length * givenNames.length;
 	const used = new Set<number>();
-	while (used.size < count) {
-		const id = Math.floor(random() * poolSize);
-		if (used.has(id)) continue;
-		used.add(id);
-		const surname = surnames[Math.floor(id / givenNames.length)]!;
-		const given = givenNames[id % givenNames.length]!;
-		names.push({ text: surname + given, korean });
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(used.size < count)) return BREAK;
+			const id = Math.floor(random() * poolSize);
+			if (used.has(id)) return budget === 0 ? undefined : spin(budget - 1);
+			used.add(id);
+			const surname = surnames[Math.floor(id / givenNames.length)]!;
+			const given = givenNames[id % givenNames.length]!;
+			names.push({ text: surname + given, korean });
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 }
 
 function shuffle<T>(items: T[], random: () => number): void {
-	for (let i = items.length - 1; i > 0; i--) {
-		const j = Math.floor(random() * (i + 1));
-		const item = items[i]!;
-		items[i] = items[j]!;
-		items[j] = item;
+	{
+		let i = items.length - 1;
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(i > 0)) return BREAK;
+			const j = Math.floor(random() * (i + 1));
+			const item = items[i]!;
+			items[i] = items[j]!;
+			items[j] = item;
+
+			i--;
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 }
 
@@ -105,12 +120,12 @@ export function scoreWmBenchReply(reply: string, expected: string): WmBenchScore
 	let extra = 0;
 	let invalidFormat = false;
 	const ordinals: number[] = [];
-	for (const line of lines) {
+	each(lines, line => {
 		const match = NAME_LINE.exec(line);
 		if (!match) invalidFormat = true;
 		else ordinals.push(Number.parseInt(match[1]!, 10));
 		if (!missing.delete(line)) extra += 1;
-	}
+	});
 
 	const matched = expectedCount - missing.size;
 	const unionCount = expectedCount + extra;
@@ -123,8 +138,19 @@ export function scoreWmBenchReply(reply: string, expected: string): WmBenchScore
 	}
 
 	let misordered = 0;
-	for (let i = 1; i < ordinals.length; i++) {
-		if (ordinals[i]! < ordinals[i - 1]!) misordered += 1;
+	{
+		let cursor = 1;
+		const spin3 = (i: number, budget3: number): Break | undefined => {
+			if (!(i < ordinals.length)) return BREAK;
+			if (ordinals[i]! < ordinals[i - 1]!) misordered += 1;
+
+			if (budget3 === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin3(i + 1, budget3 - 1);
+		};
+		unfold(() => spin3(cursor, 64));
 	}
 	return { status: "order", matched: expectedCount, expectedCount, misordered, fidelity: 1 };
 }

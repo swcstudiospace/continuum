@@ -14,6 +14,16 @@ import { isRecord } from "@oh-my-pi/pi-utils";
 import type { JsonValue, SecretObfuscator } from "./obfuscator";
 import { collectJsonRegexSecretValues, mapJsonStrings } from "./placeholder-scan";
 import { SecretValueSet } from "./placeholder";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Restore keyed placeholders in argument values for the executing tool only.
@@ -48,12 +58,20 @@ export function obfuscateToolArguments(
 function mapNativeArray(value: unknown, transform: (value: unknown) => unknown): unknown {
 	if (!Array.isArray(value)) return value;
 	let result: unknown[] | undefined;
-	for (let index = 0; index < value.length; index++) {
-		const next = transform(value[index]);
-		if (next !== value[index]) {
-			result ??= value.slice();
-			result![index] = next;
-		}
+	{
+		let index = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(index < value.length)) return BREAK;
+			const next = transform(value[index]);
+			if (next !== value[index]) {
+				result ??= value.slice();
+				result![index] = next;
+			}
+
+			index++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return result ?? value;
 }
@@ -71,15 +89,15 @@ function mapNativeField(
 function mapNativeSchemaMap(value: unknown, transform: (text: string) => string): unknown {
 	if (!isRecord(value)) return value;
 	let mapped: Record<string, unknown> | undefined;
-	for (const key in value) {
-		if (!Object.hasOwn(value, key)) continue;
+	each(forInKeys(value), key => {
+		if (!Object.hasOwn(value, key)) return;
 		// Legacy dependencies can contain property-name arrays instead of schemas.
 		const next = Array.isArray(value[key]) ? value[key] : mapNativeSchema(value[key], transform);
 		if (next !== value[key]) {
 			mapped ??= { ...value };
 			mapped[key] = next;
 		}
-	}
+	});
 	return mapped ?? value;
 }
 
@@ -87,8 +105,8 @@ function mapNativeSchemaMap(value: unknown, transform: (text: string) => string)
 function mapNativeSchema(value: unknown, transform: (text: string) => string): unknown {
 	if (!isRecord(value)) return value;
 	let mapped: Record<string, unknown> | undefined;
-	for (const key in value) {
-		if (!Object.hasOwn(value, key)) continue;
+	each(forInKeys(value), key => {
+		if (!Object.hasOwn(value, key)) return;
 		const child = value[key];
 		let next: unknown;
 		switch (key) {
@@ -130,13 +148,13 @@ function mapNativeSchema(value: unknown, transform: (text: string) => string): u
 			default:
 				// Constraints (including enum/const), execution defaults and unknown
 				// extensions are not prose. Rewriting them can invalidate tool inputs.
-				continue;
+				return;
 		}
 		if (next !== child) {
 			mapped ??= { ...value };
 			mapped[key] = next;
 		}
-	}
+	});
 	return mapped ?? value;
 }
 
@@ -243,13 +261,13 @@ function mapNativeReplayItem(value: unknown, transform: (text: string) => string
 								if (!isRecord(attributes)) return attributes;
 								// File-search attributes are a flat string/number/boolean map, not arbitrary JSON.
 								let mapped: Record<string, unknown> | undefined;
-								for (const key of Object.keys(attributes)) {
+								each(Object.keys(attributes), key => {
 									const next = text(attributes[key]);
 									if (next !== attributes[key]) {
 										mapped ??= { ...attributes };
 										mapped[key] = next;
 									}
-								}
+								});
 								return mapped ?? attributes;
 							},
 						);
@@ -360,7 +378,9 @@ export function collectNativeReplayRegexSecretValues(
 	if (payload?.type !== "openaiResponsesHistory" && !isRecord(remote)) return;
 	const collectItem = (item: unknown): unknown =>
 		mapNativeReplayItem(item, text => {
-			for (const value of obfuscator.collectRegexSecretValuesForObfuscation(text)) values.add(value);
+			each(obfuscator.collectRegexSecretValuesForObfuscation(text), value => {
+				values.add(value);
+			});
 			return text;
 		});
 	if (payload?.type === "openaiResponsesHistory") mapNativeArray(payload.items, collectItem);
@@ -471,7 +491,9 @@ export function redactToolResult(
 		};
 		const content = result.content;
 		const metadata = result.providerMetadata;
-		for (const block of content) mapToolResultBlock(block, collect);
+		each(content, block => {
+			mapToolResultBlock(block, collect);
+		});
 		const reused =
 			known !== undefined && known.details === result.details && known.projection === projectionKey
 				? known
@@ -483,7 +505,9 @@ export function redactToolResult(
 		if (reused) {
 			detailsValues = reused.values;
 			detailsDirty = reused.dirty;
-			for (const value of detailsValues) sharedRegexSecretValues.add(value);
+			each(detailsValues, value => {
+				sharedRegexSecretValues.add(value);
+			});
 		} else {
 			const collected = sharedRegexSecretValues.size === 0 ? sharedRegexSecretValues : new SecretValueSet();
 			mapToolResultDetails(result.details, text => {
@@ -492,7 +516,9 @@ export function redactToolResult(
 			});
 			detailsValues = [...collected];
 			if (collected !== sharedRegexSecretValues) {
-				for (const value of detailsValues) sharedRegexSecretValues.add(value);
+				each(detailsValues, value => {
+					sharedRegexSecretValues.add(value);
+				});
 			}
 		}
 		needsRedaction ||= detailsDirty;
@@ -512,12 +538,23 @@ export function redactToolResult(
 		if (!needsRedaction && projectionKey === obfuscator.projectionKey) return { result, details: learned() };
 		const redact = (text: string): string => obfuscator.obfuscate(text, sharedRegexSecretValues);
 		let mappedContent: typeof content | undefined;
-		for (let index = 0; index < content.length; index++) {
-			const block = content[index];
-			const mapped = mapToolResultBlock(block, redact);
-			if (mapped === block) continue;
-			mappedContent ??= content.slice();
-			mappedContent[index] = mapped;
+		{
+			let index = 0;
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(index < content.length)) return BREAK;
+				const block = content[index];
+				const mapped = mapToolResultBlock(block, redact);
+				if (mapped === block) {
+					index++;
+					return budget2 === 0 ? undefined : spin2(budget2 - 1);
+				}
+				mappedContent ??= content.slice();
+				mappedContent[index] = mapped;
+
+				index++;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
 		}
 		// Redaction is a function of the text, the shared values and the
 		// registry: details known fixed under these values stay as they are,
@@ -570,31 +607,31 @@ function mapToolResultDetails(value: unknown, transform: (text: string) => strin
 	if (Array.isArray(value)) return mapNativeArray(value, item => mapToolResultDetails(item, transform));
 	if (value instanceof Headers) {
 		let mapped: Headers | undefined;
-		for (const [name, header] of value) {
+		each(value, ([name, header]) => {
 			const next = transform(header);
-			if (next === header) continue;
+			if (next === header) return;
 			mapped ??= new Headers(value);
 			mapped.set(name, next);
-		}
+		});
 		return mapped ?? value;
 	}
 	if (!isRecord(value) || ArrayBuffer.isView(value) || value instanceof ArrayBuffer || value instanceof Blob)
 		return value;
 	let mapped: Record<string, unknown> | undefined;
-	for (const key in value) {
-		if (!Object.hasOwn(value, key)) continue;
+	each(forInKeys(value), key => {
+		if (!Object.hasOwn(value, key)) return;
 		const mappedKey = transform(key);
 		const child = value[key];
-		if (mappedKey === key && typeof child !== "string" && (child === null || typeof child !== "object")) continue;
+		if (mappedKey === key && typeof child !== "string" && (child === null || typeof child !== "object")) return;
 		const binaryField =
 			(key === "data" && (value.type === "image" || value.type === "audio")) ||
 			(key === "blob" && typeof value.mimeType === "string");
 		const next = binaryField ? child : mapToolResultDetails(child, transform);
-		if (mappedKey === key && next === child) continue;
+		if (mappedKey === key && next === child) return;
 		mapped ??= { ...value };
 		if (mappedKey !== key) delete mapped[key];
 		Object.defineProperty(mapped, mappedKey, { value: next, enumerable: true, configurable: true, writable: true });
-	}
+	});
 	return mapped ?? value;
 }
 
@@ -613,14 +650,25 @@ function mapToolResultMetadata(
 		if (image_url !== screenshot.image_url) mappedScreenshot = { type: screenshot.type, image_url };
 	}
 	let mappedChecks: typeof acknowledgedSafetyChecks | undefined;
-	for (let index = 0; index < acknowledgedSafetyChecks.length; index++) {
-		const check = acknowledgedSafetyChecks[index];
-		const id = transform(check.id);
-		const code = typeof check.code === "string" ? transform(check.code) : check.code;
-		const message = typeof check.message === "string" ? transform(check.message) : check.message;
-		if (id === check.id && code === check.code && message === check.message) continue;
-		mappedChecks ??= acknowledgedSafetyChecks.slice();
-		mappedChecks[index] = { ...check, id, code, message };
+	{
+		let index = 0;
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(index < acknowledgedSafetyChecks.length)) return BREAK;
+			const check = acknowledgedSafetyChecks[index];
+			const id = transform(check.id);
+			const code = typeof check.code === "string" ? transform(check.code) : check.code;
+			const message = typeof check.message === "string" ? transform(check.message) : check.message;
+			if (id === check.id && code === check.code && message === check.message) {
+				index++;
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			}
+			mappedChecks ??= acknowledgedSafetyChecks.slice();
+			mappedChecks[index] = { ...check, id, code, message };
+
+			index++;
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 	return mappedScreenshot === screenshot && !mappedChecks
 		? metadata
@@ -641,13 +689,27 @@ export function obfuscateTextBlocks<C extends readonly UserContentBlock[]>(
 	sharedRegexSecretValues?: ReadonlySet<string>,
 ): C | UserContentBlock[] {
 	let result: UserContentBlock[] | undefined;
-	for (let index = 0; index < content.length; index++) {
-		const block = content[index];
-		if (block.type !== "text") continue;
-		const text = obfuscator.obfuscate(block.text, sharedRegexSecretValues);
-		if (text === block.text) continue;
-		result ??= content.slice();
-		result[index] = { ...block, text };
+	{
+		let index = 0;
+		const spin4 = (budget4: number): Break | undefined => {
+			if (!(index < content.length)) return BREAK;
+			const block = content[index];
+			if (block.type !== "text") {
+				index++;
+				return budget4 === 0 ? undefined : spin4(budget4 - 1);
+			}
+			const text = obfuscator.obfuscate(block.text, sharedRegexSecretValues);
+			if (text === block.text) {
+				index++;
+				return budget4 === 0 ? undefined : spin4(budget4 - 1);
+			}
+			result ??= content.slice();
+			result[index] = { ...block, text };
+
+			index++;
+			return budget4 === 0 ? undefined : spin4(budget4 - 1);
+		};
+		unfold(() => spin4(64));
 	}
 	return result ?? content;
 }
@@ -762,8 +824,11 @@ registerMessageCacheInvalidator(message => {
 /** SDK callers can also edit a message without going through the history owner. */
 function matchesToolTexts(message: ToolResultMessage, texts: readonly string[]): boolean {
 	let index = 0;
-	for (const block of message.content) {
-		if (block.type === "text" && block.text !== texts[index++]) return false;
+	{
+		const walked = first(message.content, (block): Returned<boolean> | undefined => {
+			if (block.type === "text" && block.text !== texts[index++]) return returning(false);
+		});
+		if (walked) return walked.value;
 	}
 	return index === texts.length;
 }
@@ -778,13 +843,13 @@ function collectToolHistory(obfuscator: SecretObfuscator, message: HistoryToolRe
 		scan.fixedUnder = undefined;
 	}
 	let empty = true;
-	for (const block of message.content) {
-		if (block.type !== "text") continue;
-		for (const value of obfuscator.collectRegexSecretValuesForObfuscation(block.text)) {
+	each(message.content, block => {
+		if (block.type !== "text") return;
+		each(obfuscator.collectRegexSecretValuesForObfuscation(block.text), value => {
 			empty = false;
 			shared.add(value);
-		}
-	}
+		});
+	});
 	if (!empty || projection !== obfuscator.projectionKey) return;
 	if (scan) {
 		scan.projection = projection;
@@ -809,9 +874,9 @@ function obfuscateToolHistory(
 	if (content === message.content && scan.projection === obfuscator.projectionKey) {
 		if (!scan.texts) {
 			const texts: string[] = [];
-			for (const block of content) {
+			each(content, block => {
 				if (block.type === "text") texts.push(block.text);
-			}
+			});
 			scan.texts = texts;
 		}
 		scan.fixedUnder = epoch;
@@ -823,50 +888,52 @@ function collectMessageRegexSecretValues(obfuscator: SecretObfuscator, messages:
 	const values = new SecretValueSet();
 	const addText = (text: string | undefined): void => {
 		if (text === undefined) return;
-		for (const value of obfuscator.collectRegexSecretValuesForObfuscation(text)) {
+		each(obfuscator.collectRegexSecretValuesForObfuscation(text), value => {
 			values.add(value);
-		}
+		});
 	};
-	for (const message of messages) {
+	each(messages, message => {
 		// File metadata replayed beside a native compaction block carries the
 		// same harness paths as the summary text, so its regex-secret values
 		// join the shared set.
 		const compactionFiles = anthropicCompactionFilesText(message);
 		if (compactionFiles !== undefined) addText(compactionFiles);
-		for (const files of anthropicCompactionPayload(message)?.retainedFiles ?? []) addText(files.text);
+		each(anthropicCompactionPayload(message)?.retainedFiles ?? [], files => {
+			addText(files.text);
+		});
 		if (message.role === "user" || message.role === "developer" || message.role === "assistant") {
 			collectNativeReplayRegexSecretValues(obfuscator, message, values);
 		}
 		if (message.role === "assistant") {
-			for (const block of message.content) {
+			each(message.content, block => {
 				if (block.type === "text") addText(block.text);
 				else if (block.type === "thinking") addText(block.thinking);
 				else if (block.type === "toolCall") {
-					for (const value of collectJsonRegexSecretValues(obfuscator, block.arguments as JsonValue)) {
+					each(collectJsonRegexSecretValues(obfuscator, block.arguments as JsonValue), value => {
 						values.add(value);
-					}
+					});
 					addText(block.intent);
 					addText(block.rawBlock);
 				}
-			}
-			continue;
+			});
+			return;
 		}
 		if (message.role !== "user" && message.role !== "toolResult" && message.role !== "developer") {
-			continue;
+			return;
 		}
 		const target = message as UserFacingMessage;
 		if (typeof target.content === "string") {
 			addText(target.content);
-			continue;
+			return;
 		}
 		if (target.role === "toolResult") {
 			collectToolHistory(obfuscator, target, values);
-			continue;
+			return;
 		}
-		for (const block of target.content) {
+		each(target.content, block => {
 			if (block.type === "text") addText(block.text);
-		}
-	}
+		});
+	});
 	return values;
 }
 

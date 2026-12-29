@@ -1,4 +1,5 @@
 import type { TruncationResult } from "../tools/streaming-output";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Whether a lower or higher metric is better. */
 export type MetricDirection = "lower" | "higher";
@@ -113,8 +114,19 @@ export function commas(value: number): string {
 	const sign = value < 0 ? "-" : "";
 	const digits = String(Math.trunc(Math.abs(value)));
 	const groups: string[] = [];
-	for (let index = digits.length; index > 0; index -= 3) {
-		groups.unshift(digits.slice(Math.max(0, index - 3), index));
+	{
+		let cursor = digits.length;
+		const spin = (index: number, budget: number): Break | undefined => {
+			if (!(index > 0)) return BREAK;
+			groups.unshift(digits.slice(Math.max(0, index - 3), index));
+
+			if (budget === 0) {
+				cursor = index - 3;
+				return;
+			}
+			return spin(index - 3, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return sign + groups.join(",");
 }

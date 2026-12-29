@@ -6,6 +6,7 @@
 import type { LoadedCustomTool } from "../extensibility/custom-tools/types";
 import type { AuthStorage } from "../session/auth-storage";
 import { type MCPDiscoverOptions, type MCPLoadResult, MCPManager } from "./manager";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Result from loading MCP tools */
 export interface MCPToolsLoadResult {
@@ -92,9 +93,9 @@ export async function discoverAndLoadMCPTools(cwd: string, options?: MCPToolsLoa
 
 	// Convert error map to array format
 	const errors: Array<{ path: string; error: string }> = [];
-	for (const [serverName, errorMsg] of result.errors) {
+	each(result.errors, ([serverName, errorMsg]) => {
 		errors.push({ path: `mcp:${serverName}`, error: errorMsg });
-	}
+	});
 
 	return {
 		manager,

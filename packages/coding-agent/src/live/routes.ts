@@ -6,6 +6,7 @@
 import type { AudioDevice } from "@oh-my-pi/pi-natives";
 import type { TspPickerItem } from "@oh-my-pi/pi-wire";
 import type { RemoteAudioState } from "./remote-audio";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The host's audio devices. */
 export interface HostAudioDevices {
@@ -64,9 +65,9 @@ export function liveDevicePickerItems(
 		label: device.name,
 		...(device.isDefault ? { detail: "System default" } : {}),
 	}));
-	for (const endpoint of remote.endpoints) {
+	each(remote.endpoints, endpoint => {
 		items.push({ id: `${REMOTE_PICK}${endpoint.id}`, label: `Remote: ${endpoint.label}` });
-	}
+	});
 	let current: string | undefined;
 	if (route?.kind === "remote") current = `${REMOTE_PICK}${route.endpoint}`;
 	else if (route?.kind === "host") {

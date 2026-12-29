@@ -1,6 +1,7 @@
 import * as path from "node:path";
 import { gzipSync } from "node:zlib";
 import { Glob } from "bun";
+import { forAwait } from "@oh-my-pi/pi-continuum/unfold";
 
 const packageDir = path.resolve(import.meta.dir, "..");
 const docsDir = path.resolve(packageDir, "../../docs");
@@ -15,9 +16,9 @@ export interface DocsIndexPayload {
 export async function buildDocsIndexPayload(): Promise<DocsIndexPayload> {
 	const glob = new Glob("**/*.md");
 	const files: string[] = [];
-	for await (const relativePath of glob.scan(docsDir)) {
+	await forAwait(glob.scan(docsDir), async relativePath => {
 		files.push(relativePath.split(path.sep).join("/"));
-	}
+	});
 	files.sort();
 
 	const bodies = await Promise.all(files.map(file => Bun.file(path.join(docsDir, file)).text()));

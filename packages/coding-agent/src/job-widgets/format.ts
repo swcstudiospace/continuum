@@ -4,6 +4,7 @@
  */
 import type { JobWidgetTrend } from "../tools/details/job-widget";
 import type { JobWidgetBetter } from "./spec";
+import { BREAK, first as firstKernel } from "@oh-my-pi/pi-continuum/unfold";
 
 const COMPACT_STEPS: readonly [number, string][] = [
 	[1e12, "T"],
@@ -26,12 +27,12 @@ export function formatWidgetNumber(value: number, unit?: string, digits?: number
 	const magnitude = Math.abs(value);
 	let text: string | undefined;
 	if (magnitude >= COMPACT_FROM) {
-		for (const [step, suffix] of COMPACT_STEPS) {
-			if (magnitude < step) continue;
+		firstKernel(COMPACT_STEPS, ([step, suffix]) => {
+			if (magnitude < step) return;
 			const scaled = value / step;
 			text = `${scaled.toFixed(digits ?? (Math.abs(scaled) >= 100 ? 0 : 1))}${suffix}`;
-			break;
-		}
+			return BREAK;
+		});
 	}
 	text ??=
 		Number.isInteger(value) && digits === undefined

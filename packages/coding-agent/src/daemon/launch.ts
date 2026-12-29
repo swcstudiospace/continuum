@@ -7,6 +7,7 @@ import * as fs from "node:fs/promises";
 import { errorMessage, type FileLockHandle, isEnoent, isRecord, logger, tryAcquireFileLock } from "@oh-my-pi/pi-utils";
 import { isSameProcess, processStartTime } from "./children";
 import { daemonHandoverPath, daemonLaunchClaimPath } from "./paths";
+import { BREAK, iterateAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Attempts at the launch-claim lock, {@link CLAIM_LOCK_RETRY_MS} apart, before deferring to its holder. */
 const CLAIM_LOCK_ATTEMPTS = 25;
@@ -81,14 +82,19 @@ export async function claimDaemonLaunch(holdMs: number): Promise<boolean> {
 	const file = daemonLaunchClaimPath();
 	// The check and the takeover run under one OS-backed lock (released if this process dies),
 	// so of the callers that see the same stale claim exactly one replaces it.
-	let lock: FileLockHandle | null = null;
+	let lock = null as FileLockHandle | null;
 	try {
 		// About half a second: holders keep the lock for one stat and one write.
-		for (let attempt = 0; attempt < CLAIM_LOCK_ATTEMPTS; attempt++) {
-			lock = tryAcquireFileLock(file);
-			if (lock) break;
-			await Bun.sleep(CLAIM_LOCK_RETRY_MS);
-		}
+		await iterateAsync(
+			0 as number,
+			attempt => attempt < CLAIM_LOCK_ATTEMPTS,
+			attempt => attempt + 1,
+			async () => {
+				lock = tryAcquireFileLock(file);
+				if (lock) return BREAK;
+				await Bun.sleep(CLAIM_LOCK_RETRY_MS);
+			},
+		);
 	} catch (error) {
 		// The lock itself is unusable (not merely held): coordination must never block recovery.
 		logger.debug("Could not take the daemon launch claim lock", { error: errorMessage(error) });

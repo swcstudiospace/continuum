@@ -17,6 +17,7 @@ import {
 	refreshMCPOAuthToken,
 } from "./oauth-flow";
 import type { MCPAuthConfig, MCPServerConfig } from "./types";
+import { type Returned, each, eachAsync, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface MCPOAuthCredentialLookup {
 	credentialId: string;
@@ -28,10 +29,10 @@ export type MCPOAuthRefreshMaterial = MCPStoredOAuthCredential | MCPAuthConfig |
 export function mcpOAuthCredentialIdsForServerUrl(serverUrl: string | undefined): string[] {
 	if (!serverUrl) return [];
 	const ids: string[] = [];
-	for (const url of [expandEnvVarsDeep(serverUrl), serverUrl]) {
+	each([expandEnvVarsDeep(serverUrl), serverUrl], url => {
 		const id = mcpOAuthCredentialId(url);
 		if (!ids.includes(id)) ids.push(id);
-	}
+	});
 	return ids;
 }
 
@@ -59,9 +60,9 @@ function mcpOAuthCredentialIdCandidates(
 		ids.push(auth.credentialId);
 	}
 	if (allowUrlKeyedFallback) {
-		for (const credentialId of urlKeyedCredentialIds) {
+		each(urlKeyedCredentialIds, credentialId => {
 			if (!ids.includes(credentialId)) ids.push(credentialId);
-		}
+		});
 	}
 	return ids;
 }
@@ -79,11 +80,17 @@ function lookupFirstMcpOAuthCredential(
 	authStorage: AuthStorage,
 	credentialIds: readonly string[],
 ): MCPOAuthCredentialLookup | undefined {
-	for (const credentialId of credentialIds) {
-		const credential = authStorage.credentials.get(credentialId);
-		if (credential?.type === "oauth") {
-			return { credentialId, credential };
-		}
+	{
+		const walked = first(
+			credentialIds,
+			(credentialId): Returned<MCPOAuthCredentialLookup | undefined> | undefined => {
+				const credential = authStorage.credentials.get(credentialId);
+				if (credential?.type === "oauth") {
+					return returning({ credentialId, credential });
+				}
+			},
+		);
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -122,11 +129,11 @@ export async function isMcpOAuthLoginRefreshRejected(
 	signal?: AbortSignal,
 ): Promise<boolean> {
 	let newest: DisabledCredentialSummary | undefined;
-	for (const credentialId of mcpOAuthCredentialIdsForConfig(config)) {
-		for (const row of await authStorage.credentials.listDisabled(credentialId, signal)) {
+	await eachAsync(mcpOAuthCredentialIdsForConfig(config), async credentialId => {
+		each(await authStorage.credentials.listDisabled(credentialId, signal), row => {
 			if (!newest || row.id > newest.id) newest = row;
-		}
-	}
+		});
+	});
 	return newest?.cause.startsWith(MCP_OAUTH_REFRESH_REJECTED_CAUSE) === true;
 }
 
@@ -298,8 +305,8 @@ export async function removeManagedMcpOAuthCredentials(
 	credentialIds: readonly (string | undefined)[],
 ): Promise<boolean> {
 	let removed = false;
-	for (const credentialId of credentialIds) {
+	await eachAsync(credentialIds, async credentialId => {
 		removed = (await removeManagedMcpOAuthCredential(authStorage, credentialId)) || removed;
-	}
+	});
 	return removed;
 }

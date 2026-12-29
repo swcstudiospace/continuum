@@ -14,6 +14,7 @@ connection for `_ORPHAN_S` the worker saves and exits.
 import _thread
 import ast
 import io
+import itertools
 import json
 import os
 import queue
@@ -136,16 +137,20 @@ if ida_pro.IDA_SDK_VERSION >= 950:
     def _segments():
         """(name, start_ea, end_ea, perm, class) per segment."""
         info = ida_segment.segment_info_t()
-        for n in range(ida_segment.get_segm_qty()):
-            if ida_segment.get_segment_info_by_num(info, n):
-                ea = info.start_ea
-                yield (
-                    ida_segment.get_segment_name(ea),
-                    ea,
-                    info.end_ea,
-                    info.get_perm(),
-                    ida_segment.get_segment_class(ea),
-                )
+
+        def segment(n):
+            if not ida_segment.get_segment_info_by_num(info, n):
+                return None
+            ea = info.start_ea
+            return (
+                ida_segment.get_segment_name(ea),
+                ea,
+                info.end_ea,
+                info.get_perm(),
+                ida_segment.get_segment_class(ea),
+            )
+
+        yield from (s for s in map(segment, range(ida_segment.get_segm_qty())) if s is not None)
 
 else:
     _Func = ida_funcs.func_t
@@ -158,10 +163,12 @@ else:
 
     def _segments():
         """(name, start_ea, end_ea, perm, class) per segment."""
-        for n in range(ida_segment.get_segm_qty()):
-            s = ida_segment.getnseg(n)
-            if s is not None:
-                yield ida_segment.get_segm_name(s), s.start_ea, s.end_ea, s.perm, ida_segment.get_segm_class(s)
+        yield from (
+            (ida_segment.get_segm_name(s), s.start_ea, s.end_ea, s.perm, ida_segment.get_segm_class(s))
+            for n in range(ida_segment.get_segm_qty())
+            for s in (ida_segment.getnseg(n),)
+            if s is not None
+        )
 
 
 
@@ -280,8 +287,7 @@ def _xrefs_from(t):
     f = _get_func(ea)
     sources = idautils.FuncItems(f.start_ea) if f is not None and f.start_ea == ea else (ea,)
     db = _db()
-    for src in sources:
-        yield from (x for x in db.xrefs.from_ea(src) if x.type != XrefType.ORDINARY_FLOW)
+    yield from (x for src in sources for x in db.xrefs.from_ea(src) if x.type != XrefType.ORDINARY_FLOW)
 
 
 def xrefs_to(t):
@@ -335,35 +341,35 @@ def _funcs():
 def functions(pattern=None):
     """[(ea, name)] of all functions, optionally filtered by case-insensitive regex."""
     rx = _regex(pattern)
-    out = []
-    for f in _funcs():
-        name = ida_funcs.get_func_name(f.start_ea)
-        if rx is None or rx.search(name):
-            out.append((f.start_ea, name))
-    return out
+    return [
+        (f.start_ea, name)
+        for f in _funcs()
+        for name in (ida_funcs.get_func_name(f.start_ea),)
+        if rx is None or rx.search(name)
+    ]
 
 
 def strings(pattern=None):
     """[(ea, text)] of all strings, optionally filtered by case-insensitive regex."""
     rx = _regex(pattern)
-    out = []
-    for item in _db().strings.get_all():
-        raw = ida_bytes.get_strlit_contents(item.address, item.length, item.internal_type) or b""
-        s = raw.decode("utf-8", "replace")
-        if rx is None or rx.search(s):
-            out.append((item.address, s))
-    return out
+    return [
+        (item.address, s)
+        for item in _db().strings.get_all()
+        for raw in (ida_bytes.get_strlit_contents(item.address, item.length, item.internal_type) or b"",)
+        for s in (raw.decode("utf-8", "replace"),)
+        if rx is None or rx.search(s)
+    ]
 
 
 def imports(pattern=None):
     """[(ea, module, name)] of all imports, regex-filtered on "module!name"."""
     rx = _regex(pattern)
-    out = []
-    for imp in _db().imports.get_all_imports():
-        name = imp.name or f"#{imp.ordinal}"
-        if rx is None or rx.search(f"{imp.module_name}!{name}"):
-            out.append((imp.address, imp.module_name, name))
-    return out
+    return [
+        (imp.address, imp.module_name, name)
+        for imp in _db().imports.get_all_imports()
+        for name in (imp.name or f"#{imp.ordinal}",)
+        if rx is None or rx.search(f"{imp.module_name}!{name}")
+    ]
 
 
 def read_bytes(t, size):
@@ -375,13 +381,14 @@ def hexdump(t, size=64):
     """Classic 16-bytes-per-line hex dump at the target."""
     ea = resolve(t)
     data = ida_bytes.get_bytes(ea, int(size)) or b""
-    lines = []
-    for off in range(0, len(data), 16):
+
+    def line(off):
         chunk = data[off : off + 16]
         hexpart = " ".join(f"{b:02x}" for b in chunk)
         ascii_part = "".join(chr(b) if 32 <= b < 127 else "." for b in chunk)
-        lines.append(f"0x{ea + off:x}  {hexpart:<47}  |{ascii_part}|")
-    return _text(lines)
+        return f"0x{ea + off:x}  {hexpart:<47}  |{ascii_part}|"
+
+    return _text([line(off) for off in range(0, len(data), 16)])
 
 
 def rename(t, name):
@@ -502,17 +509,14 @@ def _view_overview():
         f"md5 {db.md5} sha256 {db.sha256}",
         f"segments ({len(segs)}):",
     ]
-    for name, start, end, perm, sclass in segs:
-        lines.append(f"  {name} 0x{start:x}-0x{end:x} {_perm(perm)} {sclass}")
+    lines.extend(f"  {name} 0x{start:x}-0x{end:x} {_perm(perm)} {sclass}" for name, start, end, perm, sclass in segs)
     lines.append(f"entry points ({len(entries)}):")
-    for e in entries[:_OVERVIEW_ENTRY_LIMIT]:
-        lines.append(f"  0x{e.address:x} {e.name}")
+    lines.extend(f"  0x{e.address:x} {e.name}" for e in entries[:_OVERVIEW_ENTRY_LIMIT])
     if len(entries) > _OVERVIEW_ENTRY_LIMIT:
         lines.append(f"  … {len(entries) - _OVERVIEW_ENTRY_LIMIT} more (:exports)")
     lines.append(f"counts: {len(funcs)} functions, {n_imports} imports, {len(entries)} exports, {n_strings} strings")
     lines.append(f"functions ({len(funcs)}):")
-    for f in funcs:
-        lines.append(f"  0x{f.start_ea:x}  {f.size():>6}  {ida_funcs.get_func_name(f.start_ea)}")
+    lines.extend(f"  0x{f.start_ea:x}  {f.size():>6}  {ida_funcs.get_func_name(f.start_ea)}" for f in funcs)
     return _text(lines)
 
 
@@ -521,13 +525,13 @@ def _view_imports():
 
 
 def _view_exports():
-    lines = []
-    for e in _db().entries.get_all():
+    def export_line(e):
         line = f"0x{e.address:x}  {e.name}  (ordinal {e.ordinal})"
         if e.forwarder_name:
             line += f" -> {e.forwarder_name}"
-        lines.append(line)
-    return _text(lines)
+        return line
+
+    return _text([export_line(e) for e in _db().entries.get_all()])
 
 
 def _view_strings():
@@ -538,8 +542,7 @@ def _view_xrefs(target):
     ea = resolve(target)
     refs = xrefs_to(ea)
     lines = [f"xrefs to {name_of(ea)} (0x{ea:x}): {len(refs)}"]
-    for x in refs:
-        lines.append(f"0x{x['from']:x}  {x['type']}  in {x['func'] or '-'}")
+    lines.extend(f"0x{x['from']:x}  {x['type']}  in {x['func'] or '-'}" for x in refs)
     return _text(lines)
 
 
@@ -797,45 +800,60 @@ _conn = None
 _disconnected_at = time.monotonic()
 
 
+def unfold(step):
+    """Call `step` until it returns something other than None, and return that."""
+    return next(r for r in (step() for _ in itertools.count()) if r is not None)
+
+
 def _accept_connections():
     """Serve one daemon connection at a time; a new connection replaces the previous one."""
-    while True:
+
+    def step():
         try:
             conn, _ = _listener.accept()
         except OSError:
             traceback.print_exc()
-            return
+            return True
         threading.Thread(target=_read_requests, args=(conn,), name="omp-ida-conn", daemon=True).start()
+
+    unfold(step)
 
 
 def _read_requests(conn):
-    global _interrupt_pending, _conn, _disconnected_at
+    global _conn, _disconnected_at
     authenticated = False
+
+    def receive(line):
+        """Handle one frame; True drops the connection."""
+        global _interrupt_pending, _conn
+        nonlocal authenticated
+        try:
+            frame = json.loads(line)
+        except ValueError:
+            frame = None
+        if not authenticated:
+            if not isinstance(frame, dict) or frame.get("token") != _TOKEN:
+                return True
+            authenticated = True
+            with _conn_lock:
+                previous, _conn = _conn, conn
+            if previous is not None:
+                try:
+                    previous.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+            return False
+        if isinstance(frame, dict) and "interrupt" in frame:
+            with _running_lock:
+                if not _interrupt_pending and _running_id is not None and _running_id == frame["interrupt"]:
+                    _interrupt_pending = True
+                    _thread.interrupt_main()
+            return False
+        _requests.put(line)
+        return False
+
     try:
-        for line in conn.makefile("r", encoding="utf-8", newline="\n"):
-            try:
-                frame = json.loads(line)
-            except ValueError:
-                frame = None
-            if not authenticated:
-                if not isinstance(frame, dict) or frame.get("token") != _TOKEN:
-                    break
-                authenticated = True
-                with _conn_lock:
-                    previous, _conn = _conn, conn
-                if previous is not None:
-                    try:
-                        previous.shutdown(socket.SHUT_RDWR)
-                    except OSError:
-                        pass
-                continue
-            if isinstance(frame, dict) and "interrupt" in frame:
-                with _running_lock:
-                    if not _interrupt_pending and _running_id is not None and _running_id == frame["interrupt"]:
-                        _interrupt_pending = True
-                        _thread.interrupt_main()
-                continue
-            _requests.put(line)
+        any(map(receive, conn.makefile("r", encoding="utf-8", newline="\n")))
     except OSError:
         pass
     with _conn_lock:
@@ -851,9 +869,11 @@ def _run(req_id, handler, params):
     A KeyboardInterrupt can surface at any bytecode boundary from the moment `req_id` is
     running until the pending interrupt is absorbed, so every step sits inside one retry loop.
     """
-    global _running_id, _interrupt_pending
     ok, value, started, finished, delivered = False, None, False, False, False
-    while True:
+
+    def attempt():
+        global _running_id, _interrupt_pending
+        nonlocal ok, value, started, finished, delivered
         try:
             if not started:
                 started = True
@@ -873,13 +893,14 @@ def _run(req_id, handler, params):
                 _interrupt_pending = False
             # A scheduled interrupt fires at the next bytecode boundary; let it fire here.
             deadline = time.monotonic() + _INTERRUPT_ABSORB_S if pending else 0
-            while time.monotonic() < deadline:
-                pass
+            unfold(lambda: None if time.monotonic() < deadline else True)
             return ok, value
         except KeyboardInterrupt as e:
             delivered = True
             if not ok:
                 value = e
+
+    return unfold(attempt)
 
 
 def _close_and_exit(save):
@@ -933,20 +954,22 @@ def _handle(line):
 
 def main():
     threading.Thread(target=_accept_connections, name="omp-ida-accept", daemon=True).start()
-    while not _terminate:
+    def step():
         try:
+            if _terminate:
+                return True
             try:
                 line = _requests.get(timeout=1)
             except queue.Empty:
                 with _conn_lock:
                     orphaned = _conn is None and time.monotonic() - _disconnected_at > _ORPHAN_S
-                if orphaned:
-                    break
-                continue
+                return True if orphaned else None
             if line.strip():
                 _handle(line)
         except KeyboardInterrupt:
-            continue
+            return None
+
+    unfold(step)
     _close_and_exit(True)
 
 

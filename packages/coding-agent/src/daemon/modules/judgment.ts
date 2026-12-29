@@ -14,6 +14,7 @@ import { runJudgmentMigrationWorker } from "../../judgment/cache-worker-client";
 import { daemonClient } from "../client";
 import type { DaemonModule } from "../module";
 import { DAEMON_DIR_ENV } from "../protocol";
+import { BREAK, eachAsync, first } from "@oh-my-pi/pi-continuum/unfold";
 
 const KIND = "judgment";
 const VERSION = 1;
@@ -27,10 +28,10 @@ let controller: AbortController | undefined;
 function schedule(path: string): void {
 	const expired = Date.now() - MAINTENANCE_INTERVAL_MS;
 	// Entries are inserted in start order. Forget old paths rather than retaining every custom cache forever.
-	for (const [previous, time] of lastStarted) {
-		if (time > expired) break;
+	first(lastStarted, ([previous, time]) => {
+		if (time > expired) return BREAK;
 		lastStarted.delete(previous);
-	}
+	});
 	if (lastStarted.has(path)) return;
 	pending.add(path);
 	if (running) return;
@@ -39,7 +40,7 @@ function schedule(path: string): void {
 	running = (async () => {
 		// Never do database work in the startup/handshake or ping handler itself.
 		await Bun.sleep(0);
-		for (const path of pending) {
+		await eachAsync(pending, async path => {
 			pending.delete(path);
 			lastStarted.set(path, Date.now());
 			try {
@@ -47,7 +48,7 @@ function schedule(path: string): void {
 			} catch (error) {
 				logger.warn("judgment cache maintenance failed", { path, error: String(error) });
 			}
-		}
+		});
 	})().finally(() => {
 		running = undefined;
 	});

@@ -14,6 +14,7 @@ import { SKILL_DEFAULT_IGNORES, SKILL_LIMITS, SKILL_NAME_MAX, SKILL_NAME_RE } fr
 import { validateAgentSkillFrontmatter } from "../discovery/agent-plugin-format";
 import { CREDENTIAL_PATTERNS } from "../secrets/patterns";
 import { type TarEntry, writeTar } from "./tar";
+import { type Break, BREAK, each, eachAsync, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface PackedFile {
 	path: string;
@@ -120,18 +121,18 @@ function validateRegistryFrontmatter(frontmatter: Record<string, unknown>): Regi
 		if (keywords.length > SKILL_LIMITS.keywords) {
 			throw new Error(`${SKILL_FILE}: "metadata.keywords" lists more than ${SKILL_LIMITS.keywords} keywords`);
 		}
-		for (const keyword of keywords) {
+		each(keywords, keyword => {
 			if (keyword.length > SKILL_LIMITS.keywordLength) {
 				throw new Error(
 					`${SKILL_FILE}: keyword ${JSON.stringify(keyword)} exceeds ${SKILL_LIMITS.keywordLength} characters`,
 				);
 			}
-		}
+		});
 	}
 
-	for (const key of ["repository", "homepage"] as const) {
+	each(["repository", "homepage"] as const, key => {
 		const value = metadata[key];
-		if (value === undefined) continue;
+		if (value === undefined) return;
 		let url: URL | undefined;
 		try {
 			url = new URL(value);
@@ -141,7 +142,7 @@ function validateRegistryFrontmatter(frontmatter: Record<string, unknown>): Regi
 		if (url?.protocol !== "https:") {
 			throw new Error(`${SKILL_FILE}: "metadata.${key}" must be an https URL; got ${JSON.stringify(value)}`);
 		}
-	}
+	});
 
 	return { name: rawName, version, description };
 }
@@ -160,41 +161,65 @@ interface IgnoreRule {
 
 function globToRegExp(glob: string): RegExp {
 	let source = "";
-	for (let i = 0; i < glob.length; i++) {
-		const char = glob[i];
-		if (char === "*") {
-			if (glob[i + 1] === "*" && (i === 0 || glob[i - 1] === "/")) {
-				if (glob[i + 2] === "/") {
-					source += "(?:.*/)?";
-					i += 2;
-					continue;
+	{
+		let i = 0;
+		const spin2 = (budget: number): Break | undefined => {
+			if (!(i < glob.length)) return BREAK;
+			const char = glob[i];
+			if (char === "*") {
+				if (glob[i + 1] === "*" && (i === 0 || glob[i - 1] === "/")) {
+					if (glob[i + 2] === "/") {
+						source += "(?:.*/)?";
+						i += 2;
+						{
+							i++;
+							return budget === 0 ? undefined : spin2(budget - 1);
+						}
+					}
+					if (i + 2 === glob.length) {
+						source += ".*";
+						i += 1;
+						{
+							i++;
+							return budget === 0 ? undefined : spin2(budget - 1);
+						}
+					}
 				}
-				if (i + 2 === glob.length) {
-					source += ".*";
-					i += 1;
-					continue;
+				source += "[^/]*";
+				{
+					const spin = (budget2: number): Break | undefined => {
+						if (!(glob[i + 1] === "*")) return BREAK;
+						i++;
+						return budget2 === 0 ? undefined : spin(budget2 - 1);
+					};
+					unfold(() => spin(64));
 				}
+			} else if (char === "?") {
+				source += "[^/]";
+			} else if (char === "[") {
+				const close = glob.indexOf("]", i + 2);
+				if (close === -1) {
+					source += "\\[";
+					{
+						i++;
+						return budget === 0 ? undefined : spin2(budget - 1);
+					}
+				}
+				let body = glob.slice(i + 1, close);
+				if (body.startsWith("!")) body = `^${body.slice(1)}`;
+				source += `[${body}]`;
+				i = close;
+			} else if (char === "\\" && i + 1 < glob.length) {
+				i++;
+				source += glob[i].replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+			} else {
+				source += char.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
 			}
-			source += "[^/]*";
-			while (glob[i + 1] === "*") i++;
-		} else if (char === "?") {
-			source += "[^/]";
-		} else if (char === "[") {
-			const close = glob.indexOf("]", i + 2);
-			if (close === -1) {
-				source += "\\[";
-				continue;
-			}
-			let body = glob.slice(i + 1, close);
-			if (body.startsWith("!")) body = `^${body.slice(1)}`;
-			source += `[${body}]`;
-			i = close;
-		} else if (char === "\\" && i + 1 < glob.length) {
+
 			i++;
-			source += glob[i].replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
-		} else {
-			source += char.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
-		}
+			return budget === 0 ? undefined : spin2(budget - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	return new RegExp(`^${source}$`);
 }
@@ -202,9 +227,9 @@ function globToRegExp(glob: string): RegExp {
 /** Parse gitignore-style lines: `#` comments, `!` negation, trailing `/` = directories only, `/` anchors. */
 export function parseIgnoreRules(lines: readonly string[]): IgnoreRule[] {
 	const rules: IgnoreRule[] = [];
-	for (const raw of lines) {
+	each(lines, raw => {
 		let line = raw.replace(/\r$/, "").replace(/(?<!\\)\s+$/, "");
-		if (line === "" || line.startsWith("#")) continue;
+		if (line === "" || line.startsWith("#")) return;
 		let negate = false;
 		if (line.startsWith("!")) {
 			negate = true;
@@ -213,24 +238,37 @@ export function parseIgnoreRules(lines: readonly string[]): IgnoreRule[] {
 			line = line.slice(1);
 		}
 		let dirOnly = false;
-		while (line.endsWith("/")) {
-			dirOnly = true;
-			line = line.slice(0, -1);
+		{
+			const spin3 = (budget3: number): Break | undefined => {
+				if (!line.endsWith("/")) return BREAK;
+				dirOnly = true;
+				line = line.slice(0, -1);
+
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			};
+			unfold(() => spin3(64));
 		}
-		if (line === "") continue;
+		if (line === "") return;
 		const anchored = line.includes("/");
-		while (line.startsWith("/")) line = line.slice(1);
+		{
+			const spin4 = (budget4: number): Break | undefined => {
+				if (!line.startsWith("/")) return BREAK;
+				line = line.slice(1);
+				return budget4 === 0 ? undefined : spin4(budget4 - 1);
+			};
+			unfold(() => spin4(64));
+		}
 		rules.push({ regex: globToRegExp(line), negate, dirOnly, anchored });
-	}
+	});
 	return rules;
 }
 
 function isIgnored(rules: readonly IgnoreRule[], relPath: string, baseName: string, isDirectory: boolean): boolean {
 	let ignored = false;
-	for (const rule of rules) {
-		if (rule.dirOnly && !isDirectory) continue;
+	each(rules, rule => {
+		if (rule.dirOnly && !isDirectory) return;
 		if (rule.regex.test(rule.anchored ? relPath : baseName)) ignored = !rule.negate;
-	}
+	});
 	return ignored;
 }
 
@@ -263,16 +301,16 @@ async function walk(state: WalkState, relDir: string): Promise<void> {
 	const absoluteDir = relDir ? path.join(state.root, relDir) : state.root;
 	const entries = await fs.readdir(absoluteDir, { withFileTypes: true });
 	entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-	for (const entry of entries) {
+	await eachAsync(entries, async entry => {
 		const relPath = relDir ? `${relDir}/${entry.name}` : entry.name;
 		const isDirectory = entry.isDirectory();
-		if (isIgnored(state.rules, relPath, entry.name, isDirectory)) continue;
+		if (isIgnored(state.rules, relPath, entry.name, isDirectory)) return;
 		if (entry.isSymbolicLink()) {
 			throw new Error(`symlinks are not allowed in skill packages: ${relPath}`);
 		}
 		if (isDirectory) {
 			await walk(state, relPath);
-			continue;
+			return;
 		}
 		if (!entry.isFile()) throw new Error(`unsupported file type in skill package: ${relPath}`);
 		if (entry.name.includes("\\")) throw new Error(`file names may not contain backslashes: ${relPath}`);
@@ -289,7 +327,7 @@ async function walk(state: WalkState, relDir: string): Promise<void> {
 		if (state.unpackedBytes > SKILL_LIMITS.unpackedBytes) {
 			throw new Error(`skill package exceeds ${SKILL_LIMITS.unpackedBytes} bytes unpacked`);
 		}
-	}
+	});
 }
 
 // ---------------------------------------------------------------------------
@@ -306,22 +344,37 @@ function scanSecrets(filePath: string, content: Uint8Array, findings: SecretFind
 	if (content.subarray(0, 8000).includes(0)) return;
 	const text = new TextDecoder().decode(content);
 	const seen = new Set<string>();
-	for (const { kind, regex } of SECRET_PATTERNS) {
+	each(SECRET_PATTERNS, ({ kind, regex }) => {
 		regex.lastIndex = 0;
 		let match: RegExpExecArray | null;
-		while ((match = regex.exec(text)) !== null) {
-			if (match[0].length === 0) {
-				regex.lastIndex++;
-				continue;
-			}
-			let line = 1;
-			for (let i = text.indexOf("\n"); i !== -1 && i < match.index; i = text.indexOf("\n", i + 1)) line++;
-			const key = `${line}:${kind}`;
-			if (seen.has(key)) continue;
-			seen.add(key);
-			findings.push({ path: filePath, line, kind });
+		{
+			const spin6 = (budget5: number): Break | undefined => {
+				if (!((match = regex.exec(text)) !== null)) return BREAK;
+				if (match[0].length === 0) {
+					regex.lastIndex++;
+					return budget5 === 0 ? undefined : spin6(budget5 - 1);
+				}
+				let line = 1;
+				{
+					let i = text.indexOf("\n");
+					const spin5 = (budget6: number): Break | undefined => {
+						if (!(i !== -1 && i < match!.index)) return BREAK;
+						line++;
+						i = text.indexOf("\n", i + 1);
+						return budget6 === 0 ? undefined : spin5(budget6 - 1);
+					};
+					unfold(() => spin5(64));
+				}
+				const key = `${line}:${kind}`;
+				if (seen.has(key)) return budget5 === 0 ? undefined : spin6(budget5 - 1);
+				seen.add(key);
+				findings.push({ path: filePath, line, kind });
+
+				return budget5 === 0 ? undefined : spin6(budget5 - 1);
+			};
+			unfold(() => spin6(64));
 		}
-	}
+	});
 }
 
 // ---------------------------------------------------------------------------
@@ -344,11 +397,11 @@ export async function packSkill(dir: string): Promise<PackResult> {
 
 	const entries: TarEntry[] = [];
 	const secrets: SecretFinding[] = [];
-	for (const file of state.files) {
+	await eachAsync(state.files, async file => {
 		const content = await Bun.file(file.absolute).bytes();
 		entries.push({ path: file.path, content, executable: file.executable });
 		scanSecrets(file.path, content, secrets);
-	}
+	});
 	const tgz = Bun.gzipSync(writeTar(entries));
 	// The gzip header OS byte (RFC 1952 offset 9) reflects the host; pin it to 255 ("unknown")
 	// so the same files yield the same integrity on every platform.
@@ -424,17 +477,24 @@ export async function bumpVersion(dir: string, kind: "patch" | "minor" | "major"
 
 	const lines: FrontmatterLine[] = [];
 	let closeStart = -1;
-	for (let pos = open[0].length; pos < text.length;) {
-		const newline = text.indexOf("\n", pos);
-		const end = newline === -1 ? text.length : newline;
-		const lineText = text.slice(pos, end).replace(/\r$/, "");
-		if (lineText === "---") {
-			closeStart = pos;
-			break;
-		}
-		const next = newline === -1 ? text.length : newline + 1;
-		lines.push({ start: pos, text: lineText, next });
-		pos = next;
+	{
+		let pos = open[0].length;
+		const spin7 = (budget7: number): Break | undefined => {
+			if (!(pos < text.length)) return BREAK;
+			const newline = text.indexOf("\n", pos);
+			const end = newline === -1 ? text.length : newline;
+			const lineText = text.slice(pos, end).replace(/\r$/, "");
+			if (lineText === "---") {
+				closeStart = pos;
+				return BREAK;
+			}
+			const next = newline === -1 ? text.length : newline + 1;
+			lines.push({ start: pos, text: lineText, next });
+			pos = next;
+
+			return budget7 === 0 ? undefined : spin7(budget7 - 1);
+		};
+		unfold(() => spin7(64));
 	}
 	if (closeStart === -1) throw new Error(`${SKILL_FILE}: unterminated YAML frontmatter`);
 
@@ -461,16 +521,33 @@ export async function bumpVersion(dir: string, kind: "patch" | "minor" | "major"
 		}
 		let childIndent: string | undefined;
 		let versionLine: FrontmatterLine | undefined;
-		for (let i = metadataIndex + 1; i < lines.length; i++) {
-			const line = lines[i];
-			if (line.text.trim() === "") continue;
-			const indent = /^[ \t]*/.exec(line.text)?.[0] ?? "";
-			if (indent === "") break;
-			childIndent ??= indent;
-			if (indent === childIndent && /^version\s*:/.test(line.text.slice(indent.length))) {
-				versionLine = line;
-				break;
-			}
+		{
+			let cursor = metadataIndex + 1;
+			const spin8 = (i: number, budget8: number): Break | undefined => {
+				if (!(i < lines.length)) return BREAK;
+				const line = lines[i];
+				if (line.text.trim() === "") {
+					if (budget8 === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin8(i + 1, budget8 - 1);
+				}
+				const indent = /^[ \t]*/.exec(line.text)?.[0] ?? "";
+				if (indent === "") return BREAK;
+				childIndent ??= indent;
+				if (indent === childIndent && /^version\s*:/.test(line.text.slice(indent.length))) {
+					versionLine = line;
+					return BREAK;
+				}
+
+				if (budget8 === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin8(i + 1, budget8 - 1);
+			};
+			unfold(() => spin8(cursor, 64));
 		}
 		if (versionLine) {
 			const indent = childIndent ?? "";

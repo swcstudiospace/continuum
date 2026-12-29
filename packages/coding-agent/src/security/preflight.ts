@@ -11,6 +11,7 @@ import type {
 	SecurityTarget,
 } from "./contracts";
 import { canonicalSecurityJson, createSecurityPlanId, parseSecurityScanPlan } from "./contracts";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 export type SecurityTargetRequest =
 	| { kind: "repository"; includePaths?: string[]; excludePaths?: string[] }
@@ -127,15 +128,15 @@ export function pathMatchesSecurityScope(
 }
 
 async function validateScopePaths(repositoryRoot: string, paths: readonly string[]): Promise<void> {
-	for (const relative of paths) {
-		if (!relative) continue;
+	await eachAsync(paths, async relative => {
+		if (!relative) return;
 		const absolute = path.resolve(repositoryRoot, relative);
 		if (!pathIsWithin(absolute, repositoryRoot)) throw new Error(`Security scope escapes repository: ${relative}`);
 		const canonical = await fs.realpath(absolute);
 		if (!pathIsWithin(canonical, repositoryRoot)) {
 			throw new Error(`Security scope resolves outside repository: ${relative}`);
 		}
-	}
+	});
 }
 
 async function digestWorkingTree(
@@ -152,7 +153,7 @@ async function digestWorkingTree(
 		.filter(candidate => pathMatchesSecurityScope(candidate, includePaths, excludePaths))
 		.sort();
 	const hasher = new Bun.CryptoHasher("sha256");
-	for (const relativePath of files) {
+	await eachAsync(files, async relativePath => {
 		if (signal?.aborted) throw signal.reason;
 		const absolutePath = path.resolve(repositoryRoot, relativePath);
 		if (!pathIsWithin(absolutePath, repositoryRoot)) throw new Error(`Git path escapes repository: ${relativePath}`);
@@ -161,7 +162,7 @@ async function digestWorkingTree(
 		hasher.update("\0");
 		if (!stats) {
 			hasher.update("missing\0");
-			continue;
+			return;
 		}
 		hasher.update(`mode:${stats.mode & 0o111}\0`);
 		if (stats.isSymbolicLink()) {
@@ -173,7 +174,7 @@ async function digestWorkingTree(
 			hasher.update("unsupported\0");
 		}
 		hasher.update("\0");
-	}
+	});
 	const head = (await adapter.headSha(repositoryRoot, signal)) ?? "unborn";
 	hasher.update(head);
 	return `omp-security-tree/v1:sha256:${hasher.digest("hex")}`;
@@ -231,13 +232,13 @@ async function normalizeKnowledgeBases(
 	baseDirectory: string,
 ): Promise<SecurityKnowledgeBaseRef[]> {
 	const results: SecurityKnowledgeBaseRef[] = [];
-	for (const input of paths ?? []) {
+	await eachAsync(paths ?? [], async input => {
 		const canonical = await fs.realpath(path.resolve(baseDirectory, input));
 		const stats = await fs.stat(canonical);
 		if (!stats.isFile()) throw new Error(`Security knowledge base is not a file: ${input}`);
 		const digest = await hashFile(canonical);
 		results.push({ path: canonical, sha256: digest.sha256, size: digest.size });
-	}
+	});
 	return results.sort((left, right) => left.path.localeCompare(right.path));
 }
 

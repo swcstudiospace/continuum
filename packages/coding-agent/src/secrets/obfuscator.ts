@@ -46,6 +46,15 @@ import {
 	regexHasUnresolvableShortMatchFallback,
 	regexRematchesInContext,
 } from "./replacement";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Types
@@ -170,7 +179,22 @@ const WHITESPACE_RE = /\s/;
 
 /** The largest index in `floor..end` that starts a token (follows whitespace), else `floor`. */
 function tokenBoundary(text: string, end: number, floor: number): number {
-	for (let at = end; at > floor; at--) if (WHITESPACE_RE.test(text[at - 1]!)) return at;
+	{
+		let cursor2 = end;
+		const spin = (at: number, budget: number): Returned<number> | Break | undefined => {
+			if (!(at > floor)) return BREAK;
+			if (WHITESPACE_RE.test(text[at - 1]!)) return returning(at);
+			if (budget === 0) {
+				cursor2 = at - 1;
+				return;
+			}
+			return spin(at - 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor2, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
+	}
 	return floor;
 }
 
@@ -179,13 +203,48 @@ function arrivingStart(text: string, literal: string, ignoreCase: boolean, from:
 	const first = Math.max(0, text.length - literal.length + 1);
 	if (ignoreCase) {
 		const needle = literal.toLowerCase();
-		for (let at = first; at < cut; at++)
-			if (needle.startsWith(text.slice(at).toLowerCase())) return Math.max(at, from);
+		{
+			let cursor3 = first;
+			const spin2 = (at: number, budget2: number): Returned<number> | Break | undefined => {
+				if (!(at < cut)) return BREAK;
+				if (needle.startsWith(text.slice(at).toLowerCase())) return returning(Math.max(at, from));
+				if (budget2 === 0) {
+					cursor3 = at + 1;
+					return;
+				}
+				return spin2(at + 1, budget2 - 1);
+			};
+			{
+				const walked1 = unfold(() => spin2(cursor3, 64));
+				if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+			}
+		}
 	} else {
-		for (let at = first; at < cut; at++) {
-			let n = 0;
-			while (at + n < text.length && text.charCodeAt(at + n) === literal.charCodeAt(n)) n++;
-			if (at + n === text.length) return Math.max(at, from);
+		{
+			let cursor4 = first;
+			const spin4 = (at: number, budget3: number): Returned<number> | Break | undefined => {
+				if (!(at < cut)) return BREAK;
+				let n = 0;
+				{
+					const spin3 = (budget4: number): Break | undefined => {
+						if (!(at + n < text.length && text.charCodeAt(at + n) === literal.charCodeAt(n))) return BREAK;
+						n++;
+						return budget4 === 0 ? undefined : spin3(budget4 - 1);
+					};
+					unfold(() => spin3(64));
+				}
+				if (at + n === text.length) return returning(Math.max(at, from));
+
+				if (budget3 === 0) {
+					cursor4 = at + 1;
+					return;
+				}
+				return spin4(at + 1, budget3 - 1);
+			};
+			{
+				const walked2 = unfold(() => spin4(cursor4, 64));
+				if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
+			}
 		}
 	}
 	return cut;
@@ -197,8 +256,12 @@ function firstDifference(a: readonly RegexMatchSpan[], b: readonly RegexMatchSpa
 	const inA = new Set(a.map(key));
 	const inB = new Set(b.map(key));
 	let first: number | undefined;
-	for (const match of a) if (!inB.has(key(match))) first = Math.min(first ?? match.start, match.start);
-	for (const match of b) if (!inA.has(key(match))) first = Math.min(first ?? match.start, match.start);
+	each(a, match => {
+		if (!inB.has(key(match))) first = Math.min(first ?? match.start, match.start);
+	});
+	each(b, match => {
+		if (!inA.has(key(match))) first = Math.min(first ?? match.start, match.start);
+	});
 	return first;
 }
 
@@ -426,10 +489,10 @@ export class SecretObfuscator {
 		// LATER entry's raw value or regex coverage, regardless of entries[]
 		// order — same reasoning as the base-collision guard below, extended to
 		// the friendly-name collision guard.
-		for (const entry of entries) {
+		each(entries, entry => {
 			if (entry.type === "plain") {
 				this.#configuredSecretValues.add(entry.content);
-				continue;
+				return;
 			}
 			try {
 				const regex = compileSecretRegex(entry.content, entry.flags);
@@ -445,7 +508,7 @@ export class SecretObfuscator {
 					entry.replacement === undefined &&
 					regexHasUnresolvableShortMatchFallback(regex)
 				) {
-					continue;
+					return;
 				}
 				const prefixes = entry.literalPrefixes;
 				// An empty list would skip everything; treat it like "no metadata".
@@ -475,7 +538,7 @@ export class SecretObfuscator {
 			} catch {
 				// Invalid regex — skip silently (validation happens at load time)
 			}
-		}
+		});
 		this.#regexEntries = regexEntries;
 		this.#rawProbes = regexEntries.flatMap(entry => (entry.ignoreCase ? [] : (entry.scanProbes ?? [])));
 		this.#rawProbeDetector = buildLiteralDetector(this.#rawProbes);
@@ -488,13 +551,13 @@ export class SecretObfuscator {
 		this.#unprobedRedactionEntries = regexEntries.filter(entry => entry.probe === null);
 		this.#hasReplaceRegex = regexEntries.some(entry => entry.mode === "replace");
 		let hasConfiguredSecrets = regexEntries.length > 0;
-		for (const entry of entries) {
-			if (entry.type !== "plain") continue;
+		each(entries, entry => {
+			if (entry.type !== "plain") return;
 			const mode = entry.mode ?? "obfuscate";
 			if (mode === "obfuscate") {
 				if (entry.content.length < MIN_OBFUSCATE_SECRET_LEN) {
 					// Tone down short plain secret obfuscation to avoid false matches on small words like "esp".
-					continue;
+					return;
 				}
 				const placeholder = this.#createPlaceholder(entry.content, entry.friendlyName);
 				this.#plainMappings.set(entry.content, placeholder);
@@ -505,7 +568,7 @@ export class SecretObfuscator {
 				this.#replaceMappings.set(entry.content, replacement);
 				hasConfiguredSecrets = true;
 			}
-		}
+		});
 		this.#hasConfiguredSecrets = hasConfiguredSecrets;
 	}
 
@@ -625,11 +688,11 @@ export class SecretObfuscator {
 	#removeNamedToken(placeholder: string, id: string): void {
 		if (this.#placeholderToNamed.get(placeholder)?.id !== id) return;
 		let remaining: NamedPlaceholderInfo | undefined;
-		for (const entry of this.#namedSecrets.values()) {
+		each(this.#namedSecrets.values(), entry => {
 			if (entry.placeholder === placeholder || placeholderWithoutFriendlyName(entry.placeholder) === placeholder) {
 				remaining = entry.info;
 			}
-		}
+		});
 		if (remaining !== undefined) {
 			this.#placeholderToNamed.set(placeholder, remaining);
 		} else {
@@ -649,9 +712,9 @@ export class SecretObfuscator {
 	findNamedSecretIdByValue(value: string): string | undefined {
 		let id: string | undefined;
 		// Insertion order: the most recently registered name wins outbound for a shared value.
-		for (const entry of this.#namedSecrets.values()) {
+		each(this.#namedSecrets.values(), entry => {
 			if (entry.value === value) id = entry.info.id;
-		}
+		});
 		return id;
 	}
 
@@ -719,16 +782,25 @@ export class SecretObfuscator {
 
 	/** Whether this pass will mint a keyed placeholder from a regex match. */
 	#willMintRegexPlaceholder(...valueSets: ReadonlySet<string>[]): boolean {
-		for (const entry of this.#regexEntries) {
-			if (entry.mode !== "obfuscate") continue;
-			for (const secretValues of valueSets) {
-				for (const value of secretValues) {
-					entry.regex.lastIndex = 0;
-					const matches = entry.regex.test(value);
-					entry.regex.lastIndex = 0;
-					if (matches) return true;
+		{
+			const walked5 = firstKernel(this.#regexEntries, (entry): Returned<boolean> | undefined => {
+				if (entry.mode !== "obfuscate") return;
+				{
+					const walked4 = firstKernel(valueSets, (secretValues): Returned<boolean> | undefined => {
+						{
+							const walked3 = firstKernel(secretValues, (value): Returned<boolean> | undefined => {
+								entry.regex.lastIndex = 0;
+								const matches = entry.regex.test(value);
+								entry.regex.lastIndex = 0;
+								if (matches) return returning(true);
+							});
+							if (walked3) return walked3;
+						}
+					});
+					if (walked4) return walked4;
 				}
-			}
+			});
+			if (walked5) return walked5.value;
 		}
 		return false;
 	}
@@ -781,35 +853,60 @@ export class SecretObfuscator {
 		const spans = fullMatches.map((match): [number, number] => [match.start, match.end]);
 		const addOccurrences = (literal: string): void => {
 			if (literal.length === 0) return;
-			for (let at = text.indexOf(literal); at !== -1; at = text.indexOf(literal, at + 1)) {
-				spans.push([at, at + literal.length]);
+			{
+				let at = text.indexOf(literal);
+				const spin5 = (budget5: number): Break | undefined => {
+					if (!(at !== -1)) return BREAK;
+					spans.push([at, at + literal.length]);
+
+					at = text.indexOf(literal, at + 1);
+					return budget5 === 0 ? undefined : spin5(budget5 - 1);
+				};
+				unfold(() => spin5(64));
 			}
 		};
 		this.#syncLiteralCaches();
-		for (const literal of this.#configuredLiterals) addOccurrences(literal);
-		for (const value of sharedRegexSecretValues ?? EMPTY_SECRET_VALUES) addOccurrences(value);
+		each(this.#configuredLiterals, literal => {
+			addOccurrences(literal);
+		});
+		each(sharedRegexSecretValues ?? EMPTY_SECRET_VALUES, value => {
+			addOccurrences(value);
+		});
 		const matchKey = (matches: readonly RegexMatchSpan[], before: number): string =>
 			matches
 				.filter(match => match.start < before)
 				.map(match => `${match.entry}:${match.start}:${match.end}`)
 				.join(",");
 		let end = limit;
-		for (;;) {
-			// Step past every secret the cut would sever, until none straddles it.
-			for (let moved = true; moved;) {
-				moved = false;
-				for (const [start, spanEnd] of spans) {
-					if (start < end && end < spanEnd) {
-						end = spanEnd;
-						moved = true;
-					}
+		{
+			const spin7 = (budget6: number): Returned<number> | undefined => {
+				// Step past every secret the cut would sever, until none straddles it.
+				{
+					let moved = true;
+					const spin6 = (budget7: number): Break | undefined => {
+						if (!moved) return BREAK;
+						moved = false;
+						each(spans, ([start, spanEnd]) => {
+							if (start < end && end < spanEnd) {
+								end = spanEnd;
+								moved = true;
+							}
+						});
+
+						return budget7 === 0 ? undefined : spin6(budget7 - 1);
+					};
+					unfold(() => spin6(64));
 				}
-			}
-			if (end >= text.length) return text.length;
-			// A match can depend on context past its own end (lookahead, `\b`, `$`):
-			// the prefix must reproduce the whole text's matches exactly.
-			if (matchKey(this.#regexMatches(text.slice(0, end)), end) === matchKey(fullMatches, end)) return end;
-			end = Math.min(text.length, end * 2);
+				if (end >= text.length) return returning(text.length);
+				// A match can depend on context past its own end (lookahead, `\b`, `$`):
+				// the prefix must reproduce the whole text's matches exactly.
+				if (matchKey(this.#regexMatches(text.slice(0, end)), end) === matchKey(fullMatches, end))
+					return returning(end);
+				end = Math.min(text.length, end * 2);
+
+				return budget6 === 0 ? undefined : spin7(budget6 - 1);
+			};
+			return unfold(() => spin7(64)).value;
 		}
 	}
 
@@ -833,37 +930,50 @@ export class SecretObfuscator {
 		const spans: [number, number][] = [];
 		this.#syncLiteralCaches();
 		this.#streamLiterals ??= this.#configuredLiterals.filter(literal => WHITESPACE_RE.test(literal));
-		for (const literal of this.#streamLiterals) {
-			for (let at = text.indexOf(literal, from); at !== -1; at = text.indexOf(literal, at + 1)) {
-				spans.push([at, at + literal.length]);
+		each(this.#streamLiterals, literal => {
+			{
+				let at = text.indexOf(literal, from);
+				const spin8 = (budget8: number): Break | undefined => {
+					if (!(at !== -1)) return BREAK;
+					spans.push([at, at + literal.length]);
+
+					at = text.indexOf(literal, at + 1);
+					return budget8 === 0 ? undefined : spin8(budget8 - 1);
+				};
+				unfold(() => spin8(64));
 			}
 			end = arrivingStart(text, literal, false, from, end);
-		}
+		});
 		const matches = this.#regexMatches(text, from);
-		for (const match of matches) {
+		each(matches, match => {
 			spans.push([match.start, match.end]);
 			// A match reaching the end can still grow.
 			if (match.end === text.length) end = Math.min(end, match.start);
-		}
-		for (const [index, entry] of this.#regexEntries.entries()) {
+		});
+		each(this.#regexEntries.entries(), ([index, entry]) => {
 			if (entry.spansWhitespace) end = this.#spanHold(index, entry, text, from, end, matches);
-		}
-		for (;;) {
-			end = tokenBoundary(text, Math.max(end, from), from);
-			const severed = spans.find(([start, spanEnd]) => start < end && end < spanEnd);
-			if (severed !== undefined) {
-				end = severed[0];
-				continue;
-			}
-			if (end === from) return from;
-			// A match can depend on context past its end (lookahead, `\b`, `$`):
-			// the prefix must reproduce the whole text's matches before the cut.
-			const differs = firstDifference(
-				this.#regexMatches(text.slice(0, end), from),
-				matches.filter(match => match.start < end),
-			);
-			if (differs === undefined) return end;
-			end = differs;
+		});
+		{
+			const spin9 = (budget9: number): Returned<number> | undefined => {
+				end = tokenBoundary(text, Math.max(end, from), from);
+				const severed = spans.find(([start, spanEnd]) => start < end && end < spanEnd);
+				if (severed !== undefined) {
+					end = severed[0];
+					return budget9 === 0 ? undefined : spin9(budget9 - 1);
+				}
+				if (end === from) return returning(from);
+				// A match can depend on context past its end (lookahead, `\b`, `$`):
+				// the prefix must reproduce the whole text's matches before the cut.
+				const differs = firstDifference(
+					this.#regexMatches(text.slice(0, end), from),
+					matches.filter(match => match.start < end),
+				);
+				if (differs === undefined) return returning(end);
+				end = differs;
+
+				return budget9 === 0 ? undefined : spin9(budget9 - 1);
+			};
+			return unfold(() => spin9(64)).value;
 		}
 	}
 
@@ -879,11 +989,21 @@ export class SecretObfuscator {
 		const probe = entry.streamProbe;
 		if (probe === null) return Math.min(cut, text.length - STREAM_SPAN_WINDOW);
 		let hold = cut;
-		for (const literal of entry.scanProbes!) hold = arrivingStart(text, literal, entry.ignoreCase, from, hold);
+		each(entry.scanProbes!, literal => {
+			hold = arrivingStart(text, literal, entry.ignoreCase, from, hold);
+		});
 		probe.lastIndex = from;
-		for (let found = probe.exec(text); found !== null && found.index < hold; found = probe.exec(text)) {
-			const at = found.index;
-			if (!matches.some(match => match.entry === index && match.start <= at && at < match.end)) hold = at;
+		{
+			let found = probe.exec(text);
+			const spin10 = (budget10: number): Break | undefined => {
+				if (!(found !== null && found.index < hold)) return BREAK;
+				const at = found.index;
+				if (!matches.some(match => match.entry === index && match.start <= at && at < match.end)) hold = at;
+
+				found = probe.exec(text);
+				return budget10 === 0 ? undefined : spin10(budget10 - 1);
+			};
+			unfold(() => spin10(64));
 		}
 		probe.lastIndex = 0;
 		return hold;
@@ -892,22 +1012,27 @@ export class SecretObfuscator {
 	/** Every non-empty regex-entry match in `text` starting at or after `from`, in entry order. */
 	#regexMatches(text: string, from = 0): RegexMatchSpan[] {
 		const matches: RegexMatchSpan[] = [];
-		for (const [entry, { regex, scanProbe }] of this.#regexEntries.entries()) {
+		each(this.#regexEntries.entries(), ([entry, { regex, scanProbe }]) => {
 			// A lookbehind probe can precede `from`. Only gate fresh scans; resuming
 			// should neither miss its context nor repeatedly search the settled prefix.
-			if (from === 0 && scanProbe && !scanProbe.test(text)) continue;
+			if (from === 0 && scanProbe && !scanProbe.test(text)) return;
 			regex.lastIndex = from;
-			for (;;) {
-				const match = regex.exec(text);
-				if (match === null) break;
-				if (match[0].length === 0) {
-					advanceRegexAfterEmptyMatch(regex, text);
-					continue;
-				}
-				matches.push({ entry, start: match.index, end: match.index + match[0].length });
+			{
+				const spin11 = (budget11: number): Break | undefined => {
+					const match = regex.exec(text);
+					if (match === null) return BREAK;
+					if (match[0].length === 0) {
+						advanceRegexAfterEmptyMatch(regex, text);
+						return budget11 === 0 ? undefined : spin11(budget11 - 1);
+					}
+					matches.push({ entry, start: match.index, end: match.index + match[0].length });
+
+					return budget11 === 0 ? undefined : spin11(budget11 - 1);
+				};
+				unfold(() => spin11(64));
 			}
 			regex.lastIndex = 0;
-		}
+		});
 		return matches;
 	}
 
@@ -1003,28 +1128,40 @@ export class SecretObfuscator {
 	 */
 	#isRedactionIdentity(text: string, entries: readonly CompiledRegexEntry[]): boolean {
 		PLACEHOLDER_RE.lastIndex = 0;
-		for (;;) {
-			const match = PLACEHOLDER_RE.exec(text);
-			if (match === null) break;
-			// Every start position, so this covers whichever candidates the
-			// strip and recognition scans (each with its own resume rule) visit.
-			PLACEHOLDER_RE.lastIndex = match.index + 1;
-			if (placeholderWithoutFriendlyName(match[0]) === undefined) continue;
-			const prefix = /^([A-Z0-9]+)_/.exec(match[0].slice(2, -2))?.[1];
-			if (prefix !== undefined && this.#prefixIsSecretShaped(prefix)) {
-				PLACEHOLDER_RE.lastIndex = 0;
-				return false;
+		{
+			const spin12 = (budget12: number): Returned<boolean> | Break | undefined => {
+				const match = PLACEHOLDER_RE.exec(text);
+				if (match === null) return BREAK;
+				// Every start position, so this covers whichever candidates the
+				// strip and recognition scans (each with its own resume rule) visit.
+				PLACEHOLDER_RE.lastIndex = match.index + 1;
+				if (placeholderWithoutFriendlyName(match[0]) === undefined)
+					return budget12 === 0 ? undefined : spin12(budget12 - 1);
+				const prefix = /^([A-Z0-9]+)_/.exec(match[0].slice(2, -2))?.[1];
+				if (prefix !== undefined && this.#prefixIsSecretShaped(prefix)) {
+					PLACEHOLDER_RE.lastIndex = 0;
+					return returning(false);
+				}
+
+				return budget12 === 0 ? undefined : spin12(budget12 - 1);
+			};
+			{
+				const walked6 = unfold(() => spin12(64));
+				if (walked6 !== undefined && walked6 !== BREAK) return walked6.value;
 			}
 		}
 		PLACEHOLDER_RE.lastIndex = 0;
 
 		let origin: string | undefined;
-		for (const entry of entries) {
-			origin ??= "I".repeat(text.length);
-			entry.regex.lastIndex = 0;
-			const matches = this.#collectRegexMatches(text, entry.regex, entry.mode, origin, entry.replacement);
-			entry.regex.lastIndex = 0;
-			if (matches.length > 0) return false;
+		{
+			const walked7 = firstKernel(entries, (entry): Returned<boolean> | undefined => {
+				origin ??= "I".repeat(text.length);
+				entry.regex.lastIndex = 0;
+				const matches = this.#collectRegexMatches(text, entry.regex, entry.mode, origin, entry.replacement);
+				entry.regex.lastIndex = 0;
+				if (matches.length > 0) return returning(false);
+			});
+			if (walked7) return walked7.value;
 		}
 		return true;
 	}
@@ -1049,9 +1186,9 @@ export class SecretObfuscator {
 			this.#batchScans = undefined;
 			if (batch.generation % SCAN_RETENTION_BATCHES === 0) {
 				const oldest = batch.generation - SCAN_RETENTION_BATCHES;
-				for (const [text, scan] of batch.entries) {
+				each(batch.entries, ([text, scan]) => {
 					if (scan.batch <= oldest) batch.entries.delete(text);
-				}
+				});
 			}
 		}
 	}
@@ -1113,7 +1250,7 @@ export class SecretObfuscator {
 		// already proved every plain replacement is a no-op.
 		if (needsLiteralPhases) {
 			({ text: result, origin } = this.#stripUnsafeFriendlyPrefixes(result, origin));
-			for (const [secret, placeholder] of this.#plainEntries) {
+			each(this.#plainEntries, ([secret, placeholder]) => {
 				({ text: result, origin } = this.#replaceOutsidePlaceholdersTracked(
 					result,
 					origin,
@@ -1121,19 +1258,19 @@ export class SecretObfuscator {
 					this.#placeholderForCurrentInput(placeholder),
 					"F",
 				));
-			}
+			});
 		}
 
 		// 3. Process regex entries — discover new matches
-		for (const entry of this.#regexEntries) {
-			if (!this.#entryMayMatch(entry, result)) continue;
+		each(this.#regexEntries, entry => {
+			if (!this.#entryMayMatch(entry, result)) return;
 			entry.regex.lastIndex = 0;
 			const matches = this.#collectRegexMatches(result, entry.regex, entry.mode, origin, entry.replacement);
 
-			for (const match of matches) {
+			each(matches, match => {
 				if (entry.mode === "replace") {
 					if (match.preserveGeneratedPlaceholders) {
-						if (this.#keepsPreservedPlaceholderMatch(match, origin, entry)) continue;
+						if (this.#keepsPreservedPlaceholderMatch(match, origin, entry)) return;
 						let replaceEnd = match.end;
 						let span = result.slice(match.start, replaceEnd);
 						if (entry.replacement !== undefined) {
@@ -1182,7 +1319,7 @@ export class SecretObfuscator {
 						// canonical (placeholder-expanded) scan view, not the rewritten
 						// source span, so the threshold reflects how much content the regex
 						// actually matched.
-						continue;
+						return;
 					}
 					if (match.preserveInputPlaceholders) {
 						// The match straddled a prior-call placeholder. When the placeholder's
@@ -1199,14 +1336,14 @@ export class SecretObfuscator {
 							match.inputPlaceholderInnerIndependentlyMatches &&
 							!match.inputPlaceholderOutsideIndependentlyMatches
 						) {
-							continue;
+							return;
 						}
 						const span = result.slice(match.start, match.end);
 						const spanOrigin = origin.slice(match.start, match.end);
 						const obfuscated = this.#obfuscateOutsidePlaceholdersTracked(span, spanOrigin, entry.friendlyName);
 						result = replaceRange(result, match.start, match.end, obfuscated.text);
 						origin = replaceRange(origin, match.start, match.end, obfuscated.origin);
-						continue;
+						return;
 					}
 					const placeholder = this.#placeholderForRegexChunk(
 						match.canonicalValue,
@@ -1216,13 +1353,13 @@ export class SecretObfuscator {
 					result = replaceRange(result, match.start, match.end, placeholder);
 					origin = replaceRange(origin, match.start, match.end, "F".repeat(placeholder.length));
 				}
-			}
+			});
 			if (entry.mode === "replace") {
-				for (const secretValue of this.#collectRegexSecretValues(result)) {
+				each(this.#collectRegexSecretValues(result), secretValue => {
 					this.#currentRegexSecretValues.add(secretValue);
-				}
+				});
 			}
-		}
+		});
 		({ text: result, origin } = this.#stabilizeReplaceRegexPlaceholderSpillover(result, origin));
 
 		return result;
@@ -1258,18 +1395,23 @@ export class SecretObfuscator {
 	#deobfuscate(text: string): string {
 		if (!this.hasSecrets() || !text.includes("$$")) return text;
 		let result = text;
-		for (;;) {
-			let shouldContinue = false;
-			const next = result.replace(PLACEHOLDER_RE, match => {
-				const mapped = this.#lookupLiveAlias(match);
-				if (mapped !== undefined) {
-					shouldContinue ||= mapped.recursive;
-					return mapped.secret;
-				}
-				return match;
-			});
-			if (next === result || !shouldContinue || !next.includes("$$")) return next;
-			result = next;
+		{
+			const spin13 = (budget13: number): Returned<string> | undefined => {
+				let shouldContinue = false;
+				const next = result.replace(PLACEHOLDER_RE, match => {
+					const mapped = this.#lookupLiveAlias(match);
+					if (mapped !== undefined) {
+						shouldContinue ||= mapped.recursive;
+						return mapped.secret;
+					}
+					return match;
+				});
+				if (next === result || !shouldContinue || !next.includes("$$")) return returning(next);
+				result = next;
+
+				return budget13 === 0 ? undefined : spin13(budget13 - 1);
+			};
+			return unfold(() => spin13(64)).value;
 		}
 	}
 
@@ -1440,15 +1582,15 @@ export class SecretObfuscator {
 	#stabilizeReplaceRegexPlaceholderSpillover(text: string, origin: string): { text: string; origin: string } {
 		let result = text;
 		let currentOrigin = origin;
-		for (const entry of this.#regexEntries) {
-			if (entry.mode !== "replace" || entry.replacement !== undefined) continue;
-			if (!this.#entryMayMatch(entry, result)) continue;
+		each(this.#regexEntries, entry => {
+			if (entry.mode !== "replace" || entry.replacement !== undefined) return;
+			if (!this.#entryMayMatch(entry, result)) return;
 			entry.regex.lastIndex = 0;
 			const matches = this.#collectRegexMatches(result, entry.regex, entry.mode, currentOrigin, entry.replacement);
 			entry.regex.lastIndex = 0;
-			for (const match of matches) {
-				if (!match.preserveGeneratedPlaceholders) continue;
-				if (this.#keepsPreservedPlaceholderMatch(match, currentOrigin, entry)) continue;
+			each(matches, match => {
+				if (!match.preserveGeneratedPlaceholders) return;
+				if (this.#keepsPreservedPlaceholderMatch(match, currentOrigin, entry)) return;
 				const span = result.slice(match.start, match.end);
 				const redacted = this.#redactAroundPreservedPlaceholders(
 					span,
@@ -1456,11 +1598,11 @@ export class SecretObfuscator {
 					entry,
 					match,
 				);
-				if (redacted.text === span) continue;
+				if (redacted.text === span) return;
 				result = replaceRange(result, match.start, match.end, redacted.text);
 				currentOrigin = replaceRange(currentOrigin, match.start, match.end, redacted.origin);
-			}
-		}
+			});
+		});
 		return { text: result, origin: currentOrigin };
 	}
 
@@ -1555,13 +1697,20 @@ export class SecretObfuscator {
 			return preferredPlaceholder;
 		}
 
-		for (let attempt = 1; ; attempt++) {
-			const fallbackBase = this.#reserveFallbackPlaceholderBase(baseKey, attempt);
-			const placeholder = buildPlaceholder(hint, fallbackBase, sanitizedFriendlyName);
-			if (!this.#placeholderConflicts(placeholder, secret)) {
-				this.#registerDeobfuscationAlias(placeholder, secret, recursive, named);
-				return placeholder;
-			}
+		{
+			let attempt = 1;
+			const spin14 = (budget14: number): Returned<string> | undefined => {
+				const fallbackBase = this.#reserveFallbackPlaceholderBase(baseKey, attempt);
+				const placeholder = buildPlaceholder(hint, fallbackBase, sanitizedFriendlyName);
+				if (!this.#placeholderConflicts(placeholder, secret)) {
+					this.#registerDeobfuscationAlias(placeholder, secret, recursive, named);
+					return returning(placeholder);
+				}
+
+				attempt++;
+				return budget14 === 0 ? undefined : spin14(budget14 - 1);
+			};
+			return unfold(() => spin14(64)).value;
 		}
 	}
 
@@ -1569,27 +1718,44 @@ export class SecretObfuscator {
 		const existing = this.#placeholderBaseByKey.get(baseKey);
 		if (existing !== undefined) return existing;
 
-		for (let attempt = 0; ; attempt++) {
-			const base =
-				attempt === 0
-					? buildHashBase(this.#getKey(), baseKey)
-					: buildHashBase(this.#getKey(), `${baseKey}\0${attempt}`);
-			if (isReservedWireReferenceBase(base)) continue;
-			const owner = this.#placeholderBaseOwners.get(base);
-			if (owner !== undefined && owner !== baseKey) continue;
-			this.#placeholderBaseOwners.set(base, baseKey);
-			this.#placeholderBaseByKey.set(baseKey, base);
-			return base;
+		{
+			let attempt = 0;
+			const spin15 = (budget15: number): Returned<string> | undefined => {
+				const base =
+					attempt === 0
+						? buildHashBase(this.#getKey(), baseKey)
+						: buildHashBase(this.#getKey(), `${baseKey}\0${attempt}`);
+				if (isReservedWireReferenceBase(base)) {
+					attempt++;
+					return budget15 === 0 ? undefined : spin15(budget15 - 1);
+				}
+				const owner = this.#placeholderBaseOwners.get(base);
+				if (owner !== undefined && owner !== baseKey) {
+					attempt++;
+					return budget15 === 0 ? undefined : spin15(budget15 - 1);
+				}
+				this.#placeholderBaseOwners.set(base, baseKey);
+				this.#placeholderBaseByKey.set(baseKey, base);
+				return returning(base);
+			};
+			return unfold(() => spin15(64)).value;
 		}
 	}
 
 	#reserveFallbackPlaceholderBase(baseKey: string, startAttempt: number): string {
-		for (let attempt = startAttempt; ; attempt++) {
-			const owner = `${baseKey}\0collision\0${attempt}`;
-			const base = buildHashBase(this.#getKey(), `${baseKey}\0collision\0${attempt}`);
-			if (isReservedWireReferenceBase(base) || this.#placeholderBaseOwners.has(base)) continue;
-			this.#placeholderBaseOwners.set(base, owner);
-			return base;
+		{
+			let attempt = startAttempt;
+			const spin16 = (budget16: number): Returned<string> | undefined => {
+				const owner = `${baseKey}\0collision\0${attempt}`;
+				const base = buildHashBase(this.#getKey(), `${baseKey}\0collision\0${attempt}`);
+				if (isReservedWireReferenceBase(base) || this.#placeholderBaseOwners.has(base)) {
+					attempt++;
+					return budget16 === 0 ? undefined : spin16(budget16 - 1);
+				}
+				this.#placeholderBaseOwners.set(base, owner);
+				return returning(base);
+			};
+			return unfold(() => spin16(64)).value;
 		}
 	}
 
@@ -1649,22 +1815,27 @@ export class SecretObfuscator {
 		const caselessHit = probesPossible && this.#caselessProbeDetector?.test(text);
 		const candidates: CompiledRegexEntry[] | undefined =
 			scan?.hasPlaceholderCandidate && (rawHit || caselessHit) ? [] : undefined;
-		for (const entry of entries) {
+		each(entries, entry => {
 			const passes = !entry.scanProbe || ((entry.ignoreCase ? caselessHit : rawHit) && entry.scanProbe.test(text));
 			if (candidates && (entry.probe === null || passes)) candidates.push(entry);
-			if (!passes) continue;
+			if (!passes) return;
 			entry.regex.lastIndex = 0;
-			for (;;) {
-				const match = entry.regex.exec(text);
-				if (match === null) break;
-				if (match[0].length === 0) {
-					advanceRegexAfterEmptyMatch(entry.regex, text);
-					continue;
-				}
-				(values ??= new Set()).add(match[0]);
+			{
+				const spin17 = (budget17: number): Break | undefined => {
+					const match = entry.regex.exec(text);
+					if (match === null) return BREAK;
+					if (match[0].length === 0) {
+						advanceRegexAfterEmptyMatch(entry.regex, text);
+						return budget17 === 0 ? undefined : spin17(budget17 - 1);
+					}
+					(values ??= new Set()).add(match[0]);
+
+					return budget17 === 0 ? undefined : spin17(budget17 - 1);
+				};
+				unfold(() => spin17(64));
 			}
 			entry.regex.lastIndex = 0;
-		}
+		});
 		if (scan && candidates) scan.redactionEntries = candidates;
 		return values ?? EMPTY_SECRET_VALUES;
 	}
@@ -1679,7 +1850,9 @@ export class SecretObfuscator {
 	collectTextForObfuscation(text: string, shared: SecretValueSet): boolean {
 		const scan = this.#scanText(text);
 		const values = this.#collectStandalone(text, scan);
-		for (const value of values) shared.add(value);
+		each(values, value => {
+			shared.add(value);
+		});
 		return values.size !== 0 || scan.hasLiteral || scan.hasPlaceholderCandidate;
 	}
 
@@ -1756,16 +1929,18 @@ export class SecretObfuscator {
 	#applyReplaceLiteralsCollectingRegexValues(text: string, values: Set<string>): { text: string; origin: string } {
 		let result = text;
 		let origin = "I".repeat(text.length);
-		for (const [secret, replacement] of this.#replaceEntries) {
+		each(this.#replaceEntries, ([secret, replacement]) => {
 			({ text: result, origin } = this.#replaceOutsidePlaceholdersTracked(result, origin, secret, replacement, "I"));
-		}
+		});
 		// Both callers seed `values` from the input scan. Only replacement output can add a new value.
 		if (result !== text) {
-			for (const secretValue of this.#collectRegexSecretValues(result)) values.add(secretValue);
+			each(this.#collectRegexSecretValues(result), secretValue => {
+				values.add(secretValue);
+			});
 		}
-		for (const secretValue of this.#collectRegexSecretValuesAfterRegexReplacements(result, origin)) {
+		each(this.#collectRegexSecretValuesAfterRegexReplacements(result, origin), secretValue => {
 			values.add(secretValue);
-		}
+		});
 		return { text: result, origin };
 	}
 
@@ -1773,9 +1948,9 @@ export class SecretObfuscator {
 		const values = new Set<string>();
 		let simulated = text;
 		let simulatedOrigin = origin;
-		for (const entry of this.#regexEntries) {
-			if (entry.mode !== "replace") continue;
-			if (!this.#entryMayMatch(entry, simulated)) continue;
+		each(this.#regexEntries, entry => {
+			if (entry.mode !== "replace") return;
+			if (!this.#entryMayMatch(entry, simulated)) return;
 			entry.regex.lastIndex = 0;
 			const matches = this.#collectRegexMatches(
 				simulated,
@@ -1785,20 +1960,23 @@ export class SecretObfuscator {
 				entry.replacement,
 			);
 			entry.regex.lastIndex = 0;
-			if (matches.length === 0) continue;
-			for (const match of [...matches].sort((a, b) => b.start - a.start)) {
-				const replacement = entry.replacement ?? match.defaultReplacement;
-				if (replacement === undefined) continue;
-				for (const secretValue of this.#collectRegexSecretValues(replacement)) {
-					values.add(secretValue);
-				}
-				simulated = replaceRange(simulated, match.start, match.end, replacement);
-				simulatedOrigin = replaceRange(simulatedOrigin, match.start, match.end, "I".repeat(replacement.length));
-			}
-			for (const secretValue of this.#collectRegexSecretValues(simulated)) {
+			if (matches.length === 0) return;
+			each(
+				[...matches].sort((a, b) => b.start - a.start),
+				match => {
+					const replacement = entry.replacement ?? match.defaultReplacement;
+					if (replacement === undefined) return;
+					each(this.#collectRegexSecretValues(replacement), secretValue => {
+						values.add(secretValue);
+					});
+					simulated = replaceRange(simulated, match.start, match.end, replacement);
+					simulatedOrigin = replaceRange(simulatedOrigin, match.start, match.end, "I".repeat(replacement.length));
+				},
+			);
+			each(this.#collectRegexSecretValues(simulated), secretValue => {
 				values.add(secretValue);
-			}
-		}
+			});
+		});
 		return values;
 	}
 
@@ -1806,11 +1984,14 @@ export class SecretObfuscator {
 		if (this.#prefixIsSecretShaped(sanitizedName)) return true;
 		const sanitizedSecretValue = sanitizeForCollisionCheck(secret);
 		if (sanitizedLabelCollidesWithSecret(sanitizedName, sanitizedSecretValue)) return true;
-		for (const entry of this.#regexEntries) {
-			entry.regex.lastIndex = 0;
-			const matches = entry.regex.test(rawName);
-			entry.regex.lastIndex = 0;
-			if (matches) return true;
+		{
+			const walked8 = firstKernel(this.#regexEntries, (entry): Returned<boolean> | undefined => {
+				entry.regex.lastIndex = 0;
+				const matches = entry.regex.test(rawName);
+				entry.regex.lastIndex = 0;
+				if (matches) return returning(true);
+			});
+			if (walked8) return walked8.value;
 		}
 		return false;
 	}
@@ -1827,20 +2008,25 @@ export class SecretObfuscator {
 		let result = "";
 		let resultOrigin = "";
 		let cursor = 0;
-		for (;;) {
-			const match = PLACEHOLDER_RE.exec(text);
-			if (match === null) break;
-			const placeholder = match[0];
-			const replacement = this.#placeholderForCurrentInput(placeholder);
-			if (replacement === placeholder) {
-				resumePlaceholderScanAfterRejectedCandidate(match);
-				continue;
-			}
-			result += text.slice(cursor, match.index);
-			resultOrigin += origin.slice(cursor, match.index);
-			result += replacement;
-			resultOrigin += origin[match.index]?.repeat(replacement.length) ?? "";
-			cursor = match.index + placeholder.length;
+		{
+			const spin18 = (budget18: number): Break | undefined => {
+				const match = PLACEHOLDER_RE.exec(text);
+				if (match === null) return BREAK;
+				const placeholder = match[0];
+				const replacement = this.#placeholderForCurrentInput(placeholder);
+				if (replacement === placeholder) {
+					resumePlaceholderScanAfterRejectedCandidate(match);
+					return budget18 === 0 ? undefined : spin18(budget18 - 1);
+				}
+				result += text.slice(cursor, match.index);
+				resultOrigin += origin.slice(cursor, match.index);
+				result += replacement;
+				resultOrigin += origin[match.index]?.repeat(replacement.length) ?? "";
+				cursor = match.index + placeholder.length;
+
+				return budget18 === 0 ? undefined : spin18(budget18 - 1);
+			};
+			unfold(() => spin18(64));
 		}
 		result += text.slice(cursor);
 		resultOrigin += origin.slice(cursor);
@@ -1893,15 +2079,15 @@ export class SecretObfuscator {
 		let regexMatches = this.#prefixRegexMatches.get(prefix);
 		if (regexMatches === undefined) {
 			regexMatches = false;
-			for (const entry of this.#regexEntries) {
+			firstKernel(this.#regexEntries, entry => {
 				entry.regex.lastIndex = 0;
 				const matches = entry.regex.test(prefix);
 				entry.regex.lastIndex = 0;
 				if (matches) {
 					regexMatches = true;
-					break;
+					return BREAK;
 				}
-			}
+			});
 			if (this.#prefixRegexMatches.size < MAX_PREFIX_REGEX_MEMO) this.#prefixRegexMatches.set(prefix, regexMatches);
 		}
 		return regexMatches;
@@ -1947,11 +2133,17 @@ export class SecretObfuscator {
 				let chunkOrigin = "";
 				let last = from;
 				let idx = text.indexOf(search, from);
-				while (idx !== -1 && idx + search.length <= to) {
-					chunkText += text.slice(last, idx) + replacement;
-					chunkOrigin += origin.slice(last, idx) + tag.repeat(replacement.length);
-					last = idx + search.length;
-					idx = text.indexOf(search, last);
+				{
+					const spin19 = (budget19: number): Break | undefined => {
+						if (!(idx !== -1 && idx + search.length <= to)) return BREAK;
+						chunkText += text.slice(last, idx) + replacement;
+						chunkOrigin += origin.slice(last, idx) + tag.repeat(replacement.length);
+						last = idx + search.length;
+						idx = text.indexOf(search, last);
+
+						return budget19 === 0 ? undefined : spin19(budget19 - 1);
+					};
+					unfold(() => spin19(64));
 				}
 				return { text: chunkText + text.slice(last, to), origin: chunkOrigin + origin.slice(last, to) };
 			},
@@ -1978,17 +2170,22 @@ export class SecretObfuscator {
 			outText += out.text;
 			outOrigin += out.origin;
 		};
-		for (;;) {
-			const match = PLACEHOLDER_RE.exec(text);
-			if (match === null) break;
-			if (!(this.#isGeneratedPlaceholder(match[0]) && keep(match[0]))) {
-				resumePlaceholderScanAfterRejectedCandidate(match);
-				continue;
-			}
-			emitChunk(pending, match.index);
-			outText += match[0];
-			outOrigin += origin.slice(match.index, match.index + match[0].length);
-			pending = match.index + match[0].length;
+		{
+			const spin20 = (budget20: number): Break | undefined => {
+				const match = PLACEHOLDER_RE.exec(text);
+				if (match === null) return BREAK;
+				if (!(this.#isGeneratedPlaceholder(match[0]) && keep(match[0]))) {
+					resumePlaceholderScanAfterRejectedCandidate(match);
+					return budget20 === 0 ? undefined : spin20(budget20 - 1);
+				}
+				emitChunk(pending, match.index);
+				outText += match[0];
+				outOrigin += origin.slice(match.index, match.index + match[0].length);
+				pending = match.index + match[0].length;
+
+				return budget20 === 0 ? undefined : spin20(budget20 - 1);
+			};
+			unfold(() => spin20(64));
 		}
 		emitChunk(pending, text.length);
 		return { text: outText, origin: outOrigin };
@@ -2023,14 +2220,19 @@ export class SecretObfuscator {
 	#knownPlaceholderRanges(text: string): Array<{ start: number; end: number }> {
 		PLACEHOLDER_RE.lastIndex = 0;
 		const ranges: Array<{ start: number; end: number }> = [];
-		for (;;) {
-			const match = PLACEHOLDER_RE.exec(text);
-			if (match === null) break;
-			if (this.#isGeneratedPlaceholder(match[0])) {
-				ranges.push({ start: match.index, end: match.index + match[0].length });
-			} else {
-				resumePlaceholderScanAfterRejectedCandidate(match);
-			}
+		{
+			const spin21 = (budget21: number): Break | undefined => {
+				const match = PLACEHOLDER_RE.exec(text);
+				if (match === null) return BREAK;
+				if (this.#isGeneratedPlaceholder(match[0])) {
+					ranges.push({ start: match.index, end: match.index + match[0].length });
+				} else {
+					resumePlaceholderScanAfterRejectedCandidate(match);
+				}
+
+				return budget21 === 0 ? undefined : spin21(budget21 - 1);
+			};
+			unfold(() => spin21(64));
 		}
 		return ranges;
 	}
@@ -2046,214 +2248,219 @@ export class SecretObfuscator {
 		const scanText = regexScan.text;
 		regex.lastIndex = 0;
 		const matches: CollectedRegexMatch[] = [];
-		for (;;) {
-			const match = regex.exec(scanText);
-			if (match === null) break;
-			if (match[0].length === 0) {
-				advanceRegexAfterEmptyMatch(regex, scanText);
-				continue;
-			}
-			let start = match.index;
-			let end = match.index + match[0].length;
-			let scanMatchLength = match[0].length;
-			let scanMatchValue = match[0];
-			let canonicalValue = "";
-			let recursive = false;
-			let preserveGeneratedPlaceholders = false;
-			let preserveInputPlaceholders = false;
-			let inputPlaceholderOutside = "";
-			let inputPlaceholderOutsideIndependentlyMatches = false;
-			let inputPlaceholderOutsideStart = -1;
-			let inputPlaceholderOutsideChunkCount = 0;
-			let inputPlaceholderInnerIndependentlyMatches = false;
+		{
+			const spin22 = (budget22: number): Break | undefined => {
+				const match = regex.exec(scanText);
+				if (match === null) return BREAK;
+				if (match[0].length === 0) {
+					advanceRegexAfterEmptyMatch(regex, scanText);
+					return budget22 === 0 ? undefined : spin22(budget22 - 1);
+				}
+				let start = match.index;
+				let end = match.index + match[0].length;
+				let scanMatchLength = match[0].length;
+				let scanMatchValue = match[0];
+				let canonicalValue = "";
+				let recursive = false;
+				let preserveGeneratedPlaceholders = false;
+				let preserveInputPlaceholders = false;
+				let inputPlaceholderOutside = "";
+				let inputPlaceholderOutsideIndependentlyMatches = false;
+				let inputPlaceholderOutsideStart = -1;
+				let inputPlaceholderOutsideChunkCount = 0;
+				let inputPlaceholderInnerIndependentlyMatches = false;
 
-			let mapped = mapReplaceRegexMatch(regexScan.segments, start, end);
-			if (mapped.partialPlaceholderCut) {
-				// The match straddles a generated placeholder (its boundary falls inside
-				// the secret's expanded value). Rewriting across the token drops bytes
-				// (obfuscate) or drifts the redaction across re-obfuscation passes
-				// (replace), so the cut secret must stay as its existing placeholder.
-				// But wholly-outside bytes on either side of the placeholder are still
-				// provider-visible content covered by the regex. Probe the prefix against
-				// the full expanded scan text so right-hand context supplied by the
-				// placeholder still satisfies lookahead/alternatives, then clamp the
-				// accepted match to the prefix boundary. If no prefix is available, redact
-				// the outside suffix that was covered by the full-context match. Every
-				// resume point computed below is chained through
-				// `extendPastAdjacentPlaceholders`: a resume position that lands exactly on
-				// the START of ANOTHER placeholder must skip that one too before a fresh
-				// `regex.exec` attempt runs there, so a run of adjacent placeholders resolves
-				// identically whether its LEADING member is raw text this call is about to
-				// placeholder or is already a placeholder from a prior call/pass (see that
-				// helper's doc for the cross-call drift this prevents).
-				const cutResumeIndex = mapped.cutResumeIndex;
-				const prefixScanEnd = mapped.firstPlaceholderScanStart;
-				let handledOutside = false;
-				if (prefixScanEnd > match.index) {
-					regex.lastIndex = match.index;
-					const prefixMatch = regex.exec(scanText);
-					if (prefixMatch !== null && prefixMatch[0].length > 0 && prefixMatch.index < prefixScanEnd) {
-						const prefixStart = prefixMatch.index;
-						const prefixEnd = Math.min(prefixMatch.index + prefixMatch[0].length, prefixScanEnd);
-						const prefixMapped = mapReplaceRegexMatch(regexScan.segments, prefixStart, prefixEnd);
-						if (!prefixMapped.partialPlaceholderCut && prefixEnd > prefixStart) {
-							start = prefixStart;
-							end = prefixEnd;
-							scanMatchValue = scanText.slice(prefixStart, prefixEnd);
-							// Keep the full match length in the expanded scan view (not the
-							// clamped prefix length) — the short-match guard below measures the
-							// regex's own match length, so a full-size match with a short
-							// outside-prefix remainder must not be undercounted as too short,
-							// matching the suffix-clamp branch below.
+				let mapped = mapReplaceRegexMatch(regexScan.segments, start, end);
+				if (mapped.partialPlaceholderCut) {
+					// The match straddles a generated placeholder (its boundary falls inside
+					// the secret's expanded value). Rewriting across the token drops bytes
+					// (obfuscate) or drifts the redaction across re-obfuscation passes
+					// (replace), so the cut secret must stay as its existing placeholder.
+					// But wholly-outside bytes on either side of the placeholder are still
+					// provider-visible content covered by the regex. Probe the prefix against
+					// the full expanded scan text so right-hand context supplied by the
+					// placeholder still satisfies lookahead/alternatives, then clamp the
+					// accepted match to the prefix boundary. If no prefix is available, redact
+					// the outside suffix that was covered by the full-context match. Every
+					// resume point computed below is chained through
+					// `extendPastAdjacentPlaceholders`: a resume position that lands exactly on
+					// the START of ANOTHER placeholder must skip that one too before a fresh
+					// `regex.exec` attempt runs there, so a run of adjacent placeholders resolves
+					// identically whether its LEADING member is raw text this call is about to
+					// placeholder or is already a placeholder from a prior call/pass (see that
+					// helper's doc for the cross-call drift this prevents).
+					const cutResumeIndex = mapped.cutResumeIndex;
+					const prefixScanEnd = mapped.firstPlaceholderScanStart;
+					let handledOutside = false;
+					if (prefixScanEnd > match.index) {
+						regex.lastIndex = match.index;
+						const prefixMatch = regex.exec(scanText);
+						if (prefixMatch !== null && prefixMatch[0].length > 0 && prefixMatch.index < prefixScanEnd) {
+							const prefixStart = prefixMatch.index;
+							const prefixEnd = Math.min(prefixMatch.index + prefixMatch[0].length, prefixScanEnd);
+							const prefixMapped = mapReplaceRegexMatch(regexScan.segments, prefixStart, prefixEnd);
+							if (!prefixMapped.partialPlaceholderCut && prefixEnd > prefixStart) {
+								start = prefixStart;
+								end = prefixEnd;
+								scanMatchValue = scanText.slice(prefixStart, prefixEnd);
+								// Keep the full match length in the expanded scan view (not the
+								// clamped prefix length) — the short-match guard below measures the
+								// regex's own match length, so a full-size match with a short
+								// outside-prefix remainder must not be undercounted as too short,
+								// matching the suffix-clamp branch below.
+								scanMatchLength = match[0].length;
+								mapped = prefixMapped;
+								regex.lastIndex = extendPastAdjacentPlaceholders(regexScan.segments, prefixEnd);
+								handledOutside = true;
+							}
+						}
+					}
+					if (!handledOutside && cutResumeIndex < end) {
+						const suffixStart = cutResumeIndex;
+						const suffixEnd = end;
+						const suffixMapped = mapReplaceRegexMatch(regexScan.segments, suffixStart, suffixEnd);
+						if (!suffixMapped.partialPlaceholderCut) {
+							start = suffixStart;
+							end = suffixEnd;
+							scanMatchValue = scanText.slice(suffixStart, suffixEnd);
 							scanMatchLength = match[0].length;
-							mapped = prefixMapped;
-							regex.lastIndex = extendPastAdjacentPlaceholders(regexScan.segments, prefixEnd);
+							mapped = suffixMapped;
+							regex.lastIndex = extendPastAdjacentPlaceholders(regexScan.segments, suffixEnd);
 							handledOutside = true;
 						}
 					}
-				}
-				if (!handledOutside && cutResumeIndex < end) {
-					const suffixStart = cutResumeIndex;
-					const suffixEnd = end;
-					const suffixMapped = mapReplaceRegexMatch(regexScan.segments, suffixStart, suffixEnd);
-					if (!suffixMapped.partialPlaceholderCut) {
-						start = suffixStart;
-						end = suffixEnd;
-						scanMatchValue = scanText.slice(suffixStart, suffixEnd);
-						scanMatchLength = match[0].length;
-						mapped = suffixMapped;
-						regex.lastIndex = extendPastAdjacentPlaceholders(regexScan.segments, suffixEnd);
-						handledOutside = true;
+					if (!handledOutside) {
+						regex.lastIndex = extendPastAdjacentPlaceholders(regexScan.segments, cutResumeIndex);
+						return budget22 === 0 ? undefined : spin22(budget22 - 1);
 					}
 				}
-				if (!handledOutside) {
-					regex.lastIndex = extendPastAdjacentPlaceholders(regexScan.segments, cutResumeIndex);
-					continue;
-				}
-			}
-			// Scan-space coordinates of the match (placeholders expanded). The default
-			// redaction's fixed-point check must run against this expanded view — the
-			// view re-obfuscation actually scans — not the literal `#…#` text, or a
-			// redaction adjacent to a placeholder (e.g. an outside prefix before a cut
-			// secret) could drift when the placeholder expands and connects to it.
-			const scanMatchStart = start;
-			const scanMatchEnd = end;
-			let defaultReplacement: string | undefined;
-			start = mapped.start;
-			end = mapped.end;
-			preserveGeneratedPlaceholders = mapped.preserveGeneratedPlaceholders;
-			// A match overlapping a placeholder that arrived in the INPUT (origin tag
-			// "I" — generated by a PRIOR obfuscate() call) must preserve that
-			// placeholder atomically so repeated obfuscation stays a fixed point. If
-			// raw bytes surround it, they still need redaction; branch-specific
-			// replacement below keeps prior placeholders while covering the
-			// non-placeholder chunks.
-			const overlapsInputPlaceholder = knownPlaceholderRanges.some(
-				range => start < range.end && end > range.start && origin[range.start] === "I",
-			);
-			preserveInputPlaceholders = overlapsInputPlaceholder;
-			if (overlapsInputPlaceholder) {
-				const firstOutside = firstOutsidePlaceholderRange(start, end, knownPlaceholderRanges);
-				if (
-					mode === "replace" &&
-					replacement !== undefined &&
-					firstOutside !== undefined &&
-					text.slice(firstOutside.start, firstOutside.start + replacement.length) === replacement
-				) {
-					const expandedEnd = firstOutside.start + replacement.length;
-					if (expandedEnd > end) {
-						regex.lastIndex = Math.max(regex.lastIndex, match.index + match[0].length + expandedEnd - end);
-						end = expandedEnd;
+				// Scan-space coordinates of the match (placeholders expanded). The default
+				// redaction's fixed-point check must run against this expanded view — the
+				// view re-obfuscation actually scans — not the literal `#…#` text, or a
+				// redaction adjacent to a placeholder (e.g. an outside prefix before a cut
+				// secret) could drift when the placeholder expands and connects to it.
+				const scanMatchStart = start;
+				const scanMatchEnd = end;
+				let defaultReplacement: string | undefined;
+				start = mapped.start;
+				end = mapped.end;
+				preserveGeneratedPlaceholders = mapped.preserveGeneratedPlaceholders;
+				// A match overlapping a placeholder that arrived in the INPUT (origin tag
+				// "I" — generated by a PRIOR obfuscate() call) must preserve that
+				// placeholder atomically so repeated obfuscation stays a fixed point. If
+				// raw bytes surround it, they still need redaction; branch-specific
+				// replacement below keeps prior placeholders while covering the
+				// non-placeholder chunks.
+				const overlapsInputPlaceholder = knownPlaceholderRanges.some(
+					range => start < range.end && end > range.start && origin[range.start] === "I",
+				);
+				preserveInputPlaceholders = overlapsInputPlaceholder;
+				if (overlapsInputPlaceholder) {
+					const firstOutside = firstOutsidePlaceholderRange(start, end, knownPlaceholderRanges);
+					if (
+						mode === "replace" &&
+						replacement !== undefined &&
+						firstOutside !== undefined &&
+						text.slice(firstOutside.start, firstOutside.start + replacement.length) === replacement
+					) {
+						const expandedEnd = firstOutside.start + replacement.length;
+						if (expandedEnd > end) {
+							regex.lastIndex = Math.max(regex.lastIndex, match.index + match[0].length + expandedEnd - end);
+							end = expandedEnd;
+						}
 					}
+					inputPlaceholderOutside = textOutsidePlaceholderRanges(text, start, end, knownPlaceholderRanges);
+					inputPlaceholderOutsideStart =
+						firstOutsidePlaceholderRange(start, end, knownPlaceholderRanges)?.start ?? -1;
+					inputPlaceholderOutsideChunkCount = countOutsidePlaceholderRanges(start, end, knownPlaceholderRanges);
+					if (inputPlaceholderOutside.length === 0) return budget22 === 0 ? undefined : spin22(budget22 - 1);
+					const resumeIndex = regex.lastIndex;
+					// Test each outside chunk in isolation rather than the concatenation of
+					// all of them: concatenating chunks that sit on either side of the
+					// placeholder erases the `#…#` token boundary between them (e.g. a
+					// prefix "ABCDEFGH" that independently matches `\b[A-Z]{8}\b` next to a
+					// placeholder, followed by a raw "I" suffix, concatenates to "ABCDEFGHI"
+					// — which does NOT match, since the boundary the placeholder provided is
+					// gone). That false negative would leave a genuinely independent,
+					// secret-shaped chunk unredacted. Each chunk is tested in BOTH its real
+					// literal-token context (where the token's own non-word boundary can
+					// complete a boundary-sensitive pattern) and the EXPANDED scan context —
+					// the same view re-obfuscation's own regex scan runs against — so a
+					// lookbehind/lookahead that only resolves once the neighboring
+					// placeholder is expanded (e.g. `(?<=ABCDEFGH)SECRET` beside a
+					// placeholder for `ABCDEFGH`) also counts as an independent match.
+					inputPlaceholderOutsideIndependentlyMatches = outsidePlaceholderRangesAnyIndependentlyMatch(
+						text,
+						scanText,
+						regexScan.segments,
+						start,
+						end,
+						knownPlaceholderRanges,
+						regex,
+					);
+					// Whether the placeholder's own (deobfuscated) value satisfies the regex
+					// with the surrounding raw bytes dropped. When it does, those raw bytes
+					// are greedy spillover the match never needed (e.g. the trailing `A` in
+					// `SECRETUV→#…#A`); obfuscating them on re-obfuscation drifts the
+					// provider-visible history and prompt-cache prefix. When it does NOT
+					// (e.g. `api_key=` literal that the placeholder value alone cannot match),
+					// the outside bytes are structurally required and must be obfuscated.
+					const innerText = placeholderInnerText(text, start, end, knownPlaceholderRanges, this.#deobfuscateMap);
+					regex.lastIndex = 0;
+					inputPlaceholderInnerIndependentlyMatches = innerText.length > 0 && regex.test(innerText);
+					regex.lastIndex = resumeIndex;
 				}
-				inputPlaceholderOutside = textOutsidePlaceholderRanges(text, start, end, knownPlaceholderRanges);
-				inputPlaceholderOutsideStart =
-					firstOutsidePlaceholderRange(start, end, knownPlaceholderRanges)?.start ?? -1;
-				inputPlaceholderOutsideChunkCount = countOutsidePlaceholderRanges(start, end, knownPlaceholderRanges);
-				if (inputPlaceholderOutside.length === 0) continue;
-				const resumeIndex = regex.lastIndex;
-				// Test each outside chunk in isolation rather than the concatenation of
-				// all of them: concatenating chunks that sit on either side of the
-				// placeholder erases the `#…#` token boundary between them (e.g. a
-				// prefix "ABCDEFGH" that independently matches `\b[A-Z]{8}\b` next to a
-				// placeholder, followed by a raw "I" suffix, concatenates to "ABCDEFGHI"
-				// — which does NOT match, since the boundary the placeholder provided is
-				// gone). That false negative would leave a genuinely independent,
-				// secret-shaped chunk unredacted. Each chunk is tested in BOTH its real
-				// literal-token context (where the token's own non-word boundary can
-				// complete a boundary-sensitive pattern) and the EXPANDED scan context —
-				// the same view re-obfuscation's own regex scan runs against — so a
-				// lookbehind/lookahead that only resolves once the neighboring
-				// placeholder is expanded (e.g. `(?<=ABCDEFGH)SECRET` beside a
-				// placeholder for `ABCDEFGH`) also counts as an independent match.
-				inputPlaceholderOutsideIndependentlyMatches = outsidePlaceholderRangesAnyIndependentlyMatch(
-					text,
-					scanText,
-					regexScan.segments,
-					start,
-					end,
-					knownPlaceholderRanges,
-					regex,
-				);
-				// Whether the placeholder's own (deobfuscated) value satisfies the regex
-				// with the surrounding raw bytes dropped. When it does, those raw bytes
-				// are greedy spillover the match never needed (e.g. the trailing `A` in
-				// `SECRETUV→#…#A`); obfuscating them on re-obfuscation drifts the
-				// provider-visible history and prompt-cache prefix. When it does NOT
-				// (e.g. `api_key=` literal that the placeholder value alone cannot match),
-				// the outside bytes are structurally required and must be obfuscated.
-				const innerText = placeholderInnerText(text, start, end, knownPlaceholderRanges, this.#deobfuscateMap);
-				regex.lastIndex = 0;
-				inputPlaceholderInnerIndependentlyMatches = innerText.length > 0 && regex.test(innerText);
-				regex.lastIndex = resumeIndex;
-			}
-			if (mode === "replace") {
-				canonicalValue = scanMatchValue;
-				recursive = mapped.recursive;
-			} else {
-				const overlappingRanges = knownPlaceholderRanges.filter(range => start < range.end && end > range.start);
-				const containedByPlaceholder = overlappingRanges.some(range => start >= range.start && end <= range.end);
-				if (containedByPlaceholder) {
-					continue;
+				if (mode === "replace") {
+					canonicalValue = scanMatchValue;
+					recursive = mapped.recursive;
+				} else {
+					const overlappingRanges = knownPlaceholderRanges.filter(range => start < range.end && end > range.start);
+					const containedByPlaceholder = overlappingRanges.some(range => start >= range.start && end <= range.end);
+					if (containedByPlaceholder) {
+						return budget22 === 0 ? undefined : spin22(budget22 - 1);
+					}
+					const canonical = deobfuscateGeneratedPlaceholderRanges(
+						text,
+						start,
+						end,
+						knownPlaceholderRanges,
+						this.#deobfuscateMap,
+					);
+					canonicalValue = canonical.text;
+					recursive = canonical.recursive;
 				}
-				const canonical = deobfuscateGeneratedPlaceholderRanges(
-					text,
-					start,
-					end,
-					knownPlaceholderRanges,
-					this.#deobfuscateMap,
-				);
-				canonicalValue = canonical.text;
-				recursive = canonical.recursive;
-			}
 
-			const scanContext = {
-				text: scanText,
-				start: scanMatchStart,
-				end: scanMatchEnd,
+				const scanContext = {
+					text: scanText,
+					start: scanMatchStart,
+					end: scanMatchEnd,
+				};
+				if (mode === "replace" && replacement === undefined && !preserveGeneratedPlaceholders) {
+					const savedLastIndex = regex.lastIndex;
+					defaultReplacement = this.#generateRegexReplacement(scanMatchValue, regex, scanContext);
+					regex.lastIndex = savedLastIndex;
+				}
+				matches.push({
+					start,
+					end,
+					value: text.slice(start, end),
+					defaultReplacement,
+					canonicalValue,
+					scanMatchLength,
+					recursive,
+					preserveGeneratedPlaceholders,
+					preserveInputPlaceholders,
+					inputPlaceholderOutside,
+					inputPlaceholderOutsideIndependentlyMatches,
+					inputPlaceholderOutsideStart,
+					inputPlaceholderOutsideChunkCount,
+					inputPlaceholderInnerIndependentlyMatches,
+					scanContext,
+				});
+
+				return budget22 === 0 ? undefined : spin22(budget22 - 1);
 			};
-			if (mode === "replace" && replacement === undefined && !preserveGeneratedPlaceholders) {
-				const savedLastIndex = regex.lastIndex;
-				defaultReplacement = this.#generateRegexReplacement(scanMatchValue, regex, scanContext);
-				regex.lastIndex = savedLastIndex;
-			}
-			matches.push({
-				start,
-				end,
-				value: text.slice(start, end),
-				defaultReplacement,
-				canonicalValue,
-				scanMatchLength,
-				recursive,
-				preserveGeneratedPlaceholders,
-				preserveInputPlaceholders,
-				inputPlaceholderOutside,
-				inputPlaceholderOutsideIndependentlyMatches,
-				inputPlaceholderOutsideStart,
-				inputPlaceholderOutsideChunkCount,
-				inputPlaceholderInnerIndependentlyMatches,
-				scanContext,
-			});
+			unfold(() => spin22(64));
 		}
 		return matches.reverse();
 	}

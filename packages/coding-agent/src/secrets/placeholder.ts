@@ -2,6 +2,7 @@ import * as crypto from "node:crypto";
 import type { SecretEntry } from "./obfuscator";
 import type { RegistryRevision } from "./registry-revision";
 import { ensureDistinctReplacement, generateDeterministicReplacement, REPLACEMENT_CHARS } from "./replacement";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Placeholder format
@@ -84,7 +85,10 @@ export class SecretValueSet extends Set<string> {
 		// before this subclass's private fields exist.
 		super();
 		this.#revision = revision;
-		if (values) for (const value of values) this.add(value);
+		if (values)
+			each(values, value => {
+				this.add(value);
+			});
 	}
 
 	/**
@@ -158,16 +162,36 @@ export class SecretValueSet extends Set<string> {
 	collidesWithLabel(sanitizedLabel: string): boolean {
 		if (this.#normalized.size === 0) return false;
 		const labelLength = sanitizedLabel.length;
-		for (const length of this.#lengths.keys()) {
-			for (let start = 0; start + length <= labelLength; start++) {
-				if (this.#normalized.has(sanitizedLabel.slice(start, start + length))) return true;
-			}
+		{
+			const walked1 = first(this.#lengths.keys(), (length): Returned<boolean> | undefined => {
+				{
+					let cursor = 0;
+					const spin = (start: number, budget: number): Returned<boolean> | Break | undefined => {
+						if (!(start + length <= labelLength)) return BREAK;
+						if (this.#normalized.has(sanitizedLabel.slice(start, start + length))) return returning(true);
+
+						if (budget === 0) {
+							cursor = start + 1;
+							return;
+						}
+						return spin(start + 1, budget - 1);
+					};
+					{
+						const walked = unfold(() => spin(cursor, 64));
+						if (walked !== undefined && walked !== BREAK) return walked;
+					}
+				}
+			});
+			if (walked1) return walked1.value;
 		}
 		if (labelLength < MAX_FRIENDLY_NAME_LEN) return false;
 		const bucket = this.#heads.get(sanitizedLabel.slice(0, MAX_FRIENDLY_NAME_LEN));
 		if (bucket === undefined) return false;
-		for (const normalized of bucket) {
-			if (normalized.startsWith(sanitizedLabel)) return true;
+		{
+			const walked2 = first(bucket, (normalized): Returned<boolean> | undefined => {
+				if (normalized.startsWith(sanitizedLabel)) return returning(true);
+			});
+			if (walked2) return walked2.value;
 		}
 		return false;
 	}
@@ -176,8 +200,11 @@ export class SecretValueSet extends Set<string> {
 /** Whether any value in `values` normalizes to a secret `sanitizedLabel` would expose. */
 export function labelCollidesWithAnySecret(sanitizedLabel: string, values: ReadonlySet<string>): boolean {
 	if (values instanceof SecretValueSet) return values.collidesWithLabel(sanitizedLabel);
-	for (const value of values) {
-		if (sanitizedLabelCollidesWithSecret(sanitizedLabel, sanitizeForCollisionCheck(value))) return true;
+	{
+		const walked3 = first(values, (value): Returned<boolean> | undefined => {
+			if (sanitizedLabelCollidesWithSecret(sanitizedLabel, sanitizeForCollisionCheck(value))) return returning(true);
+		});
+		if (walked3) return walked3.value;
 	}
 	return false;
 }
@@ -227,11 +254,28 @@ function replacementCanFormContent(replacement: string, content: string): boolea
 	if (replacement.length === 0) return content.length > 0;
 	if (content.includes(replacement) || replacement.includes(content)) return true;
 	const maxOverlap = Math.min(replacement.length, content.length);
-	for (let k = 1; k <= maxOverlap; k++) {
-		// A suffix of the replacement forms the prefix of the content (left border),
-		// or a prefix of the replacement forms the suffix of the content (right border).
-		if (content.startsWith(replacement.slice(replacement.length - k)) || content.endsWith(replacement.slice(0, k))) {
-			return true;
+	{
+		let cursor2 = 1;
+		const spin2 = (k: number, budget2: number): Returned<boolean> | Break | undefined => {
+			if (!(k <= maxOverlap)) return BREAK;
+			// A suffix of the replacement forms the prefix of the content (left border),
+			// or a prefix of the replacement forms the suffix of the content (right border).
+			if (
+				content.startsWith(replacement.slice(replacement.length - k)) ||
+				content.endsWith(replacement.slice(0, k))
+			) {
+				return returning(true);
+			}
+
+			if (budget2 === 0) {
+				cursor2 = k + 1;
+				return;
+			}
+			return spin2(k + 1, budget2 - 1);
+		};
+		{
+			const walked4 = unfold(() => spin2(cursor2, 64));
+			if (walked4 !== undefined && walked4 !== BREAK) return walked4.value;
 		}
 	}
 	return false;
@@ -267,13 +311,13 @@ function replacementCanFormContent(replacement: string, content: string): boolea
  */
 export function secretEntriesNeedPlaceholderKey(entries: SecretEntry[]): boolean {
 	const replaceMap = new Map<string, string>();
-	for (const entry of entries) {
-		if (entry.type !== "plain" || (entry.mode ?? "obfuscate") !== "replace") continue;
+	each(entries, entry => {
+		if (entry.type !== "plain" || (entry.mode ?? "obfuscate") !== "replace") return;
 		replaceMap.set(
 			entry.content,
 			entry.replacement ?? ensureDistinctReplacement(generateDeterministicReplacement(entry.content), entry.content),
 		);
-	}
+	});
 	const replacePhase = [...replaceMap].sort((a, b) => b[0].length - a[0].length);
 	// Apply the replace phase from `start` onward. The phase runs in descending
 	// content-length order, so a replacement output emitted at index i is rewritten
@@ -281,8 +325,19 @@ export function secretEntriesNeedPlaceholderKey(entries: SecretEntry[]): boolean
 	// value typed directly into the input.
 	const applyReplacePhaseFrom = (text: string, start: number): string => {
 		let result = text;
-		for (let i = start; i < replacePhase.length; i++) {
-			result = result.split(replacePhase[i][0]).join(replacePhase[i][1]);
+		{
+			let cursor3 = start;
+			const spin3 = (i: number, budget3: number): Break | undefined => {
+				if (!(i < replacePhase.length)) return BREAK;
+				result = result.split(replacePhase[i][0]).join(replacePhase[i][1]);
+
+				if (budget3 === 0) {
+					cursor3 = i + 1;
+					return;
+				}
+				return spin3(i + 1, budget3 - 1);
+			};
+			unfold(() => spin3(cursor3, 64));
 		}
 		return result;
 	};
@@ -316,12 +371,35 @@ export function secretEntriesNeedPlaceholderKey(entries: SecretEntry[]): boolean
 export function buildHashBase(key: string, value: string): string {
 	const digest = new Bun.CryptoHasher("sha256", key).update(value).digest();
 	let v = 0n;
-	for (let i = 0; i < 8; i++) v = (v << 8n) | BigInt(digest[i]);
+	{
+		let cursor4 = 0;
+		const spin4 = (i: number, budget4: number): Break | undefined => {
+			if (!(i < 8)) return BREAK;
+			v = (v << 8n) | BigInt(digest[i]);
+			if (budget4 === 0) {
+				cursor4 = i + 1;
+				return;
+			}
+			return spin4(i + 1, budget4 - 1);
+		};
+		unfold(() => spin4(cursor4, 64));
+	}
 	const radix = BigInt(HASH_CHARS.length);
 	let tag = "";
-	for (let i = 0; i < HASH_LEN; i++) {
-		tag += HASH_CHARS[Number(v % radix)];
-		v /= radix;
+	{
+		let cursor5 = 0;
+		const spin5 = (i: number, budget5: number): Break | undefined => {
+			if (!(i < HASH_LEN)) return BREAK;
+			tag += HASH_CHARS[Number(v % radix)];
+			v /= radix;
+
+			if (budget5 === 0) {
+				cursor5 = i + 1;
+				return;
+			}
+			return spin5(i + 1, budget5 - 1);
+		};
+		unfold(() => spin5(cursor5, 64));
 	}
 	return tag;
 }
@@ -336,11 +414,33 @@ export function buildKeyedReplacementRun(key: string, length: number): string {
 	if (length <= 0) return "";
 	const radix = REPLACEMENT_CHARS.length;
 	let out = "";
-	for (let block = 0; out.length < length; block++) {
-		const digest = new Bun.CryptoHasher("sha256", key).update(`replace-chunk\0${length}\0${block}`).digest();
-		for (let i = 0; i < digest.length && out.length < length; i++) {
-			out += REPLACEMENT_CHARS[digest[i] % radix];
-		}
+	{
+		let cursor6 = 0;
+		const spin7 = (block: number, budget6: number): Break | undefined => {
+			if (!(out.length < length)) return BREAK;
+			const digest = new Bun.CryptoHasher("sha256", key).update(`replace-chunk\0${length}\0${block}`).digest();
+			{
+				let cursor7 = 0;
+				const spin6 = (i: number, budget7: number): Break | undefined => {
+					if (!(i < digest.length && out.length < length)) return BREAK;
+					out += REPLACEMENT_CHARS[digest[i] % radix];
+
+					if (budget7 === 0) {
+						cursor7 = i + 1;
+						return;
+					}
+					return spin6(i + 1, budget7 - 1);
+				};
+				unfold(() => spin6(cursor7, 64));
+			}
+
+			if (budget6 === 0) {
+				cursor6 = block + 1;
+				return;
+			}
+			return spin7(block + 1, budget6 - 1);
+		};
+		unfold(() => spin7(cursor6, 64));
 	}
 	return out;
 }
@@ -352,21 +452,38 @@ export function inferCaseHint(secret: string): PlaceholderCaseHint | undefined {
 	let capitalized = true;
 	let seenFirstCased = false;
 
-	for (let i = 0; i < secret.length; i++) {
-		const code = secret.charCodeAt(i);
-		const isUpper = code >= 65 && code <= 90;
-		const isLower = code >= 97 && code <= 122;
-		if (!isUpper && !isLower) continue;
+	{
+		let cursor8 = 0;
+		const spin8 = (i: number, budget8: number): Break | undefined => {
+			if (!(i < secret.length)) return BREAK;
+			const code = secret.charCodeAt(i);
+			const isUpper = code >= 65 && code <= 90;
+			const isLower = code >= 97 && code <= 122;
+			if (!isUpper && !isLower) {
+				if (budget8 === 0) {
+					cursor8 = i + 1;
+					return;
+				}
+				return spin8(i + 1, budget8 - 1);
+			}
 
-		hasCased = true;
-		if (isUpper) {
-			hasUpper = true;
-			if (seenFirstCased) capitalized = false;
-		} else {
-			hasLower = true;
-			if (!seenFirstCased) capitalized = false;
-		}
-		seenFirstCased = true;
+			hasCased = true;
+			if (isUpper) {
+				hasUpper = true;
+				if (seenFirstCased) capitalized = false;
+			} else {
+				hasLower = true;
+				if (!seenFirstCased) capitalized = false;
+			}
+			seenFirstCased = true;
+
+			if (budget8 === 0) {
+				cursor8 = i + 1;
+				return;
+			}
+			return spin8(i + 1, budget8 - 1);
+		};
+		unfold(() => spin8(cursor8, 64));
 	}
 
 	if (!hasCased) return undefined;

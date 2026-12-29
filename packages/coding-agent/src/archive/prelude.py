@@ -5,19 +5,20 @@ def _make_archive():
 
     def _normalize(params):
         """Plain JSON params: datetimes become ISO strings; a compiled pattern becomes its source, its flags merged into `flags`."""
-        normalized = {}
         flags = params.get("flags") or ""
-        for key, value in params.items():
-            if value is None:
-                continue
+
+        def _plain(value):
+            nonlocal flags
             if hasattr(value, "isoformat"):
-                value = value.isoformat()
-            elif isinstance(value, _re.Pattern):
-                for flag, letter in _flag_letters:
-                    if value.flags & flag and letter not in flags:
-                        flags += letter
-                value = value.pattern
-            normalized[key] = value
+                return value.isoformat()
+            if isinstance(value, _re.Pattern):
+                flags += "".join(
+                    letter for flag, letter in _flag_letters if value.flags & flag and letter not in flags
+                )
+                return value.pattern
+            return value
+
+        normalized = {key: _plain(value) for key, value in params.items() if value is not None}
         if flags:
             normalized["flags"] = flags
         return normalized

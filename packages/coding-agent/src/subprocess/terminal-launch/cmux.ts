@@ -1,6 +1,7 @@
 import { quotePosixArgvAsciiSafe } from "../../utils/shell-quote";
 import { launchError, parseJson, runStep } from "./shared";
 import type { SupportedMultiplexerCapabilities, TerminalLaunchBackend, TerminalLaunchProvider } from "./types";
+import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const capabilities = {
 	displayName: "CMUX",
@@ -31,9 +32,13 @@ function cmuxPayload(value: Record<string, unknown>): Record<string, unknown> {
 }
 
 function cmuxId(value: Record<string, unknown>, ...keys: string[]): string | undefined {
-	for (const key of keys) {
-		const id = value[key];
-		if ((typeof id === "string" && id.trim()) || (typeof id === "number" && Number.isFinite(id))) return String(id);
+	{
+		const walked = first(keys, (key): Returned<string | undefined> | undefined => {
+			const id = value[key];
+			if ((typeof id === "string" && id.trim()) || (typeof id === "number" && Number.isFinite(id)))
+				return returning(String(id));
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }

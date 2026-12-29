@@ -28,6 +28,7 @@ import { preprocessTinyMessage } from "../src/tiny/message-preproc";
 import { isTinyTitleLocalModelKey } from "../src/tiny/models";
 import { normalizeGeneratedTitle } from "../src/tiny/text";
 import { shutdownTinyTitleClient, tinyTitleClient } from "../src/tiny/title-client";
+import { type Break, BREAK, each, eachAsync, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A sampled prompt with the cleaned text actually fed to the models. */
 interface PreparedPrompt {
@@ -112,16 +113,24 @@ function sampleHistoryPrompts(dbPath: string, count: number, rng: () => number):
 			.all(MIN_INPUT_CHARS, MAX_INPUT_CHARS) as { id: number; prompt: string }[];
 		const seen = new Set<string>();
 		const unique: { id: number; prompt: string }[] = [];
-		for (const row of rows) {
+		each(rows, row => {
 			const key = row.prompt.trim();
-			if (seen.has(key)) continue;
+			if (seen.has(key)) return;
 			seen.add(key);
 			unique.push(row);
-		}
+		});
 		// Fisher–Yates with the seeded RNG, then take the first `count`.
-		for (let i = unique.length - 1; i > 0; i--) {
-			const j = Math.floor(rng() * (i + 1));
-			[unique[i], unique[j]] = [unique[j], unique[i]];
+		{
+			let i = unique.length - 1;
+			const spin = (budget: number): Break | undefined => {
+				if (!(i > 0)) return BREAK;
+				const j = Math.floor(rng() * (i + 1));
+				[unique[i], unique[j]] = [unique[j], unique[i]];
+
+				i--;
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 		return unique.slice(0, Math.min(count, unique.length));
 	} finally {
@@ -132,11 +141,11 @@ function sampleHistoryPrompts(dbPath: string, count: number, rng: () => number):
 /** Run one local ONNX model over every prompt (sequential; worker is single-lane). */
 async function runLocalLane(model: string, prompts: PreparedPrompt[]): Promise<BenchSample[]> {
 	const samples: BenchSample[] = [];
-	for (const item of prompts) {
+	await eachAsync(prompts, async item => {
 		const started = performance.now();
 		const title = await tinyTitleClient.generate(model, item.input);
 		samples.push({ id: item.id, input: item.input, title, ms: performance.now() - started });
-	}
+	});
 	return samples;
 }
 
@@ -151,7 +160,7 @@ function parseChatTitle(text: string, sourceText: string): string | null {
 /** Run one Ollama chat model over every prompt via the /api/chat endpoint. */
 async function runOllamaLane(baseUrl: string, model: string, prompts: PreparedPrompt[]): Promise<BenchSample[]> {
 	const samples: BenchSample[] = [];
-	for (const item of prompts) {
+	await eachAsync(prompts, async item => {
 		const started = performance.now();
 		const response = await fetch(new URL("/api/chat", baseUrl), {
 			method: "POST",
@@ -177,7 +186,7 @@ async function runOllamaLane(baseUrl: string, model: string, prompts: PreparedPr
 			title: parseChatTitle(raw, item.input),
 			ms: performance.now() - started,
 		});
-	}
+	});
 	return samples;
 }
 
@@ -262,32 +271,34 @@ async function main(): Promise<void> {
 	});
 	if (config.ollamaUrl) {
 		const url = config.ollamaUrl;
-		for (const model of config.ollamaModels) {
+		each(config.ollamaModels, model => {
 			laneTasks.push(
 				(async (): Promise<BenchLane> => {
 					const samples = await runOllamaLane(url, model, prepared);
 					return { model: `${model}@ollama`, transport: "ollama", samples, summary: summarize(samples) };
 				})(),
 			);
-		}
+		});
 	}
 
 	const settled = await Promise.allSettled(laneTasks);
 	const lanes: BenchLane[] = [];
-	for (const result of settled) {
+	each(settled, result => {
 		if (result.status === "fulfilled") lanes.push(result.value);
 		else
 			console.error(
 				`Lane failed: ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`,
 			);
-	}
+	});
 
 	await shutdownTinyTitleClient();
 
 	// Prompt-centric view: each row is one input with every model's title beside it.
 	const matrix = prepared.map(item => {
 		const titles: Record<string, string> = {};
-		for (const lane of lanes) titles[lane.model] = lane.samples.find(sample => sample.id === item.id)?.title ?? "∅";
+		each(lanes, lane => {
+			titles[lane.model] = lane.samples.find(sample => sample.id === item.id)?.title ?? "∅";
+		});
 		return { id: item.id, raw: item.raw, input: item.input, titles };
 	});
 
@@ -299,12 +310,12 @@ async function main(): Promise<void> {
 	};
 	await Bun.write(config.outPath, JSON.stringify(report, null, 2));
 
-	for (const entry of matrix) {
+	each(matrix, entry => {
 		console.info(`\n[#${entry.id}] ${entry.raw.replace(/\s+/g, " ").slice(0, 140)}`);
 		if (entry.input !== entry.raw.trim())
 			console.info(`  (cleaned) ${entry.input.replace(/\s+/g, " ").slice(0, 140)}`);
 		console.table(Object.fromEntries(lanes.map(lane => [lane.model, { output: entry.titles[lane.model] }])));
-	}
+	});
 
 	console.info("\nSummary:");
 	console.table(

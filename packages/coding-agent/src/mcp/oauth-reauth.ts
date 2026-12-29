@@ -41,6 +41,7 @@ import {
 } from "./oauth-flow";
 import type { AuthStorage } from "../session/auth-storage";
 import type { MCPAuthChallenge, MCPAuthConfig, MCPServerConfig } from "./types";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 export function withTimeout<T>(
 	promise: Promise<T>,
@@ -287,11 +288,17 @@ export async function findMcpServerForAuth(
 			}
 		}),
 	);
-	for (const [index, fallbackConfig] of fallbackConfigs.entries()) {
-		const config = fallbackConfig?.mcpServers?.[name];
-		if (config) {
-			return located(standalonePaths[index]!, "project", config);
-		}
+	{
+		const walked = first(
+			fallbackConfigs.entries(),
+			([index, fallbackConfig]): Returned<FoundMcpServer | null> | undefined => {
+				const config = fallbackConfig?.mcpServers?.[name];
+				if (config) {
+					return returning(located(standalonePaths[index]!, "project", config));
+				}
+			},
+		);
+		if (walked) return walked.value;
 	}
 
 	const config = mcpManager?.getServerConfig(name);
@@ -320,9 +327,9 @@ export function clearMcpClientAuthSurface(config: MCPServerConfig): MCPServerCon
 	const next = stripMcpOAuthAuth(config);
 	if (next.type !== "http" && next.type !== "sse") return next;
 	const headers: Record<string, string> = { ...next.headers };
-	for (const header of Object.keys(headers)) {
+	each(Object.keys(headers), header => {
 		if (header.toLowerCase() === "authorization") delete headers[header];
-	}
+	});
 	return { ...next, headers };
 }
 

@@ -26,6 +26,7 @@ import { isEnoent } from "@oh-my-pi/pi-utils";
 import { STREAM_FLUSH_INTERVAL_MS, type StreamFrameSource, StreamPaintEncoder, seedFrame } from "./paint-encoder";
 import { isDimension, isSessionFrame, type StreamScreenFrame } from "./protocol";
 import type { StreamRedactor } from "./redactor";
+import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 export const RECORDING_VERSION = 1;
 export const RECORDING_EXTENSION = ".ompcast";
@@ -78,13 +79,13 @@ export async function latestRecording(): Promise<string | null> {
 		if (isEnoent(error)) return null;
 		throw error;
 	}
-	let latest: { file: string; mtimeMs: number } | null = null;
-	for (const name of names) {
-		if (!name.endsWith(RECORDING_EXTENSION)) continue;
+	let latest = null as { file: string; mtimeMs: number } | null;
+	await eachAsync(names, async name => {
+		if (!name.endsWith(RECORDING_EXTENSION)) return;
 		const file = path.join(dir, name);
 		const { mtimeMs } = await fs.stat(file);
 		if (!latest || mtimeMs > latest.mtimeMs) latest = { file, mtimeMs };
-	}
+	});
 	return latest?.file ?? null;
 }
 
@@ -101,7 +102,7 @@ export function parseRecording(text: string): Recording {
 	if (!isRecordingHeader(header)) throw new Error("not an omp recording (missing ompcast header)");
 	if (header.ompcast !== RECORDING_VERSION) throw new Error(`unsupported recording version ${header.ompcast}`);
 	const events: RecordingEvent[] = [];
-	for (const [index, line] of lines.entries()) {
+	each(lines.entries(), ([index, line]) => {
 		if (
 			!Array.isArray(line) ||
 			line.length !== 2 ||
@@ -113,7 +114,7 @@ export function parseRecording(text: string): Recording {
 			throw new Error(`malformed recording event on line ${index + 2}`);
 		}
 		events.push({ at: line[0], frame: line[1] });
-	}
+	});
 	return { header, events };
 }
 
@@ -199,7 +200,9 @@ export class SessionRecorder {
 	#flush(): void {
 		const at = Math.round(this.#lastPaintAt);
 		let chunk = "";
-		for (const frame of this.#encoder.drain()) chunk += `${JSON.stringify([at, frame])}\n`;
+		each(this.#encoder.drain(), frame => {
+			chunk += `${JSON.stringify([at, frame])}\n`;
+		});
 		if (!chunk) return;
 		this.#writer.write(chunk);
 		this.#writer.flush();

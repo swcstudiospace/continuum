@@ -25,6 +25,7 @@ import { McpEndpoint, McpEraResolver } from "./endpoint";
 import type { McpUpstreams } from "./peer";
 import { mcpUpstreams } from "./peers";
 import { McpStore } from "./store";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** How often a released unit that is still finishing work is checked again. */
 const RELEASE_POLL_MS = 50;
@@ -72,7 +73,9 @@ class PipeEnd implements McpTunnel, ModuleTunnel {
 		this.#onClose = onClose;
 		const buffered = this.#buffered;
 		this.#buffered = [];
-		for (const chunk of buffered) onData(chunk);
+		each(buffered, chunk => {
+			onData(chunk);
+		});
 		if (this.#ended) onClose(null);
 	}
 

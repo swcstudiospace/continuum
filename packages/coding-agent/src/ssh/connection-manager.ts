@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { $which, getRemoteHostDir, getSshControlDir, isEnoent, logger, postmortem, ptree } from "@oh-my-pi/pi-utils";
 import { assertOwnerPrivateDir } from "../utils/owner-private-dir";
 import { buildSshTarget, sanitizeHostName } from "./utils";
+import { type Returned, eachAsync, first, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface SSHConnectionTarget {
 	name: string;
@@ -307,10 +308,13 @@ async function lookupControlPathOwner(target: string, port?: number): Promise<Co
 			logger.debug("ssh -G failed; using omp ControlPath", { target, error: stderr });
 			return "omp";
 		}
-		for (const line of stdout.split("\n")) {
-			if (!line.startsWith("controlpath ")) continue;
-			const value = line.slice("controlpath ".length).trim();
-			return value && value !== "none" ? "config" : "omp";
+		{
+			const walked = first(stdout.split("\n"), (line): Returned<ControlPathOwner> | undefined => {
+				if (!line.startsWith("controlpath ")) return;
+				const value = line.slice("controlpath ".length).trim();
+				return returning(value && value !== "none" ? "config" : "omp");
+			});
+			if (walked) return walked.value;
 		}
 		return "omp";
 	} catch (err) {
@@ -478,14 +482,20 @@ const TRANSFER_SHELL_CANDIDATES = ["sh", "bash", "zsh"] as const;
  * Returns `null` when no marker line is found in either stream.
  */
 export function extractProbePayload(stdout: string, stderr: string, marker = HOST_PROBE_MARKER): string | null {
-	for (const blob of [stdout, stderr]) {
-		if (!blob) continue;
-		for (const line of blob.split("\n")) {
-			const trimmed = line.trim();
-			if (trimmed.startsWith(marker)) {
-				return trimmed.slice(marker.length);
+	{
+		const walked2 = first([stdout, stderr], (blob): Returned<string | null> | undefined => {
+			if (!blob) return;
+			{
+				const walked1 = first(blob.split("\n"), (line): Returned<string | null> | undefined => {
+					const trimmed = line.trim();
+					if (trimmed.startsWith(marker)) {
+						return returning(trimmed.slice(marker.length));
+					}
+				});
+				if (walked1) return walked1;
 			}
-		}
+		});
+		if (walked2) return walked2.value;
 	}
 	return null;
 }
@@ -501,10 +511,13 @@ export function extractProbePayload(stdout: string, stderr: string, marker = HOS
  * probe's stderr fallback). See #3719.
  */
 export function findProbeMarker(stdout: string, stderr: string, marker: string): string | null {
-	for (const blob of [stdout, stderr]) {
-		if (!blob) continue;
-		const idx = blob.indexOf(marker);
-		if (idx !== -1) return blob.slice(idx + marker.length);
+	{
+		const walked3 = first([stdout, stderr], (blob): Returned<string | null> | undefined => {
+			if (!blob) return;
+			const idx = blob.indexOf(marker);
+			if (idx !== -1) return returning(blob.slice(idx + marker.length));
+		});
+		if (walked3) return walked3.value;
 	}
 	return null;
 }
@@ -523,15 +536,21 @@ export function osFromUname(value: string): SSHHostOs | undefined {
 async function probeTransferShell(
 	host: SSHConnectionTarget,
 ): Promise<{ shell: SSHHostInfo["transferShell"]; uname: string }> {
-	for (const candidate of TRANSFER_SHELL_CANDIDATES) {
-		// `printf` is POSIX and emits no trailing newline, so we can pin the
-		// marker right against the uname output and split on it cleanly.
-		const remote = `${candidate} -lc 'printf "${TRANSFER_PROBE_MARKER}"; uname -s 2>/dev/null || true'`;
-		const probe = await runSshCaptureSync(await buildRemoteCommand(host, remote));
-		if (probe.exitCode !== 0) continue;
-		const tail = findProbeMarker(probe.stdout, probe.stderr, TRANSFER_PROBE_MARKER);
-		if (tail === null) continue;
-		return { shell: candidate, uname: tail.trim() };
+	{
+		const walked4 = await firstAsync(
+			TRANSFER_SHELL_CANDIDATES,
+			async (candidate): Promise<Returned<{ shell: SSHHostInfo["transferShell"]; uname: string }> | undefined> => {
+				// `printf` is POSIX and emits no trailing newline, so we can pin the
+				// marker right against the uname output and split on it cleanly.
+				const remote = `${candidate} -lc 'printf "${TRANSFER_PROBE_MARKER}"; uname -s 2>/dev/null || true'`;
+				const probe = await runSshCaptureSync(await buildRemoteCommand(host, remote));
+				if (probe.exitCode !== 0) return;
+				const tail = findProbeMarker(probe.stdout, probe.stderr, TRANSFER_PROBE_MARKER);
+				if (tail === null) return;
+				return returning({ shell: candidate, uname: tail.trim() });
+			},
+		);
+		if (walked4) return walked4.value;
 	}
 	return { shell: undefined, uname: "" };
 }
@@ -762,20 +781,20 @@ export async function ensureConnection(host: SSHConnectionTarget): Promise<void>
 
 export async function invalidateHostMetadata(hostNames: Iterable<string>): Promise<void> {
 	const names = [...hostNames];
-	for (const hostName of names) {
+	await eachAsync(names, async hostName => {
 		verifiedConnections.delete(hostName);
 		hostInfoCache.delete(hostName);
 		await deleteHostInfoFromDisk(hostName);
-	}
-	for (const hostName of names) {
+	});
+	await eachAsync(names, async hostName => {
 		const activeHost = activeHosts.get(hostName);
 		if (activeHost) {
 			await closeConnectionInternal(activeHost);
 			activeHosts.delete(hostName);
-			continue;
+			return;
 		}
 		await closeConnectionInternal({ name: hostName, host: hostName });
-	}
+	});
 }
 
 async function closeConnectionInternal(host: SSHConnectionTarget): Promise<void> {
@@ -793,11 +812,11 @@ export async function closeConnection(hostName: string): Promise<void> {
 }
 
 export async function closeAllConnections(): Promise<void> {
-	for (const [name, host] of Array.from(activeHosts.entries())) {
+	await eachAsync(Array.from(activeHosts.entries()), async ([name, host]) => {
 		await closeConnectionInternal(host);
 		activeHosts.delete(name);
 		verifiedConnections.delete(name);
-	}
+	});
 }
 
 export function getControlPathTemplate(): string {

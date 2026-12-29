@@ -8,6 +8,7 @@ import { logger, VERSION } from "@oh-my-pi/pi-utils";
 import { startInspectorProfile } from "../debug/profiler";
 import { frameLabel, IDLE_FRAME, ROOT_FRAME } from "../utils/cpuprofile";
 import { OTHER_STACK, type PerfStall, type PerfWindow } from "./protocol";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** 1 ms, Bun's default JSC rate: cheap enough to run unattended. */
 const SAMPLE_INTERVAL_US = 1_000;
@@ -72,10 +73,12 @@ interface FoldedStack {
 export function summarizeProfile(profile: Profiler.Profile, at: number): PerfProfileSummary {
 	const byId = new Map<number, Profiler.ProfileNode>();
 	const parent = new Map<number, number>();
-	for (const node of profile.nodes) {
+	each(profile.nodes, node => {
 		byId.set(node.id, node);
-		for (const child of node.children ?? []) parent.set(child, node.id);
-	}
+		each(node.children ?? [], child => {
+			parent.set(child, node.id);
+		});
+	});
 	const folded = new Map<number, FoldedStack | null>();
 	const causes = new Map<string, string>();
 	/** Folded stack of node `id`; null for the root and idle nodes. */
@@ -85,18 +88,29 @@ export function summarizeProfile(profile: Profiler.Profile, at: number): PerfPro
 		const frames: string[] = [];
 		let cause: string | undefined;
 		let depth = 0;
-		for (let current: number | undefined = id; current !== undefined; current = parent.get(current)) {
-			const frame = byId.get(current)?.callFrame;
-			if (!frame || frame.functionName === ROOT_FRAME) break;
-			if (frame.functionName === IDLE_FRAME) {
-				frames.length = 0;
-				break;
-			}
-			depth++;
-			if (frames.length === MAX_STACK_DEPTH) continue;
-			const label = perfFrameLabel(frame);
-			frames.push(label);
-			if (cause === undefined && frame.url) cause = label;
+		{
+			let current: number | undefined = id;
+			const spin = (budget: number): Break | undefined => {
+				if (!(current !== undefined)) return BREAK;
+				const frame = byId.get(current)?.callFrame;
+				if (!frame || frame.functionName === ROOT_FRAME) return BREAK;
+				if (frame.functionName === IDLE_FRAME) {
+					frames.length = 0;
+					return BREAK;
+				}
+				depth++;
+				if (frames.length === MAX_STACK_DEPTH) {
+					current = parent.get(current);
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+				const label = perfFrameLabel(frame);
+				frames.push(label);
+				if (cause === undefined && frame.url) cause = label;
+
+				current = parent.get(current);
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 		let entry: FoldedStack | null = null;
 		if (frames.length > 0) {
@@ -128,20 +142,37 @@ export function summarizeProfile(profile: Profiler.Profile, at: number): PerfPro
 	};
 	const samples = profile.samples ?? [];
 	const deltas = profile.timeDeltas ?? [];
-	for (let i = 0; i < samples.length; i++) {
-		// V8 occasionally emits negative deltas around timer adjustments.
-		const delta = Math.max(deltas[i] ?? 0, 0);
-		elapsedUs += delta;
-		const entry = foldedStack(samples[i]!);
-		if (!entry) {
-			endStretch();
-			continue;
-		}
-		busyUs += delta;
-		stacks.set(entry.stack, (stacks.get(entry.stack) ?? 0) + delta);
-		stretch ??= { startUs: elapsedUs - delta, us: 0, stacks: new Map() };
-		stretch.us += delta;
-		stretch.stacks.set(entry.stack, (stretch.stacks.get(entry.stack) ?? 0) + delta);
+	{
+		let cursor = 0;
+		const spin2 = (i: number, budget2: number): Break | undefined => {
+			if (!(i < samples.length)) return BREAK;
+			// V8 occasionally emits negative deltas around timer adjustments.
+			const delta = Math.max(deltas[i] ?? 0, 0);
+			elapsedUs += delta;
+			const entry = foldedStack(samples[i]!);
+			if (!entry) {
+				endStretch();
+				{
+					if (budget2 === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin2(i + 1, budget2 - 1);
+				}
+			}
+			busyUs += delta;
+			stacks.set(entry.stack, (stacks.get(entry.stack) ?? 0) + delta);
+			stretch ??= { startUs: elapsedUs - delta, us: 0, stacks: new Map() };
+			stretch.us += delta;
+			stretch.stacks.set(entry.stack, (stretch.stacks.get(entry.stack) ?? 0) + delta);
+
+			if (budget2 === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor, 64));
 	}
 	endStretch();
 	return { busyMs: Math.round(busyUs / 100) / 10, stacks: capStacks(stacks), stalls };
@@ -157,12 +188,12 @@ function perfFrameLabel(frame: Runtime.CallFrame): string {
 function heaviest(stacks: Map<string, number>): string {
 	let best = "";
 	let bestUs = -1;
-	for (const [stack, us] of stacks) {
+	each(stacks, ([stack, us]) => {
 		if (us > bestUs) {
 			best = stack;
 			bestUs = us;
 		}
-	}
+	});
 	return best;
 }
 
@@ -171,10 +202,21 @@ function capStacks(stacks: Map<string, number>): Record<string, number> {
 	const sorted = [...stacks].sort((a, b) => b[1] - a[1]);
 	const result: Record<string, number> = {};
 	let otherUs = 0;
-	for (let i = 0; i < sorted.length; i++) {
-		const [stack, us] = sorted[i]!;
-		if (i < MAX_WINDOW_STACKS) result[stack] = Math.round(us);
-		else otherUs += us;
+	{
+		let cursor2 = 0;
+		const spin3 = (i: number, budget3: number): Break | undefined => {
+			if (!(i < sorted.length)) return BREAK;
+			const [stack, us] = sorted[i]!;
+			if (i < MAX_WINDOW_STACKS) result[stack] = Math.round(us);
+			else otherUs += us;
+
+			if (budget3 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin3(i + 1, budget3 - 1);
+		};
+		unfold(() => spin3(cursor2, 64));
 	}
 	if (otherUs > 0) result[OTHER_STACK] = Math.round(otherUs);
 	return result;

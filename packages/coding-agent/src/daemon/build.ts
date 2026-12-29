@@ -11,6 +11,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { isCompiledBinary, logger, VERSION } from "@oh-my-pi/pi-utils";
 import { resolveCliEntryCmd } from "../subprocess/worker-client";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 let cached: string | undefined;
 
@@ -22,9 +23,9 @@ function buildFiles(): string[] {
 	if (entry) files.push(entry);
 	try {
 		const nativeDir = path.dirname(Bun.resolveSync("@oh-my-pi/pi-natives", import.meta.dir));
-		for (const name of fs.readdirSync(nativeDir)) {
+		each(fs.readdirSync(nativeDir), name => {
 			if (name.endsWith(".node")) files.push(path.join(nativeDir, name));
-		}
+		});
 	} catch (error) {
 		logger.debug("Could not locate the native addon for the daemon build stamp", {
 			error: error instanceof Error ? error.message : String(error),
@@ -41,12 +42,12 @@ function buildFiles(): string[] {
 function buildStamp(): number {
 	let mtimeMs = 0;
 	let size = 0;
-	for (const file of buildFiles()) {
+	each(buildFiles(), file => {
 		const stat = fs.statSync(file, { throwIfNoEntry: false });
-		if (!stat) continue;
+		if (!stat) return;
 		mtimeMs = Math.max(mtimeMs, Math.floor(stat.mtimeMs));
 		size += stat.size;
-	}
+	});
 	return mtimeMs * 1000 + (size % 1000);
 }
 

@@ -13,6 +13,17 @@ import type {
 	DapResolvedAdapter,
 	DapResponseMessage,
 } from "./types";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	forAwait,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 interface DapSpawnOptions {
 	adapter: DapResolvedAdapter;
@@ -561,9 +572,9 @@ export class DapClient {
 
 	#rejectPendingWritesForExit(): void {
 		this.#adapterExited = true;
-		for (const reject of this.#pendingWriteExitRejectors) {
+		each(this.#pendingWriteExitRejectors, reject => {
 			reject();
-		}
+		});
 		this.#pendingWriteExitRejectors.clear();
 	}
 
@@ -597,14 +608,16 @@ export class DapClient {
 		let closeError: Error | undefined;
 		let framingFailed = false;
 		try {
-			while (true) {
+			await unfoldAsync(async () => {
 				const { done, value } = await reader.read();
-				if (done) break;
+				if (done) return BREAK;
 
 				framer.push(value);
 
-				// Drain every complete message currently buffered.
-				for (const messageText of framer.drain(headerText => {
+				// Drain every complete message currently buffered. Consecutive
+				// responses are handled in one turn; only events and adapter
+				// requests are waited for.
+				const messages = framer.drain(headerText => {
 					// Non-protocol bytes (e.g. an adapter printing to stdout).
 					// Drop past the bogus terminator and resync instead of
 					// stalling on the same junk header forever.
@@ -612,28 +625,15 @@ export class DapClient {
 						adapter: this.adapter.name,
 						header: headerText.slice(0, 200),
 					});
-				})) {
-					this.#lastActivity = Date.now();
-
-					// A malformed message must not kill the reader — later
-					// messages are still well-framed.
-					try {
-						const message = JSON.parse(messageText) as DapResponseMessage | DapEventMessage | DapRequestMessage;
-						if (message.type === "response") {
-							this.#handleResponse(message);
-						} else if (message.type === "event") {
-							await this.#dispatchEvent(message);
-						} else {
-							await this.#handleAdapterRequest(message);
-						}
-					} catch (error) {
-						logger.warn("DAP message handling failed", {
-							adapter: this.adapter.name,
-							error: toErrorMessage(error),
-						});
-					}
-				}
-			}
+				});
+				await unfoldAsync(() =>
+					unfold<Break | Promise<void>>(() => {
+						const next = messages.next();
+						if (next.done) return BREAK;
+						return this.#handleMessage(next.value);
+					}),
+				);
+			});
 		} catch (error) {
 			framingFailed = error instanceof MessageFramingError;
 			closeError = new Error(`DAP connection closed: ${toErrorMessage(error)}`);
@@ -676,10 +676,34 @@ export class DapClient {
 		pending.reject(new Error(errorMessage));
 	}
 
+	/** Handle one framed message; returns a promise only when the reader must wait for it. */
+	#handleMessage(messageText: string): Promise<void> | undefined {
+		this.#lastActivity = Date.now();
+		// A malformed message must not kill the reader — later
+		// messages are still well-framed.
+		const failed = (error: unknown): void => {
+			logger.warn("DAP message handling failed", {
+				adapter: this.adapter.name,
+				error: toErrorMessage(error),
+			});
+		};
+		try {
+			const message = JSON.parse(messageText) as DapResponseMessage | DapEventMessage | DapRequestMessage;
+			if (message.type === "response") {
+				this.#handleResponse(message);
+				return;
+			}
+			const handled = message.type === "event" ? this.#dispatchEvent(message) : this.#handleAdapterRequest(message);
+			return handled.catch(failed);
+		} catch (error) {
+			failed(error);
+		}
+	}
+
 	async #dispatchEvent(message: DapEventMessage): Promise<void> {
 		const handlers = Array.from(this.#eventHandlers.get(message.event) ?? []);
 		const anyHandlers = Array.from(this.#anyEventHandlers);
-		for (const handler of [...handlers, ...anyHandlers]) {
+		await eachAsync([...handlers, ...anyHandlers], async handler => {
 			try {
 				await handler(message.body, message);
 			} catch (error) {
@@ -689,7 +713,7 @@ export class DapClient {
 					error: toErrorMessage(error),
 				});
 			}
-		}
+		});
 	}
 
 	async #handleAdapterRequest(message: DapRequestMessage): Promise<void> {
@@ -756,15 +780,15 @@ export class DapClient {
 		this.#rejectPendingRequests(error);
 		const waiters = Array.from(this.#eventWaiterRejectors);
 		this.#eventWaiterRejectors.clear();
-		for (const reject of waiters) {
+		each(waiters, reject => {
 			reject(error);
-		}
+		});
 	}
 
 	#rejectPendingRequests(error: Error): void {
-		for (const pending of this.#pendingRequests.values()) {
+		each(this.#pendingRequests.values(), pending => {
 			pending.reject(error);
-		}
+		});
 		this.#pendingRequests.clear();
 	}
 }
@@ -785,12 +809,16 @@ async function waitForCondition(
 	proc: { exitCode: number | null },
 ): Promise<void> {
 	const deadline = Date.now() + timeoutMs;
-	while (Date.now() < deadline) {
-		if (await check()) return;
-		if (proc.exitCode !== null) {
-			throw new Error("Adapter process exited before socket was ready");
-		}
-		await Bun.sleep(50);
+	{
+		const walked = await unfoldAsync(async () => {
+			if (!(Date.now() < deadline)) return BREAK;
+			if (await check()) return returning(undefined);
+			if (proc.exitCode !== null) {
+				throw new Error("Adapter process exited before socket was ready");
+			}
+			await Bun.sleep(50);
+		});
+		if (walked !== undefined && walked !== BREAK) return walked.value;
 	}
 	throw new Error(`Socket not ready after ${timeoutMs}ms`);
 }
@@ -819,15 +847,19 @@ async function waitForTcpTransport(
 	proc: { exitCode: number | null },
 ): Promise<SocketTransport> {
 	const deadline = Date.now() + timeoutMs;
-	while (Date.now() < deadline) {
-		if (proc.exitCode !== null) {
-			throw new Error(`Adapter process exited before TCP port ${host}:${port} was ready`);
-		}
-		try {
-			return await connectTcpSocket(host, port);
-		} catch {
-			await Bun.sleep(50);
-		}
+	{
+		const walked1 = await unfoldAsync(async (): Promise<Returned<SocketTransport> | Break | undefined> => {
+			if (!(Date.now() < deadline)) return BREAK;
+			if (proc.exitCode !== null) {
+				throw new Error(`Adapter process exited before TCP port ${host}:${port} was ready`);
+			}
+			try {
+				return returning(await connectTcpSocket(host, port));
+			} catch {
+				await Bun.sleep(50);
+			}
+		});
+		if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 	}
 	throw new Error(`TCP port ${host}:${port} was not ready after ${timeoutMs}ms`);
 }
@@ -858,7 +890,7 @@ export async function waitForTcpServerListening(
 		try {
 			const decoder = new TextDecoder();
 			let buffered = "";
-			for await (const chunk of proc.stdout) {
+			await forAwait(proc.stdout, async chunk => {
 				buffered += decoder.decode(chunk, { stream: true });
 				if (buffered.includes(portText)) {
 					ready.resolve();
@@ -868,7 +900,7 @@ export async function waitForTcpServerListening(
 				if (buffered.length > 4096) {
 					buffered = buffered.slice(-1024);
 				}
-			}
+			});
 		} catch {
 			/* stdout errored — the connect loop surfaces the real failure */
 		}

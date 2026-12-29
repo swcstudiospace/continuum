@@ -2,6 +2,7 @@ import * as AIError from "@oh-my-pi/pi-ai/error";
 import { isRecord } from "@oh-my-pi/pi-utils";
 import { MCPErrorCode } from "./protocol";
 import type { JsonRpcError } from "./types";
+import { type Returned, BREAK, first, forInKeys, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** MCP transport used by a failed operation. */
 export type MCPTransportKind = "http" | "stdio" | "unknown";
@@ -175,11 +176,11 @@ function sanitizeData(value: unknown, depth: number, seen: WeakSet<object>): unk
 	seen.add(value);
 	const result: Record<string, unknown> = {};
 	let count = 0;
-	for (const key in value) {
-		if (count++ === MAX_DATA_ENTRIES) break;
+	first(forInKeys(value), key => {
+		if (count++ === MAX_DATA_ENTRIES) return BREAK;
 		const item = value[key];
 		result[key] = SECRET_KEY.test(key) ? "[redacted]" : sanitizeData(item, depth + 1, seen);
-	}
+	});
 	return result;
 }
 
@@ -189,10 +190,15 @@ function serializeData(value: unknown): string | undefined {
 		const serialized = JSON.stringify(sanitizeData(value, 0, new WeakSet()));
 		if (serialized.length <= MAX_DATA_CHARS) return serialized;
 		let previewChars = MAX_DATA_CHARS - 64;
-		for (;;) {
-			const bounded = JSON.stringify({ truncated: true, preview: serialized.slice(0, previewChars) });
-			if (bounded.length <= MAX_DATA_CHARS) return bounded;
-			previewChars -= bounded.length - MAX_DATA_CHARS;
+		{
+			const spin = (budget: number): Returned<string | undefined> | undefined => {
+				const bounded = JSON.stringify({ truncated: true, preview: serialized.slice(0, previewChars) });
+				if (bounded.length <= MAX_DATA_CHARS) return returning(bounded);
+				previewChars -= bounded.length - MAX_DATA_CHARS;
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			return unfold(() => spin(64)).value;
 		}
 	} catch {
 		return undefined;
@@ -208,23 +214,32 @@ function safeTraceId(value: unknown): string | undefined {
 
 function findTraceId(value: unknown, depth = 0): string | undefined {
 	if (depth > MAX_DATA_DEPTH || !isRecord(value)) return undefined;
-	for (const key in value) {
-		const item = value[key];
-		if (TRACE_KEYS.test(key)) {
-			const traceId = safeTraceId(item);
-			if (traceId) return traceId;
-		}
-		const nested = findTraceId(item, depth + 1);
-		if (nested) return nested;
+	{
+		const walked = first(forInKeys(value), (key): Returned<string | undefined> | undefined => {
+			const item = value[key];
+			if (TRACE_KEYS.test(key)) {
+				const traceId = safeTraceId(item);
+				if (traceId) return returning(traceId);
+			}
+			const nested = findTraceId(item, depth + 1);
+			if (nested) return returning(nested);
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
 
 /** Extract a safe request or trace identifier from MCP HTTP response headers. */
 export function mcpTraceIdFromHeaders(headers: Headers): string | undefined {
-	for (const name of ["traceparent", "x-request-id", "x-trace-id", "x-correlation-id", "cf-ray"]) {
-		const traceId = safeTraceId(headers.get(name));
-		if (traceId) return traceId;
+	{
+		const walked1 = first(
+			["traceparent", "x-request-id", "x-trace-id", "x-correlation-id", "cf-ray"],
+			(name): Returned<string | undefined> | undefined => {
+				const traceId = safeTraceId(headers.get(name));
+				if (traceId) return returning(traceId);
+			},
+		);
+		if (walked1) return walked1.value;
 	}
 	return undefined;
 }

@@ -11,6 +11,7 @@ import * as postmortem from "@oh-my-pi/pi-utils/postmortem";
 import type { StreamRow } from "@oh-my-pi/pi-wire";
 import { applyScreenFrame, type StreamScreen, type StreamScreenFrame } from "./protocol";
 import type { Recording } from "./recording";
+import { type Break, BREAK, each, returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const SYNC_BEGIN = "\x1b[?2026h";
 const SYNC_END = "\x1b[?2026l";
@@ -97,13 +98,27 @@ export async function playRecording(recording: Recording, options: PlayOptions):
 		const idleLimit = options.idleLimitMs ?? Number.POSITIVE_INFINITY;
 		const { events } = recording;
 		let previous = 0;
-		for (let index = 0; index < events.length;) {
-			const at = events[index]!.at;
-			const gap = Math.min(Math.max(0, at - previous), idleLimit) / options.speed;
-			previous = at;
-			if (!(await control.wait(gap))) return;
-			while (index < events.length && events[index]!.at === at) painter.apply(events[index++]!.frame);
-			out.write(painter.flush());
+		{
+			let index = 0;
+			{
+				const walked = await unfoldAsync(async () => {
+					if (!(index < events.length)) return BREAK;
+					const at = events[index]!.at;
+					const gap = Math.min(Math.max(0, at - previous), idleLimit) / options.speed;
+					previous = at;
+					if (!(await control.wait(gap))) return returning(undefined);
+					{
+						const spin = (budget: number): Break | undefined => {
+							if (!(index < events.length && events[index]!.at === at)) return BREAK;
+							painter.apply(events[index++]!.frame);
+							return budget === 0 ? undefined : spin(budget - 1);
+						};
+						unfold(() => spin(64));
+					}
+					out.write(painter.flush());
+				});
+				if (walked !== undefined && walked !== BREAK) return walked.value;
+			}
 		}
 	} finally {
 		cleanup(false);
@@ -163,11 +178,40 @@ class ScreenPainter {
 		const top = height - count + 1;
 		const previous = this.#painted;
 		// The region shrank: rows above its new top would otherwise read as scrollback.
-		for (let row = height - previous.length + 1; row < top; row++) this.#out += `\x1b[${row};1H\x1b[0m\x1b[2K`;
+		{
+			let cursor = height - previous.length + 1;
+			const spin2 = (row: number, budget2: number): Break | undefined => {
+				if (!(row < top)) return BREAK;
+				this.#out += `\x1b[${row};1H\x1b[0m\x1b[2K`;
+				if (budget2 === 0) {
+					cursor = row + 1;
+					return;
+				}
+				return spin2(row + 1, budget2 - 1);
+			};
+			unfold(() => spin2(cursor, 64));
+		}
 		const full = previous.length !== count;
-		for (let index = 0; index < count; index++) {
-			if (!full && previous[index] === view[index]) continue;
-			this.#out += this.#line(top + index, view[index]!, width);
+		{
+			let cursor2 = 0;
+			const spin3 = (index: number, budget3: number): Break | undefined => {
+				if (!(index < count)) return BREAK;
+				if (!full && previous[index] === view[index]) {
+					if (budget3 === 0) {
+						cursor2 = index + 1;
+						return;
+					}
+					return spin3(index + 1, budget3 - 1);
+				}
+				this.#out += this.#line(top + index, view[index]!, width);
+
+				if (budget3 === 0) {
+					cursor2 = index + 1;
+					return;
+				}
+				return spin3(index + 1, budget3 - 1);
+			};
+			unfold(() => spin3(cursor2, 64));
 		}
 		this.#painted = view;
 		const out = this.#out;
@@ -185,17 +229,29 @@ class ScreenPainter {
 		const region = this.#painted.length;
 		const capacity = region > 0 ? region : height;
 		const top = height - region + 1;
-		for (let start = 0; start < rows.length; start += capacity) {
-			const chunk = rows.slice(start, start + capacity);
-			const scroll = `\x1b[${height};1H${"\n".repeat(chunk.length)}`;
-			if (region > 0) {
-				for (const [index, row] of chunk.entries()) this.#out += this.#line(top + index, row, width);
-				this.#out += scroll;
-			} else {
-				this.#out += scroll;
-				const first = height - chunk.length + 1;
-				for (const [index, row] of chunk.entries()) this.#out += this.#line(first + index, row, width);
-			}
+		{
+			let start = 0;
+			const spin4 = (budget4: number): Break | undefined => {
+				if (!(start < rows.length)) return BREAK;
+				const chunk = rows.slice(start, start + capacity);
+				const scroll = `\x1b[${height};1H${"\n".repeat(chunk.length)}`;
+				if (region > 0) {
+					each(chunk.entries(), ([index, row]) => {
+						this.#out += this.#line(top + index, row, width);
+					});
+					this.#out += scroll;
+				} else {
+					this.#out += scroll;
+					const first = height - chunk.length + 1;
+					each(chunk.entries(), ([index, row]) => {
+						this.#out += this.#line(first + index, row, width);
+					});
+				}
+
+				start += capacity;
+				return budget4 === 0 ? undefined : spin4(budget4 - 1);
+			};
+			unfold(() => spin4(64));
 		}
 		this.#painted = this.#painted.map(() => null);
 	}
@@ -238,10 +294,11 @@ class PlaybackControl {
 	/** Let `ms` of unpaused time pass; false once the viewer quits. */
 	async wait(ms: number): Promise<boolean> {
 		let remaining = ms;
-		while (!this.#quit && (this.#paused || remaining > 0)) {
+		await unfoldAsync(async () => {
+			if (!(!this.#quit && (this.#paused || remaining > 0))) return BREAK;
 			if (this.#paused) {
 				await this.#wake.promise;
-				continue;
+				return;
 			}
 			const started = performance.now();
 			const timer = Promise.withResolvers<void>();
@@ -249,7 +306,7 @@ class PlaybackControl {
 			await Promise.race([timer.promise, this.#wake.promise]);
 			clearTimeout(handle);
 			remaining -= performance.now() - started;
-		}
+		});
 		return !this.#quit;
 	}
 

@@ -61,6 +61,16 @@ import {
 import { type VibeCli } from "../tools/details/vibe";
 
 import { cfgTaskAgentAccountPools, cfgTaskAgentModelOverrides } from "../task/settings";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first as firstKernel,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 /**
  * CLI flavor → bundled agent type. This IS the model-tier mapping: `sonic`
  * carries `model: "@smol"` (the configured fast/low-latency role) and `task`
@@ -246,13 +256,32 @@ function matchesScope(record: VibeRecord, scope: VibeOwnerScope): boolean {
 /** Merge the monitor's rolling `recentTools` window (newest first) into the per-turn trace (oldest first). */
 function mergeTrace(turn: VibeTurn, progress: AgentProgress): void {
 	turn.toolCount = progress.toolCount;
-	for (let i = progress.recentTools.length - 1; i >= 0; i--) {
-		const entry = progress.recentTools[i];
-		if (turn.trace.some(seen => seen.endMs === entry.endMs && seen.tool === entry.tool && seen.args === entry.args)) {
-			continue;
-		}
-		turn.trace.push({ tool: entry.tool, args: entry.args, endMs: entry.endMs });
-		if (turn.trace.length > TURN_TRACE_CAP) turn.trace.shift();
+	{
+		let cursor = progress.recentTools.length - 1;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			const entry = progress.recentTools[i];
+			if (
+				turn.trace.some(seen => seen.endMs === entry.endMs && seen.tool === entry.tool && seen.args === entry.args)
+			) {
+				{
+					if (budget === 0) {
+						cursor = i - 1;
+						return;
+					}
+					return spin(i - 1, budget - 1);
+				}
+			}
+			turn.trace.push({ tool: entry.tool, args: entry.args, endMs: entry.endMs });
+			if (turn.trace.length > TURN_TRACE_CAP) turn.trace.shift();
+
+			if (budget === 0) {
+				cursor = i - 1;
+				return;
+			}
+			return spin(i - 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 }
 
@@ -434,8 +463,8 @@ export class VibeSessionRegistry {
 
 	#hasInMemoryTombstone(session: VibeParentSession, record: VibeRecord): boolean {
 		let terminalReason: VibeTombstoneReason | undefined;
-		for (const entry of session.sessionManager?.getEntries() ?? []) {
-			if (entry.type !== "custom" || entry.customType !== VIBE_LIFECYCLE_CUSTOM_TYPE) continue;
+		each(session.sessionManager?.getEntries() ?? [], entry => {
+			if (entry.type !== "custom" || entry.customType !== VIBE_LIFECYCLE_CUSTOM_TYPE) return;
 			const event = parseLifecycleEvent(entry.data);
 			if (
 				!event ||
@@ -443,11 +472,11 @@ export class VibeSessionRegistry {
 				event.ownerId !== record.ownerId ||
 				event.parentSessionId !== record.parentSessionId
 			) {
-				continue;
+				return;
 			}
 			if (event.action === "tombstone") terminalReason = event.reason;
 			else if (event.action === "tombstone-revoked" && terminalReason === "mode-exit") terminalReason = undefined;
-		}
+		});
 		return terminalReason !== undefined;
 	}
 
@@ -462,7 +491,9 @@ export class VibeSessionRegistry {
 			if (pending.some(record => record.childSessionFile)) {
 				throw new ToolError("Vibe mode exit cannot persist worker tombstones without the parent session manager.");
 			}
-			for (const record of pending) record.terminalPersisted = true;
+			each(pending, record => {
+				record.terminalPersisted = true;
+			});
 			return;
 		}
 		const currentScope = this.ownerScope(session);
@@ -475,29 +506,31 @@ export class VibeSessionRegistry {
 		}
 		const parentSessionFile = currentScope.parentSessionFile;
 		const persistedPending = pending.filter(record => record.childSessionFile !== undefined);
-		for (const record of persistedPending) {
+		each(persistedPending, record => {
 			if (
 				!parentSessionFile ||
 				path.resolve(parentSessionFile.slice(0, -6), `${record.id}.jsonl`) !== record.childSessionFile
 			) {
 				throw new ToolError(`Vibe session "${record.id}" changed parent scope before termination.`);
 			}
-		}
+		});
 		const appendEntriesAtomically = sessionManager.appendEntriesAtomically;
 		if (!appendEntriesAtomically) {
 			throw new ToolError("Vibe mode exit requires atomic parent-session persistence.");
 		}
 		await appendEntriesAtomically.call(sessionManager, () => {
-			for (const record of persistedPending) {
+			each(persistedPending, record => {
 				sessionManager.appendCustomEntry(VIBE_LIFECYCLE_CUSTOM_TYPE, {
 					...this.#eventBase(record),
 					action: "tombstone",
 					reason: "mode-exit",
 				});
-			}
+			});
 			sessionManager.appendModeChange?.("none");
 		});
-		for (const record of pending) record.terminalPersisted = true;
+		each(pending, record => {
+			record.terminalPersisted = true;
+		});
 	}
 
 	#manager(session: ToolSession): AsyncJobManagerApi {
@@ -528,18 +561,18 @@ export class VibeSessionRegistry {
 
 	#listIds(scope: VibeOwnerScope): string[] {
 		const ids: string[] = [];
-		for (const record of this.#records.values()) {
+		each(this.#records.values(), record => {
 			if (matchesScope(record, scope) && record.state !== "dead") ids.push(record.id);
-		}
+		});
 		return ids;
 	}
 
 	/** Ids of every live worker owned by `ownerId`, across all parent scopes (status-line tok/s aggregation). */
 	listIdsByOwner(ownerId: string): string[] {
 		const ids: string[] = [];
-		for (const record of this.#records.values()) {
+		each(this.#records.values(), record => {
 			if (record.ownerId === ownerId && record.state !== "dead") ids.push(record.id);
-		}
+		});
 		return ids;
 	}
 
@@ -553,11 +586,11 @@ export class VibeSessionRegistry {
 		const scope = this.ownerScope(session);
 		const wanted = ids?.length ? new Set(ids.map(id => id.trim())) : undefined;
 		const records: VibeRecord[] = [];
-		for (const record of this.#records.values()) {
-			if (!matchesScope(record, scope)) continue;
-			if (wanted && !wanted.has(record.id)) continue;
+		each(this.#records.values(), record => {
+			if (!matchesScope(record, scope)) return;
+			if (wanted && !wanted.has(record.id)) return;
 			records.push(record);
-		}
+		});
 		// Stable TV-wall ordering: spawn order, not activity order.
 		records.sort((a, b) => a.createdAt - b.createdAt);
 		return records.map(record => ({
@@ -588,14 +621,14 @@ export class VibeSessionRegistry {
 
 	#persistedIds(session: VibeParentSession, scope: VibeOwnerScope): Set<string> {
 		const ids = new Set<string>();
-		for (const entry of session.sessionManager?.getEntries() ?? []) {
-			if (entry.type !== "custom" || entry.customType !== VIBE_LIFECYCLE_CUSTOM_TYPE) continue;
+		each(session.sessionManager?.getEntries() ?? [], entry => {
+			if (entry.type !== "custom" || entry.customType !== VIBE_LIFECYCLE_CUSTOM_TYPE) return;
 			const event = parseLifecycleEvent(entry.data);
 			if (event?.ownerId === scope.ownerId && event.parentSessionId === scope.parentSessionId) ids.add(event.id);
-		}
-		for (const record of this.#records.values()) {
+		});
+		each(this.#records.values(), record => {
 			if (matchesScope(record, scope)) ids.add(record.id);
-		}
+		});
 		return ids;
 	}
 
@@ -712,22 +745,22 @@ export class VibeSessionRegistry {
 		const scope = this.ownerScope(session);
 		const allSpawns = new Map<string, VibeSpawnLifecycleEvent>();
 		const terminalIntents = new Map<string, VibeTombstoneReason>();
-		for (const entry of sessionManager.getEntries()) {
-			if (entry.type !== "custom" || entry.customType !== VIBE_LIFECYCLE_CUSTOM_TYPE) continue;
+		each(sessionManager.getEntries(), entry => {
+			if (entry.type !== "custom" || entry.customType !== VIBE_LIFECYCLE_CUSTOM_TYPE) return;
 			const event = parseLifecycleEvent(entry.data);
-			if (!event || event.ownerId !== scope.ownerId || event.parentSessionId !== scope.parentSessionId) continue;
+			if (!event || event.ownerId !== scope.ownerId || event.parentSessionId !== scope.parentSessionId) return;
 			if (event.action === "spawn") allSpawns.set(event.id, event);
 			else if (event.action === "tombstone") terminalIntents.set(event.id, event.reason);
 			else if (event.action === "tombstone-revoked" && terminalIntents.get(event.id) === "mode-exit") {
 				terminalIntents.delete(event.id);
 			}
-		}
+		});
 
 		const candidates = new Map<string, VibeRestoreCandidate>();
-		for (const entry of sessionManager.getBranch()) {
-			if (entry.type !== "custom" || entry.customType !== VIBE_LIFECYCLE_CUSTOM_TYPE) continue;
+		each(sessionManager.getBranch(), entry => {
+			if (entry.type !== "custom" || entry.customType !== VIBE_LIFECYCLE_CUSTOM_TYPE) return;
 			const event = parseLifecycleEvent(entry.data);
-			if (!event || event.ownerId !== scope.ownerId || event.parentSessionId !== scope.parentSessionId) continue;
+			if (!event || event.ownerId !== scope.ownerId || event.parentSessionId !== scope.parentSessionId) return;
 			const eventTime = Date.parse(entry.timestamp);
 			if (event.action === "spawn") {
 				candidates.set(event.id, {
@@ -736,10 +769,10 @@ export class VibeSessionRegistry {
 					lastActivityAt: Number.isFinite(eventTime) ? eventTime : event.createdAt,
 					inFlight: false,
 				});
-				continue;
+				return;
 			}
 			const candidate = candidates.get(event.id);
-			if (!candidate) continue;
+			if (!candidate) return;
 			candidate.lastActivityAt = Number.isFinite(eventTime) ? eventTime : candidate.lastActivityAt;
 			if (event.action === "turn-started" && event.turn >= candidate.turnCount) {
 				candidate.turnCount = event.turn;
@@ -752,27 +785,27 @@ export class VibeSessionRegistry {
 			} else if (event.action === "tombstone-revoked" && candidate.tombstoneReason === "mode-exit") {
 				candidate.tombstoneReason = undefined;
 			}
-		}
+		});
 
-		for (const id of terminalIntents.keys()) {
+		await eachAsync(terminalIntents.keys(), async id => {
 			const spawn = allSpawns.get(id);
-			if (!spawn) continue;
+			if (!spawn) return;
 			const childSessionFile = await this.#resolvePersistedChild(sessionFile, spawn, sessionStorage, {
 				requireAgentMatch: false,
 			});
-			if (!childSessionFile) continue;
+			if (!childSessionFile) return;
 			await this.#markTerminalRef(id, scope.ownerId, childSessionFile, sessionStorage);
 			this.#records.delete(scopeKey(scope, id));
-		}
+		});
 
 		let restored = 0;
-		for (const candidate of candidates.values()) {
+		await eachAsync(candidates.values(), async candidate => {
 			const { spawn } = candidate;
-			if (candidate.tombstoneReason || terminalIntents.has(spawn.id) || candidate.turnCount < 1) continue;
+			if (candidate.tombstoneReason || terminalIntents.has(spawn.id) || candidate.turnCount < 1) return;
 			const childSessionFile = await this.#resolvePersistedChild(sessionFile, spawn, sessionStorage);
-			if (!childSessionFile) continue;
+			if (!childSessionFile) return;
 			const key = scopeKey(scope, spawn.id);
-			if (this.#records.has(key)) continue;
+			if (this.#records.has(key)) return;
 			const existing = AgentRegistry.global().get(spawn.id);
 			const existingIsResumable =
 				existing?.kind === "sub" &&
@@ -820,7 +853,7 @@ export class VibeSessionRegistry {
 				terminalPersisted: false,
 			});
 			restored++;
-		}
+		});
 		return restored;
 	}
 
@@ -847,7 +880,9 @@ export class VibeSessionRegistry {
 			});
 		}
 		const reservedIds = this.#persistedIds(session, scope);
-		for (const ref of AgentRegistry.global().list()) reservedIds.add(ref.id);
+		each(AgentRegistry.global().list(), ref => {
+			reservedIds.add(ref.id);
+		});
 		await session.agentOutputManager.reserve(reservedIds);
 		const id = await session.agentOutputManager.allocate(args.name);
 		const parentSessionFile = scope.parentSessionFile;
@@ -960,8 +995,11 @@ export class VibeSessionRegistry {
 		if (!waits?.size) return false;
 		const pending = session.agent.state.pendingToolCalls;
 		if (pending.size === 0) return false;
-		for (const id of pending) {
-			if (!waits.get(id)?.()) return false;
+		{
+			const walked = firstKernel(pending, (id): Returned<boolean> | undefined => {
+				if (!waits.get(id)?.()) return returning(false);
+			});
+			if (walked) return walked.value;
 		}
 		return true;
 	}
@@ -996,31 +1034,31 @@ export class VibeSessionRegistry {
 		// would inspect the *next* running job and silently drop the settled
 		// result — whose async delivery watchJobs is suppressing on our behalf.
 		const snapshots: Array<{ record: VibeRecord; jobId: string }> = [];
-		for (const record of watched) {
+		each(watched, record => {
 			const jobId = record.turn?.jobId ?? record.lastJobId;
 			if (jobId) snapshots.push({ record, jobId });
-		}
+		});
 
 		const collectSettled = (): VibeWaitOutcome["settled"] => {
 			const settled: VibeWaitOutcome["settled"] = [];
-			for (const { record, jobId } of snapshots) {
+			each(snapshots, ({ record, jobId }) => {
 				const job = manager.getJob(jobId);
-				if (!job || job.status === "running") continue;
+				if (!job || job.status === "running") return;
 				settled.push({
 					id: record.id,
 					jobId,
 					status: job.status,
 					resultText: job.resultText ?? job.errorText ?? "(no output)",
 				});
-			}
+			});
 			return settled;
 		};
 
 		const runningTurns: Array<{ record: VibeRecord; job: AsyncJob }> = [];
-		for (const { record, jobId } of snapshots) {
+		each(snapshots, ({ record, jobId }) => {
 			const job = manager.getJob(jobId);
 			if (job?.status === "running") runningTurns.push({ record, job });
-		}
+		});
 
 		let waitEndedByTimeout = false;
 		if (runningTurns.length > 0 && collectSettled().length === 0) {
@@ -1089,7 +1127,7 @@ export class VibeSessionRegistry {
 			ref: this.#registeredAgent(record),
 			job: record.turn && manager ? manager.getJob(record.turn.jobId) : undefined,
 		}));
-		for (const { record } of teardown) {
+		each(teardown, ({ record }) => {
 			record.suspended = true;
 			record.queue.length = 0;
 			record.state = "dead";
@@ -1097,7 +1135,7 @@ export class VibeSessionRegistry {
 			record.lastActivity = "suspended for parent-session switch";
 			this.#records.delete(scopeKey(scope, record.id));
 			if (record.turn && manager) manager.cancel(record.turn.jobId, { ownerId: record.ownerId });
-		}
+		});
 		const deadline = Date.now() + this.#teardownGraceMs;
 		const cleanup = teardown.map(entry => ({
 			...entry,
@@ -1108,7 +1146,7 @@ export class VibeSessionRegistry {
 			cleanup.flatMap(entry => [entry.releaseTask, entry.jobTask].filter(task => task !== undefined)),
 			deadline,
 		);
-		for (const { record, ref, releaseTask, job, jobTask } of cleanup) {
+		await eachAsync(cleanup, async ({ record, ref, releaseTask, job, jobTask }) => {
 			if (ref && releaseTask) this.#finishAgentRelease(record.id, ref, releaseTask, "detach");
 			if (job && jobTask?.status() === "pending") {
 				logger.warn("vibe: timed out waiting for cancelled worker turn; cleanup continues in the background", {
@@ -1117,12 +1155,12 @@ export class VibeSessionRegistry {
 				});
 				this.#continueSuspendedCleanup(scope, record, jobTask);
 			}
-			if (this.#records.has(scopeKey(scope, record.id))) continue;
+			if (this.#records.has(scopeKey(scope, record.id))) return;
 			const lateRef = this.#registeredAgent(record);
 			if (lateRef && lateRef !== ref) {
 				await this.#releaseRefWithinDeadline(record.id, lateRef, deadline, "detach");
 			}
-		}
+		});
 		return records.length;
 	}
 
@@ -1174,11 +1212,25 @@ export class VibeSessionRegistry {
 		);
 		if (records.length === 0) {
 			const entries = session.sessionManager?.getBranch() ?? [];
-			for (let index = entries.length - 1; index >= 0; index--) {
-				const entry = entries[index];
-				if (entry.type !== "mode_change") continue;
-				if (entry.mode === "none") return 0;
-				break;
+			{
+				let cursor2 = entries.length - 1;
+				const spin2 = (index: number, budget2: number): Returned<number> | Break | undefined => {
+					if (!(index >= 0)) return BREAK;
+					const entry = entries[index];
+					if (entry.type !== "mode_change") {
+						if (budget2 === 0) {
+							cursor2 = index - 1;
+							return;
+						}
+						return spin2(index - 1, budget2 - 1);
+					}
+					if (entry.mode === "none") return returning(0);
+					return BREAK;
+				};
+				{
+					const walked1 = unfold(() => spin2(cursor2, 64));
+					if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+				}
 			}
 		}
 		try {
@@ -1255,12 +1307,12 @@ export class VibeSessionRegistry {
 		);
 		if (registered && releaseTask) this.#finishAgentRelease(record.id, registered, releaseTask, "release");
 		const pendingJobs = jobCleanup.filter(entry => entry.task.status() === "pending");
-		for (const { job } of pendingJobs) {
+		each(pendingJobs, ({ job }) => {
 			logger.warn("vibe: timed out waiting for cancelled worker turn; cleanup continues in the background", {
 				id: record.id,
 				jobId: job.id,
 			});
-		}
+		});
 		const terminalRef = registered ?? this.#registeredAgent(record) ?? null;
 		await this.#markTerminalRecord(record, terminalRef, deadline);
 		if (pendingJobs.length > 0) {
@@ -1670,14 +1722,14 @@ export function aggregateVibeWorkerTokensPerSecond(ownerId: string): number | nu
 	let total = 0;
 	let any = false;
 	const registry = AgentRegistry.global();
-	for (const id of ids) {
+	each(ids, id => {
 		const workerSession = registry.get(id)?.session;
-		if (!workerSession?.isStreaming) continue;
+		if (!workerSession?.isStreaming) return;
 		const rate = calculateTokensPerSecond(workerSession.messages, true);
 		if (rate !== null) {
 			total += rate;
 			any = true;
 		}
-	}
+	});
 	return any ? total : null;
 }

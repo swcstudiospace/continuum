@@ -22,6 +22,8 @@ import {
 import { streamSocketEndpoint } from "./paths";
 import { runStreamTui, type StreamTuiInfo } from "./console-tui";
 import { StreamServerClient, type StreamServerFatalError } from "./server-client";
+import { flatMapLazy } from "@oh-my-pi/pi-continuum/generate";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 interface PaneState extends StreamScreen {
 	id: number;
@@ -185,10 +187,10 @@ export class StreamMuxHost {
 		if (this.#closing) return;
 		this.#closing = true;
 		const bye: StreamStreamerFrame = { t: "bye", reason };
-		for (const connection of this.#connections) {
+		each(this.#connections, connection => {
 			connection.conn.send(JSON.stringify(bye));
 			connection.conn.end();
-		}
+		});
 		this.#connections.clear();
 		this.#panes.clear();
 		this.#client.close();
@@ -284,12 +286,14 @@ export class StreamMuxHost {
 	}
 
 	*#replayFrames(): IterableIterator<StreamPaneFrame> {
-		for (const pane of this.#panes.values()) {
-			yield { t: "pane-open", pane: pane.id, title: pane.title, cols: pane.cols, rows: pane.rows };
-			yield { t: "history", pane: pane.id, rows: pane.history };
-			yield { t: "viewport", pane: pane.id, rows: pane.viewport };
-			yield { t: "paused", pane: pane.id, paused: pane.paused };
-		}
+		yield* flatMapLazy(this.#panes.values(), pane => this.#paneFrames(pane));
+	}
+
+	*#paneFrames(pane: PaneState): IterableIterator<StreamPaneFrame> {
+		yield { t: "pane-open", pane: pane.id, title: pane.title, cols: pane.cols, rows: pane.rows };
+		yield { t: "history", pane: pane.id, rows: pane.history };
+		yield { t: "viewport", pane: pane.id, rows: pane.viewport };
+		yield { t: "paused", pane: pane.id, paused: pane.paused };
 	}
 
 	#handleServerFrame(frame: StreamServerToHost): void {
@@ -335,9 +339,9 @@ export class StreamMuxHost {
 
 	#broadcast(frame: StreamStreamerFrame): void {
 		const line = JSON.stringify(frame);
-		for (const connection of this.#connections) {
+		each(this.#connections, connection => {
 			if (connection.pane) connection.conn.send(line);
-		}
+		});
 	}
 
 	async #handleFatal(error: StreamServerFatalError): Promise<void> {
@@ -393,7 +397,9 @@ export async function runStreamConsole(options: StreamConsoleOptions): Promise<n
 	const sink = interactive
 		? (event: StreamConsoleEvent): void => {
 				if (listeners.size === 0) events.push(event);
-				for (const listener of listeners) listener(event);
+				each(listeners, listener => {
+					listener(event);
+				});
 			}
 		: logConsoleSink();
 	const host = new StreamMuxHost({ ...options, onEvent: sink });

@@ -3,6 +3,7 @@ import type { SecretObfuscator } from "../secrets/obfuscator";
 import { TOKEN_OPENING_DELIMITERS, TOKEN_TRAILING_PUNCTUATION } from "../session/model-mention-syntax";
 import { richTextFromProviderText, richTextToLlmText } from "./format";
 import { type RichTextAtomRange, richTextFromRanges } from "./parse";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 type Media = Extract<RichTextAtom, { type: "image" | "video" }>;
 
@@ -19,14 +20,14 @@ function mapImageAtoms(parts: readonly RichTextPart[], map: (atom: Media) => Med
  * unwrapped one is inlined at submission, so only the atoms inside it are kept.
  */
 function collectSerializedAtoms(rich: RichText, into: Map<string, RichTextAtom>): void {
-	for (const part of flattenRichText(rich)) {
-		if (typeof part === "string" || part.type === "md") continue;
+	each(flattenRichText(rich), part => {
+		if (typeof part === "string" || part.type === "md") return;
 		if (part.type !== "paste" || part.wrapped) {
 			const serialized = richTextToLlmText([part]);
 			if (serialized && !into.has(serialized)) into.set(serialized, part);
 		}
 		if (part.type === "paste") collectSerializedAtoms(part.content, into);
-	}
+	});
 }
 
 /** Whether `text[from, to)` stands as a whole token: tags delimit themselves, words need a boundary. */
@@ -36,8 +37,22 @@ function isWholeToken(text: string, from: number, to: number): boolean {
 		if (!/\s/.test(before) && !TOKEN_OPENING_DELIMITERS.includes(before)) return false;
 	}
 	if (text[to - 1] === ">") return true;
-	for (let i = to; i < text.length && !/\s/.test(text[i]!); i++) {
-		if (!TOKEN_TRAILING_PUNCTUATION.includes(text[i]!)) return false;
+	{
+		let cursor = to;
+		const spin = (i: number, budget: number): Returned<boolean> | Break | undefined => {
+			if (!(i < text.length && !/\s/.test(text[i]!))) return BREAK;
+			if (!TOKEN_TRAILING_PUNCTUATION.includes(text[i]!)) return returning(false);
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return true;
 }
@@ -64,35 +79,49 @@ export function maskAtoms(text: string, source: RichText, start = 0): MaskedAtom
 	if (serialized.size === 0) return undefined;
 	const taken = new Uint8Array(text.length);
 	const ranges: RichTextAtomRange[] = [];
-	for (const [token, atom] of [...serialized].sort(([a], [b]) => b.length - a.length)) {
-		for (let from = text.indexOf(token, start); from !== -1; from = text.indexOf(token, from + 1)) {
-			const to = from + token.length;
-			if (taken[from] || taken[to - 1] || !isWholeToken(text, from, to)) continue;
-			taken.fill(1, from, to);
-			ranges.push({ from, to, matchEnd: to, atom });
-		}
-	}
+	each(
+		[...serialized].sort(([a], [b]) => b.length - a.length),
+		([token, atom]) => {
+			{
+				let from = text.indexOf(token, start);
+				const spin2 = (budget2: number): Break | undefined => {
+					if (!(from !== -1)) return BREAK;
+					const to = from + token.length;
+					if (taken[from] || taken[to - 1] || !isWholeToken(text, from, to)) {
+						from = text.indexOf(token, from + 1);
+						return budget2 === 0 ? undefined : spin2(budget2 - 1);
+					}
+					taken.fill(1, from, to);
+					ranges.push({ from, to, matchEnd: to, atom });
+
+					from = text.indexOf(token, from + 1);
+					return budget2 === 0 ? undefined : spin2(budget2 - 1);
+				};
+				unfold(() => spin2(64));
+			}
+		},
+	);
 	if (ranges.length === 0) return undefined;
 	ranges.sort((a, b) => a.from - b.from);
 	const atoms: RichTextAtom[] = [];
 	let masked = "";
 	let at = 0;
-	for (const { from, to, atom } of ranges) {
+	each(ranges, ({ from, to, atom }) => {
 		masked += `${text.slice(at, from)}${MASK_OPEN}${atoms.length}${MASK_CLOSE}`;
 		atoms.push(atom);
 		at = to;
-	}
+	});
 	return { text: masked + text.slice(at), atoms };
 }
 
 /** Rich text for a masked string, each placeholder back to its atom. */
 export function unmaskAtoms(text: string, atoms: readonly RichTextAtom[]): readonly RichTextPart[] {
 	const ranges: RichTextAtomRange[] = [];
-	for (const match of text.matchAll(MASK_RE)) {
+	each(text.matchAll(MASK_RE), match => {
 		const atom = atoms[Number(match[1])];
 		const to = match.index + match[0].length;
 		if (atom) ranges.push({ from: match.index, to, matchEnd: to, atom });
-	}
+	});
 	return richTextFromRanges(text, ranges);
 }
 
@@ -101,7 +130,7 @@ export function expandUnwrappedPastes(rich: RichText): readonly RichTextPart[] {
 	let changed = false;
 	const parts = flattenRichText(rich);
 	const out: RichTextPart[] = [];
-	for (const part of parts) {
+	each(parts, part => {
 		if (typeof part !== "string" && part.type === "paste") {
 			if (part.wrapped) {
 				const content = typeof part.content === "string" ? part.content : expandUnwrappedPastes(part.content);
@@ -118,7 +147,7 @@ export function expandUnwrappedPastes(rich: RichText): readonly RichTextPart[] {
 		} else {
 			out.push(part);
 		}
-	}
+	});
 	return changed ? flattenRichText(out) : parts;
 }
 
@@ -183,11 +212,11 @@ export function compactAudioAtoms(
 	const parts = flattenRichText(rich);
 	const referenced = new Set<number>();
 	function collect(list: readonly RichTextPart[]) {
-		for (const atom of list) {
-			if (typeof atom === "string") continue;
+		each(list, atom => {
+			if (typeof atom === "string") return;
 			if (atom.type === "paste") collect(flattenRichText(atom.content));
 			else if (atom.type === "audio" && atom.n >= 1 && atom.n <= count) referenced.add(atom.n);
-		}
+		});
 	}
 	collect(parts);
 	const keep = [...referenced];
@@ -213,12 +242,12 @@ export function compactImageAtoms(
 	const parts = flattenRichText(rich);
 	const referenced = new Set<number>();
 	function collect(list: readonly RichTextPart[]) {
-		for (const atom of list) {
-			if (typeof atom === "string") continue;
+		each(list, atom => {
+			if (typeof atom === "string") return;
 			if (atom.type === "paste") collect(flattenRichText(atom.content));
 			else if ((atom.type === "image" || atom.type === "video") && atom.n >= 1 && atom.n <= count)
 				referenced.add(atom.n);
-		}
+		});
 	}
 	collect(parts);
 	const keep = [...referenced];
@@ -247,15 +276,15 @@ export function obfuscateRichText(rich: RichText, obfuscator?: SecretObfuscator)
 				return;
 			}
 			const nodes = flattenRichText(masked);
-			for (const node of nodes) {
+			each(nodes, node => {
 				if (typeof node !== "string") out.push(node);
 				else if (node) out.push(md ? { type: "md", data: node } : node);
-			}
+			});
 		}
-		for (const part of flattenRichText(value)) {
+		each(flattenRichText(value), part => {
 			if (typeof part === "string") {
 				append(part);
-				continue;
+				return;
 			}
 			switch (part.type) {
 				case "md":
@@ -309,7 +338,7 @@ export function obfuscateRichText(rich: RichText, obfuscator?: SecretObfuscator)
 					out.push(safe(part.id) ? part : { type: "secret", id: "", n: part.n, ephemeral: part.ephemeral });
 					break;
 			}
-		}
+		});
 		return out;
 	};
 	return visit(rich);
@@ -318,11 +347,11 @@ export function obfuscateRichText(rich: RichText, obfuscator?: SecretObfuscator)
 export function collectSecretIdsFromRichText(rich: RichText): Set<string> {
 	const ids = new Set<string>();
 	function collect(value: RichText) {
-		for (const part of flattenRichText(value)) {
-			if (typeof part === "string") continue;
+		each(flattenRichText(value), part => {
+			if (typeof part === "string") return;
 			if (part.type === "paste") collect(part.content);
 			else if (part.type === "secret" && part.id && !part.ephemeral) ids.add(part.id);
-		}
+		});
 	}
 	collect(rich);
 	return ids;

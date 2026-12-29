@@ -20,6 +20,16 @@ import {
 import { stripGitRepoLocationEnv } from "@oh-my-pi/pi-utils/env";
 import type { Subprocess } from "bun";
 import { restartLauncherArgv0 } from "../cli/restart-supervisor";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Shared lifecycle scaffolding for the ONNX inference subprocess clients
@@ -119,10 +129,13 @@ export function resolveExecutablePath(): string {
 			// Generic fallback to finding "omp" on PATH
 			$which("omp", { requireAbsolutePaths: true, cache: WhichCachePolicy.Bypass }),
 		];
-		for (const candidate of candidates) {
-			if (candidate && isExecutable(candidate)) {
-				return candidate;
-			}
+		{
+			const walked = first(candidates, (candidate): Returned<string> | undefined => {
+				if (candidate && isExecutable(candidate)) {
+					return returning(candidate);
+				}
+			});
+			if (walked) return walked.value;
 		}
 	}
 	return executable;
@@ -235,15 +248,17 @@ export function resolveWorkerSpawnCmd(workerArg: string, options?: { sameBuild?:
 export function workerEnvFromParent(overlay?: Record<string, string>): Record<string, string> {
 	const base = $env as Record<string, string | undefined>;
 	const merged: Record<string, string> = {};
-	for (const key in base) {
+	each(forInKeys(base), key => {
 		const value = base[key];
 		if (typeof value === "string") merged[key] = value;
-	}
+	});
 	// Inherited repo-location overrides must not reach a worker or the PTY
 	// daemons it hosts (issue #11082); an explicit overlay still wins below.
 	stripGitRepoLocationEnv(merged);
 	if (overlay) {
-		for (const key in overlay) merged[key] = overlay[key];
+		each(forInKeys(overlay), key => {
+			merged[key] = overlay[key];
+		});
 	}
 	return merged;
 }
@@ -331,7 +346,9 @@ export function createWorkerSubprocess<Outbound>(options: {
 		serialization: "advanced",
 		windowsHide: true,
 		ipc(message) {
-			for (const handler of inbound) handler(message as Outbound);
+			each(inbound, handler => {
+				handler(message as Outbound);
+			});
 		},
 		onDisconnect() {
 			disconnected.resolve();
@@ -352,7 +369,9 @@ export function createWorkerSubprocess<Outbound>(options: {
 			void stderrDrained.promise.finally(() => {
 				const suffix = stderrTail.suffix();
 				const err = new Error(`${options.exitLabel} exited with ${reason}${suffix}`);
-				for (const handler of errors) handler(err);
+				each(errors, handler => {
+					handler(err);
+				});
 			});
 		},
 	});
@@ -366,7 +385,9 @@ export function createWorkerSubprocess<Outbound>(options: {
 		if (faulted) return;
 		faulted = true;
 		const err = new Error(`${options.exitLabel}: worker sent a malformed IPC frame; recycling worker`, { cause });
-		for (const handler of errors) handler(err);
+		each(errors, handler => {
+			handler(err);
+		});
 		// Recycle the (possibly still-alive) worker; mark the exit intentional so
 		// the SIGKILL's onExit does not surface a duplicate error.
 		intentionalExit.value = true;
@@ -405,9 +426,15 @@ class StderrTail {
 		if (chunk.length === 0) return;
 		this.#chunks.push(chunk);
 		this.#bytes += chunk.length;
-		while (this.#bytes > this.limit && this.#chunks.length > 1) {
-			const head = this.#chunks.shift();
-			if (head) this.#bytes -= head.length;
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(this.#bytes > this.limit && this.#chunks.length > 1)) return BREAK;
+				const head = this.#chunks.shift();
+				if (head) this.#bytes -= head.length;
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 		if (this.#bytes > this.limit && this.#chunks.length === 1) {
 			const only = this.#chunks[0];
@@ -422,10 +449,10 @@ class StderrTail {
 		if (this.#bytes === 0) return "";
 		const merged = new Uint8Array(this.#bytes);
 		let offset = 0;
-		for (const chunk of this.#chunks) {
+		each(this.#chunks, chunk => {
 			merged.set(chunk, offset);
 			offset += chunk.length;
-		}
+		});
 		const text = new TextDecoder().decode(merged).replace(/\s+$/u, "");
 		if (text.length === 0) return "";
 		return `: ${text}`;
@@ -493,10 +520,10 @@ async function drainStderrCapture(capture: StderrCapture, exitLabel: string, tai
 		const buffer = new Uint8Array(length);
 		fs.readSync(capture.fd, buffer, 0, length, size - length);
 		tail.append(buffer);
-		for (const rawLine of new TextDecoder().decode(buffer).split("\n")) {
+		each(new TextDecoder().decode(buffer).split("\n"), rawLine => {
 			const line = rawLine.replace(/\r$/u, "");
 			if (line.length > 0) logger.debug(`${exitLabel} stderr`, { line });
-		}
+		});
 	} catch {
 		// The worker may have exited while the parent is already tearing down,
 		// or the temp file may have been removed by process-exit cleanup.

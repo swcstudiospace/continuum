@@ -4,6 +4,7 @@ import * as path from "node:path";
 import * as vcs from "@oh-my-pi/pi-natives/vcs";
 import { getAutoresearchDbPath, getAutoresearchProjectDir, logger } from "@oh-my-pi/pi-utils";
 import type { ASIData, ExperimentStatus, MetricDirection, NumericMetricMap } from "./tool-details";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Encode an absolute project path into a single filesystem-safe segment.
@@ -602,7 +603,7 @@ async function resolveAutoresearchPaths(cwd: string): Promise<{ dbPath: string; 
 }
 
 export function closeAllAutoresearchStorages(): void {
-	for (const storage of storageCache.values()) {
+	each(storageCache.values(), storage => {
 		try {
 			storage.close();
 		} catch (err) {
@@ -611,7 +612,7 @@ export function closeAllAutoresearchStorages(): void {
 				path: storage.dbPath,
 			});
 		}
-	}
+	});
 	storageCache.clear();
 }
 
@@ -692,10 +693,10 @@ function parseNumericMetricMap(json: string | null): NumericMetricMap | null {
 		const parsed = JSON.parse(json) as unknown;
 		if (typeof parsed !== "object" || parsed === null) return null;
 		const out: NumericMetricMap = {};
-		for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
-			if (key === "__proto__" || key === "constructor" || key === "prototype") continue;
+		each(Object.entries(parsed as Record<string, unknown>), ([key, value]) => {
+			if (key === "__proto__" || key === "constructor" || key === "prototype") return;
 			if (typeof value === "number" && Number.isFinite(value)) out[key] = value;
-		}
+		});
 		return out;
 	} catch {
 		return null;

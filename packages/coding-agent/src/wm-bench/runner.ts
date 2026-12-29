@@ -20,6 +20,16 @@ import { formatModelSelectorValue } from "../config/model-selector";
 import { shouldDisableReasoning, toReasoningEffort } from "../thinking/levels";
 import { makeWmBenchCase, scoreWmBenchReply, type WmBenchCase, type WmBenchScore } from "./case";
 import systemPrompt from "./prompts/system.md" with { type: "text" };
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	iterateAsync,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Whether a model achieved its span through direct attention or CoT scratchpad tokens. */
 export type RetrievalMode = "direct" | "cot";
@@ -173,20 +183,34 @@ export function formatReferenceComparison(span: number, mode: RetrievalMode): st
 
 	let nearest = first;
 	let nearestRatio = Infinity;
-	for (const anchor of anchors) {
+	each(anchors, anchor => {
 		const ratio = Math.max(span / anchor.span, anchor.span / span);
 		if (ratio < nearestRatio) {
 			nearestRatio = ratio;
 			nearest = anchor;
 		}
-	}
+	});
 	if (nearestRatio <= 1.15) return `≈ ${nearest.label} (${nearest.span})`;
 
-	for (let i = 1; i < anchors.length; i++) {
-		const lo = anchors[i - 1]!;
-		const hi = anchors[i]!;
-		if (span > lo.span && span < hi.span) {
-			return `between ${lo.label} (${lo.span}) and ${hi.label} (${hi.span})`;
+	{
+		let cursor = 1;
+		const spin = (i: number, budget: number): Returned<string> | Break | undefined => {
+			if (!(i < anchors.length)) return BREAK;
+			const lo = anchors[i - 1]!;
+			const hi = anchors[i]!;
+			if (span > lo.span && span < hi.span) {
+				return returning(`between ${lo.label} (${lo.span}) and ${hi.label} (${hi.span})`);
+			}
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 	}
 	return `≈ ${nearest.label} (${nearest.span})`;
@@ -195,9 +219,16 @@ export function formatReferenceComparison(span: number, mode: RetrievalMode): st
 /** Compute the ordered doubling rungs from `start` up to `max` (used for ladder scaling). */
 export function doublingRungs(start: number, max: number): number[] {
 	const rungs: number[] = [];
-	for (let size = start; ; size = Math.min(size * 2, max)) {
-		rungs.push(size);
-		if (size === max) break;
+	{
+		let size = start;
+		const spin2 = (budget2: number): Break | undefined => {
+			rungs.push(size);
+			if (size === max) return BREAK;
+
+			size = Math.min(size * 2, max);
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	return rungs;
 }
@@ -274,8 +305,8 @@ async function runTarget(
 	const disableReasoning = shouldDisableReasoning(thinking) || undefined;
 	const outputBudget = benchMaxTokens(model, options.maxTokens);
 	const attempts: WmBenchAttempt[] = [];
-	let largestPass: number | null = null;
-	let stopAttempt: WmBenchAttempt | null = null;
+	let largestPass = null as number | null;
+	let stopAttempt = null as WmBenchAttempt | null;
 
 	const probe = async (size: number, phase: WmBenchPhase): Promise<WmBenchAttempt> => {
 		options.observer?.probeStarted?.(label, size, phase, largestPass, stopAttempt?.size ?? null);
@@ -307,7 +338,7 @@ async function runTarget(
 			if (message.stopReason === "aborted") throw new Error("request aborted");
 			let text = "";
 			let hasThinkingBlock = false;
-			for (const block of message.content) {
+			each(message.content, block => {
 				if (block.type === "text") text += block.text;
 				else if (
 					(block.type === "thinking" && block.thinking.trim().length > 0) ||
@@ -315,7 +346,7 @@ async function runTarget(
 				) {
 					hasThinkingBlock = true;
 				}
-			}
+			});
 			const reasoningTokens = message.usage.reasoningTokens;
 			const usedThinking = hasThinkingBlock || (reasoningTokens ?? 0) >= COT_REASONING_TOKEN_THRESHOLD;
 			const duration = message.duration ?? options.now() - startedAt;
@@ -347,40 +378,50 @@ async function runTarget(
 	};
 
 	// Phase 1: double list size until first non-pass or max.
-	for (let size = options.start; ; size = Math.min(size * 2, options.max)) {
-		const attempt = await probe(size, "double");
-		if (attempt.result.status === "pass") {
-			largestPass = size;
-			options.observer?.probeFinished?.(label, attempt, largestPass, null);
-			if (size === options.max) break;
-		} else {
-			stopAttempt = attempt;
-			options.observer?.probeFinished?.(label, attempt, largestPass, stopAttempt.size);
-			break;
-		}
+	{
+		let size = options.start;
+		await unfoldAsync(async () => {
+			const attempt = await probe(size, "double");
+			if (attempt.result.status === "pass") {
+				largestPass = size;
+				options.observer?.probeFinished?.(label, attempt, largestPass, null);
+				if (size === options.max) return BREAK;
+			} else {
+				stopAttempt = attempt;
+				options.observer?.probeFinished?.(label, attempt, largestPass, stopAttempt.size);
+				return BREAK;
+			}
+
+			size = Math.min(size * 2, options.max);
+		});
 	}
 
 	// Phase 2: bisect between largest pass and first task failure to cut 2x bucket error.
 	if (largestPass !== null && stopAttempt !== null && isWmTaskFailure(stopAttempt.result)) {
 		let lo = largestPass;
 		let hi = stopAttempt.size;
-		for (let step = 0; step < options.refine && hi - lo >= 2; step++) {
-			const mid = Math.floor((lo + hi) / 2);
-			if (mid <= lo || mid >= hi) break;
-			const attempt = await probe(mid, "bisect");
-			if (attempt.result.status === "pass") {
-				lo = mid;
-				largestPass = mid;
-				options.observer?.probeFinished?.(label, attempt, lo, hi);
-			} else if (isWmTaskFailure(attempt.result)) {
-				hi = mid;
-				stopAttempt = attempt;
-				options.observer?.probeFinished?.(label, attempt, lo, hi);
-			} else {
-				options.observer?.probeFinished?.(label, attempt, lo, hi);
-				break;
-			}
-		}
+		await iterateAsync(
+			0 as number,
+			step => step < options.refine && hi - lo >= 2,
+			step => step + 1,
+			async () => {
+				const mid = Math.floor((lo + hi) / 2);
+				if (mid <= lo || mid >= hi) return BREAK;
+				const attempt = await probe(mid, "bisect");
+				if (attempt.result.status === "pass") {
+					lo = mid;
+					largestPass = mid;
+					options.observer?.probeFinished?.(label, attempt, lo, hi);
+				} else if (isWmTaskFailure(attempt.result)) {
+					hi = mid;
+					stopAttempt = attempt;
+					options.observer?.probeFinished?.(label, attempt, lo, hi);
+				} else {
+					options.observer?.probeFinished?.(label, attempt, lo, hi);
+					return BREAK;
+				}
+			},
+		);
 	}
 
 	const mode: RetrievalMode = attempts.some(attempt => attempt.usedThinking) ? "cot" : "direct";

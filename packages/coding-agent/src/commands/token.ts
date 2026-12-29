@@ -13,6 +13,7 @@ import { isManagedMCPOAuthCredentialId, mcpOAuthCredentialProfile } from "../mcp
 import { discoverAuthStorage } from "../sdk";
 import type { AuthStorage } from "../session/auth-storage";
 import { getAvailableAuthMethods } from "../web/search/providers/perplexity-auth";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 async function resolveManagedMcpOAuthToken(
 	authStorage: AuthStorage,
@@ -114,7 +115,7 @@ export default class Token extends Command {
 					return;
 				}
 				if (flags.list) {
-					for (const acct of accounts) {
+					each(accounts, acct => {
 						const base =
 							acct.email ??
 							acct.accountId ??
@@ -124,7 +125,7 @@ export default class Token extends Command {
 						const org = acct.orgName ?? acct.orgId;
 						const label = org && org !== base ? `${base} (${org})` : base;
 						process.stdout.write(`${acct.position + 1}. ${label}\n`);
-					}
+					});
 					return;
 				}
 				const n = flags.account;
@@ -187,17 +188,17 @@ export default class Token extends Command {
 			if (!isAuthenticated(apiKey)) {
 				// Find all active/configured providers
 				const activeProviders = new Set<string>();
-				for (const p of PROVIDER_REGISTRY) {
+				each(PROVIDER_REGISTRY, p => {
 					if (authStorage.keys.source(p.id) !== undefined) {
 						activeProviders.add(p.id);
 					}
-				}
+				});
 				const all = authStorage.credentials.all();
-				for (const p in all) {
+				each(forInKeys(all), p => {
 					if (authStorage.keys.source(p) !== undefined) {
 						activeProviders.add(p);
 					}
-				}
+				});
 
 				const msg = `No active credential found for provider "${providerName}".`;
 				process.stderr.write(`${chalk.red(msg)}\n`);

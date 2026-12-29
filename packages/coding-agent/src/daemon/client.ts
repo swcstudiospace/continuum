@@ -54,6 +54,7 @@ import {
 	type UnitSnapshot,
 } from "./protocol";
 import { daemonAddress, readStartFailure, startBackoffError, startRetryAt } from "./start-failure";
+import { type Returned, BREAK, each, iterateAsync, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 export { canonicalProjectDir };
 
@@ -186,25 +187,33 @@ async function readToken(): Promise<string | undefined> {
 async function readOrCreateToken(): Promise<string> {
 	const tokenPath = daemonTokenPath();
 	await fs.mkdir(path.dirname(tokenPath), { recursive: true, mode: 0o700 });
-	for (let attempt = 0; attempt < 100; attempt++) {
-		const existing = await readToken();
-		if (existing) return existing;
-		if (existing === undefined) {
-			const token = crypto.randomUUID().replaceAll("-", "") + crypto.randomUUID().replaceAll("-", "");
-			const temp = `${tokenPath}.${process.pid}.${crypto.randomUUID()}`;
-			await fs.writeFile(temp, token, { mode: 0o600, flag: "wx" });
-			try {
-				await fs.link(temp, tokenPath);
-				return token;
-			} catch (error) {
-				if (!isEexist(error)) throw error;
-			} finally {
-				await fs.rm(temp, { force: true });
-			}
-			continue;
-		}
-		// The daemon created the file and has not written it yet.
-		await Bun.sleep(10);
+	{
+		const walked = await iterateAsync(
+			0 as number,
+			attempt => attempt < 100,
+			attempt => attempt + 1,
+			async (): Promise<Returned<string> | undefined> => {
+				const existing = await readToken();
+				if (existing) return returning(existing);
+				if (existing === undefined) {
+					const token = crypto.randomUUID().replaceAll("-", "") + crypto.randomUUID().replaceAll("-", "");
+					const temp = `${tokenPath}.${process.pid}.${crypto.randomUUID()}`;
+					await fs.writeFile(temp, token, { mode: 0o600, flag: "wx" });
+					try {
+						await fs.link(temp, tokenPath);
+						return returning(token);
+					} catch (error) {
+						if (!isEexist(error)) throw error;
+					} finally {
+						await fs.rm(temp, { force: true });
+					}
+					return;
+				}
+				// The daemon created the file and has not written it yet.
+				await Bun.sleep(10);
+			},
+		);
+		if (walked) return walked.value;
 	}
 	throw new Error(`Timed out initializing the daemon token at ${tokenPath}`);
 }
@@ -418,7 +427,9 @@ class Tunnel implements DaemonTunnel {
 		this.#onClose = onClose;
 		const buffered = this.#buffered;
 		this.#buffered = [];
-		for (const chunk of buffered) onData(chunk);
+		each(buffered, chunk => {
+			onData(chunk);
+		});
 		if (this.#ended) onClose(this.#ended.reason);
 	}
 
@@ -764,40 +775,47 @@ class DaemonConnection implements DaemonClient {
 		const deadline = Date.now() + START_TIMEOUT_MS;
 		let launchCheckedAt: number | undefined;
 		let lastError: Error | undefined;
-		for (;;) {
-			let conn: IpcConnection | undefined;
-			try {
-				conn = await dial();
-			} catch (error) {
-				lastError = toError(error);
-				// Starting a daemon cannot make a denied endpoint accessible.
-				if (mode === "probe" || isEacces(lastError) || hasFsCode(lastError, "EPERM")) throw lastError;
-				if (mode === "start" && (launchCheckedAt === undefined || Date.now() - launchCheckedAt >= RESPAWN_MS)) {
-					// A recent failed start (ours or any other caller's) holds back the next one.
-					const failure = await readStartFailure();
-					// A record for another endpoint (e.g. a since-fixed OMP_DAEMON_TCP) does not hold this one back.
-					if (failure && failure.address === daemonAddress() && Date.now() < startRetryAt(failure)) {
-						throw startBackoffError(failure);
+		{
+			return (
+				await unfoldAsync(async (): Promise<Returned<Link> | undefined> => {
+					let conn: IpcConnection | undefined;
+					try {
+						conn = await dial();
+					} catch (error) {
+						lastError = toError(error);
+						// Starting a daemon cannot make a denied endpoint accessible.
+						if (mode === "probe" || isEacces(lastError) || hasFsCode(lastError, "EPERM")) throw lastError;
+						if (
+							mode === "start" &&
+							(launchCheckedAt === undefined || Date.now() - launchCheckedAt >= RESPAWN_MS)
+						) {
+							// A recent failed start (ours or any other caller's) holds back the next one.
+							const failure = await readStartFailure();
+							// A record for another endpoint (e.g. a since-fixed OMP_DAEMON_TCP) does not hold this one back.
+							if (failure && failure.address === daemonAddress() && Date.now() < startRetryAt(failure)) {
+								throw startBackoffError(failure);
+							}
+							launchCheckedAt = Date.now();
+							// The daemon keeps its pid across a re-exec and comes back on the same endpoint.
+							if (!(await liveHandover()) && (await claimDaemonLaunch(RESPAWN_MS))) {
+								await noteLaunchedDaemon(spawnDaemon());
+							}
+						}
 					}
-					launchCheckedAt = Date.now();
-					// The daemon keeps its pid across a re-exec and comes back on the same endpoint.
-					if (!(await liveHandover()) && (await claimDaemonLaunch(RESPAWN_MS))) {
-						await noteLaunchedDaemon(spawnDaemon());
+					if (conn) {
+						try {
+							return returning(await this.#bind(conn, token));
+						} catch (error) {
+							if (!(error instanceof DaemonTransientError) || mode === "probe") throw error;
+							// The answering daemon was exiting; the next one may need spawning.
+							lastError = error;
+							launchCheckedAt = undefined;
+						}
 					}
-				}
-			}
-			if (conn) {
-				try {
-					return await this.#bind(conn, token);
-				} catch (error) {
-					if (!(error instanceof DaemonTransientError) || mode === "probe") throw error;
-					// The answering daemon was exiting; the next one may need spawning.
-					lastError = error;
-					launchCheckedAt = undefined;
-				}
-			}
-			if (Date.now() >= deadline) throw unreachableError(lastError, await startingDaemon());
-			await Bun.sleep(DIAL_RETRY_MS);
+					if (Date.now() >= deadline) throw unreachableError(lastError, await startingDaemon());
+					await Bun.sleep(DIAL_RETRY_MS);
+				})
+			).value;
 		}
 	}
 
@@ -921,13 +939,13 @@ class DaemonConnection implements DaemonClient {
 			this.#publishSubscription();
 		}
 		if (this.#unitSinks.size > 0) this.#watch();
-		for (const sink of this.#reconnectSinks) {
+		each(this.#reconnectSinks, sink => {
 			try {
 				sink();
 			} catch (error) {
 				logger.warn("Daemon reconnect sink failed", { error: toError(error).message });
 			}
-		}
+		});
 	}
 
 	#watch(): void {
@@ -949,13 +967,13 @@ class DaemonConnection implements DaemonClient {
 			unsubscribes,
 		}).then(
 			() => {
-				for (const owner of unsubscribes) {
+				each(unsubscribes, owner => {
 					if (!this.#completionSinks.has(owner)) this.#unsubscribes.delete(owner);
-				}
+				});
 				// A replay asked for while this request was in flight still needs its own.
-				for (const [owner, seq] of requested) {
+				each(requested, ([owner, seq]) => {
 					if (this.#replays.get(owner) === seq) this.#replays.delete(owner);
-				}
+				});
 			},
 			() => this.#scheduleReconnect(),
 		);
@@ -1082,13 +1100,13 @@ class DaemonConnection implements DaemonClient {
 				}
 				return;
 			case "unit":
-				for (const sink of this.#unitSinks) {
+				each(this.#unitSinks, sink => {
 					try {
 						sink(event);
 					} catch (error) {
 						logger.warn("Daemon unit sink failed", { unit: event.unit.id, error: toError(error).message });
 					}
-				}
+				});
 				return;
 			default:
 				// A newer daemon's event kind.
@@ -1138,11 +1156,11 @@ class DaemonConnection implements DaemonClient {
 	}
 
 	#rejectPending(error: Error): void {
-		for (const pending of this.#pending.values()) {
+		each(this.#pending.values(), pending => {
 			clearTimeout(pending.timer);
 			pending.removeAbort?.();
 			pending.reject(error);
-		}
+		});
 		this.#pending.clear();
 	}
 }
@@ -1210,7 +1228,9 @@ export interface BoardEntry {
 const boardEntries = new Set<BoardRegistration>();
 
 function bindBoardEntries(client: DaemonConnection): void {
-	for (const entry of boardEntries) entry.bind(client);
+	each(boardEntries, entry => {
+		entry.bind(client);
+	});
 }
 
 class BoardRegistration implements BoardEntry {
@@ -1388,7 +1408,10 @@ export async function isolateDaemonForSmokeTest(): Promise<() => Promise<void>> 
 				// The daemon acknowledges before it exits; on Windows its open files
 				// keep the dir busy until it is gone.
 				const deadline = Date.now() + SMOKE_DAEMON_EXIT_MS;
-				while (isPidAlive(pid) && Date.now() < deadline) await Bun.sleep(25);
+				await unfoldAsync(async () => {
+					if (!(isPidAlive(pid) && Date.now() < deadline)) return BREAK;
+					await Bun.sleep(25);
+				});
 			}
 			if (previousDir === undefined) delete process.env[DAEMON_DIR_ENV];
 			else process.env[DAEMON_DIR_ENV] = previousDir;
@@ -1396,14 +1419,18 @@ export async function isolateDaemonForSmokeTest(): Promise<() => Promise<void>> 
 		}
 		// Windows keeps an exited daemon's files busy a moment after its pid is gone.
 		const deadline = Date.now() + SMOKE_DAEMON_EXIT_MS;
-		for (;;) {
-			try {
-				await fs.rm(root, { recursive: true, force: true });
-				return;
-			} catch (error) {
-				if (!hasFsCode(error, "EBUSY") || Date.now() >= deadline) throw error;
-				await Bun.sleep(100);
-			}
+		{
+			return (
+				await unfoldAsync(async () => {
+					try {
+						await fs.rm(root, { recursive: true, force: true });
+						return returning(undefined);
+					} catch (error) {
+						if (!hasFsCode(error, "EBUSY") || Date.now() >= deadline) throw error;
+						await Bun.sleep(100);
+					}
+				})
+			).value;
 		}
 	};
 }

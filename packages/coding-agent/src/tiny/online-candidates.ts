@@ -10,6 +10,7 @@ import {
 } from "../session/retry-fallback-chains";
 
 import { cfgRetryFallbackChains, cfgRetryModelFallback } from "../session/settings";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Role-resolved model used by online tiny tasks (auto-thinking, titles). */
 export interface OnlineTinyCandidate {
@@ -73,34 +74,43 @@ function expandFallbackCandidates(
 	const queue: ExpandItem[] = [...seeds];
 	const expanded = new Set<string>();
 
-	while (queue.length > 0) {
-		const { role, model, selector, roleHint } = queue.shift()!;
-		const chainKey = resolveRetryFallbackChainKey(context, selector, model, roleHint);
-		if (!chainKey) continue;
-		// Resolved provider/id is the chain primary: bare/fuzzy role selectors and
-		// `@upstream` routing suffixes must not empty the chain or poison wildcards.
-		const primarySelector = modelKey(model);
-		const expandKey = `${chainKey}\0${candidateKey(model)}`;
-		if (expanded.has(expandKey)) continue;
-		expanded.add(expandKey);
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(queue.length > 0)) return BREAK;
+			const { role, model, selector, roleHint } = queue.shift()!;
+			const chainKey = resolveRetryFallbackChainKey(context, selector, model, roleHint);
+			if (!chainKey) return budget === 0 ? undefined : spin(budget - 1);
+			// Resolved provider/id is the chain primary: bare/fuzzy role selectors and
+			// `@upstream` routing suffixes must not empty the chain or poison wildcards.
+			const primarySelector = modelKey(model);
+			const expandKey = `${chainKey}\0${candidateKey(model)}`;
+			if (expanded.has(expandKey)) return budget === 0 ? undefined : spin(budget - 1);
+			expanded.add(expandKey);
 
-		for (const candidate of findRetryFallbackCandidates(context, chainKey, primarySelector, model, {
-			allowMissingPrimary: true,
-		})) {
-			// Resolve raw selectors (including `@upstream` / fuzzy) the same way
-			// turn-recovery does, instead of exact (provider, id) lookup only.
-			const resolved = resolveModelOverride([candidate.raw], registryShim, settings);
-			const fallback = resolved.model ?? context.modelLookup.find(candidate.provider, candidate.id);
-			if (!fallback) continue;
-			if (!add(role, fallback)) continue;
-			// After landing on this fallback, consult its own chain key so configs
-			// like `tiny: [B]` + `B: [C]` reach C (session recovery does the same).
-			queue.push({
-				role,
-				model: fallback,
-				selector: formatModelStringWithRouting(fallback),
-			});
-		}
+			each(
+				findRetryFallbackCandidates(context, chainKey, primarySelector, model, {
+					allowMissingPrimary: true,
+				}),
+				candidate => {
+					// Resolve raw selectors (including `@upstream` / fuzzy) the same way
+					// turn-recovery does, instead of exact (provider, id) lookup only.
+					const resolved = resolveModelOverride([candidate.raw], registryShim, settings);
+					const fallback = resolved.model ?? context.modelLookup.find(candidate.provider, candidate.id);
+					if (!fallback) return;
+					if (!add(role, fallback)) return;
+					// After landing on this fallback, consult its own chain key so configs
+					// like `tiny: [B]` + `B: [C]` reach C (session recovery does the same).
+					queue.push({
+						role,
+						model: fallback,
+						selector: formatModelStringWithRouting(fallback),
+					});
+				},
+			);
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 }
 
@@ -132,12 +142,15 @@ export function collectOnlineTinyCandidates(
 	// Retain every role even if primaries coincide: their fallback chains can differ.
 	const fallbackEnabled = cfgRetryModelFallback.get(settings) !== false;
 	const primaries: OnlineTinyCandidate[] = [];
-	for (const role of roles) {
-		const resolved = resolveRoleSelection([role], settings, availableModels);
-		if (!resolved?.model) continue;
-		addPrimary(resolved.role, resolved.model);
-		if (!fallbackEnabled && !options?.tryAllRoles) return out;
-		if (fallbackEnabled) primaries.push({ role: resolved.role, model: resolved.model });
+	{
+		const walked = first(roles, (role): Returned<OnlineTinyCandidate[]> | undefined => {
+			const resolved = resolveRoleSelection([role], settings, availableModels);
+			if (!resolved?.model) return;
+			addPrimary(resolved.role, resolved.model);
+			if (!fallbackEnabled && !options?.tryAllRoles) return returning(out);
+			if (fallbackEnabled) primaries.push({ role: resolved.role, model: resolved.model });
+		});
+		if (walked) return walked.value;
 	}
 	if (!fallbackEnabled) return out;
 

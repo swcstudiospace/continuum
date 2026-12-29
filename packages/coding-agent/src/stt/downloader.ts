@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { sttClient } from "./asr-client";
 import type { SttProgressStatus } from "./asr-protocol";
 import { resolveSttModelSpec, sttModelCacheDir } from "./models";
+import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface DownloadProgress {
 	stage: string;
@@ -51,8 +52,11 @@ export async function isSttModelCached(key: string): Promise<boolean> {
 	if (spec.engine === "sherpa") {
 		try {
 			const root = new Set(await fs.readdir(repoDir));
-			for (const role in spec.files) {
-				if (!root.has(spec.files[role as keyof typeof spec.files])) return false;
+			{
+				const walked = first(forInKeys(spec.files), (role): Returned<boolean> | undefined => {
+					if (!root.has(spec.files[role as keyof typeof spec.files])) return returning(false);
+				});
+				if (walked) return walked.value;
 			}
 			return spec.externalData.every(file => root.has(file));
 		} catch {
@@ -99,10 +103,10 @@ export async function downloadSttModel(
 			}
 			let loaded = 0;
 			let total = 0;
-			for (const file of files.values()) {
+			each(files.values(), file => {
 				loaded += file.loaded;
 				total += file.total;
-			}
+			});
 			const settled = event.status === "ready" || event.status === "done";
 			const percent = total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : settled ? 100 : 0;
 			onProgress?.({

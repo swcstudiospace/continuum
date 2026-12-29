@@ -46,6 +46,7 @@ import type {
 	ModuleUnit,
 } from "../module";
 import { projectScope, scopeKey, type UnitPolicy, type UnitScope } from "../protocol";
+import { type Returned, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Grace after the last lease before an unused, initialized server is stopped. */
 const SERVER_LINGER_MS = 5 * 60 * 1_000;
@@ -177,17 +178,17 @@ function findIdentitySplit(scope: UnitScope, server: LspServerParams): LspIdenti
 	const prefix = `${scopeKey(scope)}\0`;
 	let closest: LspIdentitySplit | undefined;
 	const candidates: Array<[string, LspServerParams]> = [...unitInputs];
-	for (const [slot, reservation] of reservations) {
+	each(reservations, ([slot, reservation]) => {
 		if (!unitInputs.has(slot)) candidates.push([slot, reservation.inputs]);
-	}
-	for (const [slot, inputs] of candidates) {
-		if (!slot.startsWith(prefix) || inputs.command !== server.command) continue;
+	});
+	each(candidates, ([slot, inputs]) => {
+		if (!slot.startsWith(prefix) || inputs.command !== server.command) return;
 		const { fields, keys } = diffServerIdentity(inputs, server);
-		if (fields.length === 0) continue;
+		if (fields.length === 0) return;
 		if (!closest || fields.length + keys.length < closest.fields.length + closest.keys.length) {
 			closest = { differsFrom: slot.slice(prefix.length), fields, keys };
 		}
-	}
+	});
 	return closest;
 }
 
@@ -340,7 +341,9 @@ class LspServerUnit implements ModuleUnit {
 		this.#startupTimer = setTimeout(
 			() => {
 				const reason = `initialize timed out after ${LSP_STARTUP_MAX_MS}ms`;
-				for (const [session, id] of this.#initializeWaiters) session.send(rpcError(id, -32000, reason));
+				each(this.#initializeWaiters, ([session, id]) => {
+					session.send(rpcError(id, -32000, reason));
+				});
 				this.#initializeWaiters.clear();
 				this.#stopReason ??= reason;
 				this.#killServer();
@@ -400,7 +403,9 @@ class LspServerUnit implements ModuleUnit {
 
 	snapshot(): LspUnitState {
 		const workspaceFolders: unknown[] = [];
-		for (const session of this.#sessions) workspaceFolders.push(...session.workspaceFolders.values());
+		each(this.#sessions, session => {
+			workspaceFolders.push(...session.workspaceFolders.values());
+		});
 		return {
 			child: this.#child.state(),
 			slot: this.#slot,
@@ -429,24 +434,28 @@ class LspServerUnit implements ModuleUnit {
 		this.#initializeCached = state.initializeCached;
 		this.#initializedSent = state.initializedSent;
 		this.#registrations = state.registrations;
-		for (const params of state.diagnostics) this.#diagnostics.set(params.uri, params);
-		for (const params of state.progress) this.#progress.set(params.token, params);
+		each(state.diagnostics, params => {
+			this.#diagnostics.set(params.uri, params);
+		});
+		each(state.progress, params => {
+			this.#progress.set(params.token, params);
+		});
 		this.#nextId = state.nextId;
 		this.#nextClientId = state.nextClientId;
 		this.#stderrTail = state.stderrTail;
 		if (state.watchFiles) {
 			this.#watchedFiles = this.#createWatchedFiles();
-			for (const batch of this.#registrations) {
-				for (const registration of batch.registrations) {
+			each(this.#registrations, batch => {
+				each(batch.registrations, registration => {
 					if (registration.method === WATCHED_FILES_METHOD) {
-						void this.#watchedFiles.register(registration.id, registration.registerOptions);
+						void this.#watchedFiles!.register(registration.id, registration.registerOptions);
 					}
-				}
-			}
+				});
+			});
 		}
-		for (const uri of state.documents) {
+		each(state.documents, uri => {
 			this.#writeServer({ jsonrpc: "2.0", method: "textDocument/didClose", params: { textDocument: { uri } } });
-		}
+		});
 		if (state.workspaceFolders.length > 0) {
 			this.#writeServer({
 				jsonrpc: "2.0",
@@ -467,22 +476,25 @@ class LspServerUnit implements ModuleUnit {
 	#fromSessionBytes(session: Session, chunk: Uint8Array): void {
 		try {
 			session.framer.push(chunk);
-			for (const text of session.framer.drain(header => {
-				logger.warn("LSP client framing resync", { header: header.slice(0, 200) });
-			})) {
-				let message: RpcMessage;
-				try {
-					message = parseRpc(text);
-				} catch (error) {
-					logger.warn("LSP client sent malformed JSON", { error: String(error) });
-					continue;
-				}
-				try {
-					this.#fromSession(session, message);
-				} catch (error) {
-					logger.warn("LSP client message handling failed", { error: String(error) });
-				}
-			}
+			each(
+				session.framer.drain(header => {
+					logger.warn("LSP client framing resync", { header: header.slice(0, 200) });
+				}),
+				text => {
+					let message: RpcMessage;
+					try {
+						message = parseRpc(text);
+					} catch (error) {
+						logger.warn("LSP client sent malformed JSON", { error: String(error) });
+						return;
+					}
+					try {
+						this.#fromSession(session, message);
+					} catch (error) {
+						logger.warn("LSP client message handling failed", { error: String(error) });
+					}
+				},
+			);
 		} catch (error) {
 			logger.warn("LSP client framing failed", { error: String(error) });
 			session.tunnel.close();
@@ -638,22 +650,29 @@ class LspServerUnit implements ModuleUnit {
 			Array.isArray(value)
 				? value.filter((folder): folder is { uri: string } => isRecord(folder) && typeof folder.uri === "string")
 				: [];
-		for (const folder of folders(event.removed)) session.workspaceFolders.delete(folder.uri);
-		for (const folder of folders(event.added)) session.workspaceFolders.set(folder.uri, folder);
+		each(folders(event.removed), folder => {
+			session.workspaceFolders.delete(folder.uri);
+		});
+		each(folders(event.added), folder => {
+			session.workspaceFolders.set(folder.uri, folder);
+		});
 	}
 
 	#fromServerBytes(chunk: Uint8Array): void {
 		try {
 			this.#framer.push(chunk);
-			for (const text of this.#framer.drain(header => {
-				logger.warn("LSP server framing resync", { server: this.#slot, header: header.slice(0, 200) });
-			})) {
-				try {
-					this.#fromServer(parseRpc(text));
-				} catch (error) {
-					logger.warn("LSP server message handling failed", { server: this.#slot, error: String(error) });
-				}
-			}
+			each(
+				this.#framer.drain(header => {
+					logger.warn("LSP server framing resync", { server: this.#slot, header: header.slice(0, 200) });
+				}),
+				text => {
+					try {
+						this.#fromServer(parseRpc(text));
+					} catch (error) {
+						logger.warn("LSP server message handling failed", { server: this.#slot, error: String(error) });
+					}
+				},
+			);
 		} catch (error) {
 			logger.warn("LSP server reader failed", { server: this.#slot, error: String(error) });
 			this.#stopReason ??= "server output unreadable";
@@ -700,7 +719,9 @@ class LspServerUnit implements ModuleUnit {
 		if (pending.initialize) {
 			this.#initializeInFlight = false;
 			if (message.error) {
-				for (const [session, id] of this.#initializeWaiters) session.send({ ...message, id });
+				each(this.#initializeWaiters, ([session, id]) => {
+					session.send({ ...message, id });
+				});
 				this.#initializeWaiters.clear();
 				this.#stopReason ??= "initialize failed";
 				this.#killServer();
@@ -708,7 +729,9 @@ class LspServerUnit implements ModuleUnit {
 			}
 			this.#initializeResult = message.result;
 			this.#initializeCached = true;
-			for (const [session, id] of this.#initializeWaiters) session.send(rpcResult(id, message.result));
+			each(this.#initializeWaiters, ([session, id]) => {
+				session.send(rpcResult(id, message.result));
+			});
 			this.#initializeWaiters.clear();
 			return;
 		}
@@ -732,11 +755,11 @@ class LspServerUnit implements ModuleUnit {
 							isRecord(registration) && typeof registration.id === "string",
 					);
 					this.#registrations.push({ registrations: valid });
-					for (const registration of valid) {
+					each(valid, registration => {
 						if (registration.method === WATCHED_FILES_METHOD) {
 							void this.#watchedFiles?.register(registration.id, registration.registerOptions);
 						}
-					}
+					});
 				}
 			} else if (message.method === "client/unregisterCapability" && isRecord(message.params)) {
 				const raw = message.params.unregisterations ?? message.params.unregistrations;
@@ -744,22 +767,25 @@ class LspServerUnit implements ModuleUnit {
 					const ids = new Set(
 						raw.flatMap(item => (isRecord(item) && typeof item.id === "string" ? [item.id] : [])),
 					);
-					for (const batch of this.#registrations)
+					each(this.#registrations, batch => {
 						batch.registrations = batch.registrations.filter(item => !ids.has(item.id));
-					for (const id of ids) void this.#watchedFiles?.unregister(id);
+					});
+					each(ids, id => {
+						void this.#watchedFiles?.unregister(id);
+					});
 				}
 			}
 			this.#writeServer(rpcResult(message.id, null));
-			for (const session of this.#sessions) {
+			each(this.#sessions, session => {
 				if (session.initialized) this.#forwardNoRelay(session, message);
-			}
+			});
 			return;
 		}
 		// Client-side effects such as applyEdit must reach exactly one, most recently active omp.
 		let focus: Session | undefined;
-		for (const session of this.#sessions) {
+		each(this.#sessions, session => {
 			if (!focus || session.lastActivity > focus.lastActivity) focus = session;
-		}
+		});
 		if (!focus) {
 			this.#writeServer(rpcError(message.id, -32601, "no client attached"));
 			return;
@@ -785,31 +811,31 @@ class LspServerUnit implements ModuleUnit {
 	}
 
 	#replayState(session: Session): void {
-		for (const batch of this.#registrations) {
-			if (batch.registrations.length === 0) continue;
+		each(this.#registrations, batch => {
+			if (batch.registrations.length === 0) return;
 			this.#forwardNoRelay(session, {
 				jsonrpc: "2.0",
 				id: "replaced",
 				method: "client/registerCapability",
 				params: batch,
 			});
-		}
-		for (const params of this.#diagnostics.values()) {
+		});
+		each(this.#diagnostics.values(), params => {
 			session.send({ jsonrpc: "2.0", method: "textDocument/publishDiagnostics", params });
-		}
-		for (const params of this.#progress.values()) {
+		});
+		each(this.#progress.values(), params => {
 			session.send({ jsonrpc: "2.0", method: "$/progress", params });
-		}
+		});
 	}
 
 	/** Serialize a server notification once and write the same frame to every initialized session. */
 	#broadcast(message: RpcMessage): void {
 		let data: Buffer | undefined;
-		for (const session of this.#sessions) {
-			if (!session.initialized || session.closed) continue;
+		each(this.#sessions, session => {
+			if (!session.initialized || session.closed) return;
 			data ??= encodeMessageFrame(message);
 			session.tunnel.send(data);
-		}
+		});
 	}
 
 	/** Queue one frame on the server's stdin; a dead server drops it. */
@@ -832,15 +858,15 @@ class LspServerUnit implements ModuleUnit {
 			this.#killServer();
 			return;
 		}
-		for (const uri of session.openUris) {
+		each(session.openUris, uri => {
 			this.#documents.delete(uri);
 			this.#writeServer({ jsonrpc: "2.0", method: "textDocument/didClose", params: { textDocument: { uri } } });
-		}
-		for (const [muxId, pending] of this.#pending) {
-			if (pending.session !== session) continue;
+		});
+		each(this.#pending, ([muxId, pending]) => {
+			if (pending.session !== session) return;
 			pending.drop = true;
 			this.#writeServer({ jsonrpc: "2.0", method: "$/cancelRequest", params: { id: muxId } });
-		}
+		});
 		if (session.workspaceFolders.size > 0) {
 			this.#writeServer({
 				jsonrpc: "2.0",
@@ -863,12 +889,12 @@ class LspServerUnit implements ModuleUnit {
 		const exit: MuxServerExit = { code, stderr: this.#stderrTail };
 		const frame = encodeMessageFrame({ jsonrpc: "2.0", method: MUX_SERVER_EXITED_METHOD, params: exit });
 		this.#exitFrame = frame;
-		for (const session of this.#sessions) {
+		each(this.#sessions, session => {
 			session.closed = true;
 			const { tunnel } = session;
 			tunnel.send(frame);
 			void Promise.race([tunnel.drained(), Bun.sleep(EXITED_LINK_CLOSE_MS)]).then(() => tunnel.close());
-		}
+		});
 		this.#sessions.clear();
 	}
 
@@ -925,29 +951,39 @@ async function acquire(context: ModuleContext, params: unknown, client: ModuleCl
 	const scope = projectScope(dir);
 	const identity = muxServerKey(server);
 	// Synchronous from here: concurrent acquires each see the previous one's reservation.
-	for (let index = 0; ; index++) {
-		const key = lspInstanceKey(identity, index);
-		const slot = slotKey(scope, key);
-		if (reservations.has(slot)) continue;
-		const unit = context.unit(scope, key);
-		if (unit && !(unit instanceof LspServerUnit && unit.available)) continue;
-		const token = Bun.randomUUIDv7();
-		const timer = setTimeout(() => releaseReservation(slot, token), RESERVATION_MS);
-		timer.unref();
-		// The identity's first unit in a scope where the same command already runs: one
-		// server split into several identities. Name the inputs that differ.
-		const inputs = identityInputs(server);
-		const identitySplit = index === 0 && !unit ? findIdentitySplit(scope, inputs) : undefined;
-		if (identitySplit) {
-			logger.debug("Shared LSP server identity split", {
-				command: path.basename(server.command),
-				scope: dir,
-				identity,
-				...identitySplit,
-			});
-		}
-		reservations.set(slot, { token, connectionId: client.connectionId, timer, inputs, identitySplit });
-		return identitySplit ? { scope, key, token, identitySplit } : { scope, key, token };
+	{
+		let index = 0;
+		const spin = (budget: number): Returned<LspAcquireResult> | undefined => {
+			const key = lspInstanceKey(identity, index);
+			const slot = slotKey(scope, key);
+			if (reservations.has(slot)) {
+				index++;
+				return budget === 0 ? undefined : spin(budget - 1);
+			}
+			const unit = context.unit(scope, key);
+			if (unit && !(unit instanceof LspServerUnit && unit.available)) {
+				index++;
+				return budget === 0 ? undefined : spin(budget - 1);
+			}
+			const token = Bun.randomUUIDv7();
+			const timer = setTimeout(() => releaseReservation(slot, token), RESERVATION_MS);
+			timer.unref();
+			// The identity's first unit in a scope where the same command already runs: one
+			// server split into several identities. Name the inputs that differ.
+			const inputs = identityInputs(server);
+			const identitySplit = index === 0 && !unit ? findIdentitySplit(scope, inputs) : undefined;
+			if (identitySplit) {
+				logger.debug("Shared LSP server identity split", {
+					command: path.basename(server.command),
+					scope: dir,
+					identity,
+					...identitySplit,
+				});
+			}
+			reservations.set(slot, { token, connectionId: client.connectionId, timer, inputs, identitySplit });
+			return returning(identitySplit ? { scope, key, token, identitySplit } : { scope, key, token });
+		};
+		return unfold(() => spin(64)).value;
 	}
 }
 
@@ -1015,13 +1051,17 @@ export const lspModule: DaemonModule = {
 		});
 	},
 	disconnected(client) {
-		for (const pending of pendingAcquires.get(client.connectionId) ?? []) pending.gone = true;
+		each(pendingAcquires.get(client.connectionId) ?? [], pending => {
+			pending.gone = true;
+		});
 		pendingAcquires.delete(client.connectionId);
-		for (const [slot, reservation] of reservations) {
+		each(reservations, ([slot, reservation]) => {
 			if (reservation.connectionId === client.connectionId) releaseReservation(slot);
-		}
+		});
 	},
 	async dispose() {
-		for (const slot of reservations.keys()) releaseReservation(slot);
+		each(reservations.keys(), slot => {
+			releaseReservation(slot);
+		});
 	},
 };

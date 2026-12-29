@@ -28,6 +28,7 @@ import type {
 	SizeBenchSummary,
 } from "./runner";
 import { formatParamCount, formatTierSparkline, predictBillions, SIZE_BENCH_CALIBRATION } from "./score";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const BAR_WIDTH = 20;
 
@@ -83,7 +84,12 @@ export function createSizeBenchBoard(
 		output,
 	);
 	const print = (spans: TspSpan[]): void => {
-		for (const row of printRows(() => <text wrap="word" spans={spans} />, outputWidth(output))) board.log(row);
+		each(
+			printRows(() => <text wrap="word" spans={spans} />, outputWidth(output)),
+			row => {
+				board.log(row);
+			},
+		);
 	};
 
 	return {
@@ -122,7 +128,9 @@ export function createSizeBenchBoard(
 		},
 		modelFinished(report) {
 			rows.delete(report.label);
-			for (const line of verdictLines(report)) print(line);
+			each(verdictLines(report), line => {
+				print(line);
+			});
 		},
 		close: board.close,
 	};

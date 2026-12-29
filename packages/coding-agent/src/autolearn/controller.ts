@@ -20,6 +20,7 @@ import autolearnNudgeAutoContinue from "../prompts/system/autolearn-nudge-autoco
 import type { AgentSession, AgentSessionEvent } from "../session/agent-session";
 
 import { cfgAutolearnAutoContinue, cfgAutolearnEnabled, cfgAutolearnMinToolCalls } from "./settings";
+import { BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const AUTOLEARN_NUDGE_AUTOCONTINUE = autolearnNudgeAutoContinue.trim();
 
@@ -101,13 +102,22 @@ export class AutoLearnController {
 		// Never nudge a turn that ended in an abort (ESC, cancel, etc.). The
 		// abort flag on the session is unreliable by the time agent_end is
 		// deferred to subscribers; read stopReason from the event messages.
-		for (let i = event.messages.length - 1; i >= 0; i--) {
-			const message = event.messages[i];
-			if (message && typeof message === "object" && "role" in message && message.role === "assistant") {
-				if ("stopReason" in message && message.stopReason === "aborted") {
-					return;
-				}
-				break;
+		{
+			let i = event.messages.length - 1;
+			{
+				const walked = unfold(() => {
+					if (!(i >= 0)) return BREAK;
+					const message = event.messages[i];
+					if (message && typeof message === "object" && "role" in message && message.role === "assistant") {
+						if ("stopReason" in message && message.stopReason === "aborted") {
+							return returning(undefined);
+						}
+						return BREAK;
+					}
+
+					i--;
+				});
+				if (walked !== undefined && walked !== BREAK) return walked.value;
 			}
 		}
 		// The controller is installed regardless of the flag; honor its live value.

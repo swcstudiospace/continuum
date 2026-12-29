@@ -38,6 +38,7 @@ import {
 } from "./store";
 import type { DatabaseInfo, WorkerRequestOptions } from "./supervisor";
 import { lineReader } from "../utils/line-reader";
+import { type Returned, each, iterateAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** How long release waits for a unit's save; the unit finishes it regardless. */
 const FLUSH_WAIT_MS = 8_000;
@@ -82,7 +83,9 @@ class HostConnection {
 				if (reason) logger.debug(`${unitLabel(key)} tunnel error`, { key, error: reason });
 				this.#open = false;
 				const error = this.#goneError();
-				for (const entry of this.#pending.values()) entry.reject(error);
+				each(this.#pending.values(), entry => {
+					entry.reject(error);
+				});
 				this.#pending.clear();
 				onClose();
 			},
@@ -312,7 +315,9 @@ let cleanupRegistered = false;
 /** Abandon `entry` and let the next caller start a fresh open. */
 function abandonOpen(key: string, entry: PendingOpen): void {
 	if (pending.get(key) === entry) pending.delete(key);
-	for (const unregister of entry.waiters.values()) unregister();
+	each(entry.waiters.values(), unregister => {
+		unregister();
+	});
 	entry.waiters.clear();
 	entry.abandon.abort(new ToolError(`${unitLabel(key)} ${key} open abandoned: every session waiting for it ended`));
 }
@@ -389,18 +394,26 @@ async function openDatabase(
 		maxOpen: Math.max(1, cfgDisasmMaxOpen.get(session.settings)),
 	};
 	const daemon = await daemonClient();
-	for (let attempt = 0; attempt < OPEN_ATTEMPTS; attempt++) {
-		signal.throwIfAborted();
-		// Retain references (tunnel-owned) pin the unit; a daemon lease would keep it from ever idling.
-		// The daemon may hand back a unit that started closing meanwhile; its tunnel answers `gone`.
-		await daemon.open({
-			...unitRef(key),
-			label: `${DISASM_BACKENDS[backend].label} ${databaseRef(loc)}`,
-			params,
-			lease: false,
-		});
-		const db = await attachOpen();
-		if (db) return db;
+	{
+		const walked = await iterateAsync(
+			0 as number,
+			attempt => attempt < OPEN_ATTEMPTS,
+			attempt => attempt + 1,
+			async (): Promise<Returned<DisasmDatabase> | undefined> => {
+				signal.throwIfAborted();
+				// Retain references (tunnel-owned) pin the unit; a daemon lease would keep it from ever idling.
+				// The daemon may hand back a unit that started closing meanwhile; its tunnel answers `gone`.
+				await daemon.open({
+					...unitRef(key),
+					label: `${DISASM_BACKENDS[backend].label} ${databaseRef(loc)}`,
+					params,
+					lease: false,
+				});
+				const db = await attachOpen();
+				if (db) return returning(db);
+			},
+		);
+		if (walked) return walked.value;
 	}
 	throw new ToolError(`${unitLabel(key)} ${key} exited right after starting; see \`omp ps\``);
 }
@@ -438,7 +451,9 @@ export async function acquireDatabase(
 		void promise
 			.finally(() => {
 				if (pending.get(key) === created) pending.delete(key);
-				for (const unregister of created.waiters.values()) unregister();
+				each(created.waiters.values(), unregister => {
+					unregister();
+				});
 				created.waiters.clear();
 			})
 			// Every caller may have stopped waiting; remaining ones still receive the failure.
@@ -519,7 +534,9 @@ export async function listDatabases(backend: DisasmBackendId): Promise<DisasmDat
  * keep running for other omp processes until the daemon's idle policy closes them. Failures are logged.
  */
 export async function releaseDatabases(): Promise<void> {
-	for (const [key, entry] of pending) abandonOpen(key, entry);
+	each(pending, ([key, entry]) => {
+		abandonOpen(key, entry);
+	});
 	const dbs = [...handles.values()];
 	handles.clear();
 	await Promise.all(

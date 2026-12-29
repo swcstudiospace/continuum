@@ -9,6 +9,7 @@ import * as path from "node:path";
 import { getTinyModelsCacheDir, logger } from "@oh-my-pi/pi-utils";
 import { installPinnedHubFiles, type PinnedHubFileProgress } from "../downloads/pinned-hub-files";
 import type { TtsLocalModelSpec } from "./models";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Directory `PhononTts.load` reads a model's checkpoint from. */
 export function getTtsModelDir(spec: TtsLocalModelSpec): string {
@@ -40,10 +41,10 @@ export async function ensureTtsCheckpoint(
 ): Promise<string> {
 	const dir = getTtsModelDir(spec);
 	await installPinnedHubFiles(dir, spec.files, { onProgress });
-	for (const obsolete of obsoleteTtsCaches()) {
+	await eachAsync(obsoleteTtsCaches(), async obsolete => {
 		await fs.rm(obsolete, { recursive: true, force: true }).catch((error: unknown) => {
 			logger.debug("tts: could not remove obsolete cache", { path: obsolete, error: String(error) });
 		});
-	}
+	});
 	return dir;
 }

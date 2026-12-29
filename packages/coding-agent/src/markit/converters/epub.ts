@@ -4,6 +4,7 @@ import { renderHtml } from "@oh-my-pi/pi-natives";
 import { ZipPackage } from "@oh-my-pi/pi-utils/ar";
 import { type ConversionResult, type Converter, type StreamInfo, streamMatches } from "../types";
 import { childElements, firstChild, type Namespaces, nodeText, readXmlPart } from "./xml";
+import { each, eachAsync, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 const EXTENSIONS = [".epub"];
 const MIMETYPES = ["application/epub", "application/epub+zip", "application/x-epub+zip"];
@@ -32,10 +33,10 @@ export class EpubConverter implements Converter {
 		if (!opf) throw new Error("Invalid EPUB: missing content.opf");
 		const meta = firstChild(opf, "metadata");
 		const authors: string[] = [];
-		for (const creator of childElements(meta, "dc:creator")) {
+		each(childElements(meta, "dc:creator"), creator => {
 			const author = nodeText(creator).trim();
 			if (author) authors.push(author);
-		}
+		});
 		const title = nodeText(firstChild(meta, "dc:title")).trim();
 		const metadata: Record<string, string> = {
 			Title: title,
@@ -47,29 +48,29 @@ export class EpubConverter implements Converter {
 		};
 
 		const manifest = new Map<string, string>();
-		for (const { attributes } of childElements(firstChild(opf, "manifest"), "item")) {
+		each(childElements(firstChild(opf, "manifest"), "item"), ({ attributes }) => {
 			if (attributes.id && attributes.href) manifest.set(attributes.id, attributes.href);
-		}
+		});
 		const basePath = opfPath.slice(0, opfPath.lastIndexOf("/") + 1);
 		const sections: string[] = [];
 		// Add metadata header
 		const metaLines: string[] = [];
-		for (const key in metadata) {
+		each(forInKeys(metadata), key => {
 			if (metadata[key]) metaLines.push(`**${key}:** ${metadata[key]}`);
-		}
+		});
 		if (metaLines.length > 0) sections.push(metaLines.join("\n"));
 		// Convert spine files
-		for (const { attributes } of childElements(firstChild(opf, "spine"), "itemref")) {
+		await eachAsync(childElements(firstChild(opf, "spine"), "itemref"), async ({ attributes }) => {
 			const href = manifest.get(attributes.idref);
-			if (!href) continue;
+			if (!href) return;
 			const filePath = basePath + href;
 			const html = await zip.readText(filePath);
-			if (!html) continue;
+			if (!html) return;
 			// Strip script/style, convert to markdown
 			const cleaned = html.replace(/<script[\s\S]*?<\/script>/gi, "").replace(/<style[\s\S]*?<\/style>/gi, "");
 			const md = (await renderHtml(cleaned, { mode: "full" })).trim();
 			if (md) sections.push(md);
-		}
+		});
 		return {
 			markdown: sections.join("\n\n").trim(),
 			title: title || undefined,

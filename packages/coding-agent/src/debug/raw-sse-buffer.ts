@@ -1,5 +1,6 @@
 import type { Model, ProviderResponseMetadata, RawSseEvent } from "@oh-my-pi/pi-ai";
 import { logger, materializeString } from "@oh-my-pi/pi-utils";
+import { type Break, BREAK, each, forInKeys, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const MAX_RAW_SSE_EVENTS = 1_000;
 const MAX_RAW_SSE_CHARS = 512_000;
@@ -82,7 +83,19 @@ type TrimResult = { raw: string[]; truncated: boolean; originalChars: number; ch
 // `toRawText`).
 function countChars(lines: readonly string[]): number {
 	let chars = 0;
-	for (let i = 0; i < lines.length; i++) chars += lines[i].length + 1;
+	{
+		let cursor = 0;
+		const spin = (i: number, budget2: number): Break | undefined => {
+			if (!(i < lines.length)) return BREAK;
+			chars += lines[i].length + 1;
+			if (budget2 === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget2 - 1);
+		};
+		unfold(() => spin(cursor, 64));
+	}
 	return chars;
 }
 
@@ -102,14 +115,14 @@ function compactToolEntry(tool: unknown): boolean {
 	if (typeof obj.function === "object" && obj.function !== null) {
 		changed = compactToolEntry(obj.function);
 	}
-	for (const key of ["parameters", "input_schema"]) {
+	each(["parameters", "input_schema"], key => {
 		const schema = obj[key];
-		if (schema === undefined || schema === null) continue;
+		if (schema === undefined || schema === null) return;
 		const text = typeof schema === "string" ? schema : JSON.stringify(schema);
-		if (text.length <= MAX_TOOL_SCHEMA_CHARS) continue;
+		if (text.length <= MAX_TOOL_SCHEMA_CHARS) return;
 		obj[key] = elideText(text, MAX_TOOL_SCHEMA_CHARS);
 		changed = true;
-	}
+	});
 	if (typeof obj.description === "string" && obj.description.length > MAX_TOOL_DESCRIPTION_CHARS) {
 		obj.description = elideText(obj.description, MAX_TOOL_DESCRIPTION_CHARS);
 		changed = true;
@@ -122,20 +135,24 @@ function compactToolEntry(tool: unknown): boolean {
 function compactToolsDeep(node: unknown): boolean {
 	if (Array.isArray(node)) {
 		let changed = false;
-		for (const item of node) changed = compactToolsDeep(item) || changed;
+		each(node, item => {
+			changed = compactToolsDeep(item) || changed;
+		});
 		return changed;
 	}
 	if (typeof node !== "object" || node === null) return false;
 	let changed = false;
 	const obj = node as Record<string, unknown>;
-	for (const key in obj) {
+	each(forInKeys(obj), key => {
 		const value = obj[key];
 		if (key === "tools" && Array.isArray(value)) {
-			for (const tool of value) changed = compactToolEntry(tool) || changed;
+			each(value, tool => {
+				changed = compactToolEntry(tool) || changed;
+			});
 		} else {
 			changed = compactToolsDeep(value) || changed;
 		}
-	}
+	});
 	return changed;
 }
 
@@ -171,19 +188,31 @@ function headTailTrim(lines: string[], budget: number, elidedTotal: number): str
 	let i = 0;
 	let headRemaining = headBudget;
 	const out: string[] = [];
-	while (i < lines.length && lines[i].length + 1 <= headRemaining) {
-		headRemaining -= lines[i].length + 1;
-		out.push(lines[i]);
-		i++;
+	{
+		const spin2 = (budget3: number): Break | undefined => {
+			if (!(i < lines.length && lines[i].length + 1 <= headRemaining)) return BREAK;
+			headRemaining -= lines[i].length + 1;
+			out.push(lines[i]);
+			i++;
+
+			return budget3 === 0 ? undefined : spin2(budget3 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 
 	let j = lines.length - 1;
 	let tailRemaining = tailBudget;
 	const tail: string[] = [];
-	while (j >= i && lines[j].length + 1 <= tailRemaining) {
-		tailRemaining -= lines[j].length + 1;
-		tail.push(lines[j]);
-		j--;
+	{
+		const spin3 = (budget4: number): Break | undefined => {
+			if (!(j >= i && lines[j].length + 1 <= tailRemaining)) return BREAK;
+			tailRemaining -= lines[j].length + 1;
+			tail.push(lines[j]);
+			j--;
+
+			return budget4 === 0 ? undefined : spin3(budget4 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 	tail.reverse();
 
@@ -371,14 +400,31 @@ export class RawSseDebugBuffer implements RawSseSource {
 		const lines: string[] = [];
 		let events = 0;
 		let truncated = 0;
-		for (let i = this.#head; i < this.#records.length; i++) {
-			const record = this.#records[i];
-			if (record?.provider !== provider || record.requestId !== requestId) continue;
-			if (record.kind === "event") {
-				events++;
-				if (record.truncated) truncated++;
-			}
-			lines.push(rawRecordText(record));
+		{
+			let cursor2 = this.#head;
+			const spin4 = (i: number, budget5: number): Break | undefined => {
+				if (!(i < this.#records.length)) return BREAK;
+				const record = this.#records[i];
+				if (record?.provider !== provider || record.requestId !== requestId) {
+					if (budget5 === 0) {
+						cursor2 = i + 1;
+						return;
+					}
+					return spin4(i + 1, budget5 - 1);
+				}
+				if (record.kind === "event") {
+					events++;
+					if (record.truncated) truncated++;
+				}
+				lines.push(rawRecordText(record));
+
+				if (budget5 === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin4(i + 1, budget5 - 1);
+			};
+			unfold(() => spin4(cursor2, 64));
 		}
 		if (!events) return undefined;
 		return `: local-only payload capture; retained_events=${events} truncated_events=${truncated}\n\n${lines.join("\n")}`;
@@ -388,7 +434,14 @@ export class RawSseDebugBuffer implements RawSseSource {
 	since(sequence: number): RawSseDebugDelta {
 		const live = (this.#head === 0 ? this.#records : this.#records.slice(this.#head)) as RawSseDebugRecord[];
 		let start = live.length;
-		while (start > 0 && live[start - 1]!.sequence > sequence) start--;
+		{
+			const spin5 = (budget6: number): Break | undefined => {
+				if (!(start > 0 && live[start - 1]!.sequence > sequence)) return BREAK;
+				start--;
+				return budget6 === 0 ? undefined : spin5(budget6 - 1);
+			};
+			unfold(() => spin5(64));
+		}
 		return {
 			records: live.slice(start),
 			droppedRecords: this.#droppedRecords,
@@ -400,12 +453,12 @@ export class RawSseDebugBuffer implements RawSseSource {
 
 	/** Append a delta captured on another thread, keeping each record's sequence and the home's counters. */
 	apply(delta: RawSseDebugDelta): void {
-		for (const record of delta.records) {
+		each(delta.records, record => {
 			// The same accounting `#append` uses when the home thread captured the record.
 			const chars =
 				record.kind === "response" ? formatRawSseResponseComment(record).length + 1 : countChars(record.raw) + 1;
 			this.#push(record, chars);
-		}
+		});
 		if (delta.records.length > 0) {
 			this.#enforceLimits();
 			this.#revision += 1;
@@ -451,16 +504,23 @@ export class RawSseDebugBuffer implements RawSseSource {
 	}
 
 	#enforceLimits(): void {
-		while (this.#records.length - this.#head > MAX_RAW_SSE_EVENTS || this.#totalChars > MAX_RAW_SSE_CHARS) {
-			if (this.#records.length - this.#head === 0) break;
-			const chars = this.#recordChars[this.#head] ?? 0;
-			// Clear the slot now, so the evicted record does not stay reachable until the slice below.
-			this.#records[this.#head] = undefined;
-			this.#recordChars[this.#head] = 0;
-			this.#head += 1;
-			this.#totalChars = Math.max(0, this.#totalChars - chars);
-			this.#droppedRecords += 1;
-			this.#droppedChars += chars;
+		{
+			const spin6 = (budget7: number): Break | undefined => {
+				if (!(this.#records.length - this.#head > MAX_RAW_SSE_EVENTS || this.#totalChars > MAX_RAW_SSE_CHARS))
+					return BREAK;
+				if (this.#records.length - this.#head === 0) return BREAK;
+				const chars = this.#recordChars[this.#head] ?? 0;
+				// Clear the slot now, so the evicted record does not stay reachable until the slice below.
+				this.#records[this.#head] = undefined;
+				this.#recordChars[this.#head] = 0;
+				this.#head += 1;
+				this.#totalChars = Math.max(0, this.#totalChars - chars);
+				this.#droppedRecords += 1;
+				this.#droppedChars += chars;
+
+				return budget7 === 0 ? undefined : spin6(budget7 - 1);
+			};
+			unfold(() => spin6(64));
 		}
 		// Reclaim the cleared `[0, #head)` prefix once it grows large: one O(n)
 		// memmove amortized over many O(1) evictions, bounding the backing arrays
@@ -496,13 +556,13 @@ export class RawSseDebugBuffer implements RawSseSource {
 	}
 
 	#fanOut(): void {
-		for (const listener of this.#listeners) {
+		each(this.#listeners, listener => {
 			try {
 				listener();
 			} catch {
 				// Debug viewers must not be able to break stream capture.
 			}
-		}
+		});
 	}
 }
 

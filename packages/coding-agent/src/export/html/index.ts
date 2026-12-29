@@ -14,6 +14,7 @@ import templateHtml from "./template.html.txt" with { type: "text" };
 import viewerAsset from "./viewer.generated.json" with { type: "json" };
 import { exportThemeStyles, webExportThemeVars } from "./web-palette";
 import { getResolvedThemeColors, getThemeExportColors } from "../../ui/theme/service";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export { type ExportThemeNames, parseExportArgs } from "./args";
 
@@ -198,11 +199,22 @@ function sessionHeaderForExport(header: SessionHeader | null): SessionHeader | n
  */
 function entriesForExport(entries: SessionEntry[]): SessionEntry[] {
 	let exported: SessionEntry[] | undefined;
-	for (let index = 0; index < entries.length; index++) {
-		const entry = entries[index]!;
-		if (entry.type !== "custom" || entry.customType !== COMMITTED_HEAD_CUSTOM_TYPE) continue;
-		exported ??= entries.slice();
-		exported[index] = { ...entry, data: undefined };
+	{
+		let index = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(index < entries.length)) return BREAK;
+			const entry = entries[index]!;
+			if (entry.type !== "custom" || entry.customType !== COMMITTED_HEAD_CUSTOM_TYPE) {
+				index++;
+				return budget === 0 ? undefined : spin(budget - 1);
+			}
+			exported ??= entries.slice();
+			exported[index] = { ...entry, data: undefined };
+
+			index++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return exported ?? entries;
 }
@@ -228,10 +240,10 @@ async function collectExportSubSessions(
 		includeCompressed: true,
 		storage,
 	});
-	for (const sub of Object.values(subSessions)) {
+	each(Object.values(subSessions), sub => {
 		sub.header = sessionHeaderForExport(sub.header);
 		sub.entries = entriesForExport(sub.entries);
-	}
+	});
 	return subSessions;
 }
 

@@ -17,6 +17,7 @@ import { synthesizeSpeech } from "@oh-my-pi/pi-ai/speech";
 import { logger } from "@oh-my-pi/pi-utils";
 import { AudioChunkChannel, type TtsAudio, type TtsStreamHandle, ttsClient } from "./tts-client";
 import { decodeWav, resamplePcm } from "./wav";
+import { type Break, type Returned, BREAK, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface CloudSpeechStreamOptions {
 	/** Candidates in attempt order: cloud speech models, optionally followed by local ones. */
@@ -86,19 +87,30 @@ export function createCloudSpeechStream(options: CloudSpeechStreamOptions): TtsS
 	};
 
 	const synthesizeSegment = async (text: string): Promise<TtsAudio | null> => {
-		for (; active < chain.length; active += 1) {
-			const model = chain[active]!;
-			try {
-				return await synthesizeWith(model, text);
-			} catch (error) {
-				if (signal.aborted) return null;
-				const message = error instanceof Error ? error.message : String(error);
-				if (model.api !== "local-inference" && isPermanentSpeechFailure(error)) {
-					options.onPermanentFailure(model);
-					logger.warn("vocalizer: speech model failed permanently", { model: modelLabel(model), error: message });
-				} else {
-					logger.debug("vocalizer: speech candidate failed", { model: modelLabel(model), error: message });
-				}
+		{
+			{
+				const walked = await unfoldAsync(async (): Promise<Returned<TtsAudio | null> | Break | undefined> => {
+					if (!(active < chain.length)) return BREAK;
+					const model = chain[active]!;
+					try {
+						return returning(await synthesizeWith(model, text));
+					} catch (error) {
+						if (signal.aborted) return returning(null);
+						const message = error instanceof Error ? error.message : String(error);
+						if (model.api !== "local-inference" && isPermanentSpeechFailure(error)) {
+							options.onPermanentFailure(model);
+							logger.warn("vocalizer: speech model failed permanently", {
+								model: modelLabel(model),
+								error: message,
+							});
+						} else {
+							logger.debug("vocalizer: speech candidate failed", { model: modelLabel(model), error: message });
+						}
+					}
+
+					active += 1;
+				});
+				if (walked !== undefined && walked !== BREAK) return walked.value;
 			}
 		}
 		logger.warn("vocalizer: every speech model failed; the rest of the utterance is silent", {

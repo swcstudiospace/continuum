@@ -31,6 +31,16 @@ import {
 } from "./helpers";
 
 import { resolvePluginStdioPaths, substitutePluginRoot } from "./substitute-plugin-root";
+import {
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first,
+	firstAsync,
+	forInKeys,
+	returning,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const PROVIDER_ID = "claude-plugins";
 const DISPLAY_NAME = "Claude Code Marketplace";
@@ -122,24 +132,27 @@ async function readMarketplaceRootManifest(root: ClaudePluginRoot): Promise<Clau
 		].map(catalogPath => readFile(catalogPath)),
 	);
 
-	for (const raw of catalogs) {
-		if (raw === null) continue;
-		try {
-			const parsed: unknown = JSON.parse(raw);
-			if (!isRecord(parsed) || !Array.isArray(parsed.plugins)) continue;
-			const entry = parsed.plugins.find(
-				candidate => isRecord(candidate) && candidate.name === root.plugin && candidate.source === "./",
-			);
-			if (!isRecord(entry)) continue;
+	{
+		const walked = first(catalogs, (raw): Returned<ClaudePluginManifest | null> | undefined => {
+			if (raw === null) return;
+			try {
+				const parsed: unknown = JSON.parse(raw);
+				if (!isRecord(parsed) || !Array.isArray(parsed.plugins)) return;
+				const entry = parsed.plugins.find(
+					candidate => isRecord(candidate) && candidate.name === root.plugin && candidate.source === "./",
+				);
+				if (!isRecord(entry)) return;
 
-			if (typeof entry.skills === "string") return { skills: entry.skills };
-			if (Array.isArray(entry.skills)) {
-				return { skills: entry.skills.filter((value): value is string => typeof value === "string") };
+				if (typeof entry.skills === "string") return returning({ skills: entry.skills });
+				if (Array.isArray(entry.skills)) {
+					return returning({ skills: entry.skills.filter((value): value is string => typeof value === "string") });
+				}
+				return returning({});
+			} catch {
+				return;
 			}
-			return {};
-		} catch {
-			continue;
-		}
+		});
+		if (walked) return walked.value;
 	}
 	return null;
 }
@@ -166,27 +179,27 @@ async function resolvePluginDir(root: ClaudePluginRoot, options: ResolvePluginDi
 	const fallbackDir = path.join(root.path, options.fallback);
 	const configured: Array<{ entryPath: string; key: keyof ClaudePluginManifest }> = [];
 
-	for (const manifest of manifests) {
-		if (manifest === null) continue;
-		for (const key of options.manifestKeys) {
+	each(manifests, manifest => {
+		if (manifest === null) return;
+		first(options.manifestKeys, key => {
 			const val = manifest[key];
 			const candidates: string[] = [];
 			if (typeof val === "string") {
 				const trimmed = val.trim();
 				if (trimmed) candidates.push(trimmed);
 			} else if (Array.isArray(val)) {
-				for (const entry of val) {
-					if (typeof entry !== "string") continue;
+				each(val, entry => {
+					if (typeof entry !== "string") return;
 					const trimmed = entry.trim();
 					if (trimmed) candidates.push(trimmed);
-				}
+				});
 			}
 			if (candidates.length > 0) {
 				configured.push(...candidates.map(entryPath => ({ entryPath, key })));
-				break;
+				return BREAK;
 			}
-		}
-	}
+		});
+	});
 
 	if (configured.length === 0) {
 		return { dirs: [fallbackDir], declared: false, warnings: [] };
@@ -199,18 +212,18 @@ async function resolvePluginDir(root: ClaudePluginRoot, options: ResolvePluginDi
 		seen.add(fallbackDir);
 		dirs.push(fallbackDir);
 	}
-	for (const { entryPath, key } of configured) {
+	each(configured, ({ entryPath, key }) => {
 		const resolved = path.resolve(root.path, entryPath);
 		if (!pathIsWithinLexical(root.path, resolved)) {
 			warnings.push(
 				`[claude-plugins] Ignoring ${String(key)} path outside plugin root for ${root.id}: ${entryPath}`,
 			);
-			continue;
+			return;
 		}
-		if (seen.has(resolved)) continue;
+		if (seen.has(resolved)) return;
 		seen.add(resolved);
 		dirs.push(resolved);
-	}
+	});
 
 	return { dirs, declared: true, warnings };
 }
@@ -297,18 +310,18 @@ async function loadSkills(ctx: LoadContext): Promise<LoadResult<Skill>> {
 			return { scanResults: scanResults.map(result => withPluginRoot(result, root.path)), resolveWarnings };
 		}),
 	);
-	for (const { scanResults, resolveWarnings } of results) {
+	each(results, ({ scanResults, resolveWarnings }) => {
 		warnings.push(...resolveWarnings);
 		// Intentionally do NOT prefix skill names with `root.plugin`.
 		// The `plugin:name` format breaks skill:// URL parsing (colons are
 		// ambiguous with port separators) and is unintuitive for callers.
 		// Dedup-by-key in the capability layer already handles name collisions
 		// across providers using priority ordering.
-		for (const result of scanResults) {
+		each(scanResults, result => {
 			items.push(...result.items);
 			if (result.warnings) warnings.push(...result.warnings);
-		}
-	}
+		});
+	});
 	return { items, warnings };
 }
 
@@ -468,59 +481,65 @@ function extractServerMap(obj: Record<string, unknown>): Record<string, unknown>
  */
 async function resolvePluginMCPConfig(root: ClaudePluginRoot): Promise<ResolvedMCPConfig> {
 	const fallback = path.join(root.path, ".mcp.json");
-	for (const manifestDir of [".omp-plugin", ".claude-plugin"]) {
-		const manifestPath = path.join(root.path, manifestDir, "plugin.json");
-		const raw = await readFile(manifestPath);
-		if (raw === null) continue;
+	{
+		const walked1 = await firstAsync(
+			[".omp-plugin", ".claude-plugin"],
+			async (manifestDir): Promise<Returned<ResolvedMCPConfig> | undefined> => {
+				const manifestPath = path.join(root.path, manifestDir, "plugin.json");
+				const raw = await readFile(manifestPath);
+				if (raw === null) return;
 
-		let parsed: unknown;
-		try {
-			parsed = JSON.parse(raw);
-		} catch {
-			continue;
-		}
-		if (!isRecord(parsed)) continue;
-		const pointer = parsed.mcpServers;
+				let parsed: unknown;
+				try {
+					parsed = JSON.parse(raw);
+				} catch {
+					return;
+				}
+				if (!isRecord(parsed)) return;
+				const pointer = parsed.mcpServers;
 
-		// Inline object form: the manifest value is the server map itself, rooted
-		// at the plugin directory (Claude's ${CLAUDE_PLUGIN_ROOT} base).
-		if (isRecord(pointer)) {
-			return {
-				path: null,
-				inlineServers: pointer,
-				sourcePath: manifestPath,
-				baseDir: root.path,
-				declared: true,
-				warnings: [],
-			};
-		}
+				// Inline object form: the manifest value is the server map itself, rooted
+				// at the plugin directory (Claude's ${CLAUDE_PLUGIN_ROOT} base).
+				if (isRecord(pointer)) {
+					return returning({
+						path: null,
+						inlineServers: pointer,
+						sourcePath: manifestPath,
+						baseDir: root.path,
+						declared: true,
+						warnings: [],
+					});
+				}
 
-		// File-pointer form: resolve the named config file within the plugin root.
-		if (typeof pointer === "string") {
-			const configured = pointer.trim();
-			if (configured.length === 0) continue;
-			const resolved = path.resolve(root.path, configured);
-			if (!pathIsWithinLexical(root.path, resolved)) {
-				return {
-					path: null,
-					inlineServers: null,
-					sourcePath: manifestPath,
-					baseDir: root.path,
-					declared: true,
-					warnings: [
-						`[claude-plugins] Ignoring mcpServers path outside plugin root for ${root.id}: ${configured}`,
-					],
-				};
-			}
-			return {
-				path: resolved,
-				inlineServers: null,
-				sourcePath: resolved,
-				baseDir: path.dirname(resolved),
-				declared: true,
-				warnings: [],
-			};
-		}
+				// File-pointer form: resolve the named config file within the plugin root.
+				if (typeof pointer === "string") {
+					const configured = pointer.trim();
+					if (configured.length === 0) return;
+					const resolved = path.resolve(root.path, configured);
+					if (!pathIsWithinLexical(root.path, resolved)) {
+						return returning({
+							path: null,
+							inlineServers: null,
+							sourcePath: manifestPath,
+							baseDir: root.path,
+							declared: true,
+							warnings: [
+								`[claude-plugins] Ignoring mcpServers path outside plugin root for ${root.id}: ${configured}`,
+							],
+						});
+					}
+					return returning({
+						path: resolved,
+						inlineServers: null,
+						sourcePath: resolved,
+						baseDir: path.dirname(resolved),
+						declared: true,
+						warnings: [],
+					});
+				}
+			},
+		);
+		if (walked1) return walked1.value;
 	}
 
 	return {
@@ -553,7 +572,7 @@ async function resolveMarketplaceEnv(
 	// mutate the prototype chain (it would silently vanish before spawn).
 	const resolved: Record<string, string> = Object.create(null);
 	const literalKeys: string[] = [];
-	for (const [key, rawValue] of Object.entries(env)) {
+	each(Object.entries(env), ([key, rawValue]) => {
 		// Feed the reserved plugin-root names through extraEnv: expansion then
 		// cannot consume an ambient CLAUDE_PLUGIN_ROOT/OMP_PLUGIN_ROOT, and
 		// the registered root inserted as the value is never re-scanned
@@ -564,7 +583,7 @@ async function resolveMarketplaceEnv(
 		}) as string;
 		if (final !== rawValue) literalKeys.push(key);
 		resolved[key] = final;
-	}
+	});
 	return { env: resolved, literalKeys };
 }
 
@@ -575,7 +594,7 @@ async function loadMCPServers(ctx: LoadContext): Promise<LoadResult<MCPServer>> 
 	const { roots, warnings: rootWarnings } = await allowedRoots(ctx, "mcp");
 	warnings.push(...rootWarnings);
 
-	for (const root of roots) {
+	await eachAsync(roots, async root => {
 		const resolved = await resolvePluginMCPConfig(root);
 		warnings.push(...resolved.warnings);
 
@@ -593,7 +612,7 @@ async function loadMCPServers(ctx: LoadContext): Promise<LoadResult<MCPServer>> 
 					warnings.push(warning);
 					logger.warn(warning);
 				}
-				continue;
+				return;
 			}
 
 			let parsed: unknown;
@@ -602,22 +621,22 @@ async function loadMCPServers(ctx: LoadContext): Promise<LoadResult<MCPServer>> 
 			} catch {
 				warnings.push(`[claude-plugins] Invalid JSON in ${resolved.path}`);
 				logger.warn(`[claude-plugins] Invalid JSON in ${resolved.path}`);
-				continue;
+				return;
 			}
 			// Two file shapes are supported:
 			//   nested: { "mcpServers": { name: cfg, ... } }   (OMP/Claude Code project shape)
 			//   flat:   { name: cfg, ... }                      (Claude marketplace plugin shape)
-			if (!isRecord(parsed)) continue;
+			if (!isRecord(parsed)) return;
 			servers = extractServerMap(parsed);
 		} else {
-			continue;
+			return;
 		}
-		if (servers === null) continue;
+		if (servers === null) return;
 
 		const { sourcePath, baseDir } = resolved;
-		for (const serverName in servers) {
+		await eachAsync(forInKeys(servers), async serverName => {
 			const serverCfg = servers[serverName];
-			if (!serverCfg || typeof serverCfg !== "object" || Array.isArray(serverCfg)) continue;
+			if (!serverCfg || typeof serverCfg !== "object" || Array.isArray(serverCfg)) return;
 			const raw = serverCfg as {
 				enabled?: boolean;
 				timeout?: number;
@@ -638,7 +657,7 @@ async function loadMCPServers(ctx: LoadContext): Promise<LoadResult<MCPServer>> 
 				warnings.push(
 					`[claude-plugins] Skipping MCP server "${serverName}" in ${sourcePath}: missing command or url`,
 				);
-				continue;
+				return;
 			}
 			const namespacedName = root.plugin ? `${root.plugin}:${serverName}` : serverName;
 			const substitutedCommand =
@@ -653,7 +672,7 @@ async function loadMCPServers(ctx: LoadContext): Promise<LoadResult<MCPServer>> 
 			// server, not just this entry.
 			if (raw.env !== undefined && !isStringRecord(raw.env)) {
 				warnings.push(`[claude-plugins] Skipping MCP server "${serverName}" in ${sourcePath}: malformed env`);
-				continue;
+				return;
 			}
 			// Claude Code reads `timeout` as milliseconds and treats values below
 			// 1000 as invalid, falling back to defaults. Marketplace manifests
@@ -692,8 +711,8 @@ async function loadMCPServers(ctx: LoadContext): Promise<LoadResult<MCPServer>> 
 				_source: createSourceMeta(PROVIDER_ID, sourcePath, root.scope, root.origin),
 			};
 			items.push(server);
-		}
-	}
+		});
+	});
 
 	return { items, warnings };
 }

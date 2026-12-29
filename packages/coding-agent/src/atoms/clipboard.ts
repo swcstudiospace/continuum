@@ -4,6 +4,7 @@ import { parseHtmlFragment, type TurndownNode } from "@oh-my-pi/pi-utils/turndow
 import { flattenRichText, type RichText, type RichTextNode, type RichTextPart } from "@oh-my-pi/pi-wire";
 import { richTextToPlainCopy } from "./format";
 import { stripAtomRefs } from "./transform";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export const OMP_RICHTEXT_MIME = "application/x-omp-richtext";
 export const OMP_RICHTEXT_UTI = "sh.omp.richtext";
@@ -193,17 +194,17 @@ export function encodeRichTextClipboard(
 	const nested = new Set<number>();
 	const emitted = new Set<number>();
 	function collectMedia(value: RichText): void {
-		for (const part of flattenRichText(value)) {
-			if (typeof part === "string") continue;
+		each(flattenRichText(value), part => {
+			if (typeof part === "string") return;
 			if (part.type === "paste") collectMedia(part.content);
 			else if (part.type === "image" || part.type === "video") nested.add(part.n);
-		}
+		});
 	}
-	for (const part of parts) {
+	each(parts, part => {
 		if (typeof part === "string") {
 			text += part;
 			html += htmlText(part);
-			continue;
+			return;
 		}
 		const attribute = `${DATA_ATOM}="${escapeXmlAttribute(JSON.stringify(part))}"`;
 		if (part.type === "image" || part.type === "video") {
@@ -211,7 +212,7 @@ export function encodeRichTextClipboard(
 			if (canEncodeImage(image)) {
 				emitted.add(part.n);
 				html += `<img src="data:${image.mimeType};base64,${image.data}" ${attribute} alt="">`;
-				continue;
+				return;
 			}
 		} else if (part.type === "paste" && images?.length) {
 			collectMedia(part.content);
@@ -219,14 +220,14 @@ export function encodeRichTextClipboard(
 		const plain = richTextToPlainCopy(part);
 		text += plain;
 		html += `<span ${attribute}>${htmlText(plain)}</span>`;
-	}
+	});
 	// A collapsed paste keeps its own formatted fallback, but still carries nested media bytes.
-	for (const n of nested) {
-		if (emitted.has(n)) continue;
+	each(nested, n => {
+		if (emitted.has(n)) return;
 		const image = images?.[n - 1];
 		if (canEncodeImage(image))
 			html += `<img ${DATA_IMAGE}="${n}" hidden src="data:${image.mimeType};base64,${image.data}" alt="">`;
-	}
+	});
 	return { text, html: `${html}</div>`, richtextJson: JSON.stringify({ v: 1, parts }) };
 }
 
@@ -275,7 +276,19 @@ export function decodeRichTextClipboardHtml(html: string): DecodedRichTextClipbo
 			return;
 		}
 		if (node.nodeName === "BR") parts.push("\n");
-		else for (let i = 0; i < node.childNodes.length; i++) collect(node.childNodes[i]!, depth + 1);
+		else {
+			let cursor = 0;
+			const spin = (i: number, budget: number): Break | undefined => {
+				if (!(i < node.childNodes.length)) return BREAK;
+				collect(node.childNodes[i]!, depth + 1);
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
+		}
 	}
 	collect(root, 0);
 	if (!structured || malformed) return undefined;
@@ -283,14 +296,14 @@ export function decodeRichTextClipboardHtml(html: string): DecodedRichTextClipbo
 	const images: (ImageContent | undefined)[] = [];
 	if (embedded.size) {
 		const addReferenced = (list: readonly RichTextPart[]) => {
-			for (const part of list) {
-				if (typeof part === "string") continue;
+			each(list, part => {
+				if (typeof part === "string") return;
 				if (part.type === "paste") addReferenced(flattenRichText(part.content));
 				else if (part.type === "image" || part.type === "video") {
 					const image = embedded.get(part.n);
 					if (image) images[part.n - 1] = image;
 				}
-			}
+			});
 		};
 		addReferenced(richText);
 	}

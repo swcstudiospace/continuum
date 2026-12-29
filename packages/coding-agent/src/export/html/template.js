@@ -63,20 +63,24 @@
       const toolCallMap = new Map();
       const labelMap = new Map();
 
+      // Calls `step` until it returns false, on a flat stack however many calls that takes.
+      function repeatWhile(step) {
+        Array.from({ [Symbol.iterator]: () => ({ next: () => ({ done: !step(), value: 0 }) }) });
+      }
+
       function indexSession() {
         byId.clear();
         toolCallMap.clear();
         labelMap.clear();
-        for (const entry of entries) {
+        entries.forEach(entry => {
           byId.set(entry.id, entry);
           if (entry.type === 'label' && entry.targetId && entry.label) {
             labelMap.set(entry.targetId, entry.label);
           }
-          if (entry.type !== 'message' || entry.message.role !== 'assistant') continue;
+          if (entry.type !== 'message' || entry.message.role !== 'assistant') return;
           const content = entry.message.content;
-          if (!Array.isArray(content)) continue;
-          for (let blockIndex = 0; blockIndex < content.length; blockIndex++) {
-            const block = content[blockIndex];
+          if (!Array.isArray(content)) return;
+          content.forEach((block, blockIndex) => {
             if (block.type === 'toolCall') {
               toolCallMap.set(block.id, {
                 name: block.name,
@@ -85,8 +89,8 @@
                 blockIndex,
               });
             }
-          }
-        }
+          });
+        });
       }
       indexSession();
 
@@ -103,16 +107,16 @@
         const roots = [];
 
         // Create nodes
-        for (const entry of entries) {
+        entries.forEach(entry => {
           nodeMap.set(entry.id, { 
             entry, 
             children: [],
             label: labelMap.get(entry.id)
           });
-        }
+        });
 
         // Build parent-child relationships
-        for (const entry of entries) {
+        entries.forEach(entry => {
           const node = nodeMap.get(entry.id);
           if (entry.parentId === null || entry.parentId === undefined || entry.parentId === entry.id) {
             roots.push(node);
@@ -124,20 +128,20 @@
               roots.push(node);
             }
           }
-        }
+        });
 
         // Sort children by timestamp. Use an explicit stack so valid, deep
         // conversation chains do not exhaust the browser call stack.
         const sortStack = [...roots];
-        while (sortStack.length > 0) {
+        repeatWhile(() => {
           const node = sortStack.pop();
+          if (!node) return false;
           node.children.sort((a, b) =>
             new Date(a.entry.timestamp).getTime() - new Date(b.entry.timestamp).getTime()
           );
-          for (let i = node.children.length - 1; i >= 0; i--) {
-            sortStack.push(node.children[i]);
-          }
-        }
+          node.children.slice().reverse().forEach(child => sortStack.push(child));
+          return true;
+        });
 
         return roots;
       }
@@ -148,14 +152,16 @@
       function buildActivePathIds(targetId) {
         const ids = new Set();
         let current = byId.get(targetId);
-        while (current) {
+        repeatWhile(() => {
+          if (!current) return false;
           ids.add(current.id);
           // Stop if no parent or self-referencing (root)
           if (!current.parentId || current.parentId === current.id) {
-            break;
+            return false;
           }
           current = byId.get(current.parentId);
-        }
+          return true;
+        });
         return ids;
       }
 
@@ -165,15 +171,17 @@
       function getPath(targetId) {
         const path = [];
         let current = byId.get(targetId);
-        while (current) {
-          path.unshift(current);
+        repeatWhile(() => {
+          if (!current) return false;
+          path.push(current);
           // Stop if no parent or self-referencing (root)
           if (!current.parentId || current.parentId === current.id) {
-            break;
+            return false;
           }
           current = byId.get(current.parentId);
-        }
-        return path;
+          return true;
+        });
+        return path.reverse();
       }
 
       /**
@@ -191,21 +199,17 @@
         const containsActive = new Map();
         const allNodes = [];
         const activeStack = [...roots];
-        while (activeStack.length > 0) {
+        repeatWhile(() => {
           const node = activeStack.pop();
+          if (!node) return false;
           allNodes.push(node);
-          for (let i = node.children.length - 1; i >= 0; i--) {
-            activeStack.push(node.children[i]);
-          }
-        }
-        for (let i = allNodes.length - 1; i >= 0; i--) {
-          const node = allNodes[i];
-          let has = activePathIds.has(node.entry.id);
-          for (const child of node.children) {
-            if (containsActive.get(child)) has = true;
-          }
+          node.children.slice().reverse().forEach(child => activeStack.push(child));
+          return true;
+        });
+        allNodes.reduceRight((_, node) => {
+          const has = activePathIds.has(node.entry.id) || node.children.some(child => containsActive.get(child));
           containsActive.set(node, has);
-        }
+        }, undefined);
 
         // Stack: [node, indent, showConnector, isLast, gutters, isVirtualRootChild]
         const stack = [];
@@ -214,12 +218,12 @@
         const orderedRoots = [...roots].sort((a, b) => 
           Number(containsActive.get(b)) - Number(containsActive.get(a))
         );
-        for (let i = orderedRoots.length - 1; i >= 0; i--) {
-          const isLast = i === orderedRoots.length - 1;
-          stack.push([orderedRoots[i], multipleRoots ? 1 : 0, multipleRoots, isLast, [], multipleRoots]);
-        }
+        orderedRoots.slice().reverse().forEach((root, index) => {
+          stack.push([root, multipleRoots ? 1 : 0, multipleRoots, index === 0, [], multipleRoots]);
+        });
 
-        while (stack.length > 0) {
+        repeatWhile(() => {
+          if (stack.length === 0) return false;
           const [node, indent, showConnector, isLast, gutters, isVirtualRootChild] = stack.pop();
 
           result.push({ node, indent, showConnector, isLast, gutters, isVirtualRootChild, multipleRoots });
@@ -246,11 +250,11 @@
             : gutters;
 
           // Add children in reverse order for stack
-          for (let i = orderedChildren.length - 1; i >= 0; i--) {
-            const childIsLast = i === orderedChildren.length - 1;
-            stack.push([orderedChildren[i], childIndent, multipleChildren, childIsLast, childGutters, false]);
-          }
-        }
+          orderedChildren.slice().reverse().forEach((child, index) => {
+            stack.push([child, childIndent, multipleChildren, index === 0, childGutters, false]);
+          });
+          return true;
+        });
 
         return result;
       }
@@ -265,8 +269,7 @@
         const connectorPosition = connector ? displayIndent - 1 : -1;
 
         const totalChars = displayIndent * 3;
-        const prefixChars = [];
-        for (let i = 0; i < totalChars; i++) {
+        const prefixChars = Array.from({ length: totalChars }, (_, i) => {
           const level = Math.floor(i / 3);
           const posInLevel = i % 3;
 
@@ -274,19 +277,14 @@
           if (gutter) {
             // Standard tree semantics: `│` only while more siblings continue
             // below (`show`), space below a `└─`.
-            prefixChars.push(posInLevel === 0 && gutter.show ? '│' : ' ');
-          } else if (connector && level === connectorPosition) {
-            if (posInLevel === 0) {
-              prefixChars.push(isLast ? '└' : '├');
-            } else if (posInLevel === 1) {
-              prefixChars.push('─');
-            } else {
-              prefixChars.push(' ');
-            }
-          } else {
-            prefixChars.push(' ');
+            return posInLevel === 0 && gutter.show ? '│' : ' ';
           }
-        }
+          if (connector && level === connectorPosition) {
+            if (posInLevel === 0) return isLast ? '└' : '├';
+            if (posInLevel === 1) return '─';
+          }
+          return ' ';
+        });
         return prefixChars.join('');
       }
 
@@ -300,11 +298,7 @@
       function hasTextContent(content) {
         if (typeof content === 'string') return Boolean(canonicalizeMessage(content));
         if (Array.isArray(content)) {
-          for (const c of content) {
-            if (c.type === 'text' && c.text) {
-              if (canonicalizeMessage(c.text)) return true;
-            }
-          }
+          return content.some(c => c.type === 'text' && c.text && canonicalizeMessage(c.text));
         }
         return false;
       }
@@ -483,13 +477,7 @@
       function canonicalizeMessage(text) {
         if (!text) return '';
         const trimmed = text.trim();
-        for (let i = 0; i < trimmed.length; i++) {
-          const code = trimmed.charCodeAt(i);
-          if (code !== 0x2e && code !== 0x2026 && code !== 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) {
-            return trimmed;
-          }
-        }
-        return '';
+        return /[^.\u2026 \t\n\r]/.test(trimmed) ? trimmed : '';
       }
 
       /**
@@ -590,15 +578,13 @@
         if (!Array.isArray(content)) return null;
 
         let sawToolCall = false;
-        let hasTextAfterToolCall = false;
-        for (const block of content) {
+        const hasTextAfterToolCall = content.some(block => {
           if (block.type === 'toolCall') {
             sawToolCall = true;
-          } else if (sawToolCall && block.type === 'text' && block.text && canonicalizeMessage(block.text)) {
-            hasTextAfterToolCall = true;
-            break;
+            return false;
           }
-        }
+          return sawToolCall && block.type === 'text' && block.text && canonicalizeMessage(block.text);
+        });
         if (!hasTextAfterToolCall) return null;
 
         const rows = [];
@@ -622,8 +608,7 @@
           isFirstAssistantRow = false;
         };
 
-        for (let blockIndex = 0; blockIndex < content.length; blockIndex++) {
-          const block = content[blockIndex];
+        content.forEach((block, blockIndex) => {
           if (block.type === 'text' && block.text) {
             if (textBlockIndex === null && canonicalizeMessage(block.text)) textBlockIndex = blockIndex;
             text += block.text;
@@ -631,7 +616,7 @@
             flushText();
             if (!includeTools) {
               navigationId = entry.id;
-              continue;
+              return;
             }
             const anchorId = assistantBlockDomId(entry.id, blockIndex, sessionContext);
             const resultNode = toolResultNodes.get(block.id);
@@ -654,7 +639,7 @@
               });
             }
           }
-        }
+        });
         flushText();
 
         return rows;
@@ -663,32 +648,32 @@
       function projectSidebarRows(filteredNodes, includeTools = true) {
         const toolResultNodes = new Map();
         if (includeTools) {
-          for (const flatNode of filteredNodes) {
+          filteredNodes.forEach(flatNode => {
             const entry = flatNode.node.entry;
             if (entry.type === 'message' && entry.message.role === 'toolResult' && entry.message.toolCallId) {
               toolResultNodes.set(entry.message.toolCallId, flatNode);
             }
-          }
+          });
         }
 
         const projectedByAssistantId = new Map();
         const claimedToolResultIds = new Set();
-        for (const flatNode of filteredNodes) {
+        filteredNodes.forEach(flatNode => {
           const rows = buildInterleavedAssistantRows(flatNode, toolResultNodes, includeTools);
-          if (!rows) continue;
+          if (!rows) return;
           projectedByAssistantId.set(flatNode.node.entry.id, rows);
-          for (const row of rows) {
+          rows.forEach(row => {
             const entry = row.flatNode.node.entry;
             if (entry.type === 'message' && entry.message.role === 'toolResult') {
               claimedToolResultIds.add(entry.id);
             }
-          }
-        }
+          });
+        });
 
         const rows = [];
-        for (const flatNode of filteredNodes) {
+        filteredNodes.forEach(flatNode => {
           const entry = flatNode.node.entry;
-          if (!includeTools && entry.type === 'message' && entry.message.role === 'toolResult') continue;
+          if (!includeTools && entry.type === 'message' && entry.message.role === 'toolResult') return;
           const projected = projectedByAssistantId.get(entry.id);
           if (projected) {
             rows.push(...projected);
@@ -700,7 +685,7 @@
             }
             rows.push({ flatNode, anchorId, navigationId: entry.id });
           }
-        }
+        });
         return rows;
       }
 
@@ -740,8 +725,7 @@
         if (!treeRendered) {
           container.innerHTML = '';
 
-          for (let rowIndex = 0; rowIndex < sidebarRows.length; rowIndex++) {
-            const row = sidebarRows[rowIndex];
+          sidebarRows.forEach((row, rowIndex) => {
             const flatNode = row.flatNode;
             const entry = flatNode.node.entry;
             const pathId = row.navigationId || entry.id;
@@ -786,16 +770,15 @@
             div.addEventListener('click', () => navigateTo(row.navigationId || entry.id, 'target', null, row.anchorId));
 
             container.appendChild(div);
-          }
+          });
 
           treeRendered = true;
         } else {
           // Just update markers and classes
           const nodes = container.querySelectorAll('.tree-node');
-          for (let rowIndex = 0; rowIndex < nodes.length; rowIndex++) {
-            const node = nodes[rowIndex];
+          nodes.forEach((node, rowIndex) => {
             const row = sidebarRows[rowIndex];
-            if (!row) continue;
+            if (!row) return;
             const id = node.dataset.id;
             const isOnPath = isSidebarRowOnPath(row, rowIndex);
             const isTarget = currentTargetAnchorId
@@ -809,7 +792,7 @@
             if (marker) {
               marker.textContent = isOnPath ? '•' : ' ';
             }
-          }
+          });
         }
 
         document.getElementById('tree-status').textContent = `${sidebarRows.length} / ${allSidebarRows.length} rows`;
@@ -854,14 +837,10 @@
       }
 
       function findToolResult(toolCallId, entryList) {
-        for (const entry of entryList) {
-          if (entry.type === 'message' && entry.message.role === 'toolResult') {
-            if (entry.message.toolCallId === toolCallId) {
-              return entry.message;
-            }
-          }
-        }
-        return null;
+        const found = entryList.find(
+          entry => entry.type === 'message' && entry.message.role === 'toolResult' && entry.message.toolCallId === toolCallId,
+        );
+        return found ? found.message : null;
       }
 
       function formatExpandableOutput(text, maxLines, lang) {
@@ -900,22 +879,17 @@
         if (remaining > 0) {
           let out = '<div class="tool-output expandable" onclick="this.classList.toggle(\'expanded\')">';
           out += '<div class="output-preview">';
-          for (const line of displayLines) {
-            out += `<div>${escapeHtml(replaceTabs(line))}</div>`;
-          }
+          const toRow = line => `<div>${escapeHtml(replaceTabs(line))}</div>`;
+          out += displayLines.map(toRow).join('');
           out += `<div class="expand-hint">... (${remaining} more lines)</div></div>`;
           out += '<div class="output-full">';
-          for (const line of lines) {
-            out += `<div>${escapeHtml(replaceTabs(line))}</div>`;
-          }
+          out += lines.map(toRow).join('');
           out += '</div></div>';
           return out;
         }
 
         let out = '<div class="tool-output">';
-        for (const line of displayLines) {
-          out += `<div>${escapeHtml(replaceTabs(line))}</div>`;
-        }
+        out += displayLines.map(line => `<div>${escapeHtml(replaceTabs(line))}</div>`).join('');
         out += '</div>';
         return out;
       }
@@ -986,7 +960,7 @@
         list.replaceChildren();
         const sessions = [['', { agentId: 'Main session', entries: data.entries }], ...Object.entries(subSessions || {})];
         document.getElementById('session-count').textContent = sessions.length;
-        for (const [key, session] of sessions) {
+        sessions.forEach(([key, session]) => {
           const link = document.createElement('a');
           link.className = 'session-link';
           link.href = sessionUrl(key).href;
@@ -1008,7 +982,7 @@
             closeSidebar();
           });
           list.appendChild(link);
-        }
+        });
       }
 
       function switchSession(key, targetId = null, requestedLeafId = null) {
@@ -1141,14 +1115,14 @@
         let text = content;
         if (Array.isArray(content)) {
           const textBlocks = [];
-          for (const block of content) {
+          content.forEach(block => {
             if (block.type === 'image') {
               const src = escapeDoubleQuotedAttribute(`data:${block.mimeType};base64,${block.data}`);
               images += `<img src="${src}" class="message-image" />`;
             } else if (block.type === 'text') {
               textBlocks.push(block.text);
             }
-          }
+          });
           text = textBlocks.join('\n');
         }
 
@@ -1189,8 +1163,7 @@
             let html = `<div class="assistant-message" id="${entryId}">${copyBtnHtml}${tsHtml}`;
 
             // Walk message.content once. Do not bucket blocks by type.
-            for (let blockIndex = 0; blockIndex < msg.content.length; blockIndex++) {
-              const block = msg.content[blockIndex];
+            msg.content.forEach((block, blockIndex) => {
               const blockId = assistantBlockDomId(entry.id, blockIndex, sctx);
               // Narration is prose for the user that the provider returned as thinking.
               const answerText = block.type === 'text' ? block.text : block.type === 'thinking' && block.narration ? block.thinking : undefined;
@@ -1201,7 +1174,7 @@
                 }
               } else if (block.type === 'thinking') {
                 const thinking = canonicalizeMessage(block.thinking);
-                if (!thinking) continue;
+                if (!thinking) return;
                 html += `<div class="thinking-block" id="${blockId}">
                   <div class="thinking-text">${escapeHtml(thinking)}</div>
                   <div class="thinking-collapsed">Thinking ...</div>
@@ -1211,7 +1184,7 @@
               } else if (block.type === 'toolCall') {
                 html += renderToolCall(block, sctx, blockId);
               }
-            }
+            });
 
             if (msg.stopReason === 'aborted') {
               html += '<div class="error-text">Aborted</div>';
@@ -1309,7 +1282,7 @@
         const cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
         const models = new Set();
 
-        for (const entry of entryList) {
+        entryList.forEach(entry => {
           if (entry.type === 'message') {
             const msg = entry.message;
             if (msg.role === 'user') userMessages++;
@@ -1339,7 +1312,7 @@
           } else if (entry.type === 'custom_message') {
             customMessages++;
           }
-        }
+        });
 
         return { userMessages, developerMessages, assistantMessages, toolResults, customMessages, compactions, branchSummaries, toolCalls, tokens, cost, models: Array.from(models) };
       }
@@ -1450,12 +1423,12 @@
         const fragment = document.createDocumentFragment();
 
         const renderContext = sessionContext;
-        for (const entry of path) {
+        path.forEach(entry => {
           const node = renderEntryToNode(entry, sessionContext);
           if (node) {
             fragment.appendChild(node);
           }
-        }
+        });
 
         messagesEl.innerHTML = '';
         messagesEl.appendChild(fragment);
@@ -1822,10 +1795,7 @@
       } else {
         const base64 = document.getElementById('session-data').textContent;
         const binary = atob(base64);
-        const bytes = new Uint8Array(binary.length);
-        for (let i = 0; i < binary.length; i++) {
-          bytes[i] = binary.charCodeAt(i);
-        }
+        const bytes = Uint8Array.from(binary, char => char.charCodeAt(0));
         bootSession(JSON.parse(new TextDecoder('utf-8').decode(bytes)));
       }
     })();

@@ -17,6 +17,16 @@ import {
 	type SpeechFrame,
 	type SpeechUnitParams,
 } from "./speech-frames";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const SPEECH_POLICY: UnitPolicy = {
 	hold: "leases",
@@ -62,7 +72,12 @@ interface Route {
 function isStringRecord(value: unknown): value is Record<string, string> {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
 	const record = value as Record<string, unknown>;
-	for (const key in record) if (typeof record[key] !== "string") return false;
+	{
+		const walked = first(forInKeys(record), (key): Returned<boolean> | undefined => {
+			if (typeof record[key] !== "string") return returning(false);
+		});
+		if (walked) return walked.value;
+	}
 	return true;
 }
 
@@ -119,10 +134,16 @@ class SpeechUnit implements ModuleUnit {
 		child.onStderr(chunk => {
 			stderrTail += stderrDecoder.decode(chunk, { stream: true });
 			let newline = stderrTail.indexOf("\n");
-			while (newline !== -1) {
-				this.#logLine(stderrTail.slice(0, newline));
-				stderrTail = stderrTail.slice(newline + 1);
-				newline = stderrTail.indexOf("\n");
+			{
+				const spin = (budget: number): Break | undefined => {
+					if (!(newline !== -1)) return BREAK;
+					this.#logLine(stderrTail.slice(0, newline));
+					stderrTail = stderrTail.slice(newline + 1);
+					newline = stderrTail.indexOf("\n");
+
+					return budget === 0 ? undefined : spin(budget - 1);
+				};
+				unfold(() => spin(64));
 			}
 			if (stderrTail.length > MAX_STDERR_LINE) {
 				this.#logLine(stderrTail);
@@ -135,7 +156,9 @@ class SpeechUnit implements ModuleUnit {
 			this.#childWriter.close();
 			this.#routes.clear();
 			// Closing the tunnels is the failure signal: clients fail every request and stream on it.
-			for (const state of Array.from(this.#tunnels)) state.tunnel.close();
+			each(Array.from(this.#tunnels), state => {
+				state.tunnel.close();
+			});
 			this.#tunnels.clear();
 			const reason =
 				this.#stopReason ??
@@ -223,14 +246,14 @@ class SpeechUnit implements ModuleUnit {
 	#tunnelClosed(state: TunnelState): void {
 		this.#tunnels.delete(state);
 		state.writer.close();
-		for (const workerId of state.ids) {
+		each(state.ids, workerId => {
 			const route = this.#routes.get(workerId);
-			if (!route) continue;
+			if (!route) return;
 			this.#routes.delete(workerId);
 			if (route.stream && !this.#gone) {
 				this.#childWriter.write(encodeFrame({ type: this.#cancelType, id: workerId }));
 			}
-		}
+		});
 		state.ids.clear();
 	}
 

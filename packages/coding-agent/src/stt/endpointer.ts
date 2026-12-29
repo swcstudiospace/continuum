@@ -22,6 +22,8 @@
  */
 
 /** A finished utterance reported by a {@link SpeechDetector}. */
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 export interface DetectedSpeech {
 	/** Absolute index of the first sample, counted from the detector's first input. */
 	start: number;
@@ -190,11 +192,24 @@ export class StreamEndpointer {
 		this.#onset = -1;
 		if (this.#heardSpeech) return events;
 		const end = this.#base + this.#audio.length;
-		for (let from = this.#base; from < end; from += this.#fallbackWindow) {
-			const audio = this.#slice(from, Math.min(end, from + this.#fallbackWindow));
-			let energy = 0;
-			for (const sample of audio) energy += sample * sample;
-			if (Math.sqrt(energy / audio.length) >= this.#cfg.fallbackMinRms) events.push({ kind: "segment", audio });
+		{
+			let cursor = this.#base;
+			const spin = (from: number, budget: number): Break | undefined => {
+				if (!(from < end)) return BREAK;
+				const audio = this.#slice(from, Math.min(end, from + this.#fallbackWindow));
+				let energy = 0;
+				each(audio, sample => {
+					energy += sample * sample;
+				});
+				if (Math.sqrt(energy / audio.length) >= this.#cfg.fallbackMinRms) events.push({ kind: "segment", audio });
+
+				if (budget === 0) {
+					cursor = from + this.#fallbackWindow;
+					return;
+				}
+				return spin(from + this.#fallbackWindow, budget - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 		this.#committedEnd = end;
 		this.#release(end);
@@ -204,17 +219,23 @@ export class StreamEndpointer {
 	/** Commit every utterance the detector finished, padded and clipped to unreleased audio. */
 	#drain(events: EndpointerEvent[]): void {
 		const end = this.#base + this.#audio.length;
-		while (!this.#detector.isEmpty()) {
-			const speech = this.#detector.front(false);
-			this.#detector.pop();
-			const from = Math.max(this.#committedEnd, this.#base, speech.start - this.#preRoll);
-			const to = Math.min(end, speech.start + speech.samples.length + this.#tail);
-			if (to <= from) continue;
-			events.push({ kind: "segment", audio: this.#slice(from, to) });
-			this.#committedEnd = to;
-			this.#onset = -1;
-			this.#slowPartials = 0;
-			this.#heardSpeech = true;
+		{
+			const spin2 = (budget2: number): Break | undefined => {
+				if (this.#detector.isEmpty()) return BREAK;
+				const speech = this.#detector.front(false);
+				this.#detector.pop();
+				const from = Math.max(this.#committedEnd, this.#base, speech.start - this.#preRoll);
+				const to = Math.min(end, speech.start + speech.samples.length + this.#tail);
+				if (to <= from) return budget2 === 0 ? undefined : spin2(budget2 - 1);
+				events.push({ kind: "segment", audio: this.#slice(from, to) });
+				this.#committedEnd = to;
+				this.#onset = -1;
+				this.#slowPartials = 0;
+				this.#heardSpeech = true;
+
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
 		}
 		this.#release(this.#committedEnd);
 	}

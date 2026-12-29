@@ -38,6 +38,17 @@ import { normalizeToolNames } from "../tools/builtin-names";
 
 import { realpathIfExists, resolveContainedPath } from "./contained-path";
 import { buildPluginDirRoot } from "./plugin-dir-roots";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	firstAsync,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Project config directory of each config source.
@@ -499,14 +510,14 @@ export async function scanSkillsFromDir(
 			work.push(loadSkill(selfSkillPath));
 		}
 	}
-	for (const entry of entries) {
-		if (entry.name.startsWith(".")) continue;
-		if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+	each(entries, entry => {
+		if (entry.name.startsWith(".")) return;
+		if (!entry.isDirectory() && !entry.isSymbolicLink()) return;
 		const skillPath = path.join(dir, entry.name, "SKILL.md");
 		if (fs.existsSync(skillPath)) {
 			work.push(loadSkill(skillPath));
 		}
-	}
+	});
 	await Promise.all(work);
 
 	// Deterministic ordering: async file reads complete nondeterministically, so sort after loading.
@@ -559,9 +570,9 @@ export function expandEnvVarsDeep<T>(obj: T, extraEnv?: Record<string, string>):
 	}
 	if (obj !== null && typeof obj === "object") {
 		const result: Record<string, unknown> = {};
-		for (const [key, value] of Object.entries(obj)) {
+		each(Object.entries(obj), ([key, value]) => {
 			result[key] = expandEnvVarsDeep(value, extraEnv);
-		}
+		});
 		return result as T;
 	}
 	return obj;
@@ -675,10 +686,10 @@ export async function loadFilesFromDir<T>(
 		}),
 	);
 
-	for (const { filePath, content } of fileResults) {
+	each(fileResults, ({ filePath, content }) => {
 		if (content === null) {
 			warnings.push(`Failed to read file: ${filePath}`);
-			continue;
+			return;
 		}
 
 		const name = path.basename(filePath);
@@ -692,7 +703,7 @@ export async function loadFilesFromDir<T>(
 		} catch (err) {
 			warnings.push(`Failed to parse ${filePath}: ${err}`);
 		}
-	}
+	});
 	return { items, warnings };
 }
 
@@ -772,7 +783,7 @@ export async function loadStandaloneContextFiles(
 	const projectRoot = repoRoot ?? cwd;
 
 	let current = cwd;
-	while (true) {
+	await unfoldAsync(async () => {
 		const atBoundary = samePath(current, boundary);
 		const atHome = excludeHome && samePath(current, home);
 		const isConfigDir = path.basename(current).startsWith(".") && !samePath(current, projectRoot);
@@ -793,12 +804,12 @@ export async function loadStandaloneContextFiles(
 				});
 			}
 		}
-		if (atBoundary) break;
+		if (atBoundary) return BREAK;
 
 		const parent = path.dirname(current);
-		if (parent === current) break;
+		if (parent === current) return BREAK;
 		current = parent;
-	}
+	});
 
 	return { items, warnings };
 }
@@ -893,8 +904,8 @@ export async function discoverExtensionModulePaths(_ctx: LoadContext, dir: strin
 	// *files* already match, because the native file-type filter resolves a
 	// symlink's target type for File filters.
 	const topLevelEntries = await readDirEntries(dir);
-	for (const entry of topLevelEntries) {
-		if (!entry.isSymbolicLink()) continue;
+	await eachAsync(topLevelEntries, async entry => {
+		if (!entry.isSymbolicLink()) return;
 		// readDirEntries follows the symlink: a link to a file/dangling link yields [].
 		const subEntries = await readDirEntries(path.join(dir, entry.name));
 		const hasEntry = (name: string): boolean =>
@@ -902,25 +913,25 @@ export async function discoverExtensionModulePaths(_ctx: LoadContext, dir: strin
 		if (hasEntry("package.json")) packageJsonFiles.push({ path: `${entry.name}/package.json` });
 		if (hasEntry("index.ts")) indexFiles.push({ path: `${entry.name}/index.ts` });
 		else if (hasEntry("index.js")) indexFiles.push({ path: `${entry.name}/index.js` });
-	}
+	});
 
 	// Process direct files
-	for (const match of directFiles) {
-		if (match.path.includes("/")) continue;
+	each(directFiles, match => {
+		if (match.path.includes("/")) return;
 		discovered.add(path.join(dir, match.path));
-	}
+	});
 	// Track which subdirectories have package.json manifests with declared extensions
 	const subdirsWithDeclaredExtensions = new Set<string>();
-	for (const match of packageJsonFiles) {
+	await eachAsync(packageJsonFiles, async match => {
 		const subdir = path.dirname(match.path); // e.g., "my-extension"
 		const packageJsonPath = path.join(dir, match.path);
 		const manifest = await readExtensionModuleManifest(_ctx, packageJsonPath);
 		const declaredExtensions =
 			manifest?.extensions?.filter((extPath): extPath is string => typeof extPath === "string") ?? [];
-		if (declaredExtensions.length === 0) continue;
+		if (declaredExtensions.length === 0) return;
 		subdirsWithDeclaredExtensions.add(subdir);
 		const subdirPath = path.join(dir, subdir);
-		for (const extPath of declaredExtensions) {
+		await eachAsync(declaredExtensions, async extPath => {
 			let resolvedExtPath = path.resolve(subdirPath, extPath);
 			const entries = await readDirEntries(resolvedExtPath);
 			if (entries.length !== 0) {
@@ -933,21 +944,21 @@ export async function discoverExtensionModulePaths(_ctx: LoadContext, dir: strin
 			if (content !== null) {
 				discovered.add(resolvedExtPath);
 			}
-		}
-	}
+		});
+	});
 	const preferredIndexBySubdir = new Map<string, string>();
-	for (const match of indexFiles) {
-		if (match.path.split("/").length !== 2) continue;
+	each(indexFiles, match => {
+		if (match.path.split("/").length !== 2) return;
 		const subdir = path.dirname(match.path);
-		if (subdirsWithDeclaredExtensions.has(subdir)) continue;
+		if (subdirsWithDeclaredExtensions.has(subdir)) return;
 		const existing = preferredIndexBySubdir.get(subdir);
 		if (!existing || (existing.endsWith("index.js") && match.path.endsWith("index.ts"))) {
 			preferredIndexBySubdir.set(subdir, match.path);
 		}
-	}
-	for (const preferredPath of preferredIndexBySubdir.values()) {
+	});
+	each(preferredIndexBySubdir.values(), preferredPath => {
 		discovered.add(path.join(dir, preferredPath));
-	}
+	});
 	return [...discovered];
 }
 
@@ -1054,13 +1065,18 @@ export function getProjectWalkDirs(ctx: LoadContext): readonly string[] {
 	const stop = normalizePathForComparison(ctx.repoRoot ?? ctx.home);
 	const dirs: string[] = [];
 	let current = ctx.cwd;
-	while (true) {
-		const here = normalizePathForComparison(current);
-		if (here !== home) dirs.push(current);
-		if (here === stop) break;
-		const parent = path.dirname(current);
-		if (parent === current) break;
-		current = parent;
+	{
+		const spin = (budget: number): Break | undefined => {
+			const here = normalizePathForComparison(current);
+			if (here !== home) dirs.push(current);
+			if (here === stop) return BREAK;
+			const parent = path.dirname(current);
+			if (parent === current) return BREAK;
+			current = parent;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	projectWalkCache.set(ctx, { cwd: ctx.cwd, home: ctx.home, repoRoot: ctx.repoRoot, dirs });
 	return dirs;
@@ -1127,45 +1143,50 @@ async function resolveProjectRegistryPath(cwd: string, ceilings: ReadonlySet<str
 	let nearestGitRoot: string | null = null;
 	let gitAnchor: string | null = null;
 	let dir = path.resolve(cwd);
-	while (!ceilings.has(normalizePathForComparison(dir))) {
+	await unfoldAsync(async () => {
+		if (ceilings.has(normalizePathForComparison(dir))) return BREAK;
 		try {
 			await fs.promises.stat(path.join(dir, ".git"));
 			nearestGitRoot ??= dir;
 			if (!isUserConfigRoot(dir)) {
 				gitAnchor = dir;
-				break;
+				return BREAK;
 			}
 		} catch {
 			// not found at this level — continue up
 		}
 		const parent = path.dirname(dir);
-		if (parent === dir) break; // filesystem root
+		if (parent === dir) return BREAK; // filesystem root
 		dir = parent;
-	}
+	});
 
 	// Existing .omp/ directories still win, even above the git root, except foreign user roots.
 	const configDirName = SOURCE_PATHS.native.projectDir;
 	let aboveGitRoot = nearestGitRoot === null;
 	dir = path.resolve(cwd);
-	while (!ceilings.has(normalizePathForComparison(dir))) {
-		try {
-			const stat = await fs.promises.stat(path.join(dir, configDirName));
-			if (
-				stat.isDirectory() &&
-				!isUserConfigRoot(dir) &&
-				(!aboveGitRoot || !(await isForeignUserConfigRoot(dir, configDirName)))
-			) {
-				return projectRegistryIn(await projectConfigDir(dir));
+	{
+		const walked = await unfoldAsync(async (): Promise<Returned<string | null> | Break | undefined> => {
+			if (ceilings.has(normalizePathForComparison(dir))) return BREAK;
+			try {
+				const stat = await fs.promises.stat(path.join(dir, configDirName));
+				if (
+					stat.isDirectory() &&
+					!isUserConfigRoot(dir) &&
+					(!aboveGitRoot || !(await isForeignUserConfigRoot(dir, configDirName)))
+				) {
+					return returning(projectRegistryIn(await projectConfigDir(dir)));
+				}
+			} catch {
+				// not found at this level — continue up
 			}
-		} catch {
-			// not found at this level — continue up
-		}
-		const legacy = await legacyProjectConfigDir(dir);
-		if (legacy && !isUserConfigRoot(dir)) return projectRegistryIn(legacy);
-		if (dir === nearestGitRoot) aboveGitRoot = true;
-		const parent = path.dirname(dir);
-		if (parent === dir) break; // filesystem root
-		dir = parent;
+			const legacy = await legacyProjectConfigDir(dir);
+			if (legacy && !isUserConfigRoot(dir)) return returning(projectRegistryIn(legacy));
+			if (dir === nearestGitRoot) aboveGitRoot = true;
+			const parent = path.dirname(dir);
+			if (parent === dir) return BREAK; // filesystem root
+			dir = parent;
+		});
+		if (walked !== undefined && walked !== BREAK) return walked.value;
 	}
 
 	return gitAnchor ? projectRegistryIn(await projectConfigDir(gitAnchor)) : null;
@@ -1201,8 +1222,14 @@ async function legacyProjectConfigDir(root: string): Promise<string | undefined>
 
 /** Whether `configDir` holds a project plugin registry or skill manifest (`SKILLS_MANIFEST_FILE`). */
 async function hasProjectInstallState(configDir: string): Promise<boolean> {
-	for (const file of [projectRegistryIn(configDir), path.join(configDir, "skills.json")]) {
-		if (await fs.promises.exists(file)) return true;
+	{
+		const walked1 = await firstAsync(
+			[projectRegistryIn(configDir), path.join(configDir, "skills.json")],
+			async (file): Promise<Returned<boolean> | undefined> => {
+				if (await fs.promises.exists(file)) return returning(true);
+			},
+		);
+		if (walked1) return walked1.value;
 	}
 	return false;
 }
@@ -1310,9 +1337,9 @@ export interface RegisteredPluginRoot {
 /** The registered plugin root that holds `filePath`, if any. */
 export function registeredPluginRootOf(filePath: string): RegisteredPluginRoot | undefined {
 	let found: [string, string] | undefined;
-	for (const entry of registeredPluginRootIds) {
+	each(registeredPluginRootIds, entry => {
 		if (pathIsWithin(entry[0], filePath)) found = entry;
-	}
+	});
 	return found && { root: found[0], pluginId: found[1] };
 }
 
@@ -1328,10 +1355,13 @@ export async function isSupersededPluginPath(filePath: string, home: string, cwd
 	if (pluginId === undefined) return false;
 	const installs = (await readPluginRoots(home, cwd, true)).roots.filter(root => root.id === pluginId);
 	if (installs.length === 0) return false;
-	for (const install of installs) {
-		if (pathIsWithin(install.path, filePath)) return false;
-		const realPath = await realpathIfExists(install.path);
-		if (realPath && pathIsWithin(realPath, filePath)) return false;
+	{
+		const walked2 = await firstAsync(installs, async (install): Promise<Returned<boolean> | undefined> => {
+			if (pathIsWithin(install.path, filePath)) return returning(false);
+			const realPath = await realpathIfExists(install.path);
+			if (realPath && pathIsWithin(realPath, filePath)) return returning(false);
+		});
+		if (walked2) return walked2.value;
 	}
 	return true;
 }
@@ -1363,7 +1393,9 @@ async function readPluginRoots(home: string, cwd: string | undefined, revalidate
 	}
 
 	// A fresh read takes the registries from disk, not from a content cache an earlier read filled.
-	for (const file of files) invalidateFsCache(file);
+	each(files, file => {
+		invalidateFsCache(file);
+	});
 	const signatures = Promise.all(files.map(registrySignature));
 	// Cache the in-flight promise so concurrent callers share one computation.
 	const result = (async () => {
@@ -1393,22 +1425,22 @@ function pushRegistryRoots(
 	warnings: string[],
 	options: { scope?: "project"; dedupeInstallPaths: boolean },
 ): void {
-	for (const [pluginId, entries] of Object.entries(registry.plugins)) {
-		if (!Array.isArray(entries) || entries.length === 0) continue;
+	each(Object.entries(registry.plugins), ([pluginId, entries]) => {
+		if (!Array.isArray(entries) || entries.length === 0) return;
 		const atIndex = pluginId.lastIndexOf("@");
 		if (atIndex === -1) {
 			warnings.push(`Invalid plugin ID format (missing @marketplace): ${pluginId}`);
-			continue;
+			return;
 		}
 		const pluginName = pluginId.slice(0, atIndex);
 		const marketplace = pluginId.slice(atIndex + 1);
-		for (const entry of entries) {
+		each(entries, entry => {
 			if (!entry.installPath || typeof entry.installPath !== "string") {
 				warnings.push(`Plugin ${pluginId} entry has no installPath`);
-				continue;
+				return;
 			}
-			if (entry.enabled === false) continue;
-			if (options.dedupeInstallPaths && into.some(r => r.id === pluginId && r.path === entry.installPath)) continue;
+			if (entry.enabled === false) return;
+			if (options.dedupeInstallPaths && into.some(r => r.id === pluginId && r.path === entry.installPath)) return;
 			into.push({
 				id: pluginId,
 				marketplace,
@@ -1418,8 +1450,8 @@ function pushRegistryRoots(
 				scope: options.scope ?? entry.scope ?? "user",
 				origin: "omp",
 			});
-		}
-	}
+		});
+	});
 }
 
 async function loadClaudePluginRoots(
@@ -1480,7 +1512,9 @@ async function loadClaudePluginRoots(
 	}
 
 	// Runs once per cached promise, so each warning is logged once per computation.
-	for (const warning of warnings) logger.warn(warning);
+	each(warnings, warning => {
+		logger.warn(warning);
+	});
 	return { roots, warnings };
 }
 
@@ -1489,7 +1523,9 @@ async function loadClaudePluginRoots(
  */
 export function clearClaudePluginRootsCache(): void {
 	pluginRootsCache.clear();
-	for (const invalidate of pluginCacheInvalidators) invalidate();
+	each(pluginCacheInvalidators, invalidate => {
+		invalidate();
+	});
 	preloadedPluginRoots = [...injectedPluginDirRoots];
 	// Re-warm preloaded roots asynchronously so sync LSP config reads stay valid
 	if (lastPreloadHome) {
@@ -1504,7 +1540,9 @@ export function clearClaudePluginRootsCache(): void {
  */
 export function clearPluginRootsAndCaches(extraPaths?: readonly string[]): void {
 	invalidateFsCache(path.join(getPluginsDir(), "installed_plugins.json"));
-	for (const p of extraPaths ?? []) invalidateFsCache(p);
+	each(extraPaths ?? [], p => {
+		invalidateFsCache(p);
+	});
 	clearClaudePluginRootsCache();
 }
 
@@ -1544,7 +1582,7 @@ export function getPreloadedPluginRoots(): readonly ClaudePluginRoot[] {
  */
 export async function injectPluginDirRoots(home: string, dirs: string[], cwd?: string): Promise<void> {
 	const injected: ClaudePluginRoot[] = [];
-	for (const dir of dirs) {
+	await eachAsync(dirs, async dir => {
 		const resolved = path.resolve(dir);
 		// Read plugin name from manifest: Claude marketplace layout first, then
 		// the Agent Plugins standard root manifest (agent-plugins.org). Each
@@ -1554,26 +1592,26 @@ export async function injectPluginDirRoots(home: string, dirs: string[], cwd?: s
 		let pluginName = path.basename(resolved);
 		const realRoot = await realpathIfExists(resolved);
 		if (realRoot !== null) {
-			for (const manifestPath of [
-				path.join(realRoot, ".claude-plugin", "plugin.json"),
-				path.join(realRoot, "plugin.json"),
-			]) {
-				const contained = await resolveContainedPath(realRoot, manifestPath);
-				if (contained.status !== "ok") continue;
-				try {
-					const manifest = await Bun.file(contained.realPath).json();
-					if (typeof manifest?.name === "string" && manifest.name) {
-						pluginName = manifest.name;
-						break;
+			await firstAsync(
+				[path.join(realRoot, ".claude-plugin", "plugin.json"), path.join(realRoot, "plugin.json")],
+				async manifestPath => {
+					const contained = await resolveContainedPath(realRoot, manifestPath);
+					if (contained.status !== "ok") return;
+					try {
+						const manifest = await Bun.file(contained.realPath).json();
+						if (typeof manifest?.name === "string" && manifest.name) {
+							pluginName = manifest.name;
+							return BREAK;
+						}
+					} catch {
+						// Invalid manifest — try next, fall back to directory name
 					}
-				} catch {
-					// Invalid manifest — try next, fall back to directory name
-				}
-			}
+				},
+			);
 		}
 
 		injected.push(buildPluginDirRoot(resolved, pluginName));
-	}
+	});
 
 	// Set injected roots BEFORE populating cache so listClaudePluginRoots merges them.
 	injectedPluginDirRoots = injected;

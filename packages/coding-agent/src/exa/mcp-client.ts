@@ -3,6 +3,7 @@ import { $env, asRecord, isRecord, logger, tryParseJson } from "@oh-my-pi/pi-uti
 import type { CustomTool, CustomToolResult } from "../extensibility/custom-tools/types";
 import { type CallMcpOptions, callMCP } from "../mcp/json-rpc";
 import type { ExaSearchResponse, MCPTool, MCPToolWrapperConfig } from "./types";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 type MCPWrappedToolDetails = {
 	response?: ExaSearchResponse;
@@ -50,23 +51,26 @@ export function normalizeMcpToolPayload(payload: unknown): unknown {
 
 		const content = root.content;
 		if (Array.isArray(content)) {
-			for (const item of content) {
+			each(content, item => {
 				const part = asRecord(item);
-				if (!part) continue;
+				if (!part) return;
 				const text = part.text;
-				if (typeof text !== "string" || text.trim().length === 0) continue;
+				if (typeof text !== "string" || text.trim().length === 0) return;
 				const parsed = tryParseJson(text);
 				if (parsed !== null) candidates.push(parsed);
-			}
+			});
 		}
 	} else {
 		candidates.push(payload);
 	}
 
-	for (const candidate of candidates) {
-		if (isSearchResponse(candidate)) {
-			return candidate;
-		}
+	{
+		const walked = first(candidates, (candidate): Returned<unknown> | undefined => {
+			if (isSearchResponse(candidate)) {
+				return returning(candidate);
+			}
+		});
+		if (walked) return walked.value;
 	}
 
 	return payload;
@@ -156,20 +160,31 @@ export function formatSearchResults(data: ExaSearchResponse): string {
 	if (results.length === 0) return "No results found.";
 
 	let output = "";
-	for (let i = 0; i < results.length; i++) {
-		const r = results[i];
-		output += `\n## ${r.title ?? "Untitled"}`;
-		if (r.url) output += `\n**URL:** ${r.url}`;
-		if (r.author) output += `\n**Author:** ${r.author}`;
-		if (r.publishedDate) output += `\n**Published Date:** ${r.publishedDate}`;
-		if (r.text) output += `\n**Text:** ${r.text}`;
-		if (r.highlights?.length) {
-			output += `\n**Highlights:**`;
-			for (const h of r.highlights) {
-				output += `\n- ${h}`;
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < results.length)) return BREAK;
+			const r = results[i];
+			output += `\n## ${r.title ?? "Untitled"}`;
+			if (r.url) output += `\n**URL:** ${r.url}`;
+			if (r.author) output += `\n**Author:** ${r.author}`;
+			if (r.publishedDate) output += `\n**Published Date:** ${r.publishedDate}`;
+			if (r.text) output += `\n**Text:** ${r.text}`;
+			if (r.highlights?.length) {
+				output += `\n**Highlights:**`;
+				each(r.highlights, h => {
+					output += `\n- ${h}`;
+				});
 			}
-		}
-		output += "\n";
+			output += "\n";
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 
 	if (data.costDollars) {
@@ -193,19 +208,30 @@ export function formatGenericResponse(data: unknown): string {
 	if (Array.isArray(data)) {
 		if (data.length === 0) return "(empty)";
 		const parts: string[] = [];
-		for (let i = 0; i < data.length; i++) {
-			const item = data[i];
-			if (typeof item === "object" && item !== null) {
-				const record = item as Record<string, unknown>;
-				const title = (record.title ?? record.name ?? record.id ?? `Item ${i + 1}`) as string;
-				parts.push(`\n### ${title}`);
-				for (const [k, v] of Object.entries(record)) {
-					if (["title", "name", "id"].includes(k)) continue;
-					parts.push(`- **${k}:** ${formatValue(v)}`);
+		{
+			let cursor2 = 0;
+			const spin2 = (i: number, budget2: number): Break | undefined => {
+				if (!(i < data.length)) return BREAK;
+				const item = data[i];
+				if (typeof item === "object" && item !== null) {
+					const record = item as Record<string, unknown>;
+					const title = (record.title ?? record.name ?? record.id ?? `Item ${i + 1}`) as string;
+					parts.push(`\n### ${title}`);
+					each(Object.entries(record), ([k, v]) => {
+						if (["title", "name", "id"].includes(k)) return;
+						parts.push(`- **${k}:** ${formatValue(v)}`);
+					});
+				} else {
+					parts.push(`- ${formatValue(item)}`);
 				}
-			} else {
-				parts.push(`- ${formatValue(item)}`);
-			}
+
+				if (budget2 === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin2(i + 1, budget2 - 1);
+			};
+			unfold(() => spin2(cursor2, 64));
 		}
 		return parts.join("\n");
 	}
@@ -225,16 +251,16 @@ export function formatGenericResponse(data: unknown): string {
 		}
 
 		const lines: string[] = [];
-		for (const [k, v] of Object.entries(record)) {
-			if (k === "content") continue; // handled above
-			if (v === null || v === undefined) continue;
+		each(Object.entries(record), ([k, v]) => {
+			if (k === "content") return; // handled above
+			if (v === null || v === undefined) return;
 			if (typeof v === "object") {
 				const formatted = formatGenericResponse(v);
 				if (formatted) lines.push(`- **${k}:**\n${indent(formatted, 2)}`);
 			} else {
 				lines.push(`- **${k}:** ${formatValue(v)}`);
 			}
-		}
+		});
 		return lines.join("\n") || "(empty)";
 	}
 

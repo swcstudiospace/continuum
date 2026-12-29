@@ -24,6 +24,7 @@ import { formatSessionHistoryMarkdown } from "../session/session-history-format"
 import type { SessionEntry } from "../session/session-entries";
 import { normalizeCaption, safeHead, STEP_CAPTION_MAX_WIDTH } from "../utils/caption";
 import { completeSideRequest } from "../session/side-request";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const SYSTEM_PROMPT = prompt.render(stepSummaryPrompt);
 
@@ -148,19 +149,19 @@ export function stepSummariesFromUsage(
 	// Each branch entry's step: the latest assistant message at or before it.
 	const stepOf = new Map<string, number>();
 	let step: number | undefined;
-	for (const entry of branch) {
+	each(branch, entry => {
 		if (entry.type === "message" && entry.message.role === "assistant") step = entry.message.timestamp;
 		if (step !== undefined) stepOf.set(entry.id, step);
-	}
+	});
 	const summaries = new Map<number, string>();
-	for (const entry of entries) {
-		if (entry.type !== "model_usage" || entry.purpose !== STEP_SUMMARY_PURPOSE) continue;
-		if (entry.stopReason === "error" || entry.stopReason === "aborted") continue;
+	each(entries, entry => {
+		if (entry.type !== "model_usage" || entry.purpose !== STEP_SUMMARY_PURPOSE) return;
+		if (entry.stopReason === "error" || entry.stopReason === "aborted") return;
 		const reply = entry.completion?.reply;
 		const at = entry.parentId === null ? undefined : stepOf.get(entry.parentId);
-		if (!reply || at === undefined) continue;
+		if (!reply || at === undefined) return;
 		const summary = normalizeStepSummary(deobfuscate(reply));
 		if (summary) summaries.set(at, summary);
-	}
+	});
 	return summaries;
 }

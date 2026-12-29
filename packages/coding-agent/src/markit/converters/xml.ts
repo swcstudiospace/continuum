@@ -1,4 +1,15 @@
 import type { ZipPackage } from "@oh-my-pi/pi-utils/ar";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
+import { flatMapLazy } from "@oh-my-pi/pi-continuum/generate";
 
 /**
  * Namespace URI → the prefix a converter uses for it in lookups (`""` for unprefixed names).
@@ -57,31 +68,40 @@ function canonicalName(name: string, scope: Scope, namespaces: Namespaces, isEle
 /** Rewrite every element and attribute name in the tree to its canonical prefix (iterative: no stack depth limit). */
 function canonicalizeNames(root: Bun.XML.Node, namespaces: Namespaces): void {
 	const pending: Array<[Bun.XML.Node, Scope]> = [[root, new Map()]];
-	for (let next = pending.pop(); next; next = pending.pop()) {
-		const [node, inherited] = next;
-		let declared: Map<string, string> | undefined;
-		let prefixed = false;
-		for (const key in node.attributes) {
-			if (key === "xmlns" || key.startsWith("xmlns:")) {
-				declared ??= new Map(inherited);
-				declared.set(key.slice(6), node.attributes[key]);
-			} else if (key.includes(":")) {
-				prefixed = true;
+	{
+		let next = pending.pop();
+		const spin = (budget: number): Break | undefined => {
+			if (!next) return BREAK;
+			{
+				const [node, inherited] = next;
+				let declared: Map<string, string> | undefined;
+				let prefixed = false;
+				each(forInKeys(node.attributes), key => {
+					if (key === "xmlns" || key.startsWith("xmlns:")) {
+						declared ??= new Map(inherited);
+						declared.set(key.slice(6), node.attributes[key]);
+					} else if (key.includes(":")) {
+						prefixed = true;
+					}
+				});
+				const scope = declared ?? inherited;
+				node.name = canonicalName(node.name, scope, namespaces, true);
+				if (prefixed) {
+					const attributes: Record<string, string> = {};
+					each(forInKeys(node.attributes), key => {
+						const name = key.startsWith("xmlns") ? key : canonicalName(key, scope, namespaces, false);
+						attributes[name] = node.attributes[key];
+					});
+					node.attributes = attributes;
+				}
+				each(node.children, child => {
+					if (typeof child === "object" && "name" in child) pending.push([child, scope]);
+				});
 			}
-		}
-		const scope = declared ?? inherited;
-		node.name = canonicalName(node.name, scope, namespaces, true);
-		if (prefixed) {
-			const attributes: Record<string, string> = {};
-			for (const key in node.attributes) {
-				const name = key.startsWith("xmlns") ? key : canonicalName(key, scope, namespaces, false);
-				attributes[name] = node.attributes[key];
-			}
-			node.attributes = attributes;
-		}
-		for (const child of node.children) {
-			if (typeof child === "object" && "name" in child) pending.push([child, scope]);
-		}
+			next = pending.pop();
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 }
 
@@ -90,18 +110,18 @@ function hasName(item: Bun.XML.Node["children"][number], name: string): item is 
 }
 
 /** Direct children with this qualified name, in document order. */
-export function* childElements(node: Bun.XML.Node | undefined, name: string): IterableIterator<Bun.XML.Node> {
-	if (!node) return;
-	for (const item of node.children) {
-		if (hasName(item, name)) yield item;
-	}
+export function childElements(node: Bun.XML.Node | undefined, name: string): IterableIterator<Bun.XML.Node> {
+	return flatMapLazy(node?.children ?? [], item => (hasName(item, name) ? [item] : []));
 }
 
 /** First direct child with this qualified name, if present. */
 export function firstChild(node: Bun.XML.Node | undefined, name: string): Bun.XML.Node | undefined {
 	if (!node) return undefined;
-	for (const item of node.children) {
-		if (hasName(item, name)) return item;
+	{
+		const walked = first(node.children, (item): Returned<Bun.XML.Node | undefined> | undefined => {
+			if (hasName(item, name)) return returning(item);
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -110,9 +130,9 @@ export function firstChild(node: Bun.XML.Node | undefined, name: string): Bun.XM
 export function nodeText(node: Bun.XML.Node | undefined): string {
 	if (!node) return "";
 	let text = "";
-	for (const item of node.children) {
+	each(node.children, item => {
 		if (typeof item === "string") text += item;
-	}
+	});
 	return text;
 }
 
@@ -127,10 +147,10 @@ export interface Relationship {
 export async function readRelationships(zip: ZipPackage, path: string): Promise<Map<string, Relationship>> {
 	const relationships = await readXmlPart(zip, path, "Relationships", PACKAGE_RELATIONSHIPS);
 	const byId = new Map<string, Relationship>();
-	for (const { attributes } of childElements(relationships, "Relationship")) {
-		if (!attributes.Id || !attributes.Target) continue;
+	each(childElements(relationships, "Relationship"), ({ attributes }) => {
+		if (!attributes.Id || !attributes.Target) return;
 		const type = attributes.Type ?? "";
 		byId.set(attributes.Id, { kind: type.slice(type.lastIndexOf("/") + 1), target: attributes.Target });
-	}
+	});
 	return byId;
 }

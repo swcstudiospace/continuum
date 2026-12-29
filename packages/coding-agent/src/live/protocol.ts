@@ -1,4 +1,5 @@
 import { isRecord } from "@oh-my-pi/pi-utils";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Frameless Bidi model used by Codex Desktop live calls. */
 export const LIVE_MODEL = "gpt-live-1.1-codex" as const;
@@ -198,10 +199,10 @@ function parseDelegationCreatedEvent(payload: UnknownRecord): LiveServerEvent | 
 	}
 	if (!Array.isArray(item.content)) return null;
 	const content: LiveInputTextContent[] = [];
-	for (const candidate of item.content) {
-		if (!isRecord(candidate) || candidate.type !== "input_text" || typeof candidate.text !== "string") continue;
+	each(item.content, candidate => {
+		if (!isRecord(candidate) || candidate.type !== "input_text" || typeof candidate.text !== "string") return;
 		content.push({ type: "input_text", text: candidate.text });
-	}
+	});
 	return {
 		type: "delegation.created",
 		item: { type: "delegation", target: "client", id: item.id, content },
@@ -370,18 +371,24 @@ export function chunkLiveContext(text: string): string[] {
 	let chunkStart = 0;
 	let chunkBytes = 0;
 	let index = 0;
-	while (index < text.length) {
-		const codePoint = text.codePointAt(index);
-		if (codePoint === undefined) break;
-		const characterLength = codePoint > 0xffff ? 2 : 1;
-		const characterBytes = utf8ByteLength(codePoint);
-		if (chunkBytes + characterBytes > CONTEXT_CHUNK_BYTES) {
-			chunks.push(text.slice(chunkStart, index));
-			chunkStart = index;
-			chunkBytes = 0;
-		}
-		chunkBytes += characterBytes;
-		index += characterLength;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(index < text.length)) return BREAK;
+			const codePoint = text.codePointAt(index);
+			if (codePoint === undefined) return BREAK;
+			const characterLength = codePoint > 0xffff ? 2 : 1;
+			const characterBytes = utf8ByteLength(codePoint);
+			if (chunkBytes + characterBytes > CONTEXT_CHUNK_BYTES) {
+				chunks.push(text.slice(chunkStart, index));
+				chunkStart = index;
+				chunkBytes = 0;
+			}
+			chunkBytes += characterBytes;
+			index += characterLength;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	chunks.push(text.slice(chunkStart));
 	return chunks;

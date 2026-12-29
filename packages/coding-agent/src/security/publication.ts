@@ -22,6 +22,7 @@ import { pathMatchesSecurityScope } from "./preflight";
 import { createNativeSecurityProducer, createNativeSecurityProvenance } from "./provenance";
 import { exportSecurityBundleToSarif } from "./sarif";
 import { type SecurityStore, writeSecurityBundleToDirectory } from "./store";
+import { type Returned, each, eachAsync, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const publishLocationSchema = type({
 	path: type("string > 0").describe("repository-relative source path"),
@@ -167,9 +168,9 @@ function citedLocationsOf(
 	input: SecurityPublishParams["findings"][number],
 ): SecurityPublishParams["findings"][number]["locations"] {
 	const locations = [...input.locations];
-	for (const item of input.evidence ?? []) {
+	each(input.evidence ?? [], item => {
 		if (item.location !== undefined) locations.push(item.location);
-	}
+	});
 	return locations;
 }
 
@@ -178,32 +179,38 @@ async function findUnresolvableLocation(
 	resolutionRoot: string,
 	lineCounts: Map<string, number | null>,
 ): Promise<DroppedSecurityFinding | undefined> {
-	for (const location of citedLocationsOf(input)) {
-		const normalizedPath = normalizePublishedPath(location.path);
-		let lineCount = lineCounts.get(normalizedPath);
-		if (lineCount === undefined) {
-			lineCount = await countResolvedFileLines(path.join(resolutionRoot, normalizedPath));
-			lineCounts.set(normalizedPath, lineCount);
-		}
-		if (lineCount === null) {
-			return {
-				ruleId: input.rule_id,
-				title: input.title,
-				path: normalizedPath,
-				startLine: location.start_line,
-				reason: "path_absent",
-			};
-		}
-		const lastCitedLine = Math.max(location.start_line, location.end_line ?? location.start_line);
-		if (lastCitedLine > lineCount) {
-			return {
-				ruleId: input.rule_id,
-				title: input.title,
-				path: normalizedPath,
-				startLine: location.start_line,
-				reason: "line_out_of_range",
-			};
-		}
+	{
+		const walked = await firstAsync(
+			citedLocationsOf(input),
+			async (location): Promise<Returned<DroppedSecurityFinding | undefined> | undefined> => {
+				const normalizedPath = normalizePublishedPath(location.path);
+				let lineCount = lineCounts.get(normalizedPath);
+				if (lineCount === undefined) {
+					lineCount = await countResolvedFileLines(path.join(resolutionRoot, normalizedPath));
+					lineCounts.set(normalizedPath, lineCount);
+				}
+				if (lineCount === null) {
+					return returning({
+						ruleId: input.rule_id,
+						title: input.title,
+						path: normalizedPath,
+						startLine: location.start_line,
+						reason: "path_absent",
+					});
+				}
+				const lastCitedLine = Math.max(location.start_line, location.end_line ?? location.start_line);
+				if (lastCitedLine > lineCount) {
+					return returning({
+						ruleId: input.rule_id,
+						title: input.title,
+						path: normalizedPath,
+						startLine: location.start_line,
+						reason: "line_out_of_range",
+					});
+				}
+			},
+		);
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -350,21 +357,21 @@ export function createSecurityPublicationTool(
 				const lineCounts = new Map<string, number | null>();
 				const droppedFindings: DroppedSecurityFinding[] = [];
 				const groundedInputs: SecurityPublishParams["findings"] = [];
-				for (const input of params.findings) {
+				await eachAsync(params.findings, async input => {
 					const dropped = await findUnresolvableLocation(input, resolutionRoot, lineCounts);
 					if (dropped) {
 						droppedFindings.push(dropped);
-						continue;
+						return;
 					}
 					groundedInputs.push(input);
-				}
+				});
 				const findingsByFingerprint = new Map<string, SecurityFinding>();
-				for (const input of groundedInputs) {
+				each(groundedInputs, input => {
 					const finding = buildFinding(input, options, completedAt);
 					if (!findingsByFingerprint.has(finding.fingerprint)) {
 						findingsByFingerprint.set(finding.fingerprint, finding);
 					}
-				}
+				});
 				const findings = [...findingsByFingerprint.values()];
 				const producer = createNativeSecurityProducer();
 				const provenance = createNativeSecurityProvenance({

@@ -13,6 +13,7 @@ import { getActiveProfile } from "@oh-my-pi/pi-utils/dirs";
 import { wrapFetchForExtraCa } from "@oh-my-pi/pi-utils";
 import type { OAuthCredential } from "../session/auth-storage";
 import { buildWellKnownUrls } from "./oauth-discovery";
+import { type Returned, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Credential-id prefix for OMP-managed MCP OAuth credentials keyed by profile and server URL. */
 const MCP_OAUTH_URL_CREDENTIAL_PREFIX = "mcp_oauth:";
@@ -741,9 +742,12 @@ export class MCPOAuthFlow extends OAuthCallbackFlow {
 			this.config.issuerUrl ?? this.config.authorizationUrl,
 			this.config.issuerUrl !== undefined,
 		);
-		for (const url of candidates) {
-			const endpoint = await this.#tryWellKnownForRegistration(url.toString());
-			if (endpoint) return endpoint;
+		{
+			const walked = await firstAsync(candidates, async (url): Promise<Returned<string | null> | undefined> => {
+				const endpoint = await this.#tryWellKnownForRegistration(url.toString());
+				if (endpoint) return returning(endpoint);
+			});
+			if (walked) return walked.value;
 		}
 		return null;
 	}

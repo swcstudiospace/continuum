@@ -1,4 +1,5 @@
 import type { ExperimentResult, MetricDef, MetricDirection, NumericMetricMap } from "./tool-details";
+import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Format an experiment duration for display. */
 export function formatElapsed(milliseconds: number): string {
@@ -49,16 +50,16 @@ export function findBaselineSecondary(
 ): NumericMetricMap {
 	const baseline = findBaselineResult(results, segment);
 	const values: NumericMetricMap = baseline ? { ...baseline.metrics } : {};
-	for (const metric of knownMetrics) {
-		if (values[metric.name] !== undefined) continue;
-		for (const result of currentResults(results, segment)) {
-			if (result.flagged) continue;
+	each(knownMetrics, metric => {
+		if (values[metric.name] !== undefined) return;
+		first(currentResults(results, segment), result => {
+			if (result.flagged) return;
 			const value = result.metrics[metric.name];
 			if (value !== undefined) {
 				values[metric.name] = value;
-				break;
+				return BREAK;
 			}
-		}
-	}
+		});
+	});
 	return values;
 }

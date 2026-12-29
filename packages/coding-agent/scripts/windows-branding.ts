@@ -1,4 +1,5 @@
 import { Data, NtExecutable, NtExecutableResource, Resource } from "resedit";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Identity stamped over Bun's into a Windows executable; fields follow Bun's `compile.windows` options. */
 export interface WindowsBranding {
@@ -40,7 +41,7 @@ export async function brandWindowsExecutable(exePath: string, branding: WindowsB
 
 	const [info] = Resource.VersionInfo.fromEntries(resources.entries);
 	if (!info) throw new Error(`${exePath} has no version resource to replace`);
-	for (const language of info.getAllLanguagesForStringValues()) {
+	each(info.getAllLanguagesForStringValues(), language => {
 		info.setStringValues(language, {
 			ProductName: branding.title,
 			CompanyName: branding.publisher,
@@ -49,7 +50,7 @@ export async function brandWindowsExecutable(exePath: string, branding: WindowsB
 			InternalName: branding.name,
 			OriginalFilename: `${branding.name}.exe`,
 		});
-	}
+	});
 	info.setFileVersion(branding.version);
 	info.setProductVersion(branding.version);
 	info.outputToResourceEntries(resources.entries);

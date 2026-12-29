@@ -7,6 +7,7 @@ import {
 	settingsPythonEnv,
 } from "../eval/py/runtime";
 import type { DisasmBackendId, DisasmUnavailableError, WorkerRuntime } from "./backend";
+import { type Returned, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const runtimes = new Map<string, Promise<WorkerRuntime>>();
 
@@ -48,9 +49,12 @@ export async function findWorkerRuntime(
 	const candidates = python
 		? [resolveExplicitPythonRuntime(python, cwd, baseEnv)]
 		: enumeratePythonRuntimes(cwd, baseEnv);
-	for (const candidate of candidates) {
-		const runtime = await probe(candidate);
-		if (runtime) return runtime;
+	{
+		const walked = await firstAsync(candidates, async (candidate): Promise<Returned<WorkerRuntime> | undefined> => {
+			const runtime = await probe(candidate);
+			if (runtime) return returning(runtime);
+		});
+		if (walked) return walked.value;
 	}
 	throw unavailable(candidates.length > 0 ? candidates.map(candidate => candidate.pythonPath).join(", ") : "none");
 }

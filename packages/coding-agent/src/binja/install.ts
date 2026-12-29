@@ -9,6 +9,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { $env, logger } from "@oh-my-pi/pi-utils";
 import { cfgBinjaInstallDir } from "./settings";
+import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Everything install discovery reads from the machine besides the filesystem. */
 export interface BinjaHost {
@@ -98,9 +99,12 @@ export function locateBinjaInstall(
 		return dir;
 	}
 	const candidates = [host.env.BN_INSTALL_DIR, lastRunDir(host), ...defaultInstallDirs(host)];
-	for (const candidate of candidates) {
-		const dir = candidate ? coreDir(candidate, host.platform) : undefined;
-		if (dir) return dir;
+	{
+		const walked = first(candidates, (candidate): Returned<string | undefined> | undefined => {
+			const dir = candidate ? coreDir(candidate, host.platform) : undefined;
+			if (dir) return returning(dir);
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }

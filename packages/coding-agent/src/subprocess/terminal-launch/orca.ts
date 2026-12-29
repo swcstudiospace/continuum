@@ -9,6 +9,7 @@ import type {
 	TerminalLaunchRequest,
 	TerminalLaunchRequestFor,
 } from "./types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const capabilities = {
 	displayName: "Orca",
@@ -122,7 +123,7 @@ async function resolvePaneHandle(
 		);
 	}
 	const matches: string[] = [];
-	for (const terminal of listing.terminals) {
+	each(listing.terminals, terminal => {
 		if (
 			typeof terminal !== "object" ||
 			terminal === null ||
@@ -142,7 +143,7 @@ async function resolvePaneHandle(
 			throw launchError(request, "terminal list", "Orca terminal list returned invalid terminal information.");
 		}
 		if (terminalWorktreeId === worktreeId && `${tabId}:${leafId}` === paneKey) matches.push(handle);
-	}
+	});
 	const [match, duplicate] = matches;
 	if (!match || duplicate) {
 		throw launchError(

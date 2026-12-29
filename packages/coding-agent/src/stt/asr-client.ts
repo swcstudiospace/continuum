@@ -2,6 +2,7 @@ import { type ModelWorkerMessage, ModelWorkerHost } from "../subprocess/model-wo
 import { SMOKE_TEST_TIMEOUT_MS } from "../subprocess/worker-client";
 import type { SttProgressEvent, SttWorkerInbound, SttWorkerOutbound } from "./asr-protocol";
 import { getSttModelSpec, type SttModelKey } from "./models";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 type TranscribeRequest = {
 	kind: "transcribe";
@@ -217,10 +218,10 @@ export class SttClient {
 	}
 
 	#failStreams(error: Error): void {
-		for (const stream of Array.from(this.#streams.values())) {
+		each(Array.from(this.#streams.values()), stream => {
 			this.#host.emitProgress({ modelKey: stream.modelKey, status: "error" }, error.message);
 			stream.finish(() => stream.reject(error));
-		}
+		});
 	}
 }
 

@@ -34,6 +34,17 @@ import type { SessionManager } from "../session/session-manager";
 import type { OutputMeta } from "../tools/output-meta-format";
 import type { SubSession } from "../session/sub-sessions";
 import { buildSessionData, type SessionData } from "./html";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	firstAsync,
+	forInKeys,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 export { DEFAULT_SHARE_URL };
 
@@ -112,9 +123,9 @@ function collectShareRegexSecretValues(o: SecretObfuscator, data: SessionData): 
 	const values = new SecretValueSet();
 	const add = (value: string | undefined): void => {
 		if (value === undefined) return;
-		for (const secretValue of o.collectRegexSecretValuesForObfuscation(value)) {
+		each(o.collectRegexSecretValuesForObfuscation(value), secretValue => {
 			values.add(secretValue);
-		}
+		});
 	};
 	const addJsonStrings = (value: unknown): void => {
 		if (typeof value === "string") {
@@ -122,20 +133,24 @@ function collectShareRegexSecretValues(o: SecretObfuscator, data: SessionData): 
 			return;
 		}
 		if (Array.isArray(value)) {
-			for (const item of value) addJsonStrings(item);
+			each(value, item => {
+				addJsonStrings(item);
+			});
 			return;
 		}
 		if (!isRecord(value)) return;
-		for (const item of Object.values(value)) addJsonStrings(item);
+		each(Object.values(value), item => {
+			addJsonStrings(item);
+		});
 	};
 	const addContent = (content: string | UserContentBlock[]): void => {
 		if (typeof content === "string") {
 			add(content);
 			return;
 		}
-		for (const block of content) {
+		each(content, block => {
 			if (block.type === "text") add(block.text);
-		}
+		});
 	};
 	const addOutputMeta = (meta: OutputMeta | undefined): void => {
 		if (!meta) return;
@@ -143,7 +158,9 @@ function collectShareRegexSecretValues(o: SecretObfuscator, data: SessionData): 
 		add(meta.minimized?.filter);
 		if (!meta.diagnostics) return;
 		add(meta.diagnostics.summary);
-		for (const message of meta.diagnostics.messages) add(message);
+		each(meta.diagnostics.messages, message => {
+			add(message);
+		});
 	};
 	const addMessage = (message: AgentMessage): void => {
 		switch (message.role) {
@@ -156,7 +173,7 @@ function collectShareRegexSecretValues(o: SecretObfuscator, data: SessionData): 
 				return;
 			case "assistant":
 				add(message.errorMessage);
-				for (const block of message.content) {
+				each(message.content, block => {
 					if (block.type === "text") add(block.text);
 					else if (block.type === "thinking") add(block.thinking);
 					else if (block.type === "toolCall") {
@@ -164,7 +181,7 @@ function collectShareRegexSecretValues(o: SecretObfuscator, data: SessionData): 
 						add(block.intent);
 						add(block.rawBlock);
 					}
-				}
+				});
 				return;
 			case "bashExecution":
 				add(message.command);
@@ -185,10 +202,10 @@ function collectShareRegexSecretValues(o: SecretObfuscator, data: SessionData): 
 				if (message.blocks) addContent(message.blocks);
 				return;
 			case "fileMention":
-				for (const file of message.files) {
+				each(message.files, file => {
 					add(file.path);
 					add(file.content);
-				}
+				});
 				return;
 			default:
 				return;
@@ -210,7 +227,9 @@ function collectShareRegexSecretValues(o: SecretObfuscator, data: SessionData): 
 				addContent(entry.content);
 				return;
 			case "session_init":
-				for (const block of [entry.systemPrompt].flat()) add(block);
+				each([entry.systemPrompt].flat(), block => {
+					add(block);
+				});
 				add(entry.task);
 				return;
 			case "label":
@@ -229,17 +248,25 @@ function collectShareRegexSecretValues(o: SecretObfuscator, data: SessionData): 
 		if (!header) return;
 		add(header.title);
 		add(header.cwd);
-		for (const previousSessionFile of header.previousSessionFiles ?? []) add(previousSessionFile);
+		each(header.previousSessionFiles ?? [], previousSessionFile => {
+			add(previousSessionFile);
+		});
 	};
 
 	addHeader(data.header);
 	add(data.systemPrompt);
-	for (const tool of data.tools ?? []) add(tool.description);
-	for (const entry of data.entries) addEntry(entry);
-	for (const sub of Object.values(data.subSessions ?? {})) {
+	each(data.tools ?? [], tool => {
+		add(tool.description);
+	});
+	each(data.entries, entry => {
+		addEntry(entry);
+	});
+	each(Object.values(data.subSessions ?? {}), sub => {
 		addHeader(sub.header);
-		for (const entry of sub.entries) addEntry(entry);
-	}
+		each(sub.entries, entry => {
+			addEntry(entry);
+		});
+	});
 	return values;
 }
 
@@ -558,17 +585,24 @@ export async function sealToFit(key: CryptoKey, data: SessionData, maxBytes: num
 	sealed = await sealSessionData(key, working);
 	if (sealed.byteLength <= maxBytes) return { sealed, truncated: true };
 
-	for (const cap of TEXT_CAPS) {
-		capLongStrings(working, cap);
-		sealed = await sealSessionData(key, working);
-		if (sealed.byteLength <= maxBytes) return { sealed, truncated: true };
+	{
+		const walked = await firstAsync(TEXT_CAPS, async (cap): Promise<Returned<SealedSession> | undefined> => {
+			capLongStrings(working, cap);
+			sealed = await sealSessionData(key, working);
+			if (sealed.byteLength <= maxBytes) return returning({ sealed, truncated: true });
+		});
+		if (walked) return walked.value;
 	}
 
 	// Last resort: drop oldest entries (orphaned children render as roots).
-	while (working.entries.length > 4) {
-		working.entries = working.entries.slice(Math.ceil(working.entries.length / 2));
-		sealed = await sealSessionData(key, working);
-		if (sealed.byteLength <= maxBytes) return { sealed, truncated: true };
+	{
+		const walked1 = await unfoldAsync(async (): Promise<Returned<SealedSession> | Break | undefined> => {
+			if (!(working.entries.length > 4)) return BREAK;
+			working.entries = working.entries.slice(Math.ceil(working.entries.length / 2));
+			sealed = await sealSessionData(key, working);
+			if (sealed.byteLength <= maxBytes) return returning({ sealed, truncated: true });
+		});
+		if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 	}
 
 	throw new Error(`Session too large to share: ${sealed.byteLength} bytes sealed exceeds the ${maxBytes} byte limit`);
@@ -589,46 +623,66 @@ async function sealSessionData(key: CryptoKey, data: SessionData): Promise<Uint8
 /** Replace inline image payloads (image blocks + data: URLs) with tiny placeholders, in place. */
 function stripImagePayloads(value: unknown): void {
 	if (Array.isArray(value)) {
-		for (let i = 0; i < value.length; i++) {
-			const item: unknown = value[i];
-			if (isRecord(item) && item.type === "image" && typeof item.data === "string" && item.data.length > 1024) {
-				value[i] = { type: "text", text: IMAGE_OMITTED_TEXT };
-				continue;
-			}
-			stripImagePayloads(item);
+		{
+			let i = 0;
+			const spin = (budget: number): Break | undefined => {
+				if (!(i < value.length)) return BREAK;
+				const item: unknown = value[i];
+				if (isRecord(item) && item.type === "image" && typeof item.data === "string" && item.data.length > 1024) {
+					value[i] = { type: "text", text: IMAGE_OMITTED_TEXT };
+					{
+						i++;
+						return budget === 0 ? undefined : spin(budget - 1);
+					}
+				}
+				stripImagePayloads(item);
+
+				i++;
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 		return;
 	}
 	if (!isRecord(value)) return;
-	for (const k in value) {
+	each(forInKeys(value), k => {
 		const v = value[k];
 		if (typeof v === "string") {
 			if (v.length > 1024 && v.startsWith("data:")) value[k] = BLANK_IMAGE_DATA_URL;
-			continue;
+			return;
 		}
 		stripImagePayloads(v);
-	}
+	});
 }
 
 /** Truncate every string longer than `cap`, in place. */
 function capLongStrings(value: unknown, cap: number): void {
 	if (Array.isArray(value)) {
-		for (let i = 0; i < value.length; i++) {
-			const item: unknown = value[i];
-			if (typeof item === "string" && item.length > cap) value[i] = `${item.slice(0, cap)}\n…[truncated for share]`;
-			else capLongStrings(item, cap);
+		{
+			let i = 0;
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(i < value.length)) return BREAK;
+				const item: unknown = value[i];
+				if (typeof item === "string" && item.length > cap)
+					value[i] = `${item.slice(0, cap)}\n…[truncated for share]`;
+				else capLongStrings(item, cap);
+
+				i++;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
 		}
 		return;
 	}
 	if (!isRecord(value)) return;
-	for (const k in value) {
+	each(forInKeys(value), k => {
 		const v = value[k];
 		if (typeof v === "string") {
 			if (v.length > cap) value[k] = `${v.slice(0, cap)}\n…[truncated for share]`;
-			continue;
+			return;
 		}
 		capLongStrings(v, cap);
-	}
+	});
 }
 
 /** Create a secret gist holding base64 of the sealed blob; null when `gh` is unusable. */

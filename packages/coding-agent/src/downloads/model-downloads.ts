@@ -5,6 +5,7 @@
  * side-runtime installs (`pkg@version`) shown as the current step.
  */
 import { type DownloadProgressUpdate, type DownloadTracker, trackDownload } from "./activity";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Structural subset of the tiny/STT/TTS worker progress events. */
 export interface ModelLoadProgressEvent {
@@ -89,7 +90,9 @@ export class ModelDownloadActivity {
 		}
 		if (status === "progress_total") {
 			if (event.files) {
-				for (const file in event.files) load.files.set(file, event.files[file]);
+				each(forInKeys(event.files), file => {
+					load.files.set(file, event.files![file]);
+				});
 			} else if (event.loaded !== undefined && event.total !== undefined) {
 				load.aggregate = { loaded: event.loaded, total: event.total };
 			}
@@ -101,10 +104,10 @@ export class ModelDownloadActivity {
 		if (load.aggregate) {
 			({ loaded, total } = load.aggregate);
 		} else {
-			for (const bytes of load.files.values()) {
+			each(load.files.values(), bytes => {
 				loaded += bytes.loaded;
 				total += bytes.total;
-			}
+			});
 		}
 		if (!load.tracker) {
 			const streaming = total > 0 && loaded < total;
@@ -129,9 +132,9 @@ export class ModelDownloadActivity {
 
 	/** End every load still open (e.g. worker shutdown/termination). */
 	failAllOpen(error: string): void {
-		for (const key of this.#loads.keys()) {
+		each(this.#loads.keys(), key => {
 			this.failOpen(key, error);
-		}
+		});
 	}
 
 	#report(modelKey: string, load: ModelLoad, update: DownloadProgressUpdate): void {

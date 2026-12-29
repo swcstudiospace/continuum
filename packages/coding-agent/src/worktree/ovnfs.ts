@@ -7,6 +7,7 @@ import { callSocket, OvnfsError, socketFeatures } from "../ovnfs/client";
 import { runningDaemon, startDaemon } from "../ovnfs/daemon";
 import type { OvnfsCheckout, SessionWorktree, WorktreeBackend } from "./backend";
 import { type OvnfsRecord, readOvnfsRecords, writeOvnfsRecord } from "./ovnfs-records";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 interface Checkout {
 	name: string;
@@ -65,21 +66,21 @@ async function inventory(command: string | undefined): Promise<InventoryEntry[]>
 	});
 	// Before provenance records, /wt used this exact name for the checked-out branch.
 	// Do not classify unrelated checkouts or task isolation by a hash suffix alone.
-	for (const [executable, checkouts] of running) {
-		for (const item of checkouts) {
+	await eachAsync(running, async ([executable, checkouts]) => {
+		await eachAsync(checkouts, async item => {
 			const root = resolveEquivalentPath(item.path);
 			occupied.add(root);
-			if (available.has(root) || !item.created || !/-[a-f0-9]{7}$/.test(item.name)) continue;
+			if (available.has(root) || !item.created || !/-[a-f0-9]{7}$/.test(item.name)) return;
 			const source = resolveEquivalentPath(item.source);
 			const primary = vcs.git(source)?.primaryRoot() ?? source;
-			if (!item.name.endsWith(`-${hashPath(primary)}`)) continue;
+			if (!item.name.endsWith(`-${hashPath(primary)}`)) return;
 			const branch = await (await checkoutRepo(root))?.currentBranch();
-			if (!branch || item.name !== checkoutName(branch, primary)) continue;
+			if (!branch || item.name !== checkoutName(branch, primary)) return;
 			const record = { command: executable, checkout: item.name, created: item.created, root, source };
 			available.set(root, record);
 			entries.push({ record, state: "live" });
-		}
-	}
+		});
+	});
 	return entries.filter(({ record, state }) => state === "live" || !occupied.has(record.root));
 }
 

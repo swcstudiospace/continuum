@@ -13,6 +13,7 @@
  *    origin. Method-changing redirects of non-GET requests are refused.
  */
 import { resolveExtraCa, withExtraCaInit } from "@oh-my-pi/pi-utils";
+import { type Returned, BREAK, each, first, forInKeys, iterateAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Header buckets for one MCP HTTP request. */
 interface MCPHeaderSources {
@@ -29,11 +30,13 @@ interface MCPHeaderSources {
 export function mergeMCPHeaders({ generated, configured }: MCPHeaderSources): Record<string, string> {
 	if (!configured) return { ...generated };
 	const generatedNames = new Set<string>();
-	for (const name in generated) generatedNames.add(name.toLowerCase());
+	each(forInKeys(generated), name => {
+		generatedNames.add(name.toLowerCase());
+	});
 	const merged: Record<string, string> = {};
-	for (const name in configured) {
+	each(forInKeys(configured), name => {
 		if (!generatedNames.has(name.toLowerCase())) merged[name] = configured[name];
-	}
+	});
 	return { ...merged, ...generated };
 }
 
@@ -43,9 +46,9 @@ export function mergeMCPHeaders({ generated, configured }: MCPHeaderSources): Re
  */
 export function setGeneratedHeader(headers: Record<string, string>, name: string, value: string): void {
 	const lower = name.toLowerCase();
-	for (const existing in headers) {
+	each(forInKeys(headers), existing => {
 		if (existing.toLowerCase() === lower) delete headers[existing];
-	}
+	});
 	headers[name] = value;
 }
 
@@ -63,17 +66,17 @@ export function withoutHeader(
 	if (!headers) return headers;
 	const lower = name.toLowerCase();
 	let hasMatch = false;
-	for (const key in headers) {
+	first(forInKeys(headers), key => {
 		if (key.toLowerCase() === lower) {
 			hasMatch = true;
-			break;
+			return BREAK;
 		}
-	}
+	});
 	if (!hasMatch) return headers;
 	const result: Record<string, string> = {};
-	for (const key in headers) {
+	each(forInKeys(headers), key => {
 		if (key.toLowerCase() !== lower) result[key] = headers[key];
-	}
+	});
 	return result;
 }
 
@@ -116,20 +119,30 @@ export async function mcpFetch(
 
 	const configuredOrigin = new URL(url).origin;
 	let currentUrl = url;
-	for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
-		const attachConfigured = new URL(currentUrl).origin === configuredOrigin;
-		const headers = mergeMCPHeaders(attachConfigured ? sources : { generated: sources.generated });
-		const options: RequestInit & { timeout: false } = { ...init, headers, redirect: "manual", timeout: false };
-		const response = await fetch(currentUrl, extraCa ? withExtraCaInit(options, extraCa) : options);
-		if (!REDIRECT_STATUSES[response.status]) return response;
+	{
+		const walked = await iterateAsync(
+			0 as number,
+			hop => hop <= MAX_REDIRECT_HOPS,
+			hop => hop + 1,
+			async (): Promise<Returned<Response> | undefined> => {
+				const attachConfigured = new URL(currentUrl).origin === configuredOrigin;
+				const headers = mergeMCPHeaders(attachConfigured ? sources : { generated: sources.generated });
+				const options: RequestInit & { timeout: false } = { ...init, headers, redirect: "manual", timeout: false };
+				const response = await fetch(currentUrl, extraCa ? withExtraCaInit(options, extraCa) : options);
+				if (!REDIRECT_STATUSES[response.status]) return returning(response);
 
-		const location = response.headers.get("Location");
-		if (!location) return response;
-		await response.body?.cancel();
-		if (init.method !== "GET" && response.status !== 307 && response.status !== 308) {
-			throw new Error(`HTTP ${response.status}: server redirected a ${init.method} request; refusing to follow`);
-		}
-		currentUrl = new URL(location, currentUrl).href;
+				const location = response.headers.get("Location");
+				if (!location) return returning(response);
+				await response.body?.cancel();
+				if (init.method !== "GET" && response.status !== 307 && response.status !== 308) {
+					throw new Error(
+						`HTTP ${response.status}: server redirected a ${init.method} request; refusing to follow`,
+					);
+				}
+				currentUrl = new URL(location, currentUrl).href;
+			},
+		);
+		if (walked) return walked.value;
 	}
 	throw new Error(`Too many redirects (> ${MAX_REDIRECT_HOPS}) fetching ${url}`);
 }
