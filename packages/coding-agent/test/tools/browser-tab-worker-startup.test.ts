@@ -889,12 +889,18 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("browser tabs whose renderer crashed", () =
 	});
 
 	it("answers a run whose page crashes as its result is put together", async () => {
+		const CLOSED = "the tab could not be reattached and was closed";
 		await withTab({}, async name => {
 			// The run returns while its navigation is still under way; the crash lands while the worker reads the
 			// page's title for the result, or after the result went out, when the next call meets it.
 			const first = await failure(name, 'void page.goto("chrome://crash").catch(() => undefined);');
-			const outcome = getTab(name) ? await failure(name, "return 1;") : first;
-			expect(outcome).toContain("the tab could not be reattached and was closed");
+			// A later call can also finish before the crash does, so ask until one meets it.
+			const meet = async (outcome: string, budget: number): Promise<string> => {
+				if (outcome.includes(CLOSED) || budget === 0 || !getTab(name)) return outcome;
+				await Bun.sleep(50);
+				return meet(await failure(name, "return 1;"), budget - 1);
+			};
+			expect(await meet(first, 100)).toContain(CLOSED);
 		});
 	});
 
