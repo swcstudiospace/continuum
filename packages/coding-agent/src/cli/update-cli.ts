@@ -1172,7 +1172,7 @@ export async function verifyInstalledVersion(expectedVersion: string): Promise<I
 function printVerifiedVersion(expectedVersion: string, binaryPath?: string): void {
 	const icon = currentTheme().symbols.symbol("status.success");
 	const location = binaryPath ? ` at ${binaryPath}` : "";
-	console.log(chalk.green(`\n${icon} Updated to ${expectedVersion}${location}`));
+	console.log(chalk.green(`\n${icon} Updated${location}`));
 }
 
 function formatVerificationFailure(result: InstalledVersionVerification, expectedVersion: string): string {
@@ -2395,7 +2395,7 @@ function acquireInstallLock(): FileLockHandle {
 function announceOffer(version: string, request: UpdateRequest): boolean {
 	const comparison = compareVersions(version, VERSION);
 	if (comparison < 0 && request.force && !request.isChannelSwitch) {
-		console.log(chalk.yellow(`Not downgrading to ${version}: the running ${VERSION} is newer`));
+		console.log(chalk.yellow(`Not downgrading: the running version is newer`));
 		return false;
 	}
 	if (comparison <= 0 && !request.force && !request.isChannelSwitch) {
@@ -2404,15 +2404,11 @@ function announceOffer(version: string, request: UpdateRequest): boolean {
 		return false;
 	}
 	if (request.isChannelSwitch) {
-		console.log(
-			chalk.yellow(
-				`Switching to ${request.channel} ${version}${comparison < 0 ? ` (downgrade from ${VERSION})` : ""}`,
-			),
-		);
+		console.log(chalk.yellow(`Switching to ${request.channel}${comparison < 0 ? ` (downgrade)` : ""}`));
 	} else if (comparison > 0) {
-		console.log(chalk.cyan(`New version available: ${version}`));
+		console.log(chalk.cyan(`New version available`));
 	} else {
-		console.log(chalk.yellow(`Forcing reinstall of ${version}`));
+		console.log(chalk.yellow(`Forcing reinstall`));
 	}
 	return true;
 }
@@ -2479,7 +2475,7 @@ async function updateToStandaloneBinary(
 		);
 	}
 	if (build.version !== release.version) {
-		console.log(chalk.dim(`Installing the newest published ${channel} build, ${build.version}.`));
+		console.log(chalk.dim(`Installing the newest published ${channel} build.`));
 	}
 	const unmanaged = `This install is no longer managed by ${manager}. Removing the old global package may delete this launcher; if it does, reinstall with: ${installerHint()}`;
 	if (target.method === "binary") {
@@ -2586,7 +2582,7 @@ export async function runUpdateCommand(opts: UpdateOptions): Promise<UpdateOutco
 	}
 	// `update.channel` picks the channel; --canary/--stable switch and persist it.
 	await Settings.init({ cwd: getProjectDir() });
-	console.log(chalk.dim(`Current version: ${VERSION}`));
+	console.log(chalk.dim(`Checking for updates…`));
 	const persistedChannel = readPersistedChannel() ?? "stable";
 	const channel = opts.channel ?? persistedChannel;
 	if (channel === "canary") console.log(chalk.dim("Current channel: canary"));

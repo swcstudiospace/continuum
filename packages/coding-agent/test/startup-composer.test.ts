@@ -533,11 +533,14 @@ describe("startup prepaint frame", () => {
 	it("adopted welcome survives handoff with authoritative data", async () => {
 		// The prepaint's speculative version; InteractiveMode's is authoritative.
 		const lease = await prepaint({ columns: 80, rows: 32, version: "9.9.8", preferences: { quiet: false } });
-		await term.waitFor(rows => rows.some(row => row.includes("v9.9.8")));
+		await term.waitFor(rows => rows.some(row => row.includes("█▀▀ █▀█ █▄ █")));
 		expect(screen()).not.toContain("Starting CONTINUUM");
 		const prepaintComposerRow = term.screen().findLastIndex(row => row.trim() !== "");
+		// The welcome no longer renders a version (W3 resemblance): a predicted version set on the
+		// frame must not appear, and the card must stay on the same row.
 		lease.frame.welcome.version.set("9.9.8-predicted");
-		await term.waitFor(rows => rows.some(row => row.includes("v9.9.8-predicted")));
+		await term.settle();
+		expect(screen()).not.toContain("9.9.8-predicted");
 		expect(term.screen().findLastIndex(row => row.trim() !== "")).toBe(prepaintComposerRow);
 
 		term.type("draft message");
@@ -547,13 +550,14 @@ describe("startup prepaint frame", () => {
 		term.type(" between");
 		await term.waitFor(() => mode.composer.text() === "draft message between");
 		await mode.init({ suppressWelcomeIntro: true });
-		await term.waitFor(rows => rows.some(row => row.includes("v9.9.9")));
+		await term.waitFor(rows => rows.some(row => row.includes("█▀▀ █▀█ █▄ █")));
 		await term.settle();
 
 		expect(mode.composer.expandedText()).toBe("draft message between");
 		const output = screen();
 		expect(output).not.toContain("v9.9.8");
-		expect((output.match(/v9\.9\.9/g) || []).length).toBe(1);
+		expect(output).not.toContain("v9.9.9");
+		expect((output.match(/█▀▀ █▀█ █▄ █/g) || []).length).toBe(1);
 		expect(term.screen().findLastIndex(row => row.trim() !== "")).toBe(prepaintComposerRow);
 	});
 
@@ -609,10 +613,10 @@ describe("startup prepaint frame", () => {
 			cache: false,
 			preferences: { ...config, quiet: false },
 		});
-		await term.waitFor(rows => rows.some(row => row.includes("v9.9.9")));
+		await term.waitFor(rows => rows.some(row => row.includes("█▀▀ █▀█ █▄ █")));
 
 		applyStartupComposerPreferences({ ...config, quiet: true, composerShape: "box", theme: {} });
-		await term.waitFor(rows => !rows.some(row => row.includes("v9.9.9")));
+		await term.waitFor(rows => !rows.some(row => row.includes("█▀▀ █▀█ █▄ █")));
 
 		term.type("still editable");
 		await term.waitFor(rows => rows.some(row => row.includes("still editable")));
@@ -652,7 +656,7 @@ describe("startup prepaint frame", () => {
 			term
 				.text()
 				.split("\n")
-				.filter(line => line.includes("18.0.4")),
+				.filter(line => line.includes("█▀▀ █▀█ █▄ █")),
 		).toHaveLength(1);
 	});
 });

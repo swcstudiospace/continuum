@@ -27,7 +27,7 @@ describe("InteractiveMode transcript replay", () => {
 		}
 
 		const shown = term.text();
-		const welcome = shown.indexOf("v9.9.9");
+		const welcome = shown.indexOf("█▀▀ █▀█ █▄ █");
 		const warning = shown.indexOf("Warning: theme.dark names a missing theme");
 		expect(welcome).toBeGreaterThanOrEqual(0);
 		expect(warning).toBeGreaterThan(welcome);

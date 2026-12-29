@@ -155,7 +155,7 @@ describe("runUpdateCommand version source", () => {
 
 			expect(run.urls).toEqual([run.check, ...run.signed.keys(), "https://r2.test/continuum"]);
 			expect(run.binary).toBe(run.next);
-			expect(run.logs.some(line => line.includes("Updated to 999.0.0"))).toBe(true);
+			expect(run.logs.some(line => line.includes("Updated"))).toBe(true);
 		},
 	);
 
@@ -166,7 +166,7 @@ describe("runUpdateCommand version source", () => {
 
 			expect(run.urls).not.toContain("https://r2.test/continuum");
 			expect(run.binary).toBe(run.installed);
-			expect(run.logs.some(line => line.includes("Not downgrading to 0.0.1"))).toBe(true);
+			expect(run.logs.some(line => line.includes("Not downgrading"))).toBe(true);
 		},
 	);
 
@@ -273,7 +273,7 @@ esac
 			expect(ran).toHaveLength(1);
 			expect(ran[0]).toStartWith("npm install -g");
 			expect(ran[0]).toContain("@swcstudio/continuum-coding-agent@999.0.0");
-			expect(logs.some(line => line.includes(`Updated to 999.0.0 at ${cli}`))).toBe(true);
+			expect(logs.some(line => line.includes(`Updated at ${cli}`))).toBe(true);
 		},
 	);
 });

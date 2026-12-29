@@ -41,6 +41,12 @@ describe("continuum mark", () => {
 		}
 	});
 
+	it("renders no version on the welcome card (version is logs-only)", () => {
+		const rows = card(INTRO_MS, true);
+		expect(rows).not.toContain("1.0.0");
+		expect(rows).not.toContain("v1.0");
+	});
+
 	it("paints the resting frame under reduced motion", () => {
 		const resting = card(INTRO_MS, false);
 		expect(card(INTRO_MS * 0.4, false)).not.toBe(resting);
