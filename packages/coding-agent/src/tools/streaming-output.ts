@@ -4,6 +4,7 @@ import { formatBytes, materializeString, sanitizeText } from "@oh-my-pi/pi-utils
 import { sanitizeWithOptionalSixelPassthrough } from "../utils/sixel-passthrough";
 import { formatRawOutputNotice } from "./output-meta-format";
 import type { ToolSession } from "./registry";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 // =============================================================================
 // Constants
@@ -217,9 +218,15 @@ export interface HeadTruncationNoticeOptions {
 function countNewlines(text: string): number {
 	let count = 0;
 	let pos = text.indexOf(NL);
-	while (pos !== -1) {
-		count++;
-		pos = text.indexOf(NL, pos + 1);
+	{
+		const spin = (budget2: number): Break | undefined => {
+			if (!(pos !== -1)) return BREAK;
+			count++;
+			pos = text.indexOf(NL, pos + 1);
+
+			return budget2 === 0 ? undefined : spin(budget2 - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return count;
 }
@@ -227,9 +234,23 @@ function countNewlines(text: string): number {
 /** The first `maxLines` lines of `text`, each with its newline. */
 function firstLines(text: string, maxLines: number): string {
 	let pos = -1;
-	for (let i = 0; i < maxLines; i++) {
-		pos = text.indexOf(NL, pos + 1);
-		if (pos === -1) return text;
+	{
+		let cursor2 = 0;
+		const spin2 = (i: number, budget3: number): Returned<string> | Break | undefined => {
+			if (!(i < maxLines)) return BREAK;
+			pos = text.indexOf(NL, pos + 1);
+			if (pos === -1) return returning(text);
+
+			if (budget3 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget3 - 1);
+		};
+		{
+			const walked = unfold(() => spin2(cursor2, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return text.slice(0, pos + 1);
 }
@@ -237,10 +258,24 @@ function firstLines(text: string, maxLines: number): string {
 /** The last `maxLines` lines of `text`; a trailing newline ends the last line rather than starting another. */
 function lastLines(text: string, maxLines: number): string {
 	let pos = text.endsWith(NL) ? text.length - 1 : text.length;
-	for (let i = 0; i < maxLines; i++) {
-		if (pos <= 0) return text;
-		pos = text.lastIndexOf(NL, pos - 1);
-		if (pos === -1) return text;
+	{
+		let cursor3 = 0;
+		const spin3 = (i: number, budget4: number): Returned<string> | Break | undefined => {
+			if (!(i < maxLines)) return BREAK;
+			if (pos <= 0) return returning(text);
+			pos = text.lastIndexOf(NL, pos - 1);
+			if (pos === -1) return returning(text);
+
+			if (budget4 === 0) {
+				cursor3 = i + 1;
+				return;
+			}
+			return spin3(i + 1, budget4 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin3(cursor3, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+		}
 	}
 	return text.slice(pos + 1);
 }
@@ -253,7 +288,14 @@ function asBuffer(data: Uint8Array): Buffer {
 /** Advance past UTF-8 continuation bytes (10xxxxxx) to a leading byte. */
 function findUtf8BoundaryForward(buf: Buffer, pos: number): number {
 	let i = Math.max(0, pos);
-	while (i < buf.length && (buf[i] & 0xc0) === 0x80) i++;
+	{
+		const spin4 = (budget5: number): Break | undefined => {
+			if (!(i < buf.length && (buf[i] & 0xc0) === 0x80)) return BREAK;
+			i++;
+			return budget5 === 0 ? undefined : spin4(budget5 - 1);
+		};
+		unfold(() => spin4(64));
+	}
 	return i;
 }
 
@@ -262,7 +304,14 @@ function findUtf8BoundaryBackward(buf: Buffer, cut: number): number {
 	let i = Math.min(buf.length, Math.max(0, cut));
 	// If the cut is at end-of-buffer, it's already a valid boundary.
 	if (i >= buf.length) return buf.length;
-	while (i > 0 && (buf[i] & 0xc0) === 0x80) i--;
+	{
+		const spin5 = (budget6: number): Break | undefined => {
+			if (!(i > 0 && (buf[i] & 0xc0) === 0x80)) return BREAK;
+			i--;
+			return budget6 === 0 ? undefined : spin5(budget6 - 1);
+		};
+		unfold(() => spin5(64));
+	}
 	return i;
 }
 
@@ -382,9 +431,20 @@ export function findColumnCapped(output: string, text: string, from = 0): { star
 	if (!text) return undefined;
 	const lines = text.split(NL);
 	const probe = lines[0] ? lines[0].slice(0, CAPPED_PROBE_CHARS) : NL;
-	for (let at = output.indexOf(probe, from); at !== -1; at = output.indexOf(probe, at + 1)) {
-		const end = cappedLinesEnd(output, at, lines);
-		if (end !== undefined) return { start: at, end };
+	{
+		let at = output.indexOf(probe, from);
+		const spin6 = (budget7: number): Returned<{ start: number; end: number } | undefined> | Break | undefined => {
+			if (!(at !== -1)) return BREAK;
+			const end = cappedLinesEnd(output, at, lines);
+			if (end !== undefined) return returning({ start: at, end });
+
+			at = output.indexOf(probe, at + 1);
+			return budget7 === 0 ? undefined : spin6(budget7 - 1);
+		};
+		{
+			const walked2 = unfold(() => spin6(64));
+			if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
+		}
 	}
 	return undefined;
 }
@@ -392,19 +452,40 @@ export function findColumnCapped(output: string, text: string, from = 0): { star
 /** End of `lines` shown in column-capped `output` from `at`, if they show there. */
 function cappedLinesEnd(output: string, at: number, lines: readonly string[]): number | undefined {
 	let pos = at;
-	for (let i = 0; i < lines.length; i++) {
-		const line = lines[i];
-		const last = i === lines.length - 1;
-		if (output.startsWith(line, pos) && (last || output[pos + line.length] === NL)) {
-			pos += last ? line.length : line.length + 1;
-			continue;
+	{
+		let cursor4 = 0;
+		const spin7 = (i: number, budget8: number): Returned<number | undefined> | Break | undefined => {
+			if (!(i < lines.length)) return BREAK;
+			const line = lines[i];
+			const last = i === lines.length - 1;
+			if (output.startsWith(line, pos) && (last || output[pos + line.length] === NL)) {
+				pos += last ? line.length : line.length + 1;
+				{
+					if (budget8 === 0) {
+						cursor4 = i + 1;
+						return;
+					}
+					return spin7(i + 1, budget8 - 1);
+				}
+			}
+			let eol = output.indexOf(NL, pos);
+			if (eol === -1) eol = output.length;
+			if (eol === pos || output[eol - 1] !== ELLIPSIS || !line.startsWith(output.slice(pos, eol - 1)))
+				return returning(undefined);
+			if (last) return returning(eol);
+			if (eol === output.length) return returning(undefined);
+			pos = eol + 1;
+
+			if (budget8 === 0) {
+				cursor4 = i + 1;
+				return;
+			}
+			return spin7(i + 1, budget8 - 1);
+		};
+		{
+			const walked3 = unfold(() => spin7(cursor4, 64));
+			if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
 		}
-		let eol = output.indexOf(NL, pos);
-		if (eol === -1) eol = output.length;
-		if (eol === pos || output[eol - 1] !== ELLIPSIS || !line.startsWith(output.slice(pos, eol - 1))) return undefined;
-		if (last) return eol;
-		if (eol === output.length) return undefined;
-		pos = eol + 1;
 	}
 	return pos;
 }
@@ -446,51 +527,60 @@ export function truncateHead(content: string, options: TruncationOptions = {}): 
 
 	let truncatedBy: "lines" | "bytes" = "lines";
 
-	while (includedLines < maxLines) {
-		const nl = content.indexOf(NL, cursor);
-		const lineEnd = nl === -1 ? content.length : nl;
+	{
+		const spin8 = (budget9: number): Returned<TruncationResult> | Break | undefined => {
+			if (!(includedLines < maxLines)) return BREAK;
+			const nl = content.indexOf(NL, cursor);
+			const lineEnd = nl === -1 ? content.length : nl;
 
-		const sepBytes = includedLines > 0 ? 1 : 0;
-		const remaining = maxBytes - bytesUsed - sepBytes;
+			const sepBytes = includedLines > 0 ? 1 : 0;
+			const remaining = maxBytes - bytesUsed - sepBytes;
 
-		// No room even for separators / bytes.
-		if (remaining < 0) {
-			truncatedBy = "bytes";
-			break;
-		}
-
-		// Fast reject huge lines without slicing/encoding: UTF-8 bytes >= UTF-16 code units, so code units
-		// over `remaining` already overflow. Otherwise a small slice (bounded by remaining <= maxBytes) gives the
-		// exact UTF-8 byte count.
-		const lineCodeUnits = lineEnd - cursor;
-		const lineBytes =
-			lineCodeUnits > remaining ? lineCodeUnits : Buffer.byteLength(content.slice(cursor, lineEnd), "utf-8");
-
-		if (lineBytes > remaining) {
-			truncatedBy = "bytes";
-			if (includedLines === 0) {
-				return {
-					content: "",
-					truncated: true,
-					truncatedBy: "bytes",
-					totalLines,
-					totalBytes,
-					outputLines: 0,
-					outputBytes: 0,
-					lastLinePartial: false,
-					firstLineExceedsLimit: true,
-				};
+			// No room even for separators / bytes.
+			if (remaining < 0) {
+				truncatedBy = "bytes";
+				return BREAK;
 			}
-			break;
+
+			// Fast reject huge lines without slicing/encoding: UTF-8 bytes >= UTF-16 code units, so code units
+			// over `remaining` already overflow. Otherwise a small slice (bounded by remaining <= maxBytes) gives the
+			// exact UTF-8 byte count.
+			const lineCodeUnits = lineEnd - cursor;
+			const lineBytes =
+				lineCodeUnits > remaining ? lineCodeUnits : Buffer.byteLength(content.slice(cursor, lineEnd), "utf-8");
+
+			if (lineBytes > remaining) {
+				truncatedBy = "bytes";
+				if (includedLines === 0) {
+					return returning({
+						content: "",
+						truncated: true,
+						truncatedBy: "bytes",
+						totalLines,
+						totalBytes,
+						outputLines: 0,
+						outputBytes: 0,
+						lastLinePartial: false,
+						firstLineExceedsLimit: true,
+					});
+				}
+				return BREAK;
+			}
+
+			// Include the line (join semantics: no trailing newline after the last included line).
+			bytesUsed += sepBytes + lineBytes;
+			includedLines++;
+
+			cutIndex = nl === -1 ? content.length : nl; // exclude the newline after the last included line
+			if (nl === -1) return BREAK;
+			cursor = nl + 1;
+
+			return budget9 === 0 ? undefined : spin8(budget9 - 1);
+		};
+		{
+			const walked4 = unfold(() => spin8(64));
+			if (walked4 !== undefined && walked4 !== BREAK) return walked4.value;
 		}
-
-		// Include the line (join semantics: no trailing newline after the last included line).
-		bytesUsed += sepBytes + lineBytes;
-		includedLines++;
-
-		cutIndex = nl === -1 ? content.length : nl; // exclude the newline after the last included line
-		if (nl === -1) break;
-		cursor = nl + 1;
 	}
 
 	if (includedLines >= maxLines && bytesUsed <= maxBytes) truncatedBy = "lines";
@@ -532,65 +622,72 @@ export function truncateTail(content: string, options: TruncationOptions = {}): 
 
 	let truncatedBy: "lines" | "bytes" = "lines";
 
-	while (includedLines < maxLines) {
-		const nl = content.lastIndexOf(NL, end - 1);
-		const lineStart = nl === -1 ? 0 : nl + 1;
+	{
+		const spin9 = (budget10: number): Returned<TruncationResult> | Break | undefined => {
+			if (!(includedLines < maxLines)) return BREAK;
+			const nl = content.lastIndexOf(NL, end - 1);
+			const lineStart = nl === -1 ? 0 : nl + 1;
 
-		const sepBytes = includedLines > 0 ? 1 : 0;
-		const remaining = maxBytes - bytesUsed - sepBytes;
+			const sepBytes = includedLines > 0 ? 1 : 0;
+			const remaining = maxBytes - bytesUsed - sepBytes;
 
-		if (remaining < 0) {
-			truncatedBy = "bytes";
-			break;
-		}
-
-		const lineCodeUnits = end - lineStart;
-		let partialLine: ByteTruncationResult | undefined;
-
-		// Fast reject a giant line without slicing/encoding.
-		if (lineCodeUnits > maxBytes) {
-			truncatedBy = "bytes";
-			// Window the line substring to avoid materializing a giant string.
-			const windowStart = Math.max(lineStart, end - remaining);
-			const window = content.substring(windowStart, end);
-			partialLine = truncateTailBytes(window, remaining);
-		} else {
-			const lineText = content.slice(lineStart, end);
-			const lineBytes = Buffer.byteLength(lineText, "utf-8");
-
-			if (lineBytes > remaining) {
+			if (remaining < 0) {
 				truncatedBy = "bytes";
-				if (lineBytes > maxBytes) partialLine = truncateTailBytes(lineText, remaining);
-			} else {
-				bytesUsed += sepBytes + lineBytes;
-				includedLines++;
-				startIndex = lineStart;
-
-				if (nl === -1) break;
-				end = nl; // exclude the newline itself; it'll be accounted as sepBytes in the next iteration
-				continue;
+				return BREAK;
 			}
-		}
 
-		if (partialLine && (partialLine.bytes > 0 || includedLines === 0)) {
-			const hasCompleteLines = includedLines > 0;
-			const separator = hasCompleteLines && partialLine.bytes > 0 ? NL : "";
-			const completeTail = hasCompleteLines ? content.slice(startIndex) : "";
-			const output = materializeString(`${partialLine.text}${separator}${completeTail}`);
-			return {
-				content: output,
-				truncated: true,
-				truncatedBy: "bytes",
-				totalLines,
-				totalBytes,
-				outputLines: includedLines + (partialLine.bytes > 0 ? 1 : 0),
-				outputBytes: bytesUsed + separator.length + partialLine.bytes,
-				partialByteWindows: partialLine.bytes > 0,
-				lastLinePartial: partialLine.bytes > 0 && !hasCompleteLines,
-				firstLineExceedsLimit: false,
-			};
+			const lineCodeUnits = end - lineStart;
+			let partialLine: ByteTruncationResult | undefined;
+
+			// Fast reject a giant line without slicing/encoding.
+			if (lineCodeUnits > maxBytes) {
+				truncatedBy = "bytes";
+				// Window the line substring to avoid materializing a giant string.
+				const windowStart = Math.max(lineStart, end - remaining);
+				const window = content.substring(windowStart, end);
+				partialLine = truncateTailBytes(window, remaining);
+			} else {
+				const lineText = content.slice(lineStart, end);
+				const lineBytes = Buffer.byteLength(lineText, "utf-8");
+
+				if (lineBytes > remaining) {
+					truncatedBy = "bytes";
+					if (lineBytes > maxBytes) partialLine = truncateTailBytes(lineText, remaining);
+				} else {
+					bytesUsed += sepBytes + lineBytes;
+					includedLines++;
+					startIndex = lineStart;
+
+					if (nl === -1) return BREAK;
+					end = nl; // exclude the newline itself; it'll be accounted as sepBytes in the next iteration
+					return budget10 === 0 ? undefined : spin9(budget10 - 1);
+				}
+			}
+
+			if (partialLine && (partialLine.bytes > 0 || includedLines === 0)) {
+				const hasCompleteLines = includedLines > 0;
+				const separator = hasCompleteLines && partialLine.bytes > 0 ? NL : "";
+				const completeTail = hasCompleteLines ? content.slice(startIndex) : "";
+				const output = materializeString(`${partialLine.text}${separator}${completeTail}`);
+				return returning({
+					content: output,
+					truncated: true,
+					truncatedBy: "bytes",
+					totalLines,
+					totalBytes,
+					outputLines: includedLines + (partialLine.bytes > 0 ? 1 : 0),
+					outputBytes: bytesUsed + separator.length + partialLine.bytes,
+					partialByteWindows: partialLine.bytes > 0,
+					lastLinePartial: partialLine.bytes > 0 && !hasCompleteLines,
+					firstLineExceedsLimit: false,
+				});
+			}
+			return BREAK;
+		};
+		{
+			const walked5 = unfold(() => spin9(64));
+			if (walked5 !== undefined && walked5 !== BREAK) return walked5.value;
 		}
-		break;
 	}
 
 	if (includedLines >= maxLines && bytesUsed <= maxBytes) truncatedBy = "lines";
@@ -920,22 +1017,28 @@ export class TailBuffer {
 				// Walk code points to the first boundary at or after `drop` bytes.
 				let dropped = 0;
 				let index = 0;
-				while (dropped < drop) {
-					const code = head.charCodeAt(index);
-					if (code < 0x80) {
-						dropped += 1;
-						index += 1;
-					} else if (code < 0x800) {
-						dropped += 2;
-						index += 1;
-					} else if (code >= 0xd800 && code <= 0xdbff) {
-						// Well-formed, so a high surrogate always starts a pair.
-						dropped += 4;
-						index += 2;
-					} else {
-						dropped += 3;
-						index += 1;
-					}
+				{
+					const spin10 = (budget11: number): Break | undefined => {
+						if (!(dropped < drop)) return BREAK;
+						const code = head.charCodeAt(index);
+						if (code < 0x80) {
+							dropped += 1;
+							index += 1;
+						} else if (code < 0x800) {
+							dropped += 2;
+							index += 1;
+						} else if (code >= 0xd800 && code <= 0xdbff) {
+							// Well-formed, so a high surrogate always starts a pair.
+							dropped += 4;
+							index += 2;
+						} else {
+							dropped += 3;
+							index += 1;
+						}
+
+						return budget11 === 0 ? undefined : spin10(budget11 - 1);
+					};
+					unfold(() => spin10(64));
 				}
 				this.#pending[0] = head.slice(index);
 				this.#headBytes -= dropped;
@@ -1092,19 +1195,25 @@ export class OutputSink {
 			if (text.startsWith(NL)) cursor = 1;
 		}
 
-		while (cursor < text.length) {
-			const carriageReturn = text.indexOf(CR, cursor);
-			if (carriageReturn === -1) {
-				normalized += text.substring(cursor);
-				break;
-			}
-			normalized += text.substring(cursor, carriageReturn);
-			if (carriageReturn === text.length - 1) {
-				this.#pendingCarriageReturn = true;
-				break;
-			}
-			normalized += NL;
-			cursor = text.startsWith(NL, carriageReturn + 1) ? carriageReturn + 2 : carriageReturn + 1;
+		{
+			const spin11 = (budget12: number): Break | undefined => {
+				if (!(cursor < text.length)) return BREAK;
+				const carriageReturn = text.indexOf(CR, cursor);
+				if (carriageReturn === -1) {
+					normalized += text.substring(cursor);
+					return BREAK;
+				}
+				normalized += text.substring(cursor, carriageReturn);
+				if (carriageReturn === text.length - 1) {
+					this.#pendingCarriageReturn = true;
+					return BREAK;
+				}
+				normalized += NL;
+				cursor = text.startsWith(NL, carriageReturn + 1) ? carriageReturn + 2 : carriageReturn + 1;
+
+				return budget12 === 0 ? undefined : spin11(budget12 - 1);
+			};
+			unfold(() => spin11(64));
 		}
 		return normalized;
 	}
@@ -1218,53 +1327,59 @@ export class OutputSink {
 		const parts: string[] = [];
 		let cursor = 0;
 		let line = firstLine;
-		while (cursor < chunk.length) {
-			const nlIdx = chunk.indexOf(NL, cursor);
-			const segEnd = nlIdx === -1 ? chunk.length : nlIdx;
-			if (segEnd > cursor) {
-				const segment = chunk.substring(cursor, segEnd);
-				if (this.#columnEllipsisAdded) {
-					// Past the cap; drop until newline.
-					this.#columnDroppedBytes += Buffer.byteLength(segment, "utf-8");
-				} else {
-					const segBytes = Buffer.byteLength(segment, "utf-8");
-					const remaining = max - this.#currentLineBytes;
-					if (segBytes <= remaining) {
-						parts.push(segment);
-						this.#currentLineBytes += segBytes;
+		{
+			const spin12 = (budget13: number): Break | undefined => {
+				if (!(cursor < chunk.length)) return BREAK;
+				const nlIdx = chunk.indexOf(NL, cursor);
+				const segEnd = nlIdx === -1 ? chunk.length : nlIdx;
+				if (segEnd > cursor) {
+					const segment = chunk.substring(cursor, segEnd);
+					if (this.#columnEllipsisAdded) {
+						// Past the cap; drop until newline.
+						this.#columnDroppedBytes += Buffer.byteLength(segment, "utf-8");
 					} else {
-						// First overflow on this line: keep what fits, append ellipsis,
-						// arm the skip-until-newline flag.
-						const ellipsisBytes = 3; // "…" in UTF-8
-						const headRoom = Math.max(0, remaining - ellipsisBytes);
-						let kept = "";
-						let keptBytes = 0;
-						if (headRoom > 0) {
-							const sliced = truncateHeadBytes(segment, headRoom);
-							kept = sliced.text;
-							keptBytes = sliced.bytes;
-							parts.push(kept);
-						}
-						parts.push(ELLIPSIS);
-						this.#columnDroppedBytes += segBytes - keptBytes;
-						this.#columnTruncatedLines++;
-						if (line > 0) {
-							if (this.#columnFirstCutLine === 0) this.#columnFirstCutLine = line;
-							this.#columnLastCutLine = line;
+						const segBytes = Buffer.byteLength(segment, "utf-8");
+						const remaining = max - this.#currentLineBytes;
+						if (segBytes <= remaining) {
+							parts.push(segment);
+							this.#currentLineBytes += segBytes;
 						} else {
-							this.#columnCutLinesUnmapped = true;
+							// First overflow on this line: keep what fits, append ellipsis,
+							// arm the skip-until-newline flag.
+							const ellipsisBytes = 3; // "…" in UTF-8
+							const headRoom = Math.max(0, remaining - ellipsisBytes);
+							let kept = "";
+							let keptBytes = 0;
+							if (headRoom > 0) {
+								const sliced = truncateHeadBytes(segment, headRoom);
+								kept = sliced.text;
+								keptBytes = sliced.bytes;
+								parts.push(kept);
+							}
+							parts.push(ELLIPSIS);
+							this.#columnDroppedBytes += segBytes - keptBytes;
+							this.#columnTruncatedLines++;
+							if (line > 0) {
+								if (this.#columnFirstCutLine === 0) this.#columnFirstCutLine = line;
+								this.#columnLastCutLine = line;
+							} else {
+								this.#columnCutLinesUnmapped = true;
+							}
+							this.#currentLineBytes += keptBytes + ellipsisBytes;
+							this.#columnEllipsisAdded = true;
 						}
-						this.#currentLineBytes += keptBytes + ellipsisBytes;
-						this.#columnEllipsisAdded = true;
 					}
 				}
-			}
-			if (nlIdx === -1) break;
-			parts.push(NL);
-			this.#currentLineBytes = 0;
-			this.#columnEllipsisAdded = false;
-			cursor = nlIdx + 1;
-			if (line > 0) line++;
+				if (nlIdx === -1) return BREAK;
+				parts.push(NL);
+				this.#currentLineBytes = 0;
+				this.#columnEllipsisAdded = false;
+				cursor = nlIdx + 1;
+				if (line > 0) line++;
+
+				return budget13 === 0 ? undefined : spin12(budget13 - 1);
+			};
+			unfold(() => spin12(64));
 		}
 		return parts.join("");
 	}
@@ -1279,13 +1394,21 @@ export class OutputSink {
 		const max = this.#maxColumns;
 		let room = max - this.#currentLineBytes;
 		let cursor = 0;
-		for (;;) {
-			const nlIdx = chunk.indexOf(NL, cursor);
-			const segEnd = nlIdx === -1 ? chunk.length : nlIdx;
-			if ((segEnd - cursor) * 3 > room) return false;
-			if (nlIdx === -1) break;
-			cursor = nlIdx + 1;
-			room = max;
+		{
+			const spin13 = (budget14: number): Returned<boolean> | Break | undefined => {
+				const nlIdx = chunk.indexOf(NL, cursor);
+				const segEnd = nlIdx === -1 ? chunk.length : nlIdx;
+				if ((segEnd - cursor) * 3 > room) return returning(false);
+				if (nlIdx === -1) return BREAK;
+				cursor = nlIdx + 1;
+				room = max;
+
+				return budget14 === 0 ? undefined : spin13(budget14 - 1);
+			};
+			{
+				const walked6 = unfold(() => spin13(64));
+				if (walked6 !== undefined && walked6 !== BREAK) return walked6.value;
+			}
 		}
 		if (cursor === 0) {
 			this.#currentLineBytes += Buffer.byteLength(chunk, "utf-8");
@@ -1506,7 +1629,9 @@ export class OutputSink {
 			this.#file = { artifactId: id, sink: Bun.file(path).writer() };
 			const queued = this.#pendingFileWrites ?? [];
 			this.#pendingFileWrites = undefined;
-			for (const chunk of queued) this.#writeArtifact(chunk);
+			each(queued, chunk => {
+				this.#writeArtifact(chunk);
+			});
 		} catch {
 			this.#recordArtifactError("open");
 		}

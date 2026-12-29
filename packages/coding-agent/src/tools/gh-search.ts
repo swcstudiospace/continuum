@@ -32,6 +32,7 @@ import type {
 	GithubInput,
 } from "./gh-types";
 import { ToolError } from "./tool-errors";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export const SEARCH_LIMIT_DEFAULT = 10;
 export const SEARCH_LIMIT_MAX = 50;
@@ -152,10 +153,10 @@ export function resolveSearchDateField(
 
 export function composeSearchQuery(parts: ReadonlyArray<string | undefined>): string {
 	const cleaned: string[] = [];
-	for (const part of parts) {
+	each(parts, part => {
 		const trimmed = part?.trim();
 		if (trimmed) cleaned.push(trimmed);
-	}
+	});
 	if (cleaned.length === 0) {
 		throw new ToolError("query is required (or pass since/until to filter by date)");
 	}
@@ -171,9 +172,9 @@ export function buildGhApiSearchArgs(
 	const args = ["api"];
 	if (options?.host) args.push("--hostname", options.host);
 	args.push("-X", "GET", `/search/${endpoint}`, "-f", `q=${query}`, "-F", `per_page=${limit}`);
-	for (const header of options?.extraHeaders ?? []) {
+	each(options?.extraHeaders ?? [], header => {
 		args.push("-H", header);
-	}
+	});
 	return args;
 }
 
@@ -325,7 +326,7 @@ export function formatSearchResults(
 		return lines.join("\n").trim();
 	}
 
-	for (const item of items) {
+	each(items, item => {
 		lines.push("");
 		lines.push(`- #${item.number ?? "?"} ${item.title ?? "Untitled"}`);
 		pushLine(lines, "  Repo", item.repository?.nameWithOwner);
@@ -335,7 +336,7 @@ export function formatSearchResults(
 		pushLine(lines, "  Created", item.createdAt);
 		pushLine(lines, "  Updated", item.updatedAt);
 		pushLine(lines, "  URL", item.url);
-	}
+	});
 
 	return lines.join("\n").trim();
 }
@@ -375,14 +376,14 @@ export function formatSearchCodeResults(query: string, repo: string | undefined,
 		return lines.join("\n").trim();
 	}
 
-	for (const item of items) {
+	each(items, item => {
 		lines.push("");
 		lines.push(`- ${item.path ?? "(unknown path)"}`);
 		pushLine(lines, "  Repo", item.repository?.nameWithOwner);
 		pushLine(lines, "  Blob SHA", formatShortSha(item.sha));
 		pushLine(lines, "  URL", item.url);
 		pushLine(lines, "  Match", extractCodeMatchLine(item.textMatches?.find(match => match.fragment)));
-	}
+	});
 
 	return lines.join("\n").trim();
 }
@@ -408,7 +409,7 @@ export function formatSearchCommitsResults(
 		return lines.join("\n").trim();
 	}
 
-	for (const item of items) {
+	each(items, item => {
 		lines.push("");
 		const sha = formatShortSha(item.sha) ?? "(unknown sha)";
 		const subject = formatSearchCommitMessage(item.commit?.message) ?? "(no commit message)";
@@ -417,7 +418,7 @@ export function formatSearchCommitsResults(
 		pushLine(lines, "  Author", formatAuthor(item.author) ?? item.commit?.author?.name);
 		pushLine(lines, "  Date", item.commit?.author?.date ?? item.commit?.committer?.date);
 		pushLine(lines, "  URL", item.url);
-	}
+	});
 
 	return lines.join("\n").trim();
 }
@@ -432,7 +433,7 @@ export function formatSearchReposResults(query: string, items: GhSearchRepoResul
 		return lines.join("\n").trim();
 	}
 
-	for (const item of items) {
+	each(items, item => {
 		lines.push("");
 		lines.push(`- ${item.fullName ?? "(unknown repository)"}`);
 		const description = normalizeText(item.description).split("\n", 1)[0];
@@ -448,7 +449,7 @@ export function formatSearchReposResults(query: string, items: GhSearchRepoResul
 		pushLine(lines, "  Fork", item.isFork);
 		pushLine(lines, "  Updated", item.updatedAt);
 		pushLine(lines, "  URL", item.url);
-	}
+	});
 
 	return lines.join("\n").trim();
 }

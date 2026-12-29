@@ -2,6 +2,7 @@ import * as path from "node:path";
 import { isRecord } from "@oh-my-pi/pi-utils";
 import type { OutputMeta } from "../output-meta-format";
 import type { TruncationResult } from "../streaming-output";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Display metadata for glob tool results. */
 export interface GlobToolDetails {
@@ -50,12 +51,12 @@ export function globSearchPath(args: unknown): string | undefined {
 			.filter(entry => entry.length > 0) ?? [];
 	if (bases.length === 0) return patterns.join(";");
 	const scoped = new Set<string>();
-	for (const dir of bases) {
-		for (const pattern of patterns) {
+	each(bases, dir => {
+		each(patterns, pattern => {
 			const standalone =
 				path.isAbsolute(pattern) || pattern.startsWith("~") || /^[a-z][a-z0-9+.-]*:\/\//i.test(pattern);
 			scoped.add(standalone ? pattern : `${dir.replace(/[\\/]+$/, "")}/${pattern}`);
-		}
-	}
+		});
+	});
 	return [...scoped].join(";");
 }

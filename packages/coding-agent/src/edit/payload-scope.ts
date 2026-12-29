@@ -11,6 +11,7 @@ import * as path from "node:path";
 import * as vcs from "@oh-my-pi/pi-natives/vcs";
 import { resolveToCwd } from "../tools/path-utils";
 import { ToolError } from "../tools/tool-errors";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const URL_TARGET = /^([a-z][a-z0-9+.-]*:\/\/)([^/]*)(\/?)/i;
 
@@ -57,7 +58,14 @@ function placeOf(target: string, cwd: string): string {
 	const gitDir = gitDirOf(file) ?? gitDirOf(written);
 	if (gitDir !== undefined) return gitDir;
 	let dir = path.dirname(file);
-	while (!fs.existsSync(dir) && path.dirname(dir) !== dir) dir = path.dirname(dir);
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(!fs.existsSync(dir) && path.dirname(dir) !== dir)) return BREAK;
+			dir = path.dirname(dir);
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
 	const root = vcs.repo(dir)?.primaryRoot();
 	if (root) return realPath(root);
 	const base = realPath(cwd);

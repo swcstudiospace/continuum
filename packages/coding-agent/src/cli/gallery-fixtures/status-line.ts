@@ -25,6 +25,7 @@ import {
 } from "./status-facts";
 import type { GalleryFixture, GalleryFixtureState } from "./types";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const GAUGE_WINDOW = 200_000;
 
@@ -99,13 +100,13 @@ function renderPromptCacheBar(status: PromptCacheStatus, width: number): readonl
 
 function renderPromptCacheState(state: GalleryFixtureState, width: number): readonly string[] {
 	const lines: string[] = [];
-	for (const { status, note } of PROMPT_CACHE_CASES[state]) {
+	each(PROMPT_CACHE_CASES[state], ({ status, note }) => {
 		lines.push(currentTheme().fg("dim", `  ${note}`), ...renderPromptCacheBar(status, width));
-		for (const row of promptCacheDetails(status, PROMPT_CACHE_NOW)) {
+		each(promptCacheDetails(status, PROMPT_CACHE_NOW), row => {
 			const value = row.tone ? currentTheme().fg(row.tone, row.value) : row.value;
 			lines.push(`  ${currentTheme().fg("muted", `${row.label}:`)} ${value}`);
-		}
-	}
+		});
+	});
 	return lines;
 }
 

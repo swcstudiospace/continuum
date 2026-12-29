@@ -20,6 +20,7 @@ import {
 import type { GlMrApi, GlUserApi } from "./gl-types";
 import { ToolAbortError } from "./tool-errors";
 import { toolResult } from "./tool-result";
+import { type Break, type Returned, BREAK, each, iterateAsync, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface GitlabProjectRef {
 	host: string;
@@ -154,14 +155,14 @@ export function parseCanonicalGitlabProject(project: string): GitlabProjectRef {
 /** Verify that any URL-derived project references agree and return the common one. */
 export function requireConsistentUrlProject(projects: ReadonlyArray<string | undefined>): string | undefined {
 	let resolved: GitlabProjectRef | undefined;
-	for (const candidate of projects) {
-		if (!candidate) continue;
+	each(projects, candidate => {
+		if (!candidate) return;
 		const parsed = parseCanonicalGitlabProject(candidate);
 		if (resolved && resolved.full.toLowerCase() !== parsed.full.toLowerCase()) {
 			throw new ToolError(`Conflicting GitLab project URLs: '${resolved.full}' does not match '${parsed.full}'.`);
 		}
 		resolved = parsed;
-	}
+	});
 	return resolved?.full;
 }
 
@@ -210,24 +211,52 @@ function parseGitlabResourceUrl(
 	}
 	if (parsed.username || parsed.password || !GITLAB_HOST_PATTERN.test(parsed.host)) return {};
 	const segments = parsed.pathname.split("/").filter(Boolean);
-	for (let i = 2; i < segments.length - 1; i++) {
-		if (segments[i] === "-" && segments[i + 1] === resource && i + 2 < segments.length) {
-			const projectSegments = segments.slice(0, i);
-			const id = parsePositiveDecimalInt(segments[i + 2]);
-			if (id !== undefined && projectSegments.every(segment => GITLAB_PATH_SEGMENT_PATTERN.test(segment))) {
-				return { project: `${parsed.host.toLowerCase()}/${projectSegments.join("/")}`, id };
+	{
+		let cursor = 2;
+		const spin = (i: number, budget: number): Returned<{ project?: string; id?: number }> | Break | undefined => {
+			if (!(i < segments.length - 1)) return BREAK;
+			if (segments[i] === "-" && segments[i + 1] === resource && i + 2 < segments.length) {
+				const projectSegments = segments.slice(0, i);
+				const id = parsePositiveDecimalInt(segments[i + 2]);
+				if (id !== undefined && projectSegments.every(segment => GITLAB_PATH_SEGMENT_PATTERN.test(segment))) {
+					return returning({ project: `${parsed.host.toLowerCase()}/${projectSegments.join("/")}`, id });
+				}
+				return returning({});
 			}
-			return {};
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 	}
-	for (let i = 2; i < segments.length - 1; i++) {
-		if (segments[i] === resource && i + 1 < segments.length) {
-			const projectSegments = segments.slice(0, i);
-			const id = parsePositiveDecimalInt(segments[i + 1]);
-			if (id !== undefined && projectSegments.every(segment => GITLAB_PATH_SEGMENT_PATTERN.test(segment))) {
-				return { project: `${parsed.host.toLowerCase()}/${projectSegments.join("/")}`, id };
+	{
+		let cursor2 = 2;
+		const spin2 = (i: number, budget2: number): Returned<{ project?: string; id?: number }> | Break | undefined => {
+			if (!(i < segments.length - 1)) return BREAK;
+			if (segments[i] === resource && i + 1 < segments.length) {
+				const projectSegments = segments.slice(0, i);
+				const id = parsePositiveDecimalInt(segments[i + 1]);
+				if (id !== undefined && projectSegments.every(segment => GITLAB_PATH_SEGMENT_PATTERN.test(segment))) {
+					return returning({ project: `${parsed.host.toLowerCase()}/${projectSegments.join("/")}`, id });
+				}
+				return returning({});
 			}
-			return {};
+
+			if (budget2 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget2 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin2(cursor2, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
 	}
 	return {};
@@ -280,16 +309,16 @@ async function prepareGlabApiArgs(
 	await assertGitlabHostTrustedForEnvToken(host, cwd, signal);
 	const args = ["api", "--hostname", host];
 	const queryPairs: Array<[string, string]> = [];
-	for (const [key, value] of Object.entries(options?.query ?? {})) {
-		if (value === undefined) continue;
+	each(Object.entries(options?.query ?? {}), ([key, value]) => {
+		if (value === undefined) return;
 		if (Array.isArray(value)) {
-			for (const item of value) {
+			each(value, item => {
 				queryPairs.push([key, String(item)]);
-			}
+			});
 		} else {
 			queryPairs.push([key, String(value)]);
 		}
-	}
+	});
 	if (options?.method) {
 		args.push("-X", options.method);
 	} else if (options?.jsonBody !== undefined) {
@@ -298,9 +327,9 @@ async function prepareGlabApiArgs(
 		args.push("-X", "GET");
 	}
 	args.push(endpoint);
-	for (const [key, value] of queryPairs) {
+	each(queryPairs, ([key, value]) => {
 		args.push("-f", `${key}=${value}`);
-	}
+	});
 	let tempDir: string | undefined;
 	if (options?.jsonBody !== undefined) {
 		tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "gl-api-"));
@@ -363,21 +392,26 @@ export async function glabApiPaginatedWithMeta<T>(
 ): Promise<{ items: T[]; truncated: boolean }> {
 	const items: T[] = [];
 	let truncated = false;
-	for (let page = 1; page <= maxPages; page++) {
-		const pageItems = await glabApiJson<T[]>(
-			cwd,
-			host,
-			endpoint,
-			{ query: { ...query, per_page: 100, page } },
-			signal,
-		);
-		if (!Array.isArray(pageItems) || pageItems.length === 0) break;
-		items.push(...pageItems);
-		if (pageItems.length < 100) break;
-		if (page === maxPages) {
-			truncated = true;
-		}
-	}
+	await iterateAsync(
+		1 as number,
+		page => page <= maxPages,
+		page => page + 1,
+		async (page: number) => {
+			const pageItems = await glabApiJson<T[]>(
+				cwd,
+				host,
+				endpoint,
+				{ query: { ...query, per_page: 100, page } },
+				signal,
+			);
+			if (!Array.isArray(pageItems) || pageItems.length === 0) return BREAK;
+			items.push(...pageItems);
+			if (pageItems.length < 100) return BREAK;
+			if (page === maxPages) {
+				truncated = true;
+			}
+		},
+	);
 	return { items, truncated };
 }
 

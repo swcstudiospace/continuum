@@ -1,6 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const APP_NAME = "omp";
 
@@ -16,10 +17,10 @@ export async function initXdg(): Promise<void> {
 
 	const dirs = [path.join(dataHome, APP_NAME), path.join(stateHome, APP_NAME), path.join(cacheHome, APP_NAME)];
 
-	for (const dir of dirs) {
+	await eachAsync(dirs, async dir => {
 		await fs.mkdir(dir, { recursive: true });
 		console.log(`Created ${dir.replace(os.homedir(), "~")}`);
-	}
+	});
 
 	console.log("\nXDG directories initialized.");
 	console.log("Ensure XDG_DATA_HOME, XDG_STATE_HOME, and XDG_CACHE_HOME");

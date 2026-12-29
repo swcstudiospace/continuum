@@ -12,6 +12,7 @@ import { buildPathTree, type PathTreeInput, walkPathTree } from "@oh-my-pi/pi-ut
 import { InternalUrlRouter } from "../../internal-urls/router";
 import { type InternalUrlFilesystem, type UrlFileStat, UrlFsError } from "../../internal-urls/url-filesystem";
 import { resolveSearchBase, resolveSearchResultPath } from "../path-utils";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One eligible file under the search root. */
 export interface FileEntry {
@@ -180,9 +181,23 @@ export function eligibleFile(rel: string, size: number, includeHidden: boolean):
 	if (size <= 0) return false;
 	const segments = rel.split("/");
 	const name = segments[segments.length - 1]!;
-	for (let i = 0; i < segments.length - 1; i++) {
-		const dir = segments[i]!;
-		if (Object.hasOwn(DENY_DIRS, dir) || (!includeHidden && dir.startsWith("."))) return false;
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Returned<boolean> | Break | undefined => {
+			if (!(i < segments.length - 1)) return BREAK;
+			const dir = segments[i]!;
+			if (Object.hasOwn(DENY_DIRS, dir) || (!includeHidden && dir.startsWith("."))) return returning(false);
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	if (!includeHidden && name.startsWith(".")) return false;
 	return (
@@ -224,11 +239,11 @@ export async function listFiles(root: SearchRoot, options: ListFilesOptions): Pr
 		signal: options.signal,
 	});
 	const entries: FileEntry[] = [];
-	for (const match of result.matches) {
+	each(result.matches, match => {
 		const size = match.size ?? 0;
-		if (!eligibleFile(match.path, size, options.includeHidden)) continue;
+		if (!eligibleFile(match.path, size, options.includeHidden)) return;
 		entries.push({ path: resolveSearchResultPath(root.path, match.path), rel: match.path, size });
-	}
+	});
 	entries.sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
 	return entries;
 }
@@ -239,9 +254,15 @@ const SIZE_UNITS = ["B", "KB", "MB", "GB", "TB"];
 export function humanSize(bytes: number): string {
 	let value = bytes;
 	let unit = 0;
-	while (value >= 1024 && unit < SIZE_UNITS.length - 1) {
-		value /= 1024;
-		unit++;
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(value >= 1024 && unit < SIZE_UNITS.length - 1)) return BREAK;
+			value /= 1024;
+			unit++;
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	return unit === 0 ? `${bytes} B` : `${value.toFixed(1)} ${SIZE_UNITS[unit]}`;
 }
@@ -260,16 +281,16 @@ export function renderTree(entries: readonly FileEntry[], tagOf: (index: number)
 	}));
 	let out = "";
 	let emitted = false;
-	for (const event of walkPathTree(buildPathTree(inputs))) {
+	each(walkPathTree(buildPathTree(inputs)), event => {
 		if (emitted && (event.kind === "dir" || event.depth === 0)) out += "\n";
 		emitted = true;
 		const hashes = "#".repeat(event.depth + 1);
 		if (event.kind === "dir") {
 			out += `${hashes} ${event.name}/\n`;
-			continue;
+			return;
 		}
 		const index = Number(event.key);
 		out += `${hashes} ${tagOf(index)} ${event.name} (${humanSize(entries[index]!.size)})\n`;
-	}
+	});
 	return out;
 }

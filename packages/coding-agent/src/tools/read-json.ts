@@ -36,6 +36,7 @@ import {
 import { parseSel } from "./read-selector";
 import { throwIfAborted } from "./tool-errors";
 import { toolResult } from "./tool-result";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A JSON name, including a backup or dated copy of one (`config.json.bak`, `data.jsonl~`). */
 const JSON_FILE_PATTERN = /\.(?:jsonl?|ndjson)(?:[.~][^/\\]*)?$/i;
@@ -44,11 +45,20 @@ const UTF8_BOM = [0xef, 0xbb, 0xbf] as const;
 /** Whether `header` opens a JSON object or array, after an optional UTF-8 BOM and whitespace. */
 function opensLikeJson(header: Uint8Array): boolean {
 	let index = header[0] === UTF8_BOM[0] && header[1] === UTF8_BOM[1] && header[2] === UTF8_BOM[2] ? 3 : 0;
-	while (
-		index < header.length &&
-		(header[index] === 0x20 || header[index] === 0x09 || header[index] === 0x0a || header[index] === 0x0d)
-	) {
-		index++;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (
+				!(
+					index < header.length &&
+					(header[index] === 0x20 || header[index] === 0x09 || header[index] === 0x0a || header[index] === 0x0d)
+				)
+			)
+				return BREAK;
+			index++;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return header[index] === 0x7b || header[index] === 0x5b;
 }
@@ -158,9 +168,20 @@ function continuationHint(selector: JsonSelector, page: JsonPage, nextOffset: nu
 
 /** Index of the quote closing the JSON string that opens at `open`. */
 function stringEnd(text: string, open: number): number {
-	for (let i = open + 1; i < text.length; i++) {
-		if (text[i] === "\\") i++;
-		else if (text[i] === '"') return i;
+	{
+		let i = open + 1;
+		const spin2 = (budget2: number): Returned<number> | Break | undefined => {
+			if (!(i < text.length)) return BREAK;
+			if (text[i] === "\\") i++;
+			else if (text[i] === '"') return returning(i);
+
+			i++;
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		{
+			const walked = unfold(() => spin2(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return text.length - 1;
 }
@@ -172,39 +193,47 @@ function stringEnd(text: string, open: number): number {
 function prettyJson(compact: string): string {
 	let out = "";
 	let depth = 0;
-	for (let i = 0; i < compact.length; i++) {
-		const ch = compact[i];
-		switch (ch) {
-			case '"': {
-				const end = stringEnd(compact, i);
-				out += compact.slice(i, end + 1);
-				i = end;
-				break;
-			}
-			case "{":
-			case "[":
-				if (compact[i + 1] === (ch === "{" ? "}" : "]")) {
-					out += compact.slice(i, i + 2);
-					i++;
-				} else {
-					depth++;
-					out += `${ch}\n${PRETTY_INDENT.repeat(depth)}`;
+	{
+		let i = 0;
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(i < compact.length)) return BREAK;
+			const ch = compact[i];
+			switch (ch) {
+				case '"': {
+					const end = stringEnd(compact, i);
+					out += compact.slice(i, end + 1);
+					i = end;
+					break;
 				}
-				break;
-			case "}":
-			case "]":
-				depth--;
-				out += `\n${PRETTY_INDENT.repeat(depth)}${ch}`;
-				break;
-			case ",":
-				out += `,\n${PRETTY_INDENT.repeat(depth)}`;
-				break;
-			case ":":
-				out += ": ";
-				break;
-			default:
-				out += ch;
-		}
+				case "{":
+				case "[":
+					if (compact[i + 1] === (ch === "{" ? "}" : "]")) {
+						out += compact.slice(i, i + 2);
+						i++;
+					} else {
+						depth++;
+						out += `${ch}\n${PRETTY_INDENT.repeat(depth)}`;
+					}
+					break;
+				case "}":
+				case "]":
+					depth--;
+					out += `\n${PRETTY_INDENT.repeat(depth)}${ch}`;
+					break;
+				case ",":
+					out += `,\n${PRETTY_INDENT.repeat(depth)}`;
+					break;
+				case ":":
+					out += ": ";
+					break;
+				default:
+					out += ch;
+			}
+
+			i++;
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 	return out;
 }
@@ -214,19 +243,27 @@ function splitCompactArray(compact: string): string[] {
 	const items: string[] = [];
 	let depth = 0;
 	let start = 1;
-	for (let i = 0; i < compact.length; i++) {
-		const ch = compact[i];
-		if (ch === '"') {
-			i = stringEnd(compact, i);
-		} else if (ch === "[" || ch === "{") {
-			depth++;
-		} else if (ch === "]" || ch === "}") {
-			depth--;
-			if (depth === 0 && i > start) items.push(compact.slice(start, i));
-		} else if (ch === "," && depth === 1) {
-			items.push(compact.slice(start, i));
-			start = i + 1;
-		}
+	{
+		let i = 0;
+		const spin4 = (budget4: number): Break | undefined => {
+			if (!(i < compact.length)) return BREAK;
+			const ch = compact[i];
+			if (ch === '"') {
+				i = stringEnd(compact, i);
+			} else if (ch === "[" || ch === "{") {
+				depth++;
+			} else if (ch === "]" || ch === "}") {
+				depth--;
+				if (depth === 0 && i > start) items.push(compact.slice(start, i));
+			} else if (ch === "," && depth === 1) {
+				items.push(compact.slice(start, i));
+				start = i + 1;
+			}
+
+			i++;
+			return budget4 === 0 ? undefined : spin4(budget4 - 1);
+		};
+		unfold(() => spin4(64));
 	}
 	return items;
 }
@@ -316,7 +353,16 @@ async function runJq(
 				const piece = chunk.length > room ? chunk.slice(0, room) : chunk;
 				output += piece;
 				if (stopAfterLines !== undefined) {
-					for (let i = piece.indexOf("\n"); i !== -1; i = piece.indexOf("\n", i + 1)) lines++;
+					{
+						let i = piece.indexOf("\n");
+						const spin5 = (budget5: number): Break | undefined => {
+							if (!(i !== -1)) return BREAK;
+							lines++;
+							i = piece.indexOf("\n", i + 1);
+							return budget5 === 0 ? undefined : spin5(budget5 - 1);
+						};
+						unfold(() => spin5(64));
+					}
 					if (lines >= stopAfterLines) return stop("page-full");
 				}
 				if (output.length >= MAX_QUERY_CAPTURE_CHARS) stop("capture-cap");

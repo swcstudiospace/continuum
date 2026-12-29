@@ -118,6 +118,7 @@ import { cfgTaskMaxRecursionDepth } from "../task/settings";
 import type { RawSseDebugBuffer } from "../debug/raw-sse-buffer";
 import type { StructuredSubagentSchemaMode } from "../task/task-details";
 import type { TodoApplyOutcome, TodoPhase } from "./details/todo";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Tool type (AgentTool from pi-ai) */
 export type Tool = AgentTool<any, any, any>;
@@ -824,9 +825,9 @@ async function buildBuiltinToolPlan(
 			requestedTools.push("ast_edit");
 		}
 		if (["hindsight", "mnemopi"].includes(cfgMemoryBackend.get(session.settings))) {
-			for (const name of ["recall", "retain", "reflect"]) {
+			each(["recall", "retain", "reflect"], name => {
 				if (!requestedTools.includes(name)) requestedTools.push(name);
-			}
+			});
 		}
 		if (cfgMemoryBackend.get(session.settings) === "mnemopi" && !requestedTools.includes("memory_edit")) {
 			requestedTools.push("memory_edit");
@@ -994,18 +995,20 @@ export async function createTools(
 	const toolRegistry = session.toolRegistry ?? new Map<string, Tool>();
 	session.toolRegistry = toolRegistry;
 	const builtInNames = new Set(tools.map(tool => tool.name));
-	for (const tool of tools) toolRegistry.set(tool.name, tool);
+	each(tools, tool => {
+		toolRegistry.set(tool.name, tool);
+	});
 	// Same schemas as the parent's runtime-installed vibe tools, so the clone's
 	// request keeps the parent's cached tool prefix.
 	if (session.advertiseVibeTools) {
 		// Lazy, like the vibe-mode activation in sdk.ts: only vibe sessions and their clones need it.
 		const { createVibeTools } = require("./vibe") as typeof VibeTools;
-		for (const tool of createVibeTools(session)) {
+		each(createVibeTools(session), tool => {
 			const wrapped = wrapToolWithMetaNotice(tool);
 			tools.push(wrapped);
 			toolRegistry.set(wrapped.name, wrapped);
 			builtInNames.add(wrapped.name);
-		}
+		});
 	}
 
 	// Tool commands run inside the `bash` tool. Structured children must expose
@@ -1019,11 +1022,11 @@ export async function createTools(
 		const mountBuiltinTools = requestedTools === undefined;
 		const mountedNames = new Set<string>();
 		const kept: Tool[] = [];
-		for (const tool of tools) {
+		each(tools, tool => {
 			const mountable = mountBuiltinTools && isMountableAsToolCommand(tool) && tool.name in BUILTIN_TOOLS;
 			if (mountable) mountedNames.add(tool.name);
 			else kept.push(tool);
-		}
+		});
 		session.toolCommands = createToolCommandState(session, toolRegistry, builtInNames, mountedNames);
 		tools = kept;
 	}
@@ -1032,14 +1035,14 @@ export async function createTools(
 		// whenever `bash` is off; while it is on they run as commands. They are
 		// host-native, so they share the built-in provenance of the factory tools.
 		const planModeEnabled = session.getPlanModeState?.()?.enabled === true;
-		for (const special of specialToolCommands(session)) {
+		each(specialToolCommands(session), special => {
 			const wrapped = wrapToolWithMetaNotice(special);
 			toolRegistry.set(wrapped.name, wrapped);
 			builtInNames.add(wrapped.name);
-			if (toolCommandsEnabled || !specialToolApplies(wrapped.name, { tools, planModeEnabled })) continue;
+			if (toolCommandsEnabled || !specialToolApplies(wrapped.name, { tools, planModeEnabled })) return;
 			tools.push(wrapped);
 			presentedSpecialTool = true;
-		}
+		});
 	}
 	if (toolCommandsEnabled || presentedSpecialTool) {
 		const finalActiveNames = new Set(tools.map(tool => tool.name));

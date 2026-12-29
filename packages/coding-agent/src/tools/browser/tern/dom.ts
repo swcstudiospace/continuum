@@ -11,6 +11,7 @@ import type { Observation, ObservationEntry } from "../tab-protocol";
 import { INTERACTIVE_ROLES } from "./page-kit";
 import type { TernSelector } from "./selectors";
 import { TernError } from "./wire";
+import { type Break, BREAK, each, forInKeys, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Attribute the page kit stamps handle tokens on; the bridge between kit elements and engine refs. */
 export const HANDLE_ATTRIBUTE = "data-omp-tern-handle";
@@ -232,7 +233,9 @@ function observationStates(node: DomNode): string[] {
 	else if (node.role === "option") states.push("selected=false");
 	if (has.has("expanded")) states.push("expanded=true");
 	else if (has.has("collapsed")) states.push("expanded=false");
-	for (const state of PLAIN_STATES) if (has.has(state)) states.push(state);
+	each(PLAIN_STATES, state => {
+		if (has.has(state)) states.push(state);
+	});
 	return states;
 }
 
@@ -263,17 +266,21 @@ export function observationFrom(snapshot: DomSnapshot, opts: { compact: boolean 
 		const item = { node, ref: node.ref, drop: false };
 		collected.push(item);
 		let below = false;
-		for (const child of node.children ?? []) below = visit(child) || below;
+		each(node.children ?? [], child => {
+			below = visit(child) || below;
+		});
 		const interactive = isInteractive(node);
 		item.drop = opts.compact && !node.name && !interactive && !below && STRUCTURAL_ROLES[node.role] === true;
 		return interactive || below;
 	};
-	for (const node of snapshot.nodes) visit(node);
+	each(snapshot.nodes, node => {
+		visit(node);
+	});
 	const refs = new Map<number, DomRef>();
 	const rects = new Map<number, DomRect>();
 	const elements: ObservationEntry[] = [];
-	for (const { node, ref, drop } of collected) {
-		if (drop) continue;
+	each(collected, ({ node, ref, drop }) => {
+		if (drop) return;
 		const id = elements.length + 1;
 		refs.set(id, ref);
 		rects.set(id, node.rect);
@@ -286,7 +293,7 @@ export function observationFrom(snapshot: DomSnapshot, opts: { compact: boolean 
 		if (node.description) entry.description = node.description;
 		if (node.keyshortcuts) entry.keyshortcuts = node.keyshortcuts;
 		elements.push(entry);
-	}
+	});
 	return {
 		observation: {
 			url: snapshot.url,
@@ -316,14 +323,25 @@ export function innerHtmlOf(outer: string, tag: string): string {
 	// Serialized attribute values are always double-quoted, with `"` inside them escaped.
 	let quoted = false;
 	let open = -1;
-	for (let index = 0; index < outer.length; index++) {
-		const char = outer[index];
-		if (char === '"') {
-			quoted = !quoted;
-		} else if (char === ">" && !quoted) {
-			open = index;
-			break;
-		}
+	{
+		let cursor = 0;
+		const spin = (index: number, budget: number): Break | undefined => {
+			if (!(index < outer.length)) return BREAK;
+			const char = outer[index];
+			if (char === '"') {
+				quoted = !quoted;
+			} else if (char === ">" && !quoted) {
+				open = index;
+				return BREAK;
+			}
+
+			if (budget === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	if (open < 0) return "";
 	const close = `</${tag}>`;
@@ -338,12 +356,12 @@ const CANDIDATE_VALUE_LIMIT = 200;
 /** `value` as the content of a double-quoted CSS string. */
 function cssStringContent(value: string): string {
 	let out = "";
-	for (const char of value) {
+	each(value, char => {
 		const code = char.charCodeAt(0);
 		if (char === '"' || char === "\\") out += `\\${char}`;
 		else if (code < 0x20 || code === 0x7f) out += `\\${code.toString(16)} `;
 		else out += char;
-	}
+	});
 	return out;
 }
 
@@ -355,10 +373,10 @@ function cssStringContent(value: string): string {
 export function domCandidateSelector(node: DomNode): string {
 	let selector = node.tag && SIMPLE_NAME.test(node.tag) ? node.tag : "*";
 	const attributes = node.attributes ?? {};
-	for (const name in attributes) {
+	each(forInKeys(attributes), name => {
 		const value = attributes[name]!;
-		if (name === HANDLE_ATTRIBUTE || !SIMPLE_NAME.test(name) || value.length > CANDIDATE_VALUE_LIMIT) continue;
+		if (name === HANDLE_ATTRIBUTE || !SIMPLE_NAME.test(name) || value.length > CANDIDATE_VALUE_LIMIT) return;
 		selector += `[${name}="${cssStringContent(value)}"]`;
-	}
+	});
 	return selector;
 }

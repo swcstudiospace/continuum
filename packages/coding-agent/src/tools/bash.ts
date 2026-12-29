@@ -129,6 +129,7 @@ import { sessionShellSpeech } from "../tts/shell-speech";
 import { nativeShapingOff, shapeToolText, shapingExperiment } from "../spotlight";
 import { SPOTLIGHT_FULL_OUTPUT_MAX_BYTES } from "../spotlight/types";
 import type { SpotlightDetails } from "./details/spotlight";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const BASH_PATTERN_APPROVAL_VALUES = new Set(["allow", "deny", "prompt"]);
 
@@ -216,12 +217,32 @@ function bashApprovalPatternMatches(pattern: string, text: string): boolean {
 	const end = text.length - tail.length;
 	if (end < head.length || !text.startsWith(head) || !text.endsWith(tail)) return false;
 	let pos = head.length;
-	for (let i = 1; i < parts.length - 1; i++) {
-		const part = parts[i];
-		if (part.length === 0) continue;
-		const index = text.indexOf(part, pos);
-		if (index === -1 || index + part.length > end) return false;
-		pos = index + part.length;
+	{
+		let cursor = 1;
+		const spin = (i: number, budget: number): Returned<boolean> | Break | undefined => {
+			if (!(i < parts.length - 1)) return BREAK;
+			const part = parts[i];
+			if (part.length === 0) {
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			}
+			const index = text.indexOf(part, pos);
+			if (index === -1 || index + part.length > end) return returning(false);
+			pos = index + part.length;
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return true;
 }
@@ -274,17 +295,23 @@ function stripAllowedLeadingEnvAssignments(command: string, allowedEnvNames: rea
 // including when prefixed by leading `NAME=value` environment assignments.
 function fallbackBashRestrictionSegments(command: string): string[] {
 	const candidates: string[] = [];
-	for (const words of tokenizeShellSegments(command)) {
-		if (words.length === 0) continue;
+	each(tokenizeShellSegments(command), words => {
+		if (words.length === 0) return;
 		candidates.push(words.join(" "));
 		let firstCmdIndex = 0;
-		while (firstCmdIndex < words.length && isShellEnvironmentAssignment(words[firstCmdIndex]!)) {
-			firstCmdIndex++;
+		{
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(firstCmdIndex < words.length && isShellEnvironmentAssignment(words[firstCmdIndex]!))) return BREAK;
+				firstCmdIndex++;
+
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
 		}
 		if (firstCmdIndex > 0 && firstCmdIndex < words.length) {
 			candidates.push(words.slice(firstCmdIndex).join(" "));
 		}
-	}
+	});
 	return candidates;
 }
 
@@ -365,22 +392,28 @@ function findNonCompoundBashRestrictionRule(
 	segments: readonly string[],
 ): BashApprovalPatternRule | undefined {
 	let promptRule: BashApprovalPatternRule | undefined;
-	for (const rule of rules) {
-		if (
-			rule.approval !== "allow" &&
-			commandMatchesBashApprovalPattern(command, rule.match) &&
-			!segments.some(segment => commandMatchesBashApprovalPattern(segment, rule.match))
-		) {
-			if (rule.approval === "deny") return rule;
-			promptRule ??= rule;
-		}
+	{
+		const walked1 = first(rules, (rule): Returned<BashApprovalPatternRule | undefined> | undefined => {
+			if (
+				rule.approval !== "allow" &&
+				commandMatchesBashApprovalPattern(command, rule.match) &&
+				!segments.some(segment => commandMatchesBashApprovalPattern(segment, rule.match))
+			) {
+				if (rule.approval === "deny") return returning(rule);
+				promptRule ??= rule;
+			}
+		});
+		if (walked1) return walked1.value;
 	}
-	for (const segment of segments) {
-		const segmentRule = rules.find(
-			rule => rule.approval !== "allow" && commandMatchesBashApprovalPattern(segment, rule.match),
-		);
-		if (segmentRule?.approval === "deny") return segmentRule;
-		if (segmentRule?.approval === "prompt") promptRule ??= segmentRule;
+	{
+		const walked2 = first(segments, (segment): Returned<BashApprovalPatternRule | undefined> | undefined => {
+			const segmentRule = rules.find(
+				rule => rule.approval !== "allow" && commandMatchesBashApprovalPattern(segment, rule.match),
+			);
+			if (segmentRule?.approval === "deny") return returning(segmentRule);
+			if (segmentRule?.approval === "prompt") promptRule ??= segmentRule;
+		});
+		if (walked2) return walked2.value;
 	}
 	return promptRule;
 }
@@ -464,30 +497,36 @@ function resolveBashPatternDecision(
 ): BashPatternDecision {
 	if (compoundClauses) {
 		let promptRule: BashApprovalPatternRule | undefined;
-		for (const rule of patternRules) {
-			if (
-				rule.approval !== "allow" &&
-				commandMatchesBashApprovalPattern(command, rule.match) &&
-				!compoundClauses.some(clause =>
-					commandSegmentMatchesBashApprovalPattern(clause.text, rule.match, clause.restrictionSegments),
-				)
-			) {
-				if (rule.approval === "deny") return { kind: "deny", rule };
-				promptRule ??= rule;
-			}
+		{
+			const walked3 = first(patternRules, (rule): Returned<BashPatternDecision> | undefined => {
+				if (
+					rule.approval !== "allow" &&
+					commandMatchesBashApprovalPattern(command, rule.match) &&
+					!compoundClauses.some(clause =>
+						commandSegmentMatchesBashApprovalPattern(clause.text, rule.match, clause.restrictionSegments),
+					)
+				) {
+					if (rule.approval === "deny") return returning({ kind: "deny", rule });
+					promptRule ??= rule;
+				}
+			});
+			if (walked3) return walked3.value;
 		}
 		let hasUnmatchedSegment = false;
-		for (const clause of compoundClauses) {
-			const segmentRule = matchAllowOrRestrictionRule(
-				clause.text,
-				clause.simple,
-				clause.restrictionSegments,
-				patternRules,
-				allowedEnvVars,
-			);
-			if (segmentRule?.approval === "deny") return { kind: "deny", rule: segmentRule };
-			if (segmentRule?.approval === "prompt") promptRule ??= segmentRule;
-			if (!segmentRule) hasUnmatchedSegment = true;
+		{
+			const walked4 = first(compoundClauses, (clause): Returned<BashPatternDecision> | undefined => {
+				const segmentRule = matchAllowOrRestrictionRule(
+					clause.text,
+					clause.simple,
+					clause.restrictionSegments,
+					patternRules,
+					allowedEnvVars,
+				);
+				if (segmentRule?.approval === "deny") return returning({ kind: "deny", rule: segmentRule });
+				if (segmentRule?.approval === "prompt") promptRule ??= segmentRule;
+				if (!segmentRule) hasUnmatchedSegment = true;
+			});
+			if (walked4) return walked4.value;
 		}
 		if (promptRule) return { kind: "prompt", rule: promptRule };
 		return hasUnmatchedSegment ? { kind: "unmatched" } : { kind: "allow" };
@@ -680,9 +719,12 @@ function simpleCommandName(words: readonly string[]): string | undefined {
 /** First session tool command a simple command of `command` starts with. */
 function invokedToolCommand(command: string, names: ReadonlySet<string>): string | undefined {
 	if (names.size === 0) return undefined;
-	for (const words of tokenizeShellSegments(command)) {
-		const name = simpleCommandName(words);
-		if (name !== undefined && names.has(name)) return name;
+	{
+		const walked5 = first(tokenizeShellSegments(command), (words): Returned<string | undefined> | undefined => {
+			const name = simpleCommandName(words);
+			if (name !== undefined && names.has(name)) return returning(name);
+		});
+		if (walked5) return walked5.value;
 	}
 	return undefined;
 }
@@ -707,20 +749,24 @@ function isToolCommandLine(command: string, names: ReadonlySet<string>): boolean
 	if (names.size === 0) return false;
 	let commandStart = true;
 	let commands = 0;
-	for (const token of lexShellCommand(command)) {
-		if (token.kind === "separator") {
-			if (!Object.hasOwn(TOOL_COMMAND_LINE_OPERATORS, token.raw.replace(/[ \t\n]/gu, ""))) return false;
-			if (/[\n;&|]/u.test(token.raw)) commandStart = true;
-			continue;
-		}
-		// The shell drops backslash-newlines before it looks for a comment, and a quote inside a
-		// comment would hide the following lines from the lexer.
-		if (!token.literal || token.raw.includes("\r") || /^(?:\\\n)*#/u.test(token.raw)) return false;
-		if (commandStart) {
-			if (!names.has(token.value)) return false;
-			commands++;
-			commandStart = false;
-		}
+	{
+		const walked6 = first(lexShellCommand(command), (token): Returned<boolean> | undefined => {
+			if (token.kind === "separator") {
+				if (!Object.hasOwn(TOOL_COMMAND_LINE_OPERATORS, token.raw.replace(/[ \t\n]/gu, "")))
+					return returning(false);
+				if (/[\n;&|]/u.test(token.raw)) commandStart = true;
+				return;
+			}
+			// The shell drops backslash-newlines before it looks for a comment, and a quote inside a
+			// comment would hide the following lines from the lexer.
+			if (!token.literal || token.raw.includes("\r") || /^(?:\\\n)*#/u.test(token.raw)) return returning(false);
+			if (commandStart) {
+				if (!names.has(token.value)) return returning(false);
+				commands++;
+				commandStart = false;
+			}
+		});
+		if (walked6) return walked6.value;
 	}
 	return commands > 0;
 }
@@ -961,11 +1007,14 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 			return { tier: "exec", override: true, reason: "Critical pattern detected" };
 		}
 		if (compoundSegments) {
-			for (const segment of compoundSegments) {
-				const literalCommand = segment.argv.join(" ");
-				if (criticalCommand || CRITICAL_BASH_PATTERNS.some(pattern => pattern.test(literalCommand))) {
-					return { tier: "exec", override: true, reason: "Critical pattern detected" };
-				}
+			{
+				const walked7 = first(compoundSegments, (segment): Returned<ToolApprovalDecision> | undefined => {
+					const literalCommand = segment.argv.join(" ");
+					if (criticalCommand || CRITICAL_BASH_PATTERNS.some(pattern => pattern.test(literalCommand))) {
+						return returning({ tier: "exec", override: true, reason: "Critical pattern detected" });
+					}
+				});
+				if (walked7) return walked7.value;
 			}
 		}
 		if (decision.kind === "allow") return { tier: "write", policy: "allow" };
@@ -1012,18 +1061,27 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 			restrictionSegmentsFor(clause.text, clause.restrictionSegments, analysis.restrictionIncomplete),
 		);
 		// Whole-chain restrictions apply to the complete chain rather than individual segments.
-		for (const rules of authority === policy ? [policy.rules] : [authority.rules, policy.rules]) {
-			for (const rule of rules) {
-				if (
-					rule.approval !== "allow" &&
-					commandMatchesBashApprovalPattern(command, rule.match) &&
-					!clauses.some((clause, idx) =>
-						commandSegmentMatchesBashApprovalPattern(clause.text, rule.match, clauseRestrictions[idx]!),
-					)
-				) {
-					return null;
-				}
-			}
+		{
+			const walked9 = first(
+				authority === policy ? [policy.rules] : [authority.rules, policy.rules],
+				(rules): Returned<string[] | null> | undefined => {
+					{
+						const walked8 = first(rules, (rule): Returned<string[] | null> | undefined => {
+							if (
+								rule.approval !== "allow" &&
+								commandMatchesBashApprovalPattern(command, rule.match) &&
+								!clauses.some((clause, idx) =>
+									commandSegmentMatchesBashApprovalPattern(clause.text, rule.match, clauseRestrictions[idx]!),
+								)
+							) {
+								return returning(null);
+							}
+						});
+						if (walked8) return walked8;
+					}
+				},
+			);
+			if (walked9) return walked9.value;
 		}
 		const clauseEligibility = clauses.map(clause => isCompoundLiteralClauseEligible(clause));
 		const segmentCritical = clauses.map((clause, idx) => {
@@ -1040,40 +1098,51 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 
 		let chainUntainted = true;
 		const rows: string[] = [];
-		for (let i = 0; i < clauses.length; i++) {
-			const clause = clauses[i]!;
-			const isCritical = segmentCritical[i]!;
-			const literalEligible = clauseEligibility[i]!;
-			const mutatesShellState = clauseMutatesShellState(clause, literalEligible);
-			const segmentRule = resolveClauseRule(clause, literalEligible, clauseRestrictions[i]!, policy);
-			const authorityRule =
-				authority === policy
-					? segmentRule
-					: resolveClauseRule(clause, literalEligible, clauseRestrictions[i]!, authority);
-			const promptRule =
-				authorityRule?.approval === "prompt"
-					? authorityRule
-					: segmentRule?.approval === "prompt"
+		{
+			let cursor2 = 0;
+			const spin3 = (i: number, budget3: number): Break | undefined => {
+				if (!(i < clauses.length)) return BREAK;
+				const clause = clauses[i]!;
+				const isCritical = segmentCritical[i]!;
+				const literalEligible = clauseEligibility[i]!;
+				const mutatesShellState = clauseMutatesShellState(clause, literalEligible);
+				const segmentRule = resolveClauseRule(clause, literalEligible, clauseRestrictions[i]!, policy);
+				const authorityRule =
+					authority === policy
 						? segmentRule
-						: undefined;
-			const covered =
-				chainUntainted &&
-				literalEligible &&
-				!isCritical &&
-				!promptRule &&
-				authorityRule?.approval !== "deny" &&
-				segmentRule?.approval === "allow";
-			if (mutatesShellState) chainUntainted = false;
-			if (covered && segmentRule) {
-				rows.push(`  ✓ ${truncateForPrompt(clause.text)} (allowed: ${segmentRule.match})`);
-			} else {
-				const reason = promptRule
-					? `prompt: ${promptRule.match}`
-					: isCritical
-						? "critical pattern"
-						: "requires approval";
-				rows.push(`  ? ${truncateForPrompt(clause.text)} (${reason})`);
-			}
+						: resolveClauseRule(clause, literalEligible, clauseRestrictions[i]!, authority);
+				const promptRule =
+					authorityRule?.approval === "prompt"
+						? authorityRule
+						: segmentRule?.approval === "prompt"
+							? segmentRule
+							: undefined;
+				const covered =
+					chainUntainted &&
+					literalEligible &&
+					!isCritical &&
+					!promptRule &&
+					authorityRule?.approval !== "deny" &&
+					segmentRule?.approval === "allow";
+				if (mutatesShellState) chainUntainted = false;
+				if (covered && segmentRule) {
+					rows.push(`  ✓ ${truncateForPrompt(clause.text)} (allowed: ${segmentRule.match})`);
+				} else {
+					const reason = promptRule
+						? `prompt: ${promptRule.match}`
+						: isCritical
+							? "critical pattern"
+							: "requires approval";
+					rows.push(`  ? ${truncateForPrompt(clause.text)} (${reason})`);
+				}
+
+				if (budget3 === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin3(i + 1, budget3 - 1);
+			};
+			unfold(() => spin3(cursor2, 64));
 		}
 		return ["Command:", ...rows];
 	}
@@ -1280,13 +1349,13 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 			if (result.exitCode !== 0) throw new Error(result.output || `env exited ${result.exitCode}`);
 			const [dumped, script] = await Promise.all([Bun.file(dumpPath).text(), Bun.file(scriptPath).text()]);
 			const env: Record<string, string> = {};
-			for (const entry of dumped.split("\0")) {
+			each(dumped.split("\0"), entry => {
 				const eq = entry.indexOf("=");
-				if (eq <= 0) continue;
+				if (eq <= 0) return;
 				const key = entry.slice(0, eq);
-				if (key === "PWD" || key === "OLDPWD" || key === "SHLVL" || key === "_") continue;
+				if (key === "PWD" || key === "OLDPWD" || key === "SHLVL" || key === "_") return;
 				env[key] = entry.slice(eq + 1);
-			}
+			});
 			return { env, script };
 		} catch (error) {
 			logger.warn("Could not read the session shell's state for a shell process", {
@@ -1441,9 +1510,9 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 			notices.push(formatWallTimeNotice(wallTimeMs));
 		}
 		if (options.notices) {
-			for (const notice of options.notices) {
+			each(options.notices, notice => {
 				if (notice) notices.push(notice);
-			}
+			});
 		}
 		if ("exited" in result && result.exited) notices.push(ENDED_BY_EXIT_NOTICE);
 		const outputIncomplete = "outputIncomplete" in result && result.outputIncomplete === true;
@@ -2298,63 +2367,69 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 					signal,
 					steeringSignal,
 				);
-			let waitResult = await waitInForeground();
-			while (
-				waitResult.kind === "held" ||
-				(verdictHold.held &&
-					(waitResult.kind === "elapsed" || waitResult.kind === "immediate" || waitResult.kind === "steer"))
-			) {
+			const concludeForeground = (waitResult: Awaited<ReturnType<typeof waitInForeground>>) => {
+				if (waitResult.kind === "completed") {
+					autoBgManager.releaseForegroundJob(job.jobId);
+					return waitResult.result;
+				}
+				if (waitResult.kind === "failed") {
+					autoBgManager.releaseForegroundJob(job.jobId);
+					throw waitResult.error;
+				}
+				// A detaching interrupt (`detachTools`) asks a backgroundable command to keep
+				// running: the detach and the hard abort land in the same tick, so the wait can
+				// still report the abort. The request decides, not which signal won the race.
+				const detachRequested = ctx?.toolCall?.detachSignal?.aborted === true;
+				if (waitResult.kind === "aborted" && !detachRequested) {
+					autoBgManager.cancel(job.jobId);
+					autoBgManager.releaseForegroundJob(job.jobId);
+					throw new ToolAbortError(job.getLatestText() || "[aborted]");
+				}
+				job.background();
+				autoBgManager.backgroundJob(job.jobId, {
+					foregroundWindowSpent: waitResult.kind === "elapsed" && !detachRequested,
+				});
+				// "steer": a queued user/peer message arrived mid-wait — background
+				// the command (it keeps running) so the message injects promptly.
+				// "approval": a tool command is asking the user; the prompt stays open while the job runs on.
+				const reason =
+					waitResult.kind === "steer" || detachRequested
+						? "incoming message"
+						: waitResult.kind === "approval"
+							? "awaiting approval"
+							: undefined;
+				return this.#buildBackgroundStartResult(job.jobId, job.getLatestText(), timeoutSec, {
+					requestedTimeoutSec: rawTimeout,
+					// `job.notices` also carries the notices the run added so far.
+					notices: notifyNotice ? [...job.notices, notifyNotice] : job.notices,
+					reason,
+					trace: job.getLatestTrace(),
+					toolCommands: job.toolCommands(),
+				});
+			};
+			// Concludes in the same turn as the check that ends the waiting, so no verdict hold can start in between.
+			const awaitForeground = async (
+				waitResult: Awaited<ReturnType<typeof waitInForeground>>,
+			): Promise<ReturnType<typeof concludeForeground>> => {
+				if (
+					!(
+						waitResult.kind === "held" ||
+						(verdictHold.held &&
+							(waitResult.kind === "elapsed" || waitResult.kind === "immediate" || waitResult.kind === "steer"))
+					)
+				)
+					return concludeForeground(waitResult);
 				if (verdictHold.held) {
 					const held = await raceJobSettlement(
 						Promise.race([settlement, verdictHold.released]),
 						undefined,
 						signal,
 					);
-					if (held.kind !== "released") {
-						waitResult = held;
-						break;
-					}
+					if (held.kind !== "released") return concludeForeground(held);
 				}
-				waitResult = await waitInForeground();
-			}
-			if (waitResult.kind === "completed") {
-				autoBgManager.releaseForegroundJob(job.jobId);
-				return waitResult.result;
-			}
-			if (waitResult.kind === "failed") {
-				autoBgManager.releaseForegroundJob(job.jobId);
-				throw waitResult.error;
-			}
-			// A detaching interrupt (`detachTools`) asks a backgroundable command to keep
-			// running: the detach and the hard abort land in the same tick, so the wait can
-			// still report the abort. The request decides, not which signal won the race.
-			const detachRequested = ctx?.toolCall?.detachSignal?.aborted === true;
-			if (waitResult.kind === "aborted" && !detachRequested) {
-				autoBgManager.cancel(job.jobId);
-				autoBgManager.releaseForegroundJob(job.jobId);
-				throw new ToolAbortError(job.getLatestText() || "[aborted]");
-			}
-			job.background();
-			autoBgManager.backgroundJob(job.jobId, {
-				foregroundWindowSpent: waitResult.kind === "elapsed" && !detachRequested,
-			});
-			// "steer": a queued user/peer message arrived mid-wait — background
-			// the command (it keeps running) so the message injects promptly.
-			// "approval": a tool command is asking the user; the prompt stays open while the job runs on.
-			const reason =
-				waitResult.kind === "steer" || detachRequested
-					? "incoming message"
-					: waitResult.kind === "approval"
-						? "awaiting approval"
-						: undefined;
-			return this.#buildBackgroundStartResult(job.jobId, job.getLatestText(), timeoutSec, {
-				requestedTimeoutSec: rawTimeout,
-				// `job.notices` also carries the notices the run added so far.
-				notices: notifyNotice ? [...job.notices, notifyNotice] : job.notices,
-				reason,
-				trace: job.getLatestTrace(),
-				toolCommands: job.toolCommands(),
-			});
+				return awaitForeground(await waitInForeground());
+			};
+			return await awaitForeground(await waitInForeground());
 		}
 
 		const interactiveUi = canUseInteractiveBashPty(pty === true, ctx) ? ctx?.ui : undefined;

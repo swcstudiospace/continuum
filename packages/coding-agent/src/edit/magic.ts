@@ -50,6 +50,7 @@ import { normalizeToLF, stripBom } from "./normalize";
 import type { ReplaceBatchParams } from "./schemas";
 import { cfgEditMagicModel } from "./settings";
 import { cfgToolsTextToolCalls } from "../session/context-settings";
+import { each, firstAsync, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Maximum model turns for one file's edit session. */
 const MAX_TURNS = 12;
@@ -112,17 +113,17 @@ export function parseMagicInput(input: string): MagicSection[] {
 		throw new ToolError("Every change belongs to a file: put it under that file's `# path` line.");
 	}
 	const bodies = new Map<string, string[]>();
-	for (const { path, text } of runs) {
+	each(runs, ({ path, text }) => {
 		const body = bodies.get(path) ?? [];
 		bodies.set(path, body);
 		body.push(text.trim());
-	}
+	});
 	const sections: MagicSection[] = [];
-	for (const [path, body] of bodies) {
+	each(bodies, ([path, body]) => {
 		const change = body.filter(Boolean).join("\n\n");
 		if (change === "") throw new ToolError(`No change is described for ${path}.`);
 		sections.push({ path, change });
-	}
+	});
 	return sections;
 }
 
@@ -179,7 +180,8 @@ export async function applyDescribedChange(options: {
 	const parsed = parses(content);
 	const replaceAttempts = new Map<string, string | null>();
 
-	viewLoop: for (const [viewIndex, view] of views.entries()) {
+	// Each view is one fresh conversation; `undefined` moves on to the next, wider view.
+	const result = await firstAsync(views.entries(), async ([viewIndex, view]) => {
 		let working = content;
 		const applied: AppliedReplace[] = [];
 		let inspected = false;
@@ -199,7 +201,15 @@ export async function applyDescribedChange(options: {
 			},
 		];
 
-		for (let turn = 1; turn <= MAX_TURNS; turn++) {
+		let turns = 0;
+		// A turn yields the applied result, `null` to give up on this view, or `undefined` to take another turn.
+		const outcome = await unfoldAsync<AgentToolResult<EditToolDetails> | null>(async () => {
+			if (turns === MAX_TURNS) {
+				throw new ToolError(
+					`The change to ${path} did not finish within ${MAX_TURNS} turns; the file is unchanged.`,
+				);
+			}
+			const turn = ++turns;
 			const response = await options.complete(messages, APPLY_TOOLS);
 			const feedback: { truncated?: boolean; syntax?: string; failed?: boolean; callFormat?: boolean } = {};
 			if (response.stopReason === "length") {
@@ -229,12 +239,12 @@ export async function applyDescribedChange(options: {
 					let repairedCalls: Map<ToolCall, ToolCall> | undefined;
 					let replaced = false;
 					let failed = false;
-					for (const call of calls) {
+					each(calls, call => {
 						const args = normalizeApplyArguments(call);
 						if (typeof args === "string") {
 							if (call.name !== "read" && call.name !== "search") failed = true;
 							messages.push(toolResult(call, args, true));
-							continue;
+							return;
 						}
 						if (args !== call.arguments && Object.hasOwn(call.arguments, "__rawJson")) {
 							(repairedCalls ??= new Map()).set(call, { ...call, arguments: args });
@@ -251,7 +261,7 @@ export async function applyDescribedChange(options: {
 									failed = true;
 									messages.push(toolResult(call, `This exact replace already failed: ${previous}`, true));
 								}
-								continue;
+								return;
 							}
 							const attempt = applyReplace(working, args);
 							if ("error" in attempt) {
@@ -276,7 +286,7 @@ export async function applyDescribedChange(options: {
 							failed = true;
 							messages.push(toolResult(call, "Available tools: replace, read, search.", true));
 						}
-					}
+					});
 					const repairs = repairedCalls;
 					if (repairs) {
 						const { providerPayload: _native, ...rest } = reply;
@@ -289,12 +299,12 @@ export async function applyDescribedChange(options: {
 					}
 					if (replaced || failed) failedReplacement = failed;
 					if (replaced) lastFeedback = undefined;
-					continue;
+					return;
 				}
 
 				const refusal = text.match(REFUSAL);
 				if (refusal) {
-					if (!inspected && applied.length === 0 && viewIndex + 1 < views.length) continue viewLoop;
+					if (!inspected && applied.length === 0 && viewIndex + 1 < views.length) return null;
 					throw new ToolError(`No change was made to ${path}: ${refusal[1].trim() || "no reason given"}`);
 				}
 				if (failedReplacement) feedback.failed = true;
@@ -319,9 +329,10 @@ export async function applyDescribedChange(options: {
 			}
 			lastFeedback = correction;
 			messages.push({ role: "user", content: correction, timestamp: Date.now() });
-		}
-		throw new ToolError(`The change to ${path} did not finish within ${MAX_TURNS} turns; the file is unchanged.`);
-	}
+		});
+		return outcome ?? undefined;
+	});
+	if (result) return result;
 
 	throw new ToolError(`The change to ${path} could not be applied; the file is unchanged.`);
 }
@@ -343,7 +354,7 @@ interface Applier {
 
 /** End a finished section's provider sessions: release deletes what they stored, close stops what they run. */
 function closeSectionSession({ sessionId, providerSessionState }: SectionSession): void {
-	for (const state of providerSessionState.values()) {
+	each(providerSessionState.values(), state => {
 		try {
 			try {
 				state.releaseSession?.(sessionId);
@@ -354,7 +365,7 @@ function closeSectionSession({ sessionId, providerSessionState }: SectionSession
 			// The edit's own outcome stands.
 			logger.warn("Could not end a magic edit provider session", { error: String(error) });
 		}
-	}
+	});
 }
 
 /**
@@ -541,7 +552,7 @@ export async function runMagicEdit(options: {
 	const content: AgentToolResult<EditToolDetails>["content"] = [];
 	const perFileResults: EditToolPerFileResult[] = [];
 	const editedPaths: string[] = [];
-	for (const { section, result, failure } of settled) {
+	each(settled, ({ section, result, failure }) => {
 		if (result) {
 			content.push(...result.content);
 			const details = result.details;
@@ -559,7 +570,7 @@ export async function runMagicEdit(options: {
 			content.push({ type: "text", text: `[${section.path}] not applied: ${failure}` });
 			perFileResults.push({ path: section.path, diff: "", isError: true, errorText: failure });
 		}
-	}
+	});
 	const applied = perFileResults.filter(file => !file.isError);
 	return {
 		content,

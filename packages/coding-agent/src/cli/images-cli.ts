@@ -40,6 +40,7 @@ import { cfgImagesUrlsBackends, cfgImagesUrlsEnabled } from "../blob-broker/sett
 import { createConfiguredUploader } from "../blob-broker/uploaders";
 import { Settings } from "../config/settings";
 import { applyUnpausedProviders, resolveEffectiveSettings } from "../session/auth-broker-config";
+import { each, eachAsync, first as firstKernel, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 export const IMAGES_ACTIONS = ["status", "doctor", "probe", "purge"] as const;
 export type ImagesAction = (typeof IMAGES_ACTIONS)[number];
@@ -232,9 +233,12 @@ const DEFAULT_DEPENDENCIES: ImagesCliDependencies = {
 				: provider === "anthropic"
 					? createAnthropicFileClient
 					: createGeminiProviderFileClient;
-		for (const model of getBundledModels(provider)) {
-			const client = create(model, credential, fetchImpl);
-			if (client) return client;
+		{
+			const walked = firstKernel(getBundledModels(provider), model => {
+				const client = create(model, credential, fetchImpl);
+				if (client) return returning(client);
+			});
+			if (walked) return walked.value;
 		}
 		return null;
 	},
@@ -282,12 +286,12 @@ function providerFileStatus(indexPath: string, snapshot: ImagesProviderFileSnaps
 	let bytes = 0;
 	let entries = 0;
 	const now = Date.now();
-	for (const entry of snapshot.entries) {
-		if (entry.handle.expiresAt !== undefined && entry.handle.expiresAt <= now) continue;
+	each(snapshot.entries, entry => {
+		if (entry.handle.expiresAt !== undefined && entry.handle.expiresAt <= now) return;
 		entries++;
 		bytes += entry.handle.bytes;
 		providers[entry.provider]++;
-	}
+	});
 	return {
 		indexPath,
 		entries,
@@ -364,7 +368,7 @@ function configChecks(config: ImagesResolvedConfig, deps: ImagesCliDependencies)
 		checks.push({ name: "backends", severity: "error", detail: "No image publication backends are configured" });
 	}
 	const configByKind = new Map(config.configs.map(item => [item.kind, item]));
-	for (const backend of config.orderedBackends) {
+	each(config.orderedBackends, backend => {
 		const metadata: BlobDestinationMetadata = BUILTIN_BLOB_DESTINATIONS[backend];
 		const unavailable = metadata.status === "defunct" || metadata.status === "incompatible";
 		checks.push({
@@ -384,7 +388,7 @@ function configChecks(config: ImagesResolvedConfig, deps: ImagesCliDependencies)
 			const found = Boolean(deps.which(binary));
 			checks.push(check(`binary:${backend}`, found, `${binary} is available`, `${binary} is not on PATH`));
 		}
-	}
+	});
 	return checks;
 }
 
@@ -443,13 +447,13 @@ async function collectDoctor({ projectDir, config, deps }: ImagesContext): Promi
 	if (!daemon) {
 		checks.push({ name: "daemon", severity: "warn", detail: "Image daemon is stopped or unreachable" });
 	}
-	for (const daemonCheck of daemon?.checks ?? []) {
+	each(daemon?.checks ?? [], daemonCheck => {
 		checks.push({
 			name: `daemon:${daemonCheck.name}`,
 			severity: daemonCheck.status === "pass" ? "ok" : daemonCheck.status === "warn" ? "warn" : "error",
 			detail: safeDetail(daemonCheck.detail),
 		});
-	}
+	});
 	const healthy = !checks.some(item => item.severity === "error");
 	return { action: "doctor", exitCode: healthy ? 0 : 1, projectDir, healthy, checks };
 }
@@ -516,12 +520,12 @@ async function purgeProviderFiles(
 		return { ...result, skippedAuth: entries.length };
 	}
 	try {
-		for (const entry of entries) {
+		await eachAsync(entries, async entry => {
 			const credential = await credentialForEntry(storage, entry);
 			const client = credential ? deps.createProviderFileClient(entry.provider, credential, deps.fetch) : null;
 			if (!credential || !client) {
 				result.skippedAuth++;
-				continue;
+				return;
 			}
 			try {
 				await client.delete(entry.handle);
@@ -530,7 +534,7 @@ async function purgeProviderFiles(
 			} catch (error) {
 				result.errors.push(`${entry.provider}: ${safeDetail(error)}`);
 			}
-		}
+		});
 		if (result.deleted > 0) cache.save();
 	} finally {
 		storage.close();
@@ -585,11 +589,11 @@ function renderStatus({ backends, enabled, daemon, savings, providerFiles }: Ima
 		`Bytes saved: ${formatBytes(savings.savedBytes)} (${formatBytes(savings.inlineBytes)} inline → ${formatBytes(savings.referenceBytes)} references)`,
 		`Provider files: ${providerFiles.entries} active, ${formatBytes(providerFiles.bytes)}`,
 	);
-	for (const event of daemon.recentFetches ?? []) {
+	each(daemon.recentFetches ?? [], event => {
 		lines.push(
 			`Recent fetch: ${event.fetcherId ?? "unknown"}; corroborated=${event.corroborated ? "yes" : "no"}; ${event.method} ${event.found ? "hit" : "miss"}`,
 		);
-	}
+	});
 	return lines;
 }
 
@@ -602,8 +606,12 @@ function renderPurge({ applied, daemon, providerFiles }: ImagesPurgeResult): str
 	if (providerFiles.skippedAuth > 0) {
 		lines.push(`Skipped ${providerFiles.skippedAuth} provider file(s): matching authentication was unavailable.`);
 	}
-	for (const error of daemon?.errors ?? []) lines.push(`Daemon error: ${error}`);
-	for (const error of providerFiles.errors) lines.push(`Provider error: ${error}`);
+	each(daemon?.errors ?? [], error => {
+		lines.push(`Daemon error: ${error}`);
+	});
+	each(providerFiles.errors, error => {
+		lines.push(`Provider error: ${error}`);
+	});
 	return lines;
 }
 

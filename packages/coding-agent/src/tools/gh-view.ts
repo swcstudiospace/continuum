@@ -33,6 +33,7 @@ import type {
 } from "./gh-types";
 import { type CacheStatus, getOrFetchView, resolveGithubCacheAuthKey } from "./github-cache";
 import { ToolError } from "./tool-errors";
+import { BREAK, each, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 export const GH_REPO_FIELDS = [
 	"nameWithOwner",
@@ -182,7 +183,7 @@ export async function fetchPrReviewComments(
 	const reviewComments: GhPrReviewComment[] = [];
 	let page = 1;
 
-	while (true) {
+	await unfoldAsync(async () => {
 		const response = await github.json<GhPrReviewCommentApi[]>(
 			cwd,
 			[
@@ -208,11 +209,11 @@ export async function fetchPrReviewComments(
 		// Compare the raw page length: a dropped malformed item must not end
 		// pagination early and silently lose the remaining pages.
 		if (response.length < REVIEW_COMMENTS_PAGE_SIZE) {
-			break;
+			return BREAK;
 		}
 
 		page += 1;
-	}
+	});
 
 	return reviewComments;
 }
@@ -233,7 +234,7 @@ export function formatCommentsSection(comments: GhComment[] | undefined): string
 
 	lines[0] = `## Comments (${visible.length})`;
 
-	for (const comment of visible) {
+	each(visible, comment => {
 		const author = formatAuthor(comment.author) ?? "unknown";
 		const createdAt = comment.createdAt ? ` · ${comment.createdAt}` : "";
 		lines.push(`### ${author}${createdAt}`);
@@ -244,7 +245,7 @@ export function formatCommentsSection(comments: GhComment[] | undefined): string
 			lines.push(`URL: ${comment.url}`);
 		}
 		lines.push("");
-	}
+	});
 
 	if (hiddenCount > 0) {
 		lines.push(`Minimized comments omitted: ${hiddenCount}.`);
@@ -259,7 +260,7 @@ export function formatReviewsSection(reviews: GhPrReview[] | undefined): string[
 	}
 
 	const lines: string[] = [`## Reviews (${reviews.length})`, ""];
-	for (const review of reviews) {
+	each(reviews, review => {
 		const author = formatAuthor(review.author) ?? "unknown";
 		const submittedAt = review.submittedAt ? ` - ${review.submittedAt}` : "";
 		const state = review.state ? ` [${review.state}]` : "";
@@ -271,7 +272,7 @@ export function formatReviewsSection(reviews: GhPrReview[] | undefined): string[
 		lines.push("");
 		lines.push(normalizeText(review.body) || "No review body.");
 		lines.push("");
-	}
+	});
 
 	return lines;
 }
@@ -291,7 +292,7 @@ export function formatReviewCommentsSection(comments: GhPrReviewComment[] | unde
 	}
 
 	const lines: string[] = [`## Review Comments (${comments.length})`, ""];
-	for (const comment of comments) {
+	each(comments, comment => {
 		const author = formatAuthor(comment.author) ?? "unknown";
 		const createdAt = comment.createdAt ? ` · ${comment.createdAt}` : "";
 		lines.push(`### ${author}${createdAt}`);
@@ -303,7 +304,7 @@ export function formatReviewCommentsSection(comments: GhPrReviewComment[] | unde
 		lines.push("");
 		lines.push(normalizeText(comment.body) || "No review comment body.");
 		lines.push("");
-	}
+	});
 
 	return lines;
 }
@@ -376,12 +377,12 @@ export function formatPrFiles(files: GhPrFile[] | undefined): string[] {
 	if (!files || files.length === 0) return [];
 
 	const lines: string[] = [`## Files (${files.length})`, ""];
-	for (const file of files.slice(0, FILE_PREVIEW_LIMIT)) {
+	each(files.slice(0, FILE_PREVIEW_LIMIT), file => {
 		const changeType = file.changeType ?? "CHANGED";
 		const additions = file.additions ?? 0;
 		const deletions = file.deletions ?? 0;
 		lines.push(`- ${file.path ?? "(unknown file)"} [${changeType}] (+${additions} -${deletions})`);
-	}
+	});
 
 	if (files.length > FILE_PREVIEW_LIMIT) {
 		lines.push(`[…${files.length - FILE_PREVIEW_LIMIT} files elided…]`);

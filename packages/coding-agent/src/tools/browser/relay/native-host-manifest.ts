@@ -8,6 +8,7 @@ import { quotePosixArgument, quotePosixArgv } from "../../../utils/shell-quote";
 import { tokenizeShellSegments } from "../../shell-tokenize";
 import { chromiumUserDataDirs } from "./chromium-profiles";
 import { NATIVE_HOST } from "./protocol";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const CHROME_REGISTRY_KEY = `HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\${NATIVE_HOST}`;
 
@@ -40,10 +41,10 @@ type LauncherEnv = Partial<Record<(typeof LAUNCHER_ENV)[number], string>>;
 
 function pickLauncherEnv(env: Record<string, string | undefined>): LauncherEnv {
 	const picked: LauncherEnv = {};
-	for (const name of LAUNCHER_ENV) {
+	each(LAUNCHER_ENV, name => {
 		const value = env[name];
 		if (value) picked[name] = value;
-	}
+	});
 	return picked;
 }
 
@@ -51,11 +52,13 @@ function pickLauncherEnv(env: Record<string, string | undefined>): LauncherEnv {
 function parseLauncherEnv(script: string, platform: NodeJS.Platform): LauncherEnv {
 	const values: Record<string, string> = {};
 	if (platform === "win32") {
-		for (const [, name, value] of script.matchAll(/^set "(\w+)=(.*)"\r$/gm)) values[name] = value.replace(/%%/g, "%");
+		each(script.matchAll(/^set "(\w+)=(.*)"\r$/gm), ([, name, value]) => {
+			values[name] = value.replace(/%%/g, "%");
+		});
 	} else {
-		for (const [, name, value] of script.matchAll(/^export (\w+)=((?:'[^']*'|\\')+)$/gm)) {
+		each(script.matchAll(/^export (\w+)=((?:'[^']*'|\\')+)$/gm), ([, name, value]) => {
 			values[name] = value.replace(/'([^']*)'|\\'/g, (_, quoted: string | undefined) => quoted ?? "'");
-		}
+		});
 	}
 	return pickLauncherEnv(values);
 }

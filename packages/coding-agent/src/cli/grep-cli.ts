@@ -7,6 +7,7 @@ import * as path from "node:path";
 import { GrepOutputMode, grep } from "@oh-my-pi/pi-natives";
 import chalk from "@oh-my-pi/pi-utils/chalk";
 import { expandPath } from "../tools/path-utils";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface GrepCommandArgs {
 	pattern: string;
@@ -53,20 +54,20 @@ export async function runGrepCommand(cmd: GrepCommandArgs): Promise<void> {
 		}
 		console.log("");
 
-		for (const match of result.matches) {
+		each(result.matches, match => {
 			const displayPath = match.path.replace(/\\/g, "/");
 
 			if (cmd.mode === GrepOutputMode.Content) {
 				if (match.contextBefore) {
-					for (const ctx of match.contextBefore) {
+					each(match.contextBefore, ctx => {
 						console.log(chalk.dim(`${displayPath}-${ctx.lineNumber}- ${ctx.line}`));
-					}
+					});
 				}
 				console.log(`${chalk.cyan(displayPath)}:${chalk.yellow(String(match.lineNumber))}: ${match.line}`);
 				if (match.contextAfter) {
-					for (const ctx of match.contextAfter) {
+					each(match.contextAfter, ctx => {
 						console.log(chalk.dim(`${displayPath}-${ctx.lineNumber}- ${ctx.line}`));
-					}
+					});
 				}
 				console.log("");
 			} else if (cmd.mode === GrepOutputMode.Count) {
@@ -74,7 +75,7 @@ export async function runGrepCommand(cmd: GrepCommandArgs): Promise<void> {
 			} else {
 				console.log(chalk.cyan(displayPath));
 			}
-		}
+		});
 	} catch (err) {
 		console.error(chalk.red(`Error: ${err instanceof Error ? err.message : String(err)}`));
 		process.exit(1);

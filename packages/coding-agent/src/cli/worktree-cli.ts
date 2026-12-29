@@ -9,6 +9,7 @@ import { cfgIsolationBackend, cfgWorktreeClone } from "../task/settings";
 import { formatIsolationBackend, parseIsolationBackend } from "../task/worktree";
 import type { ManagedWorktree } from "../worktree/backend";
 import { managedWorktrees } from "../worktree/worktrees";
+import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface AddWorktreeOptions {
 	cwd?: string;
@@ -118,14 +119,14 @@ export async function listWorktrees(options: ListWorktreesOptions): Promise<void
 	}
 	let live = 0;
 	let orphaned = 0;
-	for (const entry of entries) {
+	each(entries, entry => {
 		const tag = entry.orphanReason ? chalk.yellow("orphaned") : chalk.green("live    ");
 		const detail = formatEntryDetail(entry);
 		console.log(`${tag}  ${entry.path}`);
 		if (detail) console.log(`          ${chalk.dim(detail)}`);
 		if (entry.orphanReason) orphaned += 1;
 		else live += 1;
-	}
+	});
 	console.log(chalk.dim(`\n${live} live · ${orphaned} orphaned · ${entries.length} total`));
 }
 
@@ -146,23 +147,23 @@ export async function clearWorktrees(options: ClearWorktreesOptions): Promise<{ 
 		if (options.json) {
 			console.log(JSON.stringify({ wouldRemove: targets.map(t => t.path) }, null, 2));
 		} else {
-			for (const target of targets) {
+			each(targets, target => {
 				console.log(`${chalk.yellow("would remove")}  ${target.path}`);
-			}
+			});
 			console.log(chalk.dim(`\n${targets.length} dir${targets.length === 1 ? "" : "s"} would be removed.`));
 		}
 		return { removed: 0, failed: 0 };
 	}
 
 	const results: { path: string; ok: boolean; error?: string }[] = [];
-	for (const target of targets) {
+	await eachAsync(targets, async target => {
 		try {
 			await target.remove();
 			results.push({ path: target.path, ok: true });
 		} catch (err) {
 			results.push({ path: target.path, ok: false, error: err instanceof Error ? err.message : String(err) });
 		}
-	}
+	});
 
 	const succeeded = results.filter(r => r.ok).length;
 	const failed = results.length - succeeded;
@@ -172,14 +173,14 @@ export async function clearWorktrees(options: ClearWorktreesOptions): Promise<{ 
 		return { removed: succeeded, failed };
 	}
 
-	for (const result of results) {
+	each(results, result => {
 		if (result.ok) {
 			console.log(`${chalk.green("removed")}  ${result.path}`);
 		} else {
 			console.log(`${chalk.red("failed ")}  ${result.path}`);
 			if (result.error) console.log(`          ${chalk.dim(result.error)}`);
 		}
-	}
+	});
 	console.log(chalk.dim(`\n${succeeded} removed${failed > 0 ? ` · ${chalk.red(`${failed} failed`)}` : ""}`));
 	return { removed: succeeded, failed };
 }

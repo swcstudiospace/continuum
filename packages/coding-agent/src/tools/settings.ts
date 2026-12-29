@@ -9,6 +9,7 @@ import { cfgEvalJs, cfgEvalPy } from "../eval/settings";
 import { cfgLspEnabled } from "../lsp/settings";
 import toolInterceptorQuestionsFile from "../prompts/judge/tool-interceptor.json" with { type: "json" };
 import { cfgTaskMaxRecursionDepth } from "../task/settings";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const EMPTY_STRING_ARRAY: string[] = [];
 const TOOL_INTERCEPTOR_QUESTIONS = judgeQuestions(toolInterceptorQuestionsFile);
@@ -58,10 +59,17 @@ export const DEFAULT_TOOL_INTERCEPTOR_RULES: ToolInterceptorRule[] = (
 const PATH_SCOPE_KEYS = new Set(["path", "paths", "pathPrefix", "pathPrefixes", "rules", "values", "items"]);
 
 function hasUsablePathScope(entry: Record<string, unknown>): boolean {
-	for (const key of ["path", "paths", "pathPrefix", "pathPrefixes"] as const) {
-		const raw = entry[key];
-		if (typeof raw === "string" && raw.trim().length > 0) return true;
-		if (Array.isArray(raw) && raw.some(item => typeof item === "string" && item.trim().length > 0)) return true;
+	{
+		const walked = first(
+			["path", "paths", "pathPrefix", "pathPrefixes"] as const,
+			(key): Returned<boolean> | undefined => {
+				const raw = entry[key];
+				if (typeof raw === "string" && raw.trim().length > 0) return returning(true);
+				if (Array.isArray(raw) && raw.some(item => typeof item === "string" && item.trim().length > 0))
+					return returning(true);
+			},
+		);
+		if (walked) return walked.value;
 	}
 	return false;
 }
@@ -70,15 +78,17 @@ function validateToolInterceptorRuleEntry(entry: unknown): void {
 	if (!isRecord(entry)) {
 		throw new Error("toolInterceptor.rules entries must be objects");
 	}
-	for (const nestedKey of ["rules", "values", "items"] as const) {
+	each(["rules", "values", "items"] as const, nestedKey => {
 		const nested = entry[nestedKey];
 		if (nested !== undefined) {
 			if (!Array.isArray(nested)) {
 				throw new Error(`toolInterceptor.rules scoped '${nestedKey}' must be an array`);
 			}
-			for (const child of nested) validateToolInterceptorRuleEntry(child);
+			each(nested, child => {
+				validateToolInterceptorRuleEntry(child);
+			});
 		}
-	}
+	});
 	const hasInlineRuleKeys = Object.keys(entry).some(key => !PATH_SCOPE_KEYS.has(key));
 	const hasNestedList = entry.rules !== undefined || entry.values !== undefined || entry.items !== undefined;
 	if (hasNestedList) {
@@ -559,7 +569,9 @@ function validateToolInterceptorRules(raw: unknown): void {
 	if (!Array.isArray(raw)) {
 		throw new Error("toolInterceptor.rules must be an array");
 	}
-	for (const entry of raw) validateToolInterceptorRuleEntry(entry);
+	each(raw, entry => {
+		validateToolInterceptorRuleEntry(entry);
+	});
 }
 
 export const cfgToolInterceptorRules = register({

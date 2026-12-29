@@ -43,6 +43,7 @@ import {
 import { managedInstallName } from "../../../cli/managed-install";
 import { withDownload } from "../../../downloads/activity";
 import { hostExecutableAt, hostExecutableName, type ResolveWebKitKindOptions } from "./kind";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The ABKit channel omp follows (each `v<version>` tag of stencil-hq/abkit publishes one build). */
 const ABKIT_CHANNEL: UpdateChannel = "stable";
@@ -335,17 +336,17 @@ async function pointLink(engineDir: string, target: string): Promise<void> {
  * whole or not at all. A folder it cannot judge or delete stays for a later check.
  */
 async function sweepVersions(versionsDir: string, keep: string): Promise<void> {
-	for (const name of (await unlessMissing(() => fs.readdir(versionsDir))) ?? []) {
+	await eachAsync((await unlessMissing(() => fs.readdir(versionsDir))) ?? [], async name => {
 		const folder = path.join(versionsDir, name);
-		if (folder === keep) continue;
+		if (folder === keep) return;
 		try {
 			// Leftovers of an install that died midway hold no host anything runs from.
-			if (!name.startsWith(".") && (await processesRunningFrom(folder)).length > 0) continue;
+			if (!name.startsWith(".") && (await processesRunningFrom(folder)).length > 0) return;
 			const gone = name.startsWith(".") ? folder : path.join(versionsDir, `.${name}-${crypto.randomUUID()}-gone`);
 			if (gone !== folder) await fs.rename(folder, gone);
 			await fs.rm(gone, { recursive: true, force: true });
 		} catch (error) {
 			logger.debug("Could not delete an old WebKit engine version", { folder, error: String(error) });
 		}
-	}
+	});
 }

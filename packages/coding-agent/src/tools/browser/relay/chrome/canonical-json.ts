@@ -4,6 +4,7 @@
  * difference of one escape character makes Chrome treat a written preference as tampered.
  */
 import { isRecord } from "@oh-my-pi/pi-utils";
+import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** JSON value accepted by {@link chromiumJson}. */
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
@@ -12,29 +13,34 @@ export type JsonValue = null | boolean | number | string | JsonValue[] | { [key:
 function prune(value: JsonValue): JsonValue {
 	if (Array.isArray(value)) {
 		const items: JsonValue[] = [];
-		for (const item of value) {
+		each(value, item => {
 			const pruned = prune(item);
-			if (Array.isArray(pruned) && pruned.length === 0) continue;
-			if (isRecord(pruned) && isEmptyRecord(pruned)) continue;
+			if (Array.isArray(pruned) && pruned.length === 0) return;
+			if (isRecord(pruned) && isEmptyRecord(pruned)) return;
 			items.push(pruned);
-		}
+		});
 		return items;
 	}
 	if (isRecord(value)) {
 		const entries: Record<string, JsonValue> = {};
-		for (const key in value) {
+		each(forInKeys(value), key => {
 			const pruned = prune(value[key] as JsonValue);
-			if (Array.isArray(pruned) && pruned.length === 0) continue;
-			if (isRecord(pruned) && isEmptyRecord(pruned)) continue;
+			if (Array.isArray(pruned) && pruned.length === 0) return;
+			if (isRecord(pruned) && isEmptyRecord(pruned)) return;
 			entries[key] = pruned;
-		}
+		});
 		return entries;
 	}
 	return value;
 }
 
 function isEmptyRecord(value: Record<string, unknown>): boolean {
-	for (const _ in value) return false;
+	{
+		const walked = first(forInKeys(value), (_): Returned<boolean> | undefined => {
+			return returning(false);
+		});
+		if (walked) return walked.value;
+	}
 	return true;
 }
 
@@ -44,39 +50,39 @@ function isEmptyRecord(value: Record<string, unknown>): boolean {
  */
 function escapeString(value: string): string {
 	const parts: string[] = ['"'];
-	for (const char of value) {
+	each(value, char => {
 		const code = char.codePointAt(0)!;
 		switch (char) {
 			case '"':
 				parts.push('\\"');
-				continue;
+				return;
 			case "\\":
 				parts.push("\\\\");
-				continue;
+				return;
 			case "\b":
 				parts.push("\\b");
-				continue;
+				return;
 			case "\f":
 				parts.push("\\f");
-				continue;
+				return;
 			case "\n":
 				parts.push("\\n");
-				continue;
+				return;
 			case "\r":
 				parts.push("\\r");
-				continue;
+				return;
 			case "\t":
 				parts.push("\\t");
-				continue;
+				return;
 			case "<":
 				parts.push("\\u003C");
-				continue;
+				return;
 		}
 		if (code === 0x2028) parts.push("\\u2028");
 		else if (code === 0x2029) parts.push("\\u2029");
 		else if (code < 0x20) parts.push(`\\u${code.toString(16).toUpperCase().padStart(4, "0")}`);
 		else parts.push(char);
-	}
+	});
 	parts.push('"');
 	return parts.join("");
 }
@@ -88,11 +94,15 @@ function write(value: JsonValue): string {
 	if (typeof value === "string") return escapeString(value);
 	if (Array.isArray(value)) {
 		const items: string[] = [];
-		for (const item of value) items.push(write(item));
+		each(value, item => {
+			items.push(write(item));
+		});
 		return `[${items.join(",")}]`;
 	}
 	const fields: string[] = [];
-	for (const key in value) fields.push(`${escapeString(key)}:${write(value[key] as JsonValue)}`);
+	each(forInKeys(value), key => {
+		fields.push(`${escapeString(key)}:${write(value[key] as JsonValue)}`);
+	});
 	return `{${fields.join(",")}}`;
 }
 

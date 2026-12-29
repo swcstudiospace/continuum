@@ -12,6 +12,8 @@
  */
 
 /** One file's run of described changes, in payload order; runs naming the same path stay apart. */
+import { each } from "@oh-my-pi/pi-continuum/unfold";
+
 export interface MagicRun {
 	path: string;
 	text: string;
@@ -28,16 +30,16 @@ export function splitMagicSections(input: string): { runs: MagicRun[]; outside: 
 	let current: MagicRun | undefined;
 	// A `# ` line inside a code fence is code, not the next file.
 	let fenced = false;
-	for (const line of input.replace(/\r\n/g, "\n").split("\n")) {
+	each(input.replace(/\r\n/g, "\n").split("\n"), line => {
 		const header = fenced ? null : PATH_HEADER.exec(line);
 		if (header) {
 			current = { path: header[1], text: "" };
 			runs.push(current);
-			continue;
+			return;
 		}
 		if (FENCE.test(line)) fenced = !fenced;
 		if (current) current.text += `${line}\n`;
 		else outside += line;
-	}
+	});
 	return { runs, outside };
 }

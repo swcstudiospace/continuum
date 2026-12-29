@@ -1,15 +1,27 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const fileMutationQueues = new Map<string, Promise<void>>();
 
 /** The path with its nearest existing ancestor's symlinks resolved, so aliases of one file share a queue. */
 function getMutationQueueKey(filePath: string): string {
 	const resolvedPath = path.resolve(filePath);
-	for (let current = resolvedPath; path.dirname(current) !== current; current = path.dirname(current)) {
-		try {
-			return path.join(fs.realpathSync.native(current), path.relative(current, resolvedPath));
-		} catch {}
+	{
+		let current = resolvedPath;
+		const spin = (budget: number): Returned<string> | Break | undefined => {
+			if (!(path.dirname(current) !== current)) return BREAK;
+			try {
+				return returning(path.join(fs.realpathSync.native(current), path.relative(current, resolvedPath)));
+			} catch {}
+
+			current = path.dirname(current);
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return resolvedPath;
 }

@@ -9,6 +9,7 @@ import {
 	isJTDValues,
 	type JTDPrimitive,
 } from "./jtd-utils.js";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const primitiveMap: Record<JTDPrimitive, string> = {
 	boolean: "boolean",
@@ -37,28 +38,31 @@ function convertToTypeScript(schema: unknown, inline: boolean): string {
 	if (isJTDValues(schema)) return `Record<string, ${convertToTypeScript(schema.values, true)}>`;
 	if (isJTDProperties(schema)) {
 		const props: string[] = [];
-		for (const [fields, mark] of [
-			[schema.properties, ""],
-			[schema.optionalProperties, "?"],
-		] as const) {
-			if (!fields) continue;
-			for (const [key, field] of Object.entries(fields)) {
-				const safeName = /^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(key) ? key : `"${key}"`;
-				props.push(`${safeName}${mark}: ${convertToTypeScript(field, true)};`);
-			}
-		}
+		each(
+			[
+				[schema.properties, ""],
+				[schema.optionalProperties, "?"],
+			] as const,
+			([fields, mark]) => {
+				if (!fields) return;
+				each(Object.entries(fields), ([key, field]) => {
+					const safeName = /^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(key) ? key : `"${key}"`;
+					props.push(`${safeName}${mark}: ${convertToTypeScript(field, true)};`);
+				});
+			},
+		);
 		// Small inline objects collapse onto one line.
 		if (inline && props.length <= 2 && props.join(" ").length < 60) return `{ ${props.join(" ")} }`;
 		return ["{", ...props.map(prop => `  ${prop}`), "}"].join("\n");
 	}
 	if (isJTDDiscriminator(schema)) {
 		const variants: string[] = [];
-		for (const [tag, variant] of Object.entries(schema.mapping)) {
+		each(Object.entries(schema.mapping), ([tag, variant]) => {
 			const propsType = convertToTypeScript(variant, true);
 			// Merge the discriminator into the variant's properties.
 			const inner = propsType === "{}" ? "" : `; ${propsType.slice(1, -1).trim()}`;
 			variants.push(`{ ${schema.discriminator}: "${tag}"${inner} }`);
-		}
+		});
 		return variants.join(" | ");
 	}
 	if (isJTDRef(schema)) return schema.ref;

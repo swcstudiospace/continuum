@@ -115,6 +115,17 @@ import {
 	unwrapEvalEnvelope,
 } from "./rpc";
 import type { CmuxSocketClient } from "./socket-client";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	firstAsync,
+	forInKeys,
+	returning,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 interface CmuxPageScreenshotOptions extends PageScreenshotOptions {
 	/** Scroll this selector into view before capturing the viewport. */
@@ -170,7 +181,7 @@ function parseCmuxCaptureResult(serialized: string): BrowserCaptureResult<CmuxCa
 		throw new ToolError("cmux console capture returned an invalid result");
 	}
 	const entries: CmuxCaptureEntry[] = [];
-	for (const item of value.entries) {
+	each(value.entries, item => {
 		if (
 			!item ||
 			typeof item !== "object" ||
@@ -185,11 +196,11 @@ function parseCmuxCaptureResult(serialized: string): BrowserCaptureResult<CmuxCa
 			!("text" in item) ||
 			typeof item.text !== "string"
 		) {
-			continue;
+			return;
 		}
 		const location = "location" in item && typeof item.location === "string" ? item.location : undefined;
 		if (item.type === "console") {
-			if (!["log", "info", "warn", "error", "debug"].includes(item.level)) continue;
+			if (!["log", "info", "warn", "error", "debug"].includes(item.level)) return;
 			const level = item.level as BrowserConsoleEntry["level"];
 			entries.push({
 				seq: item.seq,
@@ -200,9 +211,9 @@ function parseCmuxCaptureResult(serialized: string): BrowserCaptureResult<CmuxCa
 				location,
 				args: "args" in item && Array.isArray(item.args) ? item.args : [],
 			});
-			continue;
+			return;
 		}
-		if (item.type !== "pageerror") continue;
+		if (item.type !== "pageerror") return;
 		entries.push({
 			seq: item.seq,
 			ts: item.ts,
@@ -212,7 +223,7 @@ function parseCmuxCaptureResult(serialized: string): BrowserCaptureResult<CmuxCa
 			location,
 			stack: "stack" in item && typeof item.stack === "string" ? item.stack : undefined,
 		});
-	}
+	});
 	const nextSeq = "nextSeq" in value && typeof value.nextSeq === "number" ? value.nextSeq : 0;
 	const dropped = "dropped" in value && typeof value.dropped === "number" ? value.dropped : 0;
 	return { entries, nextSeq, dropped };
@@ -535,11 +546,11 @@ export class CmuxTab implements InProcessRunTab {
 
 	async emulate(input: unknown = {}): Promise<BrowserEmulateOptions> {
 		const options = validateEmulateOptions(input);
-		for (const key in options) {
+		each(forInKeys(options), key => {
 			if (key !== "viewport" || options.viewport?.isMobile || options.viewport?.hasTouch) {
 				throw new ToolError(`tab.emulate() option ${JSON.stringify(key)} is not supported on the cmux backend`);
 			}
-		}
+		});
 		if (options.viewport) {
 			await this.setViewport({
 				width: options.viewport.width,
@@ -632,15 +643,19 @@ export class CmuxTab implements InProcessRunTab {
 		})()`);
 		const deadline = Date.now() + context.timeoutMs;
 		try {
-			while (Date.now() <= deadline) {
-				const state = await this.#evalScript<Record<string, unknown>>(`globalThis[${key}] || { done: false }`);
-				if (state.done === true) {
-					if (typeof state.error === "string") throw new ToolError(`tab.a11y() failed: ${state.error}`);
-					const result = normalizeA11yResult(this.#lastUrl, state.value, options.includeIncomplete === true);
-					context.output.push({ type: "text", text: formatA11ySummary(result) });
-					return result;
-				}
-				await untilAborted(context.signal, () => Bun.sleep(50));
+			{
+				const walked = await unfoldAsync(async (): Promise<Returned<BrowserA11yResult> | Break | undefined> => {
+					if (!(Date.now() <= deadline)) return BREAK;
+					const state = await this.#evalScript<Record<string, unknown>>(`globalThis[${key}] || { done: false }`);
+					if (state.done === true) {
+						if (typeof state.error === "string") throw new ToolError(`tab.a11y() failed: ${state.error}`);
+						const result = normalizeA11yResult(this.#lastUrl, state.value, options.includeIncomplete === true);
+						context.output.push({ type: "text", text: formatA11ySummary(result) });
+						return returning(result);
+					}
+					await untilAborted(context.signal, () => Bun.sleep(50));
+				});
+				if (walked !== undefined && walked !== BREAK) return walked.value;
 			}
 			throw new ToolError(`tab.a11y() timed out after ${context.timeoutMs}ms`);
 		} finally {
@@ -740,9 +755,9 @@ export class CmuxTab implements InProcessRunTab {
 				if (!input || typeof input !== "object" || Array.isArray(input)) {
 					throw new Error("tab.setStorage() expects a key/value object");
 				}
-				for (const key in input) {
-					if (Object.hasOwn(input, key)) store.setItem(key, stringify(input[key]));
-				}
+				Object.keys(input).forEach(key => {
+					store.setItem(key, stringify(input[key]));
+				});
 			},
 			kind,
 			keyOrEntries,
@@ -1197,19 +1212,23 @@ export class CmuxTab implements InProcessRunTab {
 			return this.#lastUrl;
 		}
 		const deadline = Date.now() + timeoutMs;
-		while (Date.now() <= deadline) {
-			const result = (await this.#request(
-				"browser.url.get",
-				{},
-				Math.min(timeoutMs, 5_000),
-				signal,
-			)) as CmuxUrlGetResult;
-			if (typeof result.url === "string" && result.url.length > 0) {
-				this.#lastUrl = result.url;
-				resolved.lastIndex = 0;
-				if (resolved.test(result.url)) return result.url;
-			}
-			await untilAborted(signal, () => Bun.sleep(200));
+		{
+			const walked1 = await unfoldAsync(async (): Promise<Returned<string> | Break | undefined> => {
+				if (!(Date.now() <= deadline)) return BREAK;
+				const result = (await this.#request(
+					"browser.url.get",
+					{},
+					Math.min(timeoutMs, 5_000),
+					signal,
+				)) as CmuxUrlGetResult;
+				if (typeof result.url === "string" && result.url.length > 0) {
+					this.#lastUrl = result.url;
+					resolved.lastIndex = 0;
+					if (resolved.test(result.url)) return returning(result.url);
+				}
+				await untilAborted(signal, () => Bun.sleep(200));
+			});
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
 		throw new ToolError(`tab.waitForUrl() timed out after ${timeoutMs}ms: the URL is ${this.#lastUrl}`);
 	}
@@ -1524,15 +1543,20 @@ export class CmuxTab implements InProcessRunTab {
 		const deadline = Date.now() + timeoutMs;
 		const timedOut = new ToolError(`${waitTextLabel(text)} timed out after ${timeoutMs}ms`);
 		const { source, flags, inShadow } = waitTextPattern(text, opts.exact);
-		while (Date.now() <= deadline) {
-			const check = opts.selector
-				? this.queryElement<boolean>(opts.selector, textMatches.toString(), [source, flags, inShadow])
-				: this.#evalScript<boolean>(
-						`(${textMatches.toString()})(null, ${JSON.stringify(source)}, ${JSON.stringify(flags)}, ${inShadow})`,
-					);
-			// A busy page can answer past the deadline; a check begun near it still gets one poll interval.
-			if (await withTimeout(check, Math.max(100, deadline - Date.now()), timedOut, signal)) return;
-			await untilAborted(signal, () => Bun.sleep(100));
+		{
+			const walked2 = await unfoldAsync(async () => {
+				if (!(Date.now() <= deadline)) return BREAK;
+				const check = opts.selector
+					? this.queryElement<boolean>(opts.selector, textMatches.toString(), [source, flags, inShadow])
+					: this.#evalScript<boolean>(
+							`(${textMatches.toString()})(null, ${JSON.stringify(source)}, ${JSON.stringify(flags)}, ${inShadow})`,
+						);
+				// A busy page can answer past the deadline; a check begun near it still gets one poll interval.
+				if (await withTimeout(check, Math.max(100, deadline - Date.now()), timedOut, signal))
+					return returning(undefined);
+				await untilAborted(signal, () => Bun.sleep(100));
+			});
+			if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
 		}
 		throw timedOut;
 	}
@@ -1554,28 +1578,32 @@ export class CmuxTab implements InProcessRunTab {
 		const startUrl = typeof baseline.url === "string" && baseline.url.length > 0 ? baseline.url : this.#lastUrl;
 		if (typeof baseline.url === "string" && baseline.url.length > 0) this.#lastUrl = baseline.url;
 		const deadline = Date.now() + timeoutMs;
-		while (Date.now() <= deadline) {
-			const result = (await this.#request(
-				"browser.url.get",
-				{},
-				Math.min(timeoutMs, 5_000),
-				signal,
-			)) as CmuxUrlGetResult;
-			if (typeof result.url === "string" && result.url.length > 0) {
-				this.#lastUrl = result.url;
-				if (result.url !== startUrl) {
-					if (opts?.waitUntil) {
-						await this.#request(
-							"browser.wait",
-							{ load_state: mapWaitUntil(opts.waitUntil), timeout_ms: timeoutMs },
-							timeoutMs,
-							signal,
-						);
+		{
+			const walked3 = await unfoldAsync(async (): Promise<Returned<null> | Break | undefined> => {
+				if (!(Date.now() <= deadline)) return BREAK;
+				const result = (await this.#request(
+					"browser.url.get",
+					{},
+					Math.min(timeoutMs, 5_000),
+					signal,
+				)) as CmuxUrlGetResult;
+				if (typeof result.url === "string" && result.url.length > 0) {
+					this.#lastUrl = result.url;
+					if (result.url !== startUrl) {
+						if (opts?.waitUntil) {
+							await this.#request(
+								"browser.wait",
+								{ load_state: mapWaitUntil(opts.waitUntil), timeout_ms: timeoutMs },
+								timeoutMs,
+								signal,
+							);
+						}
+						return returning(null);
 					}
-					return null;
 				}
-			}
-			await untilAborted(signal, () => Bun.sleep(200));
+				await untilAborted(signal, () => Bun.sleep(200));
+			});
+			if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
 		}
 		throw new ToolError(`tab.waitForNavigation() timed out after ${timeoutMs}ms`);
 	}
@@ -1627,13 +1655,23 @@ export class CmuxTab implements InProcessRunTab {
 			test = response => matches(response.url());
 		}
 		const deadline = Date.now() + timeoutMs;
-		while (Date.now() <= deadline) {
-			const records = await this.#responseRecordsAfter(startId);
-			for (const record of records) {
-				const response = new CmuxResponse(record);
-				if (await test(response)) return response;
-			}
-			await untilAborted(signal, () => Bun.sleep(100));
+		{
+			const walked5 = await unfoldAsync(async (): Promise<Returned<CmuxResponse> | Break | undefined> => {
+				if (!(Date.now() <= deadline)) return BREAK;
+				const records = await this.#responseRecordsAfter(startId);
+				{
+					const walked4 = await firstAsync(
+						records,
+						async (record): Promise<Returned<CmuxResponse> | undefined> => {
+							const response = new CmuxResponse(record);
+							if (await test(response)) return returning(response);
+						},
+					);
+					if (walked4) return walked4;
+				}
+				await untilAborted(signal, () => Bun.sleep(100));
+			});
+			if (walked5 !== undefined && walked5 !== BREAK) return walked5.value;
 		}
 		throw new ToolError(`tab.waitForResponse() timed out after ${timeoutMs}ms`);
 	}
@@ -1819,10 +1857,15 @@ export class CmuxTab implements InProcessRunTab {
 		const signal = this.#runContext?.signal;
 		const pollingMs = typeof opts?.polling === "number" ? opts.polling : 200;
 		const deadline = Date.now() + timeoutMs;
-		while (Date.now() <= deadline) {
-			const value = typeof fn === "string" ? await this.#evalScript<unknown>(fn) : await this.evaluate(fn, ...args);
-			if (value) return value;
-			await untilAborted(signal, () => Bun.sleep(pollingMs));
+		{
+			const walked6 = await unfoldAsync(async (): Promise<Returned<unknown> | Break | undefined> => {
+				if (!(Date.now() <= deadline)) return BREAK;
+				const value =
+					typeof fn === "string" ? await this.#evalScript<unknown>(fn) : await this.evaluate(fn, ...args);
+				if (value) return returning(value);
+				await untilAborted(signal, () => Bun.sleep(pollingMs));
+			});
+			if (walked6 !== undefined && walked6 !== BREAK) return walked6.value;
 		}
 		throw new ToolError(`page.waitForFunction() timed out after ${timeoutMs}ms`);
 	}
@@ -2043,9 +2086,13 @@ export class CmuxTab implements InProcessRunTab {
 			return;
 		}
 		const deadline = Date.now() + timeoutMs;
-		while (Date.now() <= deadline) {
-			if (await this.#selectorExists(spec)) return;
-			await untilAborted(signal, () => Bun.sleep(100));
+		{
+			const walked7 = await unfoldAsync(async () => {
+				if (!(Date.now() <= deadline)) return BREAK;
+				if (await this.#selectorExists(spec)) return returning(undefined);
+				await untilAborted(signal, () => Bun.sleep(100));
+			});
+			if (walked7 !== undefined && walked7 !== BREAK) return walked7.value;
 		}
 		throw new ToolError(`tab.waitFor(${JSON.stringify(selector)}) timed out after ${timeoutMs}ms`);
 	}
@@ -2111,8 +2158,8 @@ export class CmuxTab implements InProcessRunTab {
 		);
 		if (!Array.isArray(value)) return [];
 		const records: CmuxResponseRecord[] = [];
-		for (const item of value) {
-			if (!item || typeof item !== "object") continue;
+		each(value, item => {
+			if (!item || typeof item !== "object") return;
 			const object = item as Record<string, unknown>;
 			const headers = object.headers && typeof object.headers === "object" ? object.headers : {};
 			const requestHeaders =
@@ -2130,7 +2177,7 @@ export class CmuxTab implements InProcessRunTab {
 				body: typeof object.body === "string" ? object.body : "",
 				durationMs: numberFrom(object.durationMs, 0),
 			});
-		}
+		});
 		return records;
 	}
 
@@ -2190,13 +2237,13 @@ export class CmuxTab implements InProcessRunTab {
 
 	#rememberObservedElements(observation: Observation): void {
 		this.#elementRefs.clear();
-		for (const element of observation.elements) {
+		each(observation.elements, element => {
 			this.#elementRefs.set(element.id, {
 				ref: `@e${element.id}`,
 				name: element.name,
 				role: element.role,
 			});
-		}
+		});
 	}
 
 	#normalizeGeometry(value: unknown): CmuxGeometry {
@@ -2535,14 +2582,19 @@ class CmuxBrowserFacade {
 
 function cmuxStringRecord(value: object): Record<string, string> {
 	const result: Record<string, string> = {};
-	for (const key in value) result[key] = String((value as Record<string, unknown>)[key]);
+	each(forInKeys(value), key => {
+		result[key] = String((value as Record<string, unknown>)[key]);
+	});
 	return result;
 }
 
 function cmuxHeader(headers: Record<string, string>, name: string): string | undefined {
 	const wanted = name.toLowerCase();
-	for (const key in headers) {
-		if (key.toLowerCase() === wanted) return headers[key];
+	{
+		const walked8 = first(forInKeys(headers), (key): Returned<string | undefined> | undefined => {
+			if (key.toLowerCase() === wanted) return returning(headers[key]);
+		});
+		if (walked8) return walked8.value;
 	}
 	return undefined;
 }

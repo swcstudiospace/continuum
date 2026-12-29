@@ -21,6 +21,7 @@ import { isMultiRange, parseSel, resolveTailSelector, selToOffsetLimit } from ".
 import { cfgReadRenderMarkdown } from "./settings";
 import { ToolError, throwIfAborted } from "./tool-errors";
 import { toolResult } from "./tool-result";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** An image member, materialized for the read tool's image loader. */
 export interface ArchiveImageReadOptions {
@@ -69,7 +70,9 @@ async function openArchiveCached(absolutePath: string, format?: ArchiveFormat): 
 		return reader;
 	}
 	let entryCount = 0;
-	for (const _entry of reader.indexEntries()) entryCount++;
+	each(reader.indexEntries(), _entry => {
+		entryCount++;
+	});
 	archiveReaderCache.set(absolutePath, { reader, identity, entryCount });
 	return reader;
 }

@@ -4,15 +4,24 @@
  * clipping is always done at a code-point boundary.
  */
 import type { InternalUrlFilesystem } from "../../internal-urls/url-filesystem";
+import { type Break, type Returned, BREAK, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Split like Rust `str::lines`: `\n`-separated, trailing `\r` stripped, no phantom last line after a final newline. */
 export function lines(text: string): string[] {
 	if (text.length === 0) return [];
 	const out = text.split("\n");
 	if (out[out.length - 1] === "") out.pop();
-	for (let i = 0; i < out.length; i++) {
-		const line = out[i]!;
-		if (line.endsWith("\r")) out[i] = line.slice(0, -1);
+	{
+		let i = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(i < out.length)) return BREAK;
+			const line = out[i]!;
+			if (line.endsWith("\r")) out[i] = line.slice(0, -1);
+
+			i++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return out;
 }
@@ -22,12 +31,12 @@ export function clipBytes(text: string, bytes: number): string {
 	if (Buffer.byteLength(text) <= bytes) return text;
 	let used = 0;
 	let end = 0;
-	for (const char of text) {
+	first(text, char => {
 		const width = Buffer.byteLength(char);
-		if (used + width > bytes) break;
+		if (used + width > bytes) return BREAK;
 		used += width;
 		end += char.length;
-	}
+	});
 	return text.slice(0, end);
 }
 
@@ -35,11 +44,11 @@ export function clipBytes(text: string, bytes: number): string {
 export function takeChars(text: string, count: number): string {
 	let end = 0;
 	let taken = 0;
-	for (const char of text) {
-		if (taken === count) break;
+	first(text, char => {
+		if (taken === count) return BREAK;
 		end += char.length;
 		taken++;
-	}
+	});
 	return text.slice(0, end);
 }
 
@@ -48,11 +57,16 @@ export function countOccurrences(haystack: string, needle: string): number {
 	if (needle.length === 0) return 0;
 	let count = 0;
 	let from = 0;
-	for (;;) {
-		const at = haystack.indexOf(needle, from);
-		if (at === -1) return count;
-		count++;
-		from = at + needle.length;
+	{
+		const spin2 = (budget2: number): Returned<number> | undefined => {
+			const at = haystack.indexOf(needle, from);
+			if (at === -1) return returning(count);
+			count++;
+			from = at + needle.length;
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		return unfold(() => spin2(64)).value;
 	}
 }
 

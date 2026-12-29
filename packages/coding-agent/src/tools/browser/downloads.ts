@@ -8,6 +8,7 @@ import { replaceFileAcrossDevices, replaceFileAtomically } from "../../utils/ato
 import { devtoolsFrameId } from "./frames";
 import { browserConnection } from "./launch";
 import type { AutomaticDownloadsSetting, RelayDownloadItem } from "./relay/protocol";
+import { type Returned, BREAK, each, iterateAsync, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** How a download ended: saved, stopped part way (Chrome's reason in `error`), or refused by Chrome or a policy. */
 export type DownloadState = "complete" | "interrupted" | "blocked";
@@ -277,14 +278,14 @@ export class DownloadManager {
 	 */
 	timeoutNote(since: number): string {
 		const seen = this.#notes.filter(note => note.at >= since).map(note => note.text);
-		for (const { item, ended } of this.#relayItems.values()) {
-			if (ended) continue;
+		each(this.#relayItems.values(), ({ item, ended }) => {
+			if (ended) return;
 			const total = item.totalBytes > 0 ? ` of ${item.totalBytes}` : "";
 			seen.push(`a download of ${item.finalUrl || item.url} is still running (${item.bytesReceived}${total} bytes)`);
-		}
-		for (const pending of this.#pending.values()) {
+		});
+		each(this.#pending.values(), pending => {
 			seen.push(`a download of ${pending.url} is still running (${pending.receivedBytes} bytes)`);
-		}
+		});
 		if (seen.length > 0) return seen.join("; ");
 		return this.#relay
 			? "no download started in this tab; if Chrome shows a download prompt or bubble, it waits for an answer there"
@@ -298,7 +299,9 @@ export class DownloadManager {
 	setRunActive(active: boolean): void {
 		this.#runActive = active;
 		if (active) {
-			for (const text of this.#heldNotices.splice(0)) if (!this.#notice(text)) this.#heldNotices.push(text);
+			each(this.#heldNotices.splice(0), text => {
+				if (!this.#notice(text)) this.#heldNotices.push(text);
+			});
 		}
 		this.#rearm();
 	}
@@ -323,10 +326,10 @@ export class DownloadManager {
 			connection.off("OMP.downloadSeen", this.#onRelaySeen);
 			this.#connection = undefined;
 		}
-		for (const waiter of this.#waiters.splice(0)) {
+		each(this.#waiters.splice(0), waiter => {
 			waiter.release();
 			waiter.reject(new ToolError("Tab closed while waiting for a download"));
-		}
+		});
 		const session = this.#session;
 		if (!session) return;
 		this.#session = undefined;
@@ -823,52 +826,57 @@ export async function fetchFileFromPage(
 	let bytes = 0;
 	let saved = false;
 	try {
-		for (;;) {
-			if (signal?.aborted) throw signal.reason;
-			const chunk = await untilAborted(signal, () =>
-				page.evaluate(
-					async (id: string, key: string, max: number) => {
-						const reader = (globalThis as unknown as Record<symbol, Map<string, PageBodyReader> | undefined>)[
-							Symbol.for(key)
-						]?.get(id);
-						if (!reader) return { data: "", done: true };
-						const parts: Uint8Array[] = [];
-						let size = 0;
-						let done = false;
-						while (size < max) {
-							const next = await reader.read();
-							if (next.done) {
-								done = true;
-								break;
-							}
-							if (!next.value) continue;
-							parts.push(next.value);
-							size += next.value.byteLength;
-						}
-						const bytes = new Uint8Array(size);
-						let offset = 0;
-						for (const part of parts) {
-							bytes.set(part, offset);
-							offset += part.byteLength;
-						}
-						// `btoa` takes a binary string; build it in slices a call's arguments can hold.
-						let binary = "";
-						for (let at = 0; at < bytes.length; at += 0x8000) {
-							binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
-						}
-						return { data: btoa(binary), done };
-					},
-					head.id,
-					FETCH_READERS,
-					FETCH_CHUNK_BYTES,
-				),
-			);
-			if (chunk.data) {
-				const buffer = Buffer.from(chunk.data, "base64");
-				await file.write(buffer);
-				bytes += buffer.byteLength;
-			}
-			if (chunk.done) break;
+		{
+			await unfoldAsync(async () => {
+				if (signal?.aborted) throw signal.reason;
+				const chunk = await untilAborted(signal, () =>
+					page.evaluate(
+						async (id: string, key: string, max: number) => {
+							const reader = (globalThis as unknown as Record<symbol, Map<string, PageBodyReader> | undefined>)[
+								Symbol.for(key)
+							]?.get(id);
+							if (!reader) return { data: "", done: true };
+							const parts: Uint8Array[] = [];
+							let size = 0;
+							let done = false;
+							const pull = async (): Promise<void> => {
+								if (size >= max) return;
+								const next = await reader.read();
+								if (next.done) {
+									done = true;
+									return;
+								}
+								if (next.value) {
+									parts.push(next.value);
+									size += next.value.byteLength;
+								}
+								return pull();
+							};
+							await pull();
+							const bytes = new Uint8Array(size);
+							let offset = 0;
+							parts.forEach(part => {
+								bytes.set(part, offset);
+								offset += part.byteLength;
+							});
+							// `btoa` takes a binary string; build it in slices a call's arguments can hold.
+							const binary = Array.from({ length: Math.ceil(bytes.length / 0x8000) }, (_, slice) =>
+								String.fromCharCode(...bytes.subarray(slice * 0x8000, (slice + 1) * 0x8000)),
+							).join("");
+							return { data: btoa(binary), done };
+						},
+						head.id,
+						FETCH_READERS,
+						FETCH_CHUNK_BYTES,
+					),
+				);
+				if (chunk.data) {
+					const buffer = Buffer.from(chunk.data, "base64");
+					await file.write(buffer);
+					bytes += buffer.byteLength;
+				}
+				if (chunk.done) return BREAK;
+			});
 		}
 		await file.close();
 		await moveDownload(partial, target);
@@ -899,13 +907,21 @@ export async function fetchFileFromPage(
  */
 async function savedFileAppears(file: string): Promise<boolean> {
 	if (!file) return false;
-	for (let attempt = 0; attempt < 100; attempt++) {
-		try {
-			return (await fs.stat(file)).isFile();
-		} catch (error) {
-			if (!isEnoent(error)) return false;
-		}
-		await Bun.sleep(10);
+	{
+		const walked = await iterateAsync(
+			0 as number,
+			attempt => attempt < 100,
+			attempt => attempt + 1,
+			async (): Promise<Returned<boolean> | undefined> => {
+				try {
+					return returning((await fs.stat(file)).isFile());
+				} catch (error) {
+					if (!isEnoent(error)) return returning(false);
+				}
+				await Bun.sleep(10);
+			},
+		);
+		if (walked) return walked.value;
 	}
 	return false;
 }

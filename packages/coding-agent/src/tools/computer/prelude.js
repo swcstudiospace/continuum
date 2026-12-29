@@ -16,9 +16,10 @@
 		return value;
 	};
 	const encodeArgs = (label, args) => {
-		const trimmed = [...args];
-		while (trimmed.length > 0 && trimmed[trimmed.length - 1] === undefined) trimmed.pop();
-		return trimmed.map(value => encodeArg(label, value));
+		const dense = [...args];
+		return dense
+			.slice(0, dense.findLastIndex(value => value !== undefined) + 1)
+			.map(value => encodeArg(label, value));
 	};
 	const invoke = async (action, options) => {
 		const response = await globalThis.__omp_prelude__("computer", { ...options, action });
@@ -43,9 +44,9 @@
 	// Methods stay non-enumerable so handles display and serialize as their identity fields only.
 	const defineMethod = (target, name, fn) => Object.defineProperty(target, name, { value: fn });
 	const defineValueMethods = (target, methods, chain) => {
-		for (const method of methods) {
+		methods.forEach(method => {
 			defineMethod(target, method, (...args) => callValue(chain(step(method, args))));
-		}
+		});
 	};
 
 	const windowFields = ["id", "app", "title", "pid", "bounds", "focused"];
@@ -107,10 +108,10 @@
 	];
 
 	const copyFields = (target, fields, snapshot) => {
-		for (const field of fields) {
+		fields.forEach(field => {
 			if (snapshot[field] !== undefined)
 				Object.defineProperty(target, field, { value: snapshot[field], enumerable: true });
-		}
+		});
 	};
 	const defineElementMethods = (target, ref) => {
 		const via = next => [step("ref", [ref]), next];
@@ -139,18 +140,18 @@
 			new TypeError(
 				`find() returns an array (length ${elements.length}), not one element, so it has no ${member}; pick one first: const [el] = await win.find(query)`,
 			);
-		for (const method of [...elementValueMethods, "parent", "children"]) {
+		[...elementValueMethods, "parent", "children"].forEach(method => {
 			defineMethod(elements, method, () => {
 				throw pickOne(`${method}()`);
 			});
-		}
-		for (const field of elementFields) {
+		});
+		elementFields.forEach(field => {
 			Object.defineProperty(elements, field, {
 				get: () => {
 					throw pickOne(field);
 				},
 			});
-		}
+		});
 		return elements;
 	};
 	// `await ref("e5")` resolves the element; `ref("e5").click()` sends the element call
@@ -185,7 +186,9 @@
 			throw error;
 		}
 		const parameters = { window, [field]: text };
-		for (const key in opts) if (opts[key] !== undefined) parameters[intentOptions[method][key]] = opts[key];
+		Object.keys(opts).forEach(key => {
+			if (opts[key] !== undefined) parameters[intentOptions[method][key]] = opts[key];
+		});
 		const details = await invoke(method, parameters);
 		return details.value;
 	};
@@ -207,15 +210,14 @@
 		defineMethod(win, "canvasBasis", () =>
 			callValue(via(step("canvasBasis", [{ windowId: win.id, pid: win.pid, app: win.app, title: win.title }]))),
 		);
-		for (const [namespace, methods] of [["menu", ["items", "select"]]]) {
-			const nested = {};
-			// Separate menu titles travel as one array, so a trailing undefined title is not trimmed away.
-			for (const method of methods)
-				defineMethod(nested, method, (...args) =>
-					callValue(via(step(`${namespace}.${method}`, args.length > 1 ? [args] : args))),
-				);
-			defineMethod(win, namespace, Object.freeze(nested));
-		}
+		const menu = {};
+		// Separate menu titles travel as one array, so a trailing undefined title is not trimmed away.
+		["items", "select"].forEach(method => {
+			defineMethod(menu, method, (...args) =>
+				callValue(via(step(`menu.${method}`, args.length > 1 ? [args] : args))),
+			);
+		});
+		defineMethod(win, "menu", Object.freeze(menu));
 		defineMethod(win, "find", async query =>
 			foundElements((await callValue(via(step("find", [query])))).map(makeElement)),
 		);
@@ -248,14 +250,15 @@
 	const computer = {};
 	defineValueMethods(computer, [...desktopValueMethods, "features", "dismissCanvas"], next => [next]);
 	computer.display = async selector => makeDisplay(await callValue([step("display", [selector])]));
-	for (const [namespace, methods] of [
+	[
 		["apps", ["list"]],
 		["systemAudio", ["backend", "record", "stop"]],
 		["control", ["acquire", "release", "state"]],
-	]) {
+	].forEach(([namespace, methods]) => {
 		const nested = {};
-		for (const method of methods)
+		methods.forEach(method => {
 			defineMethod(nested, method, (...args) => callValue([step(`${namespace}.${method}`, args)]));
+		});
 		if (namespace === "apps") {
 			defineMethod(nested, "open", async (...args) => {
 				const app = await callValue([step("apps.open", args)]);
@@ -263,7 +266,7 @@
 			});
 		}
 		computer[namespace] = Object.freeze(nested);
-	}
+	});
 	computer.window = selector => resolveWindow([step("window", [selector])]);
 	computer.focusedWindow = () => resolveWindow([step("focusedWindow", [])]);
 	computer.elementAt = (x, y) => resolveElement([step("elementAt", [x, y])]);

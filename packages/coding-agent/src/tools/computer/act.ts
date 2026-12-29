@@ -18,6 +18,7 @@ import {
 } from "../act/decide";
 import { ToolError } from "../tool-errors";
 import type { ComputerCallStep } from "./call";
+import { type Break, type Returned, BREAK, returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Roles the native AX layer treats as interactable on every platform, plus the ones whose own action is a press. */
 const AX_CONTROL_ROLES: Readonly<Record<string, true>> = {
@@ -59,25 +60,36 @@ const AX_ESCAPES: Readonly<Record<string, string>> = { n: "\n", r: "\r", t: "\t"
 function readQuoted(rest: string): [string, string] | undefined {
 	if (!rest.startsWith('"')) return undefined;
 	let text = "";
-	for (let at = 1; at < rest.length; at++) {
-		const char = rest[at]!;
-		if (char === "\\" && at + 1 < rest.length) {
-			const escaped = rest[++at]!;
-			const code = escaped === "u" ? /^[\da-f]{4}/i.exec(rest.slice(at + 1))?.[0] : undefined;
-			if (code) {
-				text += String.fromCharCode(Number.parseInt(code, 16));
-				at += code.length;
+	{
+		let at = 1;
+		const spin = (budget: number): Returned<[string, string] | undefined> | Break | undefined => {
+			if (!(at < rest.length)) return BREAK;
+			const char = rest[at]!;
+			if (char === "\\" && at + 1 < rest.length) {
+				const escaped = rest[++at]!;
+				const code = escaped === "u" ? /^[\da-f]{4}/i.exec(rest.slice(at + 1))?.[0] : undefined;
+				if (code) {
+					text += String.fromCharCode(Number.parseInt(code, 16));
+					at += code.length;
+				} else {
+					text += AX_ESCAPES[escaped] ?? escaped;
+				}
+			} else if (char === '"') {
+				// A long string goes on past the quote: `…`, then on macOS `(+N chars; (await computer.ref("eN")).value())`.
+				const after = rest
+					.slice(at + 1)
+					.replace(/^…(?: \(\+[\d,]+ chars; \(await computer\.ref\("e\d+"\)\)\.\w+\(\)\))?/, "");
+				return returning([text, after]);
 			} else {
-				text += AX_ESCAPES[escaped] ?? escaped;
+				text += char;
 			}
-		} else if (char === '"') {
-			// A long string goes on past the quote: `…`, then on macOS `(+N chars; (await computer.ref("eN")).value())`.
-			const after = rest
-				.slice(at + 1)
-				.replace(/^…(?: \(\+[\d,]+ chars; \(await computer\.ref\("e\d+"\)\)\.\w+\(\)\))?/, "");
-			return [text, after];
-		} else {
-			text += char;
+
+			at++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 	}
 	return undefined;
@@ -109,9 +121,17 @@ function parseAxLine(line: string): ActNode | undefined {
 		const quoted = readQuoted(rest.slice(2));
 		if (quoted) [text, rest] = quoted;
 	}
-	for (let state = /^ \((\w+)\)/.exec(rest); state; state = /^ \((\w+)\)/.exec(rest)) {
-		attributes.push(state[1]!);
-		rest = rest.slice(state[0].length);
+	{
+		let state = /^ \((\w+)\)/.exec(rest);
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!state) return BREAK;
+			attributes.push(state[1]!);
+			rest = rest.slice(state[0].length);
+
+			state = /^ \((\w+)\)/.exec(rest);
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	const actions = /^ actions=(\S+)/.exec(rest);
 	if (actions) attributes.push(`actions=${actions[1]}`);
@@ -219,44 +239,51 @@ export async function actInWindow(
 	options: WindowActOptions,
 	signal?: AbortSignal,
 ): Promise<ActDecision> {
-	for (let attempt = 0; ; attempt++) {
-		const snapshot = await call({ readActTarget: id });
-		if (!snapshot || typeof snapshot !== "object" || !("tree" in snapshot) || typeof snapshot.tree !== "string")
-			throw new ToolError("win.act() needs the window's AX tree");
-		const { page, bounds } = windowInfo(snapshot);
-		const screen = bounds && seesScreens(session) ? () => windowScreen(session, call, id, bounds) : undefined;
-		try {
-			const decision = await pickTarget(
-				session,
-				{
-					intent,
-					page,
-					candidates: axCandidates(snapshot.tree),
-					handle: "win",
-					verb: "press",
-					...(options.threshold === undefined ? {} : { threshold: options.threshold }),
-					...(options.dryRun ? { dryRun: true } : {}),
-					...(screen ? { screen } : {}),
-				},
-				signal,
-			);
-			if (options.dryRun) return decision;
-			const element: ComputerCallStep = { method: "ref", args: [decision.ref] };
-			if (options.type !== undefined) {
-				await call([element, { method: "type", args: [options.type] }]);
-				return { ...decision, acted: "type" };
-			}
-			if (options.setValue !== undefined) {
-				await call([element, { method: "setValue", args: [options.setValue] }]);
-				return { ...decision, acted: "setValue" };
-			}
-			await call([element, { method: "press", args: [] }]);
-			return { ...decision, acted: "press" };
-		} catch (error) {
-			// An app that rebuilds its tree between the read and the press (a settings pane still loading) leaves the
-			// pick's ref stale. `StaleRef` sends nothing, so one fresh read and pick is safe; anything else may have landed.
-			if (attempt > 0 || !(error instanceof ToolError) || !error.message.startsWith("StaleRef:")) throw error;
-		}
+	{
+		let attempt = 0;
+		return (
+			await unfoldAsync(async (): Promise<Returned<ActDecision> | undefined> => {
+				const snapshot = await call({ readActTarget: id });
+				if (!snapshot || typeof snapshot !== "object" || !("tree" in snapshot) || typeof snapshot.tree !== "string")
+					throw new ToolError("win.act() needs the window's AX tree");
+				const { page, bounds } = windowInfo(snapshot);
+				const screen = bounds && seesScreens(session) ? () => windowScreen(session, call, id, bounds) : undefined;
+				try {
+					const decision = await pickTarget(
+						session,
+						{
+							intent,
+							page,
+							candidates: axCandidates(snapshot.tree),
+							handle: "win",
+							verb: "press",
+							...(options.threshold === undefined ? {} : { threshold: options.threshold }),
+							...(options.dryRun ? { dryRun: true } : {}),
+							...(screen ? { screen } : {}),
+						},
+						signal,
+					);
+					if (options.dryRun) return returning(decision);
+					const element: ComputerCallStep = { method: "ref", args: [decision.ref] };
+					if (options.type !== undefined) {
+						await call([element, { method: "type", args: [options.type] }]);
+						return returning({ ...decision, acted: "type" });
+					}
+					if (options.setValue !== undefined) {
+						await call([element, { method: "setValue", args: [options.setValue] }]);
+						return returning({ ...decision, acted: "setValue" });
+					}
+					await call([element, { method: "press", args: [] }]);
+					return returning({ ...decision, acted: "press" });
+				} catch (error) {
+					// An app that rebuilds its tree between the read and the press (a settings pane still loading) leaves the
+					// pick's ref stale. `StaleRef` sends nothing, so one fresh read and pick is safe; anything else may have landed.
+					if (attempt > 0 || !(error instanceof ToolError) || !error.message.startsWith("StaleRef:")) throw error;
+				}
+
+				attempt++;
+			})
+		).value;
 	}
 }
 

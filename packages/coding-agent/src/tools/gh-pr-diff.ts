@@ -10,6 +10,7 @@ import {
 	resolveGithubCacheAuthKey,
 } from "./github-cache";
 import { ToolError } from "./tool-errors";
+import { type Break, type Returned, BREAK, each, returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 export const PR_DIFF_FILES_PAGE_SIZE = 100;
 export const PR_DIFF_FILES_MAX = 3000;
@@ -65,19 +66,36 @@ export function parsePrUnifiedDiff(text: string): PrDiffPayload {
 	const sectionStarts: number[] = [];
 	const re = /^diff --git /gm;
 	let m: RegExpExecArray | null = re.exec(text);
-	while (m !== null) {
-		sectionStarts.push(m.index);
-		// Avoid zero-length match infinite loop (regex has fixed prefix, but
-		// be explicit).
-		if (re.lastIndex === m.index) re.lastIndex += 1;
-		m = re.exec(text);
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(m !== null)) return BREAK;
+			sectionStarts.push(m.index);
+			// Avoid zero-length match infinite loop (regex has fixed prefix, but
+			// be explicit).
+			if (re.lastIndex === m.index) re.lastIndex += 1;
+			m = re.exec(text);
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 
-	for (let i = 0; i < sectionStarts.length; i += 1) {
-		const startOffset = sectionStarts[i] ?? 0;
-		const endOffset = sectionStarts[i + 1] ?? text.length;
-		const section = text.slice(startOffset, endOffset);
-		files.push(parsePrDiffSection(section, startOffset, endOffset));
+	{
+		let cursor = 0;
+		const spin2 = (i: number, budget2: number): Break | undefined => {
+			if (!(i < sectionStarts.length)) return BREAK;
+			const startOffset = sectionStarts[i] ?? 0;
+			const endOffset = sectionStarts[i + 1] ?? text.length;
+			const section = text.slice(startOffset, endOffset);
+			files.push(parsePrDiffSection(section, startOffset, endOffset));
+
+			if (budget2 === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor, 64));
 	}
 	return { unified: text, files };
 }
@@ -89,7 +107,14 @@ export interface ParsedDiffHeaderToken {
 
 export function skipDiffHeaderSpaces(text: string, index: number): number {
 	let i = index;
-	while (text.charAt(i) === " ") i += 1;
+	{
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(text.charAt(i) === " ")) return BREAK;
+			i += 1;
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
+	}
 	return i;
 }
 
@@ -99,10 +124,16 @@ export function parseDiffQuotedEscape(text: string, slashIndex: number): ParsedD
 
 	if (next >= "0" && next <= "7") {
 		let end = slashIndex + 1;
-		while (end < text.length && end < slashIndex + 4) {
-			const digit = text.charAt(end);
-			if (digit < "0" || digit > "7") break;
-			end += 1;
+		{
+			const spin4 = (budget4: number): Break | undefined => {
+				if (!(end < text.length && end < slashIndex + 4)) return BREAK;
+				const digit = text.charAt(end);
+				if (digit < "0" || digit > "7") return BREAK;
+				end += 1;
+
+				return budget4 === 0 ? undefined : spin4(budget4 - 1);
+			};
+			unfold(() => spin4(64));
 		}
 		return {
 			value: String.fromCharCode(Number.parseInt(text.slice(slashIndex + 1, end), 8)),
@@ -136,16 +167,30 @@ export function parseDiffQuotedEscape(text: string, slashIndex: number): ParsedD
 export function parseDiffQuotedToken(text: string, startIndex: number): ParsedDiffHeaderToken | undefined {
 	if (text.charAt(startIndex) !== '"') return undefined;
 	let value = "";
-	for (let i = startIndex + 1; i < text.length; i += 1) {
-		const ch = text.charAt(i);
-		if (ch === '"') return { value, nextIndex: i + 1 };
-		if (ch !== "\\") {
-			value += ch;
-			continue;
+	{
+		let i = startIndex + 1;
+		const spin5 = (budget5: number): Returned<ParsedDiffHeaderToken | undefined> | Break | undefined => {
+			if (!(i < text.length)) return BREAK;
+			const ch = text.charAt(i);
+			if (ch === '"') return returning({ value, nextIndex: i + 1 });
+			if (ch !== "\\") {
+				value += ch;
+				{
+					i += 1;
+					return budget5 === 0 ? undefined : spin5(budget5 - 1);
+				}
+			}
+			const escaped = parseDiffQuotedEscape(text, i);
+			value += escaped.value;
+			i = escaped.nextIndex - 1;
+
+			i += 1;
+			return budget5 === 0 ? undefined : spin5(budget5 - 1);
+		};
+		{
+			const walked = unfold(() => spin5(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
-		const escaped = parseDiffQuotedEscape(text, i);
-		value += escaped.value;
-		i = escaped.nextIndex - 1;
 	}
 	return undefined;
 }
@@ -205,45 +250,99 @@ export function parsePrDiffSection(section: string, startOffset: number, endOffs
 	let oldPath = headerPaths.oldPath;
 	let newPath = headerPaths.newPath;
 
-	let changeType: PrDiffFile["changeType"] = "modified";
+	// Assigned inside the walk, which narrowing does not follow.
+	let changeType = "modified" as PrDiffFile["changeType"];
 	let isBinary = false;
 	let additions = 0;
 	let deletions = 0;
 
 	let inHunk = false;
-	for (let li = 1; li < lines.length; li += 1) {
-		const line = lines[li] ?? "";
-		if (line.startsWith("new file mode")) {
-			changeType = "added";
-			continue;
-		}
-		if (line.startsWith("deleted file mode")) {
-			changeType = "deleted";
-			continue;
-		}
-		if (line.startsWith("rename from ")) {
-			changeType = "renamed";
-			oldPath = line.slice("rename from ".length);
-			continue;
-		}
-		if (line.startsWith("rename to ")) {
-			newPath = line.slice("rename to ".length);
-			continue;
-		}
-		if (line.startsWith("Binary files ") && line.endsWith(" differ")) {
-			isBinary = true;
-			continue;
-		}
-		if (line.startsWith("@@ ")) {
-			inHunk = true;
-			continue;
-		}
-		if (!inHunk && isPrDiffFileHeaderLine(line)) continue;
-		if (line.startsWith("+")) {
-			additions += 1;
-		} else if (line.startsWith("-")) {
-			deletions += 1;
-		}
+	{
+		let cursor2 = 1;
+		const spin6 = (li: number, budget6: number): Break | undefined => {
+			if (!(li < lines.length)) return BREAK;
+			const line = lines[li] ?? "";
+			if (line.startsWith("new file mode")) {
+				changeType = "added";
+				{
+					if (budget6 === 0) {
+						cursor2 = li + 1;
+						return;
+					}
+					return spin6(li + 1, budget6 - 1);
+				}
+			}
+			if (line.startsWith("deleted file mode")) {
+				changeType = "deleted";
+				{
+					if (budget6 === 0) {
+						cursor2 = li + 1;
+						return;
+					}
+					return spin6(li + 1, budget6 - 1);
+				}
+			}
+			if (line.startsWith("rename from ")) {
+				changeType = "renamed";
+				oldPath = line.slice("rename from ".length);
+				{
+					if (budget6 === 0) {
+						cursor2 = li + 1;
+						return;
+					}
+					return spin6(li + 1, budget6 - 1);
+				}
+			}
+			if (line.startsWith("rename to ")) {
+				newPath = line.slice("rename to ".length);
+				{
+					if (budget6 === 0) {
+						cursor2 = li + 1;
+						return;
+					}
+					return spin6(li + 1, budget6 - 1);
+				}
+			}
+			if (line.startsWith("Binary files ") && line.endsWith(" differ")) {
+				isBinary = true;
+				{
+					if (budget6 === 0) {
+						cursor2 = li + 1;
+						return;
+					}
+					return spin6(li + 1, budget6 - 1);
+				}
+			}
+			if (line.startsWith("@@ ")) {
+				inHunk = true;
+				{
+					if (budget6 === 0) {
+						cursor2 = li + 1;
+						return;
+					}
+					return spin6(li + 1, budget6 - 1);
+				}
+			}
+			if (!inHunk && isPrDiffFileHeaderLine(line)) {
+				if (budget6 === 0) {
+					cursor2 = li + 1;
+					return;
+				}
+				return spin6(li + 1, budget6 - 1);
+			}
+			if (line.startsWith("+")) {
+				additions += 1;
+			} else if (line.startsWith("-")) {
+				deletions += 1;
+			}
+
+			if (budget6 === 0) {
+				cursor2 = li + 1;
+				return;
+			}
+			return spin6(li + 1, budget6 - 1);
+		};
+		unfold(() => spin6(cursor2, 64));
 	}
 
 	if (isBinary) {
@@ -305,7 +404,7 @@ export function formatSyntheticDiffPath(prefix: "a/" | "b/", path: string): stri
 	if (!/[\u0000-\u001F\s"\\]/.test(prefixedPath)) return prefixedPath;
 
 	let escaped = "";
-	for (const char of prefixedPath) {
+	each(prefixedPath, char => {
 		switch (char) {
 			case "\\":
 				escaped += "\\\\";
@@ -327,7 +426,7 @@ export function formatSyntheticDiffPath(prefix: "a/" | "b/", path: string): stri
 				escaped += code < 32 ? `\\${code.toString(8).padStart(3, "0")}` : char;
 			}
 		}
-	}
+	});
 	return `"${escaped}"`;
 }
 
@@ -393,7 +492,7 @@ export async function fetchPrDiffViaFilesApi(
 
 	const sections: string[] = [];
 	let page = 1;
-	while (true) {
+	await unfoldAsync(async () => {
 		const response = await github.json<GhPrFileApi[]>(
 			cwd,
 			[
@@ -410,15 +509,15 @@ export async function fetchPrDiffViaFilesApi(
 			signal,
 			{ repoProvided: true },
 		);
-		for (const file of response) {
+		each(response, file => {
 			const section = buildSyntheticDiffSection(file);
 			if (section) sections.push(section);
-		}
+		});
 		if (response.length < PR_DIFF_FILES_PAGE_SIZE) {
-			break;
+			return BREAK;
 		}
 		page += 1;
-	}
+	});
 	// Trailing newline mirrors `gh pr diff` so downstream parsers splitting on
 	// `^diff --git ` see identical boundaries.
 	return sections.length > 0 ? `${sections.join("\n")}\n` : "";

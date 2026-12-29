@@ -12,6 +12,7 @@ import { shellChangeSnapshots } from "../commit/selective/journal";
 import type { BashAccess } from "./details/bash";
 import { type FileChangeDetails, FileChanges } from "./file-changes";
 import type { ToolCommandDispatch } from "./tool-commands";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const ACCESS_RANK: Readonly<Record<BashAccess, number>> = { read: 1, write: 2, execute: 3 };
 
@@ -43,9 +44,9 @@ export class BashRunAccess {
 	/** `details.access` so far, raised by the tiers of the tool commands the run executed. */
 	access(toolCommands: readonly ToolCommandDispatch[] = []): { access?: BashAccess } {
 		let access = this.#access;
-		for (const dispatch of toolCommands) {
+		each(toolCommands, dispatch => {
 			if (dispatch.mode === "execute" && dispatch.tier) access = escalateAccess(access, TIER_ACCESS[dispatch.tier]);
-		}
+		});
 		return access ? { access } : {};
 	}
 

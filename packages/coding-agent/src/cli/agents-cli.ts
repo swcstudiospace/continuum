@@ -11,6 +11,7 @@ import { YAML } from "bun";
 import { loadBundledAgents } from "../task/agents";
 import type { AgentDefinition } from "../task/types";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 export type AgentsAction = "unpack";
 
@@ -91,13 +92,13 @@ async function unpackBundledAgents(flags: AgentsCommandArgs["flags"]): Promise<U
 	const written: string[] = [];
 	const skipped: string[] = [];
 
-	for (const agent of bundledAgents) {
+	await eachAsync(bundledAgents, async agent => {
 		const filePath = path.join(targetDir, `${agent.name}.md`);
 		if (!flags.force) {
 			try {
 				await fs.stat(filePath);
 				skipped.push(filePath);
-				continue;
+				return;
 			} catch (error) {
 				if (!isEnoent(error)) throw error;
 			}
@@ -105,7 +106,7 @@ async function unpackBundledAgents(flags: AgentsCommandArgs["flags"]): Promise<U
 
 		await Bun.write(filePath, serializeAgent(agent));
 		written.push(filePath);
-	}
+	});
 
 	return {
 		targetDir,
@@ -137,12 +138,12 @@ export async function runAgentsCommand(cmd: AgentsCommandArgs): Promise<void> {
 				);
 			}
 
-			for (const filePath of result.written) {
+			each(result.written, filePath => {
 				writeStdout(chalk.dim(`  + ${filePath}`));
-			}
-			for (const filePath of result.skipped) {
+			});
+			each(result.skipped, filePath => {
 				writeStdout(chalk.dim(`  = ${filePath}`));
-			}
+			});
 			return;
 		}
 	}

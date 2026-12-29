@@ -19,6 +19,7 @@ import { resolveCliEntryCmd } from "../subprocess/worker-client";
 import { TIER_RANK } from "../tools/approval";
 import { quotePosixArgument } from "../utils/shell-quote";
 import { type ShellProcessSpec, shellProcessArgs } from "./shell-process-protocol";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The program and arguments that run `spec` as a shell process of this build. */
 export function shellProcessCommand(spec: ShellProcessSpec): { application: string; args: string[] } {
@@ -51,14 +52,14 @@ export async function shellMounts(context: ResolveContext, tier: ToolTier): Prom
 		const readOnly = refused || TIER_RANK[typeof decision === "string" ? decision : decision.tier] > TIER_RANK[tier];
 		script += mount(readOnly ? "-r " : "", "local://", root);
 	}
-	for (const skill of context.skills ?? getActiveSkills()) {
+	each(context.skills ?? getActiveSkills(), skill => {
 		// A namespaced skill (`<plugin>/<name>`) spans two URL segments.
 		const url = `skill://${skill.name.split("/").map(encodeURIComponent).join("/")}`;
 		script += mount("-r ", url, skill.baseDir);
 		script += mount("-r -e ", url, skill.filePath);
-	}
-	for (const attachment of context.session?.getImageAttachments?.() ?? []) {
+	});
+	each(context.session?.getImageAttachments?.() ?? [], attachment => {
 		script += mount("-r -e ", attachment.uri, attachment.sourcePath);
-	}
+	});
 	return script;
 }

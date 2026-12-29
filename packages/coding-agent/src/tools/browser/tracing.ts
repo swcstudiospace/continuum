@@ -6,6 +6,7 @@ import { Snowflake } from "@oh-my-pi/pi-utils";
 import { ToolError } from "../tool-errors";
 import type { CDPSession, Page } from "puppeteer-core";
 import { resolveToCwd } from "../path-utils";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Options for starting a Chromium performance trace. */
 export interface BrowserTraceStartOptions {
@@ -129,10 +130,10 @@ export class BrowserTracingController {
 			}),
 		]);
 		const metrics: Record<string, number> = {};
-		for (const name in pageMetrics) {
+		each(forInKeys(pageMetrics), name => {
 			const value = pageMetrics[name as keyof typeof pageMetrics];
 			if (typeof value === "number") metrics[name] = value;
-		}
+		});
 		const navigationStart = timing.navigationStart;
 		return {
 			...metrics,

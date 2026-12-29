@@ -2,6 +2,7 @@ import { romanNumeral, sanitizeText } from "@oh-my-pi/pi-utils";
 import { formatMoreItems } from "../../utils/render-utils";
 import { pluralize } from "@oh-my-pi/pi-utils";
 import { replaceTabs } from "../../utils/text-width";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 // =============================================================================
 // Types
@@ -78,10 +79,13 @@ function normalizeForTodoMatch(value: string): string {
 /** Match a pre-normalized target against pre-normalized, non-empty candidates. */
 function matchesNormalizedCandidates(target: string, candidates: readonly string[]): boolean {
 	if (!target) return false;
-	for (const candidate of candidates) {
-		if (target === candidate) return true;
-		if (target.length >= TODO_DESCRIPTION_MIN_OVERLAP && candidate.includes(target)) return true;
-		if (candidate.length >= TODO_DESCRIPTION_MIN_OVERLAP && target.includes(candidate)) return true;
+	{
+		const walked = first(candidates, (candidate): Returned<boolean> | undefined => {
+			if (target === candidate) return returning(true);
+			if (target.length >= TODO_DESCRIPTION_MIN_OVERLAP && candidate.includes(target)) return returning(true);
+			if (candidate.length >= TODO_DESCRIPTION_MIN_OVERLAP && target.includes(candidate)) return returning(true);
+		});
+		if (walked) return walked.value;
 	}
 	return false;
 }
@@ -108,10 +112,10 @@ export function todoMatchesAnyDescription(content: string, descriptions: readonl
 	const target = normalizeForTodoMatch(content);
 	if (!target) return false;
 	const candidates: string[] = [];
-	for (const desc of descriptions) {
+	each(descriptions, desc => {
 		const candidate = normalizeForTodoMatch(desc);
 		if (candidate) candidates.push(candidate);
-	}
+	});
 	return matchesNormalizedCandidates(target, candidates);
 }
 
@@ -145,14 +149,17 @@ function normalizeTaskPart(part: string): string {
 function splitTaskList(content: string, known: ReadonlySet<string>): string[] {
 	if (known.has(content)) return [content];
 	let partial: string[] | undefined;
-	for (const delimiter of TASK_LIST_DELIMITERS) {
-		const parts = content
-			.split(delimiter.pattern)
-			.map(normalizeTaskPart)
-			.filter(part => part.length > 0);
-		const named = parts.filter(part => known.has(part)).length;
-		if (named > 0 && named === parts.length) return parts;
-		if (!partial && delimiter.partial && named > 0 && parts.length > 1) partial = parts;
+	{
+		const walked1 = first(TASK_LIST_DELIMITERS, (delimiter): Returned<string[]> | undefined => {
+			const parts = content
+				.split(delimiter.pattern)
+				.map(normalizeTaskPart)
+				.filter(part => part.length > 0);
+			const named = parts.filter(part => known.has(part)).length;
+			if (named > 0 && named === parts.length) return returning(parts);
+			if (!partial && delimiter.partial && named > 0 && parts.length > 1) partial = parts;
+		});
+		if (walked1) return walked1.value;
 	}
 	return partial ?? [content];
 }
@@ -238,10 +245,27 @@ function selectWithinCap<T extends { status: TodoStatus }>(
 	// promoted/current task leads and its successors follow in todo order.
 	const firstActiveIdx = active.length > 0 ? base.indexOf(active[0]) : 0;
 	const fill: T[] = [];
-	for (let i = firstActiveIdx; i < base.length && active.length + fill.length < cap; i++) {
-		const task = base[i];
-		if (isActiveTodo(task, isMatched)) continue;
-		fill.push(task);
+	{
+		let cursor = firstActiveIdx;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < base.length && active.length + fill.length < cap)) return BREAK;
+			const task = base[i];
+			if (isActiveTodo(task, isMatched)) {
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			}
+			fill.push(task);
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	const items = [...active, ...fill];
 	const hidden = base.length - items.length;

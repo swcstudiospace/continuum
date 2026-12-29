@@ -60,6 +60,7 @@ import {
 	cfgShellPath,
 	type ShellMinimizerSettings,
 } from "./settings";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Environment naming the agent session a command runs for: `PI_SESSION_ID` and
@@ -274,10 +275,24 @@ function readTraceFrame(trace: RunTrace, previous: TraceFrame | undefined): Trac
 	if (unitIndices !== null && previous) {
 		if (unitIndices.length !== snapshot.units.length) return;
 		const units = snapshot.units.length ? previous.snapshot.units.slice() : previous.snapshot.units;
-		for (let i = 0; i < snapshot.units.length; i++) {
-			const index: unknown = unitIndices[i];
-			if (!traceIndex(index) || index > units.length) return;
-			units[index] = snapshot.units[i]!;
+		{
+			let cursor = 0;
+			const spin = (i: number, budget: number): Returned<TraceFrame | undefined> | Break | undefined => {
+				if (!(i < snapshot.units.length)) return BREAK;
+				const index: unknown = unitIndices[i];
+				if (!traceIndex(index) || index > units.length) return returning(undefined);
+				units[index] = snapshot.units[i]!;
+
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin(i + 1, budget - 1);
+			};
+			{
+				const walked = unfold(() => spin(cursor, 64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
+			}
 		}
 		snapshot.units = units;
 	}
@@ -492,9 +507,9 @@ export async function drainAbortedShells(agentSessionKey: string | undefined): P
 	if (!agentSessionKey) return;
 	const asyncPrefix = `${agentSessionKey}:async:`;
 	const pending: Promise<void>[] = [];
-	for (const [key, cleanups] of abortedShells) {
+	each(abortedShells, ([key, cleanups]) => {
 		if (isShellSessionOwnedBy(key, agentSessionKey) || key.startsWith(asyncPrefix)) pending.push(...cleanups);
-	}
+	});
 	await Promise.all(pending);
 }
 
@@ -635,11 +650,11 @@ function isShellSessionOwnedBy(key: string, agentSessionKey: string): boolean {
  */
 export function releaseShellSessions(agentSessionKey: string | undefined): void {
 	if (!agentSessionKey) return;
-	for (const [key, shell] of shellSessions) {
-		if (!isShellSessionOwnedBy(key, agentSessionKey)) continue;
+	each(shellSessions, ([key, shell]) => {
+		if (!isShellSessionOwnedBy(key, agentSessionKey)) return;
 		shellSessions.delete(key);
 		if (!shellSessionsInUse.has(key)) void retainShellWithLiveBackgroundJobs(shell, key);
-	}
+	});
 }
 
 /**
@@ -654,8 +669,12 @@ export function heldShellProcesses(agentSessionKey: string | undefined): HeldPro
 	const asyncPrefix = `${agentSessionKey}:async:`;
 	const owned = (key: string) => isShellSessionOwnedBy(key, agentSessionKey) || key.startsWith(asyncPrefix);
 	const held: HeldProcess[] = [];
-	for (const [key, shell] of shellSessions) if (owned(key)) held.push(...shell.heldProcesses());
-	for (const [shell, key] of retainedShells) if (owned(key)) held.push(...shell.heldProcesses());
+	each(shellSessions, ([key, shell]) => {
+		if (owned(key)) held.push(...shell.heldProcesses());
+	});
+	each(retainedShells, ([shell, key]) => {
+		if (owned(key)) held.push(...shell.heldProcesses());
+	});
 	return held;
 }
 
@@ -685,8 +704,11 @@ function isBashShell(shell: string): boolean {
 const UNSUPPORTED_UNQUOTED_CD_CHARS = "\\$`;&|<>(){}*?[]!#\"'";
 
 function hasUnsupportedUnquotedCdSyntax(value: string): boolean {
-	for (const char of value) {
-		if (/\s/.test(char) || UNSUPPORTED_UNQUOTED_CD_CHARS.includes(char)) return true;
+	{
+		const walked1 = first(value, (char): Returned<boolean> | undefined => {
+			if (/\s/.test(char) || UNSUPPORTED_UNQUOTED_CD_CHARS.includes(char)) return returning(true);
+		});
+		if (walked1) return walked1.value;
 	}
 	return false;
 }

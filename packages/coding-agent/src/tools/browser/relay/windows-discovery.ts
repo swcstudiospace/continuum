@@ -3,6 +3,7 @@ import { isFsError, logger, untilAborted } from "@oh-my-pi/pi-utils";
 import { throwIfAborted, ToolError } from "../../tool-errors";
 import type { RelayKind } from "./kind";
 import { NATIVE_HOST } from "./protocol";
+import { type Returned, each, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const UUID = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
 const WINDOWS_RECORD = new RegExp(`^([1-9][0-9]{0,4}) (${UUID})(?:\\r?\\n)?$`, "i");
@@ -88,16 +89,20 @@ const WINDOWS_PROBE_COMMAND = [
 
 async function readProbePipe(reader: ReadableStreamDefaultReader<Uint8Array>, output?: Uint8Array): Promise<number> {
 	let size = 0;
-	for (;;) {
-		const { done, value } = await reader.read();
-		if (done) return size;
-		if (size + value.byteLength > PROBE_OUTPUT_LIMIT) {
-			throw new ToolError("Windows relay probe exceeded the 1024-byte output limit", {
-				stream: output ? "stdout" : "stderr",
-			});
-		}
-		output?.set(value, size);
-		size += value.byteLength;
+	{
+		return (
+			await unfoldAsync(async (): Promise<Returned<number> | undefined> => {
+				const { done, value } = await reader.read();
+				if (done) return returning(size);
+				if (size + value.byteLength > PROBE_OUTPUT_LIMIT) {
+					throw new ToolError("Windows relay probe exceeded the 1024-byte output limit", {
+						stream: output ? "stdout" : "stderr",
+					});
+				}
+				output?.set(value, size);
+				size += value.byteLength;
+			})
+		).value;
 	}
 }
 
@@ -152,10 +157,10 @@ export async function discoverWindowsRelay(
 			}
 		} finally {
 			if (proc.exitCode === null && proc.signalCode === null && !probeSignal.aborted) proc.kill("SIGKILL");
-			for (const reader of [stdout, stderr]) {
+			each([stdout, stderr], reader => {
 				void reader.cancel().catch(() => {});
 				reader.releaseLock();
-			}
+			});
 		}
 	} catch (error) {
 		throwIfAborted(signal);

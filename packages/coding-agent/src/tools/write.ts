@@ -78,6 +78,15 @@ import {
 import { ToolError } from "./tool-errors";
 import { toolResult } from "./tool-result";
 import { maybeWriteSnapshotHeader, stripWriteContent } from "./write-content";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	firstAsync,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const EXECUTABLE_NOTICE = "[Notice: Made executable via chmod +x]";
 const STRIPPED_NOTE = "Note: auto-stripped hashline display prefixes from content before writing.";
@@ -164,7 +173,16 @@ function isReadProjectionNotice(line: string): boolean {
 /** `normalizeToLF(text).length` without the copy: each CRLF collapses to one LF; a lone CR stays one char. */
 function lfNormalizedLength(text: string): number {
 	let length = text.length;
-	for (let at = text.indexOf("\r\n"); at !== -1; at = text.indexOf("\r\n", at + 2)) length--;
+	{
+		let at = text.indexOf("\r\n");
+		const spin = (budget: number): Break | undefined => {
+			if (!(at !== -1)) return BREAK;
+			length--;
+			at = text.indexOf("\r\n", at + 2);
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
 	return length;
 }
 
@@ -174,7 +192,14 @@ function lastContentLine(content: string): string | undefined {
 	if (contentEnd === 0) return undefined;
 	const start = Math.max(content.lastIndexOf("\n", contentEnd - 1), content.lastIndexOf("\r", contentEnd - 1)) + 1;
 	let end = contentEnd;
-	while (end < content.length && content[end] !== "\n" && content[end] !== "\r") end++;
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(end < content.length && content[end] !== "\n" && content[end] !== "\r")) return BREAK;
+			end++;
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
+	}
 	return content.slice(start, end);
 }
 
@@ -290,14 +315,18 @@ async function readTextFileConvention(
 	const bom = chunk[0] === 0xef && chunk[1] === 0xbb && chunk[2] === 0xbf;
 	let offset = 0;
 	let previous: number | undefined;
-	for (;;) {
-		const lf = chunk.indexOf(0x0a);
-		if (lf !== -1) return { bom, crlf: (lf > 0 ? chunk[lf - 1] : previous) === 0x0d };
-		offset += chunk.length;
-		if (chunk.length === 0 || offset >= size) return { bom, crlf: false };
-		signal?.throwIfAborted();
-		previous = chunk[chunk.length - 1];
-		chunk = await file.slice(offset, offset + LINE_BREAK_SCAN_BYTES).bytes();
+	{
+		return (
+			await unfoldAsync(async (): Promise<Returned<TextFileConvention | undefined> | undefined> => {
+				const lf = chunk.indexOf(0x0a);
+				if (lf !== -1) return returning({ bom, crlf: (lf > 0 ? chunk[lf - 1] : previous) === 0x0d });
+				offset += chunk.length;
+				if (chunk.length === 0 || offset >= size) return returning({ bom, crlf: false });
+				signal?.throwIfAborted();
+				previous = chunk[chunk.length - 1];
+				chunk = await file.slice(offset, offset + LINE_BREAK_SCAN_BYTES).bytes();
+			})
+		).value;
 	}
 }
 
@@ -484,12 +513,23 @@ export class WriteTool implements AgentTool<typeof writeSchema, WriteToolDetails
 			archiveSubPath: normalizeArchiveWriteSubPath(last.subPath),
 			exists: false,
 		};
-		for (const { archivePath, subPath } of candidates) {
-			const absolutePath = await resolvePlanPath(this.session, archivePath, signal);
-			const stat = await statIfExists(absolutePath);
-			if (stat && !stat.isDirectory()) {
-				return { absolutePath, archivePath, archiveSubPath: normalizeArchiveWriteSubPath(subPath), exists: true };
-			}
+		{
+			const walked = await firstAsync(
+				candidates,
+				async ({ archivePath, subPath }): Promise<Returned<ResolvedArchiveWritePath | null> | undefined> => {
+					const absolutePath = await resolvePlanPath(this.session, archivePath, signal);
+					const stat = await statIfExists(absolutePath);
+					if (stat && !stat.isDirectory()) {
+						return returning({
+							absolutePath,
+							archivePath,
+							archiveSubPath: normalizeArchiveWriteSubPath(subPath),
+							exists: true,
+						});
+					}
+				},
+			);
+			if (walked) return walked.value;
 		}
 		return fallback;
 	}
@@ -572,17 +612,30 @@ export class WriteTool implements AgentTool<typeof writeSchema, WriteToolDetails
 			exists: false,
 		};
 		let sawExistingNonSqlite = false;
-		for (const { sqlitePath, subPath, queryString } of candidates) {
-			const target = parseSqliteWriteTarget(subPath, queryString);
-			const absolutePath = await resolvePlanPath(this.session, sqlitePath, signal);
-			const stat = await statIfExists(absolutePath);
-			if (!stat || stat.isDirectory()) continue;
-			const kind = specialFileKind(stat);
-			if (kind) {
-				throw new ToolError(`Cannot write '${sqlitePath}': it is a ${kind}, not a regular file or directory.`);
-			}
-			if (await isSqliteFile(absolutePath)) return { absolutePath, sqlitePath, ...target, exists: true };
-			sawExistingNonSqlite = true;
+		{
+			const walked1 = await firstAsync(
+				candidates,
+				async ({
+					sqlitePath,
+					subPath,
+					queryString,
+				}): Promise<Returned<ResolvedSqliteWritePath | null> | undefined> => {
+					const target = parseSqliteWriteTarget(subPath, queryString);
+					const absolutePath = await resolvePlanPath(this.session, sqlitePath, signal);
+					const stat = await statIfExists(absolutePath);
+					if (!stat || stat.isDirectory()) return;
+					const kind = specialFileKind(stat);
+					if (kind) {
+						throw new ToolError(
+							`Cannot write '${sqlitePath}': it is a ${kind}, not a regular file or directory.`,
+						);
+					}
+					if (await isSqliteFile(absolutePath))
+						return returning({ absolutePath, sqlitePath, ...target, exists: true });
+					sawExistingNonSqlite = true;
+				},
+			);
+			if (walked1) return walked1.value;
 		}
 		return sawExistingNonSqlite ? null : fallback;
 	}

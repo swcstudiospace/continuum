@@ -15,6 +15,17 @@ import { formatTimeoutNotice } from "../tools/details/bash";
 import { saveOutputArtifact } from "../tools/streaming-output";
 import { ToolError } from "../tools/tool-errors";
 import { TOOL_TIMEOUTS } from "../tools/tool-timeouts";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	drain,
+	each,
+	first,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 export type ShellJobTimeout = { kind: "omitted" } | { kind: "finite"; deadline: ShellDeadline } | { kind: "unlimited" };
 
@@ -145,7 +156,10 @@ function transport(shell: ObservedShell): Transport {
 		else if (event.kind === "settled") {
 			const held = ref.deref();
 			if (held?.jobExit(event.token)) state.pending.set(event.token, event);
-			else for (const child of event.children ?? []) held?.releaseJob(child.token);
+			else
+				each(event.children ?? [], child => {
+					held?.releaseJob(child.token);
+				});
 		}
 	});
 	return (shell[kTransport] = state);
@@ -227,21 +241,32 @@ export class ShellJobController {
 		deadlineAt: number | undefined,
 	): PublishedShellJob[] {
 		const published: PublishedShellJob[] = [];
-		for (let index = 0; index < jobs.length; index++) {
-			const info = jobs[index];
-			try {
-				const existing = this.#published.get(shell)?.get(info.token);
-				published.push(existing ?? this.#register(shell, info, launch, deadlineAt));
-			} catch (error) {
-				if (error instanceof Error && error.message === RETIRED_SHELL_PARENT) {
-					this.#release(shell, jobs.slice(index), false);
-					break;
+		{
+			let cursor = 0;
+			const spin = (index: number, budget2: number): Break | undefined => {
+				if (!(index < jobs.length)) return BREAK;
+				const info = jobs[index];
+				try {
+					const existing = this.#published.get(shell)?.get(info.token);
+					published.push(existing ?? this.#register(shell, info, launch, deadlineAt));
+				} catch (error) {
+					if (error instanceof Error && error.message === RETIRED_SHELL_PARENT) {
+						this.#release(shell, jobs.slice(index), false);
+						return BREAK;
+					}
+					// Closing an external manager can race an unwrapped inline run's boundary.
+					// A registration failure is not authorization to kill the external host's processes.
+					this.#release(shell, jobs.slice(index), launch.lifecycle === "interactive");
+					throw error;
 				}
-				// Closing an external manager can race an unwrapped inline run's boundary.
-				// A registration failure is not authorization to kill the external host's processes.
-				this.#release(shell, jobs.slice(index), launch.lifecycle === "interactive");
-				throw error;
-			}
+
+				if (budget2 === 0) {
+					cursor = index + 1;
+					return;
+				}
+				return spin(index + 1, budget2 - 1);
+			};
+			unfold(() => spin(cursor, 64));
 		}
 		return published;
 	}
@@ -337,11 +362,15 @@ export class ShellJobController {
 									} else {
 										try {
 											const lines: string[] = [];
-											for (let from = 1; from <= tail.total;) {
-												const page = await primary.readLines(from, 1024);
-												if (!page || page.lines.length === 0) break;
-												lines.push(...page.lines);
-												from = page.from + page.lines.length;
+											{
+												let from = 1;
+												await unfoldAsync(async () => {
+													if (!(from <= tail.total)) return BREAK;
+													const page = await primary.readLines(from, 1024);
+													if (!page || page.lines.length === 0) return BREAK;
+													lines.push(...page.lines);
+													from = page.from + page.lines.length;
+												});
 											}
 											if (lines.length) text = `${lines.join("\n")}\n`;
 										} catch (spillError) {
@@ -436,17 +465,22 @@ export class ShellJobController {
 			if (reading || !notifier || retired || launch.notifyAllowance?.stopped) return;
 			reading = true;
 			try {
-				while (nextLine <= through && !retired && !launch.notifyAllowance?.stopped) {
-					const page = await outputs.readLines(0, { from: nextLine, max: 128 });
-					if (page?.binary) shell.watchJobOutput(token, false);
-					if (!page?.lines.length || page.binary) break;
-					nextLine = page.from + page.lines.length;
-					notifier.matchLines(page.lines);
-				}
+				// `drain` clears `reading` in the turn it finds nothing left, so a newer `through` is never stranded.
+				await drain(
+					() => nextLine <= through && !retired && !launch.notifyAllowance?.stopped,
+					async () => {
+						const page = await outputs.readLines(0, { from: nextLine, max: 128 });
+						if (page?.binary) shell.watchJobOutput(token, false);
+						if (!page?.lines.length || page.binary) return BREAK;
+						nextLine = page.from + page.lines.length;
+						notifier!.matchLines(page.lines);
+					},
+					() => {
+						reading = false;
+					},
+				);
 			} catch (error) {
 				logger.warn("Failed reading shell job notifications", { id, error: String(error) });
-			} finally {
-				reading = false;
 			}
 		};
 		const handle = (event: ShellJobEvent) => {
@@ -493,57 +527,75 @@ export class ShellJobController {
 
 	#release(shell: ObservedShell, jobs: readonly ShellJobInfo[], cancel: boolean): void {
 		const pending = shell[kTransport]?.pending;
-		for (const { token } of jobs) {
+		each(jobs, ({ token }) => {
 			const children = pending?.get(token)?.children;
 			if (children?.length) this.#release(shell, children, cancel);
 			pending?.delete(token);
 			if (cancel) shell.cancelJob(token);
 			shell.releaseJob(token);
-		}
+		});
 	}
 
 	async terminate(filter: AsyncJobFilter): Promise<void> {
 		const jobs = this.manager.getRunningJobs(filter).filter(job => job.origin === "shellChild");
-		for (const job of jobs) this.manager.cancel(job.id, filter);
+		each(jobs, job => {
+			this.manager.cancel(job.id, filter);
+		});
 		await Promise.all(jobs.map(job => job.promise));
 	}
 
 	detach(filter: AsyncJobFilter): void {
-		for (const job of this.manager.getAllJobs(filter)) {
+		each(this.manager.getAllJobs(filter), job => {
 			if (job.origin === "shellChild") this.manager.retireShellJob(job.id, job.generation);
-		}
+		});
 	}
 
 	/** Transfer only after the daemon acknowledged this exact pid. Never signal that unit again. */
 	prepareAdoption(pid: number, filter: AsyncJobFilter): (() => string | undefined) | undefined {
-		for (const job of this.manager.getRunningJobs()) {
-			if (job.origin !== "shellChild" || !job.process?.pids().includes(pid)) continue;
-			if (job.ownerId !== filter.ownerId) throw new ToolError(`pid ${pid} belongs to another agent's shell job`);
-			if (job.process.adoptablePid !== pid)
-				throw new ToolError(`pid ${pid} is part of a compound shell job; start the service with name instead`);
-			return () => {
-				const current = this.manager.getJob(job.id);
-				if (
-					current?.generation === job.generation &&
-					current.status === "running" &&
-					current.process?.pids().includes(pid) &&
-					this.manager.retireShellJob(job.id, job.generation)
-				)
-					return job.id;
-			};
+		{
+			const walked = first(
+				this.manager.getRunningJobs(),
+				(job): Returned<(() => string | undefined) | undefined> | undefined => {
+					if (job.origin !== "shellChild" || !job.process?.pids().includes(pid)) return;
+					if (job.ownerId !== filter.ownerId)
+						throw new ToolError(`pid ${pid} belongs to another agent's shell job`);
+					if (job.process.adoptablePid !== pid)
+						throw new ToolError(
+							`pid ${pid} is part of a compound shell job; start the service with name instead`,
+						);
+					return returning(() => {
+						const current = this.manager.getJob(job.id);
+						if (
+							current?.generation === job.generation &&
+							current.status === "running" &&
+							current.process?.pids().includes(pid) &&
+							this.manager.retireShellJob(job.id, job.generation)
+						)
+							return job.id;
+					});
+				},
+			);
+			if (walked) return walked.value;
 		}
 		// In-call adoption happens before the launcher returns its descriptors.
-		for (const [shell, launch] of this.#launches) {
-			const held = shell.heldProcesses().find(p => p.pid === pid);
-			if (held?.job === undefined) continue;
-			if (launch.ownerId !== filter.ownerId) throw new ToolError(`pid ${pid} belongs to another agent's shell job`);
-			const token = held.job;
-			return () => {
-				const published = this.#published.get(shell)?.get(token);
-				const job = published && this.manager.getJob(published.id);
-				if (!job) shell.releaseJob(token);
-				else if (this.manager.retireShellJob(job.id, job.generation)) return job.id;
-			};
+		{
+			const walked1 = first(
+				this.#launches,
+				([shell, launch]): Returned<(() => string | undefined) | undefined> | undefined => {
+					const held = shell.heldProcesses().find(p => p.pid === pid);
+					if (held?.job === undefined) return;
+					if (launch.ownerId !== filter.ownerId)
+						throw new ToolError(`pid ${pid} belongs to another agent's shell job`);
+					const token = held.job;
+					return returning(() => {
+						const published = this.#published.get(shell)?.get(token);
+						const job = published && this.manager.getJob(published.id);
+						if (!job) shell.releaseJob(token);
+						else if (this.manager.retireShellJob(job.id, job.generation)) return job.id;
+					});
+				},
+			);
+			if (walked1) return walked1.value;
 		}
 		return undefined;
 	}

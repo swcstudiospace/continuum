@@ -45,6 +45,7 @@ import { createLiveBoard, type LiveBoardOutput } from "../modes/view-model/chrom
 import { formatCost } from "../modes/view-model/overlays/agent-hub-renderer";
 
 import { cfgTiers } from "../session/settings";
+import { type Break, BREAK, each, eachAsync, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const DEFAULT_PAR = 4;
 const DEFAULT_CACHE_MAX_TOKENS = 64;
@@ -328,9 +329,9 @@ function getErrorMessage(error: unknown): string {
 }
 
 function closeProviderSessionStates(providerSessionState: Map<string, ProviderSessionState>): void {
-	for (const state of providerSessionState.values()) {
+	each(providerSessionState.values(), state => {
 		state.close();
-	}
+	});
 	providerSessionState.clear();
 }
 
@@ -448,7 +449,14 @@ function truncateUtf8ByteLength(bytes: Uint8Array, maxBytes: number): number {
 	if (end === 0) return 0;
 
 	let sequenceStart = end - 1;
-	while (sequenceStart > 0 && (bytes[sequenceStart]! & 0b1100_0000) === 0b1000_0000) sequenceStart--;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(sequenceStart > 0 && (bytes[sequenceStart]! & 0b1100_0000) === 0b1000_0000)) return BREAK;
+			sequenceStart--;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
 
 	const leadingByte = bytes[sequenceStart]!;
 	const sequenceLength =
@@ -756,10 +764,10 @@ function buildModelReport(
 ): BenchModelReport {
 	const successes = results.filter((result): result is BenchRunSuccess => result.ok);
 	const byChallenge: BenchModelReport["byChallenge"] = {};
-	for (const kind of CHALLENGE_KINDS) {
+	each(CHALLENGE_KINDS, kind => {
 		const kindRuns = successes.filter(r => r.challenge === kind);
 		if (kindRuns.length > 0) byChallenge[kind] = computeBenchStats(kindRuns);
-	}
+	});
 	return {
 		selector,
 		model: formatModelStringWithRouting(model),
@@ -902,10 +910,10 @@ function profileTableSpec(kinds: readonly BenchChallengeKind[]): BenchTableSpec 
 			},
 		},
 	];
-	for (const kind of kinds) {
+	each(kinds, kind => {
 		const { header, metric, digits } = KIND_HEADLINES[kind];
 		columns.push({ header, value: r => r.byChallenge[kind]?.[metric].p50.toFixed(digits) });
-	}
+	});
 	columns.push(COST_COLUMN);
 	const { metric } = KIND_HEADLINES[lead];
 	return { columns, rank: r => r.byChallenge[lead]?.[metric].p50 };
@@ -977,7 +985,7 @@ function formatBenchTable(rows: readonly BenchTableRow[], spec: BenchTableSpec, 
 			.join("  ")
 			.trimEnd(),
 	];
-	for (const [index, { row, rate }] of ranked.entries()) {
+	each(ranked.entries(), ([index, { row, rate }]) => {
 		const cells = texts[index]!.map((text, column) =>
 			// Green marks the leader: the top row once it has a headline rate.
 			cell(
@@ -993,7 +1001,7 @@ function formatBenchTable(rows: readonly BenchTableRow[], spec: BenchTableSpec, 
 		const status = formatRowStatus(row, spinner);
 		if (status) cells.push(status);
 		lines.push(cells.join("  ").trimEnd());
-	}
+	});
 	return lines;
 }
 
@@ -1151,7 +1159,7 @@ export async function runBenchCommand(command: BenchCommandArgs, deps: BenchDepe
 			state: "queued",
 			progress: { total, completed: 0, failed: 0, inFlight: 0 },
 		}));
-		for (const [targetIndex, { selector, model, thinking }] of targets.entries()) {
+		await eachAsync(targets.entries(), async ([targetIndex, { selector, model, thinking }]) => {
 			const row = rows[targetIndex]!;
 			const { progress } = row;
 			if (!json) {
@@ -1202,7 +1210,7 @@ export async function runBenchCommand(command: BenchCommandArgs, deps: BenchDepe
 				row.report = buildModelReport(selector, model, thinking, results);
 				if (cacheMode) row.report.cachePairs = [];
 				row.state = "done";
-				continue;
+				return;
 			}
 
 			const serviceTier = resolveModelServiceTier(serviceTierByFamily, model);
@@ -1287,23 +1295,25 @@ export async function runBenchCommand(command: BenchCommandArgs, deps: BenchDepe
 						};
 					},
 				);
-				for (const pair of pairs) results.push(pair.cold.result, pair.warm.result);
+				each(pairs, pair => {
+					results.push(pair.cold.result, pair.warm.result);
+				});
 				row.report = buildModelReport(selector, model, thinking, results);
 				row.report.cachePairs = pairs;
 				row.state = "done";
 				if (!json) {
-					for (const [index, pair] of pairs.entries()) {
+					each(pairs.entries(), ([index, pair]) => {
 						print(formatCachePairLine(pair, index, pairs.length));
-					}
+					});
 				}
-				continue;
+				return;
 			}
 
 			const prefillBytes = prefillBytesFor(model, explicitPrefillBytes);
 			const phases: BenchModelReport["phases"] = {};
 			let offset = 0;
 			// Steps run back to back so one phase's load never skews the next.
-			for (const step of steps) {
+			await eachAsync(steps, async step => {
 				const { phase } = step;
 				if (!json && phase) {
 					print(
@@ -1353,9 +1363,15 @@ export async function runBenchCommand(command: BenchCommandArgs, deps: BenchDepe
 					row.report = buildModelReport(selector, model, thinking, results, phases);
 					board?.repaint();
 					if (!json) {
-						while (nextToPrint < step.runs && results[offset + nextToPrint] !== undefined) {
-							print(formatRunLine(results[offset + nextToPrint]!, nextToPrint, step.runs, { tagKind }));
-							nextToPrint++;
+						{
+							const spin2 = (budget2: number): Break | undefined => {
+								if (!(nextToPrint < step.runs && results[offset + nextToPrint] !== undefined)) return BREAK;
+								print(formatRunLine(results[offset + nextToPrint]!, nextToPrint, step.runs, { tagKind }));
+								nextToPrint++;
+
+								return budget2 === 0 ? undefined : spin2(budget2 - 1);
+							};
+							unfold(() => spin2(64));
 						}
 					}
 				});
@@ -1367,9 +1383,9 @@ export async function runBenchCommand(command: BenchCommandArgs, deps: BenchDepe
 					);
 				}
 				offset += step.runs;
-			}
+			});
 			row.state = "done";
-		}
+		});
 		const reports = rows.map(row => row.report);
 		const failures = reports.reduce((sum, report) => sum + report.results.filter(result => !result.ok).length, 0);
 		const summary: BenchSummary = {

@@ -13,6 +13,7 @@ import {
 	withPopupAx,
 } from "./native-windows";
 import { popupTabs } from "./tab-supervisor";
+import { type Returned, eachAsync, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Button names that dismiss a popup by Escape when it has no button of that name. */
 const DISMISS: Record<string, true> = { escape: true, esc: true, close: true, dismiss: true, cancel: true };
@@ -123,11 +124,11 @@ async function withAccessibility<T>(
 
 async function readDialogs(ax: PopupAx, sources: ChromeDialogSources): Promise<ChromeDialog[]> {
 	const dialogs: ChromeDialog[] = [];
-	for (const { window, tab } of chromePopups(sources.roster(), sources.tabs())) {
+	await eachAsync(chromePopups(sources.roster(), sources.tabs()), async ({ window, tab }) => {
 		let content: PopupContent | undefined;
 		// Accessibility resolves only windows the window list reports; a popup menu stays unread.
 		if (window.listed) content = await ax.nodes(window.id).then(popupContent, () => undefined);
-		if (content?.page) continue;
+		if (content?.page) return;
 		dialogs.push({
 			id: window.id,
 			...(tab === undefined ? {} : { tab }),
@@ -137,7 +138,7 @@ async function readDialogs(ax: PopupAx, sources: ChromeDialogSources): Promise<C
 			buttons: content?.buttons ?? [],
 			size: windowSize(window),
 		});
-	}
+	});
 	return dialogs;
 }
 
@@ -153,9 +154,13 @@ function buttonKey(label: string): string {
 /** Whether window `id` leaves the screen within {@link CLOSE_WAIT_MS}. */
 async function closes(sources: ChromeDialogSources, id: string): Promise<boolean> {
 	const deadline = Date.now() + CLOSE_WAIT_MS;
-	for (;;) {
-		if (!sources.roster().some(window => window.id === id)) return true;
-		if (Date.now() >= deadline) return false;
-		await Bun.sleep(CLOSE_POLL_MS);
+	{
+		return (
+			await unfoldAsync(async (): Promise<Returned<boolean> | undefined> => {
+				if (!sources.roster().some(window => window.id === id)) return returning(true);
+				if (Date.now() >= deadline) return returning(false);
+				await Bun.sleep(CLOSE_POLL_MS);
+			})
+		).value;
 	}
 }

@@ -6,6 +6,7 @@
 import * as natives from "@oh-my-pi/pi-natives";
 import { ptree, untilAborted } from "@oh-my-pi/pi-utils";
 import { countOccurrences } from "./text";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface GrepIndex {
 	/** Lowercased, non-empty keywords; `perFileKw` vectors align with this. */
@@ -64,17 +65,25 @@ export async function grepIndex(
 		onMatches: matches => {
 			// Native delivery may already have queued another batch on abort.
 			if (signal?.aborted) return;
-			for (const match of matches) {
+			each(matches, match => {
 				let counts = perFileKw.get(match.path);
 				if (!counts) {
 					counts = Array.from({ length: keywords.length }, () => 0);
 					perFileKw.set(match.path, counts);
 				}
 				const line = match.line.toLowerCase();
-				for (let k = 0; k < keywords.length; k++) {
-					counts[k]! += countOccurrences(line, keywords[k]!);
+				{
+					let k = 0;
+					const spin = (budget: number): Break | undefined => {
+						if (!(k < keywords.length)) return BREAK;
+						counts[k]! += countOccurrences(line, keywords[k]!);
+
+						k++;
+						return budget === 0 ? undefined : spin(budget - 1);
+					};
+					unfold(() => spin(64));
 				}
-			}
+			});
 		},
 	});
 	try {
@@ -95,9 +104,9 @@ export async function grepIndex(
 export function idf(index: GrepIndex): number[] {
 	return index.keywords.map((_, k) => {
 		let df = 0;
-		for (const counts of index.perFileKw.values()) {
+		each(index.perFileKw.values(), counts => {
 			if ((counts[k] ?? 0) > 0) df++;
-		}
+		});
 		const weight = Math.log((index.filesScanned + 1) / (df + 1));
 		return Math.min(6, Math.max(0.5, weight));
 	});
@@ -117,9 +126,20 @@ export function fileScore(
 ): number {
 	const lower = rel.toLowerCase();
 	let score = 0;
-	for (let k = 0; k < keywords.length; k++) {
-		const inPath = lower.includes(keywords[k]!) ? 1 : 0;
-		score += weights[k]! * (2 * inPath + Math.log1p(counts[k] ?? 0));
+	{
+		let cursor = 0;
+		const spin2 = (k: number, budget2: number): Break | undefined => {
+			if (!(k < keywords.length)) return BREAK;
+			const inPath = lower.includes(keywords[k]!) ? 1 : 0;
+			score += weights[k]! * (2 * inPath + Math.log1p(counts[k] ?? 0));
+
+			if (budget2 === 0) {
+				cursor = k + 1;
+				return;
+			}
+			return spin2(k + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor, 64));
 	}
 	return score;
 }

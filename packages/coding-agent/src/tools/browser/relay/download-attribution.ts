@@ -5,6 +5,7 @@
  * download never goes to a tab by guess: one that fits several armed tabs, or none, belongs to no tab.
  */
 import type { RelayDownloadItem } from "./protocol";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** How long a tab stays armed after its last wait or run ended: a download clicked in one call often starts later. */
 export const DOWNLOAD_ARM_GRACE_MS = 30_000;
@@ -98,16 +99,16 @@ export class DownloadAttributor {
 	/** `holder` went away: it arms nothing any more. */
 	release(holder: number): void {
 		const now = this.#now();
-		for (const arming of this.#armed.values()) {
+		each(this.#armed.values(), arming => {
 			if (arming.holders.delete(holder) && arming.holders.size === 0) arming.idleSince = now;
-		}
+		});
 	}
 
 	/** Tabs armed now: held, or let go less than {@link DOWNLOAD_ARM_GRACE_MS} ago. */
 	armedTabs(): string[] {
 		const now = this.#now();
 		const armed: string[] = [];
-		for (const [tabKey, arming] of this.#armed) {
+		each(this.#armed, ([tabKey, arming]) => {
 			if (
 				arming.holders.size > 0 ||
 				(arming.idleSince !== undefined && now - arming.idleSince < DOWNLOAD_ARM_GRACE_MS)
@@ -116,7 +117,7 @@ export class DownloadAttributor {
 			} else {
 				this.#armed.delete(tabKey);
 			}
-		}
+		});
 		return armed;
 	}
 
@@ -143,8 +144,11 @@ export class DownloadAttributor {
 
 	/** Whether a download of `url` was attributed to `tabKey`. */
 	downloaded(tabKey: string, url: string): boolean {
-		for (const { owner, urls } of this.#owners.values()) {
-			if (owner.kind === "tab" && owner.tabKey === tabKey && urls.includes(url)) return true;
+		{
+			const walked = first(this.#owners.values(), ({ owner, urls }): Returned<boolean> | undefined => {
+				if (owner.kind === "tab" && owner.tabKey === tabKey && urls.includes(url)) return returning(true);
+			});
+			if (walked) return walked.value;
 		}
 		return false;
 	}
@@ -175,14 +179,19 @@ export class DownloadAttributor {
 		driven: (tabKey: string) => boolean,
 	): DownloadOwner {
 		if (reportedBy !== undefined) {
-			for (const tabKey of this.#lineage(reportedBy)) if (driven(tabKey)) return { kind: "tab", tabKey };
+			{
+				const walked1 = first(this.#lineage(reportedBy), (tabKey): Returned<DownloadOwner> | undefined => {
+					if (driven(tabKey)) return returning({ kind: "tab", tabKey });
+				});
+				if (walked1) return walked1.value;
+			}
 			return { kind: "none", reason: "it started in a tab omp does not drive" };
 		}
 		const origins = new Set<string>();
-		for (const url of [item.referrer, item.url, item.finalUrl]) {
+		each([item.referrer, item.url, item.finalUrl], url => {
 			const origin = originOf(url);
 			if (origin) origins.add(origin);
-		}
+		});
 		const matched = this.armedTabs().filter(
 			tabKey => driven(tabKey) && this.#relatedOrigins(tabKey).some(origin => origins.has(origin)),
 		);
@@ -194,10 +203,17 @@ export class DownloadAttributor {
 	/** `tabKey`, then the tab that opened it, and so on. */
 	#lineage(tabKey: string): string[] {
 		const chain: string[] = [];
-		for (let key: string | undefined = tabKey; key !== undefined && chain.length < MAX_OPENER_DEPTH;) {
-			if (chain.includes(key)) break;
-			chain.push(key);
-			key = this.#tabs.get(key)?.opener;
+		{
+			let key: string | undefined = tabKey;
+			const spin = (budget: number): Break | undefined => {
+				if (!(key !== undefined && chain.length < MAX_OPENER_DEPTH)) return BREAK;
+				if (chain.includes(key)) return BREAK;
+				chain.push(key);
+				key = this.#tabs.get(key)?.opener;
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 		return chain;
 	}
@@ -205,25 +221,25 @@ export class DownloadAttributor {
 	/** Origins of `tabKey`'s document and frames, and of every tab it opened, directly or through others. */
 	#relatedOrigins(tabKey: string): string[] {
 		const urls = [this.#tabs.get(tabKey)?.url ?? "", ...(this.#armed.get(tabKey)?.frames ?? [])];
-		for (const [key, view] of this.#tabs) {
+		each(this.#tabs, ([key, view]) => {
 			if (key !== tabKey && this.#lineage(key).includes(tabKey)) urls.push(view.url);
-		}
+		});
 		const origins: string[] = [];
-		for (const url of urls) {
+		each(urls, url => {
 			const origin = originOf(url);
 			if (origin) origins.push(origin);
-		}
+		});
 		return origins;
 	}
 
 	#forgetStale(): void {
 		const now = this.#now();
-		for (const [key, view] of this.#tabs) {
+		each(this.#tabs, ([key, view]) => {
 			if (view.closedAt !== undefined && now - view.closedAt > CLOSED_TAB_MEMORY_MS) this.#tabs.delete(key);
-		}
-		for (const [key, entry] of this.#owners) {
+		});
+		each(this.#owners, ([key, entry]) => {
 			if (entry.finishedAt !== undefined && now - entry.finishedAt > FINISHED_DOWNLOAD_MEMORY_MS)
 				this.#owners.delete(key);
-		}
+		});
 	}
 }

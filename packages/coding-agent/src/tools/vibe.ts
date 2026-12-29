@@ -14,6 +14,7 @@ import { VibeSessionRegistry } from "../vibe/runtime";
 import type { VibeScreenSnapshot, VibeToolDetails, VibeWaitOutcome } from "./details/vibe";
 import type { Tool, ToolSession } from "./index";
 import { ToolError } from "./tool-errors";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export const VIBE_TOOL_NAMES = ["vibe_spawn", "vibe_send", "vibe_wait", "vibe_kill", "vibe_list"] as const;
 
@@ -71,10 +72,10 @@ function wallOf(
 	if (ids?.length) return { screens: all };
 	const screens: VibeScreenSnapshot[] = [];
 	const hiddenKilled: string[] = [];
-	for (const screen of all) {
+	each(all, screen => {
 		if (screen.killed && !keep?.has(screen.id)) hiddenKilled.push(screen.id);
 		else screens.push(screen);
-	}
+	});
 	return hiddenKilled.length > 0 ? { screens, hiddenKilled } : { screens };
 }
 
@@ -171,7 +172,9 @@ export class VibeWaitTool implements AgentTool<typeof vibeWaitSchema, VibeToolDe
 			clearInterval(progressTimer);
 		}
 		// A worker that died as its turn settled keeps its card for the settled footer.
-		for (const entry of outcome.settled) shown.add(entry.id);
+		each(outcome.settled, entry => {
+			shown.add(entry.id);
+		});
 		const details: VibeToolDetails = {
 			op: "wait",
 			...wallOf(this.session, params.sessions, shown),

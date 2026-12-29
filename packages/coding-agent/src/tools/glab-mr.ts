@@ -13,6 +13,7 @@ import {
 	resolveGitlabCacheAuthKey,
 } from "./github-cache";
 import { ToolAbortError, ToolError } from "./tool-errors";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 /** glab `-R` for a `<host>/<namespace…>/<project>` ref: a full URL disambiguates nested groups and self-managed hosts. */
 export function formatGitlabProjectArg(project: string): string {
@@ -53,7 +54,10 @@ export async function assertGitlabHostTrustedForEnvToken(
 	try {
 		const config = Bun.YAML.parse(await Bun.file(getGlabConfigPath()).text()) as { hosts?: unknown } | null;
 		const hosts = config?.hosts;
-		if (typeof hosts === "object" && hosts !== null) for (const name in hosts) trusted.add(name.toLowerCase());
+		if (typeof hosts === "object" && hosts !== null)
+			each(forInKeys(hosts), name => {
+				trusted.add(name.toLowerCase());
+			});
 	} catch (err) {
 		if (!isEnoent(err)) logger.debug("glab: failed to read config hosts", { err: String(err) });
 	}

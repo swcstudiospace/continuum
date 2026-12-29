@@ -3,6 +3,7 @@ import { untilAborted } from "@oh-my-pi/pi-utils";
 import type { ElementHandle } from "puppeteer-core";
 import { isNavigatedContextError } from "./navigation";
 import { untilAbortedOrReleased } from "./op-timeouts";
+import { type Returned, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Hint appended to a selector op's fail-fast timeout, given the selector's current
@@ -69,25 +70,27 @@ export async function waitForSelectorHandle(
 	options: SelectorWaitOptions,
 	signal: AbortSignal,
 ): Promise<ElementHandle | null> {
-	while (true) {
-		try {
-			const handle = await untilAbortedOrReleased(signal, query(), async late => late?.dispose());
-			if (!handle && (options.hidden || options.state === "detached")) return null;
-			if (handle) {
-				let keep = false;
-				try {
-					keep =
-						options.state !== "detached" &&
-						((!options.visible && !options.hidden) ||
-							(await untilAborted(signal, () => (options.hidden ? handle.isHidden() : handle.isVisible()))));
-					if (keep) return handle;
-				} finally {
-					if (!keep) await handle.dispose();
+	return (
+		await unfoldAsync(async (): Promise<Returned<ElementHandle | null> | undefined> => {
+			try {
+				const handle = await untilAbortedOrReleased(signal, query(), async late => late?.dispose());
+				if (!handle && (options.hidden || options.state === "detached")) return returning(null);
+				if (handle) {
+					let keep = false;
+					try {
+						keep =
+							options.state !== "detached" &&
+							((!options.visible && !options.hidden) ||
+								(await untilAborted(signal, () => (options.hidden ? handle.isHidden() : handle.isVisible()))));
+						if (keep) return returning(handle);
+					} finally {
+						if (!keep) await handle.dispose();
+					}
 				}
+			} catch (error) {
+				if (signal.aborted || !isNavigatedContextError(error)) throw error;
 			}
-		} catch (error) {
-			if (signal.aborted || !isNavigatedContextError(error)) throw error;
-		}
-		await untilAborted(signal, () => Bun.sleep(100));
-	}
+			await untilAborted(signal, () => Bun.sleep(100));
+		})
+	).value;
 }

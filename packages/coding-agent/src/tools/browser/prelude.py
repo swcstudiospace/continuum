@@ -39,8 +39,7 @@ def _make_browser():
         # Trailing `None`s are dropped as omitted arguments, but not when keyword options follow:
         # `ariaSnapshot(None, interactive=True)` must keep the options in the second slot.
         if not options:
-            while values and values[-1] is None:
-                values.pop()
+            del values[next((end for end in range(len(values), 0, -1) if values[end - 1] is not None), 0) :]
         values = [_encode_arg(value) for value in values]
         if options:
             values.append(options)

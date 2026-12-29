@@ -21,6 +21,7 @@ import { cfgDisabledExtensions, cfgExtensions } from "../extensibility/settings"
 import { discoverSessionAuthStorage as discoverAuthStorage } from "../session/auth-broker-config";
 import { SessionManager } from "../session/session-manager";
 import { EventBus } from "../utils/event-bus";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export type ModelsAction = "ls" | "find" | "refresh";
 
@@ -183,7 +184,9 @@ export function renderProviderModels(
 	}
 	if (configError) {
 		writeLine(chalk.yellow(configWarning));
-		for (const line of configError.message.split("\n")) writeLine(`  ${line}`);
+		each(configError.message.split("\n"), line => {
+			writeLine(`  ${line}`);
+		});
 		writeLine();
 	}
 	if (available.length === 0) {
@@ -196,22 +199,27 @@ export function renderProviderModels(
 	}
 
 	let firstProvider = true;
-	for (const [provider, models] of Map.groupBy(sorted, model => model.provider)) {
-		if (!firstProvider) writeLine();
-		firstProvider = false;
-		writeLine(`${chalk.bold.cyan(providerDisplayName(provider))} ${chalk.dim(`(${models.length})`)}`);
-		const rows = models.map(model => [
-			model.id,
-			formatLimit(model.contextWindow),
-			formatLimit(model.maxTokens),
-			model.thinking ? getSupportedEfforts(model).join(",") : model.reasoning ? "yes" : "-",
-			// Wire truth, not the declared `input`: the transport drops image parts for
-			// models the catalog marks text-only (`compat.stripImageInput`, #9697).
-			sendsImageInputOnWire(model) ? "yes" : "no",
-			model.input.includes("audio") ? "yes" : "no",
-		]);
-		for (const line of boxTable(rows)) writeLine(line);
-	}
+	each(
+		Map.groupBy(sorted, model => model.provider),
+		([provider, models]) => {
+			if (!firstProvider) writeLine();
+			firstProvider = false;
+			writeLine(`${chalk.bold.cyan(providerDisplayName(provider))} ${chalk.dim(`(${models.length})`)}`);
+			const rows = models.map(model => [
+				model.id,
+				formatLimit(model.contextWindow),
+				formatLimit(model.maxTokens),
+				model.thinking ? getSupportedEfforts(model).join(",") : model.reasoning ? "yes" : "-",
+				// Wire truth, not the declared `input`: the transport drops image parts for
+				// models the catalog marks text-only (`compat.stripImageInput`, #9697).
+				sendsImageInputOnWire(model) ? "yes" : "no",
+				model.input.includes("audio") ? "yes" : "no",
+			]);
+			each(boxTable(rows), line => {
+				writeLine(line);
+			});
+		},
+	);
 }
 
 /**
@@ -254,32 +262,35 @@ export async function runModelsListing(options: RunModelsListingOptions): Promis
 			: undefined;
 
 	try {
-		for (const { path: extPath, error } of errors) {
+		each(errors, ({ path: extPath, error }) => {
 			process.stderr.write(`Failed to load extension: ${extPath}: ${error}\n`);
-		}
+		});
 		// Mirror sdk.ts: drain pending provider registrations into the registry.
 		const activeSources = extensions.map(extension => extension.path);
 		modelRegistry.syncExtensionSources(activeSources);
 		modelRegistry.clearSourceRegistrations(new Set(activeSources));
-		for (const { name, config, sourceId } of runtime.pendingProviderRegistrations) {
+		each(runtime.pendingProviderRegistrations, ({ name, config, sourceId }) => {
 			modelRegistry.registerProvider(name, config, sourceId);
-		}
+		});
 		runtime.pendingProviderRegistrations = [];
 		// Discover runtime (extension) provider catalogs now that they are registered.
 		await modelRegistry.refreshRuntimeProviders(action === "refresh" ? "online" : "online-if-uncached");
 
-		for (const warning of modelRegistry.drainConfigWarnings()) {
+		each(modelRegistry.drainConfigWarnings(), warning => {
 			process.stderr.write(`${chalk.yellow(`Warning: ${warning}`)}\n`);
-		}
+		});
 		// A failed fetch otherwise looks identical to a provider with no models.
-		for (const { provider, status, error } of modelRegistry.getDiscoveryFailures({
-			runtimeOnly: action !== "refresh",
-		})) {
-			const detail = error?.replace(/\s+/g, " ").trim();
-			process.stderr.write(
-				`${chalk.yellow(`Warning: ${provider} model discovery failed (${status}): ${detail}`)}\n`,
-			);
-		}
+		each(
+			modelRegistry.getDiscoveryFailures({
+				runtimeOnly: action !== "refresh",
+			}),
+			({ provider, status, error }) => {
+				const detail = error?.replace(/\s+/g, " ").trim();
+				process.stderr.write(
+					`${chalk.yellow(`Warning: ${provider} model discovery failed (${status}): ${detail}`)}\n`,
+				);
+			},
+		);
 		renderProviderModels(modelRegistry, action, options.pattern, options.json ?? false, options.kind ?? "chat");
 	} finally {
 		await emitSessionShutdownEvent(extensionRunner);

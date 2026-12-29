@@ -35,6 +35,7 @@ import { resolveArtifactSpillThreshold, resolveInlineByteCapBudget, type Truncat
 import { toolResult } from "./tool-result";
 
 import { cfgReadRenderMarkdown } from "./settings";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export function toReadTruncationStats(result: TruncationResult): ReadTruncationStats {
 	const { content: _content, ...stats } = result;
@@ -190,9 +191,33 @@ function countRawLines(text: string): number {
 /** `lines.slice(start, end).join("\n")` as a substring of the `text` that `lines` was split from. */
 function sliceLineRange(text: string, lines: readonly string[], start: number, end: number): string {
 	let from = 0;
-	for (let i = 0; i < start; i++) from += lines[i].length + 1;
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < start)) return BREAK;
+			from += lines[i].length + 1;
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
+	}
 	let to = from;
-	for (let i = start; i < end; i++) to += lines[i].length + 1;
+	{
+		let cursor2 = start;
+		const spin2 = (i: number, budget2: number): Break | undefined => {
+			if (!(i < end)) return BREAK;
+			to += lines[i].length + 1;
+			if (budget2 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
+	}
 	return text.slice(from, Math.max(from, to - 1));
 }
 
@@ -202,26 +227,73 @@ function sliceLineRange(text: string, lines: readonly string[], start: number, e
  */
 function sliceRawLineRange(text: string, start: number, end: number): string {
 	let from = 0;
-	for (let i = 0; i < start; i++) from = text.indexOf("\n", from) + 1;
+	{
+		let cursor3 = 0;
+		const spin3 = (i: number, budget3: number): Break | undefined => {
+			if (!(i < start)) return BREAK;
+			from = text.indexOf("\n", from) + 1;
+			if (budget3 === 0) {
+				cursor3 = i + 1;
+				return;
+			}
+			return spin3(i + 1, budget3 - 1);
+		};
+		unfold(() => spin3(cursor3, 64));
+	}
 	let to = from;
-	for (let i = start; i < end; i++) {
-		const newlineAt = text.indexOf("\n", to);
-		to = newlineAt === -1 ? text.length + 1 : newlineAt + 1;
+	{
+		let cursor4 = start;
+		const spin4 = (i: number, budget4: number): Break | undefined => {
+			if (!(i < end)) return BREAK;
+			const newlineAt = text.indexOf("\n", to);
+			to = newlineAt === -1 ? text.length + 1 : newlineAt + 1;
+
+			if (budget4 === 0) {
+				cursor4 = i + 1;
+				return;
+			}
+			return spin4(i + 1, budget4 - 1);
+		};
+		unfold(() => spin4(cursor4, 64));
 	}
 	return text.slice(from, to);
 }
 
 export function contiguousLineNumbers(startLine: number, count: number): number[] {
 	const lines: number[] = [];
-	for (let offset = 0; offset < count; offset++) lines.push(startLine + offset);
+	{
+		let cursor5 = 0;
+		const spin5 = (offset: number, budget5: number): Break | undefined => {
+			if (!(offset < count)) return BREAK;
+			lines.push(startLine + offset);
+			if (budget5 === 0) {
+				cursor5 = offset + 1;
+				return;
+			}
+			return spin5(offset + 1, budget5 - 1);
+		};
+		unfold(() => spin5(cursor5, 64));
+	}
 	return lines;
 }
 
 export function lineNumbersFromSpans(spans: readonly { startLine: number; endLine: number }[]): number[] {
 	const lines: number[] = [];
-	for (const span of spans) {
-		for (let line = span.startLine; line <= span.endLine; line++) lines.push(line);
-	}
+	each(spans, span => {
+		{
+			let cursor6 = span.startLine;
+			const spin6 = (line: number, budget6: number): Break | undefined => {
+				if (!(line <= span.endLine)) return BREAK;
+				lines.push(line);
+				if (budget6 === 0) {
+					cursor6 = line + 1;
+					return;
+				}
+				return spin6(line + 1, budget6 - 1);
+			};
+			unfold(() => spin6(cursor6, 64));
+		}
+	});
 	return lines;
 }
 
@@ -692,10 +764,10 @@ export async function buildInMemoryMultiRangeResult(
 	const outOfBounds: LineRange[] = [];
 	const visibleSpans: Array<{ startLine: number; endLine: number }> = [];
 	const rawParts: string[] = [];
-	for (const range of ranges) {
+	each(ranges, range => {
 		if (range.startLine > totalLines) {
 			outOfBounds.push(range);
-			continue;
+			return;
 		}
 		const effectiveEnd = Math.min(range.endLine ?? totalLines, totalLines);
 		visibleSpans.push({ startLine: range.startLine, endLine: effectiveEnd });
@@ -707,7 +779,7 @@ export async function buildInMemoryMultiRangeResult(
 					.join("\n"),
 			);
 		}
-	}
+	});
 
 	let outputText = "";
 	if (!allLines) {
@@ -744,10 +816,10 @@ export async function buildInMemoryMultiRangeResult(
 		if (hashContext) emittedHashlineHeader = true;
 	}
 	const notices: string[] = [];
-	for (const range of outOfBounds) {
+	each(outOfBounds, range => {
 		const bound = range.endLine !== undefined ? `${range.startLine}-${range.endLine}` : `${range.startLine}-`;
 		notices.push(`[Range ${bound} is beyond end of ${options.entityLabel} (${totalLines} lines total); skipped]`);
-	}
+	});
 	if (notices.length > 0) {
 		const notice = notices.join("\n");
 		const allRangesSkipped = outOfBounds.length === ranges.length;

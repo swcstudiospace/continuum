@@ -8,6 +8,8 @@
  */
 
 /** Numbered snapshot shown to the apply model on turn 1. */
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 export interface FileView {
 	text: string;
 	totalLines: number;
@@ -74,17 +76,28 @@ export function numberedLines(
 	offset = 0,
 ): string[] {
 	const out: string[] = [];
-	for (let index = from; index <= to; index++) {
-		const prefix = `${index + offset + 1}│`;
-		const line = lines[index];
-		const remaining = limit - prefix.length;
-		if (line.length > remaining) {
-			// Always make progress on one oversized line; the prefix is not a copyable anchor for the whole line.
-			if (out.length === 0 && remaining > 1) out.push(`${prefix}${line.slice(0, remaining - 1)}…`);
-			break;
-		}
-		out.push(prefix + line);
-		limit -= prefix.length + line.length + 1;
+	{
+		let cursor = from;
+		const spin = (index: number, budget: number): Break | undefined => {
+			if (!(index <= to)) return BREAK;
+			const prefix = `${index + offset + 1}│`;
+			const line = lines[index];
+			const remaining = limit - prefix.length;
+			if (line.length > remaining) {
+				// Always make progress on one oversized line; the prefix is not a copyable anchor for the whole line.
+				if (out.length === 0 && remaining > 1) out.push(`${prefix}${line.slice(0, remaining - 1)}…`);
+				return BREAK;
+			}
+			out.push(prefix + line);
+			limit -= prefix.length + line.length + 1;
+
+			if (budget === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return out;
 }
@@ -94,11 +107,11 @@ function namedFragments(change: string): string[] {
 	const found = new Set<string>();
 	const add = (text: string) => {
 		// `interface Options { ... }` quotes the lines around what it elides.
-		for (const part of text.split(ELISION)) {
+		each(text.split(ELISION), part => {
 			const fragment = squeeze(part);
 			// `}` or `i` is on too many lines to name one.
 			if (fragment.replace(/\W/g, "").length >= 3) found.add(fragment);
-		}
+		});
 	};
 	const addQualified = (name: string) => {
 		const trimmed = name.trim().replace(/\(.*$/, "");
@@ -109,30 +122,32 @@ function namedFragments(change: string): string[] {
 		if (DISTINCTIVE_MEMBER.test(member)) add(member);
 	};
 	// A quoted line on its own: fenced or indented code.
-	for (const line of change.split("\n")) add(line);
-	for (const [, span] of change.matchAll(CODE_SPAN)) {
+	each(change.split("\n"), line => {
+		add(line);
+	});
+	each(change.matchAll(CODE_SPAN), ([, span]) => {
 		add(span);
 		addQualified(span);
 		// `drain()` names `function drain(queue)` too.
 		if (span.endsWith(")")) add(span.slice(0, span.indexOf("(") + 1));
-	}
-	for (const name of change.replace(CODE_SPAN, " ").matchAll(IDENTIFIER)) {
+	});
+	each(change.replace(CODE_SPAN, " ").matchAll(IDENTIFIER), name => {
 		add(name[0]);
 		addQualified(name[0]);
-	}
+	});
 	return [...found];
 }
 
 /** 0-based line spans `change` gives by number. */
 function numberedSpans(change: string, lineCount: number): Span[] {
 	const spans: Span[] = [];
-	for (const reference of change.matchAll(LINE_REFERENCE)) {
-		for (const [, first, last = first] of reference[1].matchAll(LINE_SPAN)) {
+	each(change.matchAll(LINE_REFERENCE), reference => {
+		each(reference[1].matchAll(LINE_SPAN), ([, first, last = first]) => {
 			const from = Math.min(Number(first), Number(last));
 			const to = Math.max(Number(first), Number(last));
 			if (from >= 1 && from <= lineCount) spans.push([from - 1, Math.min(to, lineCount) - 1]);
-		}
-	}
+		});
+	});
 	return spans;
 }
 
@@ -145,25 +160,54 @@ function blockEnd(lines: readonly string[], start: number, maxLines = MAX_BLOCK_
 	const indent = indentOf(lines[start]);
 	const limit = Math.min(lines.length, start + maxLines);
 	let end = start;
-	for (let index = start + 1; index < limit; index++) {
-		const line = lines[index];
-		const trimmed = line.trim();
-		if (trimmed === "") continue;
-		const depth = indentOf(line);
-		if (depth > indent) {
+	{
+		let cursor2 = start + 1;
+		const spin2 = (index: number, budget2: number): Break | undefined => {
+			if (!(index < limit)) return BREAK;
+			const line = lines[index];
+			const trimmed = line.trim();
+			if (trimmed === "") {
+				if (budget2 === 0) {
+					cursor2 = index + 1;
+					return;
+				}
+				return spin2(index + 1, budget2 - 1);
+			}
+			const depth = indentOf(line);
+			if (depth > indent) {
+				end = index;
+				{
+					if (budget2 === 0) {
+						cursor2 = index + 1;
+						return;
+					}
+					return spin2(index + 1, budget2 - 1);
+				}
+			}
+			if (depth < indent || end === start) return BREAK;
+			// A bare `{` opens the body of a multi-line header.
+			if (trimmed === "{" && !lines[end].trimEnd().endsWith(";")) {
+				end = index;
+				{
+					if (budget2 === 0) {
+						cursor2 = index + 1;
+						return;
+					}
+					return spin2(index + 1, budget2 - 1);
+				}
+			}
+			if (!CLOSER.test(trimmed)) return BREAK;
 			end = index;
-			continue;
-		}
-		if (depth < indent || end === start) break;
-		// A bare `{` opens the body of a multi-line header.
-		if (trimmed === "{" && !lines[end].trimEnd().endsWith(";")) {
-			end = index;
-			continue;
-		}
-		if (!CLOSER.test(trimmed)) break;
-		end = index;
-		// `} else {` closes one block and opens the next.
-		if (!OPENER.test(line)) break;
+			// `} else {` closes one block and opens the next.
+			if (!OPENER.test(line)) return BREAK;
+
+			if (budget2 === 0) {
+				cursor2 = index + 1;
+				return;
+			}
+			return spin2(index + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
 	}
 	return end;
 }
@@ -185,11 +229,23 @@ function namedSpans(lines: readonly string[], change: string): Span[] {
 		Math.min(lines.length - 1, blockEnd(lines, line) + NEAR_LINES),
 	];
 	hits.forEach((found, fragment) => {
-		for (const line of found) {
+		each(found, line => {
 			on[line].push(fragment);
 			const [from, to] = reach(line);
-			for (let index = from; index <= to; index++) reaching[index].push(fragment);
-		}
+			{
+				let cursor3 = from;
+				const spin3 = (index: number, budget3: number): Break | undefined => {
+					if (!(index <= to)) return BREAK;
+					reaching[index].push(fragment);
+					if (budget3 === 0) {
+						cursor3 = index + 1;
+						return;
+					}
+					return spin3(index + 1, budget3 - 1);
+				};
+				unfold(() => spin3(cursor3, 64));
+			}
+		});
 	});
 	const spans: Span[] = [];
 	hits.forEach((found, fragment) => {
@@ -212,11 +268,11 @@ function namedSpans(lines: readonly string[], change: string): Span[] {
 function renderExcerpt(lines: readonly string[], shown: Span[]): FileView {
 	const out: string[] = [];
 	let next = 0;
-	for (const [from, to] of shown) {
+	each(shown, ([from, to]) => {
 		if (from > next) out.push(`⋮ lines ${next + 1}-${from} not shown`);
 		out.push(...numberedLines(lines, from, to));
 		next = to + 1;
-	}
+	});
 	if (next < lines.length) out.push(`⋮ lines ${next + 1}-${lines.length} not shown`);
 	return { text: out.join("\n"), totalLines: lines.length, partial: true };
 }
@@ -236,12 +292,12 @@ function excerpt(lines: readonly string[], change: string): FileView | undefined
 	spans.sort((a, b) => a[0] - b[0]);
 
 	const shown: Span[] = [];
-	for (const span of spans) {
+	each(spans, span => {
 		const previous = shown.at(-1);
 		// Small gaps cost as much to mark as to show.
 		if (previous && span[0] <= previous[1] + MIN_OMITTED_GAP + 1) previous[1] = Math.max(previous[1], span[1]);
 		else shown.push(span);
-	}
+	});
 	const shownCount = shown.reduce((count, [from, to]) => count + to - from + 1, 0);
 	if (lines.length - shownCount < lines.length * MIN_OMITTED_SHARE) return undefined;
 

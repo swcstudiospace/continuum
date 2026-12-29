@@ -44,6 +44,16 @@ import {
 } from "./questions";
 import { lines, readText, ReadTextError, takeChars } from "./text";
 import { type FileEntry, listFiles, type SearchRoot } from "./tree";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** Requests in flight per dispatched phase, and per session across its concurrent searches. */
 export const PARALLEL = 16;
@@ -174,7 +184,16 @@ function noul(outcome: Outcome, key: string): number | undefined {
 
 function chunks<T>(items: readonly T[], size: number): T[][] {
 	const out: T[][] = [];
-	for (let start = 0; start < items.length; start += size) out.push(items.slice(start, start + size));
+	{
+		let start = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(start < items.length)) return BREAK;
+			out.push(items.slice(start, start + size));
+			start += size;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
 	return out;
 }
 
@@ -196,33 +215,57 @@ function fallbackMatches(
 ): FindLexicalMatch[] {
 	if (keywords.length === 0) return [];
 	const perFile: FindLexicalMatch[][] = [];
-	for (const plan of files) {
+	each(files, plan => {
 		const rows: FindLexicalMatch[] = [];
-		for (const passage of plan.passages) {
-			if (passage.score <= 0 || rows.length >= LEXICAL_FALLBACK_ROWS) continue;
+		each(plan.passages, passage => {
+			if (passage.score <= 0 || rows.length >= LEXICAL_FALLBACK_ROWS) return;
 			const stripped = lines(plainContent(passage));
-			for (let i = 0; i < stripped.length && rows.length < LEXICAL_FALLBACK_ROWS; i++) {
-				const snippet = stripped[i]!;
-				const lower = snippet.toLowerCase();
-				if (!keywords.some(keyword => lower.includes(keyword))) continue;
-				rows.push({
-					rel: entries[plan.node]!.rel,
-					line: passage.start + i,
-					snippet: takeChars(snippet, LEXICAL_FALLBACK_SNIPPET),
-				});
+			{
+				let cursor = 0;
+				const spin2 = (i: number, budget2: number): Break | undefined => {
+					if (!(i < stripped.length && rows.length < LEXICAL_FALLBACK_ROWS)) return BREAK;
+					const snippet = stripped[i]!;
+					const lower = snippet.toLowerCase();
+					if (!keywords.some(keyword => lower.includes(keyword))) {
+						if (budget2 === 0) {
+							cursor = i + 1;
+							return;
+						}
+						return spin2(i + 1, budget2 - 1);
+					}
+					rows.push({
+						rel: entries[plan.node]!.rel,
+						line: passage.start + i,
+						snippet: takeChars(snippet, LEXICAL_FALLBACK_SNIPPET),
+					});
+
+					if (budget2 === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin2(i + 1, budget2 - 1);
+				};
+				unfold(() => spin2(cursor, 64));
 			}
-		}
+		});
 		if (rows.length > 0) perFile.push(rows);
-	}
+	});
 	const out: FindLexicalMatch[] = [];
-	for (let i = 0; ; i++) {
-		let added = false;
-		for (const rows of perFile) {
-			if (i >= rows.length || out.length >= LEXICAL_FALLBACK_ROWS) continue;
-			out.push(rows[i]!);
-			added = true;
-		}
-		if (!added || out.length >= LEXICAL_FALLBACK_ROWS) return out;
+	{
+		let i = 0;
+		const spin3 = (budget3: number): Returned<FindLexicalMatch[]> | undefined => {
+			let added = false;
+			each(perFile, rows => {
+				if (i >= rows.length || out.length >= LEXICAL_FALLBACK_ROWS) return;
+				out.push(rows[i]!);
+				added = true;
+			});
+			if (!added || out.length >= LEXICAL_FALLBACK_ROWS) return returning(out);
+
+			i++;
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		return unfold(() => spin3(64)).value;
 	}
 }
 
@@ -318,13 +361,14 @@ class Cascade {
 	) {
 		let next = 0;
 		const worker = async () => {
-			while (next < jobs.length) {
+			await unfoldAsync(async () => {
+				if (!(next < jobs.length)) return BREAK;
 				throwIfAborted(this.#signal);
 				const job = jobs[next++]!;
 				// A spent wave budget settles the rest unsent, so the stats count only requests made.
 				if (signal?.aborted) settle(job, { ok: false, error: "ranking budget expired" });
 				else settle(job, await this.#ask(judge, job.request, signal));
-			}
+			});
 		};
 		const settled = await Promise.allSettled(Array.from({ length: Math.min(PARALLEL, jobs.length) }, worker));
 		const stopped = settled.find(result => result.status === "rejected");
@@ -427,10 +471,10 @@ class Cascade {
 			: ranked.slice(0, Math.min(FILES, 2)).map(candidate => candidate.node);
 		if (!singleFile) {
 			ranked.sort((a, b) => (nameScore[b.node] ?? 0) - (nameScore[a.node] ?? 0) || b.lex - a.lex);
-			for (const candidate of ranked) {
-				if (selected.length >= FILES) break;
+			first(ranked, candidate => {
+				if (selected.length >= FILES) return BREAK;
 				if (!selected.includes(candidate.node)) selected.push(candidate.node);
-			}
+			});
 		}
 		ranking.read = selected.map(node => entries[node]!.rel);
 		onProgress?.(`reading ${selected.length} files`);
@@ -523,7 +567,7 @@ class Cascade {
 		const batchSize = Math.max(1, Math.floor(VERIFY_STATE_BYTES / WINDOW_BYTES));
 		const lastBatch = new Map<number, Passage[]>();
 		const batches: { f: number; passages: Passage[] }[] = [];
-		for (const { f, p } of survivors) {
+		each(survivors, ({ f, p }) => {
 			let passages = lastBatch.get(f);
 			if (!passages || passages.length === batchSize) {
 				passages = [];
@@ -531,7 +575,7 @@ class Cascade {
 				batches.push({ f, passages });
 			}
 			passages.push(files[f]!.passages[p]!);
-		}
+		});
 		const verifyJobs = batches.map(({ f, passages }) => {
 			const rel = entries[files[f]!.node]!.rel;
 			passages.sort((a, b) => a.start - b.start);
@@ -577,11 +621,11 @@ class Cascade {
 		const threshold = this.#options.threshold ?? THRESHOLD;
 		const hits: FindHit[] = [];
 		this.stats.filesRead = files.length;
-		for (const [f, entry] of results) {
+		each(results, ([f, entry]) => {
 			const plan = files[f]!;
 			if (entry.heat.length > 0) this.stats.filesVerified++;
 			this.stats.fileBytes += entry.bytes;
-			if (entry.score < threshold) continue;
+			if (entry.score < threshold) return;
 			hits.push({
 				rel: entries[plan.node]!.rel,
 				nameScore: nameScore[plan.node],
@@ -590,7 +634,7 @@ class Cascade {
 				linesSeen: entry.lines,
 				truncated: plan.truncated || entry.lines < plan.total,
 			});
-		}
+		});
 		this.stats.fileBytes += sketchSentBytes;
 		hits.sort((a, b) => b.contentScore - a.contentScore);
 		const { requests, failed, expired } = this.stats;
@@ -636,7 +680,19 @@ class Cascade {
 		if (!count) return;
 		// listFiles already returns path order; only a bounded subset needs reordering.
 		const subset = count < entries.length ? ranked.slice(0, count).sort((a, b) => a.node - b.node) : undefined;
-		for (let i = 0; i < count; i++) items.push(entries[subset?.[i]?.node ?? i]!.rel);
+		{
+			let cursor2 = 0;
+			const spin4 = (i: number, budget4: number): Break | undefined => {
+				if (!(i < count)) return BREAK;
+				items.push(entries[subset?.[i]?.node ?? i]!.rel);
+				if (budget4 === 0) {
+					cursor2 = i + 1;
+					return;
+				}
+				return spin4(i + 1, budget4 - 1);
+			};
+			unfold(() => spin4(cursor2, 64));
+		}
 
 		// In addition to the client's configured timeout, leave at least half the
 		// remaining find budget for the fallback judge, sketches, and verification.
@@ -649,7 +705,16 @@ class Cascade {
 		try {
 			const reply = await untilAborted(signal, () => spotlight.client.rank(request, signal));
 			const scores = reply.scores[SPOTLIGHT_FILES]!;
-			for (let i = 0; i < count; i++) nameScore[subset?.[i]?.node ?? i] = scores[i];
+			{
+				let i = 0;
+				const spin5 = (budget5: number): Break | undefined => {
+					if (!(i < count)) return BREAK;
+					nameScore[subset?.[i]?.node ?? i] = scores[i];
+					i++;
+					return budget5 === 0 ? undefined : spin5(budget5 - 1);
+				};
+				unfold(() => spin5(64));
+			}
 			this.stats.judged += count;
 			// Spend shows in the report's totals; `requests` stays the judge's, since it decides coverage.
 			this.stats.inputTokens += reply.inputTokens;

@@ -1,4 +1,5 @@
 import { type ActNode, lineIndent, nestIndentedLines } from "../act/candidates";
+import { type Break, BREAK, each, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Roles a user operates directly; the snapshot's `interactive` filter keeps these and the path to them. */
 export const INTERACTIVE_ROLES: Readonly<Record<string, true>> = Object.fromEntries(
@@ -60,10 +61,14 @@ function parseSnapshot(snapshot: string): SnapshotLine[] {
 		return { text, indent: lineIndent(text), role, name, children: [], containsInteractive: interactive };
 	});
 	const mark = (node: SnapshotLine): boolean => {
-		for (const child of node.children) node.containsInteractive = mark(child) || node.containsInteractive;
+		each(node.children, child => {
+			node.containsInteractive = mark(child) || node.containsInteractive;
+		});
 		return node.containsInteractive;
 	};
-	for (const root of roots) mark(root);
+	each(roots, root => {
+		mark(root);
+	});
 	return roots;
 }
 
@@ -83,8 +88,8 @@ function renderSnapshot(
 	indent: number,
 ): string[] {
 	const output: string[] = [];
-	for (const node of nodes) {
-		if (options.interactive && !node.containsInteractive) continue;
+	each(nodes, node => {
+		if (options.interactive && !node.containsInteractive) return;
 		const promote =
 			options.compact &&
 			node.role !== undefined &&
@@ -93,14 +98,14 @@ function renderSnapshot(
 			!node.containsInteractive;
 		if (promote) {
 			output.push(...renderSnapshot(node.children, options, hrefs, indent));
-			continue;
+			return;
 		}
 		output.push(`${" ".repeat(indent)}${appendHref(node.text.trimStart(), node.role, hrefs)}`);
 		if (node.children.length > 0) {
 			const originalStep = Math.max(2, node.children[0]!.indent - node.indent);
 			output.push(...renderSnapshot(node.children, options, hrefs, indent + originalStep));
 		}
-	}
+	});
 	return output;
 }
 
@@ -138,7 +143,14 @@ function parseAriaNode(line: string): ActNode | undefined {
 	if (body.startsWith("'")) {
 		// Playwright single-quotes a key that YAML would misread (`'button "a: b" [ref=e3]'`), doubling inner quotes.
 		let end = 1;
-		while (end < body.length && !(body[end] === "'" && body[end + 1] !== "'")) end += body[end] === "'" ? 2 : 1;
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(end < body.length && !(body[end] === "'" && body[end + 1] !== "'"))) return BREAK;
+				end += body[end] === "'" ? 2 : 1;
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
+		}
 		key = body.slice(1, end).replaceAll("''", "'");
 		rest = body.slice(end + 1);
 	}
@@ -148,10 +160,10 @@ function parseAriaNode(line: string): ActNode | undefined {
 	rest ??= key.slice(whole.length);
 	let ref: string | undefined;
 	const attributes: string[] = [];
-	for (const [, attribute] of brackets!.matchAll(/\[([^\]]*)\]/g)) {
+	each(brackets!.matchAll(/\[([^\]]*)\]/g), ([, attribute]) => {
 		if (attribute!.startsWith("ref=")) ref = attribute!.slice(4);
 		else attributes.push(attribute!);
-	}
+	});
 	const colon = /^:\s*(.*)$/.exec(rest);
 	return {
 		role: role!.toLowerCase(),
@@ -171,7 +183,9 @@ export function parseAriaSnapshot(snapshot: string): ActNode[] {
 /** Extract the distinct eN refs present in rendered snapshot YAML. */
 export function collectAriaSnapshotRefs(snapshot: string): string[] {
 	const refs = new Set<string>();
-	for (const match of snapshot.matchAll(/\[ref=(e\d+)\]/g)) refs.add(match[1]!);
+	each(snapshot.matchAll(/\[ref=(e\d+)\]/g), match => {
+		refs.add(match[1]!);
+	});
 	return [...refs];
 }
 
@@ -195,14 +209,31 @@ function unifiedReplacement(oldText: string, newText: string): string {
 	const oldLines = oldText.split("\n");
 	const newLines = newText.split("\n");
 	let prefix = 0;
-	while (prefix < oldLines.length && prefix < newLines.length && oldLines[prefix] === newLines[prefix]) prefix++;
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(prefix < oldLines.length && prefix < newLines.length && oldLines[prefix] === newLines[prefix]))
+				return BREAK;
+			prefix++;
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
+	}
 	let suffix = 0;
-	while (
-		suffix < oldLines.length - prefix &&
-		suffix < newLines.length - prefix &&
-		oldLines[oldLines.length - 1 - suffix] === newLines[newLines.length - 1 - suffix]
-	)
-		suffix++;
+	{
+		const spin3 = (budget3: number): Break | undefined => {
+			if (
+				!(
+					suffix < oldLines.length - prefix &&
+					suffix < newLines.length - prefix &&
+					oldLines[oldLines.length - 1 - suffix] === newLines[newLines.length - 1 - suffix]
+				)
+			)
+				return BREAK;
+			suffix++;
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
+	}
 	const start = Math.max(0, prefix - 3);
 	const oldChangeEnd = oldLines.length - suffix;
 	const newChangeEnd = newLines.length - suffix;

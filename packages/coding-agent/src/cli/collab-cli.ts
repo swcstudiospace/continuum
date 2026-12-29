@@ -15,6 +15,7 @@ import {
 } from "../collab/registry";
 import { sanitizeDisplayLine } from "../extensibility/inventory/display-text";
 import { shortenPath } from "../utils/render-utils";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface CollabListCommandArgs {
 	/** Emit deterministic machine-readable JSON. */
@@ -60,7 +61,7 @@ export async function runCollabListCommand(
 	}
 
 	print(chalk.green(`${hosts.length} active Collab ${hosts.length === 1 ? "host" : "hosts"}`));
-	for (const host of hosts) {
+	each(hosts, host => {
 		// Session names and POSIX paths come from other processes and may carry
 		// tabs, newlines, or escape bytes; keep each on one clean line.
 		const name = host.sessionName ? sanitizeDisplayLine(host.sessionName) : "";
@@ -82,7 +83,7 @@ export async function runCollabListCommand(
 		print("");
 		print(`${host.instanceId}  ${session}  ${chalk.dim(cwd)}`);
 		print(`  ${chalk.dim(details.join(" · "))}`);
-	}
+	});
 	print(chalk.dim("Get a link: omp collab link <instanceId|pid> [--view]"));
 }
 

@@ -1,6 +1,14 @@
 import type { ApprovalAndClause, ApprovalSimpleCommand, BashApprovalAnalysis } from "@oh-my-pi/pi-natives";
 import { isPosixShell } from "@oh-my-pi/pi-utils/procmgr";
 import { isShellEnvironmentAssignment } from "./shell-tokenize";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	first as firstKernel,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 // Builtins that can mutate shell state (cwd, env, functions, options, traps,
 // BASH_CMDS, etc.) when invoked as a simple command. Parser-level keywords
@@ -324,9 +332,12 @@ function matchesLongFlag(arg: string, flags: readonly string[] | undefined, allo
 	if (!flags) return false;
 	const eq = arg.indexOf("=");
 	const name = eq >= 0 ? arg.slice(0, eq) : arg;
-	for (const flag of flags) {
-		if (name === flag) return true;
-		if (allowPrefix && name.startsWith("--") && name.length >= 3 && flag.startsWith(name)) return true;
+	{
+		const walked = firstKernel(flags, (flag): Returned<boolean> | undefined => {
+			if (name === flag) return returning(true);
+			if (allowPrefix && name.startsWith("--") && name.length >= 3 && flag.startsWith(name)) return returning(true);
+		});
+		if (walked) return walked.value;
 	}
 	return false;
 }
@@ -347,11 +358,25 @@ function scanShortCluster(
 	if ((prefix !== "-" && !(allowPlus && prefix === "+")) || arg.length < 2 || arg[1] === "-") {
 		return "ok";
 	}
-	for (let k = 1; k < arg.length; k++) {
-		const ch = arg[k]!;
-		if (prefix === "-" && rejectShort?.includes(ch)) return "reject";
-		if (valueOpts?.includes(`${prefix}${ch}`)) {
-			return k === arg.length - 1 ? "consume-next" : "ok";
+	{
+		let cursor = 1;
+		const spin = (k: number, budget: number): Returned<"reject" | "consume-next" | "ok"> | Break | undefined => {
+			if (!(k < arg.length)) return BREAK;
+			const ch = arg[k]!;
+			if (prefix === "-" && rejectShort?.includes(ch)) return returning("reject");
+			if (valueOpts?.includes(`${prefix}${ch}`)) {
+				return returning(k === arg.length - 1 ? "consume-next" : "ok");
+			}
+
+			if (budget === 0) {
+				cursor = k + 1;
+				return;
+			}
+			return spin(k + 1, budget - 1);
+		};
+		{
+			const walked1 = unfold(() => spin(cursor, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
 	}
 	return "ok";
@@ -365,69 +390,119 @@ function scanOptionFlags(
 	spec: ExecFlagSpec,
 	globIndices?: ReadonlySet<number>,
 ): boolean {
-	for (let i = startIndex; i < argv.length; i++) {
-		const arg = argv[i]!;
-		if (arg === "--") break;
-		if (globIndices?.has(i) && canGlobExpandToOption(arg)) return true;
-		const isOpt = arg.startsWith("-") || (spec.allowPlusOptions && arg.startsWith("+"));
-		if (spec.stopAtPositional && (!isOpt || arg === "-" || arg === "+")) {
-			// Under `nullglob`, an unmatched positional glob disappears and exposes later flags.
-			if (globIndices?.has(i)) continue;
-			break;
+	{
+		let i = startIndex;
+		const spin2 = (budget2: number): Returned<boolean> | Break | undefined => {
+			if (!(i < argv.length)) return BREAK;
+			const arg = argv[i]!;
+			if (arg === "--") return BREAK;
+			if (globIndices?.has(i) && canGlobExpandToOption(arg)) return returning(true);
+			const isOpt = arg.startsWith("-") || (spec.allowPlusOptions && arg.startsWith("+"));
+			if (spec.stopAtPositional && (!isOpt || arg === "-" || arg === "+")) {
+				// Under `nullglob`, an unmatched positional glob disappears and exposes later flags.
+				if (globIndices?.has(i)) {
+					i++;
+					return budget2 === 0 ? undefined : spin2(budget2 - 1);
+				}
+				return BREAK;
+			}
+			if (!isOpt || arg === "-" || arg === "+") {
+				i++;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			}
+			if (matchesLongFlag(arg, spec.execLong, true)) return returning(true);
+			if (arg.startsWith("--")) {
+				if (spec.valueOpts?.includes(arg)) i++;
+				{
+					i++;
+					return budget2 === 0 ? undefined : spin2(budget2 - 1);
+				}
+			}
+			const result = scanShortCluster(arg, spec.valueOpts, spec.execShort, !!spec.allowPlusOptions);
+			if (result === "reject") return returning(true);
+			if (result === "consume-next") i++;
+
+			i++;
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		{
+			const walked2 = unfold(() => spin2(64));
+			if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
 		}
-		if (!isOpt || arg === "-" || arg === "+") continue;
-		if (matchesLongFlag(arg, spec.execLong, true)) return true;
-		if (arg.startsWith("--")) {
-			if (spec.valueOpts?.includes(arg)) i++;
-			continue;
-		}
-		const result = scanShortCluster(arg, spec.valueOpts, spec.execShort, !!spec.allowPlusOptions);
-		if (result === "reject") return true;
-		if (result === "consume-next") i++;
 	}
 	return false;
 }
 
 function unwrapLauncherIndex(argv: readonly string[], globIndices?: ReadonlySet<number>): number | "reject" {
 	let offset = 0;
-	for (let depth = 0; depth < 8 && offset < argv.length; depth++) {
-		if (globIndices?.has(offset)) return "reject";
-		const name = commandBasename(argv[offset]!).toLowerCase();
-		const spec = Object.hasOwn(LAUNCHERS, name) ? LAUNCHERS[name] : undefined;
-		if (!spec) return offset;
-		let i = offset + 1;
-		while (i < argv.length) {
-			const arg = argv[i]!;
-			if (arg === "--") {
-				i++;
-				break;
+	{
+		let cursor2 = 0;
+		const spin5 = (depth: number, budget3: number): Returned<number | "reject"> | Break | undefined => {
+			if (!(depth < 8 && offset < argv.length)) return BREAK;
+			if (globIndices?.has(offset)) return returning("reject");
+			const name = commandBasename(argv[offset]!).toLowerCase();
+			const spec = Object.hasOwn(LAUNCHERS, name) ? LAUNCHERS[name] : undefined;
+			if (!spec) return returning(offset);
+			let i = offset + 1;
+			{
+				const spin3 = (budget4: number): Returned<number | "reject"> | Break | undefined => {
+					if (!(i < argv.length)) return BREAK;
+					const arg = argv[i]!;
+					if (arg === "--") {
+						i++;
+						return BREAK;
+					}
+					if (arg === "-" && spec.allowStandaloneDash) {
+						i++;
+						return budget4 === 0 ? undefined : spin3(budget4 - 1);
+					}
+					if (!arg.startsWith("-") || arg === "-") return BREAK;
+					if (globIndices?.has(i) && canGlobExpandToOption(arg)) return returning("reject");
+					if (matchesLongFlag(arg, spec.rejectLong, true)) return returning("reject");
+					if (arg.startsWith("--")) {
+						i += spec.valueOpts?.includes(arg) ? 2 : 1;
+						return budget4 === 0 ? undefined : spin3(budget4 - 1);
+					}
+					const result = scanShortCluster(arg, spec.valueOpts, spec.rejectShort, false);
+					if (result === "reject") return returning("reject");
+					i += result === "consume-next" ? 2 : 1;
+
+					return budget4 === 0 ? undefined : spin3(budget4 - 1);
+				};
+				{
+					const walked3 = unfold(() => spin3(64));
+					if (walked3 !== undefined && walked3 !== BREAK) return walked3;
+				}
 			}
-			if (arg === "-" && spec.allowStandaloneDash) {
-				i++;
-				continue;
+			if (spec.skipAssignments) {
+				{
+					const spin4 = (budget5: number): Break | undefined => {
+						if (!(i < argv.length && (isShellEnvironmentAssignment(argv[i]!) || argv[i]!.includes("="))))
+							return BREAK;
+						if (argv[i]!.startsWith("=")) return BREAK;
+						i++;
+
+						return budget5 === 0 ? undefined : spin4(budget5 - 1);
+					};
+					unfold(() => spin4(64));
+				}
 			}
-			if (!arg.startsWith("-") || arg === "-") break;
-			if (globIndices?.has(i) && canGlobExpandToOption(arg)) return "reject";
-			if (matchesLongFlag(arg, spec.rejectLong, true)) return "reject";
-			if (arg.startsWith("--")) {
-				i += spec.valueOpts?.includes(arg) ? 2 : 1;
-				continue;
+			if (spec.skipPositionals) {
+				if (i + spec.skipPositionals > argv.length) return returning("reject");
+				i += spec.skipPositionals;
 			}
-			const result = scanShortCluster(arg, spec.valueOpts, spec.rejectShort, false);
-			if (result === "reject") return "reject";
-			i += result === "consume-next" ? 2 : 1;
+			offset = i;
+
+			if (budget3 === 0) {
+				cursor2 = depth + 1;
+				return;
+			}
+			return spin5(depth + 1, budget3 - 1);
+		};
+		{
+			const walked4 = unfold(() => spin5(cursor2, 64));
+			if (walked4 !== undefined && walked4 !== BREAK) return walked4.value;
 		}
-		if (spec.skipAssignments) {
-			while (i < argv.length && (isShellEnvironmentAssignment(argv[i]!) || argv[i]!.includes("="))) {
-				if (argv[i]!.startsWith("=")) break;
-				i++;
-			}
-		}
-		if (spec.skipPositionals) {
-			if (i + spec.skipPositionals > argv.length) return "reject";
-			i += spec.skipPositionals;
-		}
-		offset = i;
 	}
 	if (offset < argv.length && Object.hasOwn(LAUNCHERS, commandBasename(argv[offset]!).toLowerCase())) {
 		return "reject";
@@ -441,28 +516,45 @@ function hasGitReinterpretableArg(
 	globIndices?: ReadonlySet<number>,
 ): boolean {
 	let subcommandIdx = -1;
-	for (let i = startOffset + 1; i < argv.length; i++) {
-		const arg = argv[i]!;
-		if (arg === "--") return false;
-		if (globIndices?.has(i) && canGlobExpandToOption(arg)) return true;
-		if (!arg.startsWith("-") || arg === "-") {
-			subcommandIdx = i;
-			break;
-		}
-		if (GIT_GLOBAL_VALUE_OPTS.has(arg)) {
+	{
+		let i = startOffset + 1;
+		const spin6 = (budget6: number): Returned<boolean> | Break | undefined => {
+			if (!(i < argv.length)) return BREAK;
+			const arg = argv[i]!;
+			if (arg === "--") return returning(false);
+			if (globIndices?.has(i) && canGlobExpandToOption(arg)) return returning(true);
+			if (!arg.startsWith("-") || arg === "-") {
+				subcommandIdx = i;
+				return BREAK;
+			}
+			if (GIT_GLOBAL_VALUE_OPTS.has(arg)) {
+				i++;
+				{
+					i++;
+					return budget6 === 0 ? undefined : spin6(budget6 - 1);
+				}
+			}
+			if (
+				arg.startsWith("-C") ||
+				matchesLongFlag(arg, ["--git-dir", "--work-tree", "--namespace", "--super-prefix", "--list-cmds"])
+			) {
+				{
+					i++;
+					return budget6 === 0 ? undefined : spin6(budget6 - 1);
+				}
+			}
+			if (matchesLongFlag(arg, ["--config-env", "--exec-path", "--upload-pack", "--receive-pack"])) {
+				return returning(true);
+			}
+			if (scanShortCluster(arg, ["-C"], "c", false) === "reject") return returning(true);
+
 			i++;
-			continue;
+			return budget6 === 0 ? undefined : spin6(budget6 - 1);
+		};
+		{
+			const walked5 = unfold(() => spin6(64));
+			if (walked5 !== undefined && walked5 !== BREAK) return walked5.value;
 		}
-		if (
-			arg.startsWith("-C") ||
-			matchesLongFlag(arg, ["--git-dir", "--work-tree", "--namespace", "--super-prefix", "--list-cmds"])
-		) {
-			continue;
-		}
-		if (matchesLongFlag(arg, ["--config-env", "--exec-path", "--upload-pack", "--receive-pack"])) {
-			return true;
-		}
-		if (scanShortCluster(arg, ["-C"], "c", false) === "reject") return true;
 	}
 	if (subcommandIdx < 0) return false;
 	if (globIndices?.has(subcommandIdx)) return true;
@@ -482,11 +574,25 @@ function hasGitReinterpretableArg(
 	if (subSpec && scanOptionFlags(argv, subcommandIdx + 1, subSpec, globIndices)) return true;
 	if (subcommand === "submodule" || subcommand === "bisect") {
 		const target = subcommand === "submodule" ? "foreach" : "run";
-		for (let i = subcommandIdx + 1; i < argv.length; i++) {
-			const arg = argv[i]!;
-			if (arg === "--") break;
-			if (globIndices?.has(i)) return true;
-			if (!arg.startsWith("-")) return arg === target;
+		{
+			let cursor3 = subcommandIdx + 1;
+			const spin7 = (i: number, budget7: number): Returned<boolean> | Break | undefined => {
+				if (!(i < argv.length)) return BREAK;
+				const arg = argv[i]!;
+				if (arg === "--") return BREAK;
+				if (globIndices?.has(i)) return returning(true);
+				if (!arg.startsWith("-")) return returning(arg === target);
+
+				if (budget7 === 0) {
+					cursor3 = i + 1;
+					return;
+				}
+				return spin7(i + 1, budget7 - 1);
+			};
+			{
+				const walked6 = unfold(() => spin7(cursor3, 64));
+				if (walked6 !== undefined && walked6 !== BREAK) return walked6.value;
+			}
 		}
 	}
 	return false;
@@ -512,17 +618,21 @@ export function hasReinterpretableExecutionArg(argv: readonly string[], globWord
 	if (name === "git") return hasGitReinterpretableArg(argv, offset, globSet);
 	if (name === "go") {
 		let subIdx = offset + 1;
-		while (subIdx < argv.length) {
-			const arg = argv[subIdx]!;
-			if (arg === "-C" || arg === "--C") {
-				subIdx += 2;
-				continue;
-			}
-			if (arg.startsWith("-C=") || arg.startsWith("--C=")) {
-				subIdx++;
-				continue;
-			}
-			break;
+		{
+			const spin8 = (budget8: number): Break | undefined => {
+				if (!(subIdx < argv.length)) return BREAK;
+				const arg = argv[subIdx]!;
+				if (arg === "-C" || arg === "--C") {
+					subIdx += 2;
+					return budget8 === 0 ? undefined : spin8(budget8 - 1);
+				}
+				if (arg.startsWith("-C=") || arg.startsWith("--C=")) {
+					subIdx++;
+					return budget8 === 0 ? undefined : spin8(budget8 - 1);
+				}
+				return BREAK;
+			};
+			unfold(() => spin8(64));
 		}
 		if (subIdx >= argv.length) return false;
 		if (globSet?.has(subIdx)) return true;
@@ -534,23 +644,46 @@ export function hasReinterpretableExecutionArg(argv: readonly string[], globWord
 		return scanOptionFlags(argv, subIdx + 1, { execLong, stopAtPositional: false }, globSet);
 	}
 	if (name === "find" || name === "gfind") {
-		for (let i = offset + 1; i < argv.length; i++) {
-			const arg = argv[i]!;
-			if (FIND_EXEC_FLAGS.has(arg) || (globSet?.has(i) && canGlobExpandToOption(arg))) return true;
+		{
+			let cursor4 = offset + 1;
+			const spin9 = (i: number, budget9: number): Returned<boolean> | Break | undefined => {
+				if (!(i < argv.length)) return BREAK;
+				const arg = argv[i]!;
+				if (FIND_EXEC_FLAGS.has(arg) || (globSet?.has(i) && canGlobExpandToOption(arg))) return returning(true);
+
+				if (budget9 === 0) {
+					cursor4 = i + 1;
+					return;
+				}
+				return spin9(i + 1, budget9 - 1);
+			};
+			{
+				const walked7 = unfold(() => spin9(cursor4, 64));
+				if (walked7 !== undefined && walked7 !== BREAK) return walked7.value;
+			}
 		}
 		return false;
 	}
 	if (name === "deno") {
 		let i = offset + 1;
-		while (i < argv.length) {
-			const arg = argv[i]!;
-			if (arg === "--") {
-				i++;
-				break;
+		{
+			const spin10 = (budget10: number): Returned<boolean> | Break | undefined => {
+				if (!(i < argv.length)) return BREAK;
+				const arg = argv[i]!;
+				if (arg === "--") {
+					i++;
+					return BREAK;
+				}
+				if (globSet?.has(i) && canGlobExpandToOption(arg)) return returning(true);
+				if (!arg.startsWith("-") || arg === "-") return BREAK;
+				i += DENO_VALUE_OPTS.has(arg) ? 2 : 1;
+
+				return budget10 === 0 ? undefined : spin10(budget10 - 1);
+			};
+			{
+				const walked8 = unfold(() => spin10(64));
+				if (walked8 !== undefined && walked8 !== BREAK) return walked8.value;
 			}
-			if (globSet?.has(i) && canGlobExpandToOption(arg)) return true;
-			if (!arg.startsWith("-") || arg === "-") break;
-			i += DENO_VALUE_OPTS.has(arg) ? 2 : 1;
 		}
 		return i < argv.length && (globSet?.has(i) || argv[i] === "eval");
 	}
@@ -568,19 +701,47 @@ export function hasReinterpretableExecutionArg(argv: readonly string[], globWord
 	if (spec) return scanOptionFlags(argv, offset + 1, spec, globSet);
 	// Fail-closed floor for unlisted wrappers (e.g. `docker exec c sh -c`, `uv run bash -c`, `npx -c`, `su -c`).
 	// Their `--` separates the wrapper's options from the wrapped command (`uv run -- bash -c`), so keep scanning.
-	for (let i = offset + 1; i < argv.length; i++) {
-		const innerName = commandBasename(argv[i]!).toLowerCase();
-		if (POSIX_SHELLS.has(innerName) && scanOptionFlags(argv, i + 1, POSIX_SHELL_SPEC, globSet)) {
-			return true;
+	{
+		let cursor5 = offset + 1;
+		const spin11 = (i: number, budget11: number): Returned<boolean> | Break | undefined => {
+			if (!(i < argv.length)) return BREAK;
+			const innerName = commandBasename(argv[i]!).toLowerCase();
+			if (POSIX_SHELLS.has(innerName) && scanOptionFlags(argv, i + 1, POSIX_SHELL_SPEC, globSet)) {
+				return returning(true);
+			}
+
+			if (budget11 === 0) {
+				cursor5 = i + 1;
+				return;
+			}
+			return spin11(i + 1, budget11 - 1);
+		};
+		{
+			const walked9 = unfold(() => spin11(cursor5, 64));
+			if (walked9 !== undefined && walked9 !== BREAK) return walked9.value;
 		}
 	}
 	let hasGenericFlag = false;
 	let hasShellMeta = false;
-	for (let i = offset + 1; i < argv.length; i++) {
-		const arg = argv[i]!;
-		if (GENERIC_REINTERPRET_FLAG_RE.test(arg) || EMBEDDED_REINTERPRET_FLAG_RE.test(arg)) hasGenericFlag = true;
-		if (NON_POSIX_CONTROL_RE.test(arg)) hasShellMeta = true;
-		if (hasGenericFlag && hasShellMeta) return true;
+	{
+		let cursor6 = offset + 1;
+		const spin12 = (i: number, budget12: number): Returned<boolean> | Break | undefined => {
+			if (!(i < argv.length)) return BREAK;
+			const arg = argv[i]!;
+			if (GENERIC_REINTERPRET_FLAG_RE.test(arg) || EMBEDDED_REINTERPRET_FLAG_RE.test(arg)) hasGenericFlag = true;
+			if (NON_POSIX_CONTROL_RE.test(arg)) hasShellMeta = true;
+			if (hasGenericFlag && hasShellMeta) return returning(true);
+
+			if (budget12 === 0) {
+				cursor6 = i + 1;
+				return;
+			}
+			return spin12(i + 1, budget12 - 1);
+		};
+		{
+			const walked10 = unfold(() => spin12(cursor6, 64));
+			if (walked10 !== undefined && walked10 !== BREAK) return walked10.value;
+		}
 	}
 	return false;
 }
@@ -590,18 +751,38 @@ function hasPwshReinterpretableArg(
 	offset: number,
 	barePositionalRunsCommand: boolean,
 ): boolean {
-	for (let i = offset + 1; i < argv.length; i++) {
-		const arg = argv[i]!;
-		if (arg.startsWith("-")) {
-			const flagName = arg.slice(1).split(/[:=]/u, 1)[0]!.toLowerCase();
-			if (flagName.length > 0 && PWSH_EXEC_FLAGS.some(f => f.startsWith(flagName))) return true;
-			if (flagName.length > 0 && "file".startsWith(flagName)) {
-				// Remaining args after -File <script> are script parameters, not host options.
-				return false;
+	{
+		let cursor7 = offset + 1;
+		const spin13 = (i: number, budget13: number): Returned<boolean> | Break | undefined => {
+			if (!(i < argv.length)) return BREAK;
+			const arg = argv[i]!;
+			if (arg.startsWith("-")) {
+				const flagName = arg.slice(1).split(/[:=]/u, 1)[0]!.toLowerCase();
+				if (flagName.length > 0 && PWSH_EXEC_FLAGS.some(f => f.startsWith(flagName))) return returning(true);
+				if (flagName.length > 0 && "file".startsWith(flagName)) {
+					// Remaining args after -File <script> are script parameters, not host options.
+					return returning(false);
+				}
+				{
+					if (budget13 === 0) {
+						cursor7 = i + 1;
+						return;
+					}
+					return spin13(i + 1, budget13 - 1);
+				}
 			}
-			continue;
+			if (barePositionalRunsCommand) return returning(true);
+
+			if (budget13 === 0) {
+				cursor7 = i + 1;
+				return;
+			}
+			return spin13(i + 1, budget13 - 1);
+		};
+		{
+			const walked11 = unfold(() => spin13(cursor7, 64));
+			if (walked11 !== undefined && walked11 !== BREAK) return walked11.value;
 		}
-		if (barePositionalRunsCommand) return true;
 	}
 	return false;
 }
@@ -652,9 +833,15 @@ export function extractLiteralAndChainFromAnalysis(
 		return null;
 	}
 	const clauses: ApprovalSimpleCommand[] = [];
-	for (const clause of analysis.andChain) {
-		if (!isCompoundLiteralClauseEligible(clause)) return null;
-		clauses.push(clause.simple);
+	{
+		const walked12 = firstKernel(
+			analysis.andChain,
+			(clause): Returned<ApprovalSimpleCommand[] | null> | undefined => {
+				if (!isCompoundLiteralClauseEligible(clause)) return returning(null);
+				clauses.push(clause.simple);
+			},
+		);
+		if (walked12) return walked12.value;
 	}
 	return clauses;
 }

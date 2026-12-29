@@ -9,6 +9,18 @@ import type { Browser, Page, Target } from "puppeteer-core";
 import { throwIfAborted } from "../tool-errors";
 import { ToolError } from "../tool-errors";
 import { isPuppeteerTimeout, privateTargetId } from "./launch";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	firstAsync,
+	iterateAsync,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const ATTACH_TARGET_SKIP_PATTERN =
 	/request[\s_-]?handler|devtools|background[\s_-]?(?:page|host)|service[\s_-]?worker/i;
@@ -167,12 +179,16 @@ export async function waitForCdp(cdpUrl: string, timeoutMs: number, signal?: Abo
 	const deadline = Date.now() + timeoutMs;
 	const probeUrl = `${cdpUrl.replace(/\/+$/, "")}/json/version`;
 	let lastStatus: number | null = null;
-	while (Date.now() < deadline) {
-		throwIfAborted(signal);
-		const status = await probeCdpStatus(probeUrl, { timeoutMs: 2000, signal });
-		if (status !== null && status >= 200 && status < 300) return;
-		lastStatus = status;
-		await Bun.sleep(150);
+	{
+		const walked = await unfoldAsync(async () => {
+			if (!(Date.now() < deadline)) return BREAK;
+			throwIfAborted(signal);
+			const status = await probeCdpStatus(probeUrl, { timeoutMs: 2000, signal });
+			if (status !== null && status >= 200 && status < 300) return returning(undefined);
+			lastStatus = status;
+			await Bun.sleep(150);
+		});
+		if (walked !== undefined && walked !== BREAK) return walked.value;
 	}
 	throwIfAborted(signal);
 	throw new ToolError(
@@ -186,17 +202,34 @@ export async function waitForCdp(cdpUrl: string, timeoutMs: number, signal?: Abo
  * malformed.
  */
 function findCdpPortInArgs(args: string[]): number | null {
-	for (const arg of args) {
-		const m = /^--remote-debugging-port=(\d+)$/.exec(arg);
-		if (m) {
-			const port = Number.parseInt(m[1]!, 10);
-			if (Number.isFinite(port) && port > 0) return port;
-		}
+	{
+		const walked1 = first(args, (arg): Returned<number | null> | undefined => {
+			const m = /^--remote-debugging-port=(\d+)$/.exec(arg);
+			if (m) {
+				const port = Number.parseInt(m[1]!, 10);
+				if (Number.isFinite(port) && port > 0) return returning(port);
+			}
+		});
+		if (walked1) return walked1.value;
 	}
-	for (let i = 0; i < args.length - 1; i++) {
-		if (args[i] === "--remote-debugging-port") {
-			const port = Number.parseInt(args[i + 1]!, 10);
-			if (Number.isFinite(port) && port > 0) return port;
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Returned<number | null> | Break | undefined => {
+			if (!(i < args.length - 1)) return BREAK;
+			if (args[i] === "--remote-debugging-port") {
+				const port = Number.parseInt(args[i + 1]!, 10);
+				if (Number.isFinite(port) && port > 0) return returning(port);
+			}
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		{
+			const walked2 = unfold(() => spin(cursor, 64));
+			if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
 		}
 	}
 	return null;
@@ -206,16 +239,30 @@ export function findUserDataDirInArgs(args: string[] | undefined): string | null
 	if (!args) return null;
 	let result: string | null = null;
 	const inlinePrefix = "--user-data-dir=";
-	for (let index = 0; index < args.length; index++) {
-		const arg = args[index]!;
-		if (arg.startsWith(inlinePrefix)) {
-			result = arg.length > inlinePrefix.length ? arg.slice(inlinePrefix.length) : null;
-			continue;
-		}
-		if (arg !== "--user-data-dir") continue;
-		const value = args[index + 1];
-		result = value !== undefined && value.length > 0 && !value.startsWith("--") ? value : null;
-		if (result !== null) index++;
+	{
+		let index = 0;
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(index < args.length)) return BREAK;
+			const arg = args[index]!;
+			if (arg.startsWith(inlinePrefix)) {
+				result = arg.length > inlinePrefix.length ? arg.slice(inlinePrefix.length) : null;
+				{
+					index++;
+					return budget2 === 0 ? undefined : spin2(budget2 - 1);
+				}
+			}
+			if (arg !== "--user-data-dir") {
+				index++;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			}
+			const value = args[index + 1];
+			result = value !== undefined && value.length > 0 && !value.startsWith("--") ? value : null;
+			if (result !== null) index++;
+
+			index++;
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	return result;
 }
@@ -246,13 +293,21 @@ export function normalizeAppArgs(exe: string, appArgs: string[] | undefined, cwd
 	if (profile === null) return args;
 	// Chromium accepts switch values as --name=value, not a separate argv item.
 	const normalized: string[] = [];
-	for (let index = 0; index < args.length; index++) {
-		const arg = args[index]!;
-		if (arg === "--user-data-dir") {
-			if (args[index + 1] && !args[index + 1]!.startsWith("--")) index++;
-		} else if (!arg.startsWith("--user-data-dir=")) {
-			normalized.push(arg);
-		}
+	{
+		let index = 0;
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(index < args.length)) return BREAK;
+			const arg = args[index]!;
+			if (arg === "--user-data-dir") {
+				if (args[index + 1] && !args[index + 1]!.startsWith("--")) index++;
+			} else if (!arg.startsWith("--user-data-dir=")) {
+				normalized.push(arg);
+			}
+
+			index++;
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 	normalized.push(`--user-data-dir=${path.resolve(cwd, profile)}`);
 	return normalized;
@@ -297,9 +352,9 @@ export function buildSpawnArgs(exe: string, appArgs: string[]): string[] {
 	if (owned === null) return launchArgs;
 	// Skip first-run tabs and keychain prompts on omp's profile. A caller-supplied profile keeps the
 	// real keystore: its existing cookies are encrypted with that key.
-	for (const flag of ["--no-first-run", "--no-default-browser-check", "--use-mock-keychain"]) {
+	each(["--no-first-run", "--no-default-browser-check", "--use-mock-keychain"], flag => {
 		if (!appArgs.includes(flag)) launchArgs.push(flag);
-	}
+	});
 	if (!appArgs.some(arg => arg.startsWith("--password-store"))) launchArgs.push("--password-store=basic");
 	// `--disk-cache-dir` moves both caches to a folder of the caller's, which is not omp's to trim.
 	if (!appArgs.some(arg => CALLER_CACHE_ARG.test(arg))) launchArgs.push(...keptProfileCacheArgs());
@@ -335,27 +390,32 @@ async function resolveWrapperTarget(wrapperPath: string): Promise<string | null>
 		/^\s*exec\s+(?:-a\s+(?:"[^"]*"|'[^']*'|\S+)\s+)?(?:"([^"]+)"|'([^']+)'|((?:\$\{HERE\}|[^\s"'`;}])+))/;
 	let current = wrapperPath;
 	let target: string | null = null;
-	for (let hop = 0; hop < 4; hop++) {
-		const stat = await fs.stat(current).catch(() => null);
-		if (!stat || !stat.isFile() || stat.size > 65_536) break;
-		const content = await Bun.file(current)
-			.text()
-			.catch(() => null);
-		if (!content || content.charCodeAt(0) === 0x7f) break;
-		// The last eligible target wins, so a fallback `exec` of another program never replaces the browser.
-		const next = content.split("\n").reduce<string | null>((found, line) => {
-			const match = execRegex.exec(line);
-			const word = match?.[1] ?? match?.[2] ?? match?.[3];
-			if (!word) return found;
-			const relative = /^\$(?:\{HERE\}|HERE)\/(.+)$/.exec(word)?.[1];
-			if (relative) return relative;
-			return word.startsWith("/") && isChromiumBrowserExecutable(word) ? word : found;
-		}, null);
-		if (!next) break;
-		const resolved = next.startsWith("/") ? next : path.join(path.dirname(current), next);
-		target = await fs.realpath(resolved).catch(() => resolved);
-		current = target;
-	}
+	await iterateAsync(
+		0 as number,
+		hop => hop < 4,
+		hop => hop + 1,
+		async () => {
+			const stat = await fs.stat(current).catch(() => null);
+			if (!stat || !stat.isFile() || stat.size > 65_536) return BREAK;
+			const content = await Bun.file(current)
+				.text()
+				.catch(() => null);
+			if (!content || content.charCodeAt(0) === 0x7f) return BREAK;
+			// The last eligible target wins, so a fallback `exec` of another program never replaces the browser.
+			const next = content.split("\n").reduce<string | null>((found, line) => {
+				const match = execRegex.exec(line);
+				const word = match?.[1] ?? match?.[2] ?? match?.[3];
+				if (!word) return found;
+				const relative = /^\$(?:\{HERE\}|HERE)\/(.+)$/.exec(word)?.[1];
+				if (relative) return relative;
+				return word.startsWith("/") && isChromiumBrowserExecutable(word) ? word : found;
+			}, null);
+			if (!next) return BREAK;
+			const resolved = next.startsWith("/") ? next : path.join(path.dirname(current), next);
+			target = await fs.realpath(resolved).catch(() => resolved);
+			current = target;
+		},
+	);
 	return target;
 }
 
@@ -379,19 +439,30 @@ function normalizeCandidateArgs(args: string[]): string[] {
 	const rawMatches = [...word.trim().replace(/\s+/g, " ").matchAll(flagRegex)];
 	if (rawMatches.length > 0) {
 		let matchIndex = 0;
-		for (let i = 0; i < split.length; i++) {
-			const arg = split[i]!;
-			if (arg.startsWith("--user-data-dir=")) {
-				const expected = rawMatches[matchIndex]?.[1] ?? rawMatches[matchIndex]?.[2] ?? "";
-				const actual = findUserDataDirInArgs(split.slice(i, i + 1));
-				if (actual !== expected) return args;
-				matchIndex++;
-			} else if (arg === "--user-data-dir") {
-				const expected = rawMatches[matchIndex]?.[1] ?? rawMatches[matchIndex]?.[2] ?? "";
-				const actual = findUserDataDirInArgs(split.slice(i, i + 2));
-				if (actual !== expected) return args;
-				matchIndex++;
+		{
+			let i = 0;
+			const spin4 = (budget4: number): Returned<string[]> | Break | undefined => {
+				if (!(i < split.length)) return BREAK;
+				const arg = split[i]!;
+				if (arg.startsWith("--user-data-dir=")) {
+					const expected = rawMatches[matchIndex]?.[1] ?? rawMatches[matchIndex]?.[2] ?? "";
+					const actual = findUserDataDirInArgs(split.slice(i, i + 1));
+					if (actual !== expected) return returning(args);
+					matchIndex++;
+				} else if (arg === "--user-data-dir") {
+					const expected = rawMatches[matchIndex]?.[1] ?? rawMatches[matchIndex]?.[2] ?? "";
+					const actual = findUserDataDirInArgs(split.slice(i, i + 2));
+					if (actual !== expected) return returning(args);
+					matchIndex++;
+					i++;
+				}
+
 				i++;
+				return budget4 === 0 ? undefined : spin4(budget4 - 1);
+			};
+			{
+				const walked3 = unfold(() => spin4(64));
+				if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
 			}
 		}
 		if (matchIndex !== rawMatches.length) return args;
@@ -472,41 +543,49 @@ export async function findReusableCdp(
 	}
 	const candidateArgs: string[][] = [];
 	let hasUnreadableCandidate = false;
-	for (const process of candidates) {
-		let args: string[];
-		try {
-			args = normalizeCandidateArgs(process.args());
-		} catch {
-			hasUnreadableCandidate = true;
-			continue;
-		}
-		candidateArgs.push(args);
-		const candidateProfile = findUserDataDirInArgs(args);
-		if (
-			requestedUserDataDir !== null &&
-			(normalizedRequestedUserDataDir === null ||
-				candidateProfile === null ||
-				!path.isAbsolute(candidateProfile) ||
-				normalizeUserDataDir(candidateProfile) !== normalizedRequestedUserDataDir)
-		) {
-			continue;
-		}
-		const port = findCdpPortInArgs(args);
-		if (port === null) continue;
-		if (await probeCdpAt(port, options.signal)) {
-			const running = new Set(args.slice(1));
-			const missing = (options.appArgs ?? []).filter(
-				arg =>
-					!running.has(arg) && !arg.startsWith("--user-data-dir") && !arg.startsWith("--remote-debugging-port"),
-			);
-			if (missing.length > 0) {
-				const name = path.basename(exe);
-				throw new ToolError(
-					`${name} (pid ${process.pid}) is already running on this profile without the requested args ${missing.join(" ")}; Chromium cannot apply new args to a running process. Quit it and open again, or pass a different --user-data-dir.`,
-				);
-			}
-			return { cdpUrl: `http://127.0.0.1:${port}`, pid: process.pid };
-		}
+	{
+		const walked4 = await firstAsync(
+			candidates,
+			async (process): Promise<Returned<{ cdpUrl: string; pid: number } | null> | undefined> => {
+				let args: string[];
+				try {
+					args = normalizeCandidateArgs(process.args());
+				} catch {
+					hasUnreadableCandidate = true;
+					return;
+				}
+				candidateArgs.push(args);
+				const candidateProfile = findUserDataDirInArgs(args);
+				if (
+					requestedUserDataDir !== null &&
+					(normalizedRequestedUserDataDir === null ||
+						candidateProfile === null ||
+						!path.isAbsolute(candidateProfile) ||
+						normalizeUserDataDir(candidateProfile) !== normalizedRequestedUserDataDir)
+				) {
+					return;
+				}
+				const port = findCdpPortInArgs(args);
+				if (port === null) return;
+				if (await probeCdpAt(port, options.signal)) {
+					const running = new Set(args.slice(1));
+					const missing = (options.appArgs ?? []).filter(
+						arg =>
+							!running.has(arg) &&
+							!arg.startsWith("--user-data-dir") &&
+							!arg.startsWith("--remote-debugging-port"),
+					);
+					if (missing.length > 0) {
+						const name = path.basename(exe);
+						throw new ToolError(
+							`${name} (pid ${process.pid}) is already running on this profile without the requested args ${missing.join(" ")}; Chromium cannot apply new args to a running process. Quit it and open again, or pass a different --user-data-dir.`,
+						);
+					}
+					return returning({ cdpUrl: `http://127.0.0.1:${port}`, pid: process.pid });
+				}
+			},
+		);
+		if (walked4) return walked4.value;
 	}
 	const canLaunchIsolatedProfile =
 		normalizedRequestedUserDataDir !== null &&
@@ -598,21 +677,25 @@ export async function waitForMainFrame(
 	signal?: AbortSignal,
 ): Promise<boolean> {
 	const deadline = Date.now() + timeoutMs;
-	for (;;) {
-		throwIfAborted(signal);
-		try {
-			page.url();
-			return true;
-		} catch (err) {
-			if (!/too early/i.test(err instanceof Error ? err.message : String(err))) return false;
-		}
-		if (Date.now() >= deadline) return false;
-		try {
-			await untilAborted(signal, () => Bun.sleep(FRAME_READY_POLL_MS));
-		} catch (error) {
-			throwIfAborted(signal);
-			throw error;
-		}
+	{
+		return (
+			await unfoldAsync(async (): Promise<Returned<boolean> | undefined> => {
+				throwIfAborted(signal);
+				try {
+					page.url();
+					return returning(true);
+				} catch (err) {
+					if (!/too early/i.test(err instanceof Error ? err.message : String(err))) return returning(false);
+				}
+				if (Date.now() >= deadline) return returning(false);
+				try {
+					await untilAborted(signal, () => Bun.sleep(FRAME_READY_POLL_MS));
+				} catch (error) {
+					throwIfAborted(signal);
+					throw error;
+				}
+			})
+		).value;
 	}
 }
 async function fetchRelayEntries(
@@ -666,8 +749,8 @@ export function cdpTargets(entries: readonly unknown[]): CdpTarget[] {
  */
 function cdpTargetEntries(entries: readonly unknown[]): Array<{ id: string; target: CdpTarget }> {
 	const targets: Array<{ id: string; target: CdpTarget }> = [];
-	for (const raw of entries) {
-		if (!isRecord(raw) || raw.type !== "page" || typeof raw.url !== "string") continue;
+	each(entries, raw => {
+		if (!isRecord(raw) || raw.type !== "page" || typeof raw.url !== "string") return;
 		const entry: RelayJsonEntry = {
 			id: typeof raw.id === "string" ? raw.id : "",
 			type: raw.type,
@@ -676,11 +759,11 @@ function cdpTargetEntries(entries: readonly unknown[]): Array<{ id: string; targ
 			active: typeof raw.active === "string" ? raw.active : undefined,
 			discarded: typeof raw.discarded === "string" ? raw.discarded : undefined,
 		};
-		if (!isAdoptableRelayEntry(entry)) continue;
+		if (!isAdoptableRelayEntry(entry)) return;
 		const target: CdpTarget = { target: entry.url, title: entry.title, url: entry.url };
 		if (entry.active !== undefined) target.shown = entry.active === "true";
 		targets.push({ id: entry.id, target });
-	}
+	});
 	return targets;
 }
 
@@ -795,27 +878,36 @@ export async function pickElectronTarget(browser: Browser, options: PickTargetOp
 		let entries = await fetchRelayEntries(options.relayJson, options.signal);
 		const matcher = options.matcher;
 		const settleDeadline = Date.now() + RELAY_MATCH_SETTLE_MS;
-		while (
-			matcher &&
-			entries &&
-			!entries.some(e => e.type === "page" && relayEntryMatches(e, matcher)) &&
-			Date.now() < settleDeadline
-		) {
-			// If /json has no pages yet, Puppeteer can already know the tab. When neither lists
-			// a page, give an explicit target the same short grace as any other just-opened tab.
-			if (!entries.some(e => e.type === "page")) {
-				if (browser.targets().some(target => String(target.type()) === "page")) break;
-				const pages = await abortable(options.signal, () => browser.pages());
-				if (pages.length > 0) return pickPageFromList(pages, options);
-			}
-			await abortable(options.signal, () => Bun.sleep(Math.min(RELAY_MATCH_POLL_MS, settleDeadline - Date.now())));
-			const polled = await fetchRelayEntries(
-				options.relayJson,
-				options.signal,
-				Math.max(1, settleDeadline - Date.now()),
-			);
-			throwIfAborted(options.signal);
-			entries = polled ?? entries;
+		{
+			const walked5 = await unfoldAsync(async (): Promise<Returned<Page> | Break | undefined> => {
+				if (
+					!(
+						matcher &&
+						entries &&
+						!entries.some(e => e.type === "page" && relayEntryMatches(e, matcher)) &&
+						Date.now() < settleDeadline
+					)
+				)
+					return BREAK;
+				// If /json has no pages yet, Puppeteer can already know the tab. When neither lists
+				// a page, give an explicit target the same short grace as any other just-opened tab.
+				if (!entries.some(e => e.type === "page")) {
+					if (browser.targets().some(target => String(target.type()) === "page")) return BREAK;
+					const pages = await abortable(options.signal, () => browser.pages());
+					if (pages.length > 0) return returning(await pickPageFromList(pages, options));
+				}
+				await abortable(options.signal, () =>
+					Bun.sleep(Math.min(RELAY_MATCH_POLL_MS, settleDeadline - Date.now())),
+				);
+				const polled = await fetchRelayEntries(
+					options.relayJson!,
+					options.signal,
+					Math.max(1, settleDeadline - Date.now()),
+				);
+				throwIfAborted(options.signal);
+				entries = polled ?? entries;
+			});
+			if (walked5 !== undefined && walked5 !== BREAK) return walked5.value;
 		}
 		if (entries) {
 			const pageEntries = entries.filter(e => e.type === "page");

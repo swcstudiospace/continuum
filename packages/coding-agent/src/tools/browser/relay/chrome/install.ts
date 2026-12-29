@@ -15,6 +15,7 @@ import type { RelayBrowserPreference } from "../../settings";
 import { unpackedExtensionId } from "../extension-files";
 import type { JsonValue } from "./canonical-json";
 import { registerUnpackedExtension } from "./secure-store";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Browser and profile whose preferences an unattended install can update. */
 export interface ChromeInstallTarget {
@@ -39,16 +40,17 @@ async function buildRecord(dir: string): Promise<{ id: string; record: Record<st
 	const permissions = manifestList(manifest.permissions);
 	const hosts = manifestList(manifest.host_permissions);
 	const commands: Record<string, JsonValue> = {};
-	if (isRecord(manifest.commands)) {
-		for (const name in manifest.commands) {
-			const command = manifest.commands[name];
-			if (!isRecord(command)) continue;
+	const declared = manifest.commands;
+	if (isRecord(declared)) {
+		each(forInKeys(declared), name => {
+			const command = declared[name];
+			if (!isRecord(command)) return;
 			const suggested = command.suggested_key;
 			commands[name] = {
 				suggested_key: typeof suggested === "string" ? suggested : (suggested as JsonValue),
 				was_assigned: true,
 			};
-		}
+		});
 	}
 	const permissionSet = (): JsonValue => ({
 		api: permissions,

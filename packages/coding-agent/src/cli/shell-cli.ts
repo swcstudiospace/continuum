@@ -12,6 +12,7 @@ import { Settings } from "../config/settings";
 import { buildMinimizerOptions } from "../exec/bash-executor";
 import { cfgShellMinimizer } from "../exec/settings";
 import { getOrCreateSnapshot } from "../utils/shell-snapshot";
+import { BREAK, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface ShellCommandArgs {
 	cwd?: string;
@@ -75,17 +76,17 @@ export async function runShellCommand(cmd: ShellCommandArgs): Promise<void> {
 	process.stdout.write(chalk.dim("Type .help for commands.\n"));
 
 	try {
-		while (true) {
+		await unfoldAsync(async () => {
 			const line = (await rl.question(prompt)).trim();
 			if (!line) {
-				continue;
+				return;
 			}
 			if (line === ".help") {
 				printHelp();
-				continue;
+				return;
 			}
 			if (line === ".exit" || line === "exit" || line === "quit") {
-				break;
+				return BREAK;
 			}
 
 			active = true;
@@ -126,7 +127,7 @@ export async function runShellCommand(cmd: ShellCommandArgs): Promise<void> {
 			} finally {
 				active = false;
 			}
-		}
+		});
 	} finally {
 		process.off("SIGINT", interruptHandler);
 		rl.close();

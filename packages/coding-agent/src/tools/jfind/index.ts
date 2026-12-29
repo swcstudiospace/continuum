@@ -41,6 +41,7 @@ import { rankedHeat } from "./passages";
 import { resolveSearchRoot } from "./tree";
 
 import { cfgFindEnabled, cfgFindHitThreshold, cfgFindTimeoutMs } from "../settings";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const findSchema = type({
 	query: "string",
@@ -282,17 +283,19 @@ export class FindTool implements AgentTool<typeof findSchema, FindToolDetails> {
 			);
 		}
 		if (hits.length > 0) out.push("");
-		for (const hit of hits) {
+		each(hits, hit => {
 			const seen = hit.truncated ? `${hit.linesSeen} lines judged, partial` : `${hit.linesSeen} lines judged`;
 			out.push(`${hit.rel}  ${hit.contentScore.toFixed(2)}  ${seen}`);
-			for (const range of rankedHeat(hit.ranges, RANGES_SHOWN)) {
+			each(rankedHeat(hit.ranges, RANGES_SHOWN), range => {
 				const span = range.start === range.end ? String(range.start) : `${range.start}-${range.end}`;
 				out.push(`  ${hit.rel}:${span}  ${range.p.toFixed(2)}  ${range.snippet}`);
-			}
-		}
+			});
+		});
 		if (lexicalFallback.length > 0) {
 			out.push("", "unranked literal keyword matches (not semantically judged):");
-			for (const match of lexicalFallback) out.push(`  ${match.rel}:${match.line}  ${match.snippet}`);
+			each(lexicalFallback, match => {
+				out.push(`  ${match.rel}:${match.line}  ${match.snippet}`);
+			});
 		}
 		const unanswered = stats.unanswered > 0 ? ` · ${stats.unanswered} unanswered` : "";
 		out.push(

@@ -4,6 +4,8 @@
  * `flag-tables.ts` validates `--prepaint` with it.
  */
 
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 export const PREPAINT_MODES = ["on", "off", "force"] as const;
 
 /**
@@ -72,18 +74,29 @@ export function scanPrepaintArgv(argv: readonly string[]): PrepaintArgv {
 	let mode: PrepaintMode = "on";
 	let safe = true;
 	const overlays: string[] = [];
-	for (let index = 0; index < argv.length; index++) {
-		const arg = argv[index]!;
-		const eq = arg.startsWith("--") ? arg.indexOf("=") : -1;
-		const flag = eq === -1 ? arg : arg.slice(0, eq);
-		if (PREPAINT_VALUE_FLAGS[flag] !== true) {
-			if (PREPAINT_SAFE_FLAGS[arg] !== true) safe = false;
-			continue;
-		}
-		// A missing `--config`/`--extension` value is a usage error the regular parse reports later.
-		const value = eq === -1 ? argv[++index] : arg.slice(eq + 1);
-		if (flag === "--prepaint") mode = parsePrepaintMode(value ?? "") ?? "off";
-		else if (flag === "--config" && value !== undefined) overlays.push(value);
+	{
+		let index = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(index < argv.length)) return BREAK;
+			const arg = argv[index]!;
+			const eq = arg.startsWith("--") ? arg.indexOf("=") : -1;
+			const flag = eq === -1 ? arg : arg.slice(0, eq);
+			if (PREPAINT_VALUE_FLAGS[flag] !== true) {
+				if (PREPAINT_SAFE_FLAGS[arg] !== true) safe = false;
+				{
+					index++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			// A missing `--config`/`--extension` value is a usage error the regular parse reports later.
+			const value = eq === -1 ? argv[++index] : arg.slice(eq + 1);
+			if (flag === "--prepaint") mode = parsePrepaintMode(value ?? "") ?? "off";
+			else if (flag === "--config" && value !== undefined) overlays.push(value);
+
+			index++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return { mode, safe, overlays };
 }

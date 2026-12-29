@@ -30,6 +30,18 @@ import rootSearchRefusedTemplate from "../prompts/tools/root-search-refused.md" 
 import { type InternalUrlFilesystem, joinUrlPath, UrlFsError } from "../internal-urls/url-filesystem";
 import { ToolAbortError } from "./tool-errors";
 import { ToolError } from "./tool-errors";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first,
+	firstAsync,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
 
@@ -198,9 +210,12 @@ export function parseTailCount(sel: string): number | null {
 
 /** Return `true` when `lineNumber` (1-indexed) falls in any of the supplied ranges. */
 export function isLineInRanges(lineNumber: number, ranges: readonly LineRange[]): boolean {
-	for (const range of ranges) {
-		if (lineNumber < range.startLine) continue;
-		if (range.endLine === undefined || lineNumber <= range.endLine) return true;
+	{
+		const walked = first(ranges, (range): Returned<boolean> | undefined => {
+			if (lineNumber < range.startLine) return;
+			if (range.endLine === undefined || lineNumber <= range.endLine) return returning(true);
+		});
+		if (walked) return walked.value;
 	}
 	return false;
 }
@@ -409,17 +424,21 @@ export async function confineToWorkspace(filePath: string, cwd: string): Promise
 	// lexical check above, so they cannot climb back out.
 	let ancestor = path.dirname(resolved);
 	const tail: string[] = [path.basename(resolved)];
-	for (;;) {
-		const real = await tryRealpath(ancestor);
-		if (real) {
-			return isUnderRootLexical(path.join(real, ...tail.reverse()), realRoot) ? resolved : null;
-		}
-		const parent = path.dirname(ancestor);
-		// Ran past the root without finding anything real: the workspace itself
-		// resolved above, so this cannot happen unless it vanished mid-check.
-		if (parent === ancestor || !isUnderRootLexical(ancestor, root)) return null;
-		tail.push(path.basename(ancestor));
-		ancestor = parent;
+	{
+		return (
+			await unfoldAsync(async (): Promise<Returned<string | null> | undefined> => {
+				const real = await tryRealpath(ancestor);
+				if (real) {
+					return returning(isUnderRootLexical(path.join(real, ...tail.reverse()), realRoot) ? resolved : null);
+				}
+				const parent = path.dirname(ancestor);
+				// Ran past the root without finding anything real: the workspace itself
+				// resolved above, so this cannot happen unless it vanished mid-check.
+				if (parent === ancestor || !isUnderRootLexical(ancestor, root)) return returning(null);
+				tail.push(path.basename(ancestor));
+				ancestor = parent;
+			})
+		).value;
 	}
 }
 
@@ -483,22 +502,26 @@ export async function resolveSyscallTarget(filePath: string, followFinal: boolea
 	// re-applying them lexically matches what the kernel would have done.
 	const tail: string[] = [path.basename(target)];
 	let ancestor = path.dirname(target);
-	for (;;) {
-		const real = await tryRealpathAsync(ancestor);
-		if (real !== null) return path.join(real, ...tail.reverse());
-		// This component is about to be re-applied lexically without a resolved
-		// ancestor vouching for it, which is exactly the escape being closed — so it
-		// has to prove itself. `realpath` fails here for a component that does not
-		// exist yet AND for one inside a directory the caller may not search (the
-		// usual shape when a sandbox hides a denied path), and the second still
-		// permits `lstat`.
-		if (!(await isProvenNotSymlink(ancestor))) return null;
-		const parent = path.dirname(ancestor);
-		// Ran past the filesystem root: `realpath("/")` cannot fail, so only a
-		// filesystem disappearing mid-walk gets here.
-		if (parent === ancestor) return null;
-		tail.push(path.basename(ancestor));
-		ancestor = parent;
+	{
+		return (
+			await unfoldAsync(async (): Promise<Returned<string | null> | undefined> => {
+				const real = await tryRealpathAsync(ancestor);
+				if (real !== null) return returning(path.join(real, ...tail.reverse()));
+				// This component is about to be re-applied lexically without a resolved
+				// ancestor vouching for it, which is exactly the escape being closed — so it
+				// has to prove itself. `realpath` fails here for a component that does not
+				// exist yet AND for one inside a directory the caller may not search (the
+				// usual shape when a sandbox hides a denied path), and the second still
+				// permits `lstat`.
+				if (!(await isProvenNotSymlink(ancestor))) return returning(null);
+				const parent = path.dirname(ancestor);
+				// Ran past the filesystem root: `realpath("/")` cannot fail, so only a
+				// filesystem disappearing mid-walk gets here.
+				if (parent === ancestor) return returning(null);
+				tail.push(path.basename(ancestor));
+				ancestor = parent;
+			})
+		).value;
 	}
 }
 
@@ -568,13 +591,13 @@ export function stripOuterDoubleQuotes(input: string): string {
  */
 export function assertNotFilesystemRoot(searchPaths: Iterable<string>): void {
 	const router = InternalUrlRouter.instance();
-	for (const searchPath of searchPaths) {
-		if (router.canHandle(searchPath)) continue;
+	each(searchPaths, searchPath => {
+		if (router.canHandle(searchPath)) return;
 		const resolved = path.resolve(searchPath);
 		if (path.dirname(resolved) === resolved) {
 			throw new ToolError(prompt.render(rootSearchRefusedTemplate, { root: resolved }));
 		}
-	}
+	});
 }
 
 /** Search root for a parsed base path: a registered internal URL as spelled (single-slash alias normalized), else {@link resolveToCwd}. */
@@ -855,10 +878,14 @@ export async function splitMixedUrlPathList(
 	}
 	const parts = await tryDelimitedPathSplit(normalizedEntry, cwd, parseSearchPath, "semicolon", "none");
 	if (!parts) return null;
-	for (const part of parts) {
-		if (isUrl(part)) continue;
-		const partPath = splitPathAndSel(part).path;
-		if (hasGlobPathChars(partPath) || (await probeLiteralPathExists(partPath, cwd)) !== "exists") return null;
+	{
+		const walked1 = await firstAsync(parts, async (part): Promise<Returned<string[] | null> | undefined> => {
+			if (isUrl(part)) return;
+			const partPath = splitPathAndSel(part).path;
+			if (hasGlobPathChars(partPath) || (await probeLiteralPathExists(partPath, cwd)) !== "exists")
+				return returning(null);
+		});
+		if (walked1) return walked1.value;
 	}
 	return parts;
 }
@@ -874,12 +901,12 @@ export async function expandDelimitedPathEntries(
 	} = {},
 ): Promise<string[]> {
 	const expanded: string[] = [];
-	for (const entry of entries) {
+	await eachAsync(entries, async entry => {
 		const normalizedEntry = normalizePathLikeInput(entry);
 		const split = await splitDelimitedPathEntry(normalizedEntry, cwd, options);
 		if (split) expanded.push(...split);
 		else expanded.push(normalizedEntry);
-	}
+	});
 	return expanded;
 }
 
@@ -925,8 +952,22 @@ export interface ResolvedMultiFindPattern {
 }
 /** Index of the first segment at or after `from` holding glob metacharacters; -1 when none does. */
 function firstGlobSegment(segments: readonly string[], from = 0): number {
-	for (let i = from; i < segments.length; i++) {
-		if (hasGlobPathChars(segments[i])) return i;
+	{
+		let cursor = from;
+		const spin = (i: number, budget: number): Returned<number> | Break | undefined => {
+			if (!(i < segments.length)) return BREAK;
+			if (hasGlobPathChars(segments[i])) return returning(i);
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		{
+			const walked2 = unfold(() => spin(cursor, 64));
+			if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
+		}
 	}
 	return -1;
 }
@@ -1091,18 +1132,27 @@ function pathComparisonKey(component: string): string {
 function findCommonBasePath(paths: string[]): string {
 	if (paths.length === 0) return ".";
 	let commonParts = path.resolve(paths[0]).split(path.sep);
-	for (const candidatePath of paths.slice(1)) {
+	each(paths.slice(1), candidatePath => {
 		const candidateParts = path.resolve(candidatePath).split(path.sep);
 		let sharedCount = 0;
 		const maxShared = Math.min(commonParts.length, candidateParts.length);
-		while (
-			sharedCount < maxShared &&
-			pathComparisonKey(commonParts[sharedCount]!) === pathComparisonKey(candidateParts[sharedCount]!)
-		) {
-			sharedCount += 1;
+		{
+			const spin2 = (budget2: number): Break | undefined => {
+				if (
+					!(
+						sharedCount < maxShared &&
+						pathComparisonKey(commonParts[sharedCount]!) === pathComparisonKey(candidateParts[sharedCount]!)
+					)
+				)
+					return BREAK;
+				sharedCount += 1;
+
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
 		}
 		commonParts = commonParts.slice(0, sharedCount);
-	}
+	});
 	if (commonParts.length === 0) {
 		return path.parse(path.resolve(paths[0])).root;
 	}
@@ -1303,10 +1353,10 @@ export async function partitionExistingPaths(
 	);
 	const valid: string[] = [];
 	const missing: string[] = [];
-	for (const entry of settled) {
+	each(settled, entry => {
 		if (entry.exists) valid.push(entry.item);
 		else missing.push(entry.item);
-	}
+	});
 	return { valid, missing };
 }
 
@@ -1322,17 +1372,16 @@ function* readPathCandidates(resolved: string): Generator<string> {
 	const shellEscapedVariant = tryShellEscapedPath(resolved);
 	const baseCandidates = shellEscapedVariant !== resolved ? [resolved, shellEscapedVariant] : [resolved];
 	yield* baseCandidates;
-	for (const baseCandidate of baseCandidates) {
-		const amPmVariant = tryMacOSScreenshotPath(baseCandidate);
-		if (amPmVariant !== baseCandidate) yield amPmVariant;
+	yield* baseCandidates.flatMap(baseCandidate => {
 		const nfdVariant = tryNFDVariant(baseCandidate);
-		if (nfdVariant !== baseCandidate) yield nfdVariant;
-		const curlyVariant = tryCurlyQuoteVariant(baseCandidate);
-		if (curlyVariant !== baseCandidate) yield curlyVariant;
-		// French macOS screenshots ("Capture d'écran") need both.
-		const nfdCurlyVariant = tryCurlyQuoteVariant(nfdVariant);
-		if (nfdCurlyVariant !== baseCandidate) yield nfdCurlyVariant;
-	}
+		return [
+			tryMacOSScreenshotPath(baseCandidate),
+			nfdVariant,
+			tryCurlyQuoteVariant(baseCandidate),
+			// French macOS screenshots ("Capture d'écran") need both.
+			tryCurlyQuoteVariant(nfdVariant),
+		].filter(variant => variant !== baseCandidate);
+	});
 }
 
 /**
@@ -1345,8 +1394,14 @@ function* readPathCandidates(resolved: string): Generator<string> {
  */
 export async function resolveReadPath(filePath: string, cwd: string): Promise<string> {
 	const resolved = resolveToCwd(filePath, cwd);
-	for (const candidate of readPathCandidates(resolved)) {
-		if (await fileExists(candidate)) return candidate;
+	{
+		const walked3 = await firstAsync(
+			readPathCandidates(resolved),
+			async (candidate): Promise<Returned<string> | undefined> => {
+				if (await fileExists(candidate)) return returning(candidate);
+			},
+		);
+		if (walked3) return walked3.value;
 	}
 	return resolved;
 }
@@ -1354,8 +1409,11 @@ export async function resolveReadPath(filePath: string, cwd: string): Promise<st
 /** {@link resolveReadPath} for {@link probeLiteralPathExistsSync}; blocks the event loop on every probe. */
 function resolveReadPathSync(filePath: string, cwd: string): string {
 	const resolved = resolveToCwd(filePath, cwd);
-	for (const candidate of readPathCandidates(resolved)) {
-		if (fileExistsSync(candidate)) return candidate;
+	{
+		const walked4 = first(readPathCandidates(resolved), (candidate): Returned<string> | undefined => {
+			if (fileExistsSync(candidate)) return returning(candidate);
+		});
+		if (walked4) return walked4.value;
 	}
 	return resolved;
 }
@@ -1515,7 +1573,7 @@ export async function resolveToolSearchScope(opts: ToolScopeOptions): Promise<To
 	const urlFiles = new Map<string, string>();
 	/** The distinct files behind each URL name. */
 	const filesByName = new Map<string, Set<string>>();
-	for (const rawPath of rawPaths) {
+	await eachAsync(rawPaths, async rawPath => {
 		let externalUrl = strictExternalUrlRe.test(rawPath);
 		if (!externalUrl && isReadableUrlPath(rawPath) && !hasGlobPathChars(rawPath)) {
 			// Fuzzy spelling the read parser accepts (`www.host/…`, collapsed
@@ -1535,7 +1593,7 @@ export async function resolveToolSearchScope(opts: ToolScopeOptions): Promise<To
 			const fetched = urlFiles.get(rawPath);
 			if (fetched !== undefined) {
 				resolvedPathInputs.push(fetched);
-				continue;
+				return;
 			}
 			const resolved = await opts.resolveExternalUrl?.(rawPath);
 			if (resolved) {
@@ -1544,7 +1602,7 @@ export async function resolveToolSearchScope(opts: ToolScopeOptions): Promise<To
 				const files = filesByName.get(resolved.name);
 				if (files) files.add(resolved.sourcePath);
 				else filesByName.set(resolved.name, new Set([resolved.sourcePath]));
-				continue;
+				return;
 			}
 			// Resolver missing or declined (e.g. ftp/ws/wss): fail explicitly
 			// instead of letting the local-path fallthrough surface a confusing
@@ -1556,7 +1614,7 @@ export async function resolveToolSearchScope(opts: ToolScopeOptions): Promise<To
 		const internalUrl = internalRouter.normalize(rawPath);
 		if (!internalRouter.canHandle(internalUrl)) {
 			resolvedPathInputs.push(rawPath);
-			continue;
+			return;
 		}
 		if (opts.fileWritableOnly && !internalRouter.fileWritable(internalUrl)) {
 			throw new ToolError(
@@ -1564,20 +1622,20 @@ export async function resolveToolSearchScope(opts: ToolScopeOptions): Promise<To
 			);
 		}
 		resolvedPathInputs.push(internalUrl);
-	}
+	});
 
 	const pageNames = new Map<string, string>();
-	for (const [urlName, files] of filesByName) {
+	each(filesByName, ([urlName, files]) => {
 		let position = 0;
-		for (const file of files) {
+		each(files, file => {
 			position++;
 			// Names leave out the query, so pages that differ only there are told apart by their order in the list.
 			const name = files.size > 1 ? `${urlName} [${position} of ${files.size}]` : urlName;
 			// URLs that redirect to one page share its file, and its matches carry every name.
 			const sharedWith = pageNames.get(file);
 			pageNames.set(file, sharedWith === undefined ? name : `${sharedWith}, ${name}`);
-		}
-	}
+		});
+	});
 
 	let missingPaths: string[] = [];
 	let effectivePaths = resolvedPathInputs;

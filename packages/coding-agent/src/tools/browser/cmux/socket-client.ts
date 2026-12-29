@@ -4,6 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { errorMessage, isRecord, tryParseJson } from "@oh-my-pi/pi-utils";
 import { ToolError } from "../../tool-errors";
+import { BREAK, each, returning, unfold, drain } from "@oh-my-pi/pi-continuum/unfold";
 
 const DEFAULT_CONNECT_TIMEOUT_MS = 10_000;
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
@@ -120,7 +121,9 @@ export class CmuxSocketClient {
 			if (this.#activeJob === job && this.#connected) {
 				// A late reply cannot be matched to a subsequent request on this serial socket.
 				this.#dropSocket();
-				for (const waiter of this.#lineWaiters.splice(0)) waiter.reject(signal?.reason);
+				each(this.#lineWaiters.splice(0), waiter => {
+					waiter.reject(signal?.reason);
+				});
 			}
 			reject(signal?.reason);
 		};
@@ -258,27 +261,27 @@ export class CmuxSocketClient {
 	#pump(): void {
 		if (this.#pumping) return;
 		this.#pumping = true;
-		void (async () => {
-			try {
-				while (this.#queue.length > 0 && !this.#disposed) {
-					const job = this.#queue.shift()!;
-					this.#activeJob = job;
-					try {
-						await this.connect();
-						job.signal?.throwIfAborted();
-						const request = JSON.stringify({ id: randomUUID(), method: job.method, params: job.params });
-						job.resolve(parseResponse(await this.#sendLine(request, job.timeoutMs)));
-					} catch (err) {
-						job.reject(err instanceof Error ? err : new ToolError(String(err)));
-					} finally {
-						if (this.#activeJob === job) this.#activeJob = null;
-					}
+		void drain(
+			() => this.#queue.length > 0 && !this.#disposed,
+			async () => {
+				const job = this.#queue.shift()!;
+				this.#activeJob = job;
+				try {
+					await this.connect();
+					job.signal?.throwIfAborted();
+					const request = JSON.stringify({ id: randomUUID(), method: job.method, params: job.params });
+					job.resolve(parseResponse(await this.#sendLine(request, job.timeoutMs)));
+				} catch (err) {
+					job.reject(err instanceof Error ? err : new ToolError(String(err)));
+				} finally {
+					if (this.#activeJob === job) this.#activeJob = null;
 				}
-			} finally {
+			},
+			() => {
 				this.#pumping = false;
 				if (this.#queue.length > 0 && !this.#disposed) this.#pump();
-			}
-		})();
+			},
+		);
 	}
 
 	#sendLine(line: string, timeoutMs: number): Promise<string> {
@@ -315,12 +318,16 @@ export class CmuxSocketClient {
 	}
 
 	#drainLines(): void {
-		while (this.#lineWaiters.length > 0) {
-			const newlineIndex = this.#buffer.indexOf("\n");
-			if (newlineIndex < 0) return;
-			const line = this.#buffer.slice(0, newlineIndex);
-			this.#buffer = this.#buffer.slice(newlineIndex + 1);
-			this.#lineWaiters.shift()!.resolve(line.endsWith("\r") ? line.slice(0, -1) : line);
+		{
+			const walked = unfold(() => {
+				if (!(this.#lineWaiters.length > 0)) return BREAK;
+				const newlineIndex = this.#buffer.indexOf("\n");
+				if (newlineIndex < 0) return returning(undefined);
+				const line = this.#buffer.slice(0, newlineIndex);
+				this.#buffer = this.#buffer.slice(newlineIndex + 1);
+				this.#lineWaiters.shift()!.resolve(line.endsWith("\r") ? line.slice(0, -1) : line);
+			});
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 	}
 
@@ -338,9 +345,13 @@ export class CmuxSocketClient {
 	}
 
 	#rejectAll(err: ToolError): void {
-		for (const waiter of this.#lineWaiters.splice(0)) waiter.reject(err);
+		each(this.#lineWaiters.splice(0), waiter => {
+			waiter.reject(err);
+		});
 		this.#activeJob?.reject(err);
 		this.#activeJob = null;
-		for (const job of this.#queue.splice(0)) job.reject(err);
+		each(this.#queue.splice(0), job => {
+			job.reject(err);
+		});
 	}
 }

@@ -10,6 +10,7 @@ import { CHROMIUM_INSTALL_HINT, chromiumAvailability, NO_CHROME_FOR_TESTING_BUIL
 import type { BrowserHandle } from "./browser/registry";
 import type { ScreenshotResult } from "./browser/tab-protocol";
 import { ToolAbortError, ToolError } from "./tool-errors";
+import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const PDF_IMAGE_MEMBER_RE = /^(.*\.pdf):(.*)$/i;
 const PDF_PAGE_MEMBER_RE = /^(?:p|page[-_]?)(\d+)(?:[-_].*)?\.png$/i;
@@ -93,9 +94,12 @@ interface PdfRasterizer {
 
 /** Looked up fresh on each render, so one installed after a failed render is used on the retry. */
 function findPdfRasterizer(): PdfRasterizer | undefined {
-	for (const name of ["pdftoppm", "mutool"] as const) {
-		const binary = $which(name, { cache: WhichCachePolicy.Fresh });
-		if (binary) return { name, binary };
+	{
+		const walked = first(["pdftoppm", "mutool"] as const, (name): Returned<PdfRasterizer | undefined> | undefined => {
+			const binary = $which(name, { cache: WhichCachePolicy.Fresh });
+			if (binary) return returning({ name, binary });
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }

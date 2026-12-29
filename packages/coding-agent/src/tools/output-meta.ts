@@ -36,6 +36,15 @@ import {
 	cfgToolsArtifactTailLines,
 	cfgToolsOutputMaxColumns,
 } from "./settings";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** The sink's middle-elision marker line (`formatMiddleElisionMarker`): head lines above it, tail lines below. */
 const MIDDLE_ELISION_MARKER = /^\[…\d+(?:ln|B) elided…\]$/;
@@ -434,11 +443,22 @@ function appendOutputNotice(content: UserContentBlock[], meta: OutputMeta | unde
 	if (!notice) return content;
 
 	const result = [...content];
-	for (let i = result.length - 1; i >= 0; i--) {
-		const item = result[i];
-		if (item.type === "text") {
-			result[i] = { ...item, text: item.text + notice };
-			return result;
+	{
+		let i = result.length - 1;
+		const spin = (budget: number): Returned<UserContentBlock[]> | Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			const item = result[i];
+			if (item.type === "text") {
+				result[i] = { ...item, text: item.text + notice };
+				return returning(result);
+			}
+
+			i--;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 	}
 
@@ -473,20 +493,36 @@ export function creditOutputRows(
  */
 function linesKeptByShaping(own: readonly string[], shown: readonly string[]): boolean[] {
 	const index = new Map<string, number>();
-	for (const [i, line] of own.entries()) index.set(line, index.has(line) ? -1 : i);
+	each(own.entries(), ([i, line]) => {
+		index.set(line, index.has(line) ? -1 : i);
+	});
 	const kept = own.map(() => false);
-	for (const [j, line] of shown.entries()) {
+	each(shown.entries(), ([j, line]) => {
 		const i = index.get(line) ?? -1;
-		if (i < 0 || kept[i]) continue;
+		if (i < 0 || kept[i]) return;
 		let up = 0;
-		while (up < i && up < j && own[i - up - 1] === shown[j - up - 1]) up++;
+		{
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(up < i && up < j && own[i - up - 1] === shown[j - up - 1])) return BREAK;
+				up++;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
+		}
 		let down = 0;
-		while (i + down + 1 < own.length && own[i + down + 1] === shown[j + down + 1]) down++;
+		{
+			const spin3 = (budget3: number): Break | undefined => {
+				if (!(i + down + 1 < own.length && own[i + down + 1] === shown[j + down + 1])) return BREAK;
+				down++;
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			};
+			unfold(() => spin3(64));
+		}
 		const above = shown[j - up - 1];
 		const below = shown[j + down + 1];
-		if ((above && index.has(above)) || (below && index.has(below))) continue;
+		if ((above && index.has(above)) || (below && index.has(below))) return;
 		kept.fill(true, i - up, i + down + 1);
-	}
+	});
 	return kept;
 }
 
@@ -596,12 +632,12 @@ async function spillLargeResultToArtifact(
 	// Measure total text content. `totalLength` is the UTF-16 length of the "\n"-joined text.
 	const textParts: string[] = [];
 	let totalLength = -1;
-	for (const block of result.content) {
+	each(result.content, block => {
 		if (block.type === "text" && block.text) {
 			textParts.push(block.text);
 			totalLength += block.text.length + 1;
 		}
-	}
+	});
 	if (textParts.length === 0) return result;
 
 	// UTF-8 takes 1–3 bytes per UTF-16 code unit (a surrogate pair is 4 bytes for 2 units), so
@@ -610,7 +646,9 @@ async function spillLargeResultToArtifact(
 	if (totalLength * 3 <= threshold) return result;
 	if (totalLength <= threshold) {
 		let totalBytes = textParts.length - 1;
-		for (const part of textParts) totalBytes += Buffer.byteLength(part, "utf-8");
+		each(textParts, part => {
+			totalBytes += Buffer.byteLength(part, "utf-8");
+		});
 		if (totalBytes <= threshold) return result;
 	}
 	const joined = textParts.length === 1 ? textParts[0] : textParts.join("\n");
@@ -654,11 +692,11 @@ async function spillLargeResultToArtifact(
 
 	// Replace text blocks with single truncated block, keep non-text media blocks
 	const newContent: UserContentBlock[] = [];
-	for (const block of result.content) {
+	each(result.content, block => {
 		if (block.type !== "text") {
 			newContent.push(block);
 		}
-	}
+	});
 	newContent.push({ type: "text", text: truncated.content });
 
 	// Build truncation meta
@@ -672,9 +710,23 @@ async function spillLargeResultToArtifact(
 		const cut = truncated.content.split("\n");
 		// A byte window can shorten the line on either side of the gap.
 		let head = 0;
-		while (head < maxHead && own[head] === cut[head]) head++;
+		{
+			const spin4 = (budget4: number): Break | undefined => {
+				if (!(head < maxHead && own[head] === cut[head])) return BREAK;
+				head++;
+				return budget4 === 0 ? undefined : spin4(budget4 - 1);
+			};
+			unfold(() => spin4(64));
+		}
 		let tail = 0;
-		while (tail < maxTail && own.at(-1 - tail) === cut.at(-1 - tail)) tail++;
+		{
+			const spin5 = (budget5: number): Break | undefined => {
+				if (!(tail < maxTail && own.at(-1 - tail) === cut.at(-1 - tail))) return BREAK;
+				tail++;
+				return budget5 === 0 ? undefined : spin5(budget5 - 1);
+			};
+			unfold(() => spin5(64));
+		}
 		onCut(own.map((_, i) => i < head || i >= own.length - tail));
 	}
 	let truncationMeta: TruncationMeta;
@@ -740,22 +792,22 @@ async function spillLargeResultToArtifact(
 		Array.isArray(newDetails.rawContent)
 	) {
 		const structuredContent: unknown[] = [];
-		for (const block of newDetails.rawContent) {
+		each(newDetails.rawContent, block => {
 			if (!isRecord(block)) {
 				structuredContent.push(block);
-				continue;
+				return;
 			}
 			// Text and image payloads live in the artifact / result content.
-			if (block.type === "text" || block.type === "image") continue;
+			if (block.type === "text" || block.type === "image") return;
 			// Resource text is folded into the artifact; keep the rest of the resource.
 			if (block.type === "resource" && isRecord(block.resource) && "text" in block.resource) {
 				const resource = { ...block.resource };
 				delete resource.text;
 				structuredContent.push({ ...block, resource });
-				continue;
+				return;
 			}
 			structuredContent.push(block);
-		}
+		});
 		if (structuredContent.length > 0) {
 			newDetails.rawContent = structuredContent;
 		} else {
@@ -862,8 +914,11 @@ export function isAgentCall(
 ): boolean {
 	const calls = context.toolCall?.toolCalls;
 	if (!calls) return false;
-	for (const call of calls) {
-		if (call.id === toolCallId) return call.name === tool.name || call.name === tool.customWireName;
+	{
+		const walked1 = firstKernel(calls, (call): Returned<boolean> | undefined => {
+			if (call.id === toolCallId) return returning(call.name === tool.name || call.name === tool.customWireName);
+		});
+		if (walked1) return walked1.value;
 	}
 	return false;
 }

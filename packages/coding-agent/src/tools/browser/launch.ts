@@ -59,6 +59,7 @@ import {
 	killTreeOnce,
 	probeCdpResponse,
 } from "./attach";
+import { type Returned, each, eachAsync, firstAsync, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 export const DEFAULT_VIEWPORT = { width: 1365, height: 768, deviceScaleFactor: 1.25 };
 
@@ -428,12 +429,19 @@ export async function ensureChromiumExecutable(): Promise<string | undefined> {
 
 	// Another session may delete the managed build this one resolved after taking up its replacement:
 	// resolve the replacement, once, so a path that stays missing cannot loop.
-	for (let attempt = 0; ; attempt++) {
-		const executablePath = await resolveManagedOrFallbackChromium(preferManagedChromium);
-		if (executablePath === undefined || attempt > 0 || (await Bun.file(executablePath).exists())) {
-			return executablePath;
-		}
-		chromiumExecutablePromise = undefined;
+	{
+		let attempt = 0;
+		return (
+			await unfoldAsync(async (): Promise<Returned<string | undefined> | undefined> => {
+				const executablePath = await resolveManagedOrFallbackChromium(preferManagedChromium);
+				if (executablePath === undefined || attempt > 0 || (await Bun.file(executablePath).exists())) {
+					return returning(executablePath);
+				}
+				chromiumExecutablePromise = undefined;
+
+				attempt++;
+			})
+		).value;
 	}
 }
 
@@ -622,16 +630,16 @@ function managedExecutable({ browsers, cacheDir, platform }: ManagedChromium, bu
  * behind. A build still running (another omp session's browser) stays until a later launch finds it idle.
  */
 async function pruneChromeBuilds(managed: ManagedChromium, current: string): Promise<void> {
-	for (const buildId of managed.installed) {
-		if (compareVersions(buildId, current) >= 0) continue;
+	await eachAsync(managed.installed, async buildId => {
+		if (compareVersions(buildId, current) >= 0) return;
 		// The OS reports a running executable by its resolved path; a symlink in the cache path would hide it.
 		let executable: string;
 		try {
 			executable = await fs.promises.realpath(managedExecutable(managed, buildId));
 		} catch {
-			continue;
+			return;
 		}
-		if (Process.fromPath(executable).length > 0) continue;
+		if (Process.fromPath(executable).length > 0) return;
 		const dir = path.join(managed.cacheDir, "chrome", `${managed.platform}-${buildId}`);
 		// Moving the build out first deletes it whole or not at all: Windows refuses to move a directory whose
 		// executable runs, where a recursive delete would strip the files a running browser loads later.
@@ -640,22 +648,22 @@ async function pruneChromeBuilds(managed: ManagedChromium, current: string): Pro
 			await fs.promises.rename(dir, doomed);
 		} catch (err) {
 			logger.debug("Outdated Chrome for Testing build still in use", { dir, error: toError(err).message });
-			continue;
+			return;
 		}
 		try {
 			await fs.promises.rm(doomed, { recursive: true, force: true });
 		} catch (err) {
 			logger.debug("Could not remove an outdated Chrome for Testing build", { doomed, error: toError(err).message });
 		}
-	}
+	});
 	let entries: fs.Dirent[];
 	try {
 		entries = await fs.promises.readdir(managed.cacheDir, { withFileTypes: true });
 	} catch {
 		return;
 	}
-	for (const entry of entries) {
-		if (!entry.name.startsWith(".browser-")) continue;
+	await eachAsync(entries, async entry => {
+		if (!entry.name.startsWith(".browser-")) return;
 		const staging = path.join(managed.cacheDir, entry.name);
 		// A partial download waits for the next install to resume it, unless it has been abandoned.
 		const staleAfter = entry.name.startsWith(managed.browsers.PARTIAL_BROWSER_DOWNLOAD_PREFIX)
@@ -663,12 +671,12 @@ async function pruneChromeBuilds(managed: ManagedChromium, current: string): Pro
 			: STALE_BROWSER_STAGING_MS;
 		try {
 			const { mtimeMs } = await fs.promises.stat(staging);
-			if (Date.now() - mtimeMs < staleAfter) continue;
+			if (Date.now() - mtimeMs < staleAfter) return;
 			await fs.promises.rm(staging, { recursive: true, force: true });
 		} catch (err) {
 			logger.debug("Could not remove stale browser download staging", { staging, error: toError(err).message });
 		}
-	}
+	});
 }
 
 /**
@@ -730,34 +738,43 @@ async function resolveManagedChromium(): Promise<string | undefined> {
 	const { browsers, platform, cacheDir } = managed;
 	// Tests install the build the bundled puppeteer-core pins, without reading the release feed.
 	const builds = isBunTestRuntime() ? [managed.pinned] : await targetBuilds(managed);
-	for (const [index, buildId] of builds.entries()) {
-		logger.warn("Downloading Chromium for puppeteer (first browser use)", { buildId, platform, cacheDir });
-		try {
-			await withDownload("Chromium", tracker =>
-				browsers.install({
-					buildId,
-					cacheDir,
-					platform,
-					downloadProgressCallback: ({ downloadedBytes, totalBytes }) => {
-						if (totalBytes <= 0) {
-							tracker.update({ loaded: downloadedBytes });
-							return;
-						}
-						// The archive is unpacked after the last byte arrives.
-						tracker.update(
-							downloadedBytes >= totalBytes
-								? { loaded: downloadedBytes, total: totalBytes, detail: "extracting" }
-								: { loaded: downloadedBytes, total: totalBytes },
-						);
-					},
-				}),
-			);
-		} catch (err) {
-			if (index === builds.length - 1) throw err;
-			logger.warn("Chromium download failed; trying the pinned build", { buildId, error: toError(err).message });
-			continue;
-		}
-		return managedExecutable(managed, buildId);
+	{
+		const walked = await firstAsync(
+			builds.entries(),
+			async ([index, buildId]): Promise<Returned<string | undefined> | undefined> => {
+				logger.warn("Downloading Chromium for puppeteer (first browser use)", { buildId, platform, cacheDir });
+				try {
+					await withDownload("Chromium", tracker =>
+						browsers.install({
+							buildId,
+							cacheDir,
+							platform,
+							downloadProgressCallback: ({ downloadedBytes, totalBytes }) => {
+								if (totalBytes <= 0) {
+									tracker.update({ loaded: downloadedBytes });
+									return;
+								}
+								// The archive is unpacked after the last byte arrives.
+								tracker.update(
+									downloadedBytes >= totalBytes
+										? { loaded: downloadedBytes, total: totalBytes, detail: "extracting" }
+										: { loaded: downloadedBytes, total: totalBytes },
+								);
+							},
+						}),
+					);
+				} catch (err) {
+					if (index === builds.length - 1) throw err;
+					logger.warn("Chromium download failed; trying the pinned build", {
+						buildId,
+						error: toError(err).message,
+					});
+					return;
+				}
+				return returning(managedExecutable(managed, buildId));
+			},
+		);
+		if (walked) return walked.value;
 	}
 	throw new Error("No Chromium build to install");
 }
@@ -875,7 +892,7 @@ function systemChromiumCandidates(
 	const candidates: string[] = [];
 	switch (platform) {
 		case "darwin": {
-			for (const root of ["/Applications", path.join(home, "Applications")]) {
+			each(["/Applications", path.join(home, "Applications")], root => {
 				candidates.push(
 					path.join(root, "Google Chrome.app/Contents/MacOS/Google Chrome"),
 					path.join(root, "Google Chrome Beta.app/Contents/MacOS/Google Chrome Beta"),
@@ -884,15 +901,15 @@ function systemChromiumCandidates(
 					path.join(root, "Chromium.app/Contents/MacOS/Chromium"),
 					path.join(root, "Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
 				);
-			}
+			});
 			break;
 		}
 		case "linux": {
 			const names = ["google-chrome-stable", "google-chrome", "chromium", "chromium-browser", "chrome"];
-			for (const name of names) {
+			each(names, name => {
 				const found = which(name);
 				if (found) candidates.push(found);
-			}
+			});
 			candidates.push(
 				"/usr/bin/google-chrome-stable",
 				"/usr/bin/google-chrome",
@@ -909,10 +926,10 @@ function systemChromiumCandidates(
 			if (onNixos) {
 				candidates.push(path.join(home, ".nix-profile/bin/chromium"), "/run/current-system/sw/bin/chromium");
 			}
-			for (const name of ["ungoogled-chromium", "ungoogled-chromium-browser"]) {
+			each(["ungoogled-chromium", "ungoogled-chromium-browser"], name => {
 				const found = which(name);
 				if (found) candidates.push(found);
-			}
+			});
 			candidates.push(
 				// Ungoogled Chromium. Distro and AUR packages that keep the plain
 				// `chromium` name are already covered above; these are the paths
@@ -946,14 +963,20 @@ function systemChromiumCandidates(
 async function resolveSystemChromium(): Promise<string | undefined> {
 	if (resolvedChromium !== undefined) return resolvedChromium;
 	const seen = new Set<string>();
-	for (const candidate of systemChromiumCandidates()) {
-		if (!candidate || seen.has(candidate)) continue;
-		seen.add(candidate);
-		if (await isChromiumExecutable(candidate)) {
-			resolvedChromium = candidate;
-			logger.debug("Using system Chrome/Chromium", { path: candidate });
-			return candidate;
-		}
+	{
+		const walked1 = await firstAsync(
+			systemChromiumCandidates(),
+			async (candidate): Promise<Returned<string | undefined> | undefined> => {
+				if (!candidate || seen.has(candidate)) return;
+				seen.add(candidate);
+				if (await isChromiumExecutable(candidate)) {
+					resolvedChromium = candidate;
+					logger.debug("Using system Chrome/Chromium", { path: candidate });
+					return returning(candidate);
+				}
+			},
+		);
+		if (walked1) return walked1.value;
 	}
 	return undefined;
 }
@@ -1052,9 +1075,9 @@ export async function launchHeadlessBrowser(opts: LaunchHeadlessOptions): Promis
 		headless: opts.headless,
 		insecure: opts.insecure,
 	});
-	for (const arg of opts.args ?? []) {
+	each(opts.args ?? [], arg => {
 		if (!launchArgs.includes(arg)) launchArgs.push(arg);
-	}
+	});
 	// Own the Chromium profile directory instead of letting puppeteer-core create
 	// (and delete) a temporary one. Passing `--user-data-dir` makes puppeteer
 	// treat the profile as non-temporary, so `ChromeLauncher.cleanUserDataDir`
@@ -1153,14 +1176,18 @@ export async function closeLaunchedBrowser({
  */
 async function activePortEndpoint(file: BunFile, stale: string | undefined): Promise<string> {
 	const deadline = Date.now() + DEVTOOLS_ACTIVE_PORT_TIMEOUT_MS;
-	for (;;) {
-		const published = await readActivePort(file);
-		if (published !== undefined && published !== stale) {
-			const [port, browserPath] = published.split("\n");
-			if (port && browserPath) return `ws://127.0.0.1:${port}${browserPath}`;
-		}
-		if (Date.now() >= deadline) throw new Error(`Chromium did not publish its DevTools port in ${file.name}`);
-		await Bun.sleep(50);
+	{
+		return (
+			await unfoldAsync(async (): Promise<Returned<string> | undefined> => {
+				const published = await readActivePort(file);
+				if (published !== undefined && published !== stale) {
+					const [port, browserPath] = published.split("\n");
+					if (port && browserPath) return returning(`ws://127.0.0.1:${port}${browserPath}`);
+				}
+				if (Date.now() >= deadline) throw new Error(`Chromium did not publish its DevTools port in ${file.name}`);
+				await Bun.sleep(50);
+			})
+		).value;
 	}
 }
 
@@ -1582,15 +1609,14 @@ async function configureUserAgentTargets(
 	}
 
 	if (state.stealthSource) {
-		for (const target of browser.targets()) {
-			if ((target.type() as string) !== "iframe") continue;
+		const source = state.stealthSource;
+		await eachAsync(browser.targets(), async target => {
+			if ((target.type() as string) !== "iframe") return;
 			const session = await target.createCDPSession().catch(() => undefined);
-			if (!session) continue;
-			await session
-				.send("Page.addScriptToEvaluateOnNewDocument", { source: state.stealthSource })
-				.catch(() => undefined);
+			if (!session) return;
+			await session.send("Page.addScriptToEvaluateOnNewDocument", { source }).catch(() => undefined);
 			await session.detach().catch(() => undefined);
-		}
+		});
 	}
 	const targets = browser.targets().filter(targetSupportsUserAgentOverride);
 	await Promise.all(

@@ -29,15 +29,16 @@ import type { GitlabInput, GlDiscussionApi, GlMrApi, GlNoteApi } from "./gl-type
 import { formatMrDiscussionsList, isDiscussionResolved, isDiscussionUnresolved } from "./gl-view";
 import type { ToolSession } from ".";
 import { ToolAbortError } from "./tool-errors";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const ALLOWED_DISCUSSION_STATES = new Set(["unresolved", "resolved", "all"]);
 const ALLOWED_NOTE_TYPES = new Set(["diff", "general", "system", "all"]);
 
 function appendRepeatedFlag(args: string[], flag: string, values: readonly string[] | undefined): void {
-	for (const raw of values ?? []) {
+	each(values ?? [], raw => {
 		const trimmed = raw.trim();
 		if (trimmed) args.push(flag, trimmed);
-	}
+	});
 }
 
 function formatMrSummary(heading: string, mr: GlMrApi): string {

@@ -1,4 +1,5 @@
 import { $which } from "@oh-my-pi/pi-utils";
+import { type Returned, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Portable command that rejects credential prompts without assuming an FHS layout. */
 export const REJECT_PROMPT_COMMAND = $which("false") ?? "false";
@@ -100,10 +101,13 @@ function hasEnvValue(
 	if (!env) return false;
 	if (platform !== "win32") return env[key] !== undefined;
 
-	for (const [existingKey, value] of Object.entries(env)) {
-		if (value !== undefined && existingKey.toLowerCase() === key.toLowerCase()) {
-			return true;
-		}
+	{
+		const walked = first(Object.entries(env), ([existingKey, value]): Returned<boolean> | undefined => {
+			if (value !== undefined && existingKey.toLowerCase() === key.toLowerCase()) {
+				return returning(true);
+			}
+		});
+		if (walked) return walked.value;
 	}
 	return false;
 }
@@ -113,18 +117,24 @@ function hasEnvGroupValue(
 	group: Readonly<Record<string, string>>,
 	platform: NodeJS.Platform,
 ): boolean {
-	for (const key in group) {
-		if (hasEnvValue(env, key, platform)) return true;
+	{
+		const walked1 = first(forInKeys(group), (key): Returned<boolean> | undefined => {
+			if (hasEnvValue(env, key, platform)) return returning(true);
+		});
+		if (walked1) return walked1.value;
 	}
 	return false;
 }
 
 function hasLocaleEnvValue(env: Record<string, string | undefined> | undefined, platform: NodeJS.Platform): boolean {
 	if (!env) return false;
-	for (const [key, value] of Object.entries(env)) {
-		if (value === undefined) continue;
-		const normalizedKey = platform === "win32" ? key.toUpperCase() : key;
-		if (normalizedKey === "LANG" || normalizedKey.startsWith("LC_")) return true;
+	{
+		const walked2 = first(Object.entries(env), ([key, value]): Returned<boolean> | undefined => {
+			if (value === undefined) return;
+			const normalizedKey = platform === "win32" ? key.toUpperCase() : key;
+			if (normalizedKey === "LANG" || normalizedKey.startsWith("LC_")) return returning(true);
+		});
+		if (walked2) return walked2.value;
 	}
 	return false;
 }

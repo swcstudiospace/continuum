@@ -29,6 +29,7 @@ import type {
 } from "./gl-types";
 import type { ToolSession } from ".";
 import { ToolAbortError } from "./tool-errors";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const ALLOWED_MR_STATES = new Set(["opened", "closed", "merged", "all"]);
 const ALLOWED_ISSUE_STATES = new Set(["opened", "closed", "all"]);
@@ -259,7 +260,7 @@ export async function executeSearchMrs(
 	if (items.length === 0) {
 		lines.push("", "No merge requests found.");
 	} else {
-		for (const item of items) {
+		each(items, item => {
 			const draftBadge = item.draft || item.work_in_progress ? " [draft]" : "";
 			lines.push("");
 			lines.push(`- !${item.iid ?? "?"} ${item.title ?? "Untitled"}`);
@@ -272,7 +273,7 @@ export async function executeSearchMrs(
 			pushLine(lines, "  Created", item.created_at);
 			pushLine(lines, "  Updated", item.updated_at);
 			pushLine(lines, "  URL", item.web_url);
-		}
+		});
 	}
 	return buildGlTextResult(lines.join("\n").trim(), undefined, {
 		repo: search.scope.scope === "project" ? search.scope.ref.full : undefined,
@@ -300,7 +301,7 @@ export async function executeSearchIssues(
 	if (items.length === 0) {
 		lines.push("", "No issues found.");
 	} else {
-		for (const item of items) {
+		each(items, item => {
 			lines.push("");
 			lines.push(`- #${item.iid ?? "?"} ${item.title ?? "Untitled"}`);
 			pushLine(lines, "  State", item.state);
@@ -309,7 +310,7 @@ export async function executeSearchIssues(
 			pushLine(lines, "  Created", item.created_at);
 			pushLine(lines, "  Updated", item.updated_at);
 			pushLine(lines, "  URL", item.web_url);
-		}
+		});
 	}
 	return buildGlTextResult(lines.join("\n").trim(), undefined, {
 		repo: search.scope.scope === "project" ? search.scope.ref.full : undefined,
@@ -356,7 +357,7 @@ export async function executeSearchCode(
 	if (items.length === 0) {
 		lines.push("", "No code matches found.");
 	} else {
-		for (const item of items) {
+		each(items, item => {
 			const filePath = item.path ?? item.filename ?? "(unknown path)";
 			lines.push("");
 			lines.push(`- ${filePath}${item.startline !== undefined ? `:${item.startline}` : ""}`);
@@ -364,7 +365,7 @@ export async function executeSearchCode(
 			pushLine(lines, "  Project ID", item.project_id);
 			const snippet = normalizeText(item.data).split("\n").slice(0, 3).join(" | ");
 			if (snippet) pushLine(lines, "  Match", snippet);
-		}
+		});
 	}
 	return buildGlTextResult(lines.join("\n").trim(), undefined, {
 		repo: scope.scope === "project" ? scope.ref.full : undefined,
@@ -441,7 +442,7 @@ export async function executeSearchCommits(
 	if (items.length === 0) {
 		lines.push("", "No commits found.");
 	} else {
-		for (const item of items) {
+		each(items, item => {
 			const sha = formatShortSha(item.short_id ?? item.id) ?? "(unknown sha)";
 			const subject = normalizeText(item.title ?? item.message).split("\n", 1)[0] || "(no commit message)";
 			lines.push("");
@@ -450,7 +451,7 @@ export async function executeSearchCommits(
 			pushLine(lines, "  Author", item.author_name);
 			pushLine(lines, "  Date", item.committed_date ?? item.authored_date);
 			pushLine(lines, "  URL", item.web_url);
-		}
+		});
 	}
 	return buildGlTextResult(lines.join("\n").trim(), undefined, {
 		repo: scope.scope === "project" ? scope.ref.full : undefined,
@@ -508,7 +509,7 @@ export async function executeSearchProjects(
 	if (items.length === 0) {
 		lines.push("", "No projects found.");
 	} else {
-		for (const item of items) {
+		each(items, item => {
 			lines.push("");
 			lines.push(`- ${item.path_with_namespace ?? item.name ?? "(unknown project)"}`);
 			const desc = normalizeText(item.description).split("\n", 1)[0];
@@ -519,7 +520,7 @@ export async function executeSearchProjects(
 			pushLine(lines, "  Forks", item.forks_count);
 			pushLine(lines, "  Last activity", item.last_activity_at);
 			pushLine(lines, "  URL", item.web_url);
-		}
+		});
 	}
 	return buildGlTextResult(lines.join("\n").trim());
 }

@@ -1,6 +1,7 @@
 import { type ToolCall, toolWireSchema } from "@oh-my-pi/pi-ai";
 import { isRecord } from "@oh-my-pi/pi-utils";
 import { APPLY_TOOLS } from "./magic-tools";
+import { type Break, type Returned, BREAK, each, forInKeys, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 interface WrittenToolCall {
 	name: string;
@@ -17,12 +18,12 @@ const TOOL_PARAMETERS = new Map(
 		const { properties, required } = toolWireSchema(tool);
 		const fields = new Map<string, Parameter>();
 		if (isRecord(properties)) {
-			for (const key in properties) {
+			each(forInKeys(properties), key => {
 				const schema = properties[key];
 				if (isRecord(schema)) {
 					fields.set(key, { type: schema.type, optional: !Array.isArray(required) || !required.includes(key) });
 				}
-			}
+			});
 		}
 		return [tool.name, fields];
 	}),
@@ -48,7 +49,7 @@ export function normalizeApplyArguments(call: ToolCall): Record<string, unknown>
 	const fields = TOOL_PARAMETERS.get(call.name);
 	if (!fields) return args;
 	let normalized = args;
-	for (const [key, field] of fields) {
+	each(fields, ([key, field]) => {
 		const value = args[key];
 		if (value === null && field.optional) {
 			if (normalized === args) normalized = { ...args };
@@ -59,14 +60,14 @@ export function normalizeApplyArguments(call: ToolCall): Record<string, unknown>
 				coerced = value === "true";
 			} else if (field.type === "integer" && INTEGER_STRING.test(value)) {
 				coerced = Number(value);
-				if (!Number.isSafeInteger(coerced)) continue;
+				if (!Number.isSafeInteger(coerced)) return;
 			} else {
-				continue;
+				return;
 			}
 			if (normalized === args) normalized = { ...args };
 			normalized[key] = coerced;
 		}
-	}
+	});
 	return normalized;
 }
 
@@ -77,34 +78,48 @@ function repeatedJsonObject(raw: string): Record<string, unknown> | undefined {
 	let quoted = false;
 	let first: Record<string, unknown> | undefined;
 	let repeated = false;
-	for (let i = 0; i < raw.length; i++) {
-		const char = raw.charAt(i);
-		if (depth === 0) {
-			if (/\s/.test(char)) continue;
-			if (char !== "{") return undefined;
-			start = i;
-			depth = 1;
-		} else if (quoted) {
-			if (char === "\\") i++;
-			else if (char === '"') quoted = false;
-		} else if (char === '"') {
-			quoted = true;
-		} else if (char === "{") {
-			depth++;
-		} else if (char === "}" && --depth === 0) {
-			let value: unknown;
-			try {
-				value = JSON.parse(raw.slice(start, i + 1));
-			} catch {
-				return undefined;
+	{
+		let i = 0;
+		const spin = (budget: number): Returned<Record<string, unknown> | undefined> | Break | undefined => {
+			if (!(i < raw.length)) return BREAK;
+			const char = raw.charAt(i);
+			if (depth === 0) {
+				if (/\s/.test(char)) {
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+				if (char !== "{") return returning(undefined);
+				start = i;
+				depth = 1;
+			} else if (quoted) {
+				if (char === "\\") i++;
+				else if (char === '"') quoted = false;
+			} else if (char === '"') {
+				quoted = true;
+			} else if (char === "{") {
+				depth++;
+			} else if (char === "}" && --depth === 0) {
+				let value: unknown;
+				try {
+					value = JSON.parse(raw.slice(start, i + 1));
+				} catch {
+					return returning(undefined);
+				}
+				if (!isRecord(value)) return returning(undefined);
+				if (first) {
+					if (!Bun.deepEquals(first, value, true)) return returning(undefined);
+					repeated = true;
+				} else {
+					first = value;
+				}
 			}
-			if (!isRecord(value)) return undefined;
-			if (first) {
-				if (!Bun.deepEquals(first, value, true)) return undefined;
-				repeated = true;
-			} else {
-				first = value;
-			}
+
+			i++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 	}
 	return depth === 0 && repeated ? first : undefined;
@@ -117,7 +132,7 @@ export function parseWrittenToolCalls(text: string): { calls: WrittenToolCall[];
 	let from = 0;
 	let fence: { marker: string; tool: boolean } | undefined;
 	const parseBare = (outside: string) => {
-		for (const line of outside.split("\n")) {
+		each(outside.split("\n"), line => {
 			if (PYTHON_START.test(line)) {
 				attempted = true;
 				const parsed = new PythonCalls(line).parse();
@@ -125,16 +140,16 @@ export function parseWrittenToolCalls(text: string): { calls: WrittenToolCall[];
 			} else if (JSON_START.test(line)) {
 				attempted = true;
 			}
-		}
+		});
 	};
-	for (const match of text.matchAll(FENCE_LINE)) {
+	each(text.matchAll(FENCE_LINE), match => {
 		const marker = match[1]!;
 		const tag = match[2]!.trim();
 		if (!fence) {
 			parseBare(text.slice(from, match.index));
 			fence = { marker, tool: /^tool_(?:code|response)$/.test(tag) };
 		} else {
-			if (!marker.startsWith(fence.marker) || tag !== "") continue;
+			if (!marker.startsWith(fence.marker) || tag !== "") return;
 			const body = text.slice(from, match.index);
 			if (PYTHON_START.test(body)) {
 				attempted = true;
@@ -143,15 +158,15 @@ export function parseWrittenToolCalls(text: string): { calls: WrittenToolCall[];
 			} else {
 				attempted ||= fence.tool || JSON_START.test(body);
 				const value = parseWrittenJson(body);
-				for (const entry of Array.isArray(value) ? value : [value]) {
+				each(Array.isArray(value) ? value : [value], entry => {
 					const call = writtenToolCall(entry);
 					if (call) calls.push(call);
-				}
+				});
 			}
 			fence = undefined;
 		}
 		from = match.index + match[0].length + 1;
-	}
+	});
 	if (fence) {
 		const tail = text.slice(from);
 		attempted ||= fence.tool || PYTHON_START.test(tail) || JSON_START.test(tail);
@@ -227,13 +242,21 @@ class PythonCalls {
 	parse(): WrittenToolCall[] | undefined {
 		const list = this.#take("[");
 		const calls: WrittenToolCall[] = [];
-		for (;;) {
-			if (list && this.#take("]")) break;
-			const call = this.#call();
-			if (!call) return undefined;
-			calls.push(call);
-			if (!list || this.#take("]")) break;
-			if (!this.#take(",")) return undefined;
+		{
+			const spin2 = (budget2: number): Returned<WrittenToolCall[] | undefined> | Break | undefined => {
+				if (list && this.#take("]")) return BREAK;
+				const call = this.#call();
+				if (!call) return returning(undefined);
+				calls.push(call);
+				if (!list || this.#take("]")) return BREAK;
+				if (!this.#take(",")) return returning(undefined);
+
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			{
+				const walked1 = unfold(() => spin2(64));
+				if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+			}
 		}
 		this.#match(SPACE);
 		return this.#at === this.text.length ? calls : undefined;
@@ -243,14 +266,23 @@ class PythonCalls {
 		const name = this.#match(IDENTIFIER);
 		if (!name || !TOOL_PARAMETERS.has(name) || !this.#take("(")) return undefined;
 		const args: Record<string, unknown> = Object.create(null);
-		while (!this.#take(")")) {
-			const key = this.#match(IDENTIFIER);
-			if (!key || Object.hasOwn(args, key) || !this.#take("=")) return undefined;
-			const value = this.#literal();
-			if (value === undefined) return undefined;
-			args[key] = value;
-			if (this.#take(")")) break;
-			if (!this.#take(",")) return undefined;
+		{
+			const spin3 = (budget3: number): Returned<WrittenToolCall | undefined> | Break | undefined => {
+				if (this.#take(")")) return BREAK;
+				const key = this.#match(IDENTIFIER);
+				if (!key || Object.hasOwn(args, key) || !this.#take("=")) return returning(undefined);
+				const value = this.#literal();
+				if (value === undefined) return returning(undefined);
+				args[key] = value;
+				if (this.#take(")")) return BREAK;
+				if (!this.#take(",")) return returning(undefined);
+
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			};
+			{
+				const walked2 = unfold(() => spin3(64));
+				if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
+			}
 		}
 		return { name, arguments: args };
 	}
@@ -276,35 +308,44 @@ class PythonCalls {
 		this.#at += delimiter.length;
 		let from = this.#at;
 		let value = "";
-		while (this.#at < this.text.length) {
-			if (this.text.startsWith(delimiter, this.#at)) {
-				value += this.text.slice(from, this.#at);
-				this.#at += delimiter.length;
-				return value;
-			}
-			const char = this.text[this.#at];
-			if (char === "\\") {
-				value += this.text.slice(from, this.#at);
-				const token = this.#match(ESCAPE);
-				if (!token) return undefined;
-				const escape = token.slice(1);
-				const first = escape.charAt(0);
-				if (first === "x" || first === "u" || first === "U") {
-					if (escape.length === 1) return undefined;
-					const code = Number.parseInt(escape.slice(1), 16);
-					if (code > 0x10ffff) return undefined;
-					value += String.fromCodePoint(code);
-				} else if (first === "N") {
-					return undefined; // Named Unicode escapes require Python's name table.
-				} else if (first >= "0" && first <= "7") {
-					value += String.fromCharCode(Number.parseInt(escape, 8));
-				} else {
-					value += Object.hasOwn(SIMPLE_ESCAPES, escape) ? SIMPLE_ESCAPES[escape] : token;
+		{
+			const spin4 = (budget4: number): Returned<string | undefined> | Break | undefined => {
+				if (!(this.#at < this.text.length)) return BREAK;
+				if (this.text.startsWith(delimiter, this.#at)) {
+					value += this.text.slice(from, this.#at);
+					this.#at += delimiter.length;
+					return returning(value);
 				}
-				from = this.#at;
-			} else {
-				if (delimiter === quote && (char === "\n" || char === "\r")) return undefined;
-				this.#at++;
+				const char = this.text[this.#at];
+				if (char === "\\") {
+					value += this.text.slice(from, this.#at);
+					const token = this.#match(ESCAPE);
+					if (!token) return returning(undefined);
+					const escape = token.slice(1);
+					const first = escape.charAt(0);
+					if (first === "x" || first === "u" || first === "U") {
+						if (escape.length === 1) return returning(undefined);
+						const code = Number.parseInt(escape.slice(1), 16);
+						if (code > 0x10ffff) return returning(undefined);
+						value += String.fromCodePoint(code);
+					} else if (first === "N") {
+						return returning(undefined); // Named Unicode escapes require Python's name table.
+					} else if (first >= "0" && first <= "7") {
+						value += String.fromCharCode(Number.parseInt(escape, 8));
+					} else {
+						value += Object.hasOwn(SIMPLE_ESCAPES, escape) ? SIMPLE_ESCAPES[escape] : token;
+					}
+					from = this.#at;
+				} else {
+					if (delimiter === quote && (char === "\n" || char === "\r")) return returning(undefined);
+					this.#at++;
+				}
+
+				return budget4 === 0 ? undefined : spin4(budget4 - 1);
+			};
+			{
+				const walked3 = unfold(() => spin4(64));
+				if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
 			}
 		}
 		return undefined;

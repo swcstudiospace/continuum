@@ -3,6 +3,7 @@ import type { Protocol } from "devtools-protocol";
 import type { CDPSession, Frame, Page } from "puppeteer-core";
 import { truncateHeadBytes } from "../streaming-output";
 import { ToolError } from "../tool-errors";
+import { BREAK, each, first } from "@oh-my-pi/pi-continuum/unfold";
 
 const MAX_RESULT_BYTES = 64 * 1024;
 const MAX_SUMMARY_BYTES = 4 * 1024;
@@ -257,18 +258,20 @@ export class WebMcpController {
 	#watch(session: CDPSession): void {
 		if (this.#watched.has(session)) return;
 		const onAdded = (event: Protocol.WebMCP.ToolsAddedEvent): void => {
-			for (const tool of event.tools) this.#announced.set(`${tool.frameId}\u0000${tool.name}`, { tool, session });
+			each(event.tools, tool => {
+				this.#announced.set(`${tool.frameId}\u0000${tool.name}`, { tool, session });
+			});
 		};
 		const onRemoved = (event: Protocol.WebMCP.ToolsRemovedEvent): void => {
-			for (const tool of event.tools) {
+			each(event.tools, tool => {
 				const key = `${tool.frameId}\u0000${tool.name}`;
 				if (this.#announced.get(key)?.session === session) this.#announced.delete(key);
-			}
+			});
 		};
 		const forgetFrame = (frameId: string): void => {
-			for (const [key, announced] of this.#announced) {
+			each(this.#announced, ([key, announced]) => {
 				if (announced.session === session && announced.tool.frameId === frameId) this.#announced.delete(key);
-			}
+			});
 		};
 		// Chrome announces no removal when a frame loads another document; that document's tools follow this event.
 		const onNavigated = (event: Protocol.Page.FrameNavigatedEvent): void => {
@@ -311,10 +314,10 @@ export class WebMcpController {
 		const tools: WebMcpToolRecord[] = [];
 		let bytes = 128;
 		let truncated = false;
-		for (const entry of entries) {
+		first(entries, entry => {
 			if (tools.length >= MAX_SUMMARY_TOOLS) {
 				truncated = true;
-				break;
+				return BREAK;
 			}
 			const description = truncateHeadBytes(entry.description, MAX_SUMMARY_DESCRIPTION_BYTES).text;
 			if (description !== entry.description) truncated = true;
@@ -322,11 +325,11 @@ export class WebMcpController {
 			const recordBytes = Buffer.byteLength(JSON.stringify(record), "utf8") + 1;
 			if (bytes + recordBytes > MAX_SUMMARY_BYTES) {
 				truncated = true;
-				continue;
+				return;
 			}
 			bytes += recordBytes;
 			tools.push(record);
-		}
+		});
 		if (tools.length < entries.length) truncated = true;
 		return { ...availability, tools, truncated, untrusted: true };
 	}
@@ -383,7 +386,9 @@ export class WebMcpController {
 
 	/** Stop following the tab's WebMCP announcements. */
 	async dispose(): Promise<void> {
-		for (const stop of this.#watched.values()) stop();
+		each(this.#watched.values(), stop => {
+			stop();
+		});
 		this.#watched.clear();
 		this.#announced.clear();
 		this.#catalog.clear();
@@ -413,15 +418,19 @@ export class WebMcpController {
 		const mainSession = page.mainFrame().client;
 		// Cross-origin iframes run in their own process and register their tools on their own session.
 		const sessions = [...new Set([mainSession, ...frames.map(frame => frame.client)])];
-		for (const session of sessions) this.#watch(session);
+		each(sessions, session => {
+			this.#watch(session);
+		});
 		// A session that serves no frame now (a removed or process-swapped iframe) is let go with its tools.
 		const live = new Set(sessions);
-		for (const [session, stop] of this.#watched) {
-			if (live.has(session)) continue;
+		each(this.#watched, ([session, stop]) => {
+			if (live.has(session)) return;
 			stop();
 			this.#watched.delete(session);
-			for (const [key, announced] of this.#announced) if (announced.session === session) this.#announced.delete(key);
-		}
+			each(this.#announced, ([key, announced]) => {
+				if (announced.session === session) this.#announced.delete(key);
+			});
+		});
 		const reads = await Promise.allSettled(sessions.map(session => rootFrameTools(session, signal)));
 		signal?.throwIfAborted();
 		const main = reads[0]!;
@@ -448,23 +457,25 @@ export class WebMcpController {
 		sessions.forEach((session, index) => {
 			const read = reads[index]!;
 			if (read.status === "rejected") return;
-			for (const tool of read.value ?? []) add(tool, session);
+			each(read.value ?? [], tool => {
+				add(tool, session);
+			});
 		});
-		for (const { tool, session } of this.#announced.values()) {
+		each(this.#announced.values(), ({ tool, session }) => {
 			const frame = framesById.get(tool.frameId);
 			const parent = frame?.parentFrame();
 			if (parent && parent.client === session && frame?.client === session) add(tool, session);
-		}
+		});
 
-		for (const [key, entry] of next) {
+		each(next, ([key, entry]) => {
 			const previous = this.#catalog.get(key);
 			if (!previous) this.#recordEvent("registered", entry);
 			else if (JSON.stringify(publicRecord(previous, true)) !== JSON.stringify(publicRecord(entry, true)))
 				this.#recordEvent("updated", entry);
-		}
-		for (const [key, entry] of this.#catalog) {
+		});
+		each(this.#catalog, ([key, entry]) => {
 			if (!next.has(key)) this.#recordEvent("unregistered", entry);
-		}
+		});
 		this.#catalog = next;
 		if (next.size > 0) return undefined;
 		// omp's Puppeteer evaluates in its isolated world, where `in` sees the platform API without creating the

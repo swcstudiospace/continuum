@@ -1,6 +1,7 @@
 import { buildPathTree, type PathTreeInput, walkPathTree } from "@oh-my-pi/pi-utils";
 import type { OutputRows } from "../edit/store";
 import { formatHashlineHeader } from "./hashline-format";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** One file's contribution to a grouped file output; `formatGroupedFiles` writes its header. */
 export interface GroupedFileSection {
@@ -45,28 +46,28 @@ export function formatGroupedFiles(
 ): GroupedFilesOutput {
 	const sections = new Map<string, GroupedFileSection>();
 	const inputs: PathTreeInput[] = [];
-	for (const filePath of files) {
-		if (sections.has(filePath)) continue;
+	each(files, filePath => {
+		if (sections.has(filePath)) return;
 		const section = renderFile(filePath);
-		if (section.skip) continue;
+		if (section.skip) return;
 		sections.set(filePath, section);
 		inputs.push({ path: filePath, isDir: false, key: filePath });
-	}
+	});
 
 	const out = emptyOutput();
-	for (const event of walkPathTree(buildPathTree(inputs))) {
+	each(walkPathTree(buildPathTree(inputs)), event => {
 		if (out.model.length > 0 && (event.depth === 0 || event.kind === "dir")) pushBoth(out, "");
 		const hashes = "#".repeat(event.depth + 1);
 		if (event.kind === "dir") {
 			pushBoth(out, `${hashes} ${event.name}/`);
-			continue;
+			return;
 		}
 		const section = sections.get(event.key)!;
 		const header = `${hashes} ${event.name}${section.headerSuffix ?? ""}`;
 		out.model.push(header, ...section.modelLines);
 		out.display.push(header, ...(section.displayLines ?? section.modelLines));
 		out.modelEnds.set(event.key, out.model.length);
-	}
+	});
 	return out;
 }
 
@@ -78,11 +79,11 @@ export function groupedOutputRows(
 ): OutputRows[] {
 	const rows: OutputRows[] = [];
 	let start = 0;
-	for (const [file, end] of output.modelEnds) {
+	each(output.modelEnds, ([file, end]) => {
 		const target = editable.get(file);
 		if (target) rows.push({ ...target, at: start, body: output.model.slice(start, Math.min(end, shown)).join("\n") });
 		start = end;
-	}
+	});
 	return rows;
 }
 
@@ -115,14 +116,14 @@ export function formatFileMatches(
 		});
 	}
 	const out = emptyOutput();
-	for (const filePath of files) {
+	each(files, filePath => {
 		const rendered = renderFile(filePath);
-		if (rendered.model.length === 0) continue;
+		if (rendered.model.length === 0) return;
 		if (out.model.length > 0) pushBoth(out, "");
 		if (rendered.tag) out.model.push(formatHashlineHeader(filePath, rendered.tag));
 		out.model.push(...rendered.model);
 		out.display.push(...rendered.display);
 		out.modelEnds.set(filePath, out.model.length);
-	}
+	});
 	return out;
 }

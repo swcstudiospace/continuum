@@ -14,6 +14,7 @@ import { authenticator, authenticatorSamples, discoverSeed, plainHash } from "./
 import type { JsonValue } from "./canonical-json";
 import { encryptString } from "./oscrypt";
 import { type ChromiumBrowser, seedPaks } from "../chromium-profiles";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 /** How the record was authenticated, for the install report. */
 export type AuthenticatorMode = "hmac+encrypted" | "hmac" | "unauthenticated";
@@ -63,17 +64,19 @@ function isProtected(secure: Record<string, unknown>): boolean {
 function pruneEmpty(node: JsonValue): JsonValue {
 	if (Array.isArray(node)) {
 		const items: JsonValue[] = [];
-		for (const item of node) {
+		each(node, item => {
 			const pruned = pruneEmpty(item);
-			if (Array.isArray(pruned) && pruned.length === 0) continue;
-			if (isRecord(pruned) && Object.keys(pruned).length === 0) continue;
+			if (Array.isArray(pruned) && pruned.length === 0) return;
+			if (isRecord(pruned) && Object.keys(pruned).length === 0) return;
 			items.push(pruned);
-		}
+		});
 		return items;
 	}
 	if (isRecord(node)) {
 		const result: Record<string, JsonValue> = {};
-		for (const key in node) result[key] = pruneEmpty(node[key] as JsonValue);
+		each(forInKeys(node), key => {
+			result[key] = pruneEmpty(node[key] as JsonValue);
+		});
 		return result;
 	}
 	return node;
@@ -83,14 +86,14 @@ function pruneEmpty(node: JsonValue): JsonValue {
 function encryptedHashesOnly(node: JsonValue): Record<string, JsonValue> {
 	const result: Record<string, JsonValue> = {};
 	if (!isRecord(node)) return result;
-	for (const key in node) {
+	each(forInKeys(node), key => {
 		const value = node[key] as JsonValue;
 		if (key.endsWith("_encrypted_hash")) result[key] = value;
 		else if (isRecord(value)) {
 			const nested = encryptedHashesOnly(value);
 			if (Object.keys(nested).length > 0) result[key] = nested;
 		}
-	}
+	});
 	return result;
 }
 

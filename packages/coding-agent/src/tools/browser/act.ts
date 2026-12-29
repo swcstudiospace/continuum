@@ -29,6 +29,7 @@ import {
 import { INTERACTIVE_ROLES, parseAriaSnapshot } from "./snapshot-plus";
 import type { TabCallStep } from "./tab-call";
 import { runInTab } from "./tab-supervisor";
+import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const TAB_ROLES: ActRoles = {
 	control: node => INTERACTIVE_ROLES[node.role] === true,
@@ -57,13 +58,13 @@ function readOpener(value: unknown): MenuOpener | undefined {
 export function readHiddenMenuItems(scan: unknown): HiddenMenuItem[] {
 	if (!isRecord(scan) || !Array.isArray(scan.items)) return [];
 	const items: HiddenMenuItem[] = [];
-	for (const entry of scan.items) {
-		if (!isRecord(entry)) continue;
+	each(scan.items, entry => {
+		if (!isRecord(entry)) return;
 		const { tag, role, label, url, path, reveal } = entry;
-		if (typeof tag !== "string" || typeof role !== "string" || typeof label !== "string") continue;
-		if (!Array.isArray(path) || !Array.isArray(reveal)) continue;
+		if (typeof tag !== "string" || typeof role !== "string" || typeof label !== "string") return;
+		if (!Array.isArray(path) || !Array.isArray(reveal)) return;
 		const openers = reveal.map(readOpener);
-		if (openers.length === 0 || openers.some(opener => opener === undefined)) continue;
+		if (openers.length === 0 || openers.some(opener => opener === undefined)) return;
 		items.push({
 			tag,
 			role,
@@ -72,7 +73,7 @@ export function readHiddenMenuItems(scan: unknown): HiddenMenuItem[] {
 			path: path.filter(level => typeof level === "string"),
 			reveal: openers.filter(opener => opener !== undefined),
 		});
-	}
+	});
 	return items;
 }
 
@@ -105,21 +106,21 @@ async function revealMenuItem(
 				args: [`(${pageWaitShown})(${JSON.stringify(taggedSelector(tag))}, ${REVEAL_MS})`],
 			},
 		])) === true;
-	for (const [index, opener] of item.reveal.entries()) {
+	await eachAsync(item.reveal.entries(), async ([index, opener]) => {
 		const next = item.reveal[index + 1]?.tag ?? item.tag;
 		const selector = taggedSelector(opener.tag);
 		await call([{ method: "hover", args: [selector] }]);
-		if (await shows(next)) continue;
+		if (await shows(next)) return;
 		await call([{ method: "focus", args: [selector] }]);
-		if (await shows(next)) continue;
+		if (await shows(next)) return;
 		if (opener.click) {
 			await call([{ method: "click", args: [selector] }]);
-			if (await shows(next)) continue;
+			if (await shows(next)) return;
 		}
 		throw new ToolError(
 			`tab.act(${JSON.stringify(intent)}) picked ${item.role} ${JSON.stringify(item.label)} in menu ${item.path.join(MENU_SEPARATOR)}, but hovering ${JSON.stringify(opener.label)} did not show it; open the menu yourself and act on it.`,
 		);
-	}
+	});
 }
 
 /** What `tab.act` does with the element it picks. */

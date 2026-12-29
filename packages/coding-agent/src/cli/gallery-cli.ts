@@ -27,6 +27,7 @@ import { themePreferences } from "../modes/settings";
 import { initTheme } from "../ui/theme/service";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 import { bold } from "@oh-my-pi/pi-tui/theme/theme";
+import { each, eachAsync, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Lifecycle states the gallery renders, in display order. */
 export const GALLERY_STATES = ["streaming", "progress", "success", "error"] as const;
@@ -60,13 +61,13 @@ export const GALLERY_SURFACE_TOKENS = [...GALLERY_SURFACES, "all"] as const;
 export function parseGallerySurfaces(surfaces: readonly string[] | undefined): GallerySurface[] | undefined {
 	if (!surfaces || surfaces.length === 0) return undefined;
 	const requested = new Set<string>();
-	for (const raw of surfaces) {
+	each(surfaces, raw => {
 		const token = raw.trim().toLowerCase();
 		if (token !== "all" && !GALLERY_SURFACES.includes(token as GallerySurface)) {
 			throw new Error(`Invalid --surface '${raw}'. Valid values: ${GALLERY_SURFACE_TOKENS.join(", ")}`);
 		}
 		requested.add(token);
-	}
+	});
 	return GALLERY_SURFACES.filter(surface => requested.has("all") || requested.has(surface));
 }
 
@@ -74,11 +75,11 @@ export function parseGallerySurfaces(surfaces: readonly string[] | undefined): G
 export function parseGalleryStates(states: readonly string[] | undefined): GalleryState[] | undefined {
 	if (!states || states.length === 0) return undefined;
 	const parsed = new Set<GalleryState>();
-	for (const raw of states) {
+	each(states, raw => {
 		const state = GALLERY_STATE_ALIASES[raw.trim().toLowerCase()];
 		if (!state) throw new Error(`Invalid --state '${raw}'. Valid values: ${GALLERY_STATE_TOKENS.join(", ")}`);
 		parsed.add(state);
-	}
+	});
 	return [...parsed];
 }
 
@@ -214,14 +215,14 @@ async function renderSection(entry: GalleryPreviewEntry, width: number, expanded
 	const theme = currentTheme();
 	const prefix = `── ${entry.heading} `;
 	const lines = ["", theme.fg("accent", bold(`${prefix}${"─".repeat(Math.max(0, width - prefix.length))}`))];
-	for (const variant of entry.variants) {
+	await eachAsync(entry.variants, async variant => {
 		lines.push("", theme.fg("dim", `  · ${variant.label}`));
 		try {
 			lines.push(...(await variant.render(width, expanded)));
 		} catch (err) {
 			lines.push(theme.fg("error", `  render failed: ${String(err)}`));
 		}
-	}
+	});
 	return { heading: entry.heading, lines };
 }
 
@@ -233,12 +234,12 @@ export async function renderGallerySurfaceSections(
 	const expanded = args.expanded ?? false;
 	const states = args.states && args.states.length > 0 ? args.states : GALLERY_STATES;
 	const sections: GallerySection[] = [];
-	for (const surface of resolveSurfaces(args)) {
+	await eachAsync(resolveSurfaces(args), async surface => {
 		const id = args[surface];
-		for (const entry of SURFACE_SOURCES[surface].entries(states)) {
+		await eachAsync(SURFACE_SOURCES[surface].entries(states), async entry => {
 			if (!id || entry.id === id) sections.push(await renderSection(entry, width, expanded));
-		}
-	}
+		});
+	});
 	return sections;
 }
 
@@ -252,14 +253,17 @@ export async function runGalleryCommand(args: GalleryCommandArgs): Promise<void>
 	initTheme(themePreferences(settingsInstance));
 
 	const width = resolveWidth(args.width);
-	for (const surface of resolveSurfaces(args)) {
-		const id = args[surface];
-		if (!id) continue;
-		const known = SURFACE_SOURCES[surface].inventory();
-		if (!known.includes(id)) {
-			process.stdout.write(`Unknown ${surface} '${id}'. Known ${surface}s: ${known.join(", ")}\n`);
-			return;
-		}
+	{
+		const walked = first(resolveSurfaces(args), surface => {
+			const id = args[surface];
+			if (!id) return;
+			const known = SURFACE_SOURCES[surface].inventory();
+			if (!known.includes(id)) {
+				process.stdout.write(`Unknown ${surface} '${id}'. Known ${surface}s: ${known.join(", ")}\n`);
+				return returning(undefined);
+			}
+		});
+		if (walked) return walked.value;
 	}
 
 	const sections = await renderGallerySurfaceSections(args, width);

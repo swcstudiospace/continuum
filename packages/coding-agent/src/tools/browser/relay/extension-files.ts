@@ -10,6 +10,7 @@ import {
 	stampRelayExtensionManifest,
 	stampRelayExtensionScript,
 } from "./protocol";
+import { each, eachAsync, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 /** The unstamped extension files, binary ones base64-encoded, as packages/browser-relay/scripts/build-extension.ts writes them. */
 export interface RelayExtensionBundle {
@@ -73,11 +74,11 @@ export async function relayExtensionFiles(
 		"manifest.json": stampRelayExtensionManifest(manifest, ompVersion),
 		"background.js": stampRelayExtensionScript(script, ompVersion, build),
 	};
-	for (const name in assets) {
-		if (name === "background.js" || name === "manifest.json") continue;
+	each(forInKeys(assets), name => {
+		if (name === "background.js" || name === "manifest.json") return;
 		const content = assets[name]!;
 		files[name] = typeof content === "string" ? content : Buffer.from(content.base64, "base64");
-	}
+	});
 	return files;
 }
 
@@ -102,9 +103,9 @@ export async function writeRelayExtension(
 	const last = ["manifest.json", "background.js"];
 	const names = Object.keys(files).filter(name => !last.includes(name));
 	let changed = false;
-	for (const name of [...names, ...last]) {
+	await eachAsync([...names, ...last], async name => {
 		if (await publishExtensionFile(path.join(dir, name), files[name]!)) changed = true;
-	}
+	});
 	return changed;
 }
 

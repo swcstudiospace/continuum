@@ -26,6 +26,7 @@ import { endsRunOnYield, isYieldType, yieldItem } from "../task/yield-sections";
 import type { ToolSession } from ".";
 import { earlierCalls, everyCall } from "./earlier-calls";
 import { buildOutputValidator, formatAllValidationIssues } from "./output-schema-validator";
+import { type Returned, each, first as firstKernel, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const YIELD_FORMAT_HINT = 'Submit success as {"data":<your output>} or failure as {"error":"message"}.';
 
@@ -69,17 +70,23 @@ function looseRecordSchema(description: string): Record<string, unknown> {
 function hasUnresolvedRefs(schema: unknown): boolean {
 	if (schema == null) return false;
 	if (Array.isArray(schema)) {
-		for (const item of schema) {
-			if (hasUnresolvedRefs(item)) return true;
+		{
+			const walked = firstKernel(schema, (item): Returned<boolean> | undefined => {
+				if (hasUnresolvedRefs(item)) return returning(true);
+			});
+			if (walked) return walked.value;
 		}
 		return false;
 	}
 	if (typeof schema !== "object") return false;
 	const record = schema as Record<string, unknown>;
 	if (typeof record.$ref === "string") return true;
-	for (const key in record) {
-		if (key === "const" || key === "default" || key === "enum" || key === "examples") continue;
-		if (hasUnresolvedRefs(record[key])) return true;
+	{
+		const walked1 = firstKernel(forInKeys(record), (key): Returned<boolean> | undefined => {
+			if (key === "const" || key === "default" || key === "enum" || key === "examples") return;
+			if (hasUnresolvedRefs(record[key])) return returning(true);
+		});
+		if (walked1) return walked1.value;
 	}
 	return false;
 }
@@ -240,14 +247,14 @@ function withSectionVariants(dataSchema: Record<string, unknown>): Record<string
 		branches.push(schema);
 	};
 	add(fullWithoutDescription);
-	for (const name in propRecord) {
+	each(forInKeys(propRecord), name => {
 		const prop = propRecord[name];
 		add(prop);
 		if (prop !== null && typeof prop === "object") {
 			const propObj = prop as Record<string, unknown>;
 			if (propObj.type === "array") add(propObj.items);
 		}
-	}
+	});
 	if (branches.length <= 1) return dataSchema;
 	return description !== undefined ? { description, anyOf: branches } : { anyOf: branches };
 }
@@ -293,9 +300,9 @@ function resolveWorkPoolYieldItem(items: readonly WorkPoolYieldItem[], value: un
 function assertSupportedRootFields(parameters: TSchema, args: Record<string, unknown>): void {
 	const declared = isRecord(parameters) && isRecord(parameters.properties) ? parameters.properties : {};
 	const unsupported: string[] = [];
-	for (const key in args) {
+	each(forInKeys(args), key => {
 		if (args[key] != null && !Object.hasOwn(declared, key)) unsupported.push(key);
-	}
+	});
 	if (unsupported.length === 0) return;
 	throw new Error(
 		`yield arguments carry unsupported root field(s) ${formatYieldLabels(unsupported)}; nothing was submitted. ` +
@@ -787,11 +794,14 @@ export class YieldTool implements AgentTool<TSchema, YieldDetails> {
 	#validateIncrementalSection(labels: string[], data: unknown): JsonSchemaValidationResult | undefined {
 		const subValidators = this.#validateSection;
 		if (!subValidators || subValidators.size === 0) return undefined;
-		for (const label of labels) {
-			const sub = subValidators.get(label);
-			if (!sub) continue;
-			const parsed = sub(data);
-			if (!parsed.success) return parsed;
+		{
+			const walked2 = firstKernel(labels, (label): Returned<JsonSchemaValidationResult | undefined> | undefined => {
+				const sub = subValidators.get(label);
+				if (!sub) return;
+				const parsed = sub(data);
+				if (!parsed.success) return returning(parsed);
+			});
+			if (walked2) return walked2.value;
 		}
 		return undefined;
 	}

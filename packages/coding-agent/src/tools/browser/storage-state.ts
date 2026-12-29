@@ -5,6 +5,7 @@ import { isRecord, untilAborted } from "@oh-my-pi/pi-utils";
 import type { Cookie, CookieParam, Page } from "puppeteer-core";
 import { resolveToCwd } from "../path-utils";
 import { ToolError, throwIfAborted } from "../tool-errors";
+import { each, eachAsync, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Web Storage area exposed by the browser helpers. */
 export type StorageKind = "local" | "session";
@@ -132,34 +133,34 @@ function parseCookieObject(value: unknown, index: number): BrowserCookieInput {
 	}
 	// The result is a fresh object. An absent field must not shadow the scope merged in after it (`{ ...scope, ...cookie }`).
 	const fields: Record<string, unknown> = cookie;
-	for (const key in fields) {
+	each(forInKeys(fields), key => {
 		if (fields[key] === undefined) delete fields[key];
-	}
+	});
 	return cookie;
 }
 
 function parseCookieHeader(header: string): BrowserCookieInput[] {
 	const cookies: BrowserCookieInput[] = [];
-	for (const part of header.split(";")) {
+	each(header.split(";"), part => {
 		const separator = part.indexOf("=");
 		if (separator <= 0) throw new ToolError(COOKIE_PARSE_ERROR);
 		const name = part.slice(0, separator).trim();
 		const value = part.slice(separator + 1).trim();
 		if (!COOKIE_NAME_RE.test(name)) throw new ToolError(COOKIE_PARSE_ERROR);
 		cookies.push({ name, value });
-	}
+	});
 	return cookies;
 }
 
 function extractCurlCookieHeaders(source: string): string[] {
 	const headers: string[] = [];
 	const pattern = /(?:^|\s)(?:-H|--header)\s+(?:'([^']*)'|"([^"]*)"|([^\s]+))/gi;
-	for (const match of source.matchAll(pattern)) {
+	each(source.matchAll(pattern), match => {
 		const header = match[1] ?? match[2] ?? match[3] ?? "";
 		const separator = header.indexOf(":");
-		if (separator < 0 || header.slice(0, separator).trim().toLowerCase() !== "cookie") continue;
+		if (separator < 0 || header.slice(0, separator).trim().toLowerCase() !== "cookie") return;
 		headers.push(header.slice(separator + 1).trim());
-	}
+	});
 	return headers;
 }
 
@@ -215,9 +216,9 @@ export function storageValue(value: unknown): string {
 export function storageEntries(value: unknown): Array<[string, string]> {
 	if (!isRecord(value)) throw new ToolError("tab.setStorage() expects a key/value object");
 	const entries: Array<[string, string]> = [];
-	for (const key in value) {
+	each(forInKeys(value), key => {
 		if (Object.hasOwn(value, key)) entries.push([key, storageValue(value[key])]);
-	}
+	});
 	return entries;
 }
 
@@ -238,14 +239,10 @@ export function readOriginStorageInPage(): StorageStateOrigin | null {
 		sessionStorage: BrowserStorageArea;
 	};
 	if (scope.location.origin === "null") return null;
-	const entries = (store: BrowserStorageArea): StoragePair[] => {
-		const result: StoragePair[] = [];
-		for (let index = 0; index < store.length; index++) {
-			const name = store.key(index);
-			if (name !== null) result.push({ name, value: store.getItem(name) ?? "" });
-		}
-		return result;
-	};
+	const entries = (store: BrowserStorageArea): StoragePair[] =>
+		Array.from({ length: store.length }, (_, index) => store.key(index)).flatMap(name =>
+			name === null ? [] : [{ name, value: store.getItem(name) ?? "" }],
+		);
 	return {
 		origin: scope.location.origin,
 		localStorage: entries(scope.localStorage),
@@ -257,9 +254,9 @@ export function readOriginStorageInPage(): StorageStateOrigin | null {
 export function restoreOriginStorageInPage(state: StorageStateOrigin): void {
 	const scope = globalThis as unknown as { localStorage: BrowserStorageArea; sessionStorage: BrowserStorageArea };
 	scope.localStorage.clear();
-	for (const entry of state.localStorage) scope.localStorage.setItem(entry.name, entry.value);
+	state.localStorage.forEach(entry => scope.localStorage.setItem(entry.name, entry.value));
 	scope.sessionStorage.clear();
-	for (const entry of state.sessionStorage ?? []) scope.sessionStorage.setItem(entry.name, entry.value);
+	(state.sessionStorage ?? []).forEach(entry => scope.sessionStorage.setItem(entry.name, entry.value));
 }
 
 /** Page function: every pair of one storage area, or one key's value. */
@@ -278,10 +275,9 @@ export function readStorageInPage(
 			: scope.sessionStorage;
 	if (key != null || options?.keyProvided) return store.getItem(String(key));
 	const result: Record<string, string> = {};
-	for (let index = 0; index < store.length; index++) {
-		const name = store.key(index);
+	Array.from({ length: store.length }, (_, index) => store.key(index)).forEach(name => {
 		if (name !== null) result[name] = store.getItem(name) ?? "";
-	}
+	});
 	return result;
 }
 
@@ -289,7 +285,7 @@ export function readStorageInPage(
 export function writeStorageInPage(area: StorageKind, pairs: Array<[string, string]>): void {
 	const scope = globalThis as unknown as { localStorage: BrowserStorageArea; sessionStorage: BrowserStorageArea };
 	const store = area === "local" ? scope.localStorage : scope.sessionStorage;
-	for (const [key, entry] of pairs) store.setItem(key, entry);
+	pairs.forEach(([key, entry]) => store.setItem(key, entry));
 }
 
 /** Page function: clear one storage area. */
@@ -500,16 +496,16 @@ export async function loadStorageState(
 	const currentOrigin = await pageOrigin(page, options.signal);
 	const loadedOrigins: string[] = [];
 	const skippedOrigins: string[] = [];
-	for (const origin of state.origins) {
+	await eachAsync(state.origins, async origin => {
 		if (origin.origin === currentOrigin) {
 			await restoreOriginStorage(page, origin, options.signal);
 			loadedOrigins.push(origin.origin);
-			continue;
+			return;
 		}
 		if (!options.allowOtherOrigins || (origin.sessionStorage?.length ?? 0) > 0) {
 			// Closing a temporary page discards its sessionStorage: only localStorage-only origins can be restored.
 			skippedOrigins.push(origin.origin);
-			continue;
+			return;
 		}
 		let temporary: Page | undefined;
 		try {
@@ -528,6 +524,6 @@ export async function loadStorageState(
 		} finally {
 			await temporary?.close().catch(() => undefined);
 		}
-	}
+	});
 	return { loadedOrigins, skippedOrigins };
 }

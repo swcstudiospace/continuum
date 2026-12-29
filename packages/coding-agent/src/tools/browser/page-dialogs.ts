@@ -1,4 +1,5 @@
 import type { Page } from "puppeteer-core";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** An in-page dialog the page shows now: a modal, an ARIA dialog or an open `<dialog>`. */
 export interface PageDialog {
@@ -202,17 +203,17 @@ export class PageDialogWatcher {
 		}
 		const now = Date.now();
 		const shown = new Set<string>();
-		for (const { id, ...dialog } of dialogs) {
+		each(dialogs, ({ id, ...dialog }) => {
 			shown.add(id);
-			if (this.#shown.has(id)) continue;
+			if (this.#shown.has(id)) return;
 			const reported = this.#reportedAt.get(id);
-			if (reported !== undefined && now - reported < REPORT_AGAIN_AFTER_MS) continue;
+			if (reported !== undefined && now - reported < REPORT_AGAIN_AFTER_MS) return;
 			this.#reportedAt.set(id, now);
 			this.#onShown(dialog);
-		}
+		});
 		this.#shown = shown;
-		for (const [id, at] of this.#reportedAt) {
+		each(this.#reportedAt, ([id, at]) => {
 			if (!shown.has(id) && now - at >= REPORT_AGAIN_AFTER_MS) this.#reportedAt.delete(id);
-		}
+		});
 	}
 }

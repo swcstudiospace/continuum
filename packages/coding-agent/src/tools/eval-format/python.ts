@@ -1,3 +1,5 @@
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 type HeaderKind =
 	| "def"
 	| "class"
@@ -73,7 +75,14 @@ function isWordPart(char: string): boolean {
 
 function readWord(source: string, start: number): Word {
 	let end = start;
-	while (end < source.length && isWordPart(source[end])) end++;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(end < source.length && isWordPart(source[end]))) return BREAK;
+			end++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
 	return { text: source.slice(start, end), end };
 }
 
@@ -104,7 +113,14 @@ function readHeader(source: string, start: number): Header | null {
 	if (first.text !== "async") return simpleHeader(first);
 
 	let next = first.end;
-	while (source[next] === " " || source[next] === "\t") next++;
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(source[next] === " " || source[next] === "\t")) return BREAK;
+			next++;
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
+	}
 	if (!isWordStart(source[next])) return null;
 	const second = readWord(source, next);
 	switch (second.text) {
@@ -199,7 +215,14 @@ function formatPythonPrefix(source: string): string {
 	}
 
 	function popThrough(index: number): void {
-		while (blocks.length > index) popBlock();
+		{
+			const spin3 = (budget3: number): Break | undefined => {
+				if (!(blocks.length > index)) return BREAK;
+				popBlock();
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			};
+			unfold(() => spin3(64));
+		}
 	}
 
 	function pushBlock(frame: PendingSuiteColon): void {
@@ -267,9 +290,15 @@ function formatPythonPrefix(source: string): string {
 
 	function popSourceDedents(indent: number): void {
 		let top = blocks[blocks.length - 1];
-		while (top && indent <= top.sourceIndent) {
-			popBlock();
-			top = blocks[blocks.length - 1];
+		{
+			const spin4 = (budget4: number): Break | undefined => {
+				if (!(top && indent <= top.sourceIndent)) return BREAK;
+				popBlock();
+				top = blocks[blocks.length - 1];
+
+				return budget4 === 0 ? undefined : spin4(budget4 - 1);
+			};
+			unfold(() => spin4(64));
 		}
 	}
 
@@ -297,7 +326,14 @@ function formatPythonPrefix(source: string): string {
 				if (target < 0) return { indent: currentBlockIndent(), chain: "match" };
 				const frame = blocks[target];
 				if (frame.kind === "match") {
-					while (blocks.length > target + 1) popBlock();
+					{
+						const spin5 = (budget5: number): Break | undefined => {
+							if (!(blocks.length > target + 1)) return BREAK;
+							popBlock();
+							return budget5 === 0 ? undefined : spin5(budget5 - 1);
+						};
+						unfold(() => spin5(64));
+					}
 					return { indent: frame.headerIndent + 1, chain: "match" };
 				}
 				const indent = frame.headerIndent;
@@ -360,174 +396,180 @@ function formatPythonPrefix(source: string): string {
 	}
 
 	let index = 0;
-	while (index < source.length) {
-		let char = source[index];
+	{
+		const spin6 = (budget6: number): Break | undefined => {
+			if (!(index < source.length)) return BREAK;
+			let char = source[index];
 
-		if (stringState) {
-			const newline = char === "\n" || char === "\r";
-			if (newline) {
+			if (stringState) {
+				const newline = char === "\n" || char === "\r";
+				if (newline) {
+					const width = char === "\r" && source[index + 1] === "\n" ? 2 : 1;
+					appendRaw(source.slice(index, index + width));
+					outputLineStart = true;
+					lineIndent = null;
+					currentOutputIndent = 0;
+					sourceLineStart = true;
+					sourceIndent = 0;
+					stringState.escaped = false;
+					index += width;
+					return budget6 === 0 ? undefined : spin6(budget6 - 1);
+				}
+
+				if (
+					stringState.triple &&
+					!stringState.escaped &&
+					char === stringState.quote &&
+					source[index + 1] === char &&
+					source[index + 2] === char
+				) {
+					appendRaw(source.slice(index, index + 3));
+					sourceLineStart = false;
+					stringState = null;
+					index += 3;
+					return budget6 === 0 ? undefined : spin6(budget6 - 1);
+				}
+
+				appendRaw(char);
+				sourceLineStart = false;
+				if (stringState.escaped) stringState.escaped = false;
+				else if (char === "\\") stringState.escaped = true;
+				else if (!stringState.triple && char === stringState.quote) stringState = null;
+				index++;
+				return budget6 === 0 ? undefined : spin6(budget6 - 1);
+			}
+
+			if (inComment) {
+				if (char === "\n" || char === "\r") {
+					const width = char === "\r" && source[index + 1] === "\n" ? 2 : 1;
+					finishOutputLine();
+					inComment = false;
+					consumeSourceNewline();
+					index += width;
+					return budget6 === 0 ? undefined : spin6(budget6 - 1);
+				}
+				appendRaw(char);
+				index++;
+				return budget6 === 0 ? undefined : spin6(budget6 - 1);
+			}
+
+			if (pendingColon) {
+				if (char === " " || char === "\t") {
+					pendingColon.afterColon.push(char);
+					index++;
+					return budget6 === 0 ? undefined : spin6(budget6 - 1);
+				}
+				if (char === "=" && pendingColon.afterColon.length === 0) {
+					appendNormal(":");
+					pendingColon = null;
+				} else if (char === "#") {
+					const frame = pendingColon;
+					appendNormal(":");
+					if (frame.afterColon.length > 0) chunks.push(frame.afterColon.join("").replaceAll("\t", "    "));
+					openPendingSuite(frame);
+					pendingColon = null;
+				} else if (char === "\n" || char === "\r") {
+					const frame = pendingColon;
+					const width = char === "\r" && source[index + 1] === "\n" ? 2 : 1;
+					appendNormal(":");
+					openPendingSuite(frame);
+					pendingColon = null;
+					finishOutputLine();
+					consumeSourceNewline();
+					index += width;
+					return budget6 === 0 ? undefined : spin6(budget6 - 1);
+				} else {
+					const frame = pendingColon;
+					appendNormal(":");
+					openPendingSuite(frame);
+					pendingColon = null;
+					finishOutputLine();
+					skipGeneratedNewline = true;
+					return budget6 === 0 ? undefined : spin6(budget6 - 1);
+				}
+				char = source[index];
+			}
+
+			if (sourceLineStart && (char === " " || char === "\t")) {
+				if (char === "\t") sourceIndent += 4 - (sourceIndent % 4);
+				else sourceIndent++;
+				index++;
+				return budget6 === 0 ? undefined : spin6(budget6 - 1);
+			}
+
+			if (char === "\n" || char === "\r") {
 				const width = char === "\r" && source[index + 1] === "\n" ? 2 : 1;
-				appendRaw(source.slice(index, index + width));
-				outputLineStart = true;
-				lineIndent = null;
-				currentOutputIndent = 0;
-				sourceLineStart = true;
-				sourceIndent = 0;
-				stringState.escaped = false;
+				pendingHorizontal.length = 0;
+				if (!skipGeneratedNewline) finishOutputLine();
+				consumeSourceNewline();
 				index += width;
-				continue;
+				return budget6 === 0 ? undefined : spin6(budget6 - 1);
+			}
+
+			if (char === " " || char === "\t") {
+				if (!skipGeneratedNewline && (!outputLineStart || statementPrepared)) pendingHorizontal.push(char);
+				index++;
+				return budget6 === 0 ? undefined : spin6(budget6 - 1);
+			}
+
+			prepareToken(index, char, char === "#");
+
+			if (char === "#") {
+				appendNormal(char);
+				inComment = true;
+				index++;
+				return budget6 === 0 ? undefined : spin6(budget6 - 1);
+			}
+
+			if (char === "'" || char === '"') {
+				notePayload(index);
+				const triple = source[index + 1] === char && source[index + 2] === char;
+				appendNormal(triple ? source.slice(index, index + 3) : char);
+				stringState = { quote: char, triple, escaped: false };
+				index += triple ? 3 : 1;
+				return budget6 === 0 ? undefined : spin6(budget6 - 1);
 			}
 
 			if (
-				stringState.triple &&
-				!stringState.escaped &&
-				char === stringState.quote &&
-				source[index + 1] === char &&
-				source[index + 2] === char
+				char === ":" &&
+				delimiters.length === 0 &&
+				statementKind &&
+				canOpenSuite(statementKind, statementHasPayload)
 			) {
-				appendRaw(source.slice(index, index + 3));
-				sourceLineStart = false;
-				stringState = null;
-				index += 3;
-				continue;
-			}
-
-			appendRaw(char);
-			sourceLineStart = false;
-			if (stringState.escaped) stringState.escaped = false;
-			else if (char === "\\") stringState.escaped = true;
-			else if (!stringState.triple && char === stringState.quote) stringState = null;
-			index++;
-			continue;
-		}
-
-		if (inComment) {
-			if (char === "\n" || char === "\r") {
-				const width = char === "\r" && source[index + 1] === "\n" ? 2 : 1;
-				finishOutputLine();
-				inComment = false;
-				consumeSourceNewline();
-				index += width;
-				continue;
-			}
-			appendRaw(char);
-			index++;
-			continue;
-		}
-
-		if (pendingColon) {
-			if (char === " " || char === "\t") {
-				pendingColon.afterColon.push(char);
+				flushHorizontal();
+				pendingColon = {
+					kind: statementKind,
+					chain: statementChain,
+					headerIndent: statementIndent,
+					sourceIndent: statementSourceIndent,
+					afterColon: [],
+				};
 				index++;
-				continue;
+				return budget6 === 0 ? undefined : spin6(budget6 - 1);
 			}
-			if (char === "=" && pendingColon.afterColon.length === 0) {
-				appendNormal(":");
-				pendingColon = null;
-			} else if (char === "#") {
-				const frame = pendingColon;
-				appendNormal(":");
-				if (frame.afterColon.length > 0) chunks.push(frame.afterColon.join("").replaceAll("\t", "    "));
-				openPendingSuite(frame);
-				pendingColon = null;
-			} else if (char === "\n" || char === "\r") {
-				const frame = pendingColon;
-				const width = char === "\r" && source[index + 1] === "\n" ? 2 : 1;
-				appendNormal(":");
-				openPendingSuite(frame);
-				pendingColon = null;
+
+			if (char === ";" && delimiters.length === 0) {
+				appendNormal(char);
 				finishOutputLine();
-				consumeSourceNewline();
-				index += width;
-				continue;
-			} else {
-				const frame = pendingColon;
-				appendNormal(":");
-				openPendingSuite(frame);
-				pendingColon = null;
-				finishOutputLine();
+				resetStatement();
 				skipGeneratedNewline = true;
-				continue;
+				index++;
+				return budget6 === 0 ? undefined : spin6(budget6 - 1);
 			}
-			char = source[index];
-		}
 
-		if (sourceLineStart && (char === " " || char === "\t")) {
-			if (char === "\t") sourceIndent += 4 - (sourceIndent % 4);
-			else sourceIndent++;
-			index++;
-			continue;
-		}
-
-		if (char === "\n" || char === "\r") {
-			const width = char === "\r" && source[index + 1] === "\n" ? 2 : 1;
-			pendingHorizontal.length = 0;
-			if (!skipGeneratedNewline) finishOutputLine();
-			consumeSourceNewline();
-			index += width;
-			continue;
-		}
-
-		if (char === " " || char === "\t") {
-			if (!skipGeneratedNewline && (!outputLineStart || statementPrepared)) pendingHorizontal.push(char);
-			index++;
-			continue;
-		}
-
-		prepareToken(index, char, char === "#");
-
-		if (char === "#") {
-			appendNormal(char);
-			inComment = true;
-			index++;
-			continue;
-		}
-
-		if (char === "'" || char === '"') {
 			notePayload(index);
-			const triple = source[index + 1] === char && source[index + 2] === char;
-			appendNormal(triple ? source.slice(index, index + 3) : char);
-			stringState = { quote: char, triple, escaped: false };
-			index += triple ? 3 : 1;
-			continue;
-		}
-
-		if (
-			char === ":" &&
-			delimiters.length === 0 &&
-			statementKind &&
-			canOpenSuite(statementKind, statementHasPayload)
-		) {
-			flushHorizontal();
-			pendingColon = {
-				kind: statementKind,
-				chain: statementChain,
-				headerIndent: statementIndent,
-				sourceIndent: statementSourceIndent,
-				afterColon: [],
-			};
-			index++;
-			continue;
-		}
-
-		if (char === ";" && delimiters.length === 0) {
 			appendNormal(char);
-			finishOutputLine();
-			resetStatement();
-			skipGeneratedNewline = true;
+			if (char === "(" || char === "[" || char === "{") {
+				delimiters.push({ opener: char, outputIndent: currentOutputIndent });
+			} else {
+				const delimiter = delimiters[delimiters.length - 1];
+				if (delimiter && matchingCloser(delimiter.opener, char)) delimiters.pop();
+			}
 			index++;
-			continue;
-		}
 
-		notePayload(index);
-		appendNormal(char);
-		if (char === "(" || char === "[" || char === "{") {
-			delimiters.push({ opener: char, outputIndent: currentOutputIndent });
-		} else {
-			const delimiter = delimiters[delimiters.length - 1];
-			if (delimiter && matchingCloser(delimiter.opener, char)) delimiters.pop();
-		}
-		index++;
+			return budget6 === 0 ? undefined : spin6(budget6 - 1);
+		};
+		unfold(() => spin6(64));
 	}
 
 	if (pendingColon) appendNormal(":");

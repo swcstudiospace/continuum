@@ -17,6 +17,7 @@ import * as sqlite from "./sqlite-reader";
 import { DEFAULT_MAX_LINES, truncateHead } from "./streaming-output";
 import { ToolError, throwIfAborted } from "./tool-errors";
 import { toolResult } from "./tool-result";
+import { type Returned, firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 interface ResolvedSqliteReadPath {
 	absolutePath: string;
@@ -37,35 +38,48 @@ export async function resolveSqliteReadPath(
 	suffixCache: SuffixMatchCache,
 	signal?: AbortSignal,
 ): Promise<ResolvedSqliteReadPath | null> {
-	for (const { sqlitePath, subPath, queryString } of sqlite.parseSqlitePathCandidates(readPath)) {
-		const absolutePath = await resolveReadPath(sqlitePath, session.cwd);
-		try {
-			if (await isSqliteRegularFile(absolutePath)) return { absolutePath, sqliteSubPath: subPath, queryString };
-			continue;
-		} catch (error) {
-			if (!isNotFoundError(error) || isRemoteMountPath(absolutePath)) continue;
-		}
-		const suffixMatch = await findSuffixMatchCached(session, suffixCache, sqlitePath, signal);
-		if (!suffixMatch) continue;
-		try {
-			if (await isSqliteRegularFile(suffixMatch.absolutePath)) {
-				return {
-					absolutePath: suffixMatch.absolutePath,
-					sqliteSubPath: subPath,
-					queryString,
-					suffixResolution: { from: sqlitePath, to: suffixMatch.displayPath },
-				};
-			}
-		} catch (retryError) {
-			if (!isNotFoundError(retryError)) throw retryError;
-		}
+	{
+		const walked = await firstAsync(
+			sqlite.parseSqlitePathCandidates(readPath),
+			async ({ sqlitePath, subPath, queryString }): Promise<Returned<ResolvedSqliteReadPath | null> | undefined> => {
+				const absolutePath = await resolveReadPath(sqlitePath, session.cwd);
+				try {
+					if (await isSqliteRegularFile(absolutePath))
+						return returning({ absolutePath, sqliteSubPath: subPath, queryString });
+					return;
+				} catch (error) {
+					if (!isNotFoundError(error) || isRemoteMountPath(absolutePath)) return;
+				}
+				const suffixMatch = await findSuffixMatchCached(session, suffixCache, sqlitePath, signal);
+				if (!suffixMatch) return;
+				try {
+					if (await isSqliteRegularFile(suffixMatch.absolutePath)) {
+						return returning({
+							absolutePath: suffixMatch.absolutePath,
+							sqliteSubPath: subPath,
+							queryString,
+							suffixResolution: { from: sqlitePath, to: suffixMatch.displayPath },
+						});
+					}
+				} catch (retryError) {
+					if (!isNotFoundError(retryError)) throw retryError;
+				}
+			},
+		);
+		if (walked) return walked.value;
 	}
 
 	// A SQLite file without a database extension is recognized by its header alone.
-	for (const candidate of sqlite.parseSqliteSelectorBoundaryCandidates(readPath)) {
-		const absolutePath = await resolveReadPath(candidate.sqlitePath, session.cwd);
-		if (!(await isSqliteRegularFile(absolutePath).catch(() => false))) continue;
-		return { absolutePath, sqliteSubPath: candidate.subPath, queryString: candidate.queryString };
+	{
+		const walked1 = await firstAsync(
+			sqlite.parseSqliteSelectorBoundaryCandidates(readPath),
+			async (candidate): Promise<Returned<ResolvedSqliteReadPath | null> | undefined> => {
+				const absolutePath = await resolveReadPath(candidate.sqlitePath, session.cwd);
+				if (!(await isSqliteRegularFile(absolutePath).catch(() => false))) return;
+				return returning({ absolutePath, sqliteSubPath: candidate.subPath, queryString: candidate.queryString });
+			},
+		);
+		if (walked1) return walked1.value;
 	}
 	return null;
 }

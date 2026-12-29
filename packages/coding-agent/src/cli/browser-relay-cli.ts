@@ -20,6 +20,7 @@ import { installRelayExtension, registeredRelayExtensionIds, syncRelayInstalls }
 import { runNativeHost } from "../tools/browser/relay/native-host";
 import { registerRelayNativeHost } from "../tools/browser/relay/native-host-manifest";
 import { cfgBrowserRelayBrowser, type RelayBrowserPreference } from "../tools/browser/settings";
+import { BREAK, each, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Subcommands supported by `omp browser-relay`. */
 export const BROWSER_RELAY_ACTIONS = ["install", "sync", "chill", "native-host"] as const;
@@ -62,14 +63,14 @@ async function runSync(): Promise<void> {
 		return;
 	}
 	let failed = false;
-	for (const result of results) {
+	each(results, result => {
 		if (result.status === "failed") {
 			failed = true;
 			console.error(`${result.dir}: failed (${result.error})`);
 		} else {
 			console.log(`${result.dir}: ${result.status}`);
 		}
-	}
+	});
 	if (failed) process.exitCode = 1;
 }
 
@@ -94,15 +95,19 @@ async function runChill(): Promise<void> {
 	const restarted = await stopBrowser(browser);
 	await startBrowser(browser, [SILENT_DEBUGGER_SWITCH, "--restore-last-session"]);
 	const deadline = Date.now() + 10_000;
-	while (!browserRunsWith(browser, SILENT_DEBUGGER_SWITCH)) {
-		if (Date.now() >= deadline) {
-			console.error(
-				`${browser.name} launched, but ${SILENT_DEBUGGER_SWITCH} was not detected; check chrome://version.`,
-			);
-			process.exitCode = 1;
-			return;
-		}
-		await Bun.sleep(250);
+	{
+		const walked = await unfoldAsync(async () => {
+			if (browserRunsWith(browser, SILENT_DEBUGGER_SWITCH)) return BREAK;
+			if (Date.now() >= deadline) {
+				console.error(
+					`${browser.name} launched, but ${SILENT_DEBUGGER_SWITCH} was not detected; check chrome://version.`,
+				);
+				process.exitCode = 1;
+				return returning(undefined);
+			}
+			await Bun.sleep(250);
+		});
+		if (walked !== undefined && walked !== BREAK) return walked.value;
 	}
 	console.log(`${restarted ? "Restarted" : "Started"} ${browser.name} with ${SILENT_DEBUGGER_SWITCH}.`);
 }
@@ -110,11 +115,11 @@ async function runChill(): Promise<void> {
 async function runInstall(args: BrowserRelayCommandArgs): Promise<void> {
 	const preference = cfgBrowserRelayBrowser.get(await Settings.init());
 	const dir = await installRelayExtension(args.dir ?? defaultRelayExtensionDir());
-	for (const { manifest, error } of await registerRelayNativeHost(await registeredRelayExtensionIds())) {
+	each(await registerRelayNativeHost(await registeredRelayExtensionIds()), ({ manifest, error }) => {
 		console.error(
 			`Skipped the native host manifest ${manifest}: ${error instanceof Error ? error.message : String(error)}`,
 		);
-	}
+	});
 	console.log(`Installed the omp extension to ${dir}`);
 	const extensionId = extensionIdForPath(dir);
 	const browserName = preference === "auto" ? "Chrome" : relayBrowserName(preference);
@@ -144,10 +149,12 @@ async function runInstall(args: BrowserRelayCommandArgs): Promise<void> {
 						`${restarted ? `; ${installTarget.browser.name} was restarted` : ""}.`,
 				);
 				const deadline = Date.now() + 8_000;
-				for (;;) {
-					profiles = await readProfiles();
-					if (profiles.some(profile => profile.loaded) || Date.now() >= deadline) break;
-					await Bun.sleep(250);
+				{
+					await unfoldAsync(async () => {
+						profiles = await readProfiles();
+						if (profiles.some(profile => profile.loaded) || Date.now() >= deadline) return BREAK;
+						await Bun.sleep(250);
+					});
 				}
 				if (targetLabel && !profiles.some(profile => profile.loaded)) {
 					console.error(`Could not detect the extension in ${targetLabel} after registration.`);
@@ -165,7 +172,7 @@ async function runInstall(args: BrowserRelayCommandArgs): Promise<void> {
 	}
 
 	const loaded = profiles.filter(profile => profile.loaded);
-	for (const { browser, profile, enabled } of loaded) {
+	each(loaded, ({ browser, profile, enabled }) => {
 		const name =
 			requestedProfile !== undefined && profile !== requestedProfile ? `${profile}; ${requestedProfile}` : profile;
 		console.log(
@@ -173,7 +180,7 @@ async function runInstall(args: BrowserRelayCommandArgs): Promise<void> {
 				? `${browser} (${name}) has it loaded and reloads into this build by itself once idle.`
 				: `${browser} (${name}) has it loaded but switched off; turn it on in chrome://extensions.`,
 		);
-	}
+	});
 	if (loaded.length > 0) {
 		console.log("");
 		console.log(

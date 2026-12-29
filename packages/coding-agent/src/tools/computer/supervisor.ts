@@ -30,6 +30,7 @@ import {
 	type RunErrorPayload,
 	type ToolReply,
 } from "./protocol";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const START_TIMEOUT_MS = 10_000;
 const CLOSE_TIMEOUT_MS = 1_500;
@@ -327,7 +328,9 @@ export class ComputerSupervisor implements ComputerController {
 		this.#pending.set(id, pending);
 		const abort = (): void => {
 			this.#safeSend({ type: "abort", id });
-			for (const controller of pending.toolCalls.values()) controller.abort(signal?.reason);
+			each(pending.toolCalls.values(), controller => {
+				controller.abort(signal?.reason);
+			});
 		};
 		if (signal?.aborted) abort();
 		else signal?.addEventListener("abort", abort, { once: true });
@@ -407,8 +410,9 @@ export class ComputerSupervisor implements ComputerController {
 			case "result": {
 				const pending = this.#pending.get(message.id);
 				if (!pending) return;
-				for (const controller of pending.toolCalls.values())
+				each(pending.toolCalls.values(), controller => {
 					controller.abort(new ToolAbortError("Computer run ended"));
+				});
 				this.#pending.delete(message.id);
 				if (message.ok) pending.resolve(message.payload);
 				else if (message.output && (message.output.displays.length > 0 || message.output.screenshots.length > 0)) {
@@ -525,9 +529,11 @@ export class ComputerSupervisor implements ComputerController {
 
 	async revokeControl({ preserveCanvas = false }: { preserveCanvas?: boolean } = {}): Promise<void> {
 		this.#controlEpoch += 1;
-		for (const pending of this.#pending.values()) {
-			for (const controller of pending.toolCalls.values()) controller.abort(new ToolAbortError());
-		}
+		each(this.#pending.values(), pending => {
+			each(pending.toolCalls.values(), controller => {
+				controller.abort(new ToolAbortError());
+			});
+		});
 		if (!this.#worker) return;
 		const id = `computer-revoke-${++this.#nextId}`;
 		const acknowledged = Promise.withResolvers<void>();
@@ -547,7 +553,9 @@ export class ComputerSupervisor implements ComputerController {
 	}
 
 	resumeDisplay(from: number, turn: number): void {
-		for (const starting of this.#startingRuns) if (starting.displayTurn === from) starting.displayTurn = turn;
+		each(this.#startingRuns, starting => {
+			if (starting.displayTurn === from) starting.displayTurn = turn;
+		});
 		this.#safeSend({ type: "resume-display", from, turn });
 	}
 
@@ -598,14 +606,20 @@ export class ComputerSupervisor implements ComputerController {
 		this.#unsubscribeMessage = undefined;
 		this.#unsubscribeError?.();
 		this.#unsubscribeError = undefined;
-		for (const pending of this.#pending.values()) {
-			for (const controller of pending.toolCalls.values()) controller.abort(reason);
+		each(this.#pending.values(), pending => {
+			each(pending.toolCalls.values(), controller => {
+				controller.abort(reason);
+			});
 			pending.reject(reason);
-		}
+		});
 		this.#pending.clear();
-		for (const pending of this.#pendingCapabilities.values()) pending.reject(reason);
+		each(this.#pendingCapabilities.values(), pending => {
+			pending.reject(reason);
+		});
 		this.#pendingCapabilities.clear();
-		for (const resolve of this.#revocations.values()) resolve();
+		each(this.#revocations.values(), resolve => {
+			resolve();
+		});
 		this.#revocations.clear();
 		await worker?.terminate().catch(() => undefined);
 	}

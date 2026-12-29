@@ -5,6 +5,7 @@ import type { Device, Frame, NetworkConditions, Page, Permission } from "puppete
 import { pressKey } from "./interactions";
 import { applyViewport } from "./launch";
 import { viewportSchema } from "./viewport";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Result of a clipboard operation, identifying whether Chromium or the worker shim handled it. */
 export interface ClipboardActionResult {
@@ -261,7 +262,9 @@ export class BrowserEmulationController {
 		const origin = pageOrigin(this.#page);
 		if (!origin) return;
 		const granted = this.#permissionsByOrigin.get(origin) ?? new Set<Permission>();
-		for (const permission of permissions) granted.add(permission);
+		each(permissions, permission => {
+			granted.add(permission);
+		});
 		this.#permissionsByOrigin.set(origin, granted);
 		await this.#page.browserContext().overridePermissions(origin, [...granted]);
 	}

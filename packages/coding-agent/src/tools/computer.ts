@@ -38,6 +38,7 @@ import {
 	cfgComputerMaxWidth,
 	cfgToolsMaxTimeout,
 } from "./settings";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 // Image transports that cannot preserve native screenshot detail resize frames
 // without returning transformed dimensions. Keep their native coordinate frames
@@ -460,16 +461,12 @@ async function runComputer(
 		saveArtifact: full => saveOutputArtifact(session, full),
 	});
 	const content: AgentToolResult<ComputerPreludeDetails>["content"] = [];
-	for (const text of [
-		screenStateNotice(capabilities),
-		secureInputNoteForRun(secureInputShown, capabilities),
-		cappedText,
-	]) {
+	each([screenStateNotice(capabilities), secureInputNoteForRun(secureInputShown, capabilities), cappedText], text => {
 		if (text) content.push({ type: "text", text });
-	}
-	for (const image of run.displays) {
+	});
+	each(run.displays, image => {
 		if (image.type === "image") content.push({ ...image, detail: "original" });
-	}
+	});
 	if (run.error) content.push({ type: "text", text: `${run.error.name}: ${run.error.message}` });
 	return { content, details, ...(run.error ? { isError: true } : {}) };
 }
