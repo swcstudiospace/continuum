@@ -1,12 +1,12 @@
 /**
  * Terminal look of the setup wizard (`omp.setup`), a full-screen frame:
  *
- * - a scene (`omp.setup.scene`): the logo, `omp`, "Setup step N of M", the
+ * - a scene (`omp.setup.scene`): the mark, `continuum`, "Setup step N of M", the
  *   title and subtitle, the body (indented four cells, at least 20 wide,
  *   cut with an ellipsis where the screen is narrower), and the key hints on
  *   the last row. Too few rows for a body: the head alone, cut to the screen.
  *   Right after the splash the frame dissolves in over it, top to bottom.
- * - the outro (`omp.setup.outro`): the logo, "Setup saved", and a bar
+ * - the outro (`omp.setup.outro`): the pulsing mark, "Setup saved", and a bar
  *   filling over the outro's length, on a starfield.
  * - done: blank rows.
  */
@@ -14,8 +14,9 @@ import type { UiNode } from "@oh-my-pi/pi-tui";
 import { type Block, defineRolePainter, type Hit, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
 import { defineRoleWidget } from "@oh-my-pi/pi-tui/term/widgets";
 import { truncate } from "@oh-my-pi/pi-tui/text/width";
-import { gradientArt, LOGO } from "../../welcome/logo";
+import { markRows, PULSE_MS } from "../../welcome/logo";
 import { centered, splashRows, starRow } from "./splash";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Terminal facts of the wizard root. */
 export type WizardTerm = { readonly rows: number };
@@ -44,14 +45,14 @@ export function termOf<T>(node: UiNode): T | undefined {
 	return (node.props() as { term?: T }).term;
 }
 
-/** The scene frame's head rows: blank, logo, brand, step counter, blank, title, subtitle, blank. */
+/** The scene frame's head rows: blank, mark, brand, step counter, blank, title, subtitle, blank. */
 function headRows(cx: PaintContext, term: SceneFrameTerm): string[] {
 	const { theme, width } = cx;
 	const indent = " ".repeat(BODY_INDENT);
 	const room = Math.max(1, width - BODY_INDENT);
 	const rows = [""];
-	for (const row of gradientArt(LOGO, "truecolor")) rows.push(truncate(centered(row, width), width));
-	rows.push(centered(theme.style("strong", theme.fg("accent", "omp")), width));
+	rows.push(...markRows(theme.depth).map(row => centered(row, width)));
+	rows.push(centered(theme.style("strong", theme.fg("accent", "continuum")), width));
 	rows.push(centered(theme.fg("muted", term.step), width));
 	rows.push("");
 	rows.push(`${indent}${truncate(theme.style("strong", term.title), room)}`);
@@ -81,7 +82,14 @@ function paintScene(node: UiNode, cx: PaintContext): Block {
 	const body = node.children().find(child => child.key()?.startsWith("body:"));
 	const { rows: content, hits } = body ? bodyRows(cx, body) : { rows: [], hits: [] };
 	const rows = [...head, ...content.slice(0, budget)];
-	while (rows.length < height - 1) rows.push("");
+	{
+		const spin = (budget2: number): Break | undefined => {
+			if (!(rows.length < height - 1)) return BREAK;
+			rows.push("");
+			return budget2 === 0 ? undefined : spin(budget2 - 1);
+		};
+		unfold(() => spin(64));
+	}
 	rows.push(centered(cx.theme.fg("dim", term.footer), cx.width));
 	const frameHits = hits.map(hit => ({ ...hit, row: hit.row + head.length }));
 	// Dissolve: rows of the frame replace the splash from the top while it plays.
@@ -108,8 +116,8 @@ function paintOutro(node: UiNode, cx: PaintContext): Block {
 	const { theme, width } = cx;
 	const height = cx.height ?? 30;
 	const elapsed = Math.max(0, cx.now() - (term?.at ?? 0));
-	const content: string[] = [];
-	for (const row of gradientArt(LOGO, "truecolor")) content.push(centered(row, width));
+	const pulse = cx.reduceMotion ? undefined : { at: cx.now() / PULSE_MS, strength: 1 };
+	const content = markRows(theme.depth, pulse).map(row => centered(row, width));
 	content.push("");
 	content.push(centered(theme.fg("success", `${theme.symbols.symbol("status.success")} Setup saved`), width));
 	content.push(centered(theme.fg("muted", "Handing off to the normal CLI…"), width));
@@ -122,9 +130,20 @@ function paintOutro(node: UiNode, cx: PaintContext): Block {
 	const top = Math.max(0, Math.floor((height - content.length) / 2));
 	const t = cx.reduceMotion ? 0 : cx.now();
 	const rows: string[] = [];
-	for (let y = 0; y < height; y++) {
-		const at = y - top;
-		rows.push(at >= 0 && at < content.length ? content[at]! : starRow(theme, y, width, t, 11));
+	{
+		let cursor = 0;
+		const spin2 = (y: number, budget3: number): Break | undefined => {
+			if (!(y < height)) return BREAK;
+			const at = y - top;
+			rows.push(at >= 0 && at < content.length ? content[at]! : starRow(theme, y, width, t, 11));
+
+			if (budget3 === 0) {
+				cursor = y + 1;
+				return;
+			}
+			return spin2(y + 1, budget3 - 1);
+		};
+		unfold(() => spin2(cursor, 64));
 	}
 	return { rows, hits: [{ row: 0, col: 0, width, height, node, act: "continue" }] };
 }
@@ -138,7 +157,14 @@ defineRolePainter("col", "omp.setup", (node, cx): Block => {
 	const child = node.children()[0];
 	const block = child ? cx.paint(child, cx.width, height) : { rows: [] };
 	const rows = block.rows.slice(0, height);
-	while (rows.length < height) rows.push("");
+	{
+		const spin3 = (budget4: number): Break | undefined => {
+			if (!(rows.length < height)) return BREAK;
+			rows.push("");
+			return budget4 === 0 ? undefined : spin3(budget4 - 1);
+		};
+		unfold(() => spin3(64));
+	}
 	return { rows, ...(block.hits ? { hits: block.hits } : {}) };
 });
 

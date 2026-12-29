@@ -6,6 +6,7 @@ import type {
 	SpeculativeToolReference,
 } from "@oh-my-pi/pi-agent-core";
 import type { Settings } from "../config/settings";
+import { wandaPolicy, wandaVerdict } from "../continuum/policy";
 import { cfgTaskSpeculativeLaunch } from "../task/settings";
 import type { ToolSession } from "../tools";
 import { approvalRestrictions, resolveApproval } from "../tools/approval";
@@ -67,6 +68,9 @@ export class CodingAgentSpeculativeExecutionHost implements SpeculativeExecution
 			approvalRestrictions(this.settings, this.toolSession.cwd),
 		);
 		if (approval.policy !== "allow") return { allowed: false, reason: "tool approval is not auto-allow" };
+		if (wandaVerdict(wandaPolicy(this.settings), tool, approval.tier).decision !== "allow") {
+			return { allowed: false, reason: "Wanda does not allow the call" };
+		}
 		if (cfgToolInterceptorEnabled.get(this.settings)) {
 			if (
 				hasApplicableToolInterceptorRules([tool.name], {

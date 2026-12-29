@@ -48,6 +48,8 @@ import * as telemetrySettings from "../telemetry-settings";
 import * as spotlightSettings from "../spotlight/settings";
 import * as perfSettings from "../perf/settings";
 import * as auxiliaryModelPolicy from "./auxiliary-model-policy";
+import * as continuumSettings from "../continuum/settings";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 const DOMAINS: readonly Readonly<Record<string, unknown>>[] = [
 	configModelSettings,
@@ -65,6 +67,7 @@ const DOMAINS: readonly Readonly<Record<string, unknown>>[] = [
 	exportTtsrSettings,
 	editSettings,
 	toolsSettings,
+	continuumSettings,
 	sshSettings,
 	lspSettings,
 	execSettings,
@@ -116,26 +119,30 @@ export function orderedSettings(): readonly AnySetting[] {
 					handles.push(value);
 				}
 			} else if (value && typeof value === "object" && !Array.isArray(value)) {
-				for (const nested of Object.values(value)) collect(nested);
+				each(Object.values(value), nested => {
+					collect(nested);
+				});
 			}
 		};
-		for (const key in domain) collect(domain[key]);
+		each(forInKeys(domain), key => {
+			collect(domain[key]);
+		});
 		return handles.sort((a, b) => (sequence.get(a) ?? 0) - (sequence.get(b) ?? 0));
 	};
 	const placedBefore = new Map<AnySetting, AnySetting[]>();
-	for (const { domain, before } of PLACED_DOMAINS) {
+	each(PLACED_DOMAINS, ({ domain, before }) => {
 		const placed = placedBefore.get(before) ?? [];
 		placed.push(...domainHandles(domain));
 		placedBefore.set(before, placed);
-	}
+	});
 	const result: AnySetting[] = [];
-	for (const domain of DOMAINS) {
-		for (const handle of domainHandles(domain)) {
+	each(DOMAINS, domain => {
+		each(domainHandles(domain), handle => {
 			const placed = placedBefore.get(handle);
 			if (placed) result.push(...placed);
 			result.push(handle);
-		}
-	}
+		});
+	});
 	ordered = result;
 	return result;
 }

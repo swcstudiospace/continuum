@@ -29,6 +29,7 @@ import { BUILTIN_SESSION_SLASH_COMMANDS } from "./builtin-session";
 import { BUILTIN_SKILLS_SLASH_COMMANDS } from "./builtin-skills";
 import { parseSlashCommand } from "./helpers/parse";
 import { isSubagentCommand } from "./subagent-commands";
+import { BUILTIN_CONTINUUM_SLASH_COMMANDS } from "../continuum/command";
 import type {
 	BuiltinSlashCommand,
 	ParsedSlashCommand,
@@ -37,6 +38,7 @@ import type {
 	SlashCommandSpec,
 	TuiSlashCommandRuntime,
 } from "./types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export type { BuiltinSlashCommand, SubcommandDef } from "./types";
 
@@ -59,15 +61,16 @@ const BUILTIN_SLASH_COMMAND_REGISTRY: ReadonlyArray<SlashCommandSpec> = [
 	...BUILTIN_MARKETPLACE_SLASH_COMMANDS,
 	...BUILTIN_SKILLS_SLASH_COMMANDS,
 	...BUILTIN_CONTROL_SLASH_COMMANDS,
+	...BUILTIN_CONTINUUM_SLASH_COMMANDS,
 ];
 
 const BUILTIN_SLASH_COMMAND_LOOKUP = new Map<string, SlashCommandSpec>();
-for (const command of BUILTIN_SLASH_COMMAND_REGISTRY) {
+each(BUILTIN_SLASH_COMMAND_REGISTRY, command => {
 	BUILTIN_SLASH_COMMAND_LOOKUP.set(command.name, command);
-	for (const alias of command.aliases ?? []) {
+	each(command.aliases ?? [], alias => {
 		BUILTIN_SLASH_COMMAND_LOOKUP.set(alias, command);
-	}
-}
+	});
+});
 
 export const BUILTIN_SLASH_COMMAND_RESERVED_NAMES: ReadonlySet<string> = new Set(BUILTIN_SLASH_COMMAND_LOOKUP.keys());
 
@@ -165,16 +168,16 @@ export function buildTuiBuiltinSlashCommands(
 					if (!choices) return null;
 					const focused = ctx.focusedAgentId && !ctx.approvalOwnsComposer;
 					const rows: AutocompleteItem[] = [];
-					for (const choice of choices) {
+					each(choices, choice => {
 						const argument = choice.value.trimEnd();
-						if (focused && !isSubagentCommand(cmd.name, argument)) continue;
+						if (focused && !isSubagentCommand(cmd.name, argument)) return;
 						rows.push({
 							value: argument,
 							label: choice.label,
 							description: choice.description,
 							inlineAction: { accept: "pick", run: () => runInline(cmd.name, argument) },
 						});
-					}
+					});
 					return rows.length ? rows : null;
 				};
 			}

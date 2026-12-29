@@ -34,6 +34,7 @@ import { cfgJudgmentAttemptTimeoutMs } from "../../config/model-settings";
 import type { InterceptionResult } from "../../tools/bash-interceptor";
 import { checkToolInterception, formatInterceptionDenyReason } from "../../tools/tool-interceptor";
 import { cfgToolInterceptorEnabled, cfgToolInterceptorRules } from "../../tools/settings";
+import { type ContinuumToolCall, openToolCall } from "../../continuum/tool-call";
 import { applyToolCallResult, normalizeToolEventInput, resolveToolEventInput } from "../tool-event-input";
 import { applyToolProxy } from "../tool-proxy";
 import type { ExtensionRunner } from "./runner";
@@ -264,9 +265,36 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
 		onUpdate?: AgentToolUpdateCallback<TDetails, TParameters>,
 		context?: AgentToolContext,
 	): Promise<AgentToolResult<TDetails, TParameters>> {
+		const continuum = openToolCall({
+			settings: context?.settings ?? this.runner.sessionSettings,
+			journal: () => this.runner.continuumJournal,
+			toolName: this.tool.name,
+			toolCallId,
+			parentToolCallId: context?.parentToolCallId,
+		});
+		if (!continuum) return this.#deliver(undefined, toolCallId, params, signal, onUpdate, context);
+		try {
+			const result = await this.#deliver(continuum, toolCallId, params, signal, onUpdate, context);
+			continuum.settle(result);
+			return result;
+		} catch (error) {
+			continuum.fail(error, context?.toolSecrets?.sanitizeText);
+			throw error;
+		}
+	}
+
+	/** Runs the gated call and hands its outcome over with secrets masked. */
+	async #deliver(
+		continuum: ContinuumToolCall | undefined,
+		toolCallId: string,
+		params: Static<TParameters>,
+		signal: AbortSignal | undefined,
+		onUpdate: AgentToolUpdateCallback<TDetails, TParameters> | undefined,
+		context: AgentToolContext | undefined,
+	): Promise<AgentToolResult<TDetails, TParameters>> {
 		const secrets = context?.toolSecrets;
 		if (!secrets && !this.runner.acpToolApprovals) {
-			return withToolApprovalScope(() => this.#execute(toolCallId, params, signal, onUpdate, context));
+			return withToolApprovalScope(() => this.#execute(continuum, toolCallId, params, signal, onUpdate, context));
 		}
 		// An ACP card for a call the client never saw needs a terminal update once the call settles.
 		let finishCard: ((status: "completed" | "failed") => void) | undefined;
@@ -274,6 +302,7 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
 		try {
 			const result = await withToolApprovalScope(() =>
 				this.#execute(
+					continuum,
 					toolCallId,
 					params,
 					signal,
@@ -318,6 +347,7 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
 	}
 
 	async #execute(
+		continuum: ContinuumToolCall | undefined,
 		toolCallId: string,
 		params: Static<TParameters>,
 		signal: AbortSignal | undefined,
@@ -479,11 +509,20 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
 			cancelPreflight();
 			throw denyError(resolved, this.tool.name);
 		}
+		// Wanda judges the arguments that will run. `ask` joins omp's own approval below; it is
+		// answered per call, so no approval mode, remembered grant or ACP approval covers it.
+		const verdict = continuum?.judge(this.tool, effectiveParams, resolved.tier);
+		if (verdict?.decision === "deny") {
+			cancelPreflight();
+			throw new Error(`Tool "${toolName}" is blocked by Wanda.\nReason: ${verdict.reason}`);
+		}
+		const wandaAsks = verdict?.decision === "ask";
 		const pendingSafetyChecks = computerSafetyChecks(context);
 		// Only a prompt `always-ask-cached` itself raised can be remembered by target; provider safety
 		// checks are per-call, so they never offer a grant of any kind.
 		const grantable =
 			!privateApproval &&
+			!wandaAsks &&
 			approvalGrants !== undefined &&
 			resolved.policy === "prompt" &&
 			resolved.source === "mode" &&
@@ -492,14 +531,19 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
 		// A prompt the approval mode raised can be approved for the rest of the session — unless the call
 		// can be remembered by target instead, which keeps the grant to what it touches.
 		const sessionScope =
-			!privateApproval && pendingSafetyChecks.length === 0 && !cacheTargets
+			!privateApproval && !wandaAsks && pendingSafetyChecks.length === 0 && !cacheTargets
 				? sessionApprovalScope(resolved, toolName)
 				: undefined;
 		const sessionApproved = sessionScope !== undefined && this.runner.hasSessionApproval(sessionScope.key);
+		const approvalReason = wandaAsks
+			? [resolved.reason, `Wanda: ${verdict.reason}`].filter(Boolean).join("\n")
+			: resolved.reason;
 		const approvalCheck = {
-			required: pendingSafetyChecks.length > 0 || (resolved.policy === "prompt" && !acpBypass && !sessionApproved),
-			reason:
-				resolved.reason === undefined ? undefined : (secrets?.sanitizeText(resolved.reason) ?? resolved.reason),
+			required:
+				pendingSafetyChecks.length > 0 ||
+				wandaAsks ||
+				(resolved.policy === "prompt" && !acpBypass && !sessionApproved),
+			reason: approvalReason === undefined ? undefined : (secrets?.sanitizeText(approvalReason) ?? approvalReason),
 		};
 		const checkApprovalContext = () => {
 			if (!this.runner.continuesSession(approvalSession) || approvalCwd !== this.runner.cwd) {
@@ -569,6 +613,7 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
 		}
 
 		if (approvalCheck.required) {
+			continuum?.gate(approvalCheck.reason);
 			const safetyChecks = pendingSafetyChecks.length > 0;
 			// Cached grants (folder and persistent choices), restricted folders and provider safety checks have
 			// no ACP permission options; they keep the session UI path.
@@ -667,6 +712,12 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
 							`A restricted folder (tools.restrictedFolders) asks in every approval mode.`,
 					);
 				}
+				if (wandaAsks) {
+					throw new Error(
+						`Tool "${this.tool.name}" requires approval but no interactive UI available.\n` +
+							`Reason: ${approvalCheck.reason}`,
+					);
+				}
 				throw new Error(
 					`Tool "${this.tool.name}" requires approval but no interactive UI available.\n` +
 						`Options:\n` +
@@ -677,6 +728,7 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
 			}
 
 			const { answer, by } = outcome;
+			continuum?.answer(answer !== "deny", by);
 			if (answer === "deny") {
 				cancelPreflight();
 				throw new Error(`Tool call denied by ${by === "extension" ? "extension" : "user"}: ${this.tool.name}`);
@@ -731,6 +783,7 @@ export class ExtensionToolWrapper<TParameters extends TSchema = TSchema, TDetail
 			result = await this.runner.runScoped(() =>
 				withFileMutationSession(this.runner.sessionId, () => {
 					signal?.throwIfAborted();
+					continuum?.execute();
 					return this.tool.execute(toolCallId, privateParams, signal, onUpdate, context);
 				}),
 			);

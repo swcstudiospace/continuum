@@ -2,15 +2,16 @@
  * Terminal look of the welcome card (`omp.welcome`, `src/ui/welcome/welcome.tsx`).
  *
  * Content keeps a column clear on each side and centers in the full width:
- * - the gradient logo with the bold `omp` wordmark beside it and the dim
- *   version under the wordmark — the logo alone when the lockup does not fit,
- *   nothing below four columns; centered as one block;
+ * - the gradient mark with the half-block `continuum` wordmark beside it and
+ *   the dim version under the wordmark — a plain bold `continuum` when the
+ *   half-blocks do not fit, then the mark alone, then the bold word alone,
+ *   nothing narrower than that; centered as one block;
  * - after the version, the widest form of any self-update activity that
  *   still fits (bar and percent, then just the percent);
  * - from 50 columns, a blank row and the tip, `Tip:` in the label color and
  *   the body muted, italic, wrapped to at most 72 columns, each row centered.
  *
- * While the intro runs the logo follows the terminal clock.
+ * While the intro runs the mark follows the terminal clock.
  */
 import type { UiNode } from "@oh-my-pi/pi-tui";
 import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
@@ -18,13 +19,14 @@ import { replaceTabs, spaces, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/w
 import type { ColorDepth } from "@oh-my-pi/pi-tui/theme/color";
 import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import type { TspText } from "@oh-my-pi/pi-wire";
-import { INTRO_MS, introLogo, LOGO_WIDTH, WORDMARK, WORDMARK_WIDTH } from "../../welcome/logo";
+import { INTRO_MS, introMark, MARK_WIDTH, WORDMARK, WORDMARK_WIDTH } from "../../welcome/logo";
 import { updatePercent, updateTone, type VersionUpdate, type WelcomeLook } from "../../welcome/welcome";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
-/** Columns between the logo and the wordmark. */
-const LOCKUP_GAP = 4;
-/** Lockup row holding the version: under the wordmark, which starts on the logo's second row. */
-const VERSION_ROW = WORDMARK.length + 1;
+/** Columns between the mark and the wordmark. */
+const LOCKUP_GAP = 3;
+/** The wordmark where its half-blocks do not fit. */
+const PLAIN_WORDMARK = "continuum";
 /** Cells of the download bar. */
 const UPDATE_BAR = 10;
 /** Widest a tip wraps. */
@@ -76,11 +78,11 @@ function newTag(phase: number, depth: ColorDepth): string {
 function tipBody(tip: TspText, cx: PaintContext): string {
 	if (typeof tip === "string") return tip;
 	let out = "";
-	for (const span of tip) {
+	each(tip, span => {
 		if (!span.href) out += span.t;
 		else if (cx.hyperlinks) out += `\x1b]8;;${span.href}\x07${cx.theme.style("underline", span.t)}\x1b]8;;\x07`;
 		else out += `${span.t} (${span.href})`;
-	}
+	});
 	return out;
 }
 
@@ -115,20 +117,25 @@ function paintWelcome(node: UiNode, cx: PaintContext): Block {
 	const depth = theme.depth;
 	// Reading the clock only while the intro runs keeps the resting card still.
 	const elapsed = look.introStart === null ? INTRO_MS : cx.reduceMotion ? INTRO_MS : cx.now(true) - look.introStart;
-	const logo = introLogo(Math.max(0, elapsed) / INTRO_MS, depth);
+	const mark = introMark(Math.max(0, elapsed) / INTRO_MS, depth);
 	const version = theme.style("dim", `v${look.version}`);
-	const hasLockup = room >= LOGO_WIDTH + LOCKUP_GAP + Math.max(WORDMARK_WIDTH, visibleWidth(version));
+	const beside = (wordmarkWidth: number): boolean =>
+		room >= MARK_WIDTH + LOCKUP_GAP + Math.max(wordmarkWidth, visibleWidth(version));
+	// The wordmark column starts on the mark's second row, the version under it.
+	const words = beside(WORDMARK_WIDTH) ? WORDMARK : beside(PLAIN_WORDMARK.length) ? [PLAIN_WORDMARK] : undefined;
+	const versionAt = words ? words.length + 1 : -1;
 	let art: readonly string[] = [];
-	if (hasLockup) {
-		const beside = ["", ...WORDMARK.map(row => theme.style("text strong", row)), version];
-		art = logo.map((row, index) => `${row}${spaces(LOCKUP_GAP)}${beside[index] ?? ""}`);
-	} else if (room >= LOGO_WIDTH) art = logo;
+	if (words) {
+		const column = ["", ...words.map(row => theme.style("text strong", row)), version];
+		art = mark.map((row, index) => `${row}${spaces(LOCKUP_GAP)}${column[index] ?? ""}`);
+	} else if (room >= MARK_WIDTH) art = mark;
+	else if (room >= PLAIN_WORDMARK.length) art = [theme.style("text strong", PLAIN_WORDMARK)];
 	const rows = centered(art, width);
-	const versionRow = rows[VERSION_ROW];
-	if (hasLockup && look.update && versionRow !== undefined) {
+	const versionRow = rows[versionAt];
+	if (look.update && versionRow !== undefined) {
 		const free = width - 2 - visibleWidth(versionRow);
 		const form = updateForms(theme, look.update).find(candidate => visibleWidth(candidate) <= free);
-		if (form) rows[VERSION_ROW] = `${versionRow} ${form}`;
+		if (form) rows[versionAt] = `${versionRow} ${form}`;
 	}
 	if (width >= TIP_MIN_COLUMNS) {
 		const phase = look.isNew && look.introStart !== null ? cx.now() / NEW_GLOW_MS : 0;
