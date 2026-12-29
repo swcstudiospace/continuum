@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { unfoldAsync } from "@swcstudio/continuum-kernel/unfold";
 import { isBuiltinApi } from "../src/api-registry";
 import {
-	CLAUDE_SESSION_SPACE_TASK_EVENT,
+	CLAUDE_SESSION_SPACE_TASK_KIND,
 	type ClaudeSessionBinding,
 	type ClaudeSessionOptions,
 	streamClaudeSession,
@@ -36,6 +36,8 @@ interface FakeDispatch {
 class FakeBridge {
 	readonly dispatches: FakeDispatch[] = [];
 	readonly attemptedKeys: string[] = [];
+	/** Number of upcoming GET reads to refuse with a transient 503. */
+	failReadsWith503 = 0;
 	#seq = 0;
 	refuseDispatchWith: { status: number; body: Record<string, unknown> } | undefined;
 
@@ -77,6 +79,10 @@ class FakeBridge {
 				correlation_id: body.correlation_id,
 			});
 		}
+		if (method === "GET" && this.failReadsWith503 > 0) {
+			this.failReadsWith503--;
+			return json(503, { error_code: "UPSTREAM_ERROR", detail: "timed out" });
+		}
 		const eventsMatch = url.pathname.match(/^\/dispatch\/([^/]+)\/events$/);
 		if (method === "GET" && eventsMatch) {
 			const dispatch = this.#require(eventsMatch[1]!);
@@ -113,11 +119,17 @@ class FakeBridge {
 	seatCreatesSpaceTask(dispatchId: string, spaceTaskId: string, followId?: string): void {
 		const dispatch = this.#require(dispatchId);
 		dispatch.status = "CLAIMED";
+		// The live bridge's seat vocabulary: the report rides a session.event
+		// whose payload kind is space.task (a bare space.task class is refused).
 		dispatch.events.push({
 			seq: ++this.#seq,
-			class: CLAUDE_SESSION_SPACE_TASK_EVENT,
+			class: "session.event",
 			author: "seat-test",
-			payload: { space_task_id: spaceTaskId, ...(followId ? { follow_id: followId } : {}) },
+			payload: {
+				kind: CLAUDE_SESSION_SPACE_TASK_KIND,
+				space_task_id: spaceTaskId,
+				...(followId ? { follow_id: followId } : {}),
+			},
 			ts: new Date().toISOString(),
 		});
 	}
@@ -356,6 +368,21 @@ describe("claude-session provider", () => {
 		expect(result.stopReason).toBe("error");
 		expect(result.errorMessage).toContain("bridge_url_refused");
 		expect(calls).toBe(0);
+	});
+
+	it("tolerates transient 5xx bridge reads while polling", async () => {
+		const bridge = new FakeBridge();
+		bridge.failReadsWith503 = 3;
+		const stream = streamClaudeSession(model, userContext("Say hello", 1), {
+			...baseOptions(bridge),
+			recordBinding: () => "entry-1",
+		});
+		const dispatch = await provisionedDispatch(bridge);
+		bridge.seatCreatesSpaceTask(dispatch.dispatch_id, "161");
+		bridge.seatCompletes(dispatch.dispatch_id, "survived the flap");
+		const result = await stream.result();
+		expect(result.stopReason).toBe("stop");
+		expect(result.content).toEqual([{ type: "text", text: "survived the flap" }]);
 	});
 
 	it("binds exactly once across two turns of one task (double-start safety)", async () => {

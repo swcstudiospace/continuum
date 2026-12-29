@@ -10,7 +10,10 @@
  *   PROVISION        POST the turn's dispatch to the bridge (kanbanos face).
  *   CREATE_SPACE_TASK the claiming seat creates the task's Agent Tasks Space
  *                    Task seat-side (where the artifact surface lives) and
- *                    reports it back as a `space.task` dispatch event.
+ *                    reports it back on the dispatch as a `session.event`
+ *                    whose payload kind is `space.task` (the bridge's seat
+ *                    event vocabulary: session.event / tool_call / job.stage
+ *                    / session.heartbeat).
  *   BIND             the host sink writes the binding (Space Task id +
  *                    dispatch identity) into the Harness session record —
  *                    wired by the host to `SessionManager.appendCustomEntry`.
@@ -64,8 +67,14 @@ export interface ClaudeSessionBinding {
 /** The binding record's custom-entry type in the Harness session record. */
 export const CLAUDE_SESSION_BINDING_ENTRY_TYPE = "claude-session-binding";
 
-/** Event class the claiming seat posts once it created the Space Task seat-side. */
-export const CLAUDE_SESSION_SPACE_TASK_EVENT = "space.task";
+/**
+ * The seat-side creation report: a `session.event` dispatch event whose
+ * payload `kind` is `space.task`, carrying `space_task_id` (and `follow_id`
+ * when the Space issued one). A bare `space.task` event class is also
+ * accepted — the live bridge refuses it, but a future vocabulary revision
+ * may not.
+ */
+export const CLAUDE_SESSION_SPACE_TASK_KIND = "space.task";
 
 const DEFAULT_BRIDGE_URL = "http://127.0.0.1:18743";
 const DEFAULT_TIER = "ember";
@@ -116,11 +125,14 @@ export interface ClaudeSessionOptions extends StreamOptions {
 export class ClaudeSessionStageError extends Error {
 	readonly stage: string;
 	readonly outcome: string;
-	constructor(stage: string, outcome: string, detail: string) {
+	/** HTTP status of the bridge response, when the failure came from one. */
+	readonly httpStatus?: number;
+	constructor(stage: string, outcome: string, detail: string, httpStatus?: number) {
 		super(`claude-session ${stage} failed (${outcome}): ${detail}`);
 		this.name = "ClaudeSessionStageError";
 		this.stage = stage;
 		this.outcome = outcome;
+		this.httpStatus = httpStatus;
 	}
 }
 
@@ -215,7 +227,7 @@ class BridgeClient {
 					: typeof parsed.message === "string"
 						? parsed.message
 						: text.slice(0, 300);
-			throw new ClaudeSessionStageError(stage, "bridge_refused", `${code}: ${detail}`);
+			throw new ClaudeSessionStageError(stage, "bridge_refused", `${code}: ${detail}`, response.status);
 		}
 		return parsed as T;
 	}
@@ -292,7 +304,13 @@ async function readWithTolerance<T>(read: () => Promise<T>, tolerances: PollTole
 		tolerances.failures = 0;
 		return value;
 	} catch (error) {
-		if (error instanceof ClaudeSessionStageError && error.outcome === "bridge_unreachable") {
+		// Transient bridge faults — unreachable, or a 5xx refusal (the bridge
+		// answers UPSTREAM_ERROR "timed out" under load) — are tolerated within
+		// the consecutive-failure budget; a 4xx refusal is a real answer.
+		const transient =
+			error instanceof ClaudeSessionStageError &&
+			(error.outcome === "bridge_unreachable" || (error.httpStatus !== undefined && error.httpStatus >= 500));
+		if (transient) {
 			tolerances.failures++;
 			if (tolerances.failures <= MAX_CONSECUTIVE_READ_FAILURES) return undefined;
 		}
@@ -302,7 +320,8 @@ async function readWithTolerance<T>(read: () => Promise<T>, tolerances: PollTole
 
 /**
  * CREATE_SPACE_TASK stage: wait for the claiming seat's seat-side creation
- * report (a `space.task` event) on the task's first dispatch.
+ * report (a `session.event` with payload kind `space.task`) on the task's
+ * first dispatch.
  */
 async function awaitSpaceTask(
 	bridge: BridgeClient,
@@ -318,7 +337,10 @@ async function awaitSpaceTask(
 		if (!events) return undefined;
 		return first(events, event => {
 			after = Math.max(after, event.seq);
-			if (event.class !== CLAUDE_SESSION_SPACE_TASK_EVENT) return undefined;
+			const isReport =
+				event.class === CLAUDE_SESSION_SPACE_TASK_KIND ||
+				(event.class === "session.event" && event.payload.kind === CLAUDE_SESSION_SPACE_TASK_KIND);
+			if (!isReport) return undefined;
 			const spaceTaskId = event.payload.space_task_id;
 			if (typeof spaceTaskId !== "string" || spaceTaskId.length === 0) return undefined;
 			const followId = event.payload.follow_id;
