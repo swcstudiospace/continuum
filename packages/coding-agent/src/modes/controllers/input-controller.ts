@@ -2107,6 +2107,12 @@ export class InputController {
 			if (this.ctx.session.isCompacting) {
 				const images = inputImages && inputImages.length > 0 ? [...inputImages] : undefined;
 				this.ctx.queueCompactionMessage(text, "steer", images, { richText });
+				// An inline `/loop` body queued here arms the loop only when it is
+				// an actual model prompt. Skill/bash/python bodies never reach this
+				// branch, but an extension-command body would otherwise be retained
+				// as loopPrompt while the drain executes it locally — and idle
+				// submissions never arm commands.
+				if (submittedMode === "loop" && !this.#isLocalExtensionCommand(text)) this.ctx.setLoopPrompt(text);
 				return;
 			}
 
@@ -2133,7 +2139,7 @@ export class InputController {
 				// `steeringTarget: aside`: a plain message goes to the run's /btw side conversation, which
 				// answers without interrupting and steers the agent only with what it must act on. It is held
 				// briefly first: a second Enter steers it, as does a message no side turn took.
-				if (doubleEnter && canBeAside()) {
+				if (doubleEnter && submittedMode !== "loop" && canBeAside()) {
 					const sessionId = this.ctx.sessionManager.getSessionId();
 					const spanMessage: BtwSpanMessage = {
 						question: richTextToLlmText(richText ?? text, { obfuscator: this.ctx.session.obfuscator }),
@@ -2174,7 +2180,17 @@ export class InputController {
 				// (a user-role `message_start` event) leaves any draft the user has
 				// typed since queuing intact. Same protection as #783, applied to
 				// the streaming/queue path.
-				await this.#promptSteer(text, richText, images, inputImageLinks, () => {}, undefined, inputAudios);
+				await this.#promptSteer(
+					text,
+					richText,
+					images,
+					inputImageLinks,
+					forwarded => {
+						if (submittedMode === "loop" && forwarded) this.ctx.setLoopPrompt(text);
+					},
+					undefined,
+					inputAudios,
+				);
 				this.ctx.updatePendingMessagesDisplay();
 				return;
 			}

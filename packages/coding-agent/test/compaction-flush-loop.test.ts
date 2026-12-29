@@ -90,11 +90,9 @@ describe("queued builtins", () => {
 		expect(requests).toEqual([]);
 	});
 
-	// Carried by `/force` since `/loop` was retired (Wave 2, owner ruling 2026-12-29):
-	// a queued builtin's inline prompt starts a turn without sending the slash text.
 	test("a queued builtin's inline prompt starts a turn without sending the slash text", async () => {
-		const { ctx, helpers, requests } = makeBuiltinCtx([{ text: "/force:read investigate", mode: "followUp" }]);
-		ctx.session.setForcedToolChoice = () => {};
+		const { ctx, helpers, requests } = makeBuiltinCtx([{ text: "/loop 2 investigate", mode: "followUp" }]);
+		ctx.handleLoopCommand = async () => "investigate";
 		await helpers.flushCompactionQueue({ willRetry: false });
 		expect(requests.map(r => r.text)).toEqual(["investigate"]);
 	});

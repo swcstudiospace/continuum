@@ -284,6 +284,7 @@ const outputCases: Array<{
 	{ cmd: "/marketplace help", out: ["Marketplace commands", "install"] },
 	{ cmd: "/marketplace install", failed: true, out: ["TUI-only"] },
 	{ cmd: "/marketplace uninstall", failed: true, out: ["TUI-only"] },
+	{ cmd: "/loop 3 x", failed: true, out: ["Loop mode is not available in this mode."] },
 ];
 
 describe("ACP builtin slash commands", () => {
@@ -300,10 +301,9 @@ describe("ACP builtin slash commands", () => {
 	});
 
 	// Unknown, legacy, TUI-only, and retired commands fall through to the model.
-	// `/loop`, `/wt` and `/omfg` were retired in Wave 2 (owner ruling 2026-12-29).
+	// `/wt` and `/omfg` were retired in Wave 2 (owner ruling 2026-12-29).
 	it.each([
 		"/not-a-real-command-xyz",
-		"/loop 3 x",
 		"/wt feature",
 		"/omfg some complaint",
 		"/reset-usage active",

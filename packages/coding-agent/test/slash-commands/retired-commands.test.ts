@@ -8,12 +8,14 @@ import {
 
 /**
  * Registration retirements (Wave 2 command rewiring, owner ruling 2026-12-29):
- * `/loop` (G-S1), `/omfg` (G-S2) and the worktree family (G-C1/G-S3) are switched
- * off at the registry. The implementation code stays until Wave 4; these tests pin
- * that the names are absent from the live command surface.
+ * `/omfg` (G-S2) and the worktree family (G-C1/G-S3) are switched off at the
+ * registry. The implementation code stays until Wave 4; these tests pin that
+ * the names are absent from the live command surface. `/loop` (G-S1) was NOT
+ * retired: its registration is the only entry point of the shipped RPC loop
+ * feature (RpcLoopController), so it stays until that surface is rewired.
  */
 describe("retired command registrations", () => {
-	it.each(["loop", "omfg", "wt", "worktree"])("slash command /%s is not registered", name => {
+	it.each(["omfg", "wt", "worktree"])("slash command /%s is not registered", name => {
 		expect(lookupBuiltinSlashCommand(name)).toBeUndefined();
 		expect(BUILTIN_SLASH_COMMAND_RESERVED_NAMES.has(name)).toBe(false);
 		expect(BUILTIN_SLASH_COMMAND_DEFS.some(def => def.name === name)).toBe(false);
