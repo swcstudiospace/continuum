@@ -29,6 +29,10 @@ else
   exit 1
 fi
 OUT="$(realpath -m "$OUT")"
+if [ "$OUT" = "$REPO_ROOT" ]; then
+  echo "mission-baseline: refusing the repository tree itself as the output dir" >&2
+  exit 1
+fi
 case "$OUT/" in
   "$REPO_ROOT"/*)
     echo "mission-baseline: output dir must be outside the repository tree (got: $OUT)" >&2
@@ -40,7 +44,7 @@ ISO_HOME="$(mktemp -d)"
 trap 'rm -rf "$ISO_HOME"' EXIT
 cd "$REPO_ROOT" || exit 1
 echo "repo: $REPO_ROOT" > "$OUT/meta.txt"
-git rev-parse HEAD >> "$OUT/meta.txt" 2>/dev/null
+git rev-parse HEAD >> "$OUT/meta.txt" 2>/dev/null || echo "git-head-unavailable" >> "$OUT/meta.txt"
 date -u +%FT%TZ >> "$OUT/meta.txt"
 
 FAIL=0
@@ -49,7 +53,10 @@ FAIL=0
 # before anything else can overwrite it), and mark the baseline failed.
 capture() {
   _file="$1"; shift
-  HOME="$ISO_HOME" "$@" > "$_file" 2>&1
+  # env -i: nothing but HOME and PATH crosses into the isolated run — no
+  # inherited XDG_*, PI_*, OMP_* or credential variable can redirect state
+  # out of the isolated home or leak into the recorded surface.
+  env -i HOME="$ISO_HOME" PATH="$PATH" "$@" > "$_file" 2>&1
   _rc=$?
   echo "exit=$_rc" >> "$_file"
   [ "$_rc" -eq 0 ] || FAIL=1
