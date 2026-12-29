@@ -55,7 +55,11 @@ describe("layout migration", () => {
 		fs.writeFileSync(target, contents);
 	}
 
-	function readMarker(): { migratedFrom: string | null; sourceFileCount: number; layoutVersion: number } {
+	function readMarker(): {
+		migratedFrom: string | null;
+		sourceFileCount: number;
+		layoutVersion: number;
+	} {
 		return JSON.parse(fs.readFileSync(path.join(configRoot, LAYOUT_FILE_NAME), "utf8"));
 	}
 
@@ -182,6 +186,69 @@ describe("layout migration", () => {
 			}
 		},
 	);
+
+	it("dereferences in-tree file symlinks and skips symlinks that leave the tree", () => {
+		seedLegacyFile(path.join("agent", "real.txt"), "real contents\n");
+		fs.symlinkSync(path.join(legacyRoot, "agent", "real.txt"), path.join(legacyRoot, "agent", "link-in.txt"));
+		const outside = path.join(home, "outside.txt");
+		fs.writeFileSync(outside, "outside\n");
+		fs.symlinkSync(outside, path.join(legacyRoot, "agent", "link-out.txt"));
+		fs.symlinkSync(path.join(legacyRoot, "agent"), path.join(legacyRoot, "agent", "link-dir"));
+
+		const result = ensureContinuumLayoutMigration({ home });
+		expect(result.status).toBe("migrated");
+		const copied = path.join(configRoot, "agent", "link-in.txt");
+		expect(fs.readFileSync(copied, "utf8")).toBe("real contents\n");
+		expect(fs.lstatSync(copied).isSymbolicLink()).toBe(false);
+		expect(fs.existsSync(path.join(configRoot, "agent", "link-out.txt"))).toBe(false);
+		expect(fs.existsSync(path.join(configRoot, "agent", "link-dir"))).toBe(false);
+		expect(result.skipped).toContain(path.join("agent", "link-out.txt"));
+		expect(result.skipped).toContain(path.join("agent", "link-dir"));
+		expect(readLog()).toContain("symlink dereferenced");
+		expect(readLog()).toContain("skipped symlink");
+	});
+
+	it("skips special files instead of copying or reading them", () => {
+		seedLegacyFile("config.yml", "legacy config\n");
+		fs.mkdirSync(path.join(legacyRoot, "agent"), { recursive: true });
+		const fifo = path.join(legacyRoot, "agent", "pipe");
+		const made = Bun.spawnSync(["mkfifo", fifo]);
+		if (made.exitCode !== 0) return; // mkfifo unavailable on this platform
+
+		const result = ensureContinuumLayoutMigration({ home });
+		expect(result.status).toBe("migrated");
+		expect(result.skipped).toContain(path.join("agent", "pipe"));
+		expect(fs.existsSync(path.join(configRoot, "agent", "pipe"))).toBe(false);
+		expect(readLog()).toContain("skipped special file");
+	});
+
+	it("never promotes through a symlinked directory planted in the new root", () => {
+		seedLegacyFile(path.join("agent", "config.yml"), "legacy\n");
+		const outsideDir = path.join(home, "outside-dir");
+		fs.mkdirSync(outsideDir, { recursive: true });
+		fs.mkdirSync(configRoot, { recursive: true });
+		fs.symlinkSync(outsideDir, path.join(configRoot, "agent"), "dir");
+
+		const result = ensureContinuumLayoutMigration({ home });
+		expect(result.status).toBe("migrated");
+		expect(result.conflicts).toContain(path.join("agent", "config.yml"));
+		expect(fs.existsSync(path.join(outsideDir, "config.yml"))).toBe(false);
+		expect(readLog()).toContain("not promoted through it");
+	});
+
+	it("aborts without a marker when promotion hits a type clash in the new root", () => {
+		seedLegacyFile(path.join("agent", "sessions", "one.json"), "{}\n");
+		// A regular file sits where the migration needs the `agent/sessions` directory.
+		fs.mkdirSync(path.join(configRoot, "agent"), { recursive: true });
+		fs.writeFileSync(path.join(configRoot, "agent", "sessions"), "not a directory\n");
+
+		const result = ensureContinuumLayoutMigration({ home });
+		expect(result.status).toBe("aborted");
+		expect(result.error).toBeTruthy();
+		expect(fs.existsSync(path.join(configRoot, LAYOUT_FILE_NAME))).toBe(false);
+		expect(fs.existsSync(path.join(configRoot, MIGRATION_STAGING_DIR_NAME))).toBe(false);
+		expect(readLog()).toContain("aborted during promotion");
+	});
 
 	it("does not run automatically under the test runtime; suites opt in explicitly", () => {
 		seedLegacyFile("config.yml", "legacy config\n");

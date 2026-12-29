@@ -589,21 +589,30 @@ export const KNOWN_LAYOUT_SUBDIRS: readonly string[] = [
 	path.join("agent", "cache"),
 ];
 
+type LayoutEntryKind = "directory" | "file" | "symlink" | "other";
+
 interface LayoutTreeEntry {
 	readonly relativePath: string;
 	readonly size: number;
-	readonly directory: boolean;
+	readonly kind: LayoutEntryKind;
+	/** Symlink entries only: copy the link target's contents as a regular file (the link resolves to a file inside the source tree). */
+	readonly dereference?: boolean;
 }
 
 /** Collect every entry under `root` (recursive; a symlinked directory is an entry, never descended into). */
 function collectTreeEntries(root: string, relative: string, out: LayoutTreeEntry[]): void {
 	each(fs.readdirSync(path.join(root, relative), { withFileTypes: true }), entry => {
 		const child = relative ? path.join(relative, entry.name) : entry.name;
-		if (entry.isDirectory()) {
-			out.push({ relativePath: child, size: 0, directory: true });
+		const stat = fs.lstatSync(path.join(root, child));
+		if (stat.isDirectory()) {
+			out.push({ relativePath: child, size: 0, kind: "directory" });
 			collectTreeEntries(root, child, out);
+		} else if (stat.isSymbolicLink()) {
+			out.push({ relativePath: child, size: stat.size, kind: "symlink" });
+		} else if (stat.isFile()) {
+			out.push({ relativePath: child, size: stat.size, kind: "file" });
 		} else {
-			out.push({ relativePath: child, size: fs.lstatSync(path.join(root, child)).size, directory: false });
+			out.push({ relativePath: child, size: stat.size, kind: "other" });
 		}
 	});
 }
@@ -616,6 +625,31 @@ function treeEntries(root: string): LayoutTreeEntry[] {
 
 function pathExists(target: string): boolean {
 	return fs.lstatSync(target, { throwIfNoEntry: false }) !== undefined;
+}
+
+/**
+ * The first component of `relative` under `root` that is itself a symlink, if any. Promotion
+ * never writes through one: a symlinked directory planted in a pre-created new root must not
+ * redirect migrated files outside the config root.
+ */
+function firstSymlinkedComponent(root: string, relative: string): string | undefined {
+	const segments = relative.split(path.sep);
+	return first(segments, (_segment, index) => {
+		const prefix = segments.slice(0, index + 1).join(path.sep);
+		const stat = fs.lstatSync(path.join(root, prefix), { throwIfNoEntry: false });
+		return stat?.isSymbolicLink() ? prefix : undefined;
+	});
+}
+
+/** Remove the staging area without ever following a planted symlink at its own path. */
+function clearStaging(staging: string): void {
+	const stat = fs.lstatSync(staging, { throwIfNoEntry: false });
+	if (!stat) return;
+	if (stat.isSymbolicLink() || !stat.isDirectory()) {
+		fs.unlinkSync(staging);
+		return;
+	}
+	fs.rmSync(staging, { recursive: true, force: true });
 }
 
 function isDirectory(target: string): boolean {
@@ -652,6 +686,11 @@ function ensureKnownSubdirs(
 ): string[] {
 	const absent: string[] = [];
 	each(KNOWN_LAYOUT_SUBDIRS, subdir => {
+		const linked = firstSymlinkedComponent(configRoot, subdir);
+		if (linked !== undefined) {
+			log(`symlinked sublocation: ${linked} is a symlink in the new root; not created or followed`);
+			return;
+		}
 		fs.mkdirSync(path.join(configRoot, subdir), { recursive: true });
 		if (legacyRelatives && !legacyRelatives.has(subdir)) {
 			absent.push(subdir);
@@ -680,6 +719,8 @@ export interface ContinuumLayoutMigrationResult {
 	readonly conflicts: readonly string[];
 	/** Known sublocations the legacy tree did not have, created empty. */
 	readonly absentInLegacy: readonly string[];
+	/** Legacy entries deliberately not copied: special files, and symlinks that do not resolve to a file inside the legacy tree. */
+	readonly skipped: readonly string[];
 	readonly error?: string;
 }
 
@@ -695,11 +736,14 @@ function defaultConfigRootForHome(home: string): string {
  * The legacy tree is copied into `<new root>/.staging`, verified against the legacy manifest
  * (file count, per-file sizes, spot content hashes), then promoted file by file: a file the new
  * root already has is never overwritten or deleted — the collision is logged as a conflict and
- * the new root's copy wins. Only then is the {@link LAYOUT_FILE_NAME} marker written. A copy
- * that fails (an unreadable legacy file included) aborts: staging is discarded, no marker is
- * written, resolution keeps falling back to the legacy root, and the failure lands in the
- * migration log. The legacy tree is only ever read, never written. The retired `wt/`
- * sublocation is excluded from the copy and left in place (owner ruling, 2026-12-29).
+ * the new root's copy wins. Only then is the {@link LAYOUT_FILE_NAME} marker written. A failure
+ * at any stage (an unreadable legacy file, a promotion clash, a failed marker write) aborts:
+ * staging is discarded, no marker is written, resolution keeps falling back to the legacy
+ * root, and the failure lands in the migration log. The legacy tree is only ever read, never
+ * written. The retired `wt/` sublocation is excluded from the copy and left in place (owner
+ * ruling, 2026-12-29). Promotion never writes through a symlink planted in the new root, no
+ * live symlink is planted from the legacy tree (in-tree file links are dereferenced, the
+ * rest skipped), and special files are skipped — each is logged.
  */
 export function ensureContinuumLayoutMigration(
 	options: ContinuumLayoutMigrationOptions = {},
@@ -713,6 +757,7 @@ export function ensureContinuumLayoutMigration(
 		copiedFileCount: 0,
 		conflicts: [],
 		absentInLegacy: [],
+		skipped: [],
 	};
 	if (configRoot === legacyRoot) return { ...base, status: "skipped", sourceFileCount: 0 };
 
@@ -728,8 +773,19 @@ export function ensureContinuumLayoutMigration(
 		}
 	};
 	const settle = (): void => {
-		// A completed migration flips home resolution in this process too: drop the cached name.
-		if (configRoot === path.join(os.homedir(), CONFIG_DIR_NAME)) homeConfigDir = undefined;
+		// A completed migration flips home resolution in this process too: drop the cached
+		// name. Compared through resolveEquivalentPath, so a home reached via a symlink
+		// (macOS /tmp, a symlinked home) still matches the root the migration wrote to.
+		const defaultRoot = path.join(os.homedir(), CONFIG_DIR_NAME);
+		let same = configRoot === defaultRoot;
+		if (!same) {
+			try {
+				same = resolveEquivalentPath(configRoot) === resolveEquivalentPath(defaultRoot);
+			} catch {
+				same = false;
+			}
+		}
+		if (same) homeConfigDir = undefined;
 	};
 
 	const existing = readContinuumLayout(configRoot);
@@ -743,16 +799,34 @@ export function ensureContinuumLayoutMigration(
 
 	if (!isDirectory(legacyRoot)) {
 		// No legacy state: fresh layout, marker with no source.
-		fs.mkdirSync(configRoot, { recursive: true });
-		const preExisting = treeEntries(configRoot).filter(entry => !entry.directory).length;
-		ensureKnownSubdirs(configRoot, undefined, log);
-		const layout = writeLayoutMarker(configRoot, null, 0);
-		log(
-			`fresh layout: no legacy root at ${legacyRoot}; marker written (migratedFrom=null, sourceFileCount=0, pre-existing files=${preExisting}, completedAt=${layout.completedAt})`,
-		);
-		flushLog();
-		settle();
-		return { ...base, status: "fresh", sourceFileCount: 0 };
+		try {
+			fs.mkdirSync(configRoot, { recursive: true });
+			let preExisting = 0;
+			try {
+				preExisting = treeEntries(configRoot).filter(
+					entry =>
+						entry.kind === "file" &&
+						entry.relativePath !== MIGRATION_LOG_FILE_NAME &&
+						!entry.relativePath.startsWith(`${LAYOUT_FILE_NAME}.tmp-`) &&
+						!entry.relativePath.startsWith(`${MIGRATION_STAGING_DIR_NAME}${path.sep}`),
+				).length;
+			} catch {
+				// A pre-created root whose scan fails still gets its fresh layout; the
+				// count is advisory and reported as 0.
+			}
+			ensureKnownSubdirs(configRoot, undefined, log);
+			const layout = writeLayoutMarker(configRoot, null, 0);
+			log(
+				`fresh layout: no legacy root at ${legacyRoot}; marker written (migratedFrom=null, sourceFileCount=0, pre-existing files=${preExisting}, completedAt=${layout.completedAt})`,
+			);
+			flushLog();
+			settle();
+			return { ...base, status: "fresh", sourceFileCount: 0 };
+		} catch (error) {
+			log(`fresh layout aborted: ${(error as Error).message}; no marker written`);
+			flushLog();
+			return { ...base, status: "aborted", sourceFileCount: 0, error: (error as Error).message };
+		}
 	}
 
 	log(`migration started: legacy root ${legacyRoot} -> config root ${configRoot}`);
@@ -774,20 +848,62 @@ export function ensureContinuumLayoutMigration(
 			"retired location: wt/ present in the legacy root; not copied (worktree commands retired, owner ruling 2026-12-29)",
 		);
 	}
-	const files = entries.filter(entry => !entry.directory);
-	const legacyRelatives = new Set(entries.map(entry => entry.relativePath));
+	// Classify what may be copied. Special files (FIFOs, sockets, devices) are never copied:
+	// reading one back during verification could block forever. A symlink is copied only when
+	// it resolves to a regular file inside the legacy tree, and then as a regular file with
+	// the target's contents — no live link is planted in the new root. Any other symlink
+	// (pointing outside the tree, at a directory, or dangling) is skipped and logged.
+	const skipped: string[] = [];
+	const classified: LayoutTreeEntry[] = [];
+	each(entries, entry => {
+		if (entry.kind === "other") {
+			skipped.push(entry.relativePath);
+			log(`skipped special file: ${entry.relativePath} (not a regular file, directory or symlink)`);
+			return;
+		}
+		if (entry.kind !== "symlink") {
+			classified.push(entry);
+			return;
+		}
+		let resolved: string | undefined;
+		try {
+			resolved = fs.realpathSync(path.join(legacyRoot, entry.relativePath));
+		} catch {}
+		const target = resolved ? fs.statSync(resolved, { throwIfNoEntry: false }) : undefined;
+		const inside =
+			resolved !== undefined &&
+			relativePathWithinNormalizedRoot(
+				normalizePathForComparison(legacyRoot),
+				normalizePathForComparison(resolved),
+			) !== null;
+		if (resolved !== undefined && target?.isFile() && inside) {
+			log(`symlink dereferenced: ${entry.relativePath} -> ${resolved} (copied as a regular file)`);
+			classified.push({ relativePath: entry.relativePath, size: target.size, kind: "file", dereference: true });
+			return;
+		}
+		skipped.push(entry.relativePath);
+		log(`skipped symlink: ${entry.relativePath} (target outside the legacy root, a directory, or dangling)`);
+	});
+	const files = classified.filter(entry => entry.kind === "file");
+	const legacyRelatives = new Set(classified.map(entry => entry.relativePath));
 
 	if (files.length === 0) {
 		// Empty legacy root: skip the copy, write a fresh layout that records the source.
-		fs.mkdirSync(configRoot, { recursive: true });
-		const absentInLegacy = ensureKnownSubdirs(configRoot, legacyRelatives, log);
-		const layout = writeLayoutMarker(configRoot, legacyRoot, 0);
-		log(
-			`empty legacy root: marker written (migratedFrom=${legacyRoot}, sourceFileCount=0, completedAt=${layout.completedAt})`,
-		);
-		flushLog();
-		settle();
-		return { ...base, status: "migrated", sourceFileCount: 0, absentInLegacy };
+		try {
+			fs.mkdirSync(configRoot, { recursive: true });
+			const absentInLegacy = ensureKnownSubdirs(configRoot, legacyRelatives, log);
+			const layout = writeLayoutMarker(configRoot, legacyRoot, 0);
+			log(
+				`empty legacy root: marker written (migratedFrom=${legacyRoot}, sourceFileCount=0, completedAt=${layout.completedAt})`,
+			);
+			flushLog();
+			settle();
+			return { ...base, status: "migrated", sourceFileCount: 0, absentInLegacy, skipped };
+		} catch (error) {
+			log(`migration aborted: ${(error as Error).message}; continuing on the legacy root, no marker written`);
+			flushLog();
+			return { ...base, status: "aborted", sourceFileCount: 0, skipped, error: (error as Error).message };
+		}
 	}
 
 	const staging = path.join(configRoot, MIGRATION_STAGING_DIR_NAME);
@@ -795,20 +911,23 @@ export function ensureContinuumLayoutMigration(
 		fs.mkdirSync(configRoot, { recursive: true });
 		// An interrupted earlier attempt leaves staging behind; it restarts cleanly and is
 		// never read as live state.
-		fs.rmSync(staging, { recursive: true, force: true });
+		clearStaging(staging);
 		fs.mkdirSync(staging, { recursive: true });
-		each(entries, entry => {
+		each(classified, entry => {
 			const staged = path.join(staging, entry.relativePath);
-			if (entry.directory) {
+			if (entry.kind === "directory") {
 				fs.mkdirSync(staged, { recursive: true });
 			} else {
 				fs.mkdirSync(path.dirname(staged), { recursive: true });
-				fs.cpSync(path.join(legacyRoot, entry.relativePath), staged, { dereference: false });
+				fs.cpSync(path.join(legacyRoot, entry.relativePath), staged, {
+					dereference: entry.dereference ?? false,
+				});
 			}
 		});
 		// Verification: the staged tree must match the legacy manifest — file count, per-file
-		// sizes, and a spot check of content hashes — before anything is promoted.
-		const stagedFiles = treeEntries(staging).filter(entry => !entry.directory);
+		// sizes, and a spot check of content hashes spread across the whole tree — before
+		// anything is promoted.
+		const stagedFiles = treeEntries(staging).filter(entry => entry.kind === "file");
 		if (stagedFiles.length !== files.length) {
 			throw new Error(`verification failed: staged ${stagedFiles.length} files, legacy has ${files.length}`);
 		}
@@ -817,52 +936,95 @@ export function ensureContinuumLayoutMigration(
 			stagedSizes.get(entry.relativePath) !== entry.size ? entry.relativePath : undefined,
 		);
 		if (mismatch !== undefined) throw new Error(`verification failed: size mismatch at ${mismatch}`);
-		each(files.slice(0, 8), entry => {
+		const sampleStep = Math.max(1, Math.floor(files.length / 64));
+		const sample = files.filter((_entry, index) => index % sampleStep === 0);
+		each(sample, entry => {
 			const legacyHash = hashFileContents(path.join(legacyRoot, entry.relativePath));
 			const stagedHash = hashFileContents(path.join(staging, entry.relativePath));
 			if (legacyHash !== stagedHash)
 				throw new Error(`verification failed: content mismatch at ${entry.relativePath}`);
 		});
 		log(
-			`staged copy verified: ${files.length} files, sizes match, spot hashes match (${Math.min(files.length, 8)} files)`,
+			`staged copy verified: ${files.length} files, sizes match, spot hashes match (${sample.length} of ${files.length} files, spread across the tree)`,
 		);
 	} catch (error) {
-		fs.rmSync(staging, { recursive: true, force: true });
+		clearStaging(staging);
 		log(`migration aborted: ${(error as Error).message}; continuing on the legacy root, no marker written`);
 		flushLog();
-		return { ...base, status: "aborted", sourceFileCount: files.length, error: (error as Error).message };
+		return { ...base, status: "aborted", sourceFileCount: files.length, skipped, error: (error as Error).message };
 	}
 
+	// Promotion is inside the abort contract too: a failure here (a type clash with a
+	// pre-existing entry, a permission error, a failed marker write) returns `aborted`
+	// instead of crashing the caller. Files already promoted stay in place — they are
+	// inert while no marker exists, because resolution keeps falling back to legacy —
+	// and the next launch re-runs the merge over them as conflicts.
 	const conflicts: string[] = [];
 	let copiedFileCount = 0;
-	each(entries, entry => {
-		const target = path.join(configRoot, entry.relativePath);
-		if (entry.directory) {
-			fs.mkdirSync(target, { recursive: true });
-			return;
-		}
-		if (entry.relativePath === LAYOUT_FILE_NAME || entry.relativePath === MIGRATION_LOG_FILE_NAME) {
-			log(`skipped legacy ${entry.relativePath}: superseded by the migration's own record`);
-			return;
-		}
-		if (pathExists(target)) {
-			conflicts.push(entry.relativePath);
-			log(`conflict: ${entry.relativePath} already exists in the new root; kept the new root's copy`);
-			return;
-		}
-		fs.mkdirSync(path.dirname(target), { recursive: true });
-		fs.renameSync(path.join(staging, entry.relativePath), target);
-		copiedFileCount += 1;
-	});
-	fs.rmSync(staging, { recursive: true, force: true });
-	const absentInLegacy = ensureKnownSubdirs(configRoot, legacyRelatives, log);
-	const layout = writeLayoutMarker(configRoot, legacyRoot, files.length);
-	log(
-		`migration complete: copied ${copiedFileCount} of ${files.length} files, ${conflicts.length} conflicts, ${absentInLegacy.length} sublocations absent-in-legacy; marker written (completedAt=${layout.completedAt})`,
-	);
+	let absentInLegacy: string[] = [];
+	try {
+		each(classified, entry => {
+			const target = path.join(configRoot, entry.relativePath);
+			const linked = firstSymlinkedComponent(configRoot, entry.relativePath);
+			if (linked !== undefined) {
+				conflicts.push(entry.relativePath);
+				log(
+					`conflict: ${entry.relativePath} sits at or under symlinked ${linked} in the new root; not promoted through it`,
+				);
+				return;
+			}
+			if (entry.kind === "directory") {
+				fs.mkdirSync(target, { recursive: true });
+				return;
+			}
+			if (entry.relativePath === LAYOUT_FILE_NAME || entry.relativePath === MIGRATION_LOG_FILE_NAME) {
+				log(`skipped legacy ${entry.relativePath}: superseded by the migration's own record`);
+				return;
+			}
+			if (pathExists(target)) {
+				conflicts.push(entry.relativePath);
+				log(`conflict: ${entry.relativePath} already exists in the new root; kept the new root's copy`);
+				return;
+			}
+			fs.mkdirSync(path.dirname(target), { recursive: true });
+			fs.renameSync(path.join(staging, entry.relativePath), target);
+			copiedFileCount += 1;
+		});
+		clearStaging(staging);
+		absentInLegacy = ensureKnownSubdirs(configRoot, legacyRelatives, log);
+		const layout = writeLayoutMarker(configRoot, legacyRoot, files.length);
+		log(
+			`migration complete: copied ${copiedFileCount} of ${files.length} files, ${conflicts.length} conflicts, ${absentInLegacy.length} sublocations absent-in-legacy, ${skipped.length} skipped; marker written (completedAt=${layout.completedAt})`,
+		);
+	} catch (error) {
+		try {
+			clearStaging(staging);
+		} catch {}
+		log(
+			`migration aborted during promotion: ${(error as Error).message}; no marker written, continuing on the legacy root`,
+		);
+		flushLog();
+		return {
+			...base,
+			status: "aborted",
+			sourceFileCount: files.length,
+			copiedFileCount,
+			conflicts,
+			skipped,
+			error: (error as Error).message,
+		};
+	}
 	flushLog();
 	settle();
-	return { ...base, status: "migrated", sourceFileCount: files.length, copiedFileCount, conflicts, absentInLegacy };
+	return {
+		...base,
+		status: "migrated",
+		sourceFileCount: files.length,
+		copiedFileCount,
+		conflicts,
+		absentInLegacy,
+		skipped,
+	};
 }
 
 let layoutMigrationAttempted = false;
