@@ -429,7 +429,7 @@ impl FakeHost {
 	/// tasks or externals: any is alive once the shell is idle.
 	pub fn assert_no_leaks(&mut self, shell: &mut Shell, store: &mut dyn StateStore) {
 		let mut blocked_ms = 0u32;
-		for _ in 0..DRAIN_TURNS {
+		if let std::ops::ControlFlow::Break(value) = (0..DRAIN_TURNS).try_for_each(|_| {
 			let step = shell.step(&mut Cx { host: &mut *self, store: &mut *store }, Budget::default());
 			match step {
 				Step::Idle => {
@@ -438,7 +438,7 @@ impl FakeHost {
 						tasks == 0 && exts == 0,
 						"leaked {tasks} tasks and {exts} externals: held by an idle shell"
 					);
-					return;
+					return std::ops::ControlFlow::Break(());
 				},
 				Step::Done { .. } | Step::Yield | Step::SuspendReady => blocked_ms = 0,
 				Step::Paused => shell.control().resume(),
@@ -456,20 +456,27 @@ impl FakeHost {
 				},
 				Step::Blocked => {
 					if self.fire_next_timer() {
-						continue;
+						return std::ops::ControlFlow::Continue(());
 					}
 					let ctl = shell.control();
 					let mut cx = Context::from_waker(Waker::noop());
-					while ctl.poll_runnable(&mut cx).is_pending() {
+					omp_continuum::unfold(|| {
+						if !(ctl.poll_runnable(&mut cx).is_pending()) {
+							return Some(());
+						}
 						blocked_ms += 1;
 						assert!(
 							blocked_ms <= DRAIN_BLOCKED_MS,
 							"leaked vprocs: every vproc stays blocked after the case ended"
 						);
 						thread::sleep(Duration::from_millis(1));
-					}
+						None
+					});
 				},
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		panic!("leaked vprocs: the shell still has work {DRAIN_TURNS} turns after the case ended");
 	}

@@ -162,15 +162,28 @@ impl AddRequest {
 	pub fn parse(args: &[String]) -> Option<Self> {
 		let mut args = args.iter();
 		let mut request = Self::default();
-		loop {
-			match args.next()?.as_str() {
-				"-C" => request.dirs.push(args.next()?.clone()),
-				// Pagers never start without a terminal; the rest only affect
-				// advice and optional index refreshes.
-				"-P" | "--no-pager" | "-p" | "--paginate" | "--no-optional-locks" | "--no-advice" => {},
-				"worktree" => break,
-				_ => return None,
-			}
+		match omp_continuum::try_unfold(
+			|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+				match args.next()?.as_str() {
+					"-C" => request.dirs.push(args.next()?.clone()),
+					// Pagers never start without a terminal; the rest only affect
+					// advice and optional index refreshes.
+					"-P"
+					| "--no-pager"
+					| "-p"
+					| "--paginate"
+					| "--no-optional-locks"
+					| "--no-advice" => {},
+					"worktree" => {
+						return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+					},
+					_ => return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(None))),
+				}
+				Some(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
 		}
 		if args.next()? != "add" {
 			return None;
@@ -181,66 +194,88 @@ impl AddRequest {
 		let (mut checkout, mut lock, mut orphan) = (true, false, false);
 		let mut reason = None;
 		let mut operands = Vec::new();
-		while let Some(arg) = args.next() {
-			if arg == "--" || arg == "--end-of-options" {
-				operands.extend(args.by_ref().cloned());
-			} else if let Some(long) = arg.strip_prefix("--") {
-				let (name, inline) = match long.split_once('=') {
-					Some((name, value)) => (name, Some(value)),
-					None => (long, None),
-				};
-				let (option, negated) = long_option(&LONG_OPTIONS, name)?;
-				if option == "reason" && !negated {
-					reason = Some(match inline {
-						Some(value) => value.to_owned(),
-						None => args.next()?.clone(),
-					});
-					continue;
-				}
-				if inline.is_some() {
-					return None;
-				}
-				match option {
-					// Force only matters for targets already in use, which git
-					// handles.
-					"force" => {},
-					"orphan" => orphan = !negated,
-					"detach" => request.detach = !negated,
-					"checkout" => checkout = !negated,
-					"lock" => lock = !negated,
-					"reason" => reason = None,
-					"quiet" => request.quiet = !negated,
-					"track" => request.track = Some(!negated),
-					"guess-remote" => request.guess_remote = Some(!negated),
-					"relative-paths" => request.relative_paths = Some(!negated),
-					_ => unreachable!("LONG_OPTIONS entry without a handler"),
-				}
-			} else if let Some(shorts) = arg.strip_prefix('-').filter(|shorts| !shorts.is_empty()) {
-				for (at, flag) in shorts.char_indices() {
-					match flag {
-						'f' => {},
-						'd' => request.detach = true,
-						'q' => request.quiet = true,
-						'b' | 'B' => {
-							let rest = &shorts[at + 1..];
-							let name = if rest.is_empty() {
-								args.next()?.clone()
-							} else {
-								rest.to_owned()
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+			|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+				match args.next() {
+					Some(arg) => {
+						if arg == "--" || arg == "--end-of-options" {
+							operands.extend(args.by_ref().cloned());
+						} else if let Some(long) = arg.strip_prefix("--") {
+							let (name, inline) = match long.split_once('=') {
+								Some((name, value)) => (name, Some(value)),
+								None => (long, None),
 							};
-							*(if flag == 'b' {
-								&mut create_branch
-							} else {
-								&mut reset_branch
-							}) = Some(name);
-							break;
-						},
-						_ => return None,
-					}
+							let (option, negated) = long_option(&LONG_OPTIONS, name)?;
+							if option == "reason" && !negated {
+								reason = Some(match inline {
+									Some(value) => value.to_owned(),
+									None => args.next()?.clone(),
+								});
+								return Some(std::ops::ControlFlow::Continue(()));
+							}
+							if inline.is_some() {
+								return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+									None,
+								)));
+							}
+							match option {
+								// Force only matters for targets already in use, which
+								// git handles.
+								"force" => {},
+								"orphan" => orphan = !negated,
+								"detach" => request.detach = !negated,
+								"checkout" => checkout = !negated,
+								"lock" => lock = !negated,
+								"reason" => reason = None,
+								"quiet" => request.quiet = !negated,
+								"track" => request.track = Some(!negated),
+								"guess-remote" => request.guess_remote = Some(!negated),
+								"relative-paths" => request.relative_paths = Some(!negated),
+								_ => unreachable!("LONG_OPTIONS entry without a handler"),
+							}
+						} else if let Some(shorts) =
+							arg.strip_prefix('-').filter(|shorts| !shorts.is_empty())
+						{
+							if let std::ops::ControlFlow::Break(Some(value)) = omp_continuum::try_each(
+								shorts.char_indices(),
+								|(at, flag)| -> Option<std::ops::ControlFlow<_>> {
+									match flag {
+										'f' => {},
+										'd' => request.detach = true,
+										'q' => request.quiet = true,
+										'b' | 'B' => {
+											let rest = &shorts[at + 1..];
+											let name = if rest.is_empty() {
+												args.next()?.clone()
+											} else {
+												rest.to_owned()
+											};
+											*(if flag == 'b' {
+												&mut create_branch
+											} else {
+												&mut reset_branch
+											}) = Some(name);
+											return Some(std::ops::ControlFlow::Break(None));
+										},
+										_ => return Some(std::ops::ControlFlow::Break(Some(None))),
+									}
+									Some(std::ops::ControlFlow::Continue(()))
+								},
+							)? {
+								return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+									value,
+								)));
+							}
+						} else {
+							operands.push(arg.clone());
+						}
+						Some(std::ops::ControlFlow::Continue(()))
+					},
+					_ => Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
 				}
-			} else {
-				operands.push(arg.clone());
-			}
+			},
+		)? {
+			return value;
 		}
 
 		// git rejects these combinations; `--orphan` and `--no-checkout` leave
@@ -620,14 +655,22 @@ fn vacant(path: &Path) -> bool {
 #[cfg(not(windows))]
 fn physical_path(path: &Path) -> Option<PathBuf> {
 	let mut tail = Vec::new();
-	for ancestor in path.ancestors() {
-		if let Ok(real) = std::fs::canonicalize(ancestor) {
-			return Some(tail.iter().rev().fold(real, |path, name| path.join(name)));
-		}
-		match ancestor.components().next_back()? {
-			std::path::Component::Normal(name) => tail.push(name),
-			_ => return None,
-		}
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		IntoIterator::into_iter(path.ancestors()),
+		|ancestor| -> Option<std::ops::ControlFlow<_>> {
+			if let Ok(real) = std::fs::canonicalize(ancestor) {
+				return Some(std::ops::ControlFlow::Break(Some(
+					tail.iter().rev().fold(real, |path, name| path.join(name)),
+				)));
+			}
+			match ancestor.components().next_back()? {
+				std::path::Component::Normal(name) => tail.push(name),
+				_ => return Some(std::ops::ControlFlow::Break(None)),
+			}
+			Some(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	None
 }

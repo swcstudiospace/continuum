@@ -29,14 +29,21 @@ fn assignment(word: &str) -> bool {
 /// names the options whose value is the next word.
 fn operand(words: &[String], from: usize, takes_value: impl Fn(&str) -> bool) -> usize {
 	let mut i = from;
-	while let Some(word) = words.get(i) {
-		if word == "--" {
-			return i + 1;
-		}
-		if !word.starts_with('-') || word == "-" {
-			break;
-		}
-		i += if takes_value(word) { 2 } else { 1 };
+	if omp_continuum::unfold(|| match words.get(i) {
+		Some(word) => {
+			if word == "--" {
+				return Some(std::ops::ControlFlow::Break(()));
+			}
+			if !word.starts_with('-') || word == "-" {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
+			i += if takes_value(word) { 2 } else { 1 };
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) == std::ops::ControlFlow::Break(())
+	{
+		return i + 1;
 	}
 	i
 }
@@ -140,10 +147,14 @@ struct Launch {
 
 fn launch(words: &[String]) -> Launch {
 	let mut launch = Launch { at: 0, remote: false };
-	while let Some((skip, remote)) = launcher(&words[launch.at..]) {
-		launch.at = (launch.at + skip).min(words.len());
-		launch.remote |= remote;
-	}
+	omp_continuum::unfold(|| match launcher(&words[launch.at..]) {
+		Some((skip, remote)) => {
+			launch.at = (launch.at + skip).min(words.len());
+			launch.remote |= remote;
+			None
+		},
+		_ => Some(()),
+	});
 	launch
 }
 
@@ -207,14 +218,17 @@ pub fn argument_language(words: &[String], index: usize) -> Option<&'static str>
 		_ => "regex",
 	};
 	let mut i = 1;
-	while i < args.len() {
+	omp_continuum::unfold(|| {
+		if i >= args.len() {
+			return Some(None);
+		}
 		let arg = args[i].as_str();
 		if matches!(arg, "--arg" | "--argjson") {
 			i += 3;
-			continue;
+			return None;
 		}
 		if matches!(arg, "-e" | "--regexp") && language == "regex" {
-			return (index == i + 1).then_some(language);
+			return Some((index == i + 1).then_some(language));
 		}
 		if matches!(
 			arg,
@@ -234,19 +248,18 @@ pub fn argument_language(words: &[String], index: usize) -> Option<&'static str>
 			} else {
 				2
 			};
-			continue;
+			return None;
 		}
 		if arg == "--" {
 			i += 1;
-			return (index == i).then_some(language);
+			return Some((index == i).then_some(language));
 		}
 		if arg.starts_with('-') {
 			i += 1;
-			continue;
+			return None;
 		}
-		return (index == i).then_some(language);
-	}
-	None
+		Some((index == i).then_some(language))
+	})
 }
 
 /// Language of a heredoc's body: what the program reading it runs it as
@@ -416,7 +429,10 @@ pub fn highlight(
 	let mut result: Vec<Segment> = Vec::new();
 	let mut i = 0;
 	let b = text.as_bytes();
-	while i < b.len() {
+	omp_continuum::unfold(|| {
+		if i >= b.len() {
+			return Some(());
+		}
 		let start = i;
 		let mut style = "";
 		let hash_comment =
@@ -426,15 +442,23 @@ pub fn highlight(
 			|| ((c_comments || language == "jsonc") && text[i..].starts_with("//"))
 			|| (language == "sql" && text[i..].starts_with("--"))
 		{
-			while i < b.len() && b[i] != b'\n' {
+			omp_continuum::unfold(|| {
+				if !(i < b.len() && b[i] != b'\n') {
+					return Some(());
+				}
 				i += 1;
-			}
+				None
+			});
 			style = "comment";
 		} else if (c_comments || language == "css") && text[i..].starts_with("/*") {
 			i += 2;
-			while i < b.len() && !text[i..].starts_with("*/") {
+			omp_continuum::unfold(|| {
+				if i >= b.len() || text[i..].starts_with("*/") {
+					return Some(());
+				}
 				i += text[i..].chars().next().unwrap().len_utf8();
-			}
+				None
+			});
 			if i < b.len() {
 				i += 2;
 			}
@@ -446,20 +470,24 @@ pub fn highlight(
 			let q = b[i];
 			let triple = language == "py" && b.get(i + 1) == Some(&q) && b.get(i + 2) == Some(&q);
 			i += if triple { 3 } else { 1 };
-			while i < b.len() {
+			omp_continuum::unfold(|| {
+				if i >= b.len() {
+					return Some(());
+				}
 				if b[i] == b'\\' {
 					i += 1;
 					if i < b.len() {
 						i += text[i..].chars().next().unwrap().len_utf8();
 					}
-					continue;
+					return None;
 				}
 				if b[i] == q && (!triple || (b.get(i + 1) == Some(&q) && b.get(i + 2) == Some(&q))) {
 					i += if triple { 3 } else { 1 };
-					break;
+					return Some(());
 				}
 				i += text[i..].chars().next().unwrap().len_utf8();
-			}
+				None
+			});
 			style = if language == "json" && text[i..].trim_start().starts_with(':') {
 				"key"
 			} else {
@@ -473,32 +501,44 @@ pub fn highlight(
 			style = "field";
 		} else if language == "regex" && b[i] == b'[' {
 			i += 1;
-			while i < b.len() {
+			omp_continuum::unfold(|| {
+				if i >= b.len() {
+					return Some(());
+				}
 				if b[i] == b'\\' {
 					i += 1;
 					if i < b.len() {
 						i += text[i..].chars().next().unwrap().len_utf8();
 					}
-					continue;
+					return None;
 				}
 				if b[i] == b']' {
 					i += 1;
-					break;
+					return Some(());
 				}
 				i += text[i..].chars().next().unwrap().len_utf8();
-			}
+				None
+			});
 			style = "section";
 		} else if b[i].is_ascii_digit() {
 			i += 1;
-			while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'.' || b[i] == b'_') {
+			omp_continuum::unfold(|| {
+				if !(i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'.' || b[i] == b'_')) {
+					return Some(());
+				}
 				i += 1;
-			}
+				None
+			});
 			style = "num";
 		} else if b[i].is_ascii_alphabetic() || matches!(b[i], b'_' | b'$') {
 			i += 1;
-			while i < b.len() && (b[i].is_ascii_alphanumeric() || matches!(b[i], b'_' | b'$')) {
+			omp_continuum::unfold(|| {
+				if !(i < b.len() && (b[i].is_ascii_alphanumeric() || matches!(b[i], b'_' | b'$'))) {
+					return Some(());
+				}
 				i += 1;
-			}
+				None
+			});
 			let word = &text[start..i];
 			if keyword(language, word) {
 				style = "kw";
@@ -522,9 +562,13 @@ pub fn highlight(
 				style = "op";
 			}
 			if c == '.' && matches!(language, "jq" | "gotmpl") {
-				while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
+				omp_continuum::unfold(|| {
+					if !(i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_')) {
+						return Some(());
+					}
 					i += 1;
-				}
+					None
+				});
 				style = "field";
 			}
 		}
@@ -537,7 +581,7 @@ pub fn highlight(
 			&& last.style == style
 		{
 			last.text.push_str(&text[start..i]);
-			continue;
+			return None;
 		}
 		result.push(Segment {
 			text: text[start..i].to_owned(),
@@ -547,7 +591,8 @@ pub fn highlight(
 			language: Some(language.to_owned()),
 			..Segment::default()
 		});
-	}
+		None
+	});
 	result
 }
 #[cfg(test)]

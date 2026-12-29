@@ -17,11 +17,15 @@ fn rewrite_spans<'a>(
 	output.push_str(&input[..start]);
 	output.push_str(replacement);
 	let mut remaining = &input[end..];
-	while let Some((start, end)) = next(remaining) {
-		output.push_str(&remaining[..start]);
-		output.push_str(replacement);
-		remaining = &remaining[end..];
-	}
+	omp_continuum::unfold(|| match next(remaining) {
+		Some((start, end)) => {
+			output.push_str(&remaining[..start]);
+			output.push_str(replacement);
+			remaining = &remaining[end..];
+			None
+		},
+		_ => Some(()),
+	});
 	output.push_str(remaining);
 	output.into()
 }
@@ -188,7 +192,7 @@ fn filter_ci_trace(input: &str) -> String {
 	let mut filtered = String::new();
 	let mut previous_blank = false;
 
-	for line in cleaned.lines() {
+	cleaned.lines().for_each(|line| {
 		let trimmed = line.trim();
 
 		if trimmed.is_empty() {
@@ -196,7 +200,7 @@ fn filter_ci_trace(input: &str) -> String {
 				filtered.push('\n');
 			}
 			previous_blank = true;
-			continue;
+			return;
 		}
 		previous_blank = false;
 
@@ -219,12 +223,12 @@ fn filter_ci_trace(input: &str) -> String {
 			|| trimmed.starts_with("Checking out ")
 			|| trimmed.starts_with("Skipping Git submodules")
 		{
-			continue;
+			return;
 		}
 
 		filtered.push_str(trimmed);
 		filtered.push('\n');
-	}
+	});
 
 	primitives::head_tail_lines(&primitives::dedup_consecutive_lines(&filtered), 120, 80)
 }
@@ -241,42 +245,46 @@ fn filter_release_list(input: &str) -> Option<String> {
 	// Skip "Showing N releases..." preamble and blank lines until header.
 	// Parse the total count from the preamble line if present.
 	let mut total: Option<usize> = None;
-	while let Some(line) = lines.peek() {
-		let trimmed = line.trim();
-		if trimmed.starts_with("Name\t") || trimmed.starts_with("NAME\t") {
-			lines.next(); // consume header
-			break;
-		}
-		// Parse "Showing N releases on owner/repo." or similar
-		if total.is_none()
-			&& let Some(rest) = trimmed.strip_prefix("Showing ")
-			&& let Some(n_str) = rest.split_whitespace().next()
-			&& let Ok(n) = n_str.parse::<usize>()
-		{
-			total = Some(n);
-		}
-		lines.next();
-	}
+	omp_continuum::unfold(|| match lines.peek() {
+		Some(line) => {
+			let trimmed = line.trim();
+			if trimmed.starts_with("Name\t") || trimmed.starts_with("NAME\t") {
+				lines.next(); // consume header
+				return Some(());
+			}
+			// Parse "Showing N releases on owner/repo." or similar
+			if total.is_none()
+				&& let Some(rest) = trimmed.strip_prefix("Showing ")
+				&& let Some(n_str) = rest.split_whitespace().next()
+				&& let Ok(n) = n_str.parse::<usize>()
+			{
+				total = Some(n);
+			}
+			lines.next();
+			None
+		},
+		_ => Some(()),
+	});
 
 	filtered.push_str("Releases\n");
 
 	let mut count = 0;
 	let mut has_more = false;
-	for line in &mut lines {
+	let _ = IntoIterator::into_iter(&mut lines).try_for_each(|line| {
 		let trimmed = line.trim();
 		if trimmed.is_empty() {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 
 		let parts: Vec<&str> = trimmed.split('\t').collect();
 		if parts.len() < 3 {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 
 		if count >= 20 {
 			// We've already emitted 20 rows and found a 21st valid row.
 			has_more = true;
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
 
 		let name = parts[0].trim();
@@ -290,7 +298,8 @@ fn filter_release_list(input: &str) -> Option<String> {
 		}
 
 		count += 1;
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 
 	if count == 0 {
 		return None;
@@ -318,56 +327,56 @@ fn filter_release_view(input: &str) -> String {
 	let mut filtered = String::new();
 	let mut in_sources = false;
 
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let trimmed = line.trim();
 
 		// Strip trailing "View this release on GitLab" link
 		if trimmed.starts_with("View this release on GitLab") {
-			continue;
+			return;
 		}
 
 		// Strip "ASSETS" / "There are no assets..." section
 		if trimmed == "ASSETS" {
 			in_sources = true; // reuse state machine; next non-empty line is "There are no assets..."
-			continue;
+			return;
 		}
 
 		// Strip SOURCES section (archive download URLs)
 		if trimmed == "SOURCES" {
 			in_sources = true;
-			continue;
+			return;
 		}
 		if in_sources {
 			if trimmed.starts_with("http://") || trimmed.starts_with("https://") || trimmed.is_empty()
 			{
-				continue;
+				return;
 			}
 			in_sources = false;
 		}
 
 		// Strip image-only lines: ![alt](url)
 		if trimmed.starts_with("![") && trimmed.ends_with(')') && trimmed.contains("](") {
-			continue;
+			return;
 		}
 		// Strip glab's "Image: name -> url" rendering (Unicode or ASCII arrow)
 		if trimmed.starts_with("Image:") && (trimmed.contains('\u{2192}') || trimmed.contains(" -> "))
 		{
-			continue;
+			return;
 		}
 
 		// Strip single-line HTML comments
 		if trimmed.starts_with("<!--") && trimmed.ends_with("-->") {
-			continue;
+			return;
 		}
 
 		// Strip horizontal rules (--- or --------)
 		if trimmed.len() >= 3 && trimmed.chars().all(|c| c == '-') {
-			continue;
+			return;
 		}
 
 		filtered.push_str(line);
 		filtered.push('\n');
-	}
+	});
 
 	match collapse_blank_lines(&filtered) {
 		Cow::Borrowed(_) => filtered,

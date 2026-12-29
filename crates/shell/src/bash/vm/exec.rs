@@ -86,12 +86,12 @@ pub fn run_slice(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, slice: u32, op
 	if k.jobctl.has_fg_stop() {
 		super::jobctl::pending_suspend(k, cx, vp);
 	}
-	loop {
+	omp_continuum::unfold(|| -> Option<()> {
 		if k.root.has_fault() {
-			return;
+			return Some(());
 		}
 		if !vp.out.is_empty() && settle_out(k, cx, vp) {
-			return;
+			return Some(());
 		}
 		if vp.pending_traps != crate::bash::signal::SigSet::EMPTY && !vp.waiting_foreground() {
 			let pending = vp.pending_traps.iter().find(|sig| {
@@ -113,23 +113,23 @@ pub fn run_slice(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, slice: u32, op
 					}
 				}
 				if start_trap(k, vp, cx, TrapKey::Signal(sig)) {
-					continue;
+					return None;
 				}
 			}
 		}
 		if !vp.restore_opts.is_empty() {
-			for saved in std::mem::take(&mut vp.restore_opts) {
+			IntoIterator::into_iter(std::mem::take(&mut vp.restore_opts)).for_each(|saved| {
 				if let Err(err) = state::restore_set_options(&mut k.root, cx.store, vp, &saved) {
 					k.fail(err);
 				}
-			}
-			continue;
+			});
+			return None;
 		}
 		let Some(top) = vp.frames.last() else {
 			if !run_boundary(k, vp, cx) {
-				return;
+				return Some(());
 			}
-			continue;
+			return None;
 		};
 		if top.unit.is_none() {
 			// Reading and parsing the next command take time.
@@ -138,23 +138,29 @@ pub fn run_slice(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, slice: u32, op
 			// zsh `zexit`: its base frame is on top; the next hook runs.
 			if vp.zsh.is_some() && super::zsh::zexit::at_base(vp) {
 				match super::zsh::zexit::advance(k, cx, vp) {
-					Some(key) => return park(k, cx, vp, key, at),
+					Some(key) => {
+						park(k, cx, vp, key, at);
+						return Some(());
+					},
 					None => unblock(k, cx, vp),
 				}
-				continue;
+				return None;
 			}
 			match next_command(k, vp, cx) {
-				Some(key) => return park(k, cx, vp, key, at),
+				Some(key) => {
+					park(k, cx, vp, key, at);
+					return Some(());
+				},
 				None => unblock(k, cx, vp),
 			}
-			continue;
+			return None;
 		}
 		// The safepoint: one relaxed load of the control word per op.
 		// `no-safepoint-check` (measurement only, off by default)
 		// compiles it out for the overhead comparison; `Shell::step` still
 		// checks once per slice.
 		if (cfg!(not(feature = "no-safepoint-check")) && k.ctl.word() != 0) || n >= slice {
-			return;
+			return Some(());
 		}
 		n += 1;
 		*ops += 1;
@@ -165,7 +171,7 @@ pub fn run_slice(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, slice: u32, op
 			&& stop_at == frame.pc
 		{
 			end_unit(k, vp, cx);
-			continue;
+			return None;
 		}
 		let current = frame.unit.as_ref().expect("checked above");
 		if !held.as_ref().is_some_and(|u| Arc::ptr_eq(u, current)) {
@@ -192,19 +198,19 @@ pub fn run_slice(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, slice: u32, op
 				Flow::Jump(target) => target,
 				_ => frame.pc + 1,
 			};
-			continue;
+			return None;
 		}
 		// A zsh list marker: the DEBUG trap point before or after a list.
 		if op.code == Opcode::Nop && unit.mode.dialect() == Dialect::Zsh {
 			let ran = vp.frames[fi].debug_pc == Some(vp.frames[fi].pc);
 			if !ran && zsh_debug_trap(k, vp, cx, unit, op) {
-				continue;
+				return None;
 			}
 			unblock(k, cx, vp);
 			let frame = top_frame(vp);
 			frame.debug_pc = None;
 			frame.pc += 1;
-			continue;
+			return None;
 		}
 		let starts = starts_command(unit, op);
 		let fresh = vp.frames[fi].scratch.is_none();
@@ -234,7 +240,7 @@ pub fn run_slice(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, slice: u32, op
 				let line = line_of(vp, op.node);
 				if start_trap(k, vp, cx, TrapKey::Debug) {
 					set_trap_line(vp, line);
-					continue;
+					return None;
 				}
 			}
 		}
@@ -291,16 +297,16 @@ pub fn run_slice(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, slice: u32, op
 				Flow::Jump(target) => target,
 				_ => frame.pc + 1,
 			};
-			continue;
+			return None;
 		}
 		let ignore_errexit =
 			op.flags & Op::COND != 0 || vp.frames.get(fi).is_some_and(|frame| frame.ignore_errexit);
 		if matches!(flow, Flow::Call) && ignore_errexit {
 			// Frames the op pushed (function, `eval`, `source`, `${ ;}`)
 			// run in its context.
-			for frame in vp.frames.iter_mut().skip(fi + 1) {
+			vp.frames.iter_mut().skip(fi + 1).for_each(|frame| {
 				frame.ignore_errexit = true;
-			}
+			});
 		}
 		// An `exit N` in the cancel trap is `exit_shell`'s (the EXIT trap, then
 		// status N, as bash).
@@ -370,7 +376,10 @@ pub fn run_slice(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, slice: u32, op
 		match flow {
 			Flow::Next => top_frame(vp).pc += 1,
 			Flow::Jump(target) => top_frame(vp).pc = target,
-			Flow::Block(key) => return park(k, cx, vp, key, at),
+			Flow::Block(key) => {
+				park(k, cx, vp, key, at);
+				return Some(());
+			},
 			Flow::Call => {},
 			Flow::EndUnit => end_unit(k, vp, cx),
 			Flow::Abort(status) => {
@@ -461,16 +470,16 @@ pub fn run_slice(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, slice: u32, op
 		}
 		if cancel_transfer {
 			finish_cancel(&mut k.root, cx.store, vp, cancellation.expect("checked"));
-			continue;
+			return None;
 		}
 		let errexit = errexit_failed
 			&& (errexit_on(k, cx, vp)
 				|| (unit.mode.dialect() == Dialect::Zsh && zsh_errreturn_exits(k, cx, vp)));
 		if failed_command && start_trap(k, vp, cx, TrapKey::Err) {
 			set_trap_line(vp, err_line);
-			for frame in &mut vp.frames[..fi.saturating_add(1)] {
+			IntoIterator::into_iter(&mut vp.frames[..fi.saturating_add(1)]).for_each(|frame| {
 				frame.err_reported = true;
-			}
+			});
 			if errexit {
 				mark_trap_exit(vp);
 			}
@@ -484,7 +493,8 @@ pub fn run_slice(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, slice: u32, op
 			let status = vp.status;
 			zsh_return(k, vp, cx, status);
 		}
-	}
+		None
+	});
 }
 
 /// `Flow::Return` of an op of a zsh unit: zsh `bin_break` with `retflag`
@@ -765,11 +775,11 @@ fn run_boundary(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>) -> bool {
 			set_root_global(k, cx.store, b"PWD", Var::scalar(cwd.clone(), Attrs::EXPORT));
 			vp.cwd = cwd;
 		}
-		for (name, value) in std::mem::take(&mut run.env) {
+		IntoIterator::into_iter(std::mem::take(&mut run.env)).for_each(|(name, value)| {
 			if is_ident(&name) {
 				set_root_global(k, cx.store, &name, Var::scalar(value, Attrs::EXPORT));
 			}
-		}
+		});
 		// `$-` shows `c` for a `-c` string, `s` for a script on stdin.
 		let flag = match run.chain.links[0].origin {
 			Origin::Command => "c",
@@ -805,14 +815,14 @@ fn run_boundary(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>) -> bool {
 	// as `.` files before its first script, as bash's `run_startup_files`.
 	if vp.parent.is_none() && !k.startup.is_empty() {
 		let startup = std::mem::take(&mut k.startup);
-		for (path, _) in &startup {
+		IntoIterator::into_iter(&startup).for_each(|(path, _)| {
 			k.emit(cx, (vp.vpid, vp.mode), vp.runs.front(), EventData::SourceEnter {
 				path: path.as_bstr(),
 			});
-		}
-		for (_, text) in startup.iter().rev() {
+		});
+		startup.iter().rev().for_each(|(_, text)| {
 			push_script(vp, text, 1, ScriptKind::Source);
-		}
+		});
 	}
 	true
 }
@@ -882,31 +892,37 @@ pub fn flush_out(k: &Kernel, vp: &mut Vproc) -> Option<i32> {
 		return Some(tty::FD);
 	}
 	let mut cx = Context::from_waker(&k.waker);
-	while let Some(w) = vp.out.front_mut() {
-		if w.fd == tty::FD {
-			if let Some(t) = vp.zle.as_deref_mut().and_then(|z| z.tty.as_mut()) {
-				t.put(&w.bytes[w.off..]);
-				vp.out.pop_front();
-				if t.flush(k).is_some() {
-					return Some(tty::FD);
-				}
-				continue;
-			}
-			// No editor any more: its fallback, standard error.
-			w.fd = 2;
-		}
-		match vp.fds.handle(w.fd).poll_write(&mut cx, &w.bytes[w.off..]) {
-			Poll::Ready(Ok(n)) if n > 0 => {
-				w.off += n;
-				if w.off >= w.bytes.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match vp.out.front_mut() {
+		Some(w) => {
+			if w.fd == tty::FD {
+				if let Some(t) = vp.zle.as_deref_mut().and_then(|z| z.tty.as_mut()) {
+					t.put(&w.bytes[w.off..]);
 					vp.out.pop_front();
+					if t.flush(k).is_some() {
+						return Some(std::ops::ControlFlow::Break(Some(tty::FD)));
+					}
+					return None;
 				}
-			},
-			Poll::Ready(_) => {
-				vp.out.pop_front();
-			},
-			Poll::Pending => return Some(w.fd),
-		}
+				// No editor any more: its fallback, standard error.
+				w.fd = 2;
+			}
+			match vp.fds.handle(w.fd).poll_write(&mut cx, &w.bytes[w.off..]) {
+				Poll::Ready(Ok(n)) if n > 0 => {
+					w.off += n;
+					if w.off >= w.bytes.len() {
+						vp.out.pop_front();
+					}
+				},
+				Poll::Ready(_) => {
+					vp.out.pop_front();
+				},
+				Poll::Pending => return Some(std::ops::ControlFlow::Break(Some(w.fd))),
+			}
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	None
 }
@@ -1395,32 +1411,41 @@ pub(super) fn literal_script_origin(
 			return None;
 		}
 		let mut text = Vec::new();
-		for part in &word.parts {
-			match part {
-				ir::Part::Lit(bytes) | ir::Part::Quoted(bytes) => text.extend_from_slice(bytes),
-				_ => return None,
-			}
+		if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(&word.parts)
+			.try_for_each(|part| {
+				match part {
+					ir::Part::Lit(bytes) | ir::Part::Quoted(bytes) => text.extend_from_slice(bytes),
+					_ => return std::ops::ControlFlow::Break(None),
+				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+			return value;
 		}
 		Some(text)
 	};
 	let index = if shell {
 		let mut executable = None;
-		for i in 0..words.len() {
+		let _ = omp_continuum::try_each(0..words.len(), |i| -> Option<std::ops::ControlFlow<_>> {
 			let text = literal(i)?;
 			let name = text.rsplit(|byte| *byte == b'/').next()?;
 			if matches!(name, b"bash" | b"sh" | b"zsh" | b"dash" | b"ksh") {
 				executable = Some(i);
-				break;
+				return Some(std::ops::ControlFlow::Break(()));
 			}
-		}
+			Some(std::ops::ControlFlow::Continue(()))
+		})?;
 		let mut body = None;
-		for i in executable? + 1..words.len() {
-			let flag = literal(i)?;
-			if flag.starts_with(b"-") && !flag.starts_with(b"--") && flag[1..].contains(&b'c') {
-				body = Some(i + 1);
-				break;
-			}
-		}
+		let _ = omp_continuum::try_each(
+			executable? + 1..words.len(),
+			|i| -> Option<std::ops::ControlFlow<_>> {
+				let flag = literal(i)?;
+				if flag.starts_with(b"-") && !flag.starts_with(b"--") && flag[1..].contains(&b'c') {
+					body = Some(i + 1);
+					return Some(std::ops::ControlFlow::Break(()));
+				}
+				Some(std::ops::ControlFlow::Continue(()))
+			},
+		)?;
 		body?
 	} else {
 		if words.len() != 2 || literal(0)?.as_slice() != b"eval" {
@@ -1518,9 +1543,9 @@ fn clear_source_origin(k: &mut Kernel, unit: &Unit, vpid: crate::bash::ids::Vpid
 		if origins.contains_key(&unit.id) {
 			Arc::make_mut(origins).remove(&unit.id);
 		}
-		for function in &unit.funcs {
+		IntoIterator::into_iter(&unit.funcs).for_each(|function| {
 			clear_source_origin(k, &function.body, vpid);
-		}
+		});
 	}
 }
 
@@ -1538,9 +1563,9 @@ fn record_source_origin(
 		return;
 	}
 	Arc::make_mut(origins).insert(unit.id, origin);
-	for function in &unit.funcs {
+	IntoIterator::into_iter(&unit.funcs).for_each(|function| {
 		record_source_origin(k, &function.body, vpid, origin);
-	}
+	});
 }
 
 /// The input lines the parser finished reading while it moved from `from`
@@ -1553,12 +1578,16 @@ fn input_lines(src: &[u8], from: usize, to: usize) -> Vec<BString> {
 		.iter()
 		.rposition(|&c| c == b'\n')
 		.map_or(0, |i| i + 1);
-	for (i, &c) in src.iter().enumerate().take(to).skip(from) {
-		if c == b'\n' {
-			lines.push(BString::from(&src[start..i]));
-			start = i + 1;
-		}
-	}
+	src.iter()
+		.enumerate()
+		.take(to)
+		.skip(from)
+		.for_each(|(i, &c)| {
+			if c == b'\n' {
+				lines.push(BString::from(&src[start..i]));
+				start = i + 1;
+			}
+		});
 	if to == src.len() && start < to && from < to {
 		lines.push(BString::from(&src[start..to]));
 	}
@@ -1603,9 +1632,9 @@ pub(crate) fn hend_output(
 	out: builtins::history::zsh::Hend,
 	run: &mut bool,
 ) {
-	for m in out.msgs {
+	IntoIterator::into_iter(out.msgs).for_each(|m| {
 		k.diag(cx, vp, 0, Diag::Usage { msg: m.to_str_lossy().into_owned().into() });
-	}
+	});
 	if let Some(mut line) = out.print {
 		line.push(b'\n');
 		vp.out
@@ -1760,9 +1789,13 @@ pub fn pop_frame(root: &mut Root, store: &mut dyn StateStore, vp: &mut Vproc) {
 	if let Some(sc) = f.scratch.take() {
 		drop_scratch(root, store, vp, sc);
 	}
-	while let Some(saves) = f.redirs.pop() {
-		restore(vp, saves);
-	}
+	omp_continuum::unfold(|| match f.redirs.pop() {
+		Some(saves) => {
+			restore(vp, saves);
+			None
+		},
+		_ => Some(()),
+	});
 	let keep = vp.frames.len();
 	close_procsubs(vp, keep);
 	super::callstack::truncate(root, store, vp, keep);
@@ -1919,9 +1952,9 @@ pub fn drop_scratch(
 		state::drop_scope(root, store, vp);
 	}
 	if let Some(io) = sc.io.as_mut() {
-		for s in io.saved.drain(..).rev() {
+		io.saved.drain(..).rev().for_each(|s| {
 			vp.fds.set(s.fd, s.prev);
-		}
+		});
 	}
 	// Keep it cleared for a next op: a function call's op holds its own
 	// while the body runs, so one spare per level saves a scratch (and
@@ -1951,16 +1984,20 @@ pub fn take_scratch(vp: &mut Vproc) -> Box<Scratch> {
 
 /// Pop frames until `keep` remain.
 pub fn unwind(root: &mut Root, store: &mut dyn StateStore, vp: &mut Vproc, keep: usize) {
-	while vp.frames.len() > keep {
+	omp_continuum::unfold(|| {
+		if vp.frames.len() <= keep {
+			return Some(());
+		}
 		pop_frame(root, store, vp);
-	}
+		None
+	});
 }
 
 /// Restore saved fds (latest first).
 pub fn restore(vp: &mut Vproc, saves: Vec<Saved>) {
-	for s in saves.into_iter().rev() {
+	saves.into_iter().rev().for_each(|s| {
 		vp.fds.set(s.fd, s.prev);
-	}
+	});
 }
 
 /// Current script line of `node` in the top frame.
@@ -2044,17 +2081,21 @@ fn truncate(vp: &mut Vproc, d: Depths) {
 	f.cases.truncate(d.cases as usize);
 	f.times.truncate(d.times as usize);
 	let mut saves = Vec::new();
-	while f.redirs.len() > d.redirs as usize {
+	omp_continuum::unfold(|| {
+		if f.redirs.len() <= d.redirs as usize {
+			return Some(());
+		}
 		saves.push(f.redirs.pop().expect("checked"));
-	}
-	for s in saves {
+		None
+	});
+	IntoIterator::into_iter(saves).for_each(|s| {
 		restore(vp, s);
-	}
+	});
 }
 
 fn break_loops(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, n: u32, cont: bool, op: Op) {
 	let mut remaining = n.max(1);
-	loop {
+	match omp_continuum::unfold(|| {
 		let f = top_frame(vp);
 		if let Some(&LoopRec { depth, exit, cont: next, .. }) = f.loops.last() {
 			// More levels than loops: the outermost loop ends.
@@ -2062,7 +2103,7 @@ fn break_loops(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, n: u32, cont: bo
 				f.loops.pop();
 				truncate(vp, depth);
 				remaining -= 1;
-				continue;
+				return None;
 			}
 			truncate(vp, depth);
 			// The status is the builtin's: 0, or 1 for `break 0` (which
@@ -2075,7 +2116,7 @@ fn break_loops(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, n: u32, cont: bo
 				r.status = status;
 			}
 			f.pc = if cont { next } else { exit };
-			return;
+			return Some(std::ops::ControlFlow::Break(()));
 		}
 		let crossable = matches!(
 			f.kind,
@@ -2085,9 +2126,12 @@ fn break_loops(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, n: u32, cont: bo
 			pop_frame(&mut k.root, cx.store, vp);
 			// The caller's op (`eval`) is abandoned with the loop.
 			clear_scratch(&mut k.root, cx.store, vp);
-			continue;
+			return None;
 		}
-		break;
+		Some(std::ops::ControlFlow::Continue(()))
+	}) {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
 	}
 	// bash's `check_loop_level` complains only outside posix mode.
 	if !state::option(&mut k.root, cx.store, vp, OptId::Posix).unwrap_or(false) {
@@ -2705,11 +2749,11 @@ pub fn start_procsub(
 	// Nor the ends of the substitutions before it (`diff <(a) <(b)`): an
 	// external in `b` would get them as extra fds, and the host pumps an
 	// in-memory pipe it is handed, so it would drain `a`'s output.
-	for &(_, sibling) in &vp.procsubs {
+	IntoIterator::into_iter(&vp.procsubs).for_each(|&(_, sibling)| {
 		if sibling != their_fd {
 			fds.set(sibling, None);
 		}
-	}
+	});
 	let child = vp.child(k, cx.store, Arc::clone(unit), entry, fds);
 	let vpid = child.vpid;
 	// Not a job: its externals stay in the shell's group, without the
@@ -2817,9 +2861,13 @@ pub fn settle_sub(
 		});
 	}
 	// `${| ;}` is `REPLY` as is; the output forms lose trailing newlines.
-	while !value && out.last() == Some(&b'\n') {
+	omp_continuum::unfold(|| {
+		if value || out.last() != Some(&b'\n') {
+			return Some(());
+		}
 		out.pop();
-	}
+		None
+	});
 	sc.logs[slot as usize].push(Atom::Sub { out: BString::from(out), status });
 	None
 }
@@ -3339,9 +3387,9 @@ fn zsh_funcdef_expanded(
 	let res = expanding(k, vp, cx, Slot::Words, record, line, |ex| {
 		let mut out = Vec::new();
 		let mut globs = Vec::new();
-		for &w in words {
-			ex.fields_glob(unit, &unit.words[w as usize], &mut out, &mut globs)?;
-		}
+		words
+			.iter()
+			.try_for_each(|&w| ex.fields_glob(unit, &unit.words[w as usize], &mut out, &mut globs))?;
 		Ok((out, globs))
 	});
 	let (mut names, globs) = match res {
@@ -3358,13 +3406,17 @@ fn zsh_funcdef_expanded(
 	vp.status = 0;
 	// zsh `execfuncdef`: a definition empties `$_`.
 	state::store_record(&mut k.root, cx.store, vp, KeyBuf::Misc(MiscKey::LastArg), None);
-	for name in names {
-		let one = ir::FuncIr { name, definition: f.definition.clone(), body: f.body.clone() };
-		zsh_trap_funcdef(k, cx, vp, &one.name);
-		let flow = builtins::define_function(k, vp, cx, &one, line, op.flags & Op::TRACED != 0);
-		if !matches!(flow, Flow::Next) {
-			return flow;
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(names).try_for_each(|name| {
+			let one = ir::FuncIr { name, definition: f.definition.clone(), body: f.body.clone() };
+			zsh_trap_funcdef(k, cx, vp, &one.name);
+			let flow = builtins::define_function(k, vp, cx, &one, line, op.flags & Op::TRACED != 0);
+			if !matches!(flow, Flow::Next) {
+				return std::ops::ControlFlow::Break(flow);
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	Flow::Next
 }
@@ -3532,43 +3584,47 @@ fn zsh_time_report(format: &[u8], desc: &[u8], times: [u64; 3]) -> Vec<u8> {
 	};
 	let mut out = Vec::with_capacity(format.len() + 32);
 	let mut i = 0;
-	while let Some(&c) = format.get(i) {
-		i += 1;
-		if c != b'%' {
-			out.push(c);
-			continue;
-		}
-		let Some(&d) = format.get(i) else {
-			break;
-		};
-		i += 1;
-		let w = &mut out;
-		let r = match d {
-			b'E' | b'U' | b'S' => write!(w, "{:4.2}s", pick(d).unwrap_or_default()),
-			b'm' | b'u' | b'*' => match format.get(i).and_then(|&e| pick(e)) {
-				Some(t) => {
-					i += 1;
-					match d {
-						b'm' => write!(w, "{:.0}ms", t * 1000.0),
-						b'u' => write!(w, "{:.0}us", t * 1_000_000.0),
-						_ => print_hhmmss(w, t),
-					}
+	omp_continuum::unfold(|| match format.get(i) {
+		Some(&c) => {
+			i += 1;
+			if c != b'%' {
+				out.push(c);
+				return None;
+			}
+			let Some(&d) = format.get(i) else {
+				return Some(());
+			};
+			i += 1;
+			let w = &mut out;
+			let r = match d {
+				b'E' | b'U' | b'S' => write!(w, "{:4.2}s", pick(d).unwrap_or_default()),
+				b'm' | b'u' | b'*' => match format.get(i).and_then(|&e| pick(e)) {
+					Some(t) => {
+						i += 1;
+						match d {
+							b'm' => write!(w, "{:.0}ms", t * 1000.0),
+							b'u' => write!(w, "{:.0}us", t * 1_000_000.0),
+							_ => print_hhmmss(w, t),
+						}
+					},
+					None => write!(w, "%{}", char::from(d)),
 				},
-				None => write!(w, "%{}", char::from(d)),
-			},
-			b'P' => write!(w, "{percent}%"),
-			b'W' | b'X' | b'D' | b'K' | b'M' | b'F' | b'R' | b'I' | b'O' | b'r' | b's' | b'k'
-			| b'w' | b'c' => write!(w, "0"),
-			b'J' => w.write_all(desc),
-			b'%' => w.write_all(b"%"),
-			_ => {
-				w.push(b'%');
-				w.push(d);
-				Ok(())
-			},
-		};
-		r.expect("writing to a Vec cannot fail");
-	}
+				b'P' => write!(w, "{percent}%"),
+				b'W' | b'X' | b'D' | b'K' | b'M' | b'F' | b'R' | b'I' | b'O' | b'r' | b's' | b'k'
+				| b'w' | b'c' => write!(w, "0"),
+				b'J' => w.write_all(desc),
+				b'%' => w.write_all(b"%"),
+				_ => {
+					w.push(b'%');
+					w.push(d);
+					Ok(())
+				},
+			};
+			r.expect("writing to a Vec cannot fail");
+			None
+		},
+		_ => Some(()),
+	});
 	out.push(b'\n');
 	out
 }
@@ -3616,12 +3672,15 @@ fn time_null(unit: &Unit, pc: usize, node: u32) -> bool {
 fn time_report(format: &[u8], times: [u64; 3]) -> Result<Vec<u8>, u8> {
 	let mut out = Vec::with_capacity(format.len() + 16);
 	let mut i = 0;
-	while i < format.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if i >= format.len() {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let c = format[i];
 		if c != b'%' || i + 1 == format.len() {
 			out.push(c);
 			i += 1;
-			continue;
+			return None;
 		}
 		i += 1;
 		match format[i] {
@@ -3650,13 +3709,16 @@ fn time_report(format: &[u8], times: [u64; 3]) -> Result<Vec<u8>, u8> {
 					Some(b'R' | b'E') => times[0],
 					Some(b'U') => times[1],
 					Some(b'S') => times[2],
-					Some(&c) => return Err(c),
-					None => return Err(0),
+					Some(&c) => return Some(std::ops::ControlFlow::Break(Err(c))),
+					None => return Some(std::ops::ControlFlow::Break(Err(0))),
 				};
 				push_time(&mut out, prec, long, ns / 1_000_000_000, (ns % 1_000_000_000) / 1000);
 			},
 		}
 		i += 1;
+		None
+	}) {
+		return value;
 	}
 	out.push(b'\n');
 	Ok(out)
@@ -3686,10 +3748,10 @@ fn push_time(out: &mut Vec<u8>, prec: usize, long: bool, mut secs: u64, micros: 
 			frac = f * (1_000_000 / MAXVALS[prec]);
 		}
 		out.push(b'.');
-		for p in &PRECS[1..=prec] {
+		IntoIterator::into_iter(&PRECS[1..=prec]).for_each(|p| {
 			out.push(b'0'.wrapping_add((frac / p) as u8));
 			frac %= p;
-		}
+		});
 	}
 	if long {
 		out.push(b's');
@@ -3717,9 +3779,9 @@ fn for_in(
 			state::positional(&ex.k.root, ex.cx.store, ex.vp)?
 		} else {
 			let mut items = Vec::new();
-			for &w in &unit.lists[op.a as usize] {
-				ex.fields_glob(unit, &unit.words[w as usize], &mut items, &mut globs)?;
-			}
+			unit.lists[op.a as usize].iter().try_for_each(|&w| {
+				ex.fields_glob(unit, &unit.words[w as usize], &mut items, &mut globs)
+			})?;
 			items
 		};
 		Ok((items, globs, ex.sub_status))
@@ -3951,15 +4013,16 @@ fn zsh_case_hit(
 	line: u32,
 ) -> Result<bool, Flow> {
 	let hit = expanding(k, vp, cx, Slot::Words, record, line, |ex| {
-		for &w in pats {
+		omp_continuum::try_each(pats, |&w| -> Result<std::ops::ControlFlow<()>, Stop> {
 			let text = ex.pattern(unit, &unit.words[w as usize])?;
 			let prog =
 				super::zsh::zpattern::compile(ex, &text, crate::bash::pattern::zsh::PatFlags::NONE)?;
 			if super::zsh::zpattern::matches(ex, &prog, subject)? {
-				return Ok(true);
+				return Ok(std::ops::ControlFlow::Break(()));
 			}
-		}
-		Ok(false)
+			Ok(std::ops::ControlFlow::Continue(()))
+		})
+		.map(|found| found.is_break())
 	})?;
 	clear_scratch(&mut k.root, cx.store, vp);
 	Ok(hit)
@@ -3978,9 +4041,10 @@ fn bash_case_hit(
 ) -> Result<bool, Flow> {
 	let patterns = expanding(k, vp, cx, Slot::Words, record, line, |ex| {
 		let mut out = Vec::with_capacity(pats.len());
-		for &w in pats {
+		pats.iter().try_for_each(|&w| -> Result<(), Stop> {
 			out.push(ex.pattern(unit, &unit.words[w as usize])?);
-		}
+			Ok(())
+		})?;
 		Ok(out)
 	})?;
 	clear_scratch(&mut k.root, cx.store, vp);
@@ -4051,11 +4115,11 @@ fn bang_stage(unit: &Unit, entry: u32) -> Option<BangStage> {
 		&& spawn.kind == SpawnKind::Pipeline
 	{
 		let mut end = spawn.end;
-		for wrap in [Opcode::Not, Opcode::TimeEnd] {
+		IntoIterator::into_iter([Opcode::Not, Opcode::TimeEnd]).for_each(|wrap| {
 			if code(end) == Some(wrap) {
 				end += 1;
 			}
-		}
+		});
 		if code(end) == Some(Opcode::SubExit) {
 			return Some(BangStage::Pipeline);
 		}
@@ -4097,7 +4161,7 @@ fn retarget_bang(k: &mut Kernel, job_vproc: Vpid, unit: &Unit, stages: &[(Vpid, 
 	let lone = |entry: u32| bang_stage(unit, entry).filter(|s| *s != BangStage::Pipeline);
 	if super::jobctl::announcing(k, job_vproc) {
 		let mut pids = Vec::with_capacity(stages.len());
-		for &(stage, entry) in stages {
+		IntoIterator::into_iter(stages).for_each(|&(stage, entry)| {
 			let decides = lone(entry);
 			if let Some(kind) = decides
 				&& stage != last
@@ -4105,7 +4169,7 @@ fn retarget_bang(k: &mut Kernel, job_vproc: Vpid, unit: &Unit, stages: &[(Vpid, 
 				k.bangs.push(Bang { vproc: stage, job: stage, stage: kind });
 			}
 			pids.push((stage, decides.is_some()));
-		}
+		});
 		super::jobctl::pipeline_started(k, job_vproc, &pids);
 	}
 	match lone(last_entry) {
@@ -4218,6 +4282,10 @@ fn spawn(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, unit: &Arc<Unit>, op: 
 						UnitAdmission::Tracked { token, io } => {
 							let stdout = io.stdout.map(FdRef::from_file);
 							let stderr = io.stderr.map(FdRef::from_file);
+							#[expect(
+								clippy::needless_collect,
+								reason = "the `child.fds` borrow must end before `set` mutates it"
+							)]
 							let slots: Vec<_> = child
 								.fds
 								.iter()
@@ -4230,9 +4298,9 @@ fn spawn(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, unit: &Arc<Unit>, op: 
 									Some((fd, replacement.clone()))
 								})
 								.collect();
-							for (fd, replacement) in slots {
+							slots.into_iter().for_each(|(fd, replacement)| {
 								child.fds.set(fd, Some(replacement));
-							}
+							});
 							child
 								.lineage
 								.set(crate::bash::Lineage { unit: Some(token), ..*child.lineage }, run);
@@ -4306,68 +4374,82 @@ fn spawn(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, unit: &Arc<Unit>, op: 
 						&& !job_control(k, cx, vp)
 				};
 				let mut stdin = vp.fds.get(0).cloned();
-				for (i, stage) in info.stages.iter().enumerate() {
-					if lastpipe && i + 1 == n {
-						if !k.bangs.is_empty() {
-							let stages: Vec<(Vpid, u32)> = children
-								.iter()
-								.zip(&info.stages)
-								.map(|(&child, s)| (child, s.entry))
-								.chain([(vp.vpid, stage.entry)])
+				if info
+					.stages
+					.iter()
+					.enumerate()
+					.try_for_each(|(i, stage)| -> std::ops::ControlFlow<()> {
+						if lastpipe && i + 1 == n {
+							if !k.bangs.is_empty() {
+								let stages: Vec<(Vpid, u32)> = children
+									.iter()
+									.zip(&info.stages)
+									.map(|(&child, s)| (child, s.entry))
+									.chain([(vp.vpid, stage.entry)])
+									.collect();
+								retarget_bang(k, vp.vpid, unit, &stages);
+							}
+							k.emit_op(cx, vp, op.node, EventData::Pipeline { stages: &children });
+							let line_shift = top_frame(vp).line_shift;
+							let sc = scratch(vp);
+							sc.children = std::mem::take(&mut children)
+								.into_iter()
+								.map(|v| (v, None))
 								.collect();
-							retarget_bang(k, vp.vpid, unit, &stages);
+							sc.inline = Some(InlineStage::Running);
+							let mut frame =
+								Frame::new(Some(Arc::clone(unit)), stage.entry, FrameKind::Stage);
+							frame.line_shift = line_shift;
+							let prev = vp.fds.get(0).cloned();
+							vp.fds.set(0, stdin.take());
+							frame.redirs.push(vec![Saved { fd: 0, prev }]);
+							vp.frames.push(frame);
+							return std::ops::ControlFlow::Break(());
 						}
-						k.emit_op(cx, vp, op.node, EventData::Pipeline { stages: &children });
-						let line_shift = top_frame(vp).line_shift;
-						let sc = scratch(vp);
-						sc.children = children.into_iter().map(|v| (v, None)).collect();
-						sc.inline = Some(InlineStage::Running);
-						let mut frame = Frame::new(Some(Arc::clone(unit)), stage.entry, FrameKind::Stage);
-						frame.line_shift = line_shift;
-						let prev = vp.fds.get(0).cloned();
-						vp.fds.set(0, stdin.take());
-						frame.redirs.push(vec![Saved { fd: 0, prev }]);
-						vp.frames.push(frame);
-						return Flow::Call;
-					}
-					let mut fds = vp.fds.clone();
-					fds.set(0, stdin.take());
-					if i + 1 < n {
-						let mirror = tap.as_ref().and_then(|tap| {
-							let text = |node: Option<u32>| {
-								node.map_or_else(BString::default, |node| node_text(unit, node))
+						let mut fds = vp.fds.clone();
+						fds.set(0, stdin.take());
+						if i + 1 < n {
+							let mirror = tap.as_ref().and_then(|tap| {
+								let text = |node: Option<u32>| {
+									node.map_or_else(BString::default, |node| node_text(unit, node))
+								};
+								let producer = stage_node(unit, info, i);
+								let producer_text = text(producer);
+								let consumer_text = text(stage_node(unit, info, i + 1));
+								let site = TapSite {
+									vpid: vp.vpid,
+									node: producer
+										.map(|node| NodeRef { unit: unit.id, node: AstNodeId(node) }),
+									text: BStr::new(&producer_text),
+								};
+								tap.open(site, BStr::new(&consumer_text))
+							});
+							let (r, w) = match mirror {
+								Some(mirror) => mem::tapped_pipe(mirror),
+								None => mem::pipe(),
 							};
-							let producer = stage_node(unit, info, i);
-							let producer_text = text(producer);
-							let consumer_text = text(stage_node(unit, info, i + 1));
-							let site = TapSite {
-								vpid: vp.vpid,
-								node: producer.map(|node| NodeRef { unit: unit.id, node: AstNodeId(node) }),
-								text: BStr::new(&producer_text),
-							};
-							tap.open(site, BStr::new(&consumer_text))
-						});
-						let (r, w) = match mirror {
-							Some(mirror) => mem::tapped_pipe(mirror),
-							None => mem::pipe(),
-						};
-						let w = FdRef::mem(w);
-						fds.set(1, Some(w.clone()));
-						if stage.pipe_stderr {
-							fds.set(2, Some(w));
+							let w = FdRef::mem(w);
+							fds.set(1, Some(w.clone()));
+							if stage.pipe_stderr {
+								fds.set(2, Some(w));
+							}
+							stdin = Some(FdRef::mem(r));
 						}
-						stdin = Some(FdRef::mem(r));
-					}
-					let mut child = vp.child(k, cx.store, Arc::clone(unit), stage.entry, fds);
-					let level = stage_level(unit, stage.entry, false);
-					super::set_subshell_depth(&mut child, super::subshell_depth(vp) + level);
-					// bash keeps the job list for a `jobs` builtin run as a pipeline
-					// stage (`jobs -p | xargs kill`).
-					if !vp.jobs.is_empty() && runs_jobs(unit, stage.entry) {
-						child.jobs = inherited_jobs(vp, true);
-					}
-					children.push(child.vpid);
-					k.spawned.push(Box::new(child));
+						let mut child = vp.child(k, cx.store, Arc::clone(unit), stage.entry, fds);
+						let level = stage_level(unit, stage.entry, false);
+						super::set_subshell_depth(&mut child, super::subshell_depth(vp) + level);
+						// bash keeps the job list for a `jobs` builtin run as a
+						// pipeline stage (`jobs -p | xargs kill`).
+						if !vp.jobs.is_empty() && runs_jobs(unit, stage.entry) {
+							child.jobs = inherited_jobs(vp, true);
+						}
+						children.push(child.vpid);
+						k.spawned.push(Box::new(child));
+						std::ops::ControlFlow::Continue(())
+					})
+					.is_break()
+				{
+					return Flow::Call;
 				}
 				if !k.bangs.is_empty() {
 					let stages: Vec<(Vpid, u32)> = children
@@ -4388,11 +4470,11 @@ fn spawn(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, unit: &Arc<Unit>, op: 
 		// Back from the last stage's frame.
 		sc.inline = Some(InlineStage::Done(status));
 	}
-	for (vpid, status) in &mut sc.children {
+	sc.children.iter_mut().for_each(|(vpid, status)| {
 		if status.is_none() {
 			*status = k.proc_collect(cx.store, *vpid);
 		}
-	}
+	});
 	if let Some((vpid, _)) = sc.children.iter().find(|(_, s)| s.is_none()) {
 		return Flow::Block(WaitKey::Proc(*vpid));
 	}
@@ -4499,9 +4581,9 @@ fn ignore_async_signals(k: &mut Kernel, cx: &mut Cx<'_>, child: &mut Vproc) {
 	} else {
 		&[Signal::Int]
 	};
-	for &sig in sigs {
+	IntoIterator::into_iter(sigs).for_each(|&sig| {
 		child.own_traps = child.own_traps.with(TrapKey::Signal(sig));
-	}
+	});
 	let Some(image) = child.image.as_mut() else {
 		return;
 	};
@@ -4513,11 +4595,11 @@ fn ignore_async_signals(k: &mut Kernel, cx: &mut Cx<'_>, child: &mut Vproc) {
 		return;
 	}
 	let from = image.records();
-	for &sig in sigs {
+	IntoIterator::into_iter(sigs).for_each(|&sig| {
 		let key = TrapKey::Signal(sig);
 		let record = Record::Trap { mode: child.mode, action: BString::default() };
 		state::store_record(&mut k.root, cx.store, child, KeyBuf::Trap(key), Some(record));
-	}
+	});
 	if child.mode.dialect() != Dialect::Zsh {
 		let mut names = match state::record(cx.store, child, Key::Misc(MiscKey::HardIgnored)) {
 			Ok(Some(Record::Words(names))) => names.clone(),
@@ -4548,11 +4630,11 @@ pub(super) fn inherited_jobs(vp: &Vproc, subshell: bool) -> super::proc::JobTabl
 	let mut jobs = vp.jobs.clone();
 	jobs.chld = 0;
 	jobs.subshell = subshell;
-	for job in &mut jobs.list {
+	IntoIterator::into_iter(&mut jobs.list).for_each(|job| {
 		if job.origin == super::proc::JobOrigin::Own {
 			job.origin = super::proc::JobOrigin::Parent;
 		}
-	}
+	});
 	jobs
 }
 
@@ -4585,13 +4667,17 @@ fn start_coproc(
 	name: BString,
 ) {
 	let mut taken: Vec<i32> = Vec::with_capacity(4);
-	while taken.len() < 4 {
+	omp_continuum::unfold(|| {
+		if taken.len() >= 4 {
+			return Some(());
+		}
 		let fd = (3..64)
 			.rev()
 			.find(|fd| !taken.contains(fd) && vp.fds.get(*fd).is_none_or(|h| !h.is_open()))
 			.unwrap_or_else(|| vp.fds.lowest_free(64) + taken.len() as i32);
 		taken.push(fd);
-	}
+		None
+	});
 	let (read, write) = (taken[0], taken[3]);
 	let (out_r, out_w) = mem::pipe();
 	let (in_r, in_w) = mem::pipe();
@@ -4625,19 +4711,21 @@ fn start_coproc(
 	let mut pid_name = name.clone();
 	pid_name.extend_from_slice(b"_PID");
 	let pid = AssignValue::Scalar(BString::from(vpid.0.to_string()));
-	for (var, value) in [(&name, fds), (&pid_name, pid)] {
-		let diag = if is_ident(var) {
-			let lhs = builtins::Lhs { name: var, index: None, append: false };
-			builtins::set_value(k, cx, vp, lhs, value, Level::Dynamic).err()
-		} else {
-			Some(Diag::InvalidIdent { name: var.clone() })
-		};
-		if let Some(d) = diag {
-			k.diag(cx, vp, line, d);
-			// bash's coproc_setvars returns at the first failure: no NAME_PID.
-			break;
-		}
-	}
+	let _ =
+		IntoIterator::into_iter([(&name, fds), (&pid_name, pid)]).try_for_each(|(var, value)| {
+			let diag = if is_ident(var) {
+				let lhs = builtins::Lhs { name: var, index: None, append: false };
+				builtins::set_value(k, cx, vp, lhs, value, Level::Dynamic).err()
+			} else {
+				Some(Diag::InvalidIdent { name: var.clone() })
+			};
+			if let Some(d) = diag {
+				k.diag(cx, vp, line, d);
+				// bash's coproc_setvars returns at the first failure: no NAME_PID.
+				return std::ops::ControlFlow::Break(());
+			}
+			std::ops::ControlFlow::Continue(())
+		});
 	vp.coprocs.push(Coproc { vpid, name, read, write });
 	vp.status = 0;
 }
@@ -4649,10 +4737,13 @@ fn start_coproc(
 /// then.)
 pub fn reap_coproc(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, waited: Vpid) {
 	let mut i = 0;
-	while i < vp.coprocs.len() {
+	omp_continuum::unfold(|| {
+		if i >= vp.coprocs.len() {
+			return Some(());
+		}
 		if vp.coprocs[i].vpid != waited {
 			i += 1;
-			continue;
+			return None;
 		}
 		let co = vp.coprocs.remove(i);
 		vp.fds.set(co.read, None);
@@ -4663,7 +4754,7 @@ pub fn reap_coproc(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, waited: Vpid
 		// `NAME_PID` itself goes, readonly or not (`unbind_variable_noref`);
 		// `NAME` is unset through a reference, refusing a readonly one.
 		if !is_ident(&co.name) {
-			continue;
+			return None;
 		}
 		state::store_var(&mut k.root, cx.store, vp, &pid_name, None, Level::Dynamic);
 		let var = match state::deref(&k.root, cx.store, vp, &co.name) {
@@ -4682,14 +4773,15 @@ pub fn reap_coproc(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, waited: Vpid
 		} else {
 			state::store_var(&mut k.root, cx.store, vp, &var, None, Level::Dynamic);
 		}
-	}
+		None
+	});
 }
 
 /// A redirection closed or moved away shell fd `fd`: if it was a
 /// coprocess's end, `NAME[0]`/`NAME[1]` becomes -1 (bash `coproc_checkfd`).
 pub fn coproc_fd_closed(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, fd: i32) {
 	let mut hits = Vec::new();
-	for co in &mut vp.coprocs {
+	IntoIterator::into_iter(&mut vp.coprocs).for_each(|co| {
 		if co.read == fd {
 			co.read = -1;
 			hits.push((co.name.clone(), b"0"));
@@ -4698,15 +4790,15 @@ pub fn coproc_fd_closed(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, fd: i32
 			co.write = -1;
 			hits.push((co.name.clone(), b"1"));
 		}
-	}
-	for (name, index) in hits {
+	});
+	IntoIterator::into_iter(hits).for_each(|(name, index)| {
 		let lhs = builtins::Lhs { name: &name, index: Some(&index[..]), append: false };
 		let value = AssignValue::Scalar(BString::from("-1"));
 		if let Err(d) = builtins::set_value(k, cx, vp, lhs, value, Level::Dynamic) {
 			let line = current_line(vp);
 			k.diag(cx, vp, line, d);
 		}
-	}
+	});
 }
 
 /// `set -x` for `(( … ))` and an arith-for expression: `(( text ))` of the
@@ -4743,10 +4835,10 @@ fn loop_header(unit: &Unit, forin: Op) -> Vec<u8> {
 	if forin.a == Op::POSITIONAL {
 		body.extend_from_slice(b" \"$@\"");
 	} else if let Some(list) = unit.lists.get(forin.a as usize) {
-		for &w in list {
+		IntoIterator::into_iter(list).for_each(|&w| {
 			body.push(b' ');
 			body.extend_from_slice(word_source(unit, w));
-		}
+		});
 	}
 	body
 }
@@ -5071,7 +5163,7 @@ fn pseudo_trap_maybe(k: &mut Kernel, cx: &mut Cx<'_>, key: TrapKey) -> bool {
 #[inline(never)]
 fn note_pseudo_traps(k: &mut Kernel, cx: &mut Cx<'_>) {
 	k.pseudo_traps.epoch = Some(k.root.epoch());
-	for pseudo in [TrapKey::Debug, TrapKey::Err, TrapKey::Return] {
+	IntoIterator::into_iter([TrapKey::Debug, TrapKey::Err, TrapKey::Return]).for_each(|pseudo| {
 		let set = match cx.store.get(Key::Trap(pseudo)) {
 			Ok(Some(Record::Trap { action, .. })) => !action.is_empty(),
 			Ok(_) => false,
@@ -5080,7 +5172,7 @@ fn note_pseudo_traps(k: &mut Kernel, cx: &mut Cx<'_>) {
 		if set {
 			k.pseudo_traps.note(pseudo);
 		}
-	}
+	});
 }
 
 /// [`Frame::debug_pc`] of a function frame whose DEBUG trap at entry is
@@ -5143,12 +5235,12 @@ pub fn finish_cancel(root: &mut Root, store: &mut dyn StateStore, vp: &mut Vproc
 	unwind(root, store, vp, 0);
 	vp.status = status;
 	vp.blocked = None;
-	for (i, run) in vp.runs.iter_mut().enumerate() {
+	vp.runs.iter_mut().enumerate().for_each(|(i, run)| {
 		if i > 0 || !run.started {
 			run.started = true;
 			run.exit_trap_started = true;
 		}
-	}
+	});
 }
 
 /// Push a script frame running `src` (`eval`, `source`).
@@ -5265,14 +5357,18 @@ fn zsh_next(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, op: Op, line: u32) 
 				.map(|(i, v)| (v.clone(), items.get(start + i).cloned().unwrap_or_default()))
 				.collect();
 			clear_scratch(&mut k.root, cx.store, vp);
-			for (var, value) in pairs {
+			if IntoIterator::into_iter(pairs).try_for_each(|(var, value)| {
 				if let Err(d) = builtins::assign_zsh_loop_var(k, vp, cx, &var, &value, line) {
 					k.diag(cx, vp, line, d);
 					if let Some(rec) = top_frame(vp).loops.last_mut() {
 						rec.status = 1;
 					}
-					return Some(Flow::Jump(op.a));
+					return std::ops::ControlFlow::Break(());
 				}
+				std::ops::ControlFlow::Continue(())
+			}) == std::ops::ControlFlow::Break(())
+			{
+				return Some(Flow::Jump(op.a));
 			}
 			Some(Flow::Next)
 		},
@@ -5459,7 +5555,7 @@ fn restore_local_specials(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>) {
 /// `.` file, trap action or script that runs them (which start at zero).
 pub fn zsh_loop_count(vp: &Vproc) -> u32 {
 	let mut n = 0u32;
-	for f in vp.frames.iter().rev() {
+	let _ = vp.frames.iter().rev().try_for_each(|f| {
 		let here = f
 			.loops
 			.iter()
@@ -5473,9 +5569,10 @@ pub fn zsh_loop_count(vp: &Vproc) -> u32 {
 				| FrameKind::Stage
 				| FrameKind::Script { what: ScriptKind::Eval, .. }
 		) {
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 	n
 }
 
@@ -5486,7 +5583,7 @@ pub fn zsh_loop_count(vp: &Vproc) -> u32 {
 #[inline(never)]
 fn zsh_break(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, n: u32, cont: bool) {
 	let mut remaining = n.min(zsh_loop_count(vp)).max(1);
-	loop {
+	match omp_continuum::unfold(|| {
 		let f = top_frame(vp);
 		if let Some(rec) = f.loops.last() {
 			let (depth, exit, next) = (rec.depth, rec.exit, rec.cont);
@@ -5502,18 +5599,18 @@ fn zsh_break(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, n: u32, cont: bool
 					}
 					truncate(vp, depth);
 					top_frame(vp).pc = exit;
-					return;
+					return Some(std::ops::ControlFlow::Break(()));
 				},
 				Some(true) => {
 					f.loops.pop();
 					truncate(vp, depth);
-					continue;
+					return None;
 				},
 				None if remaining > 1 => {
 					f.loops.pop();
 					truncate(vp, depth);
 					remaining -= 1;
-					continue;
+					return None;
 				},
 				None => {
 					truncate(vp, depth);
@@ -5525,7 +5622,7 @@ fn zsh_break(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, n: u32, cont: bool
 						r.status = status;
 					}
 					f.pc = if cont { next } else { exit };
-					return;
+					return Some(std::ops::ControlFlow::Break(()));
 				},
 			}
 		}
@@ -5536,7 +5633,7 @@ fn zsh_break(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, n: u32, cont: bool
 				FrameKind::Script { what: ScriptKind::Eval, .. } | FrameKind::NoFork | FrameKind::Stage
 			);
 		if !crossable || vp.frames.len() < 2 {
-			break;
+			return Some(std::ops::ControlFlow::Continue(()));
 		}
 		pop_frame(&mut k.root, cx.store, vp);
 		// zsh `doshfunc`: with `localloops` (as restored on return) the
@@ -5548,10 +5645,14 @@ fn zsh_break(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, n: u32, cont: bool
 			let msg = format!("`{what}' active at end of function scope").into();
 			let line = current_line(vp);
 			k.diag(cx, vp, line, Diag::Usage { msg });
-			return;
+			return Some(std::ops::ControlFlow::Break(()));
 		}
 		// The caller's op (the call, `eval`) is abandoned with the loop.
 		clear_scratch(&mut k.root, cx.store, vp);
+		None
+	}) {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
 	}
 	top_frame(vp).pc += 1;
 }

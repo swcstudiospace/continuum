@@ -124,12 +124,12 @@ fn by_name(ctx: &mut Ctx<'_, '_>, name: &[u8], posix: bool) -> Option<u32> {
 /// zsh `setcurjob`: the current job falls back to the previous one when
 /// it is gone.
 fn setcurjob(vp: &mut Vproc) {
-	for _ in 0..2 {
+	(0..2).for_each(|_| {
 		if vp.jobs.current.is_some() && curjob(vp).is_none() {
 			vp.jobs.current = prevjob(vp);
 			vp.jobs.previous = jobctl::zsh_prevjob(vp);
 		}
-	}
+	});
 	if vp.jobs.previous.is_some() && prevjob(vp).is_none() {
 		vp.jobs.previous = jobctl::zsh_prevjob(vp);
 	}
@@ -161,9 +161,9 @@ fn scanjobs(ctx: &mut Ctx<'_, '_>, jobbing: bool) -> Result<(), Need> {
 		.filter(|j| matches!(j.state, JobState::Done(_)) && (!jobbing || j.notified))
 		.map(|j| j.number)
 		.collect();
-	for n in done {
+	IntoIterator::into_iter(done).for_each(|n| {
 		delete(ctx.vp, n);
-	}
+	});
 	if jobbing && ctx.vp.parent.is_none() && !ctx.zsh_option(ZshOpt::Notify)? {
 		jobctl::notices_before_prompt(ctx.k, ctx.cx, ctx.vp);
 	}
@@ -252,6 +252,10 @@ pub fn bin_fg(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString], func: JobFunc)
 	let mut first = if args.is_empty() {
 		if func == JobFunc::Jobs {
 			let (r, s) = (ops.isset(b'r'), ops.isset(b's'));
+			#[expect(
+				clippy::needless_collect,
+				reason = "the job table borrow must end before `print_listed` takes `ctx` mutably"
+			)]
 			let picked: Vec<u32> = ctx
 				.vp
 				.jobs
@@ -263,9 +267,9 @@ pub fn bin_fg(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString], func: JobFunc)
 				})
 				.map(|j| j.number)
 				.collect();
-			for n in picked {
-				print_listed(ctx, n, lng)?;
-			}
+			picked
+				.into_iter()
+				.try_for_each(|n| print_listed(ctx, n, lng))?;
 			return done(0);
 		}
 		let Some(cur) = curjob(ctx.vp) else {
@@ -280,14 +284,15 @@ pub fn bin_fg(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString], func: JobFunc)
 	let autocontinue = ctx.zsh_option(ZshOpt::Autocontinue)?;
 	let mut words = args.iter();
 	let mut retval = 0;
-	loop {
+	// `Break(None)` ends the job words, `Break(Some(_))` returns at once.
+	let stopped_early = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Need> {
 		let word = if first.is_some() { None } else { words.next() };
 		if first.is_none() && word.is_none() {
-			break;
+			return Ok(std::ops::ControlFlow::Break(None));
 		}
 		if func != JobFunc::Jobs && ctx.vp.jobs.iter().any(|j| j.origin == JobOrigin::Parent) {
 			ctx.usage("can't manipulate jobs in subshell");
-			return done(1);
+			return done(1).map(|outcome| std::ops::ControlFlow::Break(Some(outcome)));
 		}
 		let job = match (first.take(), word) {
 			(Some(n), _) => Some(n),
@@ -296,7 +301,7 @@ pub fn bin_fg(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString], func: JobFunc)
 		};
 		let Some(job) = job else {
 			retval = 127;
-			break;
+			return Ok(std::ops::ControlFlow::Break(None));
 		};
 		let stopped = ctx
 			.vp
@@ -315,14 +320,14 @@ pub fn bin_fg(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString], func: JobFunc)
 				// It runs in the shell this one was forked from.
 				if ctx.vp.jobs.get(job).is_some_and(|j| !j.own()) {
 					ctx.usage("can't manipulate jobs in subshell");
-					return done(1);
+					return done(1).map(|outcome| std::ops::ControlFlow::Break(Some(outcome)));
 				}
 				if f == JobFunc::Bg && !stopped {
 					ctx.usage("job already in background");
-					return done(1);
+					return done(1).map(|outcome| std::ops::ControlFlow::Break(Some(outcome)));
 				}
 				let Some(j) = ctx.vp.jobs.get_mut(job) else {
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				};
 				let (id, vpid, os_pid, wd) = (j.id, j.vpid, j.os_pid, j.wd.clone());
 				j.notified = true;
@@ -382,7 +387,10 @@ pub fn bin_fg(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString], func: JobFunc)
 						into:     None,
 						force:    false,
 					};
-					return Ok(Outcome { status: 0, control: Control::Wait(wait) });
+					return Ok(std::ops::ControlFlow::Break(Some(Outcome {
+						status:  0,
+						control: Control::Wait(wait),
+					})));
 				}
 				if func == JobFunc::Disown {
 					delete(ctx.vp, job);
@@ -401,6 +409,10 @@ pub fn bin_fg(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString], func: JobFunc)
 				delete(ctx.vp, job);
 			},
 		}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
+	if let Some(outcome) = stopped_early {
+		return Ok(outcome);
 	}
 	done(retval)
 }

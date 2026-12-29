@@ -52,17 +52,21 @@ impl<M> JobPause<M> {
 			return Ok(());
 		}
 		let mut done = Vec::new();
-		for m in ops.members()? {
-			match ops.suspend(&m) {
-				Ok(()) => done.push(m),
-				Err(e) if e.kind() == io::ErrorKind::NotFound => {},
-				Err(e) => {
-					for m in &done {
-						let _ = ops.resume(m);
-					}
-					return Err(e);
-				},
-			}
+		if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(ops.members()?)
+			.try_for_each(|m| {
+				match ops.suspend(&m) {
+					Ok(()) => done.push(m),
+					Err(e) if e.kind() == io::ErrorKind::NotFound => {},
+					Err(e) => {
+						IntoIterator::into_iter(&done).for_each(|m| {
+							let _ = ops.resume(m);
+						});
+						return std::ops::ControlFlow::Break(Err(e));
+					},
+				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+			return value;
 		}
 		self.suspended = Some(done);
 		Ok(())
@@ -75,13 +79,13 @@ impl<M> JobPause<M> {
 			return Ok(());
 		};
 		let mut first = Ok(());
-		for m in &done {
+		IntoIterator::into_iter(&done).for_each(|m| {
 			if let Err(e) = ops.resume(m)
 				&& first.is_ok()
 			{
 				first = Err(e);
 			}
-		}
+		});
 		first
 	}
 }

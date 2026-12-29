@@ -36,7 +36,10 @@ fn zshtokenize(s: &mut [u8], subst: bool, shglob: bool) {
 	let len = s.len();
 	let mut bslash = false;
 	let mut i = 0;
-	while i < len {
+	omp_continuum::unfold(|| {
+		if i >= len {
+			return Some(());
+		}
 		let ch = at(s, i);
 		match ch {
 			// Skip both Meta and the following character.
@@ -45,7 +48,7 @@ fn zshtokenize(s: &mut [u8], subst: bool, shglob: bool) {
 				if !bslash {
 					bslash = true;
 					i += 1;
-					continue;
+					return None;
 				}
 				set_at(s, i - 1, null);
 			},
@@ -56,20 +59,28 @@ fn zshtokenize(s: &mut [u8], subst: bool, shglob: bool) {
 					// <n-m>, either number optional.
 					let open = i;
 					let mut j = i + 1;
-					while j < len && s[j].is_ascii_digit() {
+					omp_continuum::unfold(|| {
+						if !(j < len && s[j].is_ascii_digit()) {
+							return Some(());
+						}
 						j += 1;
-					}
+						None
+					});
 					if !(j < len && is_dash(s[j])) {
 						i = j;
-						continue;
+						return None;
 					}
 					j += 1;
-					while j < len && s[j].is_ascii_digit() {
+					omp_continuum::unfold(|| {
+						if !(j < len && s[j].is_ascii_digit()) {
+							return Some(());
+						}
 						j += 1;
-					}
+						None
+					});
 					if !(j < len && s[j] == b'>') {
 						i = j;
-						continue;
+						return None;
 					}
 					set_at(s, open, INANG);
 					set_at(s, j, OUTANG);
@@ -91,7 +102,8 @@ fn zshtokenize(s: &mut [u8], subst: bool, shglob: bool) {
 		}
 		bslash = false;
 		i += 1;
-	}
+		None
+	});
 }
 
 /// zsh `remnulargs`: remove the quote tokens of `s`.
@@ -105,7 +117,7 @@ pub fn remnulargs(s: &mut Vec<u8>) {
 		return;
 	};
 	let mut t = first;
-	for r in first + 1..s.len() {
+	(first + 1..s.len()).for_each(|r| {
 		let c = at(s, r);
 		if c == BNULLKEEP {
 			set_at(s, t, b'\\');
@@ -114,7 +126,7 @@ pub fn remnulargs(s: &mut Vec<u8>) {
 			set_at(s, t, c);
 			t += 1;
 		}
-	}
+	});
 	s.truncate(t);
 	if s.is_empty() {
 		s.push(NULARG);
@@ -132,7 +144,7 @@ pub fn haswilds(s: &mut [u8], opts: &Opts) -> bool {
 		set_at(s, 1, b'?');
 	}
 	let dis = |i: usize| opts.disables.has(i);
-	for (i, &c) in s.iter().enumerate() {
+	if let std::ops::ControlFlow::Break(value) = s.iter().enumerate().try_for_each(|(i, &c)| {
 		let wild = match c {
 			INPAR => {
 				(!opts.sh_glob && !dis(ZPC_INPAR))
@@ -158,8 +170,11 @@ pub fn haswilds(s: &mut [u8], opts: &Opts) -> bool {
 			_ => false,
 		};
 		if wild {
-			return true;
+			return std::ops::ControlFlow::Break(true);
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	false
 }

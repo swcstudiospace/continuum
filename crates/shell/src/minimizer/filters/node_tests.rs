@@ -21,23 +21,23 @@ fn drop_passed_lines(input: &str) -> String {
 	let mut out = String::new();
 	let mut summary = String::new();
 
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let trimmed = line.trim_start();
 		if is_summary_line(trimmed) {
 			primitives::push_line(&mut summary, line);
 			primitives::push_line(&mut out, line);
-			continue;
+			return;
 		}
 		// snip jest.yaml strips: console.log noise and the zero-information
 		// "Ran all test suites" line carry no signal even on success.
 		if is_noise_line(trimmed) {
-			continue;
+			return;
 		}
 		if is_pass_noise(trimmed) {
-			continue;
+			return;
 		}
 		primitives::push_line(&mut out, line);
-	}
+	});
 
 	if primitives::has_content(&out) {
 		out
@@ -54,21 +54,21 @@ fn failures_only(input: &str) -> String {
 	let mut kept_failure = false;
 	let mut trailing_context = 0usize;
 
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let trimmed = line.trim_start();
 
 		// snip jest.yaml strips: drop console.log noise and the zero-information
 		// "Ran all test suites" line transparently, without breaking the kept
 		// failure block around them.
 		if is_noise_line(trimmed) {
-			continue;
+			return;
 		}
 
 		if is_summary_line(trimmed) {
 			keeping_block = false;
 			trailing_context = 0;
 			primitives::push_line(&mut out, line);
-			continue;
+			return;
 		}
 
 		if starts_failure_block(trimmed) {
@@ -76,18 +76,18 @@ fn failures_only(input: &str) -> String {
 			kept_failure = true;
 			trailing_context = 10;
 			primitives::push_line(&mut out, line);
-			continue;
+			return;
 		}
 
 		if keeping_block {
 			if is_pass_noise(trimmed) {
 				keeping_block = false;
 				trailing_context = 0;
-				continue;
+				return;
 			}
 			primitives::push_line(&mut out, line);
 			if trimmed.is_empty() {
-				continue;
+				return;
 			}
 			if is_error_context_line(trimmed) {
 				trailing_context = 10;
@@ -97,7 +97,7 @@ fn failures_only(input: &str) -> String {
 				keeping_block = false;
 			}
 		}
-	}
+	});
 
 	// A failing run where no failure block was recognized means the format is
 	// unknown; summary counts alone lose the actual error (issue: bun's non-TTY
@@ -207,12 +207,19 @@ fn is_code_frame_line(trimmed: &str) -> bool {
 fn is_playwright_numbered_failure(trimmed: &str) -> bool {
 	let mut chars = trimmed.chars();
 	let mut saw_digit = false;
-	while let Some(ch) = chars.next() {
-		if ch.is_ascii_digit() {
-			saw_digit = true;
-			continue;
-		}
-		return saw_digit && ch == ')' && chars.next().is_some_and(char::is_whitespace);
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match chars.next() {
+		Some(ch) => {
+			if ch.is_ascii_digit() {
+				saw_digit = true;
+				return None;
+			}
+			Some(std::ops::ControlFlow::Break(
+				saw_digit && ch == ')' && chars.next().is_some_and(char::is_whitespace),
+			))
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	false
 }

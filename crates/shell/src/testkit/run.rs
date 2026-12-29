@@ -60,10 +60,10 @@ fn drive(
 	budget: Budget,
 	stop_blocked: bool,
 ) -> Stop {
-	loop {
+	omp_continuum::unfold(|| {
 		let step = shell.step(&mut Cx { host: &mut *host, store: &mut *store }, budget);
 		match step {
-			Step::Done { run: r, status } if r == run => return Stop::Done(status),
+			Step::Done { run: r, status } if r == run => return Some(Stop::Done(status)),
 			Step::Done { .. } | Step::SuspendReady => {},
 			Step::Call { id, call } => {
 				let tool = host
@@ -76,17 +76,18 @@ fn drive(
 				};
 				shell.complete(id, outcome);
 			},
-			Step::Blocked if stop_blocked => return Stop::Blocked,
+			Step::Blocked if stop_blocked => return Some(Stop::Blocked),
 			Step::Blocked => {
 				if !host.fire_next_timer() {
 					wait_runnable(&shell.control());
 				}
 			},
-			Step::Paused => return Stop::Paused,
-			Step::Yield => return Stop::Yield,
+			Step::Paused => return Some(Stop::Paused),
+			Step::Yield => return Some(Stop::Yield),
 			Step::Idle => panic!("{run:?} is neither running nor reported done"),
 		}
-	}
+		None
+	})
 }
 
 struct Unpark(Thread);
@@ -105,11 +106,12 @@ impl Wake for Unpark {
 pub fn wait_runnable(ctl: &ControlHandle) {
 	let waker = Waker::from(Arc::new(Unpark(thread::current())));
 	let mut cx = Context::from_waker(&waker);
-	loop {
+	omp_continuum::unfold(|| {
 		NativeSpawner::poll_orphans(&cx);
 		if ctl.poll_runnable(&mut cx).is_ready() {
-			break;
+			return Some(());
 		}
 		thread::park_timeout(Duration::from_millis(50));
-	}
+		None
+	});
 }

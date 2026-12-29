@@ -243,25 +243,36 @@ pub(super) async fn resolve(fs: &omp_vfs::Fs, names: &Names) -> io::Result<Names
 		_ => names.path.clone(),
 	};
 	let literal = runs_omp(&names.argv);
-	let mut argv = Vec::with_capacity(names.argv.len());
-	for (i, arg) in names.argv.iter().enumerate() {
+	let state = (names.argv.iter().enumerate(), Vec::with_capacity(names.argv.len()));
+	let argv = omp_continuum::drive(state, |(mut args, mut argv)| async move {
+		let Some((i, arg)) = args.next() else {
+			return std::ops::ControlFlow::Break(argv);
+		};
 		let host = if i == 0 || literal {
 			None
 		} else {
 			host_arg(fs, arg.as_bstr()).await
 		};
 		argv.push(host.unwrap_or_else(|| arg.clone()));
-	}
+		std::ops::ControlFlow::Continue((args, argv))
+	})
+	.await;
 	// What the child's environment says differently from the shell's.
 	let mut hosted: Vec<(BString, BString)> = Vec::new();
 	if !literal {
-		for (name, value) in names.env.iter() {
-			if env_url(name, value)
-				&& let Some(host) = host_arg(fs, value).await
-			{
-				hosted.push((BString::from(name.as_bytes()), host));
-			}
-		}
+		hosted =
+			omp_continuum::drive((names.env.iter(), hosted), |(mut env, mut hosted)| async move {
+				let Some((name, value)) = env.next() else {
+					return std::ops::ControlFlow::Break(hosted);
+				};
+				if env_url(name, value)
+					&& let Some(host) = host_arg(fs, value).await
+				{
+					hosted.push((BString::from(name.as_bytes()), host));
+				}
+				std::ops::ControlFlow::Continue((env, hosted))
+			})
+			.await;
 	}
 	let cwd = match spawn_dir {
 		// The shell's `$PWD` keeps the URL spelling; only the child is told

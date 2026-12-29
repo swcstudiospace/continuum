@@ -353,16 +353,19 @@ mod native {
 		t.tm_gmtoff = tm.gmtoff as _;
 		t.tm_zone = zone.as_ptr().cast_mut();
 		let mut size = 64 + fmt.len() * 8;
-		for _ in 0..6 {
+		if let std::ops::ControlFlow::Break(value) = (0..6).try_for_each(|_| {
 			let mut buf = vec![0u8; size];
 			// SAFETY: `buf` has `size` bytes; `f`, `t`, `zone` and `loc`
 			// outlive the call.
 			let n = unsafe { strftime_l(buf.as_mut_ptr().cast(), size, f.as_ptr(), &t, loc.0) };
 			if n > 0 || fmt.is_empty() {
 				buf.truncate(n);
-				return Some(buf);
+				return std::ops::ControlFlow::Break(Some(buf));
 			}
 			size *= 4;
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		// Every size came back empty: the conversion's output is empty.
 		Some(Vec::new())

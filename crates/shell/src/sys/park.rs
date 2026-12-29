@@ -202,9 +202,9 @@ impl Parker {
 			unsafe { libc::read(fd, (&raw mut count).cast(), 8) };
 		}
 		exits::take_ready(&self.fds[1..], &self.pids, &mut self.ready);
-		for w in self.ready.drain(..) {
+		self.ready.drain(..).for_each(|w| {
 			w.wake();
-		}
+		});
 	}
 
 	/// Advance retained output work of gone `ExtProc`s with this parker's
@@ -226,9 +226,9 @@ impl Parker {
 			exits::poll_set(&mut self.fds, &mut self.pids);
 			if !self.fds.is_empty() && poll(&mut self.fds, 0) > 0 {
 				exits::take_ready(&self.fds, &self.pids, &mut self.ready);
-				for w in self.ready.drain(..) {
+				self.ready.drain(..).for_each(|w| {
 					w.wake();
-				}
+				});
 			}
 		}
 	}
@@ -314,27 +314,27 @@ pub mod exits {
 			}
 			std::mem::take(&mut reg.exits)
 		};
-		for e in orphaned {
+		IntoIterator::into_iter(orphaned).for_each(|e| {
 			e.waker.wake();
-		}
+		});
 	}
 
 	/// Append a pollfd per awaited external to `fds`, its pid to `pids`.
 	pub(super) fn poll_set(fds: &mut Vec<libc::pollfd>, pids: &mut Vec<i32>) {
 		let reg = REGISTRY.lock();
-		for e in &reg.exits {
+		IntoIterator::into_iter(&reg.exits).for_each(|e| {
 			fds.push(libc::pollfd { fd: e.fd, events: libc::POLLIN, revents: 0 });
 			pids.push(e.pid);
-		}
+		});
 	}
 
 	/// Unregister the externals whose pidfd in `fds` became readable; their
 	/// wakers go to `ready` (woken by the caller, outside the lock).
 	pub(super) fn take_ready(fds: &[libc::pollfd], pids: &[i32], ready: &mut Vec<Waker>) {
 		let mut reg = REGISTRY.lock();
-		for (pfd, &pid) in fds.iter().zip(pids) {
+		fds.iter().zip(pids).for_each(|(pfd, &pid)| {
 			if pfd.revents == 0 {
-				continue;
+				return;
 			}
 			if let Some(i) = reg
 				.exits
@@ -343,7 +343,7 @@ pub mod exits {
 			{
 				ready.push(reg.exits.swap_remove(i).waker);
 			}
-		}
+		});
 	}
 
 	/// Have the next park wake `waker` once pidfd `fd` of `pid` is readable

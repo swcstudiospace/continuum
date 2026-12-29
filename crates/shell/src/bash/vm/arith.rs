@@ -549,13 +549,11 @@ pub(crate) fn pseudo(text: &[u8]) -> Option<String> {
 			Node::Pow { base, exp, .. } => {
 				format!("({} ** {})", format_node(base)?, format_node(exp)?)
 			},
-			Node::Binary(first, rest) => {
-				let mut value = format_node(first)?;
-				for (op, _, rhs) in rest {
-					value = binary(*op, value, format_node(rhs)?);
-				}
-				value
-			},
+			Node::Binary(first, rest) => rest
+				.iter()
+				.try_fold(format_node(first)?, |value, (op, _, rhs)| {
+					Some(binary(*op, value, format_node(rhs)?))
+				})?,
 			Node::And(first, rest) | Node::Or(first, rest) => {
 				let connector = if matches!(node, Node::And(..)) {
 					" and "
@@ -564,9 +562,10 @@ pub(crate) fn pseudo(text: &[u8]) -> Option<String> {
 				};
 				let mut values = Vec::with_capacity(rest.len() + 1);
 				values.push(format!("bool({})", format_node(first)?));
-				for rhs in rest {
+				IntoIterator::into_iter(rest).try_for_each(|rhs| -> Option<()> {
 					values.push(format!("bool({})", format_node(rhs)?));
-				}
+					Some(())
+				})?;
 				format!("int({})", values.join(connector))
 			},
 			Node::Cond(parts) => {
@@ -668,13 +667,17 @@ impl Compiler<'_> {
 	}
 
 	fn skip_ws(&mut self) {
-		while self
-			.src
-			.get(self.pos)
-			.is_some_and(|c| matches!(c, b' ' | b'\t' | b'\n' | b'\r'))
-		{
+		omp_continuum::unfold(|| {
+			if !(self
+				.src
+				.get(self.pos)
+				.is_some_and(|c| matches!(c, b' ' | b'\t' | b'\n' | b'\r')))
+			{
+				return Some(());
+			}
 			self.pos += 1;
-		}
+			None
+		});
 	}
 
 	/// Whether the next token is `op` (exact, and not the start of a longer
@@ -696,9 +699,13 @@ impl Compiler<'_> {
 			return first;
 		}
 		let mut items = vec![first, self.assign()];
-		while !self.failed && self.eat(b",", &[]) {
+		omp_continuum::unfold(|| {
+			if self.failed || !self.eat(b",", &[]) {
+				return Some(());
+			}
 			items.push(self.assign());
-		}
+			None
+		});
 		Node::Seq(items)
 	}
 
@@ -720,16 +727,16 @@ impl Compiler<'_> {
 				(b"|=", Bin::BitOr),
 				(b"=", Bin::Set),
 			];
-			for (tok, op) in ops {
-				if self.src[self.pos..].starts_with(tok)
+			let found = ops.into_iter().find(|&(tok, op)| {
+				self.src[self.pos..].starts_with(tok)
 					&& !(op == Bin::Set && self.src[self.pos..].starts_with(b"=="))
-				{
-					self.last = self.pos;
-					self.pos += tok.len();
-					let rhs = self.assign();
-					let tok = off(self.last);
-					return Node::Assign { lv: Box::new(lv), op, tok, rhs: Box::new(rhs) };
-				}
+			});
+			if let Some((tok, op)) = found {
+				self.last = self.pos;
+				self.pos += tok.len();
+				let rhs = self.assign();
+				let tok = off(self.last);
+				return Node::Assign { lv: Box::new(lv), op, tok, rhs: Box::new(rhs) };
 			}
 		}
 		self.pos = start;
@@ -781,7 +788,10 @@ impl Compiler<'_> {
 		if self.src.get(self.pos) == Some(&b'[') {
 			let mut depth = 0;
 			let mut i = self.pos;
-			while i < self.src.len() {
+			omp_continuum::unfold(|| {
+				if i >= self.src.len() {
+					return Some(());
+				}
 				match self.src[i] {
 					// An escaped bracket (from an expansion) is part of the
 					// subscript.
@@ -790,13 +800,14 @@ impl Compiler<'_> {
 					b']' => {
 						depth -= 1;
 						if depth == 0 {
-							break;
+							return Some(());
 						}
 					},
 					_ => {},
 				}
 				i += 1;
-			}
+				None
+			});
 			if i >= self.src.len() {
 				self.pos = start;
 				return None;
@@ -846,9 +857,13 @@ impl Compiler<'_> {
 	fn or(&mut self) -> Node {
 		let first = self.and();
 		let mut rest = Vec::new();
-		while !self.failed && self.eat(b"||", &[]) {
+		omp_continuum::unfold(|| {
+			if self.failed || !self.eat(b"||", &[]) {
+				return Some(());
+			}
 			rest.push(self.and());
-		}
+			None
+		});
 		if rest.is_empty() {
 			first
 		} else {
@@ -859,9 +874,13 @@ impl Compiler<'_> {
 	fn and(&mut self) -> Node {
 		let first = self.bitor();
 		let mut rest = Vec::new();
-		while !self.failed && self.eat(b"&&", &[]) {
+		omp_continuum::unfold(|| {
+			if self.failed || !self.eat(b"&&", &[]) {
+				return Some(());
+			}
 			rest.push(self.bitor());
-		}
+			None
+		});
 		if rest.is_empty() {
 			first
 		} else {
@@ -875,13 +894,17 @@ impl Compiler<'_> {
 	fn chain(&mut self, next: fn(&mut Self) -> Node, op: fn(&mut Self) -> Option<Bin>) -> Node {
 		let first = next(self);
 		let mut rest = Vec::new();
-		while !self.failed {
+		omp_continuum::unfold(|| {
+			if self.failed {
+				return Some(());
+			}
 			let Some(o) = op(self) else {
-				break;
+				return Some(());
 			};
 			let r = next(self);
 			rest.push((o, off(self.last), r));
-		}
+			None
+		});
 		if rest.is_empty() {
 			first
 		} else {
@@ -1103,35 +1126,41 @@ fn strlong(tok: &[u8]) -> Result<i64, &'static str> {
 		foundbase = true;
 	}
 	let mut val: i64 = 0;
-	while let Some(&c) = tok.get(s) {
-		s += 1;
-		if c == b'#' {
-			if foundbase {
-				return Err("invalid number");
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match tok.get(s) {
+		Some(&c) => {
+			s += 1;
+			if c == b'#' {
+				if foundbase {
+					return Some(std::ops::ControlFlow::Break(Err("invalid number")));
+				}
+				if !(2..=64).contains(&val) {
+					return Some(std::ops::ControlFlow::Break(Err("invalid arithmetic base")));
+				}
+				base = val;
+				val = 0;
+				foundbase = true;
+				if !tok.get(s).is_some_and(|&c| is_numchar(c)) {
+					return Some(std::ops::ControlFlow::Break(Err("invalid integer constant")));
+				}
+				return None;
 			}
-			if !(2..=64).contains(&val) {
-				return Err("invalid arithmetic base");
+			let d = match c {
+				b'0'..=b'9' => c - b'0',
+				b'a'..=b'z' => c - b'a' + 10,
+				b'A'..=b'Z' if base <= 36 => c - b'A' + 10,
+				b'A'..=b'Z' => c - b'A' + 36,
+				b'@' => 62,
+				_ => 63,
+			};
+			if i64::from(d) >= base {
+				return Some(std::ops::ControlFlow::Break(Err("value too great for base")));
 			}
-			base = val;
-			val = 0;
-			foundbase = true;
-			if !tok.get(s).is_some_and(|&c| is_numchar(c)) {
-				return Err("invalid integer constant");
-			}
-			continue;
-		}
-		let d = match c {
-			b'0'..=b'9' => c - b'0',
-			b'a'..=b'z' => c - b'a' + 10,
-			b'A'..=b'Z' if base <= 36 => c - b'A' + 10,
-			b'A'..=b'Z' => c - b'A' + 36,
-			b'@' => 62,
-			_ => 63,
-		};
-		if i64::from(d) >= base {
-			return Err("value too great for base");
-		}
-		val = val.wrapping_mul(base).wrapping_add(i64::from(d));
+			val = val.wrapping_mul(base).wrapping_add(i64::from(d));
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	Ok(val)
 }
@@ -1142,15 +1171,19 @@ fn strlong(tok: &[u8]) -> Result<i64, &'static str> {
 fn unescape(key: &[u8]) -> BString {
 	let mut out = Vec::with_capacity(key.len());
 	let mut it = key.iter();
-	while let Some(&c) = it.next() {
-		match (c, it.as_slice().first()) {
-			(b'\\', Some(&n)) => {
-				out.push(n);
-				it.next();
-			},
-			_ => out.push(c),
-		}
-	}
+	omp_continuum::unfold(|| match it.next() {
+		Some(&c) => {
+			match (c, it.as_slice().first()) {
+				(b'\\', Some(&n)) => {
+					out.push(n);
+					it.next();
+				},
+				_ => out.push(c),
+			}
+			None
+		},
+		_ => Some(()),
+	});
 	BString::from(out)
 }
 
@@ -1164,24 +1197,28 @@ fn dquote_removal(text: &[u8]) -> BString {
 	}
 	let mut out = Vec::with_capacity(text.len());
 	let mut it = text.iter();
-	while let Some(&c) = it.next() {
-		match c {
-			b'"' => {},
-			b'\\' => match it.next() {
-				Some(&n) => {
-					// The expander escapes a nested subscript's brackets
-					// (`a[b\[1\]]`) and `~`; bash 5.3.20's Q_ARITH quote
-					// removal unescapes them.
-					if !matches!(n, b'$' | b'`' | b'"' | b'\\' | b'\n' | b'[' | b']' | b'~') {
-						out.push(b'\\');
-					}
-					out.push(n);
+	omp_continuum::unfold(|| match it.next() {
+		Some(&c) => {
+			match c {
+				b'"' => {},
+				b'\\' => match it.next() {
+					Some(&n) => {
+						// The expander escapes a nested subscript's brackets
+						// (`a[b\[1\]]`) and `~`; bash 5.3.20's Q_ARITH quote
+						// removal unescapes them.
+						if !matches!(n, b'$' | b'`' | b'"' | b'\\' | b'\n' | b'[' | b']' | b'~') {
+							out.push(b'\\');
+						}
+						out.push(n);
+					},
+					None => out.push(b'\\'),
 				},
-				None => out.push(b'\\'),
-			},
-			_ => out.push(c),
-		}
-	}
+				_ => out.push(c),
+			}
+			None
+		},
+		_ => Some(()),
+	});
 	BString::from(out)
 }
 
@@ -1213,9 +1250,10 @@ impl Walk<'_> {
 			},
 			Node::Seq(items) => {
 				let mut v = 0;
-				for it in items {
+				IntoIterator::into_iter(items).try_for_each(|it| -> Result<(), Error> {
 					v = self.eval(it)?;
-				}
+					Ok(())
+				})?;
 				Ok(v)
 			},
 			Node::Var(lv) => {
@@ -1294,37 +1332,42 @@ impl Walk<'_> {
 				}
 				// Square-and-multiply with wrapping, as bash's `ipow`.
 				let (mut r, mut b, mut e) = (1i64, base, exp);
-				while e > 0 {
+				omp_continuum::unfold(|| {
+					if e <= 0 {
+						return Some(Ok(r));
+					}
 					if e & 1 == 1 {
 						r = r.wrapping_mul(b);
 					}
 					b = b.wrapping_mul(b);
 					e >>= 1;
-				}
-				Ok(r)
+					None
+				})
 			},
 			Node::Binary(first, rest) => {
-				let mut v = self.eval(first)?;
-				for (op, tok, r) in rest {
-					let r = self.eval(r)?;
-					v = self.apply(*op, v, r, *tok)?;
-				}
-				Ok(v)
+				rest
+					.iter()
+					.try_fold(self.eval(first)?, |v, (op, tok, r)| -> Result<i64, Error> {
+						let r = self.eval(r)?;
+						self.apply(*op, v, r, *tok)
+					})
 			},
 			Node::And(first, rest) => {
 				let mut v = self.eval(first)?;
-				for r in rest {
+				IntoIterator::into_iter(rest).try_for_each(|r| -> Result<(), Error> {
 					let r = self.skipping(v == 0, r)?;
 					v = i64::from(v != 0 && r != 0);
-				}
+					Ok(())
+				})?;
 				Ok(v)
 			},
 			Node::Or(first, rest) => {
 				let mut v = self.eval(first)?;
-				for r in rest {
+				IntoIterator::into_iter(rest).try_for_each(|r| -> Result<(), Error> {
 					let r = self.skipping(v != 0, r)?;
 					v = i64::from(v != 0 || r != 0);
-				}
+					Ok(())
+				})?;
 				Ok(v)
 			},
 			Node::Cond(parts) => {

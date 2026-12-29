@@ -633,9 +633,9 @@ pub fn number(arg: &[u8]) -> Option<i64> {
 		return None;
 	}
 	let mut v: i64 = 0;
-	for &c in digits {
+	IntoIterator::into_iter(digits).for_each(|&c| {
 		v = v.wrapping_mul(10).wrapping_add(i64::from(c - b'0'));
-	}
+	});
 	Some(if neg { v.wrapping_neg() } else { v })
 }
 
@@ -678,48 +678,60 @@ pub fn opts<'a>(
 ) -> Result<Opts<'a>, i32> {
 	let mut flags = Vec::new();
 	let mut i = 0;
-	while let Some(a) = args.get(i) {
-		if a.as_slice() == b"--" {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match args.get(i) {
+		Some(a) => {
+			if a.as_slice() == b"--" {
+				i += 1;
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
+			let on = match a.first() {
+				Some(b'-') => true,
+				Some(b'+') if plus => false,
+				_ => return Some(std::ops::ControlFlow::Continue(())),
+			};
+			if a.len() < 2 {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			i += 1;
-			break;
-		}
-		let on = match a.first() {
-			Some(b'-') => true,
-			Some(b'+') if plus => false,
-			_ => break,
-		};
-		if a.len() < 2 {
-			break;
-		}
-		i += 1;
-		let mut j = 1;
-		while j < a.len() {
-			let c = a[j];
-			if with_arg.contains(&c) {
-				let arg = if j + 1 < a.len() {
-					BString::from(&a[j + 1..])
-				} else if let Some(v) = args.get(i) {
-					i += 1;
-					v.clone()
-				} else {
-					ctx.err(Diag::Usage {
-						msg: format!("-{}: option requires an argument", c as char).into(),
-					});
+			let mut j = 1;
+			if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+				if j >= a.len() {
+					return Some(std::ops::ControlFlow::Continue(()));
+				}
+				let c = a[j];
+				if with_arg.contains(&c) {
+					let arg = if j + 1 < a.len() {
+						BString::from(&a[j + 1..])
+					} else if let Some(v) = args.get(i) {
+						i += 1;
+						v.clone()
+					} else {
+						ctx.err(Diag::Usage {
+							msg: format!("-{}: option requires an argument", c as char).into(),
+						});
+						ctx.builtin_usage();
+						return Some(std::ops::ControlFlow::Break(Err(2)));
+					};
+					flags.push((c, on, Some(arg)));
+					return Some(std::ops::ControlFlow::Continue(()));
+				}
+				if !allowed.contains(&c) {
+					let sign = if on { '-' } else { '+' };
+					ctx.err(Diag::Usage { msg: format!("{sign}{}: invalid option", c as char).into() });
 					ctx.builtin_usage();
-					return Err(2);
-				};
-				flags.push((c, on, Some(arg)));
-				break;
+					return Some(std::ops::ControlFlow::Break(Err(2)));
+				}
+				flags.push((c, on, None));
+				j += 1;
+				None
+			}) {
+				return Some(std::ops::ControlFlow::Break(value));
 			}
-			if !allowed.contains(&c) {
-				let sign = if on { '-' } else { '+' };
-				ctx.err(Diag::Usage { msg: format!("{sign}{}: invalid option", c as char).into() });
-				ctx.builtin_usage();
-				return Err(2);
-			}
-			flags.push((c, on, None));
-			j += 1;
-		}
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	Ok(Opts { flags, rest: &args[i..] })
 }

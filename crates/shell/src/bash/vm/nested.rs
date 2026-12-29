@@ -219,10 +219,16 @@ fn script_on_path(
 	let search = env
 		.get(b"PATH")
 		.map_or_else(|| default_path(platform).as_bytes(), |v| v.as_bytes());
-	for cand in probe::candidates(search, name, &vp.cwd, platform, &[]) {
-		if stat(k, cx, vp, &cand)?.is_some_and(|st| st.kind != StatKind::Dir) {
-			return Ok(Some(cand));
-		}
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		IntoIterator::into_iter(probe::candidates(search, name, &vp.cwd, platform, &[])),
+		|cand| -> Result<std::ops::ControlFlow<_>, WaitKey> {
+			if stat(k, cx, vp, &cand)?.is_some_and(|st| st.kind != StatKind::Dir) {
+				return Ok(std::ops::ControlFlow::Break(Ok(Some(cand))));
+			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	Ok(None)
 }
@@ -295,11 +301,6 @@ struct New<'a> {
 
 /// Start the new shell `new` describes, reading `src` (standard input when
 /// `stdin`) after its startup files, and wait for it.
-#[expect(
-	clippy::unnecessary_wraps,
-	reason = "`start` and `start_script` both return `Option<Flow>` (the nested-shell entry \
-	          protocol), so the wrap is shared by every caller"
-)]
 fn launch(
 	k: &mut Kernel,
 	vp: &mut Vproc,
@@ -339,18 +340,28 @@ fn launch(
 	};
 	match args.startup_files_with(pairs, &home, args.interactive, rc) {
 		Ok(files) => {
-			for candidates in files {
-				for path in candidates {
-					let path = probe::absolute(&vp.cwd, &path);
-					match command_probe(k, cx, vp, &Probe::Read { path }) {
-						Err(key) => return Some(Flow::Block(key)),
-						Ok(ProbeResult::Bytes(Ok(text))) => {
-							startup.push(text);
-							break;
-						},
-						Ok(_) => {},
+			if let std::ops::ControlFlow::Break(value) =
+				IntoIterator::into_iter(files).try_for_each(|candidates| {
+					if let std::ops::ControlFlow::Break(Some(value)) =
+						IntoIterator::into_iter(candidates).try_for_each(|path| {
+							let path = probe::absolute(&vp.cwd, &path);
+							match command_probe(k, cx, vp, &Probe::Read { path }) {
+								Err(key) => {
+									return std::ops::ControlFlow::Break(Some(Some(Flow::Block(key))));
+								},
+								Ok(ProbeResult::Bytes(Ok(text))) => {
+									startup.push(text);
+									return std::ops::ControlFlow::Break(None);
+								},
+								Ok(_) => {},
+							}
+							std::ops::ControlFlow::Continue(())
+						}) {
+						return std::ops::ControlFlow::Break(value);
 					}
-				}
+					std::ops::ControlFlow::Continue(())
+				}) {
+				return value;
 			}
 		},
 		Err(err) => {
@@ -398,9 +409,9 @@ fn launch(
 			.or_default()
 			.insert(child.frames.len(), source);
 	}
-	for text in startup.iter().rev() {
+	startup.iter().rev().for_each(|text| {
 		push_script(&mut child, text, 1, ScriptKind::Source);
-	}
+	});
 	let vpid = child.vpid;
 	k.emit_op(cx, vp, 0, EventData::Subshell { child: vpid, script_file });
 	k.spawned.push(Box::new(child));
@@ -446,11 +457,18 @@ fn new_pwd(
 	}
 	let is_dir = |stat: Option<Stat>| stat.is_some_and(|stat| stat.kind == StatKind::Dir);
 	let mut at = 0;
-	for part in pwd.split(|&c| c == b'/') {
-		if part == b".." && !is_dir(stat(k, cx, vp, &builtins::dir::logical(b"/", &pwd[..at]))?) {
-			return Ok(Some(cwd));
-		}
-		at += part.len() + 1;
+	if omp_continuum::try_each(
+		pwd.split(|&c| c == b'/'),
+		|part| -> Result<std::ops::ControlFlow<_>, WaitKey> {
+			if part == b".." && !is_dir(stat(k, cx, vp, &builtins::dir::logical(b"/", &pwd[..at]))?) {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
+			at += part.len() + 1;
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? == std::ops::ControlFlow::Break(())
+	{
+		return Ok(Some(cwd));
 	}
 	let mut lexical = builtins::dir::logical(b"/", pwd);
 	if pwd.starts_with(b"//") && pwd.get(2) != Some(&b'/') {
@@ -522,9 +540,11 @@ fn fresh_shell(
 	// Nothing of the parent shell shows through.
 	image.clear_vars();
 	let mut hidden = Vec::new();
-	for table in [Table::Func, Table::Alias, Table::CmdHash, Table::DirStack] {
-		image.each_record(table, &mut |key, _| hidden.push(key.to_buf()));
-	}
+	IntoIterator::into_iter([Table::Func, Table::Alias, Table::CmdHash, Table::DirStack]).for_each(
+		|table| {
+			image.each_record(table, &mut |key, _| hidden.push(key.to_buf()));
+		},
+	);
 	// Signals ignored by the parent stay ignored (a new process inherits
 	// them); every other trap is reset.
 	image.each_record(Table::Trap, &mut |key, rec| {
@@ -553,28 +573,29 @@ fn fresh_shell(
 		]
 		.map(KeyBuf::Misc),
 	);
-	for key in hidden {
+	IntoIterator::into_iter(hidden).for_each(|key| {
 		image.del(key.as_key());
-	}
+	});
 	let vpid_text = BString::from(vpid.0.to_string());
 	let interactive = if args.interactive { "1" } else { "0" };
-	for (key, value) in [
+	IntoIterator::into_iter([
 		(MiscKey::Argv0, BString::from(argv0)),
 		(MiscKey::Dollar0, BString::from(dollar0)),
 		(MiscKey::ShellPid, vpid_text.clone()),
 		(MiscKey::NestedShell, vpid_text),
 		(MiscKey::RunOrigin, BString::from(origin)),
 		(MiscKey::Interactive, BString::from(interactive)),
-	] {
+	])
+	.for_each(|(key, value)| {
 		image.put(Key::Misc(key), Record::Misc(value));
-	}
+	});
 	image.put(Key::Misc(MiscKey::Positional), Record::Words(args.args.clone()));
 	// The environment, as `Shell::create` imports it.
 	let mut foreign = Vec::new();
-	for (name, value) in env {
+	IntoIterator::into_iter(env).for_each(|(name, value)| {
 		if let Some(func) = exported_function_name(name) {
 			if shadowed_legacy_export(env, name, func) {
-				continue;
+				return;
 			}
 			if let Some(rec) = imported_function(k, func, value) {
 				if let Record::Func { unit, .. } = &rec
@@ -592,7 +613,7 @@ fn fresh_shell(
 			entry.extend_from_slice(value);
 			foreign.push(entry);
 		}
-	}
+	});
 	if !foreign.is_empty() {
 		image.put(Key::Misc(MiscKey::ForeignEnv), Record::Words(foreign));
 	}
@@ -619,16 +640,16 @@ fn fresh_shell(
 			interactive:  args.interactive,
 		})
 	};
-	for (name, var, forced) in values {
+	IntoIterator::into_iter(values).for_each(|(name, var, forced)| {
 		// bash leaves `HOME` unset when the environment has none (`env -i
 		// bash -c …`, `env -u HOME sh -c …`); zsh sets it.
 		if name == b"HOME" && !zsh {
-			continue;
+			return;
 		}
 		if forced || image.var(name).is_none() {
 			image.set_var(name, Some(var));
 		}
-	}
+	});
 	let mut child =
 		Vproc::new(vpid, Some(vp.vpid), vp.fds.clone(), vp.cwd.clone(), Some(image), true);
 	child.rlimits.clone_from(&vp.rlimits);
@@ -636,18 +657,21 @@ fn fresh_shell(
 	child.source_snapshot.clone_from(&vp.source_snapshot);
 	// A new shell's options, then the invocation's.
 	state::reset_options(&mut k.root, cx.store, &mut child);
-	for opt in [OptId::LoginShell, OptId::RestrictedShell] {
+	IntoIterator::into_iter([OptId::LoginShell, OptId::RestrictedShell]).for_each(|opt| {
 		let rec = Some(Record::Opt(false));
 		state::store_record(&mut k.root, cx.store, &mut child, KeyBuf::Opt(opt), rec);
-	}
-	for (opt, on) in args.startup_options(env, args.interactive) {
-		if opt == OptId::Posix {
-			state::set_posix(&mut k.root, cx.store, &mut child, on)?;
-		} else {
-			let rec = Some(Record::Opt(on));
-			state::store_record(&mut k.root, cx.store, &mut child, KeyBuf::Opt(opt), rec);
-		}
-	}
+	});
+	IntoIterator::into_iter(args.startup_options(env, args.interactive)).try_for_each(
+		|(opt, on)| -> Result<(), StoreError> {
+			if opt == OptId::Posix {
+				state::set_posix(&mut k.root, cx.store, &mut child, on)?;
+			} else {
+				let rec = Some(Record::Opt(on));
+				state::store_record(&mut k.root, cx.store, &mut child, KeyBuf::Opt(opt), rec);
+			}
+			Ok(())
+		},
+	)?;
 	state::sync_option_vars(&mut k.root, cx.store, &mut child)?;
 	child.mode = args.mode;
 	child.zsh = None;

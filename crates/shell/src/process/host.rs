@@ -113,11 +113,17 @@ fn block_signals() {
 	unsafe {
 		let mut set = std::mem::zeroed::<libc::sigset_t>();
 		libc::sigfillset(&raw mut set);
-		for fault in
-			[libc::SIGSEGV, libc::SIGBUS, libc::SIGFPE, libc::SIGILL, libc::SIGTRAP, libc::SIGSYS]
-		{
+		IntoIterator::into_iter([
+			libc::SIGSEGV,
+			libc::SIGBUS,
+			libc::SIGFPE,
+			libc::SIGILL,
+			libc::SIGTRAP,
+			libc::SIGSYS,
+		])
+		.for_each(|fault| {
 			libc::sigdelset(&raw mut set, fault);
-		}
+		});
 		libc::pthread_sigmask(libc::SIG_BLOCK, &raw const set, std::ptr::null_mut());
 	}
 }
@@ -722,25 +728,28 @@ fn open_fds() -> Vec<i32> {
 	let dir = unsafe { OwnedFd::from_raw_fd(raw) };
 	let mut fds = Vec::new();
 	let mut buf = [0u8; 1024];
-	loop {
+	match omp_continuum::unfold(|| {
 		// SAFETY: getdents64 writes at most buf.len() bytes into buf and
 		// neither retains the buffer nor changes descriptor ownership.
 		let count = unsafe {
 			libc::syscall(libc::SYS_getdents64, dir.as_raw_fd(), buf.as_mut_ptr(), buf.len())
 		};
 		if count < 0 && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
-			continue;
+			return None;
 		}
 		if count <= 0 {
-			break;
+			return Some(std::ops::ControlFlow::Continue(()));
 		}
 		let mut entries = &buf[..count as usize];
 		// linux_dirent64 has two u64 fields, a u16 length, a u8 type,
 		// then the NUL-terminated name, independent of the userspace ABI.
-		while entries.len() >= 20 {
+		if omp_continuum::unfold(|| {
+			if entries.len() < 20 {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			let len = usize::from(u16::from_ne_bytes([entries[16], entries[17]]));
 			if len < 20 || len > entries.len() {
-				return fds;
+				return Some(std::ops::ControlFlow::Break(()));
 			}
 			let name = &entries[19..len];
 			let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
@@ -752,7 +761,15 @@ fn open_fds() -> Vec<i32> {
 				fds.push(fd);
 			}
 			entries = &entries[len..];
+			None
+		}) == std::ops::ControlFlow::Break(())
+		{
+			return Some(std::ops::ControlFlow::Break(()));
 		}
+		None
+	}) {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(()) => return fds,
 	}
 	fds
 }

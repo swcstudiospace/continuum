@@ -110,9 +110,9 @@ pub(super) fn atoi(s: &[u8]) -> i32 {
 		_ => (false, s),
 	};
 	let mut v: i32 = 0;
-	for &c in digits.iter().take_while(|c| c.is_ascii_digit()) {
+	IntoIterator::into_iter(digits.iter().take_while(|c| c.is_ascii_digit())).for_each(|&c| {
 		v = v.wrapping_mul(10).wrapping_add(i32::from(c - b'0'));
-	}
+	});
 	if neg { v.wrapping_neg() } else { v }
 }
 
@@ -131,10 +131,14 @@ pub(super) fn zstrtol(s: &[u8]) -> (i64, &[u8]) {
 		_ => false,
 	};
 	let mut v: i64 = 0;
-	while let Some(&c) = s.get(i).filter(|c| c.is_ascii_digit()) {
-		v = v.wrapping_mul(10).wrapping_add(i64::from(c - b'0'));
-		i += 1;
-	}
+	omp_continuum::unfold(|| match s.get(i).filter(|c| c.is_ascii_digit()) {
+		Some(&c) => {
+			v = v.wrapping_mul(10).wrapping_add(i64::from(c - b'0'));
+			i += 1;
+			None
+		},
+		_ => Some(()),
+	});
 	(if neg { v.wrapping_neg() } else { v }, &s[i..])
 }
 
@@ -680,26 +684,32 @@ fn sysopen(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 	let mut fd_flags = FdFlags::NONE;
 	if let Some(list) = ops.arg(b'o').map(<[u8]>::to_vec) {
 		let mut rest: Option<&[u8]> = Some(&list);
-		while let Some(mut opt) = rest {
-			if opt.len() >= 2 && opt[..2].eq_ignore_ascii_case(b"O_") {
-				opt = &opt[2..];
-			}
-			let (name, next) = match opt.iter().position(|&c| c == b',') {
-				Some(i) => (&opt[..i], Some(&opt[i + 1..])),
-				None => (opt, None),
-			};
-			let Some((_, f)) = OPENOPTS.iter().find(|(n, _)| {
-				n.as_bytes().eq_ignore_ascii_case(name)
-					&& (*n != "noatime" || cfg!(any(target_os = "linux", target_os = "android")))
-			}) else {
-				ctx.usage(format!("unsupported option: {}\n", BStr::new(name)));
-				return done(1);
-			};
-			match f {
-				Some(f) => flags = flags.with(*f),
-				None => fd_flags = fd_flags.with(FdFlags::CLOEXEC),
-			}
-			rest = next;
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match rest {
+			Some(mut opt) => {
+				if opt.len() >= 2 && opt[..2].eq_ignore_ascii_case(b"O_") {
+					opt = &opt[2..];
+				}
+				let (name, next) = match opt.iter().position(|&c| c == b',') {
+					Some(i) => (&opt[..i], Some(&opt[i + 1..])),
+					None => (opt, None),
+				};
+				let Some((_, f)) = OPENOPTS.iter().find(|(n, _)| {
+					n.as_bytes().eq_ignore_ascii_case(name)
+						&& (*n != "noatime" || cfg!(any(target_os = "linux", target_os = "android")))
+				}) else {
+					ctx.usage(format!("unsupported option: {}\n", BStr::new(name)));
+					return Some(std::ops::ControlFlow::Break(done(1)));
+				};
+				match f {
+					Some(f) => flags = flags.with(*f),
+					None => fd_flags = fd_flags.with(FdFlags::CLOEXEC),
+				}
+				rest = next;
+				None
+			},
+			_ => Some(std::ops::ControlFlow::Continue(())),
+		}) {
+			return value;
 		}
 	}
 	let perms = if let Some(m) = ops.arg(b'm').map(<[u8]>::to_vec) {
@@ -873,84 +883,107 @@ fn flock(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	let mut interval_us: i64 = 1_000_000;
 	let mut fdvar: Option<Vec<u8>> = None;
 	let mut i = 0;
-	while let Some(word) = args.get(i).filter(|a| a.first() == Some(&b'-')) {
-		let word = word.clone();
-		i += 1;
-		let opts: &[u8] = &word.as_slice()[1..];
-		if opts.is_empty() || opts == b"-" {
-			break;
-		}
-		let mut j = 0;
-		while let Some(&opt) = opts.get(j) {
-			match opt {
-				b'e' => cloexec = false,
-				b'f' => {
-					let var = if j + 1 < opts.len() {
-						let v = opts[j + 1..].to_vec();
-						j = opts.len() - 1;
-						Some(v)
-					} else if let Some(next) = args.get(i) {
-						i += 1;
-						Some(next.to_vec())
-					} else {
-						None
+	if let Some(out) =
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<Option<R>>, super::Need> {
+			let Some(word) = args.get(i).filter(|a| a.first() == Some(&b'-')) else {
+				return Ok(std::ops::ControlFlow::Break(None));
+			};
+			let word = word.clone();
+			i += 1;
+			let opts: &[u8] = &word.as_slice()[1..];
+			if opts.is_empty() || opts == b"-" {
+				return Ok(std::ops::ControlFlow::Break(None));
+			}
+			let mut j = 0;
+			if let Some(out) = omp_continuum::try_unfold(
+				|| -> Result<std::ops::ControlFlow<Option<R>>, super::Need> {
+					let Some(&opt) = opts.get(j) else {
+						return Ok(std::ops::ControlFlow::Break(None));
 					};
-					match var {
-						Some(v) if params::isident(&v, params::wide_idents_ctx(ctx)) => fdvar = Some(v),
+					match opt {
+						b'e' => cloexec = false,
+						b'f' => {
+							let var = if j + 1 < opts.len() {
+								let v = opts[j + 1..].to_vec();
+								j = opts.len() - 1;
+								Some(v)
+							} else if let Some(next) = args.get(i) {
+								i += 1;
+								Some(next.to_vec())
+							} else {
+								None
+							};
+							match var {
+								Some(v) if params::isident(&v, params::wide_idents_ctx(ctx)) => {
+									fdvar = Some(v);
+								},
+								_ => {
+									ctx.usage("flock: option f requires a variable name");
+									return Ok(std::ops::ControlFlow::Break(Some(done(1))));
+								},
+							}
+						},
+						b'r' => readlock = true,
+						b't' | b'i' => {
+							let arg = if j + 1 < opts.len() {
+								let v = opts[j + 1..].to_vec();
+								j = opts.len() - 1;
+								v
+							} else if let Some(next) = args.get(i) {
+								i += 1;
+								next.to_vec()
+							} else {
+								ctx.usage(if opt == b't' {
+									"flock: option t requires a numeric timeout"
+								} else {
+									"flock: option i requires a numeric retry interval"
+								});
+								return Ok(std::ops::ControlFlow::Break(Some(done(1))));
+							};
+							let n = match matheval(ctx, &arg)? {
+								Ok(n) => n,
+								Err(d) => return Ok(std::ops::ControlFlow::Break(Some(zerr(ctx, d)))),
+							};
+							let v = match n {
+								Number::Float(d) => d,
+								Number::Int(l) => l as f64,
+							};
+							if opt == b't' {
+								if v > 1_073_741_823.0 {
+									ctx.usage(format!(
+										"flock: invalid timeout value: '{}'",
+										BStr::new(&arg)
+									));
+									return Ok(std::ops::ControlFlow::Break(Some(done(1))));
+								}
+								timeout = v;
+							} else {
+								let us = (v * 1e6).ceil();
+								if !(1.0..=0.999 * i64::MAX as f64).contains(&us) {
+									ctx.usage(format!(
+										"flock: invalid interval value: '{}'",
+										BStr::new(&arg)
+									));
+									return Ok(std::ops::ControlFlow::Break(Some(done(1))));
+								}
+								interval_us = us as i64;
+							}
+						},
+						b'u' => unlock = true,
 						_ => {
-							ctx.usage("flock: option f requires a variable name");
-							return done(1);
+							ctx.usage(format!("flock: unknown option: {}", char::from(opt)));
+							return Ok(std::ops::ControlFlow::Break(Some(done(1))));
 						},
 					}
+					j += 1;
+					Ok(std::ops::ControlFlow::Continue(()))
 				},
-				b'r' => readlock = true,
-				b't' | b'i' => {
-					let arg = if j + 1 < opts.len() {
-						let v = opts[j + 1..].to_vec();
-						j = opts.len() - 1;
-						v
-					} else if let Some(next) = args.get(i) {
-						i += 1;
-						next.to_vec()
-					} else {
-						ctx.usage(if opt == b't' {
-							"flock: option t requires a numeric timeout"
-						} else {
-							"flock: option i requires a numeric retry interval"
-						});
-						return done(1);
-					};
-					let n = match matheval(ctx, &arg)? {
-						Ok(n) => n,
-						Err(d) => return zerr(ctx, d),
-					};
-					let v = match n {
-						Number::Float(d) => d,
-						Number::Int(l) => l as f64,
-					};
-					if opt == b't' {
-						if v > 1_073_741_823.0 {
-							ctx.usage(format!("flock: invalid timeout value: '{}'", BStr::new(&arg)));
-							return done(1);
-						}
-						timeout = v;
-					} else {
-						let us = (v * 1e6).ceil();
-						if !(1.0..=0.999 * i64::MAX as f64).contains(&us) {
-							ctx.usage(format!("flock: invalid interval value: '{}'", BStr::new(&arg)));
-							return done(1);
-						}
-						interval_us = us as i64;
-					}
-				},
-				b'u' => unlock = true,
-				_ => {
-					ctx.usage(format!("flock: unknown option: {}", char::from(opt)));
-					return done(1);
-				},
+			)? {
+				return Ok(std::ops::ControlFlow::Break(Some(out)));
 			}
-			j += 1;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+		return out;
 	}
 	let rest = &args[i.min(args.len())..];
 	let file = match rest {

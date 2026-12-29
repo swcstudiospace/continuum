@@ -561,10 +561,10 @@ impl Tree {
 			return NONE;
 		}
 		let mark = self.open::<()>();
-		for &k in t.kids_of(i) {
+		IntoIterator::into_iter(t.kids_of(i)).for_each(|&k| {
 			let c = self.copy_compact(t, k);
 			self.scratch.push(c);
-		}
+		});
 		let mut n = *t.node(i);
 		if n.carries_text() {
 			let lo = self.text.len() as u32;
@@ -587,10 +587,10 @@ impl Tree {
 			return NONE;
 		}
 		let mark = self.open::<()>();
-		for &k in t.kids_of(i) {
+		IntoIterator::into_iter(t.kids_of(i)).for_each(|&k| {
 			let c = self.copy_from(t, k);
 			self.scratch.push(c);
-		}
+		});
 		self.close(*t.node(i), mark)
 	}
 

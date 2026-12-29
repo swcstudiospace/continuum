@@ -225,7 +225,10 @@ impl<C: Unit> Matcher<'_, C> {
 	) -> bool {
 		let nul = C::of(0);
 		let (mut p, mut n) = (pattern, string);
-		'next: while p < pe {
+		omp_continuum::unfold(|| {
+			if p >= pe {
+				return Some(n == se);
+			}
 			let c = self.pc(p).fold(flags);
 			p += 1;
 			let mut sc = if n < se { self.sc(n) } else { nul };
@@ -236,7 +239,7 @@ impl<C: Unit> Matcher<'_, C> {
 				} else {
 					flags & !(PERIOD | DOTDOT)
 				};
-				return self.extmatch(c, n, se, p, pe, lflags);
+				return Some(self.extmatch(c, n, se, p, pe, lflags));
 			}
 			match c.ascii() {
 				Some(b'?') => {
@@ -245,18 +248,18 @@ impl<C: Unit> Matcher<'_, C> {
 						|| self.lead_dot(n, string, sc, flags)
 						|| self.lead_dotdot(n, string, flags)
 					{
-						return false;
+						return Some(false);
 					}
 				},
 				Some(b'\\') => {
 					if !(p == pe && Self::is(sc, b'\\') && n + 1 == se) {
 						if p == pe {
-							return false;
+							return Some(false);
 						}
 						let esc = self.pc(p).fold(flags);
 						p += 1;
 						if sc.fold(flags) != esc {
-							return false;
+							return Some(false);
 						}
 					}
 				},
@@ -264,53 +267,63 @@ impl<C: Unit> Matcher<'_, C> {
 					if let Some(e) = ends.take() {
 						e.pattern = Some(p - 1);
 						e.string = n;
-						return true;
+						return Some(true);
 					}
 					if self.lead_dot(n, string, sc, flags) || self.lead_dotdot(n, string, flags) {
-						return false;
+						return Some(false);
 					}
 					if p == pe {
-						return true;
+						return Some(true);
 					}
 					// Collapse a run of `*` and `?`, consuming one unit per `?`.
 					let mut c = self.pc(p);
 					p += 1;
-					while Self::is(c, b'?') || Self::is(c, b'*') {
+					if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+						if !(Self::is(c, b'?') || Self::is(c, b'*')) {
+							return Some(std::ops::ControlFlow::Continue(()));
+						}
 						if flags & PATHNAME != 0 && Self::is(sc, b'/') {
-							return false;
+							return Some(std::ops::ControlFlow::Break(false));
 						}
 						if flags & EXTMATCH != 0 && Self::is(c, b'?') && Self::is(self.pc(p), b'(') {
 							if self.extmatch(c, n, se, p, pe, flags) {
-								return true;
+								return Some(std::ops::ControlFlow::Break(true));
 							}
 							p = self.patscan(p + 1, pe, 0, flags).unwrap_or(pe);
 						} else if Self::is(c, b'?') {
 							if sc == nul {
-								return false;
+								return Some(std::ops::ControlFlow::Break(false));
 							}
 							n += 1;
 							sc = if n < se { self.sc(n) } else { nul };
 						}
 						if flags & EXTMATCH != 0 && Self::is(c, b'*') && Self::is(self.pc(p), b'(') {
-							for newn in n..se {
+							if let std::ops::ControlFlow::Break(value) = (n..se).try_for_each(|newn| {
 								if self.extmatch(c, newn, se, p, pe, flags) {
-									return true;
+									return std::ops::ControlFlow::Break(true);
 								}
+								std::ops::ControlFlow::Continue(())
+							}) {
+								return Some(std::ops::ControlFlow::Break(value));
 							}
 							p = self.patscan(p + 1, pe, 0, flags).unwrap_or(pe);
 						}
 						if p == pe {
-							break;
+							return Some(std::ops::ControlFlow::Continue(()));
 						}
 						c = self.pc(p);
 						p += 1;
+						None
+					}) {
+						return Some(value);
 					}
 					if c == nul {
-						return flags & PATHNAME == 0
-							|| !self.s[n..se].iter().any(|&u| Self::is(u, b'/'));
+						return Some(
+							flags & PATHNAME == 0 || !self.s[n..se].iter().any(|&u| Self::is(u, b'/')),
+						);
 					}
 					if p == pe && (Self::is(c, b'?') || Self::is(c, b'*')) {
-						return true;
+						return Some(true);
 					}
 					if n == se
 						&& flags & EXTMATCH != 0
@@ -319,15 +332,21 @@ impl<C: Unit> Matcher<'_, C> {
 					{
 						// bash passes the operator itself, not the `(`.
 						let r = self.extmatch(c, n, se, p - 1, pe, flags);
-						return r != Self::is(c, b'!');
+						return Some(r != Self::is(c, b'!'));
 					}
 					if Self::is(c, b'/') && flags & PATHNAME != 0 {
-						while n < se && !Self::is(self.sc(n), b'/') {
+						omp_continuum::unfold(|| {
+							if n >= se || Self::is(self.sc(n), b'/') {
+								return Some(());
+							}
 							n += 1;
-						}
-						return n < se
-							&& Self::is(self.sc(n), b'/')
-							&& self.gmatch(n + 1, se, p, pe, None, flags);
+							None
+						});
+						return Some(
+							n < se
+								&& Self::is(self.sc(n), b'/')
+								&& self.gmatch(n + 1, se, p, pe, None, flags),
+						);
 					}
 					// General case: try each start, stopping at the next `*`.
 					let mut end = End::default();
@@ -343,25 +362,31 @@ impl<C: Unit> Matcher<'_, C> {
 					p -= 1;
 					let ext_head =
 						Self::is(self.pc(p + 1), b'(') || self.pc(p).ascii().is_some_and(is_ext_op);
-					while n < endp {
+					if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+						if n >= endp {
+							return Some(std::ops::ControlFlow::Continue(()));
+						}
 						let skip = !Self::is(c, b'[')
 							&& self.sc(n).fold(flags) != c1
 							&& (flags & EXTMATCH == 0 || !ext_head);
 						if !skip && self.gmatch(n, se, p, pe, Some(&mut end), flags & !(PERIOD | DOTDOT))
 						{
 							if end.pattern.is_none() {
-								return true;
+								return Some(std::ops::ControlFlow::Break(true));
 							}
-							break;
+							return Some(std::ops::ControlFlow::Continue(()));
 						}
 						n += 1;
+						None
+					}) {
+						return Some(value);
 					}
 					if let Some(ep) = end.pattern {
 						p = ep;
 						n = end.string;
-						continue 'next;
+						return None;
 					}
-					return false;
+					return Some(false);
 				},
 				Some(b'[') => {
 					if sc == nul
@@ -370,22 +395,22 @@ impl<C: Unit> Matcher<'_, C> {
 						|| (Self::is(sc, b'/') && flags & PATHNAME != 0)
 						|| self.lead_dotdot(n, string, flags)
 					{
-						return false;
+						return Some(false);
 					}
 					match self.brackmatch(p, sc, flags) {
 						Some(np) => p = np,
-						None => return false,
+						None => return Some(false),
 					}
 				},
 				_ => {
 					if c != sc.fold(flags) {
-						return false;
+						return Some(false);
 					}
 				},
 			}
 			n += 1;
-		}
-		n == se
+			None
+		})
 	}
 
 	/// bash's `PARSE_SUBBRACKET`: `p` is at the `.`, `=` or `:` after `[`;
@@ -393,19 +418,20 @@ impl<C: Unit> Matcher<'_, C> {
 	/// may contain `]`.
 	fn subbracket(&self, mut p: usize, flags: u32) -> Option<usize> {
 		let kind = self.pc(p);
-		loop {
+		omp_continuum::unfold(|| {
 			p += 1;
 			let c = self.pc(p);
 			if Self::is(c, 0)
 				|| (Self::is(c, b'/') && flags & PATHNAME != 0)
 				|| (!Self::is(kind, b'.') && Self::is(c, b']'))
 			{
-				return None;
+				return Some(None);
 			}
 			if c == kind && Self::is(self.pc(p + 1), b']') {
-				return Some(p);
+				return Some(Some(p));
 			}
-		}
+			None
+		})
 	}
 
 	/// bash's `COLLSYM`: the unit the name `p[start..end]` stands for.
@@ -426,18 +452,24 @@ impl<C: Unit> Matcher<'_, C> {
 	fn in_class(&self, c: C, start: usize, end: usize) -> bool {
 		let mut name = Vec::with_capacity(end - start);
 		let mut i = start;
-		while i < end {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if i >= end {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			if Self::is(self.pc(i), b'\\') {
 				i += 1;
 				if i >= end {
-					break;
+					return Some(std::ops::ControlFlow::Continue(()));
 				}
 			}
 			let Some(b) = self.pc(i).ascii() else {
-				return false;
+				return Some(std::ops::ControlFlow::Break(false));
 			};
 			name.push(b);
 			i += 1;
+			None
+		}) {
+			return value;
 		}
 		Class::parse(&name).is_some_and(|class| c.in_class(class))
 	}
@@ -458,7 +490,7 @@ impl<C: Unit> Matcher<'_, C> {
 		p += 1;
 		// Ranges compare code points: bash's `rangecmp` in the C locale (and
 		// for ASCII under `globasciiranges`, the default).
-		let matched = 'scan: loop {
+		let matched = match omp_continuum::unfold(|| {
 			let mut cstart = c;
 			let mut cend;
 			// `[=c=]` and `[:class:]` cannot start a range.
@@ -474,18 +506,18 @@ impl<C: Unit> Matcher<'_, C> {
 				p = close + 2;
 				if hit {
 					p += 1;
-					break 'scan true;
+					return Some(std::ops::ControlFlow::Continue(true));
 				}
 				c = self.pc(p);
 				p += 1;
 				if stop(c) {
-					return unterminated();
+					return Some(std::ops::ControlFlow::Break(()));
 				}
 				if Self::is(c, b']') {
-					break 'scan false;
+					return Some(std::ops::ControlFlow::Continue(false));
 				}
 				c = c.fold(flags);
-				continue;
+				return None;
 			}
 			if Self::is(c, b'[')
 				&& Self::is(self.pc(p), b'.')
@@ -497,7 +529,7 @@ impl<C: Unit> Matcher<'_, C> {
 			if Self::is(c, b'\\') {
 				let e = self.pc(p);
 				if stop(e) {
-					return unterminated();
+					return Some(std::ops::ControlFlow::Break(()));
 				}
 				cstart = e;
 				p += 1;
@@ -505,12 +537,12 @@ impl<C: Unit> Matcher<'_, C> {
 			cstart = cstart.fold(flags);
 			cend = cstart;
 			if stop(c) {
-				return unterminated();
+				return Some(std::ops::ControlFlow::Break(()));
 			}
 			c = self.pc(p).fold(flags);
 			p += 1;
 			if stop(c) {
-				return unterminated();
+				return Some(std::ops::ControlFlow::Break(()));
 			}
 			// Without a range `cend == cstart`, so the range test below is
 			// bash's `test == cstart`.
@@ -522,7 +554,7 @@ impl<C: Unit> Matcher<'_, C> {
 					p += 1;
 				}
 				if stop(cend) {
-					return unterminated();
+					return Some(std::ops::ControlFlow::Break(()));
 				}
 				if Self::is(cend, b'[')
 					&& Self::is(self.pc(p), b'.')
@@ -537,18 +569,22 @@ impl<C: Unit> Matcher<'_, C> {
 				// A reversed range matches nothing; the rest still counts.
 				if cstart.code() > cend.code() {
 					if Self::is(c, b']') {
-						break 'scan false;
+						return Some(std::ops::ControlFlow::Continue(false));
 					}
 					c = c.fold(flags);
-					continue;
+					return None;
 				}
 			}
 			if (cstart.code()..=cend.code()).contains(&test.code()) {
-				break 'scan true;
+				return Some(std::ops::ControlFlow::Continue(true));
 			}
 			if Self::is(c, b']') {
-				break 'scan false;
+				return Some(std::ops::ControlFlow::Continue(false));
 			}
+			None
+		}) {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(()) => return unterminated(),
 		};
 		if !matched {
 			return not.then_some(p);
@@ -556,9 +592,9 @@ impl<C: Unit> Matcher<'_, C> {
 		// Skip the rest of the matched expression.
 		p -= 1;
 		let mut c = self.pc(p);
-		loop {
+		match omp_continuum::unfold(|| {
 			if stop(c) {
-				return unterminated();
+				return Some(std::ops::ControlFlow::Break(()));
 			}
 			c = self.pc(p);
 			p += 1;
@@ -572,13 +608,17 @@ impl<C: Unit> Matcher<'_, C> {
 					p = close + 2;
 				}
 			} else if Self::is(c, b']') {
-				break;
+				return Some(std::ops::ControlFlow::Continue(()));
 			} else if Self::is(c, b'\\') {
 				if stop(self.pc(p)) {
-					return unterminated();
+					return Some(std::ops::ControlFlow::Break(()));
 				}
 				p += 1;
 			}
+			None
+		}) {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(()) => return unterminated(),
 		}
 		(!not).then_some(p)
 	}
@@ -592,18 +632,18 @@ impl<C: Unit> Matcher<'_, C> {
 		let mut skip = false;
 		let mut bfirst: Option<usize> = None;
 		let mut s = start;
-		loop {
+		omp_continuum::unfold(|| {
 			let c = self.pc(s);
 			if Self::is(c, 0) {
-				return None;
+				return Some(None);
 			}
 			if s >= end {
-				return Some(s);
+				return Some(Some(s));
 			}
 			if skip {
 				skip = false;
 				s += 1;
-				continue;
+				return None;
 			}
 			match c.ascii() {
 				Some(b'\\') => skip = true,
@@ -630,15 +670,16 @@ impl<C: Unit> Matcher<'_, C> {
 				Some(b'(') if bnest == 0 => pnest += 1,
 				Some(b')') if bnest == 0 => {
 					if pnest == 0 {
-						return Some(s + 1);
+						return Some(Some(s + 1));
 					}
 					pnest -= 1;
 				},
-				Some(b'|') if bnest == 0 && pnest == 0 && delim == b'|' => return Some(s + 1),
+				Some(b'|') if bnest == 0 && pnest == 0 && delim == b'|' => return Some(Some(s + 1)),
 				_ => {},
 			}
 			s += 1;
-		}
+			None
+		})
 	}
 
 	/// bash's `STRCOMPARE`: `p[ps..pe]` equals `s[ss..se]`.
@@ -668,68 +709,80 @@ impl<C: Unit> Matcher<'_, C> {
 					return true;
 				}
 				let mut psub = p + 1;
-				loop {
+				omp_continuum::unfold(|| {
 					let pnext = subs(psub);
-					for srest in s..=se {
+					if let std::ops::ControlFlow::Break(value) = (s..=se).try_for_each(|srest| {
 						if self.gmatch(s, srest, psub, pnext - 1, None, flags) {
 							let xflags = not_lead(srest);
 							if self.gmatch(srest, se, prest, pe, None, xflags)
 								|| (s != srest && self.gmatch(srest, se, p - 1, pe, None, xflags))
 							{
-								return true;
+								return std::ops::ControlFlow::Break(true);
 							}
 						}
+						std::ops::ControlFlow::Continue(())
+					}) {
+						return Some(value);
 					}
 					if pnext == prest {
-						return false;
+						return Some(false);
 					}
 					psub = pnext;
-				}
+					None
+				})
 			},
 			Some(op @ (b'?' | b'@')) => {
 				if op == b'?' && self.gmatch(s, se, prest, pe, None, flags) {
 					return true;
 				}
 				let mut psub = p + 1;
-				loop {
+				omp_continuum::unfold(|| {
 					let pnext = subs(psub);
 					let first = if prest == pe { se } else { s };
-					for srest in first..=se {
+					if let std::ops::ControlFlow::Break(value) = (first..=se).try_for_each(|srest| {
 						if self.gmatch(s, srest, psub, pnext - 1, None, flags)
 							&& self.gmatch(srest, se, prest, pe, None, not_lead(srest))
 						{
-							return true;
+							return std::ops::ControlFlow::Break(true);
 						}
+						std::ops::ControlFlow::Continue(())
+					}) {
+						return Some(value);
 					}
 					if pnext == prest {
-						return false;
+						return Some(false);
 					}
 					psub = pnext;
-				}
+					None
+				})
 			},
 			Some(b'!') => {
-				for srest in s..=se {
+				if let std::ops::ControlFlow::Break(value) = (s..=se).try_for_each(|srest| {
 					let mut psub = p + 1;
-					let m1 = loop {
+					let m1 = omp_continuum::unfold(|| {
 						let pnext = subs(psub);
 						if self.gmatch(s, srest, psub, pnext - 1, None, flags) {
-							break true;
+							return Some(true);
 						}
 						if pnext == prest {
-							break false;
+							return Some(false);
 						}
 						psub = pnext;
-					};
+						None
+					});
 					if !m1 {
 						if (flags & PERIOD != 0 && Self::is(self.sc(s), b'.'))
 							|| (flags & DOTDOT != 0 && self.sdot(s))
 						{
-							return false;
+							return std::ops::ControlFlow::Break(false);
 						}
 						if self.gmatch(srest, se, prest, pe, None, not_lead(srest)) {
-							return true;
+							return std::ops::ControlFlow::Break(true);
 						}
 					}
+					std::ops::ControlFlow::Continue(())
+				}) {
+					return value;
 				}
 				false
 			},

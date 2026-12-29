@@ -136,30 +136,34 @@ fn watch(pid: i32, tracker: Arc<Tracker>, shared: Arc<Shared>) -> io::Result<()>
 /// [`IDLE`] in between; exit when the pool is full or after [`IDLE_FOR`]
 /// without work.
 fn waiter(mb: &Arc<Mailbox>) {
-	while let Some((pid, tracker, shared)) = next_wait(mb) {
-		let status = wait_exit(pid, &tracker);
-		if tracker.exited(status) {
-			shared.state.reap(pid);
-		}
-		drop(tracker);
-		let mut idle = IDLE.lock();
-		if idle.len() >= IDLE_MAX {
-			return;
-		}
-		idle.push(Arc::clone(mb));
-	}
+	let _ = omp_continuum::unfold(|| match next_wait(mb) {
+		Some((pid, tracker, shared)) => {
+			let status = wait_exit(pid, &tracker);
+			if tracker.exited(status) {
+				shared.state.reap(pid);
+			}
+			drop(tracker);
+			let mut idle = IDLE.lock();
+			if idle.len() >= IDLE_MAX {
+				return Some(std::ops::ControlFlow::Break(()));
+			}
+			idle.push(Arc::clone(mb));
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	});
 }
 
 /// The next external for the waiter of `mb`; `None` once it left the pool
 /// after [`IDLE_FOR`] without one.
 fn next_wait(mb: &Arc<Mailbox>) -> Option<Wait> {
 	let mut job = mb.job.lock();
-	loop {
+	omp_continuum::unfold(|| {
 		if let Some(next) = job.take() {
-			return Some(next);
+			return Some(Some(next));
 		}
 		if !mb.ready.wait_for(&mut job, IDLE_FOR).timed_out() || job.is_some() {
-			continue;
+			return None;
 		}
 		// Leave the pool, unless a spawner took this waiter from it already
 		// (its external is on the way). `watch` locks the pool before a
@@ -171,9 +175,10 @@ fn next_wait(mb: &Arc<Mailbox>) -> Option<Wait> {
 			idle.len() < before
 		});
 		if left && job.is_none() {
-			return None;
+			return Some(None);
 		}
-	}
+		None
+	})
 }
 
 /// Platform state of a spawner.
@@ -420,16 +425,19 @@ fn child_fd(
 /// (`dup2`) can never clobber a source still to be installed.
 fn lift(fds: &mut [(i32, Source)]) -> io::Result<()> {
 	let floor = fds.iter().map(|(t, _)| *t).max().unwrap_or(2).max(2) + 1;
-	for (_, fd) in fds.iter_mut() {
+	if let std::ops::ControlFlow::Break(value) = fds.iter_mut().try_for_each(|(_, fd)| {
 		if fd.as_raw_fd() < floor {
 			// SAFETY: fcntl on an fd we hold; returns a new descriptor.
 			let lifted = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_DUPFD_CLOEXEC, floor) };
 			if lifted < 0 {
-				return Err(io::Error::last_os_error());
+				return std::ops::ControlFlow::Break(Err(io::Error::last_os_error()));
 			}
 			// SAFETY: a successful F_DUPFD_CLOEXEC returned a descriptor we own.
 			*fd = Source::Owned(unsafe { OwnedFd::from_raw_fd(lifted) });
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	Ok(())
 }
@@ -513,11 +521,11 @@ fn joinable(pgid: i32) -> bool {
 /// Signal dispositions for the child: `true` = ignored.
 fn ignored(ign: SigSet) -> [bool; NSIG] {
 	let mut out = [false; NSIG];
-	for sig in ign.iter() {
+	ign.iter().for_each(|sig| {
 		if let Some(slot) = out.get_mut(usize::from(sig.number(Platform::current()))) {
 			*slot = true;
 		}
-	}
+	});
 	out
 }
 
@@ -541,13 +549,17 @@ fn host_ignored() -> [bool; NSIG] {
 	let mut cached = HOST_IGNORED.lock();
 	if cached.0 != generation {
 		let mut ignored = [false; NSIG];
-		for (n, slot) in ignored.iter_mut().enumerate().skip(1) {
-			// SAFETY: sigaction is plain data, valid zeroed.
-			let mut old: libc::sigaction = unsafe { std::mem::zeroed() };
-			// SAFETY: a null new action only queries; `old` is writable.
-			let rc = unsafe { libc::sigaction(n as i32, std::ptr::null(), &raw mut old) };
-			*slot = rc == 0 && old.sa_sigaction == libc::SIG_IGN;
-		}
+		ignored
+			.iter_mut()
+			.enumerate()
+			.skip(1)
+			.for_each(|(n, slot)| {
+				// SAFETY: sigaction is plain data, valid zeroed.
+				let mut old: libc::sigaction = unsafe { std::mem::zeroed() };
+				// SAFETY: a null new action only queries; `old` is writable.
+				let rc = unsafe { libc::sigaction(n as i32, std::ptr::null(), &raw mut old) };
+				*slot = rc == 0 && old.sa_sigaction == libc::SIG_IGN;
+			});
 		*cached = (generation, ignored);
 	}
 	cached.1
@@ -657,21 +669,31 @@ pub(super) fn spawn(
 	let mut fds = Vec::with_capacity(3 + extra_fds.len());
 	let mut closed = Vec::new();
 	let [stdin, stdout, stderr] = stdio;
-	for (target, spec, dir) in [(0, stdin, Dir::In), (1, stdout, Dir::Out), (2, stderr, Dir::Out)] {
-		if matches!(spec, StdioSpec::Closed) {
-			closed.push(target);
-		}
-		fds.push((target, child_fd(shared, spec, dir, &mut pumps, &mut feeds)?));
-	}
-	for (fd, s) in extra_fds {
-		if fd < 3 {
-			return Err(invalid(format!("extra fd {fd} overlaps stdio")));
-		}
-		if matches!(s, StdioSpec::Closed) {
-			// Not passed: the child has no such descriptor.
-			continue;
-		}
-		fds.push((fd, child_fd(shared, s, Dir::Probe, &mut pumps, &mut feeds)?));
+	IntoIterator::into_iter([(0, stdin, Dir::In), (1, stdout, Dir::Out), (2, stderr, Dir::Out)])
+		.try_for_each(|(target, spec, dir)| -> io::Result<()> {
+			if matches!(spec, StdioSpec::Closed) {
+				closed.push(target);
+			}
+			fds.push((target, child_fd(shared, spec, dir, &mut pumps, &mut feeds)?));
+			Ok(())
+		})?;
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		IntoIterator::into_iter(extra_fds),
+		|(fd, s)| -> io::Result<std::ops::ControlFlow<_>> {
+			if fd < 3 {
+				return Ok(std::ops::ControlFlow::Break(Err(invalid(format!(
+					"extra fd {fd} overlaps stdio"
+				)))));
+			}
+			if matches!(s, StdioSpec::Closed) {
+				// Not passed: the child has no such descriptor.
+				return Ok(std::ops::ControlFlow::Continue(()));
+			}
+			fds.push((fd, child_fd(shared, s, Dir::Probe, &mut pumps, &mut feeds)?));
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	#[cfg(target_os = "linux")]
 	let report = (measured
@@ -886,10 +908,19 @@ impl CloneChild<'_> {
 		// clone.
 		unsafe {
 			let errno = || *libc::__errno_location();
-			for &(target, src) in self.fds.iter().filter(|(t, _)| *t <= 2) {
-				if libc::dup2(src, target) < 0 {
-					return errno();
-				}
+			if self
+				.fds
+				.iter()
+				.filter(|(t, _)| *t <= 2)
+				.try_for_each(|&(target, src)| {
+					if libc::dup2(src, target) < 0 {
+						return std::ops::ControlFlow::Break(());
+					}
+					std::ops::ControlFlow::Continue(())
+				})
+				== std::ops::ControlFlow::Break(())
+			{
+				return errno();
 			}
 			if libc::chdir(self.exec.cwd()) != 0 {
 				return errno();
@@ -906,27 +937,45 @@ impl CloneChild<'_> {
 			}
 			libc::umask(self.mask);
 			omp_builtins::oom::raise_self();
-			for &(target, src) in self.fds.iter().filter(|(t, _)| *t > 2) {
-				if libc::dup2(src, target) < 0 {
-					return errno();
-				}
+			if self
+				.fds
+				.iter()
+				.filter(|(t, _)| *t > 2)
+				.try_for_each(|&(target, src)| {
+					if libc::dup2(src, target) < 0 {
+						return std::ops::ControlFlow::Break(());
+					}
+					std::ops::ControlFlow::Continue(())
+				})
+				== std::ops::ControlFlow::Break(())
+			{
+				return errno();
 			}
-			for &target in self.closed {
+			IntoIterator::into_iter(self.closed).for_each(|&target| {
 				libc::close(target);
-			}
-			for (n, &ign) in self.ignore.iter().enumerate().skip(1) {
-				let n = n as i32;
-				if n != libc::SIGKILL && n != libc::SIGSTOP {
-					libc::signal(n, if ign { libc::SIG_IGN } else { libc::SIG_DFL });
-				}
-			}
+			});
+			self
+				.ignore
+				.iter()
+				.enumerate()
+				.skip(1)
+				.for_each(|(n, &ign)| {
+					let n = n as i32;
+					if n != libc::SIGKILL && n != libc::SIGSTOP {
+						libc::signal(n, if ign { libc::SIG_IGN } else { libc::SIG_DFL });
+					}
+				});
 			if self.place == Place::Session && libc::setsid() < 0 {
 				return errno();
 			}
-			for (res, lim) in self.limits {
+			if IntoIterator::into_iter(self.limits).try_for_each(|(res, lim)| {
 				if libc::setrlimit(*res, lim) != 0 {
-					return errno();
+					return std::ops::ControlFlow::Break(());
 				}
+				std::ops::ControlFlow::Continue(())
+			}) == std::ops::ControlFlow::Break(())
+			{
+				return errno();
 			}
 			// No host handler is left, so signals may arrive again.
 			let mut none = std::mem::zeroed::<libc::sigset_t>();
@@ -1005,9 +1054,14 @@ fn clone_exec(
 			}
 			let errno = std::ptr::read_volatile(&raw const child.errno);
 			if errno != 0 {
-				while libc::waitpid(pid, std::ptr::null_mut(), 0) < 0
-					&& io::Error::last_os_error().raw_os_error() == Some(libc::EINTR)
-				{}
+				omp_continuum::unfold(|| {
+					if !(libc::waitpid(pid, std::ptr::null_mut(), 0) < 0
+						&& io::Error::last_os_error().raw_os_error() == Some(libc::EINTR))
+					{
+						return Some(());
+					}
+					None
+				});
 				return Err(io::Error::from_raw_os_error(errno));
 			}
 			Ok(pid)
@@ -1060,12 +1114,13 @@ impl ExecEnv {
 			let mut buf = Vec::with_capacity(len);
 			let base = buf.as_ptr();
 			let mut ptrs = Vec::with_capacity(env.len() + 1);
-			for (k, v) in env.iter() {
+			env.iter().try_for_each(|(k, v)| -> io::Result<()> {
 				let at = push_cstring(&mut buf, &[&**k, b"=", &**v])?;
 				// The exact capacity includes every entry's terminating NUL,
 				// so appending cannot invalidate this allocation's pointers.
 				ptrs.push(base.wrapping_add(at).cast::<c_char>().cast_mut());
-			}
+				Ok(())
+			})?;
 			ptrs.push(std::ptr::null_mut());
 			let built = Arc::new(Self { source: env.clone(), _buf: buf, ptrs });
 			*cached = Some(Arc::clone(&built));
@@ -1080,9 +1135,9 @@ fn push_cstring(buf: &mut Vec<u8>, parts: &[&[u8]]) -> io::Result<usize> {
 		return Err(CString::new(parts.concat()).map_or_else(invalid, |_| invalid("NUL byte")));
 	}
 	let at = buf.len();
-	for p in parts {
+	IntoIterator::into_iter(parts).for_each(|p| {
 		buf.extend_from_slice(p);
-	}
+	});
 	buf.push(0);
 	Ok(at)
 }
@@ -1109,11 +1164,12 @@ impl Exec {
 		let mut buf = Vec::with_capacity(arg_len + prog.path.len() + prog.cwd.len() + 2);
 		let base = buf.as_ptr();
 		let mut argv = Vec::with_capacity(prog.argv.len() + 1);
-		for a in prog.argv {
+		IntoIterator::into_iter(prog.argv).try_for_each(|a| -> io::Result<()> {
 			let at = push_cstring(&mut buf, &[a.as_slice()])?;
 			// Capacity covers every string, so the allocation stays put.
 			argv.push(base.wrapping_add(at).cast::<c_char>().cast_mut());
-		}
+			Ok(())
+		})?;
 		argv.push(std::ptr::null_mut());
 		let path = push_cstring(&mut buf, &[prog.path])?;
 		let cwd = push_cstring(&mut buf, &[prog.cwd])?;
@@ -1187,28 +1243,36 @@ fn fork_exec(
 			}
 			libc::umask(mask);
 			omp_builtins::oom::raise_self();
-			for &(target, src) in &extra {
-				if libc::dup2(src, target) < 0 {
-					return Err(io::Error::last_os_error());
-				}
+			if let std::ops::ControlFlow::Break(value) =
+				IntoIterator::into_iter(&extra).try_for_each(|&(target, src)| {
+					if libc::dup2(src, target) < 0 {
+						return std::ops::ControlFlow::Break(Err(io::Error::last_os_error()));
+					}
+					std::ops::ControlFlow::Continue(())
+				}) {
+				return value;
 			}
-			for &target in &closed {
+			IntoIterator::into_iter(&closed).for_each(|&target| {
 				libc::close(target);
-			}
-			for (n, &ign) in ignore.iter().enumerate().skip(1) {
+			});
+			ignore.iter().enumerate().skip(1).for_each(|(n, &ign)| {
 				let n = n as i32;
 				if n == libc::SIGKILL || n == libc::SIGSTOP {
-					continue;
+					return;
 				}
 				libc::signal(n, if ign { libc::SIG_IGN } else { libc::SIG_DFL });
-			}
+			});
 			if session && libc::setsid() < 0 {
 				return Err(io::Error::last_os_error());
 			}
-			for (res, lim) in &limits {
-				if libc::setrlimit(*res, lim) != 0 {
-					return Err(io::Error::last_os_error());
-				}
+			if let std::ops::ControlFlow::Break(value) =
+				IntoIterator::into_iter(&limits).try_for_each(|(res, lim)| {
+					if libc::setrlimit(*res, lim) != 0 {
+						return std::ops::ControlFlow::Break(Err(io::Error::last_os_error()));
+					}
+					std::ops::ControlFlow::Continue(())
+				}) {
+				return value;
 			}
 			// Last: the filter must not see the setup above.
 			if let Some(setup) = &seccomp {
@@ -1303,11 +1367,11 @@ fn child_fail(diag: &[u8], errno: i32, status: i32, texts: &[Vec<u8>]) -> ! {
 		.ok()
 		.and_then(|n| texts.get(n))
 		.map_or(&b"Unknown error"[..], Vec::as_slice);
-	for part in [diag, text, b"\n"] {
+	IntoIterator::into_iter([diag, text, b"\n"]).for_each(|part| {
 		// SAFETY: write(2) of a valid buffer; a failure is ignored (nowhere
 		// to report it).
 		unsafe { libc::write(2, part.as_ptr().cast(), part.len()) };
-	}
+	});
 	// SAFETY: `_exit` ends the forked child without running host code.
 	unsafe { libc::_exit(status) }
 }
@@ -1388,57 +1452,55 @@ fn fork_redirs(
 			if libc::chdir(exec.cwd()) != 0 {
 				child_fail(&exec_diag, errno(), 126, texts);
 			}
-			for &(target, src) in &raw {
+			IntoIterator::into_iter(&raw).for_each(|&(target, src)| {
 				if libc::dup2(src, target) < 0 {
 					child_fail(&exec_diag, errno(), 126, texts);
 				}
-			}
-			for &target in closed {
+			});
+			IntoIterator::into_iter(closed).for_each(|&target| {
 				libc::close(target);
-			}
+			});
 			libc::umask(mask);
 			omp_builtins::oom::raise_self();
-			for (n, &ign) in ignore.iter().enumerate().skip(1) {
+			ignore.iter().enumerate().skip(1).for_each(|(n, &ign)| {
 				let n = n as i32;
 				if n == libc::SIGKILL || n == libc::SIGSTOP {
-					continue;
+					return;
 				}
 				libc::signal(n, if ign { libc::SIG_IGN } else { libc::SIG_DFL });
-			}
+			});
 			// Only now may pending signals arrive: they act as on the program.
 			let empty = std::mem::zeroed::<libc::sigset_t>();
 			libc::sigprocmask(libc::SIG_SETMASK, &raw const empty, std::ptr::null_mut());
-			for (res, lim) in &limits {
+			IntoIterator::into_iter(&limits).for_each(|(res, lim)| {
 				if libc::setrlimit(*res, lim) != 0 {
 					child_fail(&exec_diag, errno(), 126, texts);
 				}
-			}
-			for step in &steps {
-				match step {
-					ChildStep::Open { fds, path, flags, mode, diag } => {
-						let fd = libc::open(path.as_ptr(), *flags, libc::c_uint::from(*mode));
-						if fd < 0 {
+			});
+			IntoIterator::into_iter(&steps).for_each(|step| match step {
+				ChildStep::Open { fds, path, flags, mode, diag } => {
+					let fd = libc::open(path.as_ptr(), *flags, libc::c_uint::from(*mode));
+					if fd < 0 {
+						child_fail(diag, errno(), 1, texts);
+					}
+					IntoIterator::into_iter(fds).for_each(|&target| {
+						if target != fd && libc::dup2(fd, target) < 0 {
 							child_fail(diag, errno(), 1, texts);
 						}
-						for &target in fds {
-							if target != fd && libc::dup2(fd, target) < 0 {
-								child_fail(diag, errno(), 1, texts);
-							}
-						}
-						if !fds.contains(&fd) {
-							libc::close(fd);
-						}
-					},
-					ChildStep::Dup { fd, src, diag } => {
-						if libc::dup2(*src, *fd) < 0 {
-							child_fail(diag, errno(), 1, texts);
-						}
-					},
-					ChildStep::Close { fd } => {
-						libc::close(*fd);
-					},
-				}
-			}
+					});
+					if !fds.contains(&fd) {
+						libc::close(fd);
+					}
+				},
+				ChildStep::Dup { fd, src, diag } => {
+					if libc::dup2(*src, *fd) < 0 {
+						child_fail(diag, errno(), 1, texts);
+					}
+				},
+				ChildStep::Close { fd } => {
+					libc::close(*fd);
+				},
+			});
 			// Last: the filter must not see the redirections' opens.
 			if let Some(setup) = seccomp {
 				setup.install_in_child();
@@ -1510,16 +1572,18 @@ mod posix {
 			add_chdir: AddChdir,
 		) -> io::Result<Self> {
 			let mut raw = FileActions::new()?;
-			for (target, fd) in fds {
+			IntoIterator::into_iter(fds).try_for_each(|(target, fd)| -> io::Result<()> {
 				// SAFETY: initialized actions; descriptors are plain integers.
 				check(unsafe {
 					libc::posix_spawn_file_actions_adddup2(raw.ptr(), fd.as_raw_fd(), *target)
 				})?;
-			}
-			for &target in closed {
+				Ok(())
+			})?;
+			IntoIterator::into_iter(closed).try_for_each(|&target| -> io::Result<()> {
 				// SAFETY: initialized actions; `target` is a plain integer.
 				check(unsafe { libc::posix_spawn_file_actions_addclose(raw.ptr(), target) })?;
-			}
+				Ok(())
+			})?;
 			// SAFETY: initialized actions; libc copies the NUL-terminated cwd.
 			check(unsafe { add_chdir(raw.ptr(), exec.cwd()) })?;
 			Ok(Self {
@@ -1697,11 +1761,16 @@ mod posix {
 			unsafe {
 				libc::sigemptyset(&raw mut empty);
 				libc::sigemptyset(&raw mut defaults);
-				for (n, (&host, &ign)) in host.iter().zip(&ignore).enumerate().skip(1) {
-					if host && !ign {
-						libc::sigaddset(&raw mut defaults, n as i32);
-					}
-				}
+				host
+					.iter()
+					.zip(&ignore)
+					.enumerate()
+					.skip(1)
+					.for_each(|(n, (&host, &ign))| {
+						if host && !ign {
+							libc::sigaddset(&raw mut defaults, n as i32);
+						}
+					});
 				check(libc::posix_spawnattr_setflags(attr.ptr(), flags as libc::c_short))?;
 				check(libc::posix_spawnattr_setsigmask(attr.ptr(), &raw const empty))?;
 				check(libc::posix_spawnattr_setsigdefault(attr.ptr(), &raw const defaults))?;
@@ -1732,7 +1801,7 @@ mod posix {
 /// consumed with a non-reaping `waitid(WSTOPPED | WCONTINUED | WNOHANG)`
 /// (the event reported is the one consumed) and the wait goes on.
 fn wait_exit(pid: i32, tracker: &Tracker) -> ExitStatus {
-	loop {
+	omp_continuum::unfold(|| {
 		// SAFETY: siginfo_t is plain data, valid zeroed.
 		let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
 		// SAFETY: `info` is writable; WNOWAIT leaves the child waitable.
@@ -1750,8 +1819,8 @@ fn wait_exit(pid: i32, tracker: &Tracker) -> ExitStatus {
 			match info.si_code {
 				// macOS waitid can report more than the low byte that bash
 				// gets from waitpid's WEXITSTATUS.
-				libc::CLD_EXITED => return ExitStatus::Exited(status & 0xff),
-				libc::CLD_KILLED | libc::CLD_DUMPED => return signaled(status),
+				libc::CLD_EXITED => return Some(ExitStatus::Exited(status & 0xff)),
+				libc::CLD_KILLED | libc::CLD_DUMPED => return Some(signaled(status)),
 				_ => {
 					// SAFETY: as above; without WEXITED this never reaps.
 					let mut seen: libc::siginfo_t = unsafe { std::mem::zeroed() };
@@ -1768,7 +1837,7 @@ fn wait_exit(pid: i32, tracker: &Tracker) -> ExitStatus {
 					if rc != 0 || unsafe { seen.si_pid() } == 0 {
 						// Nothing consumed: do not spin on a report that stays.
 						thread::sleep(std::time::Duration::from_millis(10));
-						continue;
+						return None;
 					}
 					// SAFETY: waitid filled `seen` for a CLD_* event.
 					let sig = unsafe { seen.si_status() };
@@ -1783,16 +1852,17 @@ fn wait_exit(pid: i32, tracker: &Tracker) -> ExitStatus {
 						libc::CLD_CONTINUED => tracker.changed(ProcEvent::Continued),
 						_ => {},
 					}
-					continue;
+					return None;
 				},
 			}
 		}
 		if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
 			// ECHILD: someone else reaped it (SIGCHLD set to SIG_IGN in the
 			// host). The status is lost; report the conventional failure.
-			return ExitStatus::Exited(127);
+			return Some(ExitStatus::Exited(127));
 		}
-	}
+		None
+	})
 }
 
 /// A pidfd of child `pid` (close-on-exec; readable once it exited); `None`
@@ -1852,10 +1922,15 @@ fn reap(pid: i32) -> libc::rusage {
 	let mut st = 0;
 	// SAFETY: rusage is plain data, valid zeroed.
 	let mut ru: libc::rusage = unsafe { std::mem::zeroed() };
-	// SAFETY: `st` and `ru` are writable; `pid` is our unreaped child.
-	while unsafe { libc::wait4(pid, &raw mut st, 0, &raw mut ru) } < 0
-		&& io::Error::last_os_error().kind() == io::ErrorKind::Interrupted
-	{}
+	omp_continuum::unfold(|| {
+		// SAFETY: `st` and `ru` are writable; `pid` is our unreaped child.
+		if !(unsafe { libc::wait4(pid, &raw mut st, 0, &raw mut ru) } < 0
+			&& io::Error::last_os_error().kind() == io::ErrorKind::Interrupted)
+		{
+			return Some(());
+		}
+		None
+	});
 	ru
 }
 
@@ -2249,11 +2324,12 @@ pub(super) fn leftovers(shared: &Shared) -> io::Result<Vec<Leftover>> {
 
 pub(super) fn kill_leftovers(shared: &Shared) -> io::Result<Vec<Leftover>> {
 	let mut killed = Vec::new();
-	for entry in leftover_procs(shared)? {
+	IntoIterator::into_iter(leftover_procs(shared)?).try_for_each(|entry| -> io::Result<()> {
 		if proc::signal_pinned(&entry.1, Signal::Kill)? {
 			killed.push(leftover(&entry));
 		}
-	}
+		Ok(())
+	})?;
 	Ok(killed)
 }
 

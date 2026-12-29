@@ -85,49 +85,49 @@ pub fn disasm(unit: &Unit) -> String {
 	};
 	let image = postcard::to_stdvec(&tables).expect("IR tables serialize");
 	out.push_str(".tables ");
-	for b in &image {
+	IntoIterator::into_iter(&image).for_each(|b| {
 		let _ = write!(out, "{b:02x}");
-	}
+	});
 	out.push('\n');
 	let mut comment = |what: &str, i: usize, v: &dyn std::fmt::Debug| {
 		let _ = writeln!(out, "; {what} {i}: {v:?}");
 	};
-	for (i, w) in unit.words.iter().enumerate() {
+	unit.words.iter().enumerate().for_each(|(i, w)| {
 		comment("word", i, &w.parts);
-	}
-	for (i, l) in unit.lists.iter().enumerate() {
+	});
+	unit.lists.iter().enumerate().for_each(|(i, l)| {
 		comment("list", i, l);
-	}
-	for (i, c) in unit.cmds.iter().enumerate() {
+	});
+	unit.cmds.iter().enumerate().for_each(|(i, c)| {
 		comment("cmd", i, c);
-	}
-	for (i, n) in unit.names.iter().enumerate() {
+	});
+	unit.names.iter().enumerate().for_each(|(i, n)| {
 		comment("name", i, n);
-	}
-	for (i, s) in unit.strs.iter().enumerate() {
+	});
+	unit.strs.iter().enumerate().for_each(|(i, s)| {
 		comment("str", i, s);
-	}
-	for (i, r) in unit.redirs.iter().enumerate() {
+	});
+	unit.redirs.iter().enumerate().for_each(|(i, r)| {
 		comment("redirs", i, r);
-	}
-	for (i, s) in unit.spawns.iter().enumerate() {
+	});
+	unit.spawns.iter().enumerate().for_each(|(i, s)| {
 		comment("spawn", i, s);
-	}
-	for (i, p) in unit.pats.iter().enumerate() {
+	});
+	unit.pats.iter().enumerate().for_each(|(i, p)| {
 		comment("pats", i, p);
-	}
-	for (i, a) in unit.ariths.iter().enumerate() {
+	});
+	unit.ariths.iter().enumerate().for_each(|(i, a)| {
 		comment("arith", i, a);
-	}
-	for (i, c) in unit.conds.iter().enumerate() {
+	});
+	unit.conds.iter().enumerate().for_each(|(i, c)| {
 		comment("cond", i, c);
-	}
-	for (i, f) in unit.funcs.iter().enumerate() {
+	});
+	unit.funcs.iter().enumerate().for_each(|(i, f)| {
 		comment("func", i, &f.name);
-	}
-	for (pc, op) in unit.ops.iter().enumerate() {
+	});
+	unit.ops.iter().enumerate().for_each(|(pc, op)| {
 		let _ = write!(out, "{pc:04} {} a={} b={} @{}", op.code, op.a, op.b, op.node);
-		for (flag, name) in [
+		IntoIterator::into_iter([
 			(Op::COND, " cond"),
 			(Op::CONTEXT, " ctx"),
 			(Op::SYNTAX, " syntax"),
@@ -136,97 +136,111 @@ pub fn disasm(unit: &Unit) -> String {
 			(Op::NEGATED, " negated"),
 			(Op::MULTI, " multi"),
 			(Op::DISOWN, " disown"),
-		] {
+		])
+		.for_each(|(flag, name)| {
 			if op.flags & flag != 0 {
 				out.push_str(name);
 			}
-		}
+		});
 		out.push('\n');
-	}
+	});
 	out
 }
 
 /// Parse IR text into a unit (id recomputed).
 pub fn asm(text: &str) -> Result<Unit, AsmError> {
 	let mut unit = Unit::empty(b"", ModeId::Bash, 0);
-	for (i, raw) in text.lines().enumerate() {
-		let line = raw.split_once(';').map_or(raw, |(code, _)| code).trim();
-		// `;` inside a `.source` string is not a comment.
-		let line = if raw.trim_start().starts_with(".source") {
-			raw.trim()
-		} else {
-			line
-		};
-		if line.is_empty() {
-			continue;
-		}
-		let err = |what| AsmError { line: i + 1, what };
-		let (head, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
-		let rest = rest.trim();
-		match head {
-			".unit" => {
-				let (mode, features) = rest
-					.split_once(' ')
-					.ok_or_else(|| err("expected MODE FEATURES"))?;
-				unit.mode = mode.parse().map_err(|_| err("bad mode"))?;
-				unit.features = features.trim().parse().map_err(|_| err("bad features"))?;
-			},
-			".source" => unit.source = unquote(rest).ok_or_else(|| err("bad string"))?.into(),
-			".root" => unit.root = Some(rest.parse().map_err(|_| err("bad root"))?),
-			".line" => unit.line = rest.parse().map_err(|_| err("bad line"))?,
-			".tables" => {
-				let bytes = unhex(rest).ok_or_else(|| err("bad hex"))?;
-				let t: Tables = postcard::from_bytes(&bytes).map_err(|_| err("bad tables image"))?;
-				unit.aliases = t.aliases;
-				unit.nodes = t.nodes;
-				unit.words = t.words;
-				unit.lists = t.lists;
-				unit.cmds = t.cmds;
-				unit.names = t.names;
-				unit.strs = t.strs;
-				unit.redirs = t.redirs;
-				unit.spawns = t.spawns;
-				unit.pats = t.pats;
-				unit.ariths = t.ariths;
-				unit.conds = t.conds;
-				unit.funcs = t.funcs;
-			},
-			pc => {
-				let pc: usize = pc.parse().map_err(|_| err("unknown directive"))?;
-				if pc != unit.ops.len() {
-					return Err(err("ops out of order"));
-				}
-				let mut fields = rest.split_whitespace();
-				let code: Opcode = fields
-					.next()
-					.and_then(|c| c.parse().ok())
-					.ok_or_else(|| err("bad opcode"))?;
-				let mut op = Op { code, flags: 0, ev: code.ev_bits(), a: 0, b: 0, node: 0 };
-				for t in fields {
-					let num = |v: &str| v.parse::<u32>().map_err(|_| err("bad operand"));
-					if let Some(v) = t.strip_prefix("a=") {
-						op.a = num(v)?;
-					} else if let Some(v) = t.strip_prefix("b=") {
-						op.b = num(v)?;
-					} else if let Some(v) = t.strip_prefix('@') {
-						op.node = num(v)?;
-					} else {
-						op.flags |= match t {
-							"cond" => Op::COND,
-							"ctx" => Op::CONTEXT,
-							"syntax" => Op::SYNTAX,
-							"select" => Op::SELECT,
-							"cat" => Op::CAT,
-							"negated" => Op::NEGATED,
-							"multi" => Op::MULTI,
-							"disown" => Op::DISOWN,
-							_ => return Err(err("bad op field")),
-						};
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		text.lines().enumerate(),
+		|(i, raw)| -> Result<std::ops::ControlFlow<_>, AsmError> {
+			let line = raw.split_once(';').map_or(raw, |(code, _)| code).trim();
+			// `;` inside a `.source` string is not a comment.
+			let line = if raw.trim_start().starts_with(".source") {
+				raw.trim()
+			} else {
+				line
+			};
+			if line.is_empty() {
+				return Ok(std::ops::ControlFlow::Continue(()));
+			}
+			let err = |what| AsmError { line: i + 1, what };
+			let (head, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+			let rest = rest.trim();
+			match head {
+				".unit" => {
+					let (mode, features) = rest
+						.split_once(' ')
+						.ok_or_else(|| err("expected MODE FEATURES"))?;
+					unit.mode = mode.parse().map_err(|_| err("bad mode"))?;
+					unit.features = features.trim().parse().map_err(|_| err("bad features"))?;
+				},
+				".source" => unit.source = unquote(rest).ok_or_else(|| err("bad string"))?.into(),
+				".root" => unit.root = Some(rest.parse().map_err(|_| err("bad root"))?),
+				".line" => unit.line = rest.parse().map_err(|_| err("bad line"))?,
+				".tables" => {
+					let bytes = unhex(rest).ok_or_else(|| err("bad hex"))?;
+					let t: Tables = postcard::from_bytes(&bytes).map_err(|_| err("bad tables image"))?;
+					unit.aliases = t.aliases;
+					unit.nodes = t.nodes;
+					unit.words = t.words;
+					unit.lists = t.lists;
+					unit.cmds = t.cmds;
+					unit.names = t.names;
+					unit.strs = t.strs;
+					unit.redirs = t.redirs;
+					unit.spawns = t.spawns;
+					unit.pats = t.pats;
+					unit.ariths = t.ariths;
+					unit.conds = t.conds;
+					unit.funcs = t.funcs;
+				},
+				pc => {
+					let pc: usize = pc.parse().map_err(|_| err("unknown directive"))?;
+					if pc != unit.ops.len() {
+						return Ok(std::ops::ControlFlow::Break(Err(err("ops out of order"))));
 					}
-				}
-				unit.ops.push(op);
-			},
-		}
+					let mut fields = rest.split_whitespace();
+					let code: Opcode = fields
+						.next()
+						.and_then(|c| c.parse().ok())
+						.ok_or_else(|| err("bad opcode"))?;
+					let mut op = Op { code, flags: 0, ev: code.ev_bits(), a: 0, b: 0, node: 0 };
+					if omp_continuum::try_each(
+						IntoIterator::into_iter(fields),
+						|t| -> Result<std::ops::ControlFlow<_>, AsmError> {
+							let num = |v: &str| v.parse::<u32>().map_err(|_| err("bad operand"));
+							if let Some(v) = t.strip_prefix("a=") {
+								op.a = num(v)?;
+							} else if let Some(v) = t.strip_prefix("b=") {
+								op.b = num(v)?;
+							} else if let Some(v) = t.strip_prefix('@') {
+								op.node = num(v)?;
+							} else {
+								op.flags |= match t {
+									"cond" => Op::COND,
+									"ctx" => Op::CONTEXT,
+									"syntax" => Op::SYNTAX,
+									"select" => Op::SELECT,
+									"cat" => Op::CAT,
+									"negated" => Op::NEGATED,
+									"multi" => Op::MULTI,
+									"disown" => Op::DISOWN,
+									_ => return Ok(std::ops::ControlFlow::Break(())),
+								};
+							}
+							Ok(std::ops::ControlFlow::Continue(()))
+						},
+					)? == std::ops::ControlFlow::Break(())
+					{
+						return Ok(std::ops::ControlFlow::Break(Err(err("bad op field"))));
+					}
+					unit.ops.push(op);
+				},
+			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	unit.seal();
 	Ok(unit)
@@ -248,12 +262,15 @@ fn unquote(t: &str) -> Option<Vec<u8>> {
 	let body = t.strip_prefix('"')?.strip_suffix('"')?.as_bytes();
 	let mut out = Vec::with_capacity(body.len());
 	let mut i = 0;
-	while i < body.len() {
+	omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
+		if i >= body.len() {
+			return Some(std::ops::ControlFlow::Break(()));
+		}
 		let c = body[i];
 		if c != b'\\' {
 			out.push(c);
 			i += 1;
-			continue;
+			return Some(std::ops::ControlFlow::Continue(()));
 		}
 		match *body.get(i + 1)? {
 			b'n' => out.push(b'\n'),
@@ -266,7 +283,8 @@ fn unquote(t: &str) -> Option<Vec<u8>> {
 			c => out.push(c),
 		}
 		i += 2;
-	}
+		Some(std::ops::ControlFlow::Continue(()))
+	})?;
 	Some(out)
 }
 
@@ -274,18 +292,16 @@ fn unquote(t: &str) -> Option<Vec<u8>> {
 fn quote(b: &[u8]) -> String {
 	let mut s = String::with_capacity(b.len() + 2);
 	s.push('"');
-	for &c in b {
-		match c {
-			b'"' => s.push_str("\\\""),
-			b'\\' => s.push_str("\\\\"),
-			b'\n' => s.push_str("\\n"),
-			b'\t' => s.push_str("\\t"),
-			0x20..=0x7e => s.push(c as char),
-			_ => {
-				let _ = write!(s, "\\x{c:02x}");
-			},
-		}
-	}
+	IntoIterator::into_iter(b).for_each(|&c| match c {
+		b'"' => s.push_str("\\\""),
+		b'\\' => s.push_str("\\\\"),
+		b'\n' => s.push_str("\\n"),
+		b'\t' => s.push_str("\\t"),
+		0x20..=0x7e => s.push(c as char),
+		_ => {
+			let _ = write!(s, "\\x{c:02x}");
+		},
+	});
 	s.push('"');
 	s
 }

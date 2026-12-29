@@ -1051,12 +1051,12 @@ impl Kernel {
 						self.trace_unit_origins.entry(*child).or_insert(origins);
 					},
 					EventData::Pipeline { stages } => {
-						for child in *stages {
+						IntoIterator::into_iter(*stages).for_each(|child| {
 							self
 								.trace_unit_origins
 								.entry(*child)
 								.or_insert_with(|| Arc::clone(&origins));
-						}
+						});
 					},
 					_ => {},
 				}
@@ -1181,14 +1181,18 @@ impl Kernel {
 	/// decides by the site it inherited.
 	fn zsh_shinstdin(&mut self, cx: &mut Cx<'_>, vp: &Vproc) -> bool {
 		let mut top = false;
-		for f in &vp.frames {
-			match f.kind {
-				FrameKind::Function { .. } | FrameKind::Script { what: ScriptKind::Source, .. } => {
-					return false;
-				},
-				FrameKind::Script { what: ScriptKind::Run, .. } => top = true,
-				_ => {},
-			}
+		if let std::ops::ControlFlow::Break(value) =
+			IntoIterator::into_iter(&vp.frames).try_for_each(|f| {
+				match f.kind {
+					FrameKind::Function { .. } | FrameKind::Script { what: ScriptKind::Source, .. } => {
+						return std::ops::ControlFlow::Break(false);
+					},
+					FrameKind::Script { what: ScriptKind::Run, .. } => top = true,
+					_ => {},
+				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+			return value;
 		}
 		let inherited = vp.zsh.as_ref().and_then(|z| z.site.as_ref());
 		if !top && inherited.is_none_or(|(name, _)| name.as_slice() != b"zsh") {
@@ -1210,7 +1214,7 @@ impl Kernel {
 		// site; its lines are the caller's, counted from the caller's base.
 		let mut named: Option<BString> = None;
 		let site = |named: Option<BString>, name: BString, base: u32| (named.unwrap_or(name), base);
-		for (i, f) in vp.frames.iter().enumerate().rev() {
+		let walk = vp.frames.iter().enumerate().rev().try_for_each(|(i, f)| {
 			match &f.kind {
 				FrameKind::Script { what: ScriptKind::Code(_), .. } => code = true,
 				FrameKind::Function { name, .. } if i > 0 && !code && exec::keeps_caller_line(f) => {
@@ -1226,20 +1230,23 @@ impl Kernel {
 							.as_ref()
 							.map_or(u32::MAX, |u| callstack::definition_line(u))
 					};
-					return site(named, name.clone(), start);
+					return std::ops::ControlFlow::Break((name.clone(), start));
 				},
 				// The text of a command substitution run in a child vproc:
 				// zsh reports it under its parent's name.
 				FrameKind::Script { what: ScriptKind::Eval, .. } if i == 0 && vp.parent.is_some() => {},
 				FrameKind::Script { what: ScriptKind::Eval, .. } => {
-					return site(named, BString::from("(eval)"), 0);
+					return std::ops::ControlFlow::Break((BString::from("(eval)"), 0));
 				},
 				FrameKind::Script { what: ScriptKind::Source, .. } => {
 					let file = vp.calls.iter().rev().find_map(|c| match &c.kind {
 						callstack::CallKind::Source { file, .. } => Some(file.clone()),
 						_ => None,
 					});
-					return site(named, file.unwrap_or_else(|| BString::from("zsh")), 0);
+					return std::ops::ControlFlow::Break((
+						file.unwrap_or_else(|| BString::from("zsh")),
+						0,
+					));
 				},
 				FrameKind::Script { what: ScriptKind::Run, .. } => {
 					let link = vp.runs.front().and_then(|r| r.chain.links.first());
@@ -1255,10 +1262,14 @@ impl Kernel {
 						let base = argv0.rsplit(|&c| c == b'/').next().unwrap_or_default();
 						BString::from(base)
 					};
-					return site(named, name, 0);
+					return std::ops::ControlFlow::Break((name, 0));
 				},
 				_ => {},
 			}
+			std::ops::ControlFlow::Continue(())
+		});
+		if let std::ops::ControlFlow::Break((name, base)) = walk {
+			return site(named, name, base);
 		}
 		match vp.zsh.as_ref().and_then(|z| z.site.as_ref()) {
 			Some((name, base)) => site(named, name.clone(), *base),
@@ -1306,14 +1317,14 @@ pub fn is_ident(name: &[u8]) -> bool {
 /// The shell's own stdio as an fd table.
 fn host_stdio(host: &mut dyn Host, cache: &mut [Option<FdRef>; 3]) -> FdTable {
 	let mut fds = FdTable::default();
-	for s in [StdFd::Stdin, StdFd::Stdout, StdFd::Stderr] {
+	IntoIterator::into_iter([StdFd::Stdin, StdFd::Stdout, StdFd::Stderr]).for_each(|s| {
 		let i = s.fd() as usize;
 		let r = cache[i].get_or_insert_with(|| match host.stdio(s) {
 			Some(f) => FdRef::open(f, FdOrigin::Std(s)),
 			None => FdRef::closed(),
 		});
 		fds.set(s.fd(), Some(r.clone()));
-	}
+	});
 	fds
 }
 
@@ -1342,30 +1353,39 @@ fn startup_vars(k: &mut Kernel, cx: &mut Cx<'_>, init: &ShellInit) -> Result<(),
 	if started_sh {
 		k.root.set_misc(cx.store, MiscKey::ZshStartedSh, "1");
 	}
-	for (name, var, forced) in values {
-		if started_sh && name == b"MANPATH" {
-			continue;
-		}
-		if forced || state::global(cx.store, name)?.is_none() {
-			k.root.set_var(cx.store, name, Some(var));
-		}
-	}
+	IntoIterator::into_iter(values).try_for_each(
+		|(name, var, forced)| -> Result<(), StoreError> {
+			if started_sh && name == b"MANPATH" {
+				return Ok(());
+			}
+			if forced || state::global(cx.store, name)?.is_none() {
+				k.root.set_var(cx.store, name, Some(var));
+			}
+			Ok(())
+		},
+	)?;
 	// zsh's other prompt names share the variable of `PS1`, … (`RPS1`
 	// and `RPS2` start unset, and so do their other names).
 	if init.mode.dialect() == crate::bash::ids::Dialect::Zsh && !started_sh {
-		for group in crate::bash::vm::zsh::specials::PROMPT_GROUPS {
-			let value = match state::global(cx.store, group[0])? {
-				Some(Var { value: VarValue::Str(s), .. }) => s.clone(),
-				Some(_) => BString::default(),
-				None => continue,
-			};
-			for &name in &group[1..] {
-				if state::global(cx.store, name)?.is_none() {
-					k.root
-						.set_var(cx.store, name, Some(Var::scalar(value.clone(), Attrs::NONE)));
-				}
-			}
-		}
+		IntoIterator::into_iter(crate::bash::vm::zsh::specials::PROMPT_GROUPS).try_for_each(
+			|group| -> Result<(), StoreError> {
+				let value = match state::global(cx.store, group[0])? {
+					Some(Var { value: VarValue::Str(s), .. }) => s.clone(),
+					Some(_) => BString::default(),
+					None => return Ok(()),
+				};
+				IntoIterator::into_iter(&group[1..]).try_for_each(
+					|&name| -> Result<(), StoreError> {
+						if state::global(cx.store, name)?.is_none() {
+							k.root
+								.set_var(cx.store, name, Some(Var::scalar(value.clone(), Attrs::NONE)));
+						}
+						Ok(())
+					},
+				)?;
+				Ok(())
+			},
+		)?;
 	}
 	if init.mode.dialect() == crate::bash::ids::Dialect::Zsh
 		&& let Some(dirs) = &init.zsh_fpath
@@ -1376,10 +1396,10 @@ fn startup_vars(k: &mut Kernel, cx: &mut Cx<'_>, init: &ShellInit) -> Result<(),
 		k.root
 			.set_var(cx.store, b"FPATH", Some(Var::scalar(BString::from(joined), Attrs::NONE)));
 	}
-	for (name, value) in &init.zsh_params {
+	IntoIterator::into_iter(&init.zsh_params).for_each(|(name, value)| {
 		k.root
 			.set_var(cx.store, name, Some(Var::scalar(value.clone(), Attrs::NONE)));
-	}
+	});
 	Ok(())
 }
 
@@ -1439,9 +1459,9 @@ pub fn zsh_startup_values(
 	// `setiparam`: integers.
 	let integers: [(&'static [u8], &[u8]); 3] =
 		[(b"MAILCHECK", b"60"), (b"KEYTIMEOUT", b"40"), (b"LISTMAX", b"100")];
-	for (name, value) in integers {
+	IntoIterator::into_iter(integers).for_each(|(name, value)| {
 		out.push((name, Var::scalar(value, Attrs::INTEGER), false));
-	}
+	});
 	// zsh exports `HOME` and `LOGNAME` (`addenv` when not imported).
 	if !user.home.is_empty() {
 		let home = if platform == crate::bash::ids::Platform::Windows {
@@ -1506,17 +1526,15 @@ pub fn zsh_startup_values(
 		(b"TTY", tty, true),
 		(b"VENDOR", BString::from(vendor), true),
 	];
-	for (name, value, forced) in fixed {
+	IntoIterator::into_iter(fixed).for_each(|(name, value, forced)| {
 		out.push((name, Var::scalar(value, Attrs::NONE), forced));
-	}
+	});
 	// `signals`: `EXIT`, the signal names by number, `ZERR`, `DEBUG`.
 	let mut signals = vec![BString::from("EXIT")];
-	for n in 1..=31u8 {
-		match crate::bash::signal::Signal::from_number(n, platform) {
-			Some(s) => signals.push(BString::from(s.to_string())),
-			None => signals.push(BString::from(format!("SIG{n}"))),
-		}
-	}
+	(1..=31u8).for_each(|n| match crate::bash::signal::Signal::from_number(n, platform) {
+		Some(s) => signals.push(BString::from(s.to_string())),
+		None => signals.push(BString::from(format!("SIG{n}"))),
+	});
 	signals.push(BString::from("ZERR"));
 	signals.push(BString::from("DEBUG"));
 	out.push((
@@ -1584,10 +1602,10 @@ pub fn startup_values(
 	if options.interactive {
 		out.push((&b"PS1"[..], Var::scalar(BString::from(r"\s-\v\$ "), Attrs::NONE), false));
 	}
-	for (name, value) in defaults {
+	IntoIterator::into_iter(defaults).for_each(|(name, value)| {
 		// bash sets HOME and SHELL from the passwd entry only when known.
 		if matches!(name, b"HOME" | b"SHELL") && value.is_empty() {
-			continue;
+			return;
 		}
 		// `PPID` and `EUID` (and `UID` when not imported) are readonly
 		// integers; `PPID` is always the parent's.
@@ -1597,7 +1615,7 @@ pub fn startup_values(
 			Attrs::NONE
 		};
 		out.push((name, Var::scalar(value, attrs), name == b"PPID"));
-	}
+	});
 	let versinfo = ["5", "3", "0", "1", "release", std::env::consts::ARCH];
 	out.push((
 		&b"BASH_VERSINFO"[..],
@@ -1669,7 +1687,7 @@ impl Shell {
 		} else {
 			init.cwd.clone()
 		};
-		for (name, value) in &init.env {
+		IntoIterator::into_iter(&init.env).for_each(|(name, value)| {
 			if let Some(func) = exported_function_name(name) {
 				if !shadowed_legacy_export(&init.env, name, func) {
 					import_function(&mut k, cx.store, func, value);
@@ -1688,7 +1706,7 @@ impl Shell {
 				entry.extend_from_slice(value);
 				foreign.push(entry);
 			}
-		}
+		});
 		if !foreign.is_empty() {
 			k.root.set_record(
 				cx.store,
@@ -1715,20 +1733,23 @@ impl Shell {
 		// A zsh-dialect shell's options are zsh's, applied once its root vproc
 		// exists (below).
 		let mut zsh_options = Vec::new();
-		for (name, on) in &init.options {
-			if zsh {
-				let (opt, inverted) = crate::bash::zshopt::ZshOpt::lookup(name)
+		IntoIterator::into_iter(&init.options).try_for_each(
+			|(name, on)| -> Result<(), ShellError> {
+				if zsh {
+					let (opt, inverted) = crate::bash::zshopt::ZshOpt::lookup(name)
+						.ok_or_else(|| ShellError::UnknownOption { name: name.clone() })?;
+					zsh_options.push((opt, *on != inverted));
+					return Ok(());
+				}
+				let opt = OptId::from_name(name)
 					.ok_or_else(|| ShellError::UnknownOption { name: name.clone() })?;
-				zsh_options.push((opt, *on != inverted));
-				continue;
-			}
-			let opt = OptId::from_name(name)
-				.ok_or_else(|| ShellError::UnknownOption { name: name.clone() })?;
-			k.root.set_option(cx.store, opt, *on);
-			if opt == OptId::Posix {
-				posix = *on;
-			}
-		}
+				k.root.set_option(cx.store, opt, *on);
+				if opt == OptId::Posix {
+					posix = *on;
+				}
+				Ok(())
+			},
+		)?;
 		// Posix mode turns `expand_aliases` on (`bash --posix`, `-o posix`).
 		if posix {
 			k.root.set_option(cx.store, OptId::Posix, true);
@@ -1751,14 +1772,14 @@ impl Shell {
 		k.root
 			.set_misc(cx.store, MiscKey::Umask, format!("{:04o}", cx.host.umask() & 0o7777));
 		k.root.set_positional(cx.store, init.args);
-		for sig in cx.host.ignored_signals().iter() {
+		cx.host.ignored_signals().iter().for_each(|sig| {
 			// zsh `init_signals`: of the signals ignored on entry only `QUIT`
 			// is recorded as ignored (`ZSIG_IGNORED`), and any of them may be
 			// trapped.
 			if zsh {
 				cx.host.forget_ignored(sig);
 				if sig != crate::bash::Signal::Quit {
-					continue;
+					return;
 				}
 				k.root.set_record(
 					cx.store,
@@ -1771,17 +1792,17 @@ impl Shell {
 				KeyBuf::Trap(crate::bash::store::TrapKey::Signal(sig)),
 				Some(Record::Trap { mode: init.mode, action: BString::default() }),
 			);
-		}
+		});
 		let vpid = k.vpid(cx.store);
 		if let Some(err) = k.root.take_fault() {
 			return Err(ShellError::Store(err));
 		}
 		let mut fds = host_stdio(cx.host, &mut [None, None, None]);
-		for (fd, file) in cx.host.inherited_fds() {
+		IntoIterator::into_iter(cx.host.inherited_fds()).for_each(|(fd, file)| {
 			if fd > 2 {
 				fds.set(fd, Some(FdRef::open(file, FdOrigin::Host)));
 			}
-		}
+		});
 		let mut root = Vproc::new(vpid, None, fds, cwd, None, false);
 		root.mode = init.mode;
 		if zsh {
@@ -1796,13 +1817,15 @@ impl Shell {
 				.map_err(ShellError::Store)?;
 			// zsh `createaliastable`: every zsh starts with these two
 			// aliases, `-f` and any emulation included.
-			for (name, text) in [("run-help", "man"), ("which-command", "whence")] {
-				k.root.set_record(
-					cx.store,
-					KeyBuf::Alias(name.into()),
-					Some(Record::Alias(text.into())),
-				);
-			}
+			IntoIterator::into_iter([("run-help", "man"), ("which-command", "whence")]).for_each(
+				|(name, text)| {
+					k.root.set_record(
+						cx.store,
+						KeyBuf::Alias(name.into()),
+						Some(Record::Alias(text.into())),
+					);
+				},
+			);
 			if let Some(err) = k.root.take_fault() {
 				return Err(ShellError::Store(err));
 			}
@@ -1837,14 +1860,14 @@ impl Shell {
 	pub(crate) fn reset_root_stdio(&mut self, host: &mut dyn Host) {
 		let fresh = host_stdio(host, &mut [None, None, None]);
 		let fds = &mut self.procs[0].fds;
-		for fd in 3..fds.slots().len() {
+		(3..fds.slots().len()).for_each(|fd| {
 			if let Some(FdOrigin::Std(stream)) = fds.get(fd as i32).map(FdRef::origin) {
 				fds.set(fd as i32, fresh.get(stream.fd()).cloned());
 			}
-		}
-		for fd in 0..3 {
+		});
+		(0..3).for_each(|fd| {
 			fds.set(fd, fresh.get(fd).cloned());
-		}
+		});
 	}
 
 	/// The root's own jobs that have not ended.
@@ -1961,13 +1984,11 @@ impl Shell {
 		let p = &self.procs[parent];
 		let mut fds = p.fds.clone();
 		if let Some(stdio) = stdio {
-			for (fd, s) in stdio.into_iter().enumerate() {
-				match s {
-					RunStdio::Inherit => {},
-					RunStdio::Closed => fds.set(fd as i32, None),
-					RunStdio::File(f) => fds.set(fd as i32, Some(FdRef::open(f, FdOrigin::Host))),
-				}
-			}
+			stdio.into_iter().enumerate().for_each(|(fd, s)| match s {
+				RunStdio::Inherit => {},
+				RunStdio::Closed => fds.set(fd as i32, None),
+				RunStdio::File(f) => fds.set(fd as i32, Some(FdRef::open(f, FdOrigin::Host))),
+			});
 		}
 		let cwd = script.cwd.unwrap_or_else(|| p.cwd.clone());
 		let status = p.status;
@@ -2071,7 +2092,7 @@ impl Shell {
 	fn step_inner(&mut self, cx: &mut Cx<'_>, budget: Budget) -> Step {
 		let start = cx.host.now_ns();
 		let mut ops = 0u32;
-		loop {
+		omp_continuum::unfold(|| {
 			if let Some(err) = self.k.root.take_fault() {
 				self.fail_all(cx, &err);
 			}
@@ -2082,24 +2103,24 @@ impl Shell {
 				self.end_orphans(cx, None);
 			}
 			if let Some(step) = self.report() {
-				return step;
+				return Some(step);
 			}
 			if self.k.ctl.word() != 0 {
 				if let Some(step) = self.apply_requests(cx) {
-					return step;
+					return Some(step);
 				}
-				continue;
+				return None;
 			}
 			if self.k.paused {
 				self.k.ctl.park(self.k.ctl.wakes());
-				return Step::Paused;
+				return Some(Step::Paused);
 			}
 			if !self.procs.iter().any(|p| p.has_work()) {
 				let Some(at) = self.flushing else {
-					return Step::Idle;
+					return Some(Step::Idle);
 				};
 				self.k.ctl.park(at);
-				return Step::Blocked;
+				return Some(Step::Blocked);
 			}
 			let wakes = self.k.ctl.wakes();
 			let cont = self.slice.and_then(|(vpid, left)| {
@@ -2109,11 +2130,11 @@ impl Shell {
 			let Some((i, left)) = cont.or_else(|| self.pick(wakes).map(|i| (i, SLICE))) else {
 				self.slice = None;
 				self.k.ctl.park(self.flushing.unwrap_or(wakes));
-				return Step::Blocked;
+				return Some(Step::Blocked);
 			};
 			// `Yield` means runnable work is left: checked after `pick`.
 			if ops >= budget.max_ops || cx.host.now_ns().saturating_sub(start) >= budget.max_ns {
-				return Step::Yield;
+				return Some(Step::Yield);
 			}
 			if cont.is_none() {
 				self.rr = (i + 1) % self.procs.len();
@@ -2136,26 +2157,29 @@ impl Shell {
 			self.adopt(cx);
 			self.end_orphans(cx, Some(ran));
 			self.job_events(cx);
-		}
+			None
+		})
 	}
 
 	/// Move children created during the turn into the scheduler and reap
 	/// subshell vprocs that finished.
 	fn adopt(&mut self, cx: &mut Cx<'_>) {
-		for (vpid, edits) in std::mem::take(&mut self.k.pending_forks) {
-			let base = state::fork_image(&self.k.root, cx.store, &self.procs[0]);
-			let Some(vp) = self.k.spawned.iter_mut().find(|p| p.vpid == vpid) else {
-				continue;
-			};
-			let (image, locale_gen) = base.unwrap_or_else(|err| {
-				self.k.root.fail(err);
-				(Image::default(), None)
-			});
-			vp.image = Some(image);
-			vp.locale_gen = locale_gen;
-			edits.apply(vp);
-		}
-		for p in &self.k.spawned {
+		IntoIterator::into_iter(std::mem::take(&mut self.k.pending_forks)).for_each(
+			|(vpid, edits)| {
+				let base = state::fork_image(&self.k.root, cx.store, &self.procs[0]);
+				let Some(vp) = self.k.spawned.iter_mut().find(|p| p.vpid == vpid) else {
+					return;
+				};
+				let (image, locale_gen) = base.unwrap_or_else(|err| {
+					self.k.root.fail(err);
+					(Image::default(), None)
+				});
+				vp.image = Some(image);
+				vp.locale_gen = locale_gen;
+				edits.apply(vp);
+			},
+		);
+		IntoIterator::into_iter(&self.k.spawned).for_each(|p| {
 			if p.lineage.detached
 				&& let Some(token) = p.lineage.unit
 			{
@@ -2169,13 +2193,16 @@ impl Shell {
 				.k
 				.root
 				.write(cx.store, Change::Put(Key::Proc(p.vpid), rec));
-		}
+		});
 		self.procs.append(&mut self.k.spawned);
 		self.apply_settled(cx.host);
 		self.flushing = None;
 		let wakes = self.k.ctl.wakes();
 		let mut i = 0;
-		while i < self.procs.len() {
+		omp_continuum::unfold(|| {
+			if i >= self.procs.len() {
+				return Some(());
+			}
 			let p = &self.procs[i];
 			// A subshell exits only once its code and queued output are done,
 			// and a job's once the host forwarded what it wrote.
@@ -2185,7 +2212,7 @@ impl Shell {
 					if cx.host.poll_unit_output(unit.token, &mut tcx).is_pending() {
 						self.flushing.get_or_insert(wakes);
 						i += 1;
-						continue;
+						return None;
 					}
 				}
 				let p = self.procs.remove(i);
@@ -2204,7 +2231,8 @@ impl Shell {
 			} else {
 				i += 1;
 			}
-		}
+			None
+		});
 	}
 
 	/// Write the OS pids jobs settled on during the turn
@@ -2212,21 +2240,21 @@ impl Shell {
 	/// parent's, a command substitution's copies) and every `$!` naming
 	/// them.
 	fn apply_settled(&mut self, host: &mut dyn Host) {
-		for (job, pid) in std::mem::take(&mut self.k.settled) {
+		IntoIterator::into_iter(std::mem::take(&mut self.k.settled)).for_each(|(job, pid)| {
 			if let Some(unit) = self.k.units.get(&job)
 				&& !unit.pipeline
 			{
 				host.unit_identified(unit.token, None, Some(pid), false);
 			}
-			for p in &mut self.procs {
+			IntoIterator::into_iter(&mut self.procs).for_each(|p| {
 				if p.last_bg.is(job) {
 					p.last_bg.set_os(pid);
 				}
 				if let Some(entry) = p.jobs.by_vpid_mut(job) {
 					entry.os_pid = Some(pid);
 				}
-			}
-		}
+			});
+		});
 	}
 
 	/// A background job's lone command was a host callout
@@ -2261,9 +2289,9 @@ impl Shell {
 			})
 			.map(|b| b.vproc)
 			.collect();
-		for vproc in seen {
+		IntoIterator::into_iter(seen).for_each(|vproc| {
 			self.k.settle_bang(vproc, None);
-		}
+		});
 	}
 
 	/// Child vproc `vpid` of `parent` ended with `status`: the parent's job
@@ -2271,14 +2299,14 @@ impl Shell {
 	/// `SIGCHLD` owes one more run of the trap.
 	fn reaped(&mut self, cx: &mut Cx<'_>, parent: Option<Vpid>, vpid: Vpid, status: i32) {
 		if let Some(unit) = self.k.units.remove(&vpid) {
-			for child in self
+			self
 				.k
 				.units
 				.values_mut()
 				.filter(|v| v.parent == Some(unit.token))
-			{
-				child.parent = unit.parent;
-			}
+				.for_each(|child| {
+					child.parent = unit.parent;
+				});
 			cx.host.unit_ended(unit.token, status);
 		}
 		// Its own children are orphans now.
@@ -2307,19 +2335,19 @@ impl Shell {
 	/// running. zsh always waits with `WUNTRACED`: its jobs show stops
 	/// with or without `MONITOR`.
 	fn job_changed(&mut self, cx: &mut Cx<'_>, vpid: Vpid, stop: Option<Signal>) {
-		for p in &mut self.procs {
+		let _ = IntoIterator::into_iter(&mut self.procs).try_for_each(|p| {
 			// The owner's entry, not a subshell's copy of it.
 			if p.jobs.by_vpid(vpid).is_none_or(|j| !j.own()) {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
 			if p.jobs.subshell
 				|| (p.mode.dialect() != crate::bash::ids::Dialect::Zsh
 					&& !state::option(&mut self.k.root, cx.store, p, OptId::Monitor).unwrap_or(false))
 			{
-				return;
+				return std::ops::ControlFlow::Break(());
 			}
 			let Some(job) = p.jobs.by_vpid_mut(vpid) else {
-				return;
+				return std::ops::ControlFlow::Break(());
 			};
 			let number = job.number;
 			match (stop, job.state) {
@@ -2339,8 +2367,8 @@ impl Shell {
 				},
 				(None, proc::JobState::Running) => {},
 			}
-			return;
-		}
+			std::ops::ControlFlow::Break(())
+		});
 	}
 
 	/// Next vproc to run, round-robin: has work, not stopped, not parked at
@@ -2395,9 +2423,9 @@ impl Shell {
 				.filter(|p| p.lineage.detached || p.lineage.unit.is_some() || self.in_prior_job(p.vpid))
 				.map(|p| p.vpid)
 				.collect();
-			for i in (0..self.procs.len()).rev() {
+			(0..self.procs.len()).rev().for_each(|i| {
 				if spared.contains(&self.procs[i].vpid) {
-					continue;
+					return;
 				}
 				let key = crate::bash::store::TrapKey::Signal(sig);
 				// An ended vproc only settles output; it cannot start a trap.
@@ -2409,7 +2437,7 @@ impl Shell {
 				let unwinds = trapped
 					|| (sig != Signal::Kill && self.procs[i].has_code() && !self.procs[i].transient);
 				if unwinds {
-					for frame in &mut self.procs[i].frames {
+					IntoIterator::into_iter(&mut self.procs[i].frames).for_each(|frame| {
 						if let Some(sc) = frame.scratch.as_mut() {
 							// A spawn still pending never starts: the cancelled
 							// command is not resumed (the trap is the last action).
@@ -2425,7 +2453,7 @@ impl Shell {
 								_ => {},
 							}
 						}
-					}
+					});
 					self.procs[i].stopped = false;
 					if trapped {
 						exec::mark_cancel(&mut self.procs[i], status);
@@ -2440,7 +2468,7 @@ impl Shell {
 				} else if !self.exit_trap_on_signal(cx, i, sig, status) {
 					self.kill(cx, i, sig, status);
 				}
-			}
+			});
 			// Calls of the cancelled vprocs are void; the spared ones' go on.
 			let kept: Vec<CallId> = self
 				.k
@@ -2461,9 +2489,9 @@ impl Shell {
 			self.k.paused = false;
 		}
 		if req & SIGNAL != 0 {
-			for (target, sig) in self.k.ctl.take_signals() {
+			IntoIterator::into_iter(self.k.ctl.take_signals()).for_each(|(target, sig)| {
 				self.deliver(cx, target, sig);
-			}
+			});
 		}
 		if req & PAUSE != 0 && !self.k.paused {
 			self.set_paused(cx, true);
@@ -2472,8 +2500,8 @@ impl Shell {
 			self.set_paused(cx, false);
 		}
 		if req & SUSPEND != 0 {
-			for p in &mut self.procs {
-				for f in &mut p.frames {
+			IntoIterator::into_iter(&mut self.procs).for_each(|p| {
+				IntoIterator::into_iter(&mut p.frames).for_each(|f| {
 					if let Some(sc) = f.scratch.as_mut()
 						&& sc.live.is_idempotent_fs()
 					{
@@ -2482,8 +2510,8 @@ impl Shell {
 						p.blocked = None;
 						self.k.dropped_fs += 1;
 					}
-				}
-			}
+				});
+			});
 			let root = (self.procs[0].vpid, self.procs[0].mode);
 			self.k.emit(cx, root, None, EventData::Suspended);
 			return Some(Step::SuspendReady);
@@ -2505,7 +2533,7 @@ impl Shell {
 		{
 			return false;
 		}
-		for f in &mut p.frames {
+		IntoIterator::into_iter(&mut p.frames).for_each(|f| {
 			if let Some(sc) = f.scratch.as_mut() {
 				match &mut sc.live {
 					Live::Task(t) => t.signal(sig),
@@ -2516,7 +2544,7 @@ impl Shell {
 					_ => {},
 				}
 			}
-		}
+		});
 		p.blocked = None;
 		p.stopped = false;
 		exec::exit_shell(&mut self.k, p, cx, status);
@@ -2531,17 +2559,21 @@ impl Shell {
 	fn nested_stand_ins(&self, hits: &mut Vec<usize>) -> Vec<(usize, Vpid)> {
 		let mut stand_ins = Vec::new();
 		let mut at = 0;
-		while let Some(&i) = hits.get(at) {
-			at += 1;
-			if let Some(shell) = stands_for_nested(&self.procs[i])
-				&& let Some(j) = self.procs.iter().position(|p| p.vpid == shell)
-			{
-				if !hits.contains(&j) {
-					hits.push(j);
+		omp_continuum::unfold(|| match hits.get(at) {
+			Some(&i) => {
+				at += 1;
+				if let Some(shell) = stands_for_nested(&self.procs[i])
+					&& let Some(j) = self.procs.iter().position(|p| p.vpid == shell)
+				{
+					if !hits.contains(&j) {
+						hits.push(j);
+					}
+					stand_ins.push((i, shell));
 				}
-				stand_ins.push((i, shell));
-			}
-		}
+				None
+			},
+			_ => Some(()),
+		});
 		hits.sort_unstable();
 		stand_ins
 	}
@@ -2550,7 +2582,7 @@ impl Shell {
 	/// scripts. Transient vprocs are removed.
 	fn kill(&mut self, cx: &mut Cx<'_>, i: usize, sig: Signal, status: i32) {
 		let p = &mut self.procs[i];
-		for f in &mut p.frames {
+		IntoIterator::into_iter(&mut p.frames).for_each(|f| {
 			if let Some(sc) = f.scratch.as_mut() {
 				match &mut sc.live {
 					Live::Task(t) => t.signal(sig),
@@ -2561,9 +2593,14 @@ impl Shell {
 					_ => {},
 				}
 			}
-		}
+		});
 		exec::unwind(&mut self.k.root, cx.store, p, 0);
-		while state::drop_scope(&mut self.k.root, cx.store, p) {}
+		omp_continuum::unfold(|| {
+			if !(state::drop_scope(&mut self.k.root, cx.store, p)) {
+				return Some(());
+			}
+			None
+		});
 		p.out.clear();
 		p.blocked = None;
 		p.stopped = false;
@@ -2571,7 +2608,7 @@ impl Shell {
 		let runs: Vec<Run> = p.runs.drain(..).collect();
 		let vpid = (p.vpid, p.mode);
 		let usage = p.usage.as_deref().copied().filter(|_| p.transient);
-		for run in &runs {
+		IntoIterator::into_iter(&runs).for_each(|run| {
 			self.k.exec_signals.remove(&run.id);
 			if let Some(usage) = usage {
 				self.k.run_usage.insert(run.id, usage);
@@ -2583,7 +2620,7 @@ impl Shell {
 			}
 			self.k.done.push_back((run.id, status));
 			self.k.release_run(cx.host, run.id);
-		}
+		});
 		if self.procs[i].transient {
 			let p = self.procs.remove(i);
 			self.k.trace_sources.remove(&p.vpid);
@@ -2620,20 +2657,24 @@ impl Shell {
 		let links = &mut self.k.callout_labels;
 		links.retain(|&(label, _)| procs.iter().any(|p| p.lineage.label == label));
 		let mut grew = !links.is_empty();
-		while grew {
+		omp_continuum::unfold(|| {
+			if !(grew) {
+				return Some(());
+			}
 			grew = false;
-			for &(label, caller) in links.iter() {
+			links.iter().for_each(|&(label, caller)| {
 				if !hits.iter().any(|&i| procs[i].vpid == caller) {
-					continue;
+					return;
 				}
-				for (i, p) in procs.iter().enumerate() {
+				procs.iter().enumerate().for_each(|(i, p)| {
 					if p.lineage.label == label && !hits.contains(&i) {
 						hits.push(i);
 						grew = true;
 					}
-				}
-			}
-		}
+				});
+			});
+			None
+		});
 		hits.sort_unstable();
 	}
 
@@ -2643,9 +2684,9 @@ impl Shell {
 		if self.k.prior_jobs.is_empty() {
 			return false;
 		}
-		loop {
+		omp_continuum::unfold(|| {
 			if self.k.prior_jobs.contains(&vpid) {
-				return true;
+				return Some(true);
 			}
 			let Some(parent) = self
 				.procs
@@ -2653,18 +2694,19 @@ impl Shell {
 				.find(|p| p.vpid == vpid)
 				.and_then(|p| p.parent)
 			else {
-				return false;
+				return Some(false);
 			};
 			vpid = parent;
-		}
+			None
+		})
 	}
 
 	/// Whether `vpid` belongs to the job rooted at `root`, excluding nested
 	/// jobs.
 	fn in_job(&self, mut vpid: Vpid, root: Vpid) -> bool {
-		loop {
+		omp_continuum::unfold(|| {
 			if vpid == root {
-				return true;
+				return Some(true);
 			}
 			let Some(parent) = self
 				.procs
@@ -2672,16 +2714,17 @@ impl Shell {
 				.find(|p| p.vpid == vpid)
 				.and_then(|p| p.parent)
 			else {
-				return false;
+				return Some(false);
 			};
 			let Some(process) = self.procs.iter().find(|p| p.vpid == parent) else {
-				return false;
+				return Some(false);
 			};
 			if process.jobs.by_vpid(vpid).is_some() {
-				return false;
+				return Some(false);
 			}
 			vpid = parent;
-		}
+			None
+		})
 	}
 
 	/// Deliver a virtual signal to its target or its configured trap.
@@ -2726,7 +2769,7 @@ impl Shell {
 		let stand_ins = self.nested_stand_ins(&mut hits);
 		// Vprocs this signal stopped or continued (job states follow).
 		let mut changed: Vec<(Vpid, Option<Signal>)> = Vec::new();
-		for &i in hits.iter().rev() {
+		if let std::ops::ControlFlow::Break(value) = hits.iter().rev().try_for_each(|&i| {
 			let trap = if matches!(sig, Signal::Kill | Signal::Stop) {
 				None
 			} else {
@@ -2736,7 +2779,7 @@ impl Shell {
 					Ok(_) => None,
 					Err(err) => {
 						self.k.fail(err);
-						return;
+						return std::ops::ControlFlow::Break(());
 					},
 				}
 			};
@@ -2744,7 +2787,7 @@ impl Shell {
 			// A signal to the shell PID does not also target its foreground child.
 			// A terminating child is signaled once by `kill`, not here and there.
 			if target != SigTarget::Vpid(root.0) && !terminating {
-				for frame in &mut self.procs[i].frames {
+				IntoIterator::into_iter(&mut self.procs[i].frames).for_each(|frame| {
 					if let Some(sc) = frame.scratch.as_mut() {
 						match &mut sc.live {
 							Live::Task(task) => task.signal(sig),
@@ -2754,7 +2797,7 @@ impl Shell {
 							_ => {},
 						}
 					}
-				}
+				});
 			}
 			// A vproc that is just its program (bash would have `exec`'d it:
 			// `cmd &`, a pipeline stage, `( cmd )`, `exec cmd`) or just waits
@@ -2777,18 +2820,18 @@ impl Shell {
 						set_stopped(p, false);
 						changed.push((p.vpid, None));
 					}
-					continue;
+					return std::ops::ControlFlow::Continue(());
 				}
 				let reaches_children = !matches!(target, SigTarget::Vpid(_));
 				if let Some(lone) = transparent(&self.procs[i], reaches_children) {
 					let p = &mut self.procs[i];
 					let stopped = p.stopped;
 					if lone {
-						for frame in &mut p.frames {
+						IntoIterator::into_iter(&mut p.frames).for_each(|frame| {
 							if let Some(Live::Ext(ext)) = frame.scratch.as_mut().map(|sc| &mut sc.live) {
 								let _ = ext.signal(sig);
 							}
-						}
+						});
 					}
 					if stopped {
 						// Continued so the program can act on the signal (bash
@@ -2796,13 +2839,13 @@ impl Shell {
 						set_stopped(p, false);
 						changed.push((p.vpid, None));
 					}
-					continue;
+					return std::ops::ControlFlow::Continue(());
 				}
 			}
 			// The line editor of the interactive shell: `SIGINT` abandons the
 			// line being read, `SIGWINCH` makes it redisplay.
 			if self.procs[i].parent.is_none() && zle::signal(&mut self.procs[i], sig, trap.is_some()) {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
 			if let Some(ignored) = trap {
 				if !ignored {
@@ -2817,7 +2860,7 @@ impl Shell {
 						interrupt_wait(process, sig.exit_status(platform));
 					}
 				}
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
 			// The interactive shell itself: zsh's handlers (`INT` abandons
 			// the command line; `QUIT`, `TERM`, `ALRM` and, with job
@@ -2825,7 +2868,7 @@ impl Shell {
 			if self.procs[i].parent.is_none()
 				&& jobctl::untrapped(&mut self.k, cx, &mut self.procs[i], sig)
 			{
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
 			match sig.default_action() {
 				DefaultAction::Terminate => {
@@ -2844,17 +2887,20 @@ impl Shell {
 				},
 				DefaultAction::Ignore => {},
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
-		for (vpid, stop) in changed {
+		IntoIterator::into_iter(changed).for_each(|(vpid, stop)| {
 			self.job_changed(cx, vpid, stop);
-		}
+		});
 	}
 
 	fn set_paused(&mut self, cx: &mut Cx<'_>, on: bool) {
 		self.k.paused = on;
-		for p in &mut self.procs {
+		IntoIterator::into_iter(&mut self.procs).for_each(|p| {
 			pause_handles(p, on);
-		}
+		});
 		let root = (self.procs[0].vpid, self.procs[0].mode);
 		let data = if on {
 			EventData::Stopped { job: None }
@@ -2872,9 +2918,9 @@ impl Shell {
 			code:    Diag::StoreFailed.code(),
 			message: BStr::new(&message),
 		});
-		for i in (0..self.procs.len()).rev() {
+		(0..self.procs.len()).rev().for_each(|i| {
 			self.kill(cx, i, Signal::Term, 1);
-		}
+		});
 	}
 
 	/// Whether a vproc carrying lineage label `label` still exists (running,
@@ -2904,7 +2950,10 @@ impl Shell {
 		}
 		let mut targets = vec![token];
 		let mut at = 0;
-		while at < targets.len() {
+		omp_continuum::unfold(|| {
+			if at >= targets.len() {
+				return Some(());
+			}
 			let parent = targets[at];
 			targets.extend(
 				self
@@ -2916,7 +2965,8 @@ impl Shell {
 			);
 			self.signal_unit(parent, sig);
 			at += 1;
-		}
+			None
+		});
 		true
 	}
 
@@ -2932,18 +2982,18 @@ impl Shell {
 		else {
 			return false;
 		};
-		for p in self
+		self
 			.procs
 			.iter_mut()
 			.chain(&mut self.k.spawned)
 			.filter(|p| p.lineage.unit == Some(token))
-		{
-			for frame in &mut p.frames {
-				if let Some(Live::Ext(ext)) = frame.scratch.as_mut().map(|s| &mut s.live) {
-					ext.take_custody();
-				}
-			}
-		}
+			.for_each(|p| {
+				IntoIterator::into_iter(&mut p.frames).for_each(|frame| {
+					if let Some(Live::Ext(ext)) = frame.scratch.as_mut().map(|s| &mut s.live) {
+						ext.take_custody();
+					}
+				});
+			});
 		self.control().signal(SigTarget::Job(job), sig);
 		true
 	}
@@ -3152,9 +3202,9 @@ pub fn owe_chld(k: &mut Kernel, cx: &mut Cx<'_>, p: &mut Vproc, background: bool
 /// End a `wait` builtin that `p` is in with `status` (a trapped signal
 /// arrived): its `Exec` completes at once, keeping the jobs it waited for.
 fn interrupt_wait(p: &mut Vproc, status: i32) {
-	for frame in &mut p.frames {
+	IntoIterator::into_iter(&mut p.frames).for_each(|frame| {
 		let Some(e) = frame.scratch.as_mut().and_then(|sc| sc.exec.as_mut()) else {
-			continue;
+			return;
 		};
 		let waiting = matches!(
 			e.waiting,
@@ -3166,7 +3216,7 @@ fn interrupt_wait(p: &mut Vproc, status: i32) {
 			e.wait_into = None;
 			e.status = status;
 		}
-	}
+	});
 }
 
 /// Whether a terminating signal to `p` is the business of what `p` runs
@@ -3243,7 +3293,7 @@ fn set_stopped(p: &mut Vproc, on: bool) {
 
 /// Pause or resume a vproc's task or external.
 fn pause_handles(p: &mut Vproc, on: bool) {
-	for f in &mut p.frames {
+	IntoIterator::into_iter(&mut p.frames).for_each(|f| {
 		if let Some(sc) = f.scratch.as_mut() {
 			match &mut sc.live {
 				Live::Task(t) if on => t.pause(),
@@ -3257,7 +3307,7 @@ fn pause_handles(p: &mut Vproc, on: bool) {
 				_ => {},
 			}
 		}
-	}
+	});
 }
 
 /// What a submitted script changes in the state its new subshell forks
@@ -3292,7 +3342,7 @@ impl ForkEdits {
 				Some(Record::Words(entries)) => entries.clone(),
 				_ => Vec::new(),
 			};
-			for (name, value) in self.foreign_env {
+			IntoIterator::into_iter(self.foreign_env).for_each(|(name, value)| {
 				if let Some(name) = name {
 					foreign.retain(|entry| entry.split(|&b| b == b'=').next() != Some(name.as_slice()));
 					if let Some(value) = value {
@@ -3304,22 +3354,22 @@ impl ForkEdits {
 				} else {
 					foreign.clear();
 				}
-			}
+			});
 			image.put(Key::Misc(MiscKey::ForeignEnv), Record::Words(foreign));
 		}
-		for (name, value) in self.env {
+		IntoIterator::into_iter(self.env).for_each(|(name, value)| {
 			if is_ident(&name) {
 				image.set_var(&name, Some(Var::scalar(value, Attrs::EXPORT)));
 			}
-		}
-		for name in self.unexport_env {
+		});
+		IntoIterator::into_iter(self.unexport_env).for_each(|name| {
 			image.del_var(&name);
-			for scope in &mut vp.scopes {
+			IntoIterator::into_iter(&mut vp.scopes).for_each(|scope| {
 				if let Some(Some(var)) = scope.vars.get_mut(&name) {
 					var.attrs = var.attrs.without(Attrs::EXPORT);
 				}
-			}
-		}
+			});
+		});
 		if let Some(args) = self.args {
 			// A copied function scope takes precedence: install the
 			// script's arguments at that level, as `set --` does.

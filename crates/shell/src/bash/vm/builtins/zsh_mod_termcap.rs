@@ -64,18 +64,22 @@ pub fn echotc(ctx: &mut Ctx<'_, '_>, _ops: &Ops, args: &[BString]) -> R {
 	// after any `%` is skipped).
 	let mut argct = 0;
 	let mut u = 0;
-	while u < t.len() && t[u] != 0 {
+	omp_continuum::unfold(|| {
+		if !(u < t.len() && t[u] != 0) {
+			return Some(());
+		}
 		if t[u] == b'%' {
 			u += 1;
 			if matches!(t.get(u), Some(b'd' | b'2' | b'3' | b'.' | b'+')) {
 				argct += 1;
 			}
 			if u >= t.len() {
-				break;
+				return Some(());
 			}
 		}
 		u += 1;
-	}
+		None
+	});
 	if rest.len() != argct {
 		ctx.usage(if rest.len() < argct {
 			"not enough arguments"
@@ -127,22 +131,22 @@ pub fn scan(ex: &mut Expander<'_, '_>) -> X<Option<PValue>> {
 	let ti = held_term(&mut ex.k.root, ex.cx.store, ex.vp)?;
 	let ti = ti.as_deref();
 	let mut out: Vec<(BString, BString)> = Vec::new();
-	for c in terminfo_db::bool_codes() {
+	IntoIterator::into_iter(terminfo_db::bool_codes()).for_each(|c| {
 		if let Some(on) = ztgetflag(ti, c.as_bytes()) {
 			out.push((BString::from(c), BString::from(if on { "yes" } else { "no" })));
 		}
-	}
+	});
 	if let Some(ti) = ti {
-		for c in terminfo_db::num_codes() {
+		IntoIterator::into_iter(terminfo_db::num_codes()).for_each(|c| {
 			if let Some(v) = ti.tc_num(c) {
 				out.push((BString::from(c), BString::from(v.to_string())));
 			}
-		}
-		for c in terminfo_db::str_codes() {
+		});
+		IntoIterator::into_iter(terminfo_db::str_codes()).for_each(|c| {
 			if let Some(v) = ti.tc_str(c) {
 				out.push((BString::from(c), BString::from(v)));
 			}
-		}
+		});
 	}
 	Ok(Some(PValue::Hash(out)))
 }

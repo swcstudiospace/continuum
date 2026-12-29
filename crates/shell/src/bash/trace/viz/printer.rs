@@ -224,10 +224,10 @@ pub(crate) fn analyzed(source: &impl VizSource) -> Arc<Analysis> {
 			cache.maps.clear();
 			cache.script_utf16 = None;
 		}
-		for unit in replaced {
+		IntoIterator::into_iter(replaced).for_each(|unit| {
 			cache.nested.retain(|key, _| key.unit != unit);
 			cache.docs.retain(|key, _| key.unit != unit);
-		}
+		});
 		cache.raw = [None, None];
 		let mut next = analysis::analyze(source);
 		if let Some((_, previous)) = &cache.analysis {
@@ -265,16 +265,16 @@ pub fn render(source: &impl VizSource, runtime: &Runtime<'_>, options: &Options)
 		// action). A callout's script or an executed script file is drawn by
 		// its calling command.
 		let mut framed = HashSet::new();
-		for index in 0..source.unit_count() {
+		(0..source.unit_count()).for_each(|index| {
 			let Some(unit) = source.unit(index) else {
-				continue;
+				return;
 			};
 			if unit.at.is_some()
 				|| unit.callout
 				|| p.children.contains(&unit.index)
 				|| unit.syntax.is_none_or(|s| s.parent.is_some())
 			{
-				continue;
+				return;
 			}
 			if let Some(runner) = unit.runner
 				&& let Some(units) = analysis.scripts.get(&runner)
@@ -285,7 +285,7 @@ pub fn render(source: &impl VizSource, runtime: &Runtime<'_>, options: &Options)
 			} else {
 				p.script(&[unit.index], 0, None);
 			}
-		}
+		});
 		p.rows
 	};
 	if options.view == View::Pseudo {
@@ -294,7 +294,7 @@ pub fn render(source: &impl VizSource, runtime: &Runtime<'_>, options: &Options)
 	let mut watches = runtime.watches().to_vec();
 	// Promote canonical assignment/word setters directly through native
 	// ancestry.
-	for watch in &mut watches {
+	IntoIterator::into_iter(&mut watches).for_each(|watch| {
 		if let Some(key) = watch.node {
 			if watch.range.is_none()
 				&& let Some(span) = analysis.spans.get(&key)
@@ -304,7 +304,7 @@ pub fn render(source: &impl VizSource, runtime: &Runtime<'_>, options: &Options)
 			}
 			watch.node = Some(analysis.owners.get(&key).copied().unwrap_or(key));
 		}
-	}
+	});
 	attach_annotations(&mut rows, &watches, source, &analysis);
 	Presentation {
 		preferences: options.clone(),
@@ -323,14 +323,14 @@ pub fn render(source: &impl VizSource, runtime: &Runtime<'_>, options: &Options)
 /// remain physical lines without copying statement metadata onto continuations.
 fn physical_rows(rows: Vec<Row>) -> Vec<Row> {
 	let mut result = Vec::with_capacity(rows.len());
-	for mut row in rows {
+	rows.into_iter().for_each(|mut row| {
 		if row
 			.segments
 			.iter()
 			.all(|segment| !segment.text.contains('\n'))
 		{
 			result.push(row);
-			continue;
+			return;
 		}
 		let segments = std::mem::take(&mut row.segments);
 		let mut continuation = row.clone();
@@ -343,18 +343,18 @@ fn physical_rows(rows: Vec<Row>) -> Vec<Row> {
 		continuation.effects.clear();
 		continuation.role = Some("document");
 		let mut line = 0u32;
-		for mut segment in segments {
+		segments.into_iter().for_each(|mut segment| {
 			let text = std::mem::take(&mut segment.text);
 			let direct = segment
 				.range
 				.filter(|range| range[1] - range[0] == text.encode_utf16().count() as u32);
 			let mut offset = 0u32;
-			for (index, part) in text.split('\n').enumerate() {
+			text.split('\n').enumerate().for_each(|(index, part)| {
 				if index > 0 {
-					result.push(row);
 					line += 1;
-					row = continuation.clone();
-					row.id = format!("{}-line{line}", continuation.id);
+					let mut next = continuation.clone();
+					next.id = format!("{}-line{line}", continuation.id);
+					result.push(std::mem::replace(&mut row, next));
 					offset += 1;
 				}
 				let mut fragment = segment.clone();
@@ -369,10 +369,10 @@ fn physical_rows(rows: Vec<Row>) -> Vec<Row> {
 				}
 				row.segments.push(fragment);
 				offset += part.encode_utf16().count() as u32;
-			}
-		}
+			});
+		});
 		result.push(row);
-	}
+	});
 	result
 }
 
@@ -383,10 +383,10 @@ fn physical_rows(rows: Vec<Row>) -> Vec<Row> {
 fn latest_bindings(watches: &[Watch]) -> Vec<&Watch> {
 	let mut latest: Vec<&Watch> = Vec::with_capacity(watches.len());
 	let mut setters: HashMap<(NodeKey, &str, Option<&str>), usize> = HashMap::new();
-	for watch in watches {
+	IntoIterator::into_iter(watches).for_each(|watch| {
 		let Some(node) = watch.node else {
 			latest.push(watch);
-			continue;
+			return;
 		};
 		match setters.entry((node, watch.name.as_str(), watch.scope.as_deref())) {
 			Entry::Occupied(slot) => latest[*slot.get()] = watch,
@@ -395,7 +395,7 @@ fn latest_bindings(watches: &[Watch]) -> Vec<&Watch> {
 				latest.push(watch);
 			},
 		}
-	}
+	});
 	latest
 }
 
@@ -409,10 +409,10 @@ fn attach_annotations(
 	// Rows already noting a local without binding identity, by id: one note per
 	// row, however many of its locals lack one.
 	let mut noted: HashSet<String> = HashSet::new();
-	for watch in latest_bindings(watches) {
+	IntoIterator::into_iter(latest_bindings(watches)).for_each(|watch| {
 		let Some(key) = watch.node else {
 			unlocated.push(watch.clone());
-			continue;
+			return;
 		};
 		let direct = rows
 			.iter()
@@ -475,7 +475,7 @@ fn attach_annotations(
 		} else {
 			unlocated.push(watch.clone());
 		}
-	}
+	});
 	if !unlocated.is_empty() {
 		rows.push(Row {
 			id: "variable-setters-unlocated".into(),
@@ -543,14 +543,17 @@ impl<S: VizSource> Printer<'_, S> {
 		let roots = &analysis.roots;
 		let mut position = 0usize;
 		let mut cursor = 0usize;
-		while position < roots.len() {
+		omp_continuum::unfold(|| {
+			if position >= roots.len() {
+				return Some(());
+			}
 			let Some(unit) = source.unit(roots[position] as usize) else {
 				position += 1;
-				continue;
+				return None;
 			};
 			let Some(at) = unit.at else {
 				position += 1;
-				continue;
+				return None;
 			};
 			let start = at as usize;
 			// The minimizer runs each `&&` operand as its own unit; a gap that
@@ -569,7 +572,7 @@ impl<S: VizSource> Printer<'_, S> {
 			{
 				cursor = cursor.max(end);
 				position += 3;
-				continue;
+				return None;
 			}
 			if let Some(syntax) = unit.syntax {
 				let context = Context {
@@ -593,7 +596,8 @@ impl<S: VizSource> Printer<'_, S> {
 			}
 			cursor = cursor.max(start.saturating_add(unit.source.len()));
 			position += 1;
-		}
+			None
+		});
 		self.ahead(cursor, source.script().len());
 	}
 
@@ -635,24 +639,29 @@ impl<S: VizSource> Printer<'_, S> {
 		};
 		let first_row = self.rows.len();
 		let mut cursor = 0;
-		for (((tree, root), span), id) in ahead.commands.iter().zip(&ahead.spans).zip(&ahead.ids) {
-			let start = span.lo as usize;
-			if start > cursor {
-				self.pending(&bytes[cursor..start], (lo + cursor) as u32, 0);
-			}
-			let context = Context {
-				unit: AHEAD,
-				source: *id,
-				bytes,
-				map: ahead.map.clone(),
-				untraced: None,
-				runner: None,
-				origin: None,
-				analysis: &ahead.analysis,
-			};
-			self.chain_list(List::at(tree, *root), &context, 0, lead.take());
-			cursor = span.hi as usize;
-		}
+		ahead
+			.commands
+			.iter()
+			.zip(&ahead.spans)
+			.zip(&ahead.ids)
+			.for_each(|(((tree, root), span), id)| {
+				let start = span.lo as usize;
+				if start > cursor {
+					self.pending(&bytes[cursor..start], (lo + cursor) as u32, 0);
+				}
+				let context = Context {
+					unit: AHEAD,
+					source: *id,
+					bytes,
+					map: ahead.map.clone(),
+					untraced: None,
+					runner: None,
+					origin: None,
+					analysis: &ahead.analysis,
+				};
+				self.chain_list(List::at(tree, *root), &context, 0, lead.take());
+				cursor = span.hi as usize;
+			});
 		if ahead.repaired.is_some() {
 			// A row drawn only from appended bytes, as the `:` an empty body
 			// is closed with, has no source of its own: it is not drawn.
@@ -829,12 +838,17 @@ impl<S: VizSource> Printer<'_, S> {
 			return None;
 		};
 		let mut segments = vec![self.segment(&cb, b.id(), b.span(), "load_env(", "fn", true)];
-		for (index, word) in simple.words().iter().skip(1).enumerate() {
-			if index > 0 {
-				segments.push(self.segment(&cb, b.id(), b.span(), ", ", "op", true));
-			}
-			segments.extend(self.word_segments(word, &cb, "str"));
-		}
+		simple
+			.words()
+			.iter()
+			.skip(1)
+			.enumerate()
+			.for_each(|(index, word)| {
+				if index > 0 {
+					segments.push(self.segment(&cb, b.id(), b.span(), ", ", "op", true));
+				}
+				segments.extend(self.word_segments(word, &cb, "str"));
+			});
 		segments.push(self.segment(&cb, b.id(), b.span(), ") ", "op", true));
 		let first_key = ca.key(a.id());
 		let last_key = cd.key(d.id());
@@ -996,15 +1010,17 @@ impl<S: VizSource> Printer<'_, S> {
 		}
 		if self.options.layers.effects {
 			let mut seen = HashSet::new();
-			for effect in std::iter::once(key)
-				.chain(row.segments.iter().filter_map(|s| s.node))
-				.filter_map(|k| c.analysis.effects.get(&k))
-				.flatten()
-			{
+			IntoIterator::into_iter(
+				std::iter::once(key)
+					.chain(row.segments.iter().filter_map(|s| s.node))
+					.filter_map(|k| c.analysis.effects.get(&k))
+					.flatten(),
+			)
+			.for_each(|effect| {
 				if seen.insert((effect.kind, effect.why.as_str())) {
 					row.effects.push(effect.clone());
 				}
-			}
+			});
 		}
 		self.rows.push(row);
 	}
@@ -1043,45 +1059,49 @@ impl<S: VizSource> Printer<'_, S> {
 	) {
 		let items = list.items();
 		let mut i = 0;
-		while let Some(item) = items.get(i) {
-			if after.is_none()
-				&& self.options.layers.idioms
-				&& let (Some(start), Some(loader), Some(end)) = (
-					single(item.and_or()),
-					items.get(i + 1).and_then(|it| single(it.and_or())),
-					items.get(i + 2).and_then(|it| single(it.and_or())),
-				)
-				&& is_simple(start, "set", Some("-a"))
-				&& (is_simple(loader, ".", None) || is_simple(loader, "source", None))
-				&& is_simple(end, "set", Some("+a"))
-				&& self.builtin(c.key(start.id()))
-				&& self.builtin(c.key(loader.id()))
-				&& self.builtin(c.key(end.id()))
-				&& let CommandKind::Simple(simple) = loader.kind()
-			{
-				let path = simple
-					.words()
-					.iter()
-					.skip(1)
-					.map(|w| self.words(c).word(w))
-					.collect::<Vec<_>>()
-					.join(", ");
-				let text = format!("load_env({path}) exports all");
-				let mut seg = self.segment(c, loader.id(), loader.span(), text, "fn badge", true);
-				seg.expanded = Some(format!(
-					"{}\n{}\n{}",
-					c.text(start.span()),
-					c.text(loader.span()),
-					c.text(end.span())
-				));
-				self.emit(c, loader, depth, "stmt", vec![seg], Some(c.key(loader.id())));
-				i += 3;
-				continue;
-			}
-			let background = matches!(item.sep(), Sep::Amp | Sep::Disown);
-			self.and_or(item.and_or(), c, depth, background, after.take());
-			i += 1;
-		}
+		omp_continuum::unfold(|| match items.get(i) {
+			Some(item) => {
+				if after.is_none()
+					&& self.options.layers.idioms
+					&& let (Some(start), Some(loader), Some(end)) = (
+						single(item.and_or()),
+						items.get(i + 1).and_then(|it| single(it.and_or())),
+						items.get(i + 2).and_then(|it| single(it.and_or())),
+					)
+					&& is_simple(start, "set", Some("-a"))
+					&& (is_simple(loader, ".", None) || is_simple(loader, "source", None))
+					&& is_simple(end, "set", Some("+a"))
+					&& self.builtin(c.key(start.id()))
+					&& self.builtin(c.key(loader.id()))
+					&& self.builtin(c.key(end.id()))
+					&& let CommandKind::Simple(simple) = loader.kind()
+				{
+					let path = simple
+						.words()
+						.iter()
+						.skip(1)
+						.map(|w| self.words(c).word(w))
+						.collect::<Vec<_>>()
+						.join(", ");
+					let text = format!("load_env({path}) exports all");
+					let mut seg = self.segment(c, loader.id(), loader.span(), text, "fn badge", true);
+					seg.expanded = Some(format!(
+						"{}\n{}\n{}",
+						c.text(start.span()),
+						c.text(loader.span()),
+						c.text(end.span())
+					));
+					self.emit(c, loader, depth, "stmt", vec![seg], Some(c.key(loader.id())));
+					i += 3;
+					return None;
+				}
+				let background = matches!(item.sep(), Sep::Amp | Sep::Disown);
+				self.and_or(item.and_or(), c, depth, background, after.take());
+				i += 1;
+				None
+			},
+			_ => Some(()),
+		});
 	}
 
 	/// Draws one chain. `after` is the operator of an earlier chain this one
@@ -1126,7 +1146,7 @@ impl<S: VizSource> Printer<'_, S> {
 			}
 			lead.extend(self.pipeline(first, c));
 			let mut rows = vec![(first, depth + u32::from(after.is_some()), lead)];
-			for (index, &(op, p)) in rest.iter().enumerate() {
+			rest.iter().enumerate().for_each(|(index, &(op, p))| {
 				let lone = p.stages().one();
 				if self.options.layers.idioms
 					&& index + 1 == rest.len()
@@ -1152,19 +1172,19 @@ impl<S: VizSource> Printer<'_, S> {
 					segments.extend(self.pipeline(p, c));
 					rows.push((p, depth + 1, segments));
 				}
-			}
-			for (p, depth, segments) in rows {
+			});
+			IntoIterator::into_iter(rows).for_each(|(p, depth, segments)| {
 				let head = p.stages().first().expect("pipeline stage");
 				self.emit(c, head, depth, "stmt", segments, None);
 				self.documents(p, c, depth);
-			}
+			});
 		} else {
-			for (pi, p) in a.pipelines().iter().enumerate() {
+			a.pipelines().iter().enumerate().for_each(|(pi, p)| {
 				// The operator this pipeline follows, within the chain or before
 				// it.
 				let op = if pi > 0 { Some(rest[pi - 1].0) } else { after };
 				let mut prev_stderr = false;
-				for (si, stage) in p.stages().iter().enumerate() {
+				p.stages().iter().enumerate().for_each(|(si, stage)| {
 					let start = self.rows.len();
 					self.command(stage, c, depth + u32::from(op.is_some() || si > 0), background);
 					let link = if si > 0 {
@@ -1186,8 +1206,8 @@ impl<S: VizSource> Printer<'_, S> {
 							row.segments.insert(0, segment);
 						}
 					}
-				}
-			}
+				});
+			});
 		}
 	}
 
@@ -1201,7 +1221,7 @@ impl<S: VizSource> Printer<'_, S> {
 		}
 		let stages = p.stages();
 		let mut prev_stderr = false;
-		for (i, cmd) in stages.iter().enumerate() {
+		stages.iter().enumerate().for_each(|(i, cmd)| {
 			let pipe_stderr = std::mem::replace(&mut prev_stderr, cmd.pipe_stderr());
 			let fold = self.options.layers.idioms
 				&& self
@@ -1234,7 +1254,7 @@ impl<S: VizSource> Printer<'_, S> {
 					seg.expanded = Some(format!("| {}", c.text(cmd.span())));
 					out.push(seg);
 				}
-				continue;
+				return;
 			}
 			if i > 0 {
 				out.push(self.segment(
@@ -1247,7 +1267,7 @@ impl<S: VizSource> Printer<'_, S> {
 				));
 			}
 			out.extend(self.inline_command(cmd, c));
-		}
+		});
 		out
 	}
 
@@ -1280,7 +1300,7 @@ impl<S: VizSource> Printer<'_, S> {
 		let expanded = self.options.expanded_nodes.contains(&c.key(id));
 		let idioms = self.options.layers.idioms && !expanded;
 		if words.is_empty() {
-			for (i, a) in s.assigns().iter().enumerate() {
+			s.assigns().iter().enumerate().for_each(|(i, a)| {
 				if i > 0 {
 					out.push(self.segment(c, id, span, ", ", "op", true));
 				}
@@ -1288,7 +1308,7 @@ impl<S: VizSource> Printer<'_, S> {
 					self.segment(c, id, a.span(), self.words(c).assignment(a), "var def", true);
 				segment.node = Some(c.key(a.id()));
 				out.push(segment);
-			}
+			});
 			out.extend(self.redirections(cmd, Some(s), c));
 			return out;
 		}
@@ -1355,21 +1375,21 @@ impl<S: VizSource> Printer<'_, S> {
 		if builtin && matches!(name.as_str(), "echo" | "printf") {
 			out.push(self.segment(c, id, span, "print(", "fn", true));
 			let mut first = true;
-			for (i, w) in words.iter().enumerate().skip(1) {
+			words.iter().enumerate().skip(1).for_each(|(i, w)| {
 				if i == 1
 					&& literal(w).is_some_and(|v| {
 						v.len() > 1
 							&& v.starts_with('-')
 							&& v[1..].chars().all(|ch| matches!(ch, 'n' | 'e' | 'E'))
 					}) {
-					continue;
+					return;
 				}
 				if !first {
 					out.push(self.segment(c, id, span, ", ", "op", true));
 				}
 				first = false;
 				out.extend(self.word_segments(w, c, "str"));
-			}
+			});
 			out.push(self.segment(c, id, span, ")", "op", true));
 		} else if builtin && matches!(name.as_str(), "[" | "test") {
 			// A bare `[` (one word) yields the empty range 1..0; `take`/`skip`
@@ -1400,12 +1420,12 @@ impl<S: VizSource> Printer<'_, S> {
 				"fn",
 				true,
 			));
-			for (i, w) in words.iter().enumerate().skip(1) {
+			words.iter().enumerate().skip(1).for_each(|(i, w)| {
 				if i > 1 {
 					out.push(self.segment(c, id, span, ", ", "op", true));
 				}
 				out.extend(self.word_segments(w, c, "str"));
-			}
+			});
 			out.push(self.segment(c, id, span, ")", "op", true));
 		} else {
 			let start = if idioms
@@ -1434,7 +1454,7 @@ impl<S: VizSource> Printer<'_, S> {
 			} else {
 				0
 			};
-			for (i, w) in words.iter().enumerate().skip(start) {
+			words.iter().enumerate().skip(start).for_each(|(i, w)| {
 				if i > start {
 					out.push(self.segment(c, id, span, " ", "", true));
 				}
@@ -1474,7 +1494,7 @@ impl<S: VizSource> Printer<'_, S> {
 				} else {
 					out.extend(self.literal_segments(w, c, if i == start { "cmd" } else { "str" }));
 				}
-			}
+			});
 		}
 		out.extend(self.redirections(cmd, Some(s), c));
 		out
@@ -1578,7 +1598,7 @@ impl<S: VizSource> Printer<'_, S> {
 		c: &Context<'_>,
 	) -> Vec<Segment> {
 		let mut out = Vec::new();
-		for redir in cmd.redirs() {
+		IntoIterator::into_iter(cmd.redirs()).for_each(|redir| {
 			let (op, fd) = (redir.op(), redir.fd());
 			let mut style = if self.options.layers.idioms {
 				"redir badge"
@@ -1633,7 +1653,7 @@ impl<S: VizSource> Printer<'_, S> {
 				},
 			};
 			out.push(self.segment(c, cmd.id(), redir.span(), text, style, true));
-		}
+		});
 		out
 	}
 
@@ -1672,14 +1692,14 @@ impl<S: VizSource> Printer<'_, S> {
 		match kind {
 			CommandKind::If(v) => {
 				let arms = v.arms().len();
-				for (i, arm) in v.arms().enumerate() {
+				IntoIterator::into_iter(v.arms().enumerate()).for_each(|(i, arm)| {
 					let mut seg = head(self, (if i == 0 { "if " } else { "elif " }).into(), "kw");
 					seg.extend(self.inline_list(arm.cond, c));
 					seg.push(self.segment(c, id, span, ":", "op", false));
 					self.emit(c, cmd, depth, "head", seg, guard_key(arm.cond, c));
 					self.condition_meta(arm.cond, c, false, (arms == 1).then_some(key));
 					self.list(arm.body, c, depth + 1);
-				}
+				});
 				if let Some(body) = v.else_body() {
 					let seg = head(self, "else:".into(), "kw");
 					self.emit(c, cmd, depth, "mid", seg, None);
@@ -1764,7 +1784,7 @@ impl<S: VizSource> Printer<'_, S> {
 			CommandKind::Case(v) => {
 				let seg = head(self, format!("match {}:", self.words(c).word(v.word())), "kw");
 				self.emit(c, cmd, depth, "head", seg, None);
-				for arm in v.arms() {
+				IntoIterator::into_iter(v.arms()).for_each(|arm| {
 					let patterns = arm
 						.patterns()
 						.iter()
@@ -1784,7 +1804,7 @@ impl<S: VizSource> Printer<'_, S> {
 						let seg = head(self, text.into(), "kw");
 						self.emit(c, cmd, depth + 2, "tail", seg, None);
 					}
-				}
+				});
 			},
 			CommandKind::FuncDef(v) => {
 				let name = String::from_utf8_lossy(v.name());
@@ -1904,10 +1924,10 @@ impl<S: VizSource> Printer<'_, S> {
 		match command.kind() {
 			CommandKind::Brace(list) | CommandKind::Subshell(list) => self.list(list, context, depth),
 			CommandKind::If(branch) => {
-				for arm in branch.arms() {
+				IntoIterator::into_iter(branch.arms()).for_each(|arm| {
 					self.list(arm.cond, context, depth);
 					self.list(arm.body, context, depth);
-				}
+				});
 				if let Some(body) = branch.else_body() {
 					self.list(body, context, depth);
 				}
@@ -1921,9 +1941,9 @@ impl<S: VizSource> Printer<'_, S> {
 			},
 			CommandKind::ArithFor(loop_) => self.list(loop_.body(), context, depth),
 			CommandKind::Case(case) => {
-				for arm in case.arms() {
+				IntoIterator::into_iter(case.arms()).for_each(|arm| {
 					self.list(arm.body(), context, depth);
-				}
+				});
 			},
 			CommandKind::FuncDef(function) => self.command(function.body(), context, depth, false),
 			CommandKind::Coproc(coproc) => self.command(coproc.body(), context, depth, false),
@@ -1989,12 +2009,16 @@ impl<S: VizSource> Printer<'_, S> {
 			words.len()
 		};
 		let mut segments = vec![self.segment(c, id, span, "[", "op", false)];
-		for (index, word) in words.iter().take(count).enumerate() {
-			if index > 0 {
-				segments.push(self.segment(c, id, span, ", ", "op", false));
-			}
-			segments.extend(self.word_segments(word, c, "str"));
-		}
+		words
+			.iter()
+			.take(count)
+			.enumerate()
+			.for_each(|(index, word)| {
+				if index > 0 {
+					segments.push(self.segment(c, id, span, ", ", "op", false));
+				}
+				segments.extend(self.word_segments(word, c, "str"));
+			});
 		if count < words.len() {
 			segments.push(self.segment(c, id, span, ", ", "op", false));
 			let mut more =
@@ -2047,7 +2071,7 @@ impl<S: VizSource> Printer<'_, S> {
 		};
 		let and_or = item.and_or();
 		let mut status = pipeline_status(and_or.first());
-		for (op, pipeline) in and_or.rest() {
+		IntoIterator::into_iter(and_or.rest()).for_each(|(op, pipeline)| {
 			status = match status {
 				Some(status)
 					if (op == AndOrOp::And && status == 0) || (op == AndOrOp::Or && status != 0) =>
@@ -2056,7 +2080,7 @@ impl<S: VizSource> Printer<'_, S> {
 				},
 				other => other,
 			};
-		}
+		});
 		let condition = c.key(and_or.id());
 		let recorded = self.runtime.branch(condition);
 		let condition_status = self.runtime.branch_status(condition);
@@ -2108,13 +2132,13 @@ impl<S: VizSource> Printer<'_, S> {
 
 	fn inline_list(&self, list: List<'_>, c: &Context<'_>) -> Vec<Segment> {
 		let mut out = Vec::new();
-		for (i, item) in list.items().iter().enumerate() {
+		list.items().iter().enumerate().for_each(|(i, item)| {
 			let and_or = item.and_or();
 			if i > 0 {
 				out.push(self.segment(c, and_or.id(), and_or.span(), "; ", "op", false));
 			}
 			out.extend(self.pipeline(and_or.first(), c));
-			for (op, p) in and_or.rest() {
+			IntoIterator::into_iter(and_or.rest()).for_each(|(op, p)| {
 				out.push(self.segment(
 					c,
 					and_or.id(),
@@ -2124,8 +2148,8 @@ impl<S: VizSource> Printer<'_, S> {
 					false,
 				));
 				out.extend(self.pipeline(p, c));
-			}
-		}
+			});
+		});
 		out
 	}
 
@@ -2137,13 +2161,13 @@ impl<S: VizSource> Printer<'_, S> {
 		let text = String::from_utf8_lossy(bytes);
 		let count = text.split('\n').count();
 		let map = script_utf16(self.source);
-		for (i, line) in text.split('\n').enumerate() {
+		let _ = text.split('\n').enumerate().try_for_each(|(i, line)| {
 			if i + 1 == count && line.is_empty() {
-				break;
+				return std::ops::ControlFlow::Break(());
 			}
 			if i == 0 && at > 0 && line.is_empty() {
 				offset += 1;
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
 			let lo = *map.get(offset as usize).unwrap_or(&0);
 			let hi = lo + line.encode_utf16().count() as u32;
@@ -2169,7 +2193,8 @@ impl<S: VizSource> Printer<'_, S> {
 				..Row::default()
 			});
 			offset += line.len() as u32 + 1;
-		}
+			std::ops::ControlFlow::Continue(())
+		});
 	}
 
 	/// Whether rows of `id`'s command run now: besides its own words, the
@@ -2229,13 +2254,13 @@ impl<S: VizSource> Printer<'_, S> {
 			return;
 		};
 		self.frame(first, depth, "read at runtime · not in the command text", range, None);
-		for &index in units {
+		IntoIterator::into_iter(units).for_each(|&index| {
 			self.children.insert(index);
 			let Some(unit) = self.source.unit(index as usize) else {
-				continue;
+				return;
 			};
 			let Some(syntax) = unit.syntax else {
-				continue;
+				return;
 			};
 			let context = Context {
 				unit:     unit.index,
@@ -2248,7 +2273,7 @@ impl<S: VizSource> Printer<'_, S> {
 				analysis: self.analysis,
 			};
 			self.tree(&syntax.tree, &context, depth);
-		}
+		});
 		self.close_frame(first, depth, range, None);
 	}
 
@@ -2342,11 +2367,11 @@ impl<S: VizSource> Printer<'_, S> {
 	}
 
 	fn documents(&mut self, p: Pipeline<'_>, c: &Context<'_>, depth: u32) {
-		for stage in p.stages() {
+		IntoIterator::into_iter(p.stages()).for_each(|stage| {
 			if let CommandKind::Simple(s) = stage.kind() {
 				self.command_documents(stage, Some(s), c, depth);
 			}
-		}
+		});
 	}
 
 	fn command_documents(
@@ -2358,10 +2383,10 @@ impl<S: VizSource> Printer<'_, S> {
 	) {
 		if let Some(s) = s {
 			let words = literal_words(s);
-			for (i, w) in s.words().iter().enumerate() {
+			s.words().iter().enumerate().for_each(|(i, w)| {
 				if self.options.layers.unwrap && self.nested(cmd, s, w, i, c) {
 					self.nested_document(cmd, w, c, depth);
-					continue;
+					return;
 				}
 				if self.options.layers.unwrap
 					&& let (Some(language), Some(value)) =
@@ -2381,7 +2406,7 @@ impl<S: VizSource> Printer<'_, S> {
 						None,
 					);
 				}
-			}
+			});
 		}
 		let doc_spans = {
 			let mut cache = self.source.cache().inner.lock();
@@ -2392,7 +2417,7 @@ impl<S: VizSource> Printer<'_, S> {
 					.or_insert_with(|| Arc::new(source::heredoc_spans(&c.map, c.bytes, cmd.redirs()))),
 			)
 		};
-		for (index, redir) in cmd.redirs().iter().enumerate() {
+		cmd.redirs().iter().enumerate().for_each(|(index, redir)| {
 			if let RedirTarget::HereDoc(doc) = redir.target() {
 				let body = String::from_utf8_lossy(doc.text());
 				let doc_span = doc_spans.get(index).copied().flatten();
@@ -2419,7 +2444,7 @@ impl<S: VizSource> Printer<'_, S> {
 					self.document(&original, "text", c, cmd.id(), span, depth + 1, None);
 				}
 			}
-		}
+		});
 		if c.source == 0
 			&& let Some(units) = self.analysis.scripts.get(&c.key(cmd.id()))
 		{
@@ -2458,7 +2483,7 @@ impl<S: VizSource> Printer<'_, S> {
 			});
 			self.serial += 1;
 		}
-		for line in text.split('\n') {
+		text.split('\n').for_each(|line| {
 			self.rows.push(Row {
 				id: format!("doc-{}-{}", c.key(id), self.serial),
 				depth,
@@ -2470,7 +2495,7 @@ impl<S: VizSource> Printer<'_, S> {
 				..Row::default()
 			});
 			self.serial += 1;
-		}
+		});
 	}
 
 	fn pending_mapped(&mut self, bytes: &[u8], at: u32, map: &SourceMap, depth: u32) {
@@ -2480,13 +2505,13 @@ impl<S: VizSource> Printer<'_, S> {
 		let text = String::from_utf8_lossy(bytes);
 		let mut offset = at;
 		let count = text.split('\n').count();
-		for (i, line) in text.split('\n').enumerate() {
+		let _ = text.split('\n').enumerate().try_for_each(|(i, line)| {
 			if i + 1 == count && line.is_empty() {
-				break;
+				return std::ops::ControlFlow::Break(());
 			}
 			if i == 0 && at > 0 && line.is_empty() {
 				offset += 1;
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
 			let range = map.range(Span::new(offset, offset + line.len() as u32));
 			self.rows.push(Row {
@@ -2512,7 +2537,8 @@ impl<S: VizSource> Printer<'_, S> {
 			});
 			self.serial += 1;
 			offset += line.len() as u32 + 1;
-		}
+			std::ops::ControlFlow::Continue(())
+		});
 	}
 
 	fn nested_document(&mut self, command: Command<'_>, w: Word<'_>, c: &Context<'_>, depth: u32) {
@@ -2544,23 +2570,27 @@ impl<S: VizSource> Printer<'_, S> {
 			let active = self.running(c, command.id());
 			self.frame(c.unit, depth + 1, title, range, active);
 			let map = nested.map.clone();
-			for ((tree, root), id) in nested.commands.iter().zip(&nested.ids) {
-				let context = Context {
-					unit:     c.unit,
-					source:   *id,
-					bytes:    nested.body.as_bytes(),
-					map:      map.clone(),
-					untraced: Some(if nested.remote {
-						"\nremote/untraced: no per-command remote outcomes"
-					} else {
-						"\nexternal/untraced: no per-command inner outcomes"
-					}),
-					runner:   c.runner_of(command.id()),
-					origin:   Some(nested.origin.clone()),
-					analysis: &nested.analysis,
-				};
-				self.list(List::at(tree, *root), &context, depth + 1);
-			}
+			nested
+				.commands
+				.iter()
+				.zip(&nested.ids)
+				.for_each(|((tree, root), id)| {
+					let context = Context {
+						unit:     c.unit,
+						source:   *id,
+						bytes:    nested.body.as_bytes(),
+						map:      map.clone(),
+						untraced: Some(if nested.remote {
+							"\nremote/untraced: no per-command remote outcomes"
+						} else {
+							"\nexternal/untraced: no per-command inner outcomes"
+						}),
+						runner:   c.runner_of(command.id()),
+						origin:   Some(nested.origin.clone()),
+						analysis: &nested.analysis,
+					};
+					self.list(List::at(tree, *root), &context, depth + 1);
+				});
 			self.close_frame(c.unit, depth + 1, range, active);
 			return;
 		}
@@ -2584,7 +2614,7 @@ impl<S: VizSource> Printer<'_, S> {
 			.as_ref()
 			.and_then(|body| c.map.nested(w.span(), c.bytes, body.as_bytes(), 0));
 		let mut cursor = 0usize;
-		for unit in children {
+		IntoIterator::into_iter(children).for_each(|unit| {
 			self.children.insert(unit.index);
 			if let Some(syntax) = unit.syntax {
 				let start = syntax.offset as usize;
@@ -2607,7 +2637,7 @@ impl<S: VizSource> Printer<'_, S> {
 				self.tree(&syntax.tree, &context, depth + 1);
 				cursor = cursor.max(start + unit.source.len());
 			}
-		}
+		});
 		if let (Some(body), Some(map)) = (&body, &body_map)
 			&& cursor < body.len()
 		{
@@ -2681,19 +2711,20 @@ fn parse_commands(text: &[u8], from: Pos) -> Parsed {
 	let mut parser = Parser::new(text, Features::NONE, NO_ALIASES).with_pos(from);
 	let mut commands = Vec::new();
 	let mut spans = Vec::new();
-	loop {
+	let (rest, error) = omp_continuum::unfold(|| {
 		let rest = parser.pos();
 		let error = match parser.next_command() {
 			Some(Ok(command)) => {
 				spans.push(command.span);
 				commands.push((command.tree, command.root.index()));
-				continue;
+				return None;
 			},
 			Some(Err(error)) => Some(error.kind),
 			None => None,
 		};
-		return Parsed { commands, spans, rest, error };
-	}
+		Some((rest, error))
+	});
+	Parsed { commands, spans, rest, error }
 }
 
 /// A streamed tail parsed as it will most likely continue.
@@ -2749,7 +2780,7 @@ impl Budget {
 /// the command.
 fn unfinished_end(text: &[u8]) -> usize {
 	let mut end = text.len();
-	loop {
+	omp_continuum::unfold(|| {
 		let blanks = text[..end]
 			.iter()
 			.rev()
@@ -2760,13 +2791,14 @@ fn unfinished_end(text: &[u8]) -> usize {
 		let at = match text[..end - blanks].strip_suffix(b"\n") {
 			Some(line) => line.len(),
 			None if blanks == 0 => end,
-			None => break,
+			None => return Some(()),
 		};
 		if !escaped(&text[..at]) {
-			break;
+			return Some(());
 		}
 		end = at - 1;
-	}
+		None
+	});
 	if end == text.len()
 		&& let [.., before, b'&'] = text
 		&& !matches!(before, b'&' | b'>' | b'<' | b'|' | b';')
@@ -2950,14 +2982,21 @@ fn close(
 	let mut spans = Vec::new();
 	let mut last: Option<(usize, &[u8], Appended)> = None;
 	let mut document = false;
-	for _ in 0..=MAX_CLOSERS {
+	omp_continuum::try_each(0..=MAX_CLOSERS, |_| -> Option<std::ops::ControlFlow<Repair>> {
 		budget.spend()?;
 		let tail = parse_commands(&text, from);
 		commands.extend(tail.commands);
 		spans.extend(tail.spans);
 		from = tail.rest;
 		let (awaited, appended): (&[u8], Appended) = match tail.error {
-			None => return Some(Repair { text: text.into(), kept, commands, spans }),
+			None => {
+				return Some(std::ops::ControlFlow::Break(Repair {
+					text: std::mem::take(&mut text).into(),
+					kept,
+					commands: std::mem::take(&mut commands),
+					spans: std::mem::take(&mut spans),
+				}));
+			},
 			Some(ParseErrorKind::Unmatched(close)) if quotes => {
 				// Awaited again right after it was appended, the closer may
 				// have been read as a line of a heredoc still open: end that
@@ -3013,14 +3052,20 @@ fn close(
 				let rest = close_substitution(&text[..at], kept, from, fill, true, budget)?;
 				commands.extend(rest.commands);
 				spans.extend(rest.spans);
-				return Some(Repair { text: rest.text, kept: rest.kept, commands, spans });
+				return Some(std::ops::ControlFlow::Break(Repair {
+					text:     rest.text,
+					kept:     rest.kept,
+					commands: std::mem::take(&mut commands),
+					spans:    std::mem::take(&mut spans),
+				}));
 			},
 			Some(_) => return None,
 		};
 		last = Some((text.len(), awaited, appended));
 		text.extend_from_slice(awaited);
-	}
-	None
+		Some(std::ops::ControlFlow::Continue(()))
+	})
+	.and_then(std::ops::ControlFlow::break_value)
 }
 
 /// `$(` bodies [`close_substitution`] tries.
@@ -3049,14 +3094,19 @@ fn close_substitution(
 		.map(|(at, _)| at + 2)
 		.rev();
 	let mut starts: Vec<usize> = Vec::with_capacity(MAX_SUBSTITUTIONS);
-	for start in open_substitutions(text).into_iter().rev().chain(positional) {
-		if start >= from.offset as usize && !starts.contains(&start) {
-			starts.push(start);
-		}
-		if starts.len() == MAX_SUBSTITUTIONS {
-			break;
-		}
-	}
+	let _ = open_substitutions(text)
+		.into_iter()
+		.rev()
+		.chain(positional)
+		.try_for_each(|start| {
+			if start >= from.offset as usize && !starts.contains(&start) {
+				starts.push(start);
+			}
+			if starts.len() == MAX_SUBSTITUTIONS {
+				return std::ops::ControlFlow::Break(());
+			}
+			std::ops::ControlFlow::Continue(())
+		});
 	budget.nested(|| {
 		starts.into_iter().find_map(|start| {
 			let body = &text[start..];
@@ -3095,12 +3145,15 @@ fn open_substitutions(text: &[u8]) -> Vec<usize> {
 	let mut open: Vec<(Option<usize>, bool)> = Vec::new();
 	let mut double = false;
 	let mut at = 0;
-	while at < text.len() {
+	omp_continuum::unfold(|| {
+		if at >= text.len() {
+			return Some(());
+		}
 		match text[at] {
 			b'\\' => at += 1,
 			b'\'' if !double => match text[at + 1..].iter().position(|&byte| byte == b'\'') {
 				Some(len) => at += len + 1,
-				None => break,
+				None => return Some(()),
 			},
 			b'"' => double = !double,
 			b'#'
@@ -3109,7 +3162,7 @@ fn open_substitutions(text: &[u8]) -> Vec<usize> {
 			{
 				match text[at..].iter().position(|&byte| byte == b'\n') {
 					Some(len) => at += len,
-					None => break,
+					None => return Some(()),
 				}
 			},
 			b'$' if text.get(at + 1) == Some(&b'(') => {
@@ -3127,7 +3180,8 @@ fn open_substitutions(text: &[u8]) -> Vec<usize> {
 			_ => {},
 		}
 		at += 1;
-	}
+		None
+	});
 	open.into_iter().filter_map(|(body, _)| body).collect()
 }
 
@@ -3227,18 +3281,23 @@ fn parsed_head(text: &[u8], from: Pos, fill: bool, budget: &Budget) -> Option<Re
 			matches!(byte, b';' | b'&' | b'|' | b'\n')
 				&& (at == 0 || !matches!(text[at - 1], b';' | b'&' | b'|' | b'<' | b'>'))
 		});
-	for (at, &byte) in cuts.rev().take(MAX_HEAD_CUTS) {
-		// A lone `&` backgrounds the head and a `;` ends it: both stay with it.
-		let lone =
-			matches!(byte, b';' | b'&') && !matches!(text.get(at + 1), Some(b'&' | b'>' | b';'));
-		let end = if lone { at + 1 } else { at };
-		// A cut inside quotes or `$(` leaves the head unterminated: it does
-		// not parse.
-		if let Some(head) = close(text[..end].to_vec(), end, from, false, fill, budget)
-			&& !head.commands.is_empty()
-		{
-			return Some(head);
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(cuts.rev().take(MAX_HEAD_CUTS)).try_for_each(|(at, &byte)| {
+			// A lone `&` backgrounds the head and a `;` ends it: both stay with
+			// it.
+			let lone =
+				matches!(byte, b';' | b'&') && !matches!(text.get(at + 1), Some(b'&' | b'>' | b';'));
+			let end = if lone { at + 1 } else { at };
+			// A cut inside quotes or `$(` leaves the head unterminated: it does
+			// not parse.
+			if let Some(head) = close(text[..end].to_vec(), end, from, false, fill, budget)
+				&& !head.commands.is_empty()
+			{
+				return std::ops::ControlFlow::Break(Some(head));
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	None
 }
@@ -3266,14 +3325,12 @@ fn open_arithmetic(text: &[u8]) -> Option<(usize, &'static [u8])> {
 		return Some((start, b""));
 	}
 	let (mut depth, mut closed) = (0, 0);
-	for &byte in &text[open..cut] {
-		match byte {
-			b'(' => depth += 1,
-			b')' if depth > 0 => depth -= 1,
-			b')' => closed += 1,
-			_ => {},
-		}
-	}
+	IntoIterator::into_iter(&text[open..cut]).for_each(|&byte| match byte {
+		b'(' => depth += 1,
+		b')' if depth > 0 => depth -= 1,
+		b')' => closed += 1,
+		_ => {},
+	});
 	if closed >= 2 {
 		return None;
 	}
@@ -3641,23 +3698,23 @@ fn append_observation(detail: &mut Option<String>, o: &super::runtime::Observati
 	}
 	if !o.argv.is_empty() {
 		text.push_str("\nargv: ");
-		for (index, argument) in o.argv.iter().enumerate() {
+		o.argv.iter().enumerate().for_each(|(index, argument)| {
 			if index > 0 {
 				text.push(' ');
 			}
 			text.push_str(&String::from_utf8_lossy(argument.as_slice()));
-		}
+		});
 	}
 	if !o.env.is_empty() {
 		text.push_str("\nenv: ");
-		for (index, (name, value)) in o.env.iter().enumerate() {
+		o.env.iter().enumerate().for_each(|(index, (name, value))| {
 			if index > 0 {
 				text.push(' ');
 			}
 			text.push_str(&String::from_utf8_lossy(name.as_slice()));
 			text.push('=');
 			text.push_str(&String::from_utf8_lossy(value.as_slice()));
-		}
+		});
 	}
 	if let Some(pid) = o.pid {
 		text.push_str("\npid: ");

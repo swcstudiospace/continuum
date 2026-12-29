@@ -361,9 +361,9 @@ impl<'a> Run<'a> {
 		self.parsfound = 0;
 		self.input = start;
 		self.exactpos = None;
-		for s in &mut self.sync {
+		IntoIterator::into_iter(&mut self.sync).for_each(|s| {
 			s.clear();
-		}
+		});
 		self.count.fill((0, usize::MAX));
 		let ok = self.patmatch(1);
 		if let Some(a) = approx {
@@ -408,16 +408,21 @@ impl<'a> Run<'a> {
 		}
 		if prog.npar > 0 && !prog.flags.contains(PatFlags::PURES) {
 			let mut groups = Groups { len: prog.npar, spans: [None; NSUBEXP] };
-			for (i, slot) in groups.spans.iter_mut().take(prog.npar as usize).enumerate() {
-				if self.parsfound & (1 << i) != 0 {
-					let e = if self.parsfound & (1 << (i + 16)) != 0 {
-						self.endp[i]
-					} else {
-						self.beginp[i]
-					};
-					*slot = Some(span(self.beginp[i], e));
-				}
-			}
+			groups
+				.spans
+				.iter_mut()
+				.take(prog.npar as usize)
+				.enumerate()
+				.for_each(|(i, slot)| {
+					if self.parsfound & (1 << i) != 0 {
+						let e = if self.parsfound & (1 << (i + 16)) != 0 {
+							self.endp[i]
+						} else {
+							self.beginp[i]
+						};
+						*slot = Some(span(self.beginp[i], e));
+					}
+				});
 			caps.groups = Some(groups);
 		}
 	}
@@ -448,7 +453,10 @@ impl<'a> Run<'a> {
 		let buf = self.buf;
 		let mut scan = start_node;
 		let mut fail = false;
-		while scan != 0 {
+		omp_continuum::unfold(|| {
+			if scan == 0 {
+				return Some(false);
+			}
 			let mut next = prog.next(scan);
 			let op = prog.op(scan);
 			if !self.globdots
@@ -457,7 +465,7 @@ impl<'a> Run<'a> {
 				&& self.input < self.inend
 				&& at(buf, self.input) == b'.'
 			{
-				return false;
+				return Some(false);
 			}
 			match op {
 				P_ANY => {
@@ -483,7 +491,7 @@ impl<'a> Run<'a> {
 				},
 				P_NUMRNG | P_NUMFROM | P_NUMTO | P_NUMANY => {
 					if self.numeric(scan, next) {
-						return true;
+						return Some(true);
 					}
 					fail = true;
 				},
@@ -492,7 +500,7 @@ impl<'a> Run<'a> {
 					let no = (o - P_OPEN) as usize;
 					let save = self.input;
 					if !self.patmatch(next) {
-						return false;
+						return Some(false);
 					}
 					// Don't overwrite what a later invocation of the same
 					// parentheses has set.
@@ -500,19 +508,19 @@ impl<'a> Run<'a> {
 						self.beginp[no - 1] = save;
 						self.parsfound |= 1 << (no - 1);
 					}
-					return true;
+					return Some(true);
 				},
 				o if (P_CLOSE..=P_CLOSE + 9).contains(&o) => {
 					let no = (o - P_CLOSE) as usize;
 					let save = self.input;
 					if !self.patmatch(next) {
-						return false;
+						return Some(false);
 					}
 					if no > 0 && self.parsfound & (1 << (no + 15)) == 0 {
 						self.endp[no - 1] = save;
 						self.parsfound |= 1 << (no + 15);
 					}
-					return true;
+					return Some(true);
 				},
 				P_EXCSYNC => {
 					// The P_EXCLUDE after this node holds the sync string.
@@ -521,7 +529,7 @@ impl<'a> Run<'a> {
 					if let Some(b) = self.sync.get_mut(slot).and_then(|v| v.get_mut(idx)) {
 						// Matched from here before: fail this time.
 						if *b != 0 && self.errsfound + 1 >= i32::from(*b) {
-							return false;
+							return Some(false);
 						}
 						*b = (self.errsfound + 1) as u8;
 					}
@@ -529,18 +537,18 @@ impl<'a> Run<'a> {
 				P_EXCEND => {
 					fail = self.input < self.inend;
 					if !fail {
-						return true;
+						return Some(true);
 					}
 				},
 				P_BRANCH | P_WBRANCH => {
 					if is_branch(prog.op(next)) {
-						return self.branch(scan, next);
+						return Some(self.branch(scan, next));
 					}
 					// No choice, avoid recursion.
 					next = scan + 1;
 				},
 				P_STAR | P_ONEHASH | P_TWOHASH => match self.star(scan, next) {
-					Flow::Done(r) => return r,
+					Flow::Done(r) => return Some(r),
 					Flow::Goto(n) => next = n,
 				},
 				P_ISSTART => {
@@ -549,12 +557,12 @@ impl<'a> Run<'a> {
 				P_ISEND => {
 					fail = self.input < self.inend || self.patflags.contains(PatFlags::NOTEND);
 				},
-				P_COUNTSTART => return self.countstart(scan),
-				P_COUNT => return self.count(scan, next),
+				P_COUNTSTART => return Some(self.countstart(scan)),
+				P_COUNT => return Some(self.count(scan, next)),
 				P_END => {
 					fail = self.input < self.inend && !self.patflags.contains(PatFlags::NOANCH);
 					if !fail {
-						return true;
+						return Some(true);
 					}
 				},
 				// P_NOTHING, P_BACK.
@@ -567,17 +575,17 @@ impl<'a> Run<'a> {
 				{
 					fail = false;
 					match self.approximate(scan, op) {
-						Some(true) => return true,
-						Some(false) => continue,
+						Some(true) => return Some(true),
+						Some(false) => return None,
 						None => {},
 					}
 				}
 				self.exactpos = None;
-				return false;
+				return Some(false);
 			}
 			scan = next;
-		}
-		false
+			None
+		})
 	}
 
 	/// The `P_EXACTLY` case of zsh `patmatch`; true for a failure, which
@@ -589,7 +597,10 @@ impl<'a> Run<'a> {
 		let (mut chrop, chrend) = self.exactpos.take().unwrap_or((0, ex.len()));
 		let mb = self.mb();
 		let mut fail = false;
-		while chrop < chrend && self.input < self.inend {
+		omp_continuum::unfold(|| {
+			if !(chrop < chrend && self.input < self.inend) {
+				return Some(());
+			}
 			let savpatinput = self.input;
 			let savchrop = chrop;
 			let (chin, badin) = charrefinc(buf, &mut self.input, self.inend, mb);
@@ -598,9 +609,10 @@ impl<'a> Run<'a> {
 				fail = true;
 				self.input = savpatinput;
 				chrop = savchrop;
-				break;
+				return Some(());
 			}
-		}
+			None
+		});
 		if chrop < chrend {
 			self.exactpos = Some((chrop, chrend));
 			fail = true;
@@ -694,21 +706,31 @@ impl<'a> Run<'a> {
 		};
 		if op == P_NUMANY {
 			// <->: any set of digits, no comparison.
-			while self.input < self.inend && buf[self.input].is_ascii_digit() {
+			omp_continuum::unfold(|| {
+				if !(self.input < self.inend && buf[self.input].is_ascii_digit()) {
+					return Some(());
+				}
 				self.input += 1;
-			}
+				None
+			});
 			let mut save = self.input;
 			let mut no = 0;
-			while self.input > start {
+			if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+				if self.input <= start {
+					return Some(std::ops::ControlFlow::Continue(()));
+				}
 				if self.patmatch(next) {
-					return true;
+					return Some(std::ops::ControlFlow::Break(true));
 				}
 				if no == 0 && stops(&*self) {
-					return false;
+					return Some(std::ops::ControlFlow::Break(false));
 				}
 				save -= 1;
 				self.input = save;
 				no += 1;
+				None
+			}) {
+				return value;
 			}
 			self.input = start;
 			return false;
@@ -721,7 +743,10 @@ impl<'a> Run<'a> {
 		};
 		let mut compend = start;
 		let mut comp: i64 = 0;
-		while self.input < self.inend && buf[self.input].is_ascii_digit() {
+		omp_continuum::unfold(|| {
+			if !(self.input < self.inend && buf[self.input].is_ascii_digit()) {
+				return Some(());
+			}
 			let digit = i64::from(buf[self.input] - b'0');
 			let out_of_range = match comp.checked_mul(10).and_then(|c| c.checked_add(digit)) {
 				Some(v) => {
@@ -734,23 +759,31 @@ impl<'a> Run<'a> {
 			compend += 1;
 			if (out_of_range || comp & (1 << 62) != 0) && op == P_NUMFROM {
 				// Too big to compare: a "from" range takes all the digits.
-				while self.input < self.inend && buf[self.input].is_ascii_digit() {
+				omp_continuum::unfold(|| {
+					if !(self.input < self.inend && buf[self.input].is_ascii_digit()) {
+						return Some(());
+					}
 					self.input += 1;
-				}
+					None
+				});
 			}
-		}
+			None
+		});
 		let mut save = self.input;
 		let mut no = 0;
-		while self.input > start {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if self.input <= start {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			// Already too small, nothing can save it.
 			if comp < from && self.input <= compend {
-				break;
+				return Some(std::ops::ControlFlow::Continue(()));
 			}
 			if (op == P_NUMFROM || comp <= to) && self.patmatch(next) {
-				return true;
+				return Some(std::ops::ControlFlow::Break(true));
 			}
 			if no == 0 && stops(&*self) {
-				return false;
+				return Some(std::ops::ControlFlow::Break(false));
 			}
 			save -= 1;
 			self.input = save;
@@ -760,6 +793,9 @@ impl<'a> Run<'a> {
 			if self.input < compend {
 				comp /= 10;
 			}
+			None
+		}) {
+			return value;
 		}
 		self.input = start;
 		false
@@ -769,20 +805,21 @@ impl<'a> Run<'a> {
 	/// try each branch in turn, including exclusions.
 	fn branch(&mut self, mut scan: usize, mut next: usize) -> bool {
 		let prog = self.prog;
-		loop {
+		omp_continuum::unfold(|| {
 			let save = self.input;
 			let savglobflags = self.globflags;
 			let saverrsfound = self.errsfound;
 			if is_exclude(prog.op(next)) {
 				if self.exclude(scan, next, save, savglobflags, saverrsfound) {
-					return true;
+					return Some(true);
 				}
-				loop {
+				omp_continuum::unfold(|| {
 					scan = prog.next(scan);
 					if scan == 0 || !is_exclude(prog.op(scan)) {
-						break;
+						return Some(());
 					}
-				}
+					None
+				});
 			} else {
 				let mut ret = true;
 				let mut pfree = usize::MAX;
@@ -817,7 +854,7 @@ impl<'a> Run<'a> {
 					v.clear();
 				}
 				if ret {
-					return true;
+					return Some(true);
 				}
 				scan = prog.next(scan);
 			}
@@ -826,9 +863,10 @@ impl<'a> Run<'a> {
 			self.errsfound = saverrsfound;
 			next = prog.next(scan);
 			if scan == 0 || !is_branch(prog.op(scan)) {
-				return false;
+				return Some(false);
 			}
-		}
+			None
+		})
 	}
 
 	/// The exclusion half of zsh's `P_BRANCH` case: match the asserted
@@ -859,11 +897,10 @@ impl<'a> Run<'a> {
 		let savparsfound = self.parsfound;
 		let mut matchpt = 0;
 		let mut matchederrs = 0;
-		let mut ret;
-		loop {
-			ret = self.patmatch(scan + 1);
+		let ret = omp_continuum::unfold(|| {
+			let mut ret = self.patmatch(scan + 1);
 			if !ret {
-				break;
+				return Some(ret);
 			}
 			let savforce = self.forceerrs;
 			let savpatflags = self.patflags;
@@ -888,7 +925,10 @@ impl<'a> Run<'a> {
 			}
 			let savpatinstart = self.instart;
 			let mut nx = prog.next(scan);
-			while nx != 0 && is_exclude(prog.op(nx)) {
+			omp_continuum::unfold(|| {
+				if !(nx != 0 && is_exclude(prog.op(nx))) {
+					return Some(());
+				}
 				self.input = save;
 				// No approximation in exclusions; other flags carry over.
 				self.globflags &= !GF_ERRS;
@@ -910,21 +950,23 @@ impl<'a> Run<'a> {
 					self.instart = savpatinstart;
 				}
 				if !ret {
-					break;
+					return Some(());
 				}
 				nx = prog.next(nx);
-			}
+				None
+			});
 			self.inend = origpatinend;
 			self.patflags = savpatflags;
 			self.globdots = savglobdots;
 			self.forceerrs = savforce;
 			if ret {
-				break;
+				return Some(ret);
 			}
 			self.input = save;
 			self.globflags = savglobflags;
 			self.errsfound = saverrsfound;
-		}
+			None
+		});
 		if let Some(sync) = self.sync.get_mut(slot) {
 			*sync = oldsync;
 		}
@@ -942,10 +984,14 @@ impl<'a> Run<'a> {
 		let buf = self.buf;
 		if prog.op(scan) == P_STAR {
 			// Chains of *'s are one *.
-			while prog.op(next) == P_STAR {
+			omp_continuum::unfold(|| {
+				if prog.op(next) != P_STAR {
+					return Some(());
+				}
 				scan = next;
 				next = prog.next(scan);
-			}
+				None
+			});
 		}
 		let op = prog.op(scan);
 		let start = self.input;
@@ -953,10 +999,14 @@ impl<'a> Run<'a> {
 		let mut no: usize;
 		if op == P_STAR {
 			no = 0;
-			while self.input < self.inend {
+			omp_continuum::unfold(|| {
+				if self.input >= self.inend {
+					return Some(());
+				}
 				self.input = charnext(buf, self.input, self.inend, mb);
 				no += 1;
-			}
+				None
+			});
 			if prog.op(next) == P_END {
 				return Flow::Done(true);
 			}
@@ -1004,26 +1054,27 @@ impl<'a> Run<'a> {
 		// The position being tried (zsh `lastcharstart`): a failed attempt
 		// leaves the input anywhere.
 		let mut pos = self.input;
-		if no >= min {
-			loop {
-				let try_here = nextch.is_none_or(|nc| {
-					self.input < self.inend
-						&& self.charmatch(charref(buf, self.input, self.inend, mb).0, nc)
-				});
-				if try_here && self.patmatch(next) {
-					return Flow::Done(true);
-				}
-				if no <= min {
-					break;
-				}
-				no -= 1;
-				pos = charprev(buf, start, pos, self.inend, mb);
-				self.input = pos;
-				self.globflags = savglobflags;
-				self.errsfound = saverrsfound;
-			}
-		}
-		Flow::Done(false)
+		Flow::Done(
+			no >= min
+				&& omp_continuum::unfold(|| {
+					let try_here = nextch.is_none_or(|nc| {
+						self.input < self.inend
+							&& self.charmatch(charref(buf, self.input, self.inend, mb).0, nc)
+					});
+					if try_here && self.patmatch(next) {
+						return Some(true);
+					}
+					if no <= min {
+						return Some(false);
+					}
+					no -= 1;
+					pos = charprev(buf, start, pos, self.inend, mb);
+					self.input = pos;
+					self.globflags = savglobflags;
+					self.errsfound = saverrsfound;
+					None
+				}),
+		)
 	}
 
 	/// zsh `patrepeat`: match the simple operand `p` (a character or a set)
@@ -1038,21 +1089,30 @@ impl<'a> Run<'a> {
 			P_EXACTLY => {
 				let ex = prog.exact(p);
 				let tch = charref(ex, 0, ex.len(), mb).0;
-				while scan < self.inend && self.charmatch(charref(buf, scan, self.inend, mb).0, tch) {
-					count += 1;
-					scan = charnext(buf, scan, self.inend, mb);
-				}
-			},
-			op @ (P_ANYOF | P_ANYBUT) => {
-				let set = prog.set(p);
-				while scan < self.inend {
-					let (cr, zmb) = charref(buf, scan, self.inend, mb);
-					if class::matchrange(set, cr, zmb, mb, self.env) != (op == P_ANYOF) {
-						break;
+				omp_continuum::unfold(|| {
+					if !(scan < self.inend && self.charmatch(charref(buf, scan, self.inend, mb).0, tch))
+					{
+						return Some(());
 					}
 					count += 1;
 					scan = charnext(buf, scan, self.inend, mb);
-				}
+					None
+				});
+			},
+			op @ (P_ANYOF | P_ANYBUT) => {
+				let set = prog.set(p);
+				omp_continuum::unfold(|| {
+					if scan >= self.inend {
+						return Some(());
+					}
+					let (cr, zmb) = charref(buf, scan, self.inend, mb);
+					if class::matchrange(set, cr, zmb, mb, self.env) != (op == P_ANYOF) {
+						return Some(());
+					}
+					count += 1;
+					scan = charnext(buf, scan, self.inend, mb);
+					None
+				});
 			},
 			_ => {},
 		}

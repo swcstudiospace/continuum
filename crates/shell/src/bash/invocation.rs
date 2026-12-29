@@ -369,46 +369,66 @@ impl ShellArgs {
 		// `parse_long_options`: `--name` and `-name` (a long name after one
 		// dash counts too); an unknown `--name` is an error, an unknown
 		// `-x` starts the letters.
-		while let Some(arg) = argv.get(i) {
-			if arg.first() != Some(&b'-') {
-				break;
-			}
-			let long = arg.len() > 2 && arg[1] == b'-';
-			let name = if long { &arg[2..] } else { &arg[1..] };
-			let Some(&opt) = LONG_OPTIONS.iter().find(|l| l.as_bytes() == name) else {
-				if long {
-					return Err(InvocationError::InvalidLong { arg: arg.clone() });
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+			|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, InvocationError> {
+				match argv.get(i) {
+					Some(arg) => {
+						if arg.first() != Some(&b'-') {
+							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+						}
+						let long = arg.len() > 2 && arg[1] == b'-';
+						let name = if long { &arg[2..] } else { &arg[1..] };
+						let Some(&opt) = LONG_OPTIONS.iter().find(|l| l.as_bytes() == name) else {
+							if long {
+								return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+									Err(InvocationError::InvalidLong { arg: arg.clone() }),
+								)));
+							}
+							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+						};
+						match opt {
+							"init-file" | "rcfile" => {
+								i += 1;
+								let value = argv
+									.get(i)
+									.ok_or(InvocationError::MissingArgument { name: Cow::Borrowed(opt) })?;
+								a.rcfile = Some(value.clone());
+							},
+							"dump-po-strings" | "dump-strings" => {
+								return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+									Err(InvocationError::Unsupported {
+										what: Cow::Owned(format!("--{opt}")),
+									}),
+								)));
+							},
+							"restricted" => {
+								return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+									Err(InvocationError::Unsupported {
+										what: Cow::Borrowed("restricted mode"),
+									}),
+								)));
+							},
+							"debugger" => a.debugger = true,
+							"help" => a.help = true,
+							"login" => a.login_flag = true,
+							"noprofile" => a.noprofile = true,
+							"norc" => a.norc = true,
+							"posix" => a.posix = true,
+							"pretty-print" => a.pretty_print = true,
+							"verbose" => a.options.push((OptId::Verbose, true)),
+							"version" => a.version = true,
+							// `--debug` sets an unused variable; `--noediting` matters
+							// to line editing only.
+							_ => {},
+						}
+						i += 1;
+						Ok(std::ops::ControlFlow::Continue(()))
+					},
+					_ => Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
 				}
-				break;
-			};
-			match opt {
-				"init-file" | "rcfile" => {
-					i += 1;
-					let value = argv
-						.get(i)
-						.ok_or(InvocationError::MissingArgument { name: Cow::Borrowed(opt) })?;
-					a.rcfile = Some(value.clone());
-				},
-				"dump-po-strings" | "dump-strings" => {
-					return Err(InvocationError::Unsupported { what: Cow::Owned(format!("--{opt}")) });
-				},
-				"restricted" => {
-					return Err(InvocationError::Unsupported { what: Cow::Borrowed("restricted mode") });
-				},
-				"debugger" => a.debugger = true,
-				"help" => a.help = true,
-				"login" => a.login_flag = true,
-				"noprofile" => a.noprofile = true,
-				"norc" => a.norc = true,
-				"posix" => a.posix = true,
-				"pretty-print" => a.pretty_print = true,
-				"verbose" => a.options.push((OptId::Verbose, true)),
-				"version" => a.version = true,
-				// `--debug` sets an unused variable; `--noediting` matters to
-				// line editing only.
-				_ => {},
-			}
-			i += 1;
+			},
+		)? {
+			return value;
 		}
 		if a.help || a.version {
 			return Ok(a);
@@ -418,58 +438,80 @@ impl ShellArgs {
 		let mut command = false;
 		let mut read_stdin = false;
 		let mut shopt_names: Vec<(BString, bool)> = Vec::new();
-		while let Some(arg) = argv.get(i) {
-			let Some(&sign @ (b'-' | b'+')) = arg.first() else {
-				break;
-			};
-			let mut next = i + 1;
-			if sign == b'-' && matches!(&arg[1..], b"" | b"-") {
-				i = next;
-				break;
-			}
-			let on = sign == b'-';
-			for &c in &arg[1..] {
-				match c {
-					b'c' => command = true,
-					b'l' => a.login_flag = true,
-					b's' => read_stdin = true,
-					b'i' => a.interactive = on,
-					b'r' => {
-						if on {
-							return Err(InvocationError::Unsupported {
-								what: Cow::Borrowed("restricted mode"),
-							});
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+			|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, InvocationError> {
+				match argv.get(i) {
+					Some(arg) => {
+						let Some(&sign @ (b'-' | b'+')) = arg.first() else {
+							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+						};
+						let mut next = i + 1;
+						if sign == b'-' && matches!(&arg[1..], b"" | b"-") {
+							i = next;
+							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 						}
+						let on = sign == b'-';
+						if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+							IntoIterator::into_iter(&arg[1..]),
+							|&c| -> Result<std::ops::ControlFlow<_>, InvocationError> {
+								match c {
+									b'c' => command = true,
+									b'l' => a.login_flag = true,
+									b's' => read_stdin = true,
+									b'i' => a.interactive = on,
+									b'r' => {
+										if on {
+											return Ok(std::ops::ControlFlow::Break(Err(
+												InvocationError::Unsupported {
+													what: Cow::Borrowed("restricted mode"),
+												},
+											)));
+										}
+									},
+									b'D' => {
+										return Ok(std::ops::ControlFlow::Break(Err(
+											InvocationError::Unsupported { what: Cow::Borrowed("-D") },
+										)));
+									},
+									b'o' => match argv.get(next) {
+										None => a.listing = Some(Listing::Set { reusable: !on }),
+										Some(name) => {
+											let opt = set_option(name).ok_or_else(|| {
+												InvocationError::InvalidSetName {
+													shell: argv0.clone(),
+													name:  name.clone(),
+												}
+											})?;
+											a.options.push((opt, on));
+											next += 1;
+										},
+									},
+									b'O' => match argv.get(next) {
+										None => a.listing = Some(Listing::Shopt { reusable: !on }),
+										Some(name) => {
+											shopt_names.push((name.clone(), on));
+											next += 1;
+										},
+									},
+									_ => {
+										let opt = flag_option(c)
+											.ok_or(InvocationError::InvalidFlag { sign, letter: c })?;
+										a.options.push((opt, on));
+									},
+								}
+								Ok(std::ops::ControlFlow::Continue(()))
+							},
+						)? {
+							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(value)));
+						}
+						i = next;
+						Ok(std::ops::ControlFlow::Continue(()))
 					},
-					b'D' => {
-						return Err(InvocationError::Unsupported { what: Cow::Borrowed("-D") });
-					},
-					b'o' => match argv.get(next) {
-						None => a.listing = Some(Listing::Set { reusable: !on }),
-						Some(name) => {
-							let opt = set_option(name).ok_or_else(|| InvocationError::InvalidSetName {
-								shell: argv0.clone(),
-								name:  name.clone(),
-							})?;
-							a.options.push((opt, on));
-							next += 1;
-						},
-					},
-					b'O' => match argv.get(next) {
-						None => a.listing = Some(Listing::Shopt { reusable: !on }),
-						Some(name) => {
-							shopt_names.push((name.clone(), on));
-							next += 1;
-						},
-					},
-					_ => {
-						let opt =
-							flag_option(c).ok_or(InvocationError::InvalidFlag { sign, letter: c })?;
-						a.options.push((opt, on));
-					},
+					_ => Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
 				}
-			}
-			i = next;
+			},
+		)? {
+			return value;
 		}
 		let rest = &argv[i.min(argv.len())..];
 		if command {
@@ -490,12 +532,15 @@ impl ShellArgs {
 		} else {
 			a.args = rest.to_vec();
 		}
-		for (name, on) in shopt_names {
-			let opt = OptId::from_name(&name)
-				.filter(|o| o.kind() == OptKind::Shopt)
-				.ok_or(InvocationError::InvalidShoptName { name })?;
-			a.shopts.push((opt, on));
-		}
+		IntoIterator::into_iter(shopt_names).try_for_each(
+			|(name, on)| -> Result<(), InvocationError> {
+				let opt = OptId::from_name(&name)
+					.filter(|o| o.kind() == OptKind::Shopt)
+					.ok_or(InvocationError::InvalidShoptName { name })?;
+				a.shopts.push((opt, on));
+				Ok(())
+			},
+		)?;
 		Ok(a)
 	}
 
@@ -535,24 +580,28 @@ impl ShellArgs {
 		let mut i = first;
 		let mut command = false;
 		let mut stdin = false;
-		'args: while let Some(arg) = argv.get(i) {
+		// `Break(true)` returns `a` at once, `Break(false)` ends the options.
+		let early = omp_continuum::try_unfold(|| -> Result<_, InvocationError> {
+			let Some(arg) = argv.get(i) else {
+				return Ok(std::ops::ControlFlow::Break(false));
+			};
 			let Some(&sign @ (b'-' | b'+')) = arg.first() else {
-				break;
+				return Ok(std::ops::ControlFlow::Break(false));
 			};
 			let on = sign == b'-';
 			if arg.len() == 1 || arg.as_slice() == b"--" {
 				i += 1;
-				break;
+				return Ok(std::ops::ControlFlow::Break(false));
 			}
 			if let Some(long) = arg.strip_prefix(b"--") {
 				match long {
 					b"version" => {
 						a.version = true;
-						return Ok(a);
+						return Ok(std::ops::ControlFlow::Break(true));
 					},
 					b"help" => {
 						a.help = true;
-						return Ok(a);
+						return Ok(std::ops::ControlFlow::Break(true));
 					},
 					b"emulate" => {
 						return Err(zerr("--emulate: must precede other options".into()));
@@ -567,18 +616,22 @@ impl ShellArgs {
 						})?;
 						a.zsh_options.push((opt, on != inv));
 						i += 1;
-						continue;
+						return Ok(std::ops::ControlFlow::Continue(()));
 					},
 				}
 			}
 			let mut next = i + 1;
 			let mut at = 1;
-			while at < arg.len() {
+			// `Break(true)` ends the options (`-b`), `Break(false)` the word.
+			let ended = omp_continuum::try_unfold(|| -> Result<_, InvocationError> {
+				if at >= arg.len() {
+					return Ok(std::ops::ControlFlow::Break(false));
+				}
 				let ch = arg[at];
 				match ch {
 					b'b' => {
 						i = next;
-						break 'args;
+						return Ok(std::ops::ControlFlow::Break(true));
 					},
 					b'c' => command = true,
 					// The rest of the argument, or the next one, names the
@@ -598,7 +651,7 @@ impl ShellArgs {
 							zerr(format!("no such option: {}", String::from_utf8_lossy(&name)))
 						})?;
 						a.zsh_options.push((opt, on != inv));
-						break;
+						return Ok(std::ops::ControlFlow::Break(false));
 					},
 					ch if ch.is_ascii_whitespace() => {
 						if !arg[at..].iter().all(u8::is_ascii_whitespace) {
@@ -607,7 +660,7 @@ impl ShellArgs {
 								String::from_utf8_lossy(arg)
 							)));
 						}
-						break;
+						return Ok(std::ops::ControlFlow::Break(false));
 					},
 					_ => {
 						let (opt, inv) = ZshOpt::letter(ch, mode)
@@ -623,8 +676,16 @@ impl ShellArgs {
 					},
 				}
 				at += 1;
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
+			if ended {
+				return Ok(std::ops::ControlFlow::Break(false));
 			}
 			i = next;
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
+		if early {
+			return Ok(a);
 		}
 		let rest = &argv[i.min(argv.len())..];
 		if command {
@@ -712,25 +773,27 @@ impl ShellArgs {
 		}
 		opts.extend(self.options.iter().copied());
 		opts.extend(self.shopts.iter().copied());
-		for (var, kind) in [(&b"SHELLOPTS"[..], OptKind::Set), (b"BASHOPTS", OptKind::Shopt)] {
-			let Some((_, value)) = env.iter().find(|(n, _)| n.as_slice() == var) else {
-				continue;
-			};
-			for name in value.split(|&c| c == b':') {
-				if let Some(opt) = OptId::from_name(name).filter(|o| o.kind() == kind) {
-					opts.push((opt, true));
-				}
-			}
-		}
+		IntoIterator::into_iter([(&b"SHELLOPTS"[..], OptKind::Set), (b"BASHOPTS", OptKind::Shopt)])
+			.for_each(|(var, kind)| {
+				let Some((_, value)) = env.iter().find(|(n, _)| n.as_slice() == var) else {
+					return;
+				};
+				value.split(|&c| c == b':').for_each(|name| {
+					if let Some(opt) = OptId::from_name(name).filter(|o| o.kind() == kind) {
+						opts.push((opt, true));
+					}
+				});
+			});
 		if self.login_flag || self.login_name {
 			opts.push((OptId::LoginShell, true));
 		}
 		if interactive {
-			for opt in [OptId::Histexpand, OptId::History, OptId::ExpandAliases] {
-				if !opts.iter().any(|(o, _)| *o == opt) {
-					opts.push((opt, true));
-				}
-			}
+			IntoIterator::into_iter([OptId::Histexpand, OptId::History, OptId::ExpandAliases])
+				.for_each(|opt| {
+					if !opts.iter().any(|(o, _)| *o == opt) {
+						opts.push((opt, true));
+					}
+				});
 		}
 		opts
 	}
@@ -879,18 +942,19 @@ impl ShellArgs {
 			return files;
 		}
 		files.push(user(".zshenv"));
-		for (when, sys, own) in [
+		IntoIterator::into_iter([
 			(login, "/etc/zprofile", ".zprofile"),
 			(interactive && rc, "/etc/zshrc", ".zshrc"),
 			(login, "/etc/zlogin", ".zlogin"),
-		] {
+		])
+		.for_each(|(when, sys, own)| {
 			if when {
 				if global {
 					files.push(vec![BString::from(sys)]);
 				}
 				files.push(user(own));
 			}
-		}
+		});
 		files
 	}
 
@@ -909,7 +973,7 @@ impl ShellArgs {
 		let mut names: Vec<OptId> = OptId::iter().filter(|o| o.kind() == kind).collect();
 		names.sort_by_key(|o| <&'static str>::from(*o));
 		let mut out = Vec::new();
-		for opt in names {
+		IntoIterator::into_iter(names).for_each(|opt| {
 			let name: &'static str = opt.into();
 			let on = match kind {
 				OptKind::Set => self
@@ -932,7 +996,7 @@ impl ShellArgs {
 					writeln!(out, "shopt {} {name}", if on { "-s" } else { "-u" })
 				},
 			};
-		}
+		});
 		Some(out)
 	}
 
@@ -1004,48 +1068,74 @@ pub fn expand_env_file(
 	let is_name = |c: u8| c == b'_' || c.is_ascii_alphanumeric();
 	let mut out = BString::default();
 	let mut i = 0;
-	while let Some(&c) = value.get(i) {
-		match c {
-			b'\\' if matches!(value.get(i + 1), Some(b'$' | b'`' | b'"' | b'\\')) => {
-				out.push(value[i + 1]);
-				i += 2;
-			},
-			b'`' => return Err(unsupported()),
-			b'$' => {
-				let rest = &value[i + 1..];
-				if rest.first() == Some(&b'{') {
-					let end = rest
-						.iter()
-						.position(|&c| c == b'}')
-						.ok_or_else(unsupported)?;
-					let name = &rest[1..end];
-					if name.is_empty() || name[0].is_ascii_digit() || !name.iter().all(|&c| is_name(c)) {
-						return Err(unsupported());
-					}
-					out.extend_from_slice(lookup(name));
-					i += end + 2;
-				} else {
-					let len = rest.iter().take_while(|&&c| is_name(c)).count();
-					match rest.first() {
-						Some(c) if c.is_ascii_digit() => return Err(unsupported()),
-						Some(_) if len > 0 => {
-							out.extend_from_slice(lookup(&rest[..len]));
-							i += len + 1;
+	if omp_continuum::try_unfold(
+		|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, InvocationError> {
+			match value.get(i) {
+				Some(&c) => {
+					match c {
+						b'\\' if matches!(value.get(i + 1), Some(b'$' | b'`' | b'"' | b'\\')) => {
+							out.push(value[i + 1]);
+							i += 2;
 						},
-						// A `$` before nothing expandable stays.
-						None | Some(b' ' | b'\t' | b'/' | b'.' | b'"') => {
-							out.push(b'$');
+						b'`' => {
+							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(())));
+						},
+						b'$' => {
+							let rest = &value[i + 1..];
+							if rest.first() == Some(&b'{') {
+								let end = rest
+									.iter()
+									.position(|&c| c == b'}')
+									.ok_or_else(unsupported)?;
+								let name = &rest[1..end];
+								if name.is_empty()
+									|| name[0].is_ascii_digit()
+									|| !name.iter().all(|&c| is_name(c))
+								{
+									return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+										(),
+									)));
+								}
+								out.extend_from_slice(lookup(name));
+								i += end + 2;
+							} else {
+								let len = rest.iter().take_while(|&&c| is_name(c)).count();
+								match rest.first() {
+									Some(c) if c.is_ascii_digit() => {
+										return Ok(std::ops::ControlFlow::Break(
+											std::ops::ControlFlow::Break(()),
+										));
+									},
+									Some(_) if len > 0 => {
+										out.extend_from_slice(lookup(&rest[..len]));
+										i += len + 1;
+									},
+									// A `$` before nothing expandable stays.
+									None | Some(b' ' | b'\t' | b'/' | b'.' | b'"') => {
+										out.push(b'$');
+										i += 1;
+									},
+									Some(_) => {
+										return Ok(std::ops::ControlFlow::Break(
+											std::ops::ControlFlow::Break(()),
+										));
+									},
+								}
+							}
+						},
+						_ => {
+							out.push(c);
 							i += 1;
 						},
-						Some(_) => return Err(unsupported()),
 					}
-				}
-			},
-			_ => {
-				out.push(c);
-				i += 1;
-			},
-		}
+					Ok(std::ops::ControlFlow::Continue(()))
+				},
+				_ => Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
+			}
+		},
+	)? == std::ops::ControlFlow::Break(())
+	{
+		return Err(unsupported());
 	}
 	Ok(out)
 }
@@ -1058,9 +1148,9 @@ pub fn usage(shell_name: &[u8]) -> Vec<u8> {
 		 script-file ...\nGNU long options:\n"
 	)
 	.into_bytes();
-	for opt in LONG_OPTIONS {
+	IntoIterator::into_iter(LONG_OPTIONS).for_each(|opt| {
 		out.extend_from_slice(format!("\t--{opt}\n").as_bytes());
-	}
+	});
 	out.extend_from_slice(
 		b"Shell options:\n\t-ilrsD or -c command or -O shopt_option\t\t(invocation only)\n\t\
 		  -abefhkmnptuvxBCEHPT or -o option\n",

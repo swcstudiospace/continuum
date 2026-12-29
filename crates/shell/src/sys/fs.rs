@@ -102,12 +102,13 @@ impl Ahead {
 			if self.buf.is_empty() {
 				self.buf = vec![0; AHEAD].into_boxed_slice();
 			}
-			let n = loop {
+			let n = omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 				match file.read(&mut self.buf) {
 					Err(e) if e.kind() == io::ErrorKind::Interrupted => {},
-					got => break got?,
+					got => return Ok(std::ops::ControlFlow::Break(got?)),
 				}
-			};
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
 			self.filled = n;
 			self.pos = 0;
 			self.end += n as u64;
@@ -256,17 +257,29 @@ impl StdFile {
 		use crate::sys::ready;
 		let fd = self.file.as_raw_fd();
 		let mut done = 0;
-		while done < buf.len() {
-			if done > 0 && !ready::now(fd, ready::WRITE)? {
-				break;
-			}
-			let end = buf.len().min(done + ready::WRITE_CHUNK);
-			match self.file.write(&buf[done..end]) {
-				Ok(n) => done += n,
-				Err(e) if done > 0 && e.kind() != io::ErrorKind::Interrupted => break,
-				Err(e) if e.kind() == io::ErrorKind::Interrupted => {},
-				Err(e) => return Err(e),
-			}
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+			|| -> io::Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+				if done >= buf.len() {
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+				}
+				if done > 0 && !ready::now(fd, ready::WRITE)? {
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+				}
+				let end = buf.len().min(done + ready::WRITE_CHUNK);
+				match self.file.write(&buf[done..end]) {
+					Ok(n) => done += n,
+					Err(e) if done > 0 && e.kind() != io::ErrorKind::Interrupted => {
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+					},
+					Err(e) if e.kind() == io::ErrorKind::Interrupted => {},
+					Err(e) => {
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(e))));
+					},
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			return value;
 		}
 		Ok(done)
 	}
@@ -963,14 +976,15 @@ fn temp(purpose: TempPurpose) -> io::Result<TempNode> {
 		return pipe::create(output, TEMP_SEQ.fetch_add(1, Ordering::Relaxed));
 	}
 	let fifo = matches!(purpose, TempPurpose::ProcSub { .. }) && cfg!(unix);
-	loop {
+	omp_continuum::unfold(|| {
 		let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
 		let path = std::env::temp_dir().join(format!("obash-{}-{seq}", std::process::id()));
 		match create_temp_node(&path, fifo) {
 			Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {},
-			made => return made.map(|()| TempNode { path: engine_path(&path), fifo }),
+			made => return Some(made.map(|()| TempNode { path: engine_path(&path), fifo })),
 		}
-	}
+		None
+	})
 }
 
 /// Creates `path`, a FIFO when `fifo`, else an empty file; fails with
@@ -1345,19 +1359,20 @@ fn lock_fd(file: OsHandle, lock: crate::bash::fs::FdLock) -> io::Result<()> {
 		FdLock::Unlock => libc::F_UNLCK,
 	}) as _;
 	lck.l_whence = libc::SEEK_SET as _;
-	loop {
+	omp_continuum::unfold(|| {
 		// SAFETY: `fcntl` on a caller-supplied descriptor with a valid
 		// `flock`; a stale descriptor fails with `EBADF`.
 		if unsafe { libc::fcntl(fd, libc::F_SETLK, &lck) } != -1 {
-			return Ok(());
+			return Some(Ok(()));
 		}
 		let err = io::Error::last_os_error();
 		match err.raw_os_error() {
 			Some(libc::EINTR) => {},
-			Some(libc::EAGAIN | libc::EACCES) => return Err(io::ErrorKind::WouldBlock.into()),
-			_ => return Err(err),
+			Some(libc::EAGAIN | libc::EACCES) => return Some(Err(io::ErrorKind::WouldBlock.into())),
+			_ => return Some(Err(err)),
 		}
-	}
+		None
+	})
 }
 
 /// Record locks on descriptors need `fcntl` ([`Fs::lock_fd`]).

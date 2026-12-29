@@ -160,28 +160,28 @@ impl Image {
 
 	/// Visit every global variable (deferred ones resolved).
 	pub fn each_var(&self, f: &mut dyn FnMut(&BStr, &Record)) {
-		for (name, slot) in self.vars.iter() {
+		self.vars.iter().for_each(|(name, slot)| {
 			if let Some(r) = slot.record() {
 				f(BStr::new(name), r);
 			}
-		}
+		});
 	}
 
 	/// Visit every record of `table` (not variables or scopes).
 	pub fn each_record(&self, table: Table, f: &mut dyn FnMut(Key<'_>, &Record)) {
-		for (k, r) in self.records.iter() {
+		self.records.iter().for_each(|(k, r)| {
 			let key = k.as_key();
 			if key.table() == table {
 				f(key, r);
 			}
-		}
+		});
 	}
 
 	/// Visit every record other than a variable.
 	pub fn each_other(&self, f: &mut dyn FnMut(Key<'_>, &Record)) {
-		for (k, r) in self.records.iter() {
+		self.records.iter().for_each(|(k, r)| {
 			f(k.as_key(), r);
-		}
+		});
 	}
 
 	/// Set global variable `name` to `var`, or remove it (`None`).
@@ -232,17 +232,15 @@ impl Image {
 
 	/// `base` with `diff` applied ([`Self::diff`] backwards).
 	pub fn patched(mut base: Self, diff: ImageDiff) -> Self {
-		for (name, rec) in diff.vars {
-			match rec {
-				Some(r) => base.put_var(&name, r),
-				None => {
-					base.del_var(&name);
-				},
-			}
-		}
-		for (key, rec) in diff.records {
+		IntoIterator::into_iter(diff.vars).for_each(|(name, rec)| match rec {
+			Some(r) => base.put_var(&name, r),
+			None => {
+				base.del_var(&name);
+			},
+		});
+		IntoIterator::into_iter(diff.records).for_each(|(key, rec)| {
 			base.set(key.as_key(), rec);
-		}
+		});
 		base
 	}
 

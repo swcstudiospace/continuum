@@ -86,21 +86,33 @@ pub fn boot(ctx: &mut Ctx<'_, '_>) -> Result<(), Need> {
 		return Ok(());
 	};
 	let mut candidates = Vec::new();
-	for f in DOTFILES {
-		if access(ctx, &join(&dotdir, f))? {
-			return Ok(());
-		}
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		IntoIterator::into_iter(DOTFILES),
+		|f| -> Result<std::ops::ControlFlow<_>, Need> {
+			if access(ctx, &join(&dotdir, f))? {
+				return Ok(std::ops::ControlFlow::Break(Ok(())));
+			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
-	for d in SCRIPT_DIRS {
+	IntoIterator::into_iter(SCRIPT_DIRS).for_each(|d| {
 		candidates.push(join(d.as_bytes(), "newuser"));
-	}
-	for script in candidates {
-		if access(ctx, &script)? {
-			ctx.diag(Diag::Unsupported {
-				what: format!("sourcing {} from `zmodload zsh/newuser'", script.as_bstr()).into(),
-			});
-			return Ok(());
-		}
+	});
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		IntoIterator::into_iter(candidates),
+		|script| -> Result<std::ops::ControlFlow<_>, Need> {
+			if access(ctx, &script)? {
+				ctx.diag(Diag::Unsupported {
+					what: format!("sourcing {} from `zmodload zsh/newuser'", script.as_bstr()).into(),
+				});
+				return Ok(std::ops::ControlFlow::Break(Ok(())));
+			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	Ok(())
 }

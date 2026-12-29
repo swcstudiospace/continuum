@@ -174,25 +174,25 @@ pub fn finish(ctx: &mut Ctx<'_, '_>) {
 pub fn example(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 	let mut e = load(ctx.cx.store, ctx.vp)?.unwrap_or_else(booted);
 	let mut out = b"Options: ".to_vec();
-	for c in 33u8..128 {
+	(33u8..128).for_each(|c| {
 		if ops.isset(c) {
 			out.push(c);
 		}
-	}
+	});
 	out.extend_from_slice(b"\nArguments:");
-	for a in args {
+	IntoIterator::into_iter(args).for_each(|a| {
 		out.push(b' ');
 		out.extend_from_slice(a);
-	}
+	});
 	out.extend_from_slice(format!("\nName: {}\n", ctx.name).as_bytes());
 	out.extend_from_slice(format!("\nInteger Parameter: {}\n", e.int).as_bytes());
 	out.extend_from_slice(b"String Parameter: ");
 	out.extend_from_slice(&e.str);
 	out.extend_from_slice(b"\nArray Parameter:");
-	for a in &e.arr {
+	IntoIterator::into_iter(&e.arr).for_each(|a| {
 		out.push(b' ');
 		out.extend_from_slice(a);
-	}
+	});
 	out.push(b'\n');
 	ctx.out(&out);
 	e.int = i64::try_from(args.len()).unwrap_or(i64::MAX);
@@ -317,27 +317,25 @@ pub fn call_math(name: &[u8], args: FuncArgs<'_>) -> X<Number> {
 		(b"sum", FuncArgs::Numbers(ns)) => {
 			// Integers add up as integers until the first float.
 			let (mut l, mut d, mut float) = (0i64, 0f64, false);
-			for n in ns {
-				match *n {
-					#[allow(clippy::cast_precision_loss, reason = "zsh's (double) casts")]
-					Number::Int(v) => {
-						if float {
-							d += v as f64;
-						} else {
-							l = l.wrapping_add(v);
-						}
-					},
-					#[allow(clippy::cast_precision_loss, reason = "zsh's (double) casts")]
-					Number::Float(v) => {
-						if float {
-							d += v;
-						} else {
-							d = l as f64 + v;
-							float = true;
-						}
-					},
-				}
-			}
+			IntoIterator::into_iter(ns).for_each(|n| match *n {
+				#[allow(clippy::cast_precision_loss, reason = "zsh's (double) casts")]
+				Number::Int(v) => {
+					if float {
+						d += v as f64;
+					} else {
+						l = l.wrapping_add(v);
+					}
+				},
+				#[allow(clippy::cast_precision_loss, reason = "zsh's (double) casts")]
+				Number::Float(v) => {
+					if float {
+						d += v;
+					} else {
+						d = l as f64 + v;
+						float = true;
+					}
+				},
+			});
 			Ok(if float {
 				Number::Float(d)
 			} else {

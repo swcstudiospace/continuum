@@ -1337,11 +1337,12 @@ fn starts_fork_the_host_only_with_an_old_glibc() {
 		assert_eq!(wait(&mut p), ExitStatus::Exited(7));
 		FORKS.get()
 	};
-	#[allow(unused_mut, reason = "changed below with glibc only")]
-	let mut s = NativeSpawner::default();
-	assert_eq!(start(&s), 0);
+	assert_eq!(start(&NativeSpawner::default()), 0);
 	#[cfg(target_env = "gnu")]
 	{
+		// A spawner that has started nothing: a waiter thread of the one
+		// above may still hold its state, so it could not be changed.
+		let mut s = NativeSpawner::default();
 		Arc::get_mut(&mut s.shared).unwrap().state.add_chdir = None;
 		assert_eq!(start(&s), 1);
 	}

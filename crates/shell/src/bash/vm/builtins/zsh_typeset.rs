@@ -191,14 +191,14 @@ fn printparamvalue(pe: &PrintEnv, p: &Param, printflags: u32, out: &mut Vec<u8>)
 			if printflags & PRINT_LINE == 0 {
 				out.push(b' ');
 			}
-			for (i, item) in items.iter().enumerate() {
+			items.iter().enumerate().for_each(|(i, item)| {
 				if printflags & PRINT_LINE != 0 {
 					out.extend_from_slice(b"\n  ");
 				} else if i > 0 {
 					out.push(b' ');
 				}
 				pe.q(item, out);
-			}
+			});
 			if !items.is_empty() && printflags & PRINT_LINE != 0 {
 				out.push(b'\n');
 			}
@@ -218,7 +218,7 @@ fn printparamvalue(pe: &PrintEnv, p: &Param, printflags: u32, out: &mut Vec<u8>)
 			if printflags & PRINT_LINE == 0 {
 				out.push(b' ');
 			}
-			for (k, v) in pairs.iter().copied() {
+			pairs.iter().copied().for_each(|(k, v)| {
 				// `printparamnode` of each element with `PRINT_KV_PAIR`.
 				if printflags & PRINT_LINE != 0 {
 					out.extend_from_slice(b"\n  ");
@@ -230,7 +230,7 @@ fn printparamvalue(pe: &PrintEnv, p: &Param, printflags: u32, out: &mut Vec<u8>)
 				if printflags & PRINT_LINE == 0 {
 					out.push(b' ');
 				}
-			}
+			});
 			if !pairs.is_empty() && printflags & PRINT_LINE != 0 {
 				out.push(b'\n');
 			}
@@ -300,37 +300,40 @@ pub fn printparamnode(
 	let mut tied_peer: Option<&Param> = None;
 	if printflags & (PRINT_TYPE | PRINT_TYPESET) != 0 {
 		let mut doneminus = false;
-		for (&(bin, letter, extra), word) in PMTYPES.iter().zip(PMTYPE_WORDS.split(|&c| c == b'|')) {
-			let doprint = if extra == b'l' {
-				local
-			} else {
-				(bin != PM_EXPORTED || local || f & (PM_LOCAL | PM_ARRAY | PM_HASHED) != 0)
-					&& f & bin != 0
-			};
-			if !doprint {
-				continue;
-			}
-			if printflags & PRINT_TYPESET != 0 {
-				if letter != 0 {
-					if !doneminus {
-						out.push(b'-');
-						doneminus = true;
-					}
-					out.push(letter);
+		PMTYPES
+			.iter()
+			.zip(PMTYPE_WORDS.split(|&c| c == b'|'))
+			.for_each(|(&(bin, letter, extra), word)| {
+				let doprint = if extra == b'l' {
+					local
+				} else {
+					(bin != PM_EXPORTED || local || f & (PM_LOCAL | PM_ARRAY | PM_HASHED) != 0)
+						&& f & bin != 0
+				};
+				if !doprint {
+					return;
 				}
-			} else {
-				out.extend_from_slice(word);
-				out.push(b' ');
-			}
-			if extra == b'b' && p.base != 0 {
-				out.extend_from_slice(format!("{} ", p.base).as_bytes());
-				doneminus = false;
-			}
-			if extra == b'w' && p.width != 0 {
-				out.extend_from_slice(format!("{} ", p.width).as_bytes());
-				doneminus = false;
-			}
-		}
+				if printflags & PRINT_TYPESET != 0 {
+					if letter != 0 {
+						if !doneminus {
+							out.push(b'-');
+							doneminus = true;
+						}
+						out.push(letter);
+					}
+				} else {
+					out.extend_from_slice(word);
+					out.push(b' ');
+				}
+				if extra == b'b' && p.base != 0 {
+					out.extend_from_slice(format!("{} ", p.base).as_bytes());
+					doneminus = false;
+				}
+				if extra == b'w' && p.width != 0 {
+					out.extend_from_slice(format!("{} ", p.width).as_bytes());
+					doneminus = false;
+				}
+			});
 		if doneminus {
 			out.push(b' ');
 		}
@@ -411,7 +414,7 @@ pub fn print_params(
 	let r = zx(ctx, |ex| {
 		let mut out = Vec::new();
 		let mut n = 0;
-		for p in params::scan(ex)? {
+		params::scan(ex)?.into_iter().try_for_each(|p| -> X<()> {
 			let f = p.flags.bits();
 			if (flags1 == 0 || f & flags1 != 0)
 				&& f & flags2 == 0
@@ -420,7 +423,8 @@ pub fn print_params(
 				n += 1;
 				print_param(ex, &pe, &p, printflags, &mut out)?;
 			}
-		}
+			Ok(())
+		})?;
 		Ok((n, out))
 	})?;
 	Ok(r.map(|(n, out)| {
@@ -474,14 +478,14 @@ impl Asg {
 /// name (`=x`: zsh's `bad assignment`).
 pub fn getasgs(ctx: &Ctx<'_, '_>, args: &[BString], base: usize) -> Option<Vec<Asg>> {
 	let mut out = Vec::with_capacity(args.len());
-	for (i, a) in args.iter().enumerate() {
+	if let std::ops::ControlFlow::Break(value) = args.iter().enumerate().try_for_each(|(i, a)| {
 		if a.first() == Some(&b'=') {
-			return None;
+			return std::ops::ControlFlow::Break(None);
 		}
 		let compound = ctx.compound.iter().any(|&c| c as usize == base + i);
 		let Some(eq) = a.find_byte(b'=') else {
 			out.push(Asg { name: a.clone(), value: AsgVal::None });
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		};
 		let name = BString::from(head(a, eq));
 		let v = tail(a, eq + 1);
@@ -489,10 +493,10 @@ pub fn getasgs(ctx: &Ctx<'_, '_>, args: &[BString], base: usize) -> Option<Vec<A
 			let elems = super::vars::parse_compound(span(v, 1, v.len() - 1));
 			let kv = elems.iter().any(|(k, ..)| k.is_some());
 			let mut flat = Vec::with_capacity(elems.len() * if kv { 3 } else { 1 });
-			for (k, append, v) in elems {
+			IntoIterator::into_iter(elems).for_each(|(k, append, v)| {
 				if !kv {
 					flat.push(v);
-					continue;
+					return;
 				}
 				if let Some(k) = k {
 					let marker: &[u8] = if append {
@@ -504,12 +508,15 @@ pub fn getasgs(ctx: &Ctx<'_, '_>, args: &[BString], base: usize) -> Option<Vec<A
 					flat.push(tok::metafy(&k).into());
 				}
 				flat.push(tok::metafy(&v).into());
-			}
+			});
 			AsgVal::Array { elems: flat, kv }
 		} else {
 			AsgVal::Scalar(v.into())
 		};
 		out.push(Asg { name, value });
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	Some(out)
 }
@@ -1077,13 +1084,13 @@ pub fn typeset(
 		ops.set(b'g');
 	}
 	let (mut on, mut off) = (0u32, 0u32);
-	for (i, &c) in TYPESET_OPTSTR.iter().enumerate() {
+	TYPESET_OPTSTR.iter().enumerate().for_each(|(i, &c)| {
 		if ops.minus(c) {
 			on |= 1 << i;
 		} else if ops.plus(c) {
 			off |= 1 << i;
 		}
-	}
+	});
 	let roff = off;
 	if on & PM_FFLOAT != 0 {
 		off |= PM_UPPER | PM_ARRAY | PM_HASHED | PM_INTEGER | PM_EFLOAT;
@@ -1191,61 +1198,91 @@ pub fn typeset(
 				printflags |= PRINT_NAMEONLY;
 			}
 		}
-		for asg in &asgs {
-			let Some(pat) = pattern_arg(ctx, &asg.name)? else {
-				returnval = 1;
-				continue;
-			};
-			if ops.plus(b'm') && !asg.has_value() {
-				if let Err(d) = print_params(ctx, Some(&pat), on | roff, 0, printflags)? {
-					return zerr(ctx, d);
+		if let std::ops::ControlFlow::Break(out) =
+			omp_continuum::try_each(&asgs, |asg| -> Result<std::ops::ControlFlow<R>, Need> {
+				let Some(pat) = pattern_arg(ctx, &asg.name)? else {
+					returnval = 1;
+					return Ok(std::ops::ControlFlow::Continue(()));
+				};
+				if ops.plus(b'm') && !asg.has_value() {
+					if let Err(d) = print_params(ctx, Some(&pat), on | roff, 0, printflags)? {
+						return Ok(std::ops::ControlFlow::Break(zerr(ctx, d)));
+					}
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
-				continue;
-			}
-			let Some(all) = px(ctx, params::scan)? else {
-				return Ok(Outcome { status: 1, control: Control::DiscardAll });
-			};
-			for p in all
-				.into_iter()
-				.filter(|p| p.flags.bits() & PM_UNSET == 0 && pat.matches(&p.name))
-			{
-				let pname = p.name.clone();
-				match typeset_single(ctx, &ts, &pname, Some(p), asg, ts.on, ts.off)? {
-					Single::Ok => {},
-					Single::Fail => returnval = 1,
-					Single::Abort => return Ok(Outcome { status: 1, control: Control::DiscardAll }),
+				let Some(all) = px(ctx, params::scan)? else {
+					return Ok(std::ops::ControlFlow::Break(Ok(Outcome {
+						status:  1,
+						control: Control::DiscardAll,
+					})));
+				};
+				let matching = all
+					.into_iter()
+					.filter(|p| p.flags.bits() & PM_UNSET == 0 && pat.matches(&p.name));
+				if omp_continuum::try_each(matching, |p| -> Result<std::ops::ControlFlow<()>, Need> {
+					let pname = p.name.clone();
+					match typeset_single(ctx, &ts, &pname, Some(p), asg, ts.on, ts.off)? {
+						Single::Ok => {},
+						Single::Fail => returnval = 1,
+						Single::Abort => return Ok(std::ops::ControlFlow::Break(())),
+					}
+					Ok(std::ops::ControlFlow::Continue(()))
+				})?
+				.is_break()
+				{
+					return Ok(std::ops::ControlFlow::Break(Ok(Outcome {
+						status:  1,
+						control: Control::DiscardAll,
+					})));
 				}
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})? {
+			return out;
 		}
 		return done(returnval);
 	}
-	for asg in &asgs {
-		let Some(pm) = px(ctx, |ex| params::getparam(ex, &asg.name))? else {
-			return Ok(Outcome { status: 1, control: Control::DiscardAll });
-		};
-		if ops.isset(b'p') {
-			if let Some(p) = pm {
-				let pe = ts.pe;
-				let Some(out) = px(ctx, |ex| {
-					let mut out = Vec::new();
-					print_param(ex, &pe, &p, printflags, &mut out)?;
-					Ok(out)
-				})?
-				else {
-					return Ok(Outcome { status: 1, control: Control::DiscardAll });
-				};
-				ctx.out(&out);
-			} else {
-				ctx.usage(format!("no such variable: {}", asg.name.as_bstr()));
-				returnval = 1;
+	if let std::ops::ControlFlow::Break(out) =
+		omp_continuum::try_each(&asgs, |asg| -> Result<std::ops::ControlFlow<R>, Need> {
+			let Some(pm) = px(ctx, |ex| params::getparam(ex, &asg.name))? else {
+				return Ok(std::ops::ControlFlow::Break(Ok(Outcome {
+					status:  1,
+					control: Control::DiscardAll,
+				})));
+			};
+			if ops.isset(b'p') {
+				if let Some(p) = pm {
+					let pe = ts.pe;
+					let Some(out) = px(ctx, |ex| {
+						let mut out = Vec::new();
+						print_param(ex, &pe, &p, printflags, &mut out)?;
+						Ok(out)
+					})?
+					else {
+						return Ok(std::ops::ControlFlow::Break(Ok(Outcome {
+							status:  1,
+							control: Control::DiscardAll,
+						})));
+					};
+					ctx.out(&out);
+				} else {
+					ctx.usage(format!("no such variable: {}", asg.name.as_bstr()));
+					returnval = 1;
+				}
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
-			continue;
-		}
-		match typeset_single(ctx, &ts, &asg.name, pm, asg, ts.on, ts.off)? {
-			Single::Ok => {},
-			Single::Fail => returnval = 1,
-			Single::Abort => return Ok(Outcome { status: 1, control: Control::DiscardAll }),
-		}
+			match typeset_single(ctx, &ts, &asg.name, pm, asg, ts.on, ts.off)? {
+				Single::Ok => {},
+				Single::Fail => returnval = 1,
+				Single::Abort => {
+					return Ok(std::ops::ControlFlow::Break(Ok(Outcome {
+						status:  1,
+						control: Control::DiscardAll,
+					})));
+				},
+			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+		return out;
 	}
 	done(returnval)
 }
@@ -1440,7 +1477,7 @@ fn tie(ctx: &mut Ctx<'_, '_>, ts: &Ts<'_>, asgs: &[Asg]) -> R {
 			params::assignsparam(ex, sname, v, 0)?;
 		}
 		if readonly_on != 0 {
-			for n in [sname, aname] {
+			[sname, aname].into_iter().try_for_each(|n| -> X<()> {
 				if let Some(p) = params::getparam(ex, n)? {
 					params::set_flags(
 						ex,
@@ -1450,7 +1487,8 @@ fn tie(ctx: &mut Ctx<'_, '_>, ts: &Ts<'_>, asgs: &[Asg]) -> R {
 						p.base,
 					)?;
 				}
-			}
+				Ok(())
+			})?;
 		}
 		Ok(())
 	})?;

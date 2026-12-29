@@ -163,9 +163,9 @@ impl Tree {
 	/// A command running `payload` with redirections `redirs`.
 	pub fn command(&mut self, span: Span, payload: Payload, redirs: &[Id<RedirS>]) -> Id<CommandS> {
 		let mark = self.open::<RedirS>();
-		for &r in redirs {
+		IntoIterator::into_iter(redirs).for_each(|&r| {
 			self.kid(mark, r);
-		}
+		});
 		self.command_at(span, payload, mark)
 	}
 
@@ -182,25 +182,25 @@ impl Tree {
 	pub fn simple_at(&mut self, span: Span, mark: Mark<Arg>) -> Id<CommandS> {
 		let a = self.kids.len() as u32;
 		let mut assigns = 0u32;
-		for want in [K::Assign, K::Word] {
-			for k in mark.0..self.scratch.len() {
+		IntoIterator::into_iter([K::Assign, K::Word]).for_each(|want| {
+			(mark.0..self.scratch.len()).for_each(|k| {
 				let v = self.scratch[k];
 				if self.nodes[v as usize].kind == want {
 					self.kids.push(v);
 					assigns += u32::from(want == K::Assign);
 				}
-			}
-		}
+			});
+		});
 		let s =
 			self.push(Node { c: assigns, a, b: self.kids.len() as u32 - a, ..Node::new(K::Simple) });
 		let a = self.kids.len() as u32;
 		self.kids.push(s);
-		for k in mark.0..self.scratch.len() {
+		(mark.0..self.scratch.len()).for_each(|k| {
 			let v = self.scratch[k];
 			if self.nodes[v as usize].kind == K::Redir {
 				self.kids.push(v);
 			}
-		}
+		});
 		self.drop_opened(mark);
 		let n = Node {
 			x: Ck::Simple.code(),
@@ -277,10 +277,10 @@ impl Tree {
 		if let Some(w) = words {
 			self.scratch.push(w.index());
 		}
-		for v in &vars[1..] {
+		IntoIterator::into_iter(&vars[1..]).for_each(|v| {
 			let t = self.text(v);
 			self.scratch.push(t.index());
-		}
+		});
 		Id::new(self.close(for_node(var_span, words.is_some()), mark))
 	}
 
@@ -330,10 +330,10 @@ impl Tree {
 		let mark = self.open::<()>();
 		debug_assert_eq!((FUNC_BODY, FUNC_NAME), (0, 1));
 		self.scratch.push(body.index());
-		for n in names {
+		IntoIterator::into_iter(names).for_each(|n| {
 			let t = self.text(n);
 			self.scratch.push(t.index());
-		}
+		});
 		let flags = flag(keyword, KEYWORD) | flag(traced, TRACED);
 		Id::new(self.close(Node { flags, ..Node::new(K::FuncDef) }, mark))
 	}
@@ -418,9 +418,9 @@ impl Tree {
 		span: Span,
 	) -> Id<CommandS> {
 		self.with_more_redirs(c, span, |t, mark| {
-			for &r in extra {
+			IntoIterator::into_iter(extra).for_each(|&r| {
 				t.kid(mark, r);
-			}
+			});
 		})
 	}
 

@@ -81,19 +81,21 @@ struct Alias {
 fn aliases(ctx: &mut Ctx<'_, '_>, suffix: bool) -> Result<Vec<Alias>, Need> {
 	let mut out: Vec<Alias> = Vec::new();
 	if !suffix {
-		for (k, r) in state::scan(&ctx.k.root, ctx.cx.store, ctx.vp, Table::Alias)? {
-			if let (KeyBuf::Alias(name), Record::Alias(text)) = (k, r) {
-				out.push(Alias { name, text, kind: 0 });
+		IntoIterator::into_iter(state::scan(&ctx.k.root, ctx.cx.store, ctx.vp, Table::Alias)?)
+			.for_each(|(k, r)| {
+				if let (KeyBuf::Alias(name), Record::Alias(text)) = (k, r) {
+					out.push(Alias { name, text, kind: 0 });
+				}
+			});
+	}
+	IntoIterator::into_iter(state::scan(&ctx.k.root, ctx.cx.store, ctx.vp, Table::ZshAlias)?)
+		.for_each(|(k, r)| {
+			if let (KeyBuf::ZshAlias { suffix: s, name }, Record::Alias(text)) = (k, r)
+				&& s == suffix
+			{
+				out.push(Alias { name, text, kind: if s { b's' } else { b'g' } });
 			}
-		}
-	}
-	for (k, r) in state::scan(&ctx.k.root, ctx.cx.store, ctx.vp, Table::ZshAlias)? {
-		if let (KeyBuf::ZshAlias { suffix: s, name }, Record::Alias(text)) = (k, r)
-			&& s == suffix
-		{
-			out.push(Alias { name, text, kind: if s { b's' } else { b'g' } });
-		}
-	}
+		});
 	out.sort_by(|a, b| a.name.cmp(&b.name));
 	Ok(out)
 }
@@ -227,67 +229,70 @@ pub fn alias(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 	}
 	let mut out = Vec::new();
 	if args.is_empty() {
-		for a in aliases(ctx, suffix)? {
-			if want(&a) {
-				print_alias(ctx, &a, printflags, &mut out)?;
-			}
-		}
+		aliases(ctx, suffix)?
+			.iter()
+			.filter(|a| want(a))
+			.try_for_each(|a| print_alias(ctx, a, printflags, &mut out))?;
 		ctx.out(&out);
 		return done(0);
 	}
 	let mut returnval = 0;
 	if ops.isset(b'm') {
-		for p in args {
+		args.iter().try_for_each(|p| -> Result<(), Need> {
 			let Some(pat) = pattern_arg(ctx, p)? else {
 				returnval = 1;
-				continue;
+				return Ok(());
 			};
-			for a in aliases(ctx, suffix)? {
-				if want(&a) && pat.matches(&a.name) {
-					print_alias(ctx, &a, printflags, &mut out)?;
-				}
-			}
-		}
+			aliases(ctx, suffix)?
+				.iter()
+				.filter(|a| want(a) && pat.matches(&a.name))
+				.try_for_each(|a| print_alias(ctx, a, printflags, &mut out))?;
+			Ok(())
+		})?;
 		ctx.out(&out);
 		return done(returnval);
 	}
-	for arg in args {
-		if arg.first() == Some(&b'=') {
-			ctx.diag(Diag::Usage { msg: "bad assignment".into() });
-			return done(1);
-		}
-		match arg.find_byte(b'=') {
-			Some(eq) if !ops.isset(b'L') => {
-				let (name, text) = (head(arg, eq), BString::from(tail(arg, eq + 1)));
-				// Regular and global aliases share one table in zsh.
-				if suffix {
-					ctx.store_record(
-						KeyBuf::ZshAlias { suffix: true, name: name.into() },
-						Some(Record::Alias(text)),
-					);
-				} else if ops.isset(b'g') {
-					ctx.store_record(KeyBuf::Alias(name.into()), None);
-					ctx.store_record(
-						KeyBuf::ZshAlias { suffix: false, name: name.into() },
-						Some(Record::Alias(text)),
-					);
-				} else {
-					ctx.store_record(KeyBuf::ZshAlias { suffix: false, name: name.into() }, None);
-					ctx.store_record(KeyBuf::Alias(name.into()), Some(Record::Alias(text)));
-				}
-			},
-			eq => {
-				let name = head(arg, eq.unwrap_or(arg.len()));
-				match get_alias(ctx, name, suffix)? {
-					Some(a) => {
-						if type_opts == 0 || suffix || want(&a) {
-							print_alias(ctx, &a, printflags, &mut out)?;
-						}
-					},
-					None => returnval = 1,
-				}
-			},
-		}
+	if let std::ops::ControlFlow::Break(out) =
+		omp_continuum::try_each(args, |arg| -> Result<std::ops::ControlFlow<R>, Need> {
+			if arg.first() == Some(&b'=') {
+				ctx.diag(Diag::Usage { msg: "bad assignment".into() });
+				return Ok(std::ops::ControlFlow::Break(done(1)));
+			}
+			match arg.find_byte(b'=') {
+				Some(eq) if !ops.isset(b'L') => {
+					let (name, text) = (head(arg, eq), BString::from(tail(arg, eq + 1)));
+					// Regular and global aliases share one table in zsh.
+					if suffix {
+						ctx.store_record(
+							KeyBuf::ZshAlias { suffix: true, name: name.into() },
+							Some(Record::Alias(text)),
+						);
+					} else if ops.isset(b'g') {
+						ctx.store_record(KeyBuf::Alias(name.into()), None);
+						ctx.store_record(
+							KeyBuf::ZshAlias { suffix: false, name: name.into() },
+							Some(Record::Alias(text)),
+						);
+					} else {
+						ctx.store_record(KeyBuf::ZshAlias { suffix: false, name: name.into() }, None);
+						ctx.store_record(KeyBuf::Alias(name.into()), Some(Record::Alias(text)));
+					}
+				},
+				eq => {
+					let name = head(arg, eq.unwrap_or(arg.len()));
+					match get_alias(ctx, name, suffix)? {
+						Some(a) => {
+							if type_opts == 0 || suffix || want(&a) {
+								print_alias(ctx, &a, printflags, &mut out)?;
+							}
+						},
+						None => returnval = 1,
+					}
+				},
+			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+		return out;
 	}
 	ctx.out(&out);
 	done(returnval)
@@ -415,35 +420,39 @@ pub fn unhash(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString], func: Func) ->
 		Ht::Cmd
 	};
 	if all {
-		for n in table_names(ctx, ht)? {
-			remove(ctx, ht, &n)?;
-		}
+		table_names(ctx, ht)?
+			.iter()
+			.try_for_each(|n| remove(ctx, ht, n).map(drop))?;
 		return done(0);
 	}
 	if ops.isset(b'm') {
 		let (mut matched, mut returnval) = (0, 0);
-		for p in args {
+		args.iter().try_for_each(|p| -> Result<(), Need> {
 			let Some(pat) = pattern_arg(ctx, p)? else {
 				returnval = 1;
-				continue;
+				return Ok(());
 			};
-			for n in table_names(ctx, ht)? {
-				if pat.matches(&n) {
-					remove(ctx, ht, &n)?;
+			table_names(ctx, ht)?
+				.iter()
+				.filter(|n| pat.matches(n))
+				.try_for_each(|n| -> Result<(), Need> {
+					remove(ctx, ht, n)?;
 					matched += 1;
-				}
-			}
-		}
+					Ok(())
+				})?;
+			Ok(())
+		})?;
 		return done(if matched == 0 { 1 } else { returnval });
 	}
 	let posix = isset(ctx, ZshOpt::Posixbuiltins)?;
 	let mut returnval = 0;
-	for n in args {
+	args.iter().try_for_each(|n| -> Result<(), Need> {
 		if !remove(ctx, ht, n)? && (func != Func::Unset || !posix) {
 			ctx.usage(format!("no such hash table element: {}", n.as_bstr()));
 			returnval = 1;
 		}
-	}
+		Ok(())
+	})?;
 	done(returnval)
 }
 
@@ -581,69 +590,74 @@ fn hash_dirs(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 	let mut out = Vec::new();
 	if args.is_empty() {
 		let t = named_dirs(ctx)?;
-		for e in t.sorted() {
-			print_dir(ctx, &e, flags, &mut out)?;
-		}
+		t.sorted()
+			.into_iter()
+			.try_for_each(|e| print_dir(ctx, &e, flags, &mut out))?;
 		ctx.out(&out);
 		return done(0);
 	}
 	let mut returnval = 0;
-	for arg in args {
-		if ops.isset(b'm') {
-			let Some(pat) = pattern_arg(ctx, arg)? else {
+	if let std::ops::ControlFlow::Break(Some(out)) =
+		omp_continuum::try_each(args, |arg| -> Result<std::ops::ControlFlow<Option<R>>, Need> {
+			if ops.isset(b'm') {
+				let Some(pat) = pattern_arg(ctx, arg)? else {
+					returnval = 1;
+					return Ok(std::ops::ControlFlow::Continue(()));
+				};
+				let t = named_dirs(ctx)?;
+				t.sorted()
+					.into_iter()
+					.filter(|e| pat.matches(e.name))
+					.try_for_each(|e| print_dir(ctx, &e, flags, &mut out))?;
+				return Ok(std::ops::ControlFlow::Continue(()));
+			}
+			if arg.first() == Some(&b'=') {
+				ctx.usage("bad assignment");
 				returnval = 1;
-				continue;
-			};
-			let t = named_dirs(ctx)?;
-			for e in t.sorted() {
-				if pat.matches(e.name) {
-					print_dir(ctx, &e, flags, &mut out)?;
+				return Ok(std::ops::ControlFlow::Break(None));
+			}
+			if let Some(eq) = arg.find_byte(b'=') {
+				let (name, dir) = (head(arg, eq), tail(arg, eq + 1));
+				if isset(ctx, ZshOpt::Restricted)? {
+					ctx.usage(format!("restricted: {}", dir.as_bstr()));
+					returnval = 1;
+					return Ok(std::ops::ControlFlow::Continue(()));
+				}
+				if user_end(name, 0) != name.len() {
+					ctx.usage(format!("invalid character in directory name: {}", name.as_bstr()));
+					returnval = 1;
+					return Ok(std::ops::ControlFlow::Continue(()));
+				}
+				let mut t = named_dirs(ctx)?;
+				t.add(name, dir, 0);
+				save_named_dirs(ctx, &t);
+				if ops.isset(b'v') {
+					let e = nameddir::Entry { name, flags: 0, dir };
+					print_dir(ctx, &e, 0, &mut out)?;
+				}
+				return Ok(std::ops::ControlFlow::Continue(()));
+			}
+			if named_dirs(ctx)?.get(arg).is_none() {
+				match zx(ctx, |ex| nameddir::getnameddir(ex, arg))? {
+					Ok(Some(_)) => {},
+					Ok(None) => {
+						ctx.usage(format!("no such directory name: {}", arg.as_bstr()));
+						returnval = 1;
+					},
+					Err(d) => {
+						return Ok(std::ops::ControlFlow::Break(Some(super::zsh_args::zerr(ctx, d))));
+					},
 				}
 			}
-			continue;
-		}
-		if arg.first() == Some(&b'=') {
-			ctx.usage("bad assignment");
-			returnval = 1;
-			break;
-		}
-		if let Some(eq) = arg.find_byte(b'=') {
-			let (name, dir) = (head(arg, eq), tail(arg, eq + 1));
-			if isset(ctx, ZshOpt::Restricted)? {
-				ctx.usage(format!("restricted: {}", dir.as_bstr()));
-				returnval = 1;
-				continue;
-			}
-			if user_end(name, 0) != name.len() {
-				ctx.usage(format!("invalid character in directory name: {}", name.as_bstr()));
-				returnval = 1;
-				continue;
-			}
-			let mut t = named_dirs(ctx)?;
-			t.add(name, dir, 0);
-			save_named_dirs(ctx, &t);
 			if ops.isset(b'v') {
-				let e = nameddir::Entry { name, flags: 0, dir };
-				print_dir(ctx, &e, 0, &mut out)?;
+				let t = named_dirs(ctx)?;
+				if let Some(e) = t.get(arg) {
+					print_dir(ctx, &e, 0, &mut out)?;
+				}
 			}
-			continue;
-		}
-		if named_dirs(ctx)?.get(arg).is_none() {
-			match zx(ctx, |ex| nameddir::getnameddir(ex, arg))? {
-				Ok(Some(_)) => {},
-				Ok(None) => {
-					ctx.usage(format!("no such directory name: {}", arg.as_bstr()));
-					returnval = 1;
-				},
-				Err(d) => return super::zsh_args::zerr(ctx, d),
-			}
-		}
-		if ops.isset(b'v') {
-			let t = named_dirs(ctx)?;
-			if let Some(e) = t.get(arg) {
-				print_dir(ctx, &e, 0, &mut out)?;
-			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+		return out;
 	}
 	ctx.out(&out);
 	done(returnval)
@@ -661,9 +675,9 @@ pub fn hash(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 		}
 		if ops.isset(b'r') {
 			// zsh `emptycmdnamtable`: `pathchecked` goes back to the start.
-			for (n, _) in hashed(ctx)? {
+			IntoIterator::into_iter(hashed(ctx)?).for_each(|(n, _)| {
 				ctx.store_record(KeyBuf::CmdHash(n), None);
-			}
+			});
 			ctx.store_record(KeyBuf::Misc(MiscKey::ZshPathChecked), None);
 		} else if let Err(d) = zx(ctx, crate::bash::vm::zsh::specials::fill_cmdnamtab)? {
 			// `-f`: zsh `fillcmdnamtable`.
@@ -675,37 +689,36 @@ pub fn hash(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 	let flags = if ops.isset(b'L') { LIST } else { 0 };
 	let mut out = Vec::new();
 	if args.is_empty() {
-		for (n, p) in hashed(ctx)? {
-			print_cmd(ctx, &n, &p, true, flags, &mut out)?;
-		}
+		hashed(ctx)?
+			.into_iter()
+			.try_for_each(|(n, p)| print_cmd(ctx, &n, &p, true, flags, &mut out))?;
 		ctx.out(&out);
 		return done(0);
 	}
 	let mut returnval = 0;
-	for arg in args {
+	let _ = omp_continuum::try_each(args, |arg| -> Result<std::ops::ControlFlow<()>, Need> {
 		if ops.isset(b'm') {
 			let Some(pat) = pattern_arg(ctx, arg)? else {
 				returnval = 1;
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			};
-			for (n, p) in hashed(ctx)? {
-				if pat.matches(&n) {
-					print_cmd(ctx, &n, &p, true, flags, &mut out)?;
-				}
-			}
-			continue;
+			hashed(ctx)?
+				.into_iter()
+				.filter(|(n, _)| pat.matches(n))
+				.try_for_each(|(n, p)| print_cmd(ctx, &n, &p, true, flags, &mut out))?;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		if arg.first() == Some(&b'=') {
 			ctx.usage("bad assignment");
 			returnval = 1;
-			break;
+			return Ok(std::ops::ControlFlow::Break(()));
 		}
 		if let Some(eq) = arg.find_byte(b'=') {
 			let (name, path) = (head(arg, eq), tail(arg, eq + 1));
 			if isset(ctx, ZshOpt::Restricted)? {
 				ctx.usage(format!("restricted: {}", path.as_bstr()));
 				returnval = 1;
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			ctx.store_record(
 				KeyBuf::CmdHash(name.into()),
@@ -730,7 +743,8 @@ pub fn hash(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 			ctx.usage(format!("no such command: {}", arg.as_bstr()));
 			returnval = 1;
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	ctx.out(&out);
 	done(returnval)
 }
@@ -742,16 +756,18 @@ fn expand_text(src: &[u8], expand: i32) -> Vec<u8> {
 		return src.to_vec();
 	}
 	let mut out = Vec::with_capacity(src.len());
-	for (i, line) in src.split(|&c| c == b'\n').enumerate() {
-		if i > 0 {
-			out.push(b'\n');
-		}
-		let tabs = line.iter().take_while(|&&c| c == b'\t').count();
-		if expand > 0 {
-			out.resize(out.len() + tabs * usize::try_from(expand).unwrap_or(0), b' ');
-		}
-		out.extend_from_slice(tail(line, tabs));
-	}
+	src.split(|&c| c == b'\n')
+		.enumerate()
+		.for_each(|(i, line)| {
+			if i > 0 {
+				out.push(b'\n');
+			}
+			let tabs = line.iter().take_while(|&&c| c == b'\t').count();
+			if expand > 0 {
+				out.resize(out.len() + tabs * usize::try_from(expand).unwrap_or(0), b' ');
+			}
+			out.extend_from_slice(tail(line, tabs));
+		});
 	out
 }
 
@@ -813,18 +829,19 @@ fn print_func(
 			out.extend_from_slice(tab);
 		}
 		out.extend_from_slice(b"builtin autoload -X");
-		for (bit, c) in [
+		IntoIterator::into_iter([
 			(Attrs::ZSH_UNALIASED, b'U'),
 			(Attrs::TRACE, b't'),
 			(Attrs::ZSH_TRACE_ONCE, b'T'),
 			(Attrs::ZSH_KSHSTORED, b'k'),
 			(Attrs::ZSH_ZSHSTORED, b'z'),
 			(Attrs::ZSH_CUR_FPATH, b'c'),
-		] {
+		])
+		.for_each(|(bit, c)| {
 			if attrs.contains(bit) {
 				out.push(c);
 			}
-		}
+		});
 		if !file.is_empty() {
 			out.push(b' ');
 			out.extend_from_slice(file);
@@ -892,15 +909,18 @@ pub fn functions(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString], _func: Func
 	} else if ops.plus(b'U') {
 		off = off.with(Attrs::ZSH_UNALIASED);
 	}
-	for (c, bit) in
-		[(b't', Attrs::TRACE), (b'T', Attrs::ZSH_TRACE_ONCE), (b'W', Attrs::ZSH_WARN_NESTED)]
-	{
+	IntoIterator::into_iter([
+		(b't', Attrs::TRACE),
+		(b'T', Attrs::ZSH_TRACE_ONCE),
+		(b'W', Attrs::ZSH_WARN_NESTED),
+	])
+	.for_each(|(c, bit)| {
 		if ops.minus(c) {
 			on = on.with(bit);
 		} else if ops.plus(c) {
 			off = off.with(bit);
 		}
-	}
+	});
 	let mut roff = off;
 	if ops.minus(b'z') {
 		on = on.with(Attrs::ZSH_ZSHSTORED);
@@ -977,15 +997,18 @@ pub fn functions(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString], _func: Func
 		} else {
 			flagged
 		};
-		for (n, r) in functions_list(ctx)? {
-			let attrs = match &r {
-				Record::Func { attrs, .. } => *attrs,
-				_ => Attrs::NONE,
-			};
-			if want == Attrs::NONE || attrs.flags().bits() & want.bits() != 0 {
-				print_func(ctx, &n, &r, pflags, expand, &mut out)?;
-			}
-		}
+		functions_list(ctx)?
+			.into_iter()
+			.try_for_each(|(n, r)| -> Result<(), Need> {
+				let attrs = match &r {
+					Record::Func { attrs, .. } => *attrs,
+					_ => Attrs::NONE,
+				};
+				if want == Attrs::NONE || attrs.flags().bits() & want.bits() != 0 {
+					print_func(ctx, &n, &r, pflags, expand, &mut out)?;
+				}
+				Ok(())
+			})?;
 		ctx.out(&out);
 		return done(0);
 	}
@@ -1005,29 +1028,33 @@ pub fn functions(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString], _func: Func
 	};
 	if ops.isset(b'm') {
 		let on = on.without(Attrs::ZSH_UNDEFINED);
-		for p in args {
+		args.iter().try_for_each(|p| -> Result<(), Need> {
 			let Some(pat) = pattern_arg(ctx, p)? else {
 				returnval = 1;
-				continue;
+				return Ok(());
 			};
-			for (n, r) in functions_list(ctx)? {
-				if !pat.matches(&n) {
-					continue;
-				}
-				if on == Attrs::NONE && off == Attrs::NONE && !ops.isset(b'X') {
-					print_func(ctx, &n, &r, pflags, expand, &mut out)?;
-				} else {
-					ctx.store_record(KeyBuf::Func(n.clone()), Some(apply(r)));
-					if check_autoload(ctx, ops, &n)? != 0 {
-						returnval = 1;
+			functions_list(ctx)?
+				.into_iter()
+				.try_for_each(|(n, r)| -> Result<(), Need> {
+					if !pat.matches(&n) {
+						return Ok(());
 					}
-				}
-			}
-		}
+					if on == Attrs::NONE && off == Attrs::NONE && !ops.isset(b'X') {
+						print_func(ctx, &n, &r, pflags, expand, &mut out)?;
+					} else {
+						ctx.store_record(KeyBuf::Func(n.clone()), Some(apply(r)));
+						if check_autoload(ctx, ops, &n)? != 0 {
+							returnval = 1;
+						}
+					}
+					Ok(())
+				})?;
+			Ok(())
+		})?;
 		ctx.out(&out);
 		return done(returnval);
 	}
-	for a in args {
+	args.iter().try_for_each(|a| -> Result<(), Need> {
 		if ops.isset(b'w') {
 			ctx.diag(Diag::Unsupported { what: "autoload -w (word code files)".into() });
 			returnval = 1;
@@ -1060,7 +1087,7 @@ pub fn functions(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString], _func: Func
 				if check_autoload(ctx, ops, &name)? != 0 {
 					returnval = 1;
 				}
-				continue;
+				return Ok(());
 			}
 			let name = add_autoload_function(ctx, a, on)?;
 			if check_autoload(ctx, ops, &name)? != 0 {
@@ -1069,7 +1096,8 @@ pub fn functions(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString], _func: Func
 		} else {
 			returnval = 1;
 		}
-	}
+		Ok(())
+	})?;
 	ctx.out(&out);
 	done(returnval)
 }
@@ -1405,30 +1433,31 @@ fn math_functions(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 	let mut out = Vec::new();
 	let mut returnval = 0;
 	if args.is_empty() {
-		for f in &funcs {
+		IntoIterator::into_iter(&funcs).for_each(|f| {
 			list(f, &mut out, rc, cs);
-		}
+		});
 	} else if ops.isset(b'm') {
-		for p in args {
+		args.iter().try_for_each(|p| -> Result<(), Need> {
 			let Some(pat) = pattern_arg(ctx, p)? else {
 				returnval = 1;
-				continue;
+				return Ok(());
 			};
 			if ops.plus(b'M') {
 				funcs.retain(|f| !pat.matches(&f.name));
 			} else {
-				for f in funcs.iter().filter(|f| pat.matches(&f.name)) {
+				funcs.iter().filter(|f| pat.matches(&f.name)).for_each(|f| {
 					list(f, &mut out, rc, cs);
-				}
+				});
 			}
-		}
+			Ok(())
+		})?;
 		if ops.plus(b'M') {
 			save(ctx, &funcs);
 		}
 	} else if ops.plus(b'M') {
-		for a in args {
+		IntoIterator::into_iter(args).for_each(|a| {
 			funcs.retain(|f| f.name != *a);
-		}
+		});
 		save(ctx, &funcs);
 	} else {
 		let string = ops.isset(b's');
@@ -1630,17 +1659,20 @@ fn whence_one(
 	if all && name.first() != Some(&b'/') {
 		let path = ctx.scalar(b"PATH")?.unwrap_or_default();
 		let separator = crate::bash::vm::probe::path_separator(ctx.k.engine.config().platform);
-		for dir in path.split(|&c| c == separator) {
-			let full: BString = if dir.is_empty() {
-				name.into()
-			} else {
-				[dir, b"/", name].concat().into()
-			};
-			let abs = crate::bash::vm::probe::absolute(&ctx.vp.cwd, &full);
-			if ctx.probe(Probe::Access { path: abs, mode: 4 })? == ProbeResult::Ok(true) {
-				found.push(full);
-			}
-		}
+		path
+			.split(|&c| c == separator)
+			.try_for_each(|dir| -> Result<(), Need> {
+				let full: BString = if dir.is_empty() {
+					name.into()
+				} else {
+					[dir, b"/", name].concat().into()
+				};
+				let abs = crate::bash::vm::probe::absolute(&ctx.vp.cwd, &full);
+				if ctx.probe(Probe::Access { path: abs, mode: 4 })? == ProbeResult::Ok(true) {
+					found.push(full);
+				}
+				Ok(())
+			})?;
 	} else if defpath && is_builtin(ctx, name)? {
 		// `command -p[vV]` shows a builtin before an external command.
 		print_builtin(name, printflags, out);
@@ -1648,7 +1680,7 @@ fn whence_one(
 	} else if let Some(p) = findcmd(ctx, name, defpath)? {
 		found.push(p);
 	}
-	for p in &found {
+	IntoIterator::into_iter(&found).try_for_each(|p| -> Result<(), Need> {
 		if wd {
 			out.extend_from_slice(name);
 			out.extend_from_slice(b": command\n");
@@ -1666,7 +1698,8 @@ fn whence_one(
 			out.push(b'\n');
 		}
 		informed = true;
-	}
+		Ok(())
+	})?;
 	if !informed && (wd || v || csh) {
 		out.extend_from_slice(name);
 		out.extend_from_slice(if wd {
@@ -1693,19 +1726,20 @@ fn print_if_link(ctx: &Ctx<'_, '_>, s: &[u8], all: bool, out: &mut Vec<u8>) -> R
 	}
 	let mut q = super::zsh_mod_files::Fsq::new(ctx);
 	let mut start = BString::from(&s[1..]);
-	loop {
+	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Need> {
 		let mut xbuf = Vec::new();
 		if !xsymlinks(&mut q, &mut xbuf, &start)? {
-			return Ok(());
+			return Ok(std::ops::ControlFlow::Break(Ok(())));
 		}
 		out.extend_from_slice(b" -> ");
 		if xbuf.is_empty() {
 			out.push(b'/');
-			return Ok(());
+			return Ok(std::ops::ControlFlow::Break(Ok(())));
 		}
 		out.extend_from_slice(&xbuf);
 		start = BString::from(&xbuf[1..]);
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?
 }
 
 /// zsh `xsymlinks` of the relative path `s` onto `xbuf`: components
@@ -1719,37 +1753,42 @@ fn xsymlinks(
 	s: &[u8],
 ) -> Result<bool, Need> {
 	let comps: Vec<&[u8]> = s.split(|&c| c == b'/').filter(|c| !c.is_empty()).collect();
-	for (i, &comp) in comps.iter().enumerate() {
-		if comp == b"." {
-			continue;
-		}
-		if comp == b".." {
-			if xbuf.as_slice() != b"/" && !xbuf.is_empty() {
-				let cut = xbuf.iter().rposition(|&c| c == b'/').unwrap_or(0);
-				xbuf.truncate(cut);
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		comps.iter().enumerate(),
+		|(i, &comp)| -> Result<std::ops::ControlFlow<_>, Need> {
+			if comp == b"." {
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
-			continue;
-		}
-		let mut path = xbuf.clone();
-		path.push(b'/');
-		path.extend_from_slice(comp);
-		let Ok(link) =
-			q.bytes(crate::bash::vm::fsprobe::FsReq::ReadLink { path: path.clone().into() })?
-		else {
-			*xbuf = path;
-			continue;
-		};
-		if link.first() == Some(&b'/') {
-			*xbuf = link.to_vec();
-		} else {
-			xbuf.push(b'/');
-			xbuf.extend_from_slice(link);
-		}
-		for rest in &comps[i + 1..] {
-			xbuf.push(b'/');
-			xbuf.extend_from_slice(rest);
-		}
-		return Ok(true);
+			if comp == b".." {
+				if xbuf.as_slice() != b"/" && !xbuf.is_empty() {
+					let cut = xbuf.iter().rposition(|&c| c == b'/').unwrap_or(0);
+					xbuf.truncate(cut);
+				}
+				return Ok(std::ops::ControlFlow::Continue(()));
+			}
+			let mut path = xbuf.clone();
+			path.push(b'/');
+			path.extend_from_slice(comp);
+			let Ok(link) =
+				q.bytes(crate::bash::vm::fsprobe::FsReq::ReadLink { path: path.clone().into() })?
+			else {
+				*xbuf = path;
+				return Ok(std::ops::ControlFlow::Continue(()));
+			};
+			if link.first() == Some(&b'/') {
+				*xbuf = link.to_vec();
+			} else {
+				xbuf.push(b'/');
+				xbuf.extend_from_slice(link);
+			}
+			IntoIterator::into_iter(&comps[i + 1..]).for_each(|rest| {
+				xbuf.push(b'/');
+				xbuf.extend_from_slice(rest);
+			});
+			Ok(std::ops::ControlFlow::Break(Ok(true)))
+		},
+	)? {
+		return value;
 	}
 	Ok(false)
 }
@@ -1759,20 +1798,21 @@ fn xsymlinks(
 /// itself when none does.
 fn chrealpath(ctx: &Ctx<'_, '_>, s: &[u8]) -> Result<BString, Need> {
 	let mut cut = s.len();
-	loop {
+	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Need> {
 		if cut > 0
 			&& let ProbeResult::Path(Some(real)) =
 				ctx.probe(Probe::RealPath { path: BString::from(head(s, cut)) })?
 		{
 			let mut out = real;
 			out.extend_from_slice(tail(s, cut));
-			return Ok(out);
+			return Ok(std::ops::ControlFlow::Break(Ok(out)));
 		}
 		if cut == 0 {
-			return Ok(BString::from(s));
+			return Ok(std::ops::ControlFlow::Break(Ok(BString::from(s))));
 		}
 		cut = head(s, cut).iter().rposition(|&c| c == b'/').unwrap_or(0);
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?
 }
 
 /// zsh `bin_whence` for `whence`, `which` (`-c`), `where` (`-ca`), `type`
@@ -1819,37 +1859,42 @@ pub fn whence(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString], func: Func) ->
 	let mut informed = false;
 	let names: Vec<BString> = if ops.isset(b'm') {
 		let mut names = Vec::new();
-		for p in args {
+		args.iter().try_for_each(|p| -> Result<(), Need> {
 			let Some(pat) = pattern_arg(ctx, p)? else {
 				returnval = 1;
-				continue;
+				return Ok(());
 			};
 			let mut cands: Vec<BString> = aliases(ctx, false)?.into_iter().map(|a| a.name).collect();
 			cands.extend(word_list(RESWDS).map(BString::from));
 			cands.extend(table_names(ctx, Ht::Func)?);
-			for i in IntrinsicId::iter().filter(|i| i.available_in(Dialect::Zsh)) {
-				// A module builtin exists while its module provides it or a
-				// stub names it.
-				if super::zsh_module::builtin_state(ctx.cx.store, ctx.vp, i)?.is_some() {
-					cands.push(BString::from(<&str>::from(i)));
-				}
-			}
+			IntrinsicId::iter()
+				.filter(|i| i.available_in(Dialect::Zsh))
+				.try_for_each(|i| -> Result<(), Need> {
+					// A module builtin exists while its module provides it or a
+					// stub names it.
+					if super::zsh_module::builtin_state(ctx.cx.store, ctx.vp, i)?.is_some() {
+						cands.push(BString::from(<&str>::from(i)));
+					}
+					Ok(())
+				})?;
 			cands.extend(table_names(ctx, Ht::Cmd)?);
 			cands.sort();
 			cands.dedup();
 			names.extend(cands.into_iter().filter(|n| pat.matches(n)));
-		}
+			Ok(())
+		})?;
 		names
 	} else {
 		args.to_vec()
 	};
-	for n in &names {
+	names.iter().try_for_each(|n| -> Result<(), Need> {
 		if whence_one(ctx, ops, n, how, &mut out)? {
 			informed = true;
 		} else {
 			returnval = 1;
 		}
-	}
+		Ok(())
+	})?;
 	ctx.out(&out);
 	done(i32::from(returnval != 0 || !informed))
 }
@@ -1870,11 +1915,14 @@ pub fn enable(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString], func: Func) ->
 		(MiscKey::ZshDisabledAliases, table_names(ctx, Ht::Alias)?)
 	} else {
 		let mut b: Vec<BString> = word_list(PREFIXES).map(BString::from).collect();
-		for i in IntrinsicId::iter().filter(|i| i.available_in(Dialect::Zsh)) {
-			if super::zsh_module::builtin_state(ctx.cx.store, ctx.vp, i)?.is_some() {
-				b.push(BString::from(<&str>::from(i)));
-			}
-		}
+		IntrinsicId::iter()
+			.filter(|i| i.available_in(Dialect::Zsh))
+			.try_for_each(|i| -> Result<(), Need> {
+				if super::zsh_module::builtin_state(ctx.cx.store, ctx.vp, i)?.is_some() {
+					b.push(BString::from(<&str>::from(i)));
+				}
+				Ok(())
+			})?;
 		b.sort();
 		(MiscKey::DisabledBuiltins, b)
 	};
@@ -1883,12 +1931,12 @@ pub fn enable(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString], func: Func) ->
 		let mut out = Vec::new();
 		let mut list = universe;
 		list.sort();
-		for n in list {
+		IntoIterator::into_iter(list).for_each(|n| {
 			if disabled.contains(&n) != enabling {
 				out.extend_from_slice(&n);
 				out.push(b'\n');
 			}
-		}
+		});
 		ctx.out(&out);
 		return done(0);
 	}
@@ -1901,27 +1949,28 @@ pub fn enable(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString], func: Func) ->
 	};
 	if ops.isset(b'm') {
 		let mut matched = 0;
-		for p in args {
+		args.iter().try_for_each(|p| -> Result<(), Need> {
 			let Some(pat) = pattern_arg(ctx, p)? else {
 				returnval = 1;
-				continue;
+				return Ok(());
 			};
-			for n in universe.iter().filter(|n| pat.matches(n)) {
+			universe.iter().filter(|n| pat.matches(n)).for_each(|n| {
 				set(&mut disabled, n);
 				matched += 1;
-			}
-		}
+			});
+			Ok(())
+		})?;
 		set_words(ctx, key, disabled);
 		return done(if matched == 0 { 1 } else { returnval });
 	}
-	for a in args {
+	IntoIterator::into_iter(args).for_each(|a| {
 		if universe.contains(a) {
 			set(&mut disabled, a);
 		} else {
 			ctx.usage(format!("no such hash table element: {}", a.as_bstr()));
 			returnval = 1;
 		}
-	}
+	});
 	set_words(ctx, key, disabled);
 	done(returnval)
 }
@@ -1943,14 +1992,14 @@ fn pat_enables(ctx: &mut Ctx<'_, '_>, args: &[BString], enabling: bool) -> R {
 		return done(0);
 	}
 	let mut ret = 0;
-	for a in args {
+	IntoIterator::into_iter(args).for_each(|a| {
 		if let Some(d) = Disables::from_name(a) {
 			cur = if enabling { cur - d } else { cur | d }
 		} else {
 			ctx.usage(format!("invalid pattern: {}", a.as_bstr()));
 			ret = 1;
 		}
-	}
+	});
 	let list: Vec<BString> = cur.names(true).map(BString::from).collect();
 	set_words(ctx, MiscKey::ZshPatDisables, list);
 	if ret != 0 {

@@ -61,16 +61,14 @@ const fn starts_shell_command(k: T) -> bool {
 
 /// Quote removal of a here-document delimiter word.
 fn delim_text(parts: Seq<'_, WordPart<'_>>, out: &mut Vec<u8>) {
-	for p in parts {
-		match p.get() {
-			Part::Lit(s) | Part::Escaped(s) | Part::SQuote(s) => out.extend_from_slice(s),
-			Part::DQuote(inner) | Part::Locale(inner) => delim_text(inner, out),
-			Part::AnsiC(raw) => {
-				out.extend_from_slice(&crate::bash::syntax::util::ansi_decode(raw));
-			},
-			_ => crate::bash::syntax::print::one_part_text(p, out),
-		}
-	}
+	IntoIterator::into_iter(parts).for_each(|p| match p.get() {
+		Part::Lit(s) | Part::Escaped(s) | Part::SQuote(s) => out.extend_from_slice(s),
+		Part::DQuote(inner) | Part::Locale(inner) => delim_text(inner, out),
+		Part::AnsiC(raw) => {
+			out.extend_from_slice(&crate::bash::syntax::util::ansi_decode(raw));
+		},
+		_ => crate::bash::syntax::print::one_part_text(p, out),
+	});
 }
 
 /// Split `for ((…))` text at its top-level `;`s (bash
@@ -78,14 +76,21 @@ fn delim_text(parts: Seq<'_, WordPart<'_>>, out: &mut Vec<u8>) {
 fn split_arith_for(text: &[u8], semis: &[usize]) -> Vec<(usize, usize)> {
 	let mut pieces = Vec::with_capacity(semis.len() + 1);
 	let mut start = 0;
-	for &end in semis.iter().chain(core::iter::once(&text.len())) {
-		let mut s = start;
-		while s < end && matches!(text[s], b' ' | b'\t') {
-			s += 1;
-		}
-		pieces.push((s, end));
-		start = end + 1;
-	}
+	semis
+		.iter()
+		.chain(core::iter::once(&text.len()))
+		.for_each(|&end| {
+			let mut s = start;
+			omp_continuum::unfold(|| {
+				if !(s < end && matches!(text[s], b' ' | b'\t')) {
+					return Some(());
+				}
+				s += 1;
+				None
+			});
+			pieces.push((s, end));
+			start = end + 1;
+		});
 	pieces
 }
 
@@ -178,18 +183,24 @@ impl Parser<'_> {
 		self.warnings.clear();
 		self.docs.clear();
 		self.pending.clear();
-		loop {
-			match self.peek_kind()? {
-				T::Newline => {
-					self.take()?;
-					self.reset_lexer();
-				},
-				T::Eof => {
-					self.la = None;
-					return Ok(None);
-				},
-				_ => break,
-			}
+		match omp_continuum::try_unfold(
+			|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+				match self.peek_kind()? {
+					T::Newline => {
+						self.take()?;
+						self.reset_lexer();
+					},
+					T::Eof => {
+						self.la = None;
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(None))));
+					},
+					_ => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
 		}
 		// A fresh parser: size the buffers once (the first token is already
 		// in them); later commands reuse them.
@@ -202,30 +213,40 @@ impl Parser<'_> {
 		let lo = first.lo;
 		let line = first.line;
 		let mark = self.t.open();
-		loop {
-			let and_or = self.and_or()?;
-			match self.peek_kind()? {
-				k @ (T::Semi | T::Amp) => {
-					self.take()?;
-					let sep = if k == T::Semi { Sep::Semi } else { Sep::Amp };
-					let item = self.t.item(and_or, sep);
-					self.t.kid(mark, item);
-					if matches!(self.peek_kind()?, T::Newline | T::Eof) {
-						break;
-					}
-				},
-				T::Newline => {
-					let item = self.t.item(and_or, Sep::Newline);
-					self.t.kid(mark, item);
-					break;
-				},
-				T::Eof => {
-					let item = self.t.item(and_or, Sep::None);
-					self.t.kid(mark, item);
-					break;
-				},
-				_ => return Err(self.unexpected()),
-			}
+		match omp_continuum::try_unfold(
+			|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+				let and_or = self.and_or()?;
+				match self.peek_kind()? {
+					k @ (T::Semi | T::Amp) => {
+						self.take()?;
+						let sep = if k == T::Semi { Sep::Semi } else { Sep::Amp };
+						let item = self.t.item(and_or, sep);
+						self.t.kid(mark, item);
+						if matches!(self.peek_kind()?, T::Newline | T::Eof) {
+							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+						}
+					},
+					T::Newline => {
+						let item = self.t.item(and_or, Sep::Newline);
+						self.t.kid(mark, item);
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+					},
+					T::Eof => {
+						let item = self.t.item(and_or, Sep::None);
+						self.t.kid(mark, item);
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+					},
+					_ => {
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(
+							self.unexpected(),
+						))));
+					},
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
 		}
 		let list = self.t.list_at(mark);
 		let mut hi = self.last_hi;
@@ -255,31 +276,39 @@ impl Parser<'_> {
 	fn compound_items(&mut self) -> PResult<Id<List>> {
 		self.skip_newlines()?;
 		let mark = self.t.open();
-		loop {
-			if !starts_command(self.peek_kind()?) {
-				if self.t.opened_len(mark) == 0 {
-					return Err(self.unexpected());
+		match omp_continuum::try_unfold(
+			|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+				if !starts_command(self.peek_kind()?) {
+					if self.t.opened_len(mark) == 0 {
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(
+							self.unexpected(),
+						))));
+					}
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 				}
-				break;
-			}
-			let and_or = self.and_or()?;
-			let sep = match self.peek_kind()? {
-				T::Semi => Sep::Semi,
-				T::Amp => Sep::Amp,
-				T::Newline => Sep::Newline,
-				_ => {
-					let item = self.t.item(and_or, Sep::None);
-					self.t.kid(mark, item);
-					break;
-				},
-			};
-			self.take()?;
-			self.skip_newlines()?;
-			let item = self.t.item(and_or, sep);
-			self.t.kid(mark, item);
-			if !starts_command(self.peek_kind()?) {
-				break;
-			}
+				let and_or = self.and_or()?;
+				let sep = match self.peek_kind()? {
+					T::Semi => Sep::Semi,
+					T::Amp => Sep::Amp,
+					T::Newline => Sep::Newline,
+					_ => {
+						let item = self.t.item(and_or, Sep::None);
+						self.t.kid(mark, item);
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+					},
+				};
+				self.take()?;
+				self.skip_newlines()?;
+				let item = self.t.item(and_or, sep);
+				self.t.kid(mark, item);
+				if !starts_command(self.peek_kind()?) {
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
 		}
 		let list = self.t.list_at(mark);
 		Ok(list)
@@ -290,18 +319,19 @@ impl Parser<'_> {
 		let mark = self.t.open();
 		let first = self.pipeline_command()?;
 		self.t.kid(mark, first);
-		loop {
+		omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 			let op = match self.peek_kind()? {
 				T::AndAnd => AndOrOp::And,
 				T::OrOr => AndOrOp::Or,
-				_ => break,
+				_ => return Ok(std::ops::ControlFlow::Break(())),
 			};
 			self.take()?;
 			self.skip_newlines()?;
 			let p = self.pipeline_command()?;
 			self.t.set_connector(p, op);
 			self.t.kid(mark, p);
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		let n = self.t.and_or_at(Span::new(lo, self.last_hi), mark);
 		Ok(n)
 	}
@@ -313,7 +343,7 @@ impl Parser<'_> {
 		// `! !` toggles back to no inversion but still allows the null
 		// command.
 		let mut prefixed = false;
-		loop {
+		omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 			match self.peek_kind()? {
 				T::Bang => {
 					self.take()?;
@@ -333,9 +363,10 @@ impl Parser<'_> {
 					let posix = time.is_some_and(|t| t.posix) || opt || ign;
 					time = Some(Time { posix });
 				},
-				_ => break,
+				_ => return Ok(std::ops::ControlFlow::Break(())),
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		if (prefixed || time.is_some())
 			&& matches!(self.peek_kind()?, T::Newline | T::Semi | T::Amp | T::Eof)
 		{
@@ -349,10 +380,10 @@ impl Parser<'_> {
 		let mark = self.t.open();
 		let first = self.command()?;
 		self.t.kid(mark, first);
-		loop {
+		omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 			let k = self.peek_kind()?;
 			if !matches!(k, T::Bar | T::BarAnd) {
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			}
 			self.take()?;
 			if k == T::BarAnd
@@ -363,7 +394,8 @@ impl Parser<'_> {
 			self.skip_newlines()?;
 			let c = self.command()?;
 			self.t.kid(mark, c);
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		let n = self
 			.t
 			.pipeline_at(Span::new(lo, self.last_hi), bang, time, mark);
@@ -394,14 +426,15 @@ impl Parser<'_> {
 	fn shell_command_with_redirs(&mut self, lo: u32) -> PResult<Id<Command>> {
 		let payload = self.shell_command()?;
 		let mark = self.t.open();
-		loop {
+		omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 			let k = self.peek_kind()?;
 			if !(matches!(k, T::Number | T::RedirWord) || k.is_redir_op()) {
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			}
 			let r = self.redirection()?;
 			self.t.kid(mark, r);
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		let n = self
 			.t
 			.command_at(Span::new(lo, self.last_hi), payload, mark);
@@ -467,24 +500,36 @@ impl Parser<'_> {
 		self.t.kid(mark, cond);
 		self.t.kid(mark, body);
 		let mut else_body = None;
-		loop {
-			let t = self.take()?;
-			match t.kind {
-				T::Elif => {
-					let cond = self.compound_list()?;
-					self.expect(T::Then)?;
-					let body = self.compound_list()?;
-					self.t.kid(mark, cond);
-					self.t.kid(mark, body);
-				},
-				T::Else => {
-					else_body = Some(self.compound_list()?);
-					self.expect(T::Fi)?;
-					break;
-				},
-				T::Fi => break,
-				_ => return Err(self.token_error(&t)),
-			}
+		match omp_continuum::try_unfold(
+			|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+				let t = self.take()?;
+				match t.kind {
+					T::Elif => {
+						let cond = self.compound_list()?;
+						self.expect(T::Then)?;
+						let body = self.compound_list()?;
+						self.t.kid(mark, cond);
+						self.t.kid(mark, body);
+					},
+					T::Else => {
+						else_body = Some(self.compound_list()?);
+						self.expect(T::Fi)?;
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+					},
+					T::Fi => {
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+					},
+					_ => {
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(
+							self.token_error(&t),
+						))));
+					},
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
 		}
 		self.close_compound();
 		let n = self.t.if_at(else_body, mark);
@@ -503,20 +548,36 @@ impl Parser<'_> {
 			self.skip_newlines()?;
 			if self.peek_kind()? == T::In {
 				self.take()?;
-				loop {
-					match self.peek_kind()? {
-						T::Word | T::Assign | T::Number => {
-							let t = self.take()?;
-							let w = self.tok_word(t);
-							self.t.kid(mark, w);
-						},
-						T::Newline | T::Semi => {
-							self.take()?;
-							break;
-						},
-						T::Eof => break,
-						_ => return Err(self.unexpected()),
-					}
+				match omp_continuum::try_unfold(
+					|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+						match self.peek_kind()? {
+							T::Word | T::Assign | T::Number => {
+								let t = self.take()?;
+								let w = self.tok_word(t);
+								self.t.kid(mark, w);
+							},
+							T::Newline | T::Semi => {
+								self.take()?;
+								return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(
+									(),
+								)));
+							},
+							T::Eof => {
+								return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(
+									(),
+								)));
+							},
+							_ => {
+								return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+									Err(self.unexpected()),
+								)));
+							},
+						}
+						Ok(std::ops::ControlFlow::Continue(()))
+					},
+				)? {
+					std::ops::ControlFlow::Continue(value) => value,
+					std::ops::ControlFlow::Break(value) => return value,
 				}
 				self.skip_newlines()?;
 				words = true;
@@ -638,50 +699,72 @@ impl Parser<'_> {
 		self.skip_newlines()?;
 		self.expect(T::In)?;
 		let arms = self.t.open();
-		loop {
-			self.skip_newlines()?;
-			if self.peek_kind()? == T::Esac {
-				self.take()?;
-				break;
-			}
-			if self.peek_kind()? == T::LParen {
-				self.take()?;
-			}
-			let pats = self.t.open();
-			loop {
-				let t = self.take()?;
-				if !matches!(t.kind, T::Word | T::Assign | T::Number) {
-					return Err(self.token_error(&t));
-				}
-				let p = self.tok_word(t);
-				self.t.kid(pats, p);
-				if self.peek_kind()? == T::Bar {
+		match omp_continuum::try_unfold(
+			|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+				self.skip_newlines()?;
+				if self.peek_kind()? == T::Esac {
 					self.take()?;
-				} else {
-					break;
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 				}
-			}
-			self.expect(T::RParen)?;
-			self.skip_newlines()?;
-			let body =
-				if matches!(self.peek_kind()?, T::SemiSemi | T::SemiAnd | T::SemiSemiAnd | T::Esac) {
+				if self.peek_kind()? == T::LParen {
+					self.take()?;
+				}
+				let pats = self.t.open();
+				match omp_continuum::try_unfold(
+					|| -> PResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+						let t = self.take()?;
+						if !matches!(t.kind, T::Word | T::Assign | T::Number) {
+							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(
+								self.token_error(&t),
+							))));
+						}
+						let p = self.tok_word(t);
+						self.t.kid(pats, p);
+						if self.peek_kind()? == T::Bar {
+							self.take()?;
+						} else {
+							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+						}
+						Ok(std::ops::ControlFlow::Continue(()))
+					},
+				)? {
+					std::ops::ControlFlow::Continue(value) => value,
+					std::ops::ControlFlow::Break(value) => {
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(value)));
+					},
+				}
+				self.expect(T::RParen)?;
+				self.skip_newlines()?;
+				let body = if matches!(
+					self.peek_kind()?,
+					T::SemiSemi | T::SemiAnd | T::SemiSemiAnd | T::Esac
+				) {
 					self.t.list(&[])
 				} else {
 					self.compound_list()?
 				};
-			let t = self.take()?;
-			let (term, end) = match t.kind {
-				T::SemiSemi => (CaseTerm::Break, false),
-				T::SemiAnd => (CaseTerm::FallThrough, false),
-				T::SemiSemiAnd => (CaseTerm::Continue, false),
-				T::Esac => (CaseTerm::Break, true),
-				_ => return Err(self.token_error(&t)),
-			};
-			let arm = self.t.case_arm_at(body, term, pats);
-			self.t.kid(arms, arm);
-			if end {
-				break;
-			}
+				let t = self.take()?;
+				let (term, end) = match t.kind {
+					T::SemiSemi => (CaseTerm::Break, false),
+					T::SemiAnd => (CaseTerm::FallThrough, false),
+					T::SemiSemiAnd => (CaseTerm::Continue, false),
+					T::Esac => (CaseTerm::Break, true),
+					_ => {
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(
+							self.token_error(&t),
+						))));
+					},
+				};
+				let arm = self.t.case_arm_at(body, term, pats);
+				self.t.kid(arms, arm);
+				if end {
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
 		}
 		self.close_compound();
 		let n = self.t.case_at(word, arms);
@@ -768,7 +851,7 @@ impl Parser<'_> {
 			self.t.kid(mark, w);
 		}
 		let mut first_elem = !have_word;
-		loop {
+		omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 			let k = self.peek_kind()?;
 			match k {
 				T::Word | T::Assign => {
@@ -797,10 +880,11 @@ impl Parser<'_> {
 						self.lx.redirlist = true;
 					}
 				},
-				_ => break,
+				_ => return Ok(std::ops::ControlFlow::Break(())),
 			}
 			first_elem = false;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		self.lx.redirlist = false;
 		let n = self.t.simple_at(Span::new(lo, self.last_hi), mark);
 		Ok(n)
@@ -970,12 +1054,13 @@ impl Parser<'_> {
 	}
 
 	fn cond_skip_newlines(&mut self) -> PResult<Tok> {
-		loop {
+		omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 			let t = self.cond_read()?;
 			if t.kind != T::Newline {
-				return Ok(t);
+				return Ok(std::ops::ControlFlow::Break(Ok(t)));
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?
 	}
 
 	fn cond_or(&mut self, tok: &mut T) -> CResult<Id<Cond>> {

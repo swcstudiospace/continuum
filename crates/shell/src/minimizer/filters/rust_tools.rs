@@ -78,11 +78,11 @@ fn condense_rustfmt(input: &str, exit_code: i32) -> String {
 	} else {
 		let _ = writeln!(out, "{total} files need formatting:");
 	}
-	for file in unique.iter().take(3) {
+	unique.iter().take(3).for_each(|file| {
 		out.push_str("  ");
 		out.push_str(file);
 		out.push('\n');
-	}
+	});
 	if total > 3 {
 		let _ = writeln!(out, "  […{} files elided…]", total - 3);
 	}
@@ -91,7 +91,7 @@ fn condense_rustfmt(input: &str, exit_code: i32) -> String {
 
 fn collect_diff_files(input: &str) -> Vec<&str> {
 	let mut files = Vec::new();
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		if let Some(rest) = line.strip_prefix("Diff in ") {
 			// rest looks like `<path>:<N>:` or `<path> at line <N>:`.
 			let rest = rest.strip_suffix(':').unwrap_or(rest);
@@ -104,7 +104,7 @@ fn collect_diff_files(input: &str) -> Vec<&str> {
 			};
 			files.push(path);
 		}
-	}
+	});
 	files
 }
 

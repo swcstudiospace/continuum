@@ -490,15 +490,22 @@ pub fn perform(
 				_ => 0,
 			};
 			let h = vp.fds.handle(*fd);
-			while off < data.len() {
+			if omp_continuum::unfold(|| {
+				if off >= data.len() {
+					return Some(std::ops::ControlFlow::Continue(()));
+				}
 				match h.poll_write(tcx, &data[off..]) {
 					Poll::Ready(Ok(n)) if n > 0 => off += n,
-					Poll::Ready(_) => break,
+					Poll::Ready(_) => return Some(std::ops::ControlFlow::Continue(())),
 					Poll::Pending => {
 						l.step = Step::Out(off);
-						return Err(WaitKey::Write { fd: *fd });
+						return Some(std::ops::ControlFlow::Break(()));
 					},
 				}
+				None
+			}) == std::ops::ControlFlow::Break(())
+			{
+				return Err(WaitKey::Write { fd: *fd });
 			}
 			ZftpAns::Done
 		},
@@ -516,22 +523,22 @@ pub fn perform(
 				unreachable!("set above");
 			};
 			let h = vp.fds.handle(*fd);
-			loop {
+			return omp_continuum::unfold(|| {
 				let mut b = [0u8; 1];
 				let ch = match h.poll_read(tcx, &mut b) {
 					Poll::Ready(Ok(1)) => Some(b[0]),
 					Poll::Ready(Ok(_)) => None,
-					Poll::Ready(Err(e)) if e.kind() == io::ErrorKind::Interrupted => continue,
+					Poll::Ready(Err(e)) if e.kind() == io::ErrorKind::Interrupted => return None,
 					Poll::Ready(Err(_)) => None,
 					Poll::Pending => {
 						if timer.as_mut().is_some_and(|t| t.poll(tcx).is_ready()) {
-							return Ok(ZftpAns::Line {
+							return Some(Ok(ZftpAns::Line {
 								text:      BString::from(std::mem::take(&mut st.text)),
 								eof:       false,
 								timed_out: true,
-							});
+							}));
 						}
-						return Err(WaitKey::Read { fd: *fd });
+						return Some(Err(WaitKey::Read { fd: *fd }));
 					},
 				};
 				// zsh `zfgetline`: TELNET line rules.
@@ -542,22 +549,22 @@ pub fn perform(
 						let cmd = [IAC, answer, ch.unwrap_or(0xff)];
 						let _ = h.poll_write(tcx, &cmd);
 						st.at = LineAt::Plain;
-						continue;
+						return None;
 					},
 					(_, None) => {
-						return Ok(ZftpAns::Line {
+						return Some(Ok(ZftpAns::Line {
 							text:      BString::from(std::mem::take(&mut st.text)),
 							eof:       true,
 							timed_out: false,
-						});
+						}));
 					},
 					(LineAt::Plain, Some(b'\r')) => st.at = LineAt::Cr,
 					(LineAt::Plain | LineAt::Cr, Some(b'\n')) => {
-						return Ok(ZftpAns::Line {
+						return Some(Ok(ZftpAns::Line {
 							text:      BString::from(std::mem::take(&mut st.text)),
 							eof:       false,
 							timed_out: false,
-						});
+						}));
 					},
 					(LineAt::Plain, Some(IAC)) => st.at = LineAt::Iac,
 					(LineAt::Plain, Some(c)) => keep = Some(c),
@@ -579,7 +586,8 @@ pub fn perform(
 				{
 					st.text.push(c);
 				}
-			}
+				None
+			});
 		},
 		ZftpOp::Poll { fd } => {
 			let h = vp.fds.handle(*fd);
@@ -799,9 +807,9 @@ impl Xfer {
 		} else {
 			(0, spec.tmout)
 		};
-		loop {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<XferOut>, WaitKey> {
 			if self.out.done {
-				return Ok(std::mem::take(&mut self.out));
+				return Ok(std::ops::ControlFlow::Break(std::mem::take(&mut self.out)));
 			}
 			match self.at {
 				// Block framing is on the data connection's side only.
@@ -823,7 +831,7 @@ impl Xfer {
 							// zsh hands back the short count; the buffer holds
 							// what the last block left there.
 							self.got(spec, n as i64, None);
-							continue;
+							return Ok(std::ops::ControlFlow::Continue(()));
 						},
 						Err(None) => {
 							self
@@ -831,7 +839,7 @@ impl Xfer {
 								.msgs
 								.push((false, "timeout on network read".into()));
 							self.got(spec, -1, None);
-							continue;
+							return Ok(std::ops::ControlFlow::Continue(()));
 						},
 						Err(Some(e)) => {
 							self
@@ -839,7 +847,7 @@ impl Xfer {
 								.msgs
 								.push((false, "failure reading FTP block header".into()));
 							self.got(spec, -1, Some(e));
-							continue;
+							return Ok(std::ops::ControlFlow::Continue(()));
 						},
 					}
 					if hdr[0] & HD_EOFB != 0 {
@@ -852,7 +860,7 @@ impl Xfer {
 							.msgs
 							.push((false, "block too large to handle".into()));
 						self.got(spec, -1, Some(eio()));
-						continue;
+						return Ok(std::ops::ControlFlow::Continue(()));
 					}
 					self.at = XferAt::Body { size, got: 0, flags: hdr[0] };
 				},
@@ -900,13 +908,13 @@ impl Xfer {
 							},
 							Err(Some(e)) => self.got(spec, -1, Some(e)),
 						}
-						continue;
+						return Ok(std::ops::ControlFlow::Continue(()));
 					}
 					self.at = XferAt::Read;
 					if flags & HD_MARK != 0 {
 						// A restart marker: read on unless the file ended.
 						if !self.out.eof {
-							continue;
+							return Ok(std::ops::ControlFlow::Continue(()));
 						}
 						self.got(spec, 0, None);
 					} else {
@@ -946,7 +954,7 @@ impl Xfer {
 							},
 							Err(Some(e)) => self.wrote_fail(spec, Some(e)),
 						}
-						continue;
+						return Ok(std::ops::ControlFlow::Continue(()));
 					}
 					let polled = hout.poll_write(tcx, &self.buf[off..end]);
 					let r = match self.call(tcx, cx, wtmout, polled) {
@@ -970,9 +978,10 @@ impl Xfer {
 			if spec.one && !self.out.done && matches!(self.at, XferAt::Read) && self.out.n > 0 {
 				// A chunk went through: back to the builtin for its progress
 				// report.
-				return Ok(std::mem::take(&mut self.out));
+				return Ok(std::ops::ControlFlow::Break(std::mem::take(&mut self.out)));
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})
 	}
 
 	/// zsh `zfsenddata` after a read returned `n` (`-1` with `err`, `None`
@@ -984,7 +993,7 @@ impl Xfer {
 			if spec.toasc {
 				// `\n` -> `\r\n`.
 				let mut o = 0;
-				for i in 0..n {
+				(0..n).for_each(|i| {
 					let c = self.asc[i];
 					if c == b'\n' {
 						self.buf[o] = b'\r';
@@ -992,7 +1001,7 @@ impl Xfer {
 					}
 					self.buf[o] = c;
 					o += 1;
-				}
+				});
 				n = o;
 			}
 			if spec.fromasc
@@ -1002,7 +1011,7 @@ impl Xfer {
 				// the buffer held there.
 				let total = n;
 				let mut o = start;
-				for i in start..total {
+				(start..total).for_each(|i| {
 					let next = self.buf.get(i + 1).copied().unwrap_or(0);
 					if self.buf[i] != b'\r' || next != b'\n' {
 						self.buf[o] = self.buf[i];
@@ -1010,7 +1019,7 @@ impl Xfer {
 					} else {
 						n -= 1;
 					}
-				}
+				});
 			}
 			self.out.n += n as i64;
 			self.at = XferAt::Write { off: 0, end: n, hdr: !spec.block || spec.recv };

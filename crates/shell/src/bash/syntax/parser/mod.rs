@@ -425,14 +425,14 @@ impl<'s> Parser<'s> {
 			alias:       names.next().cloned().unwrap_or_default(),
 			expand_next: false,
 		});
-		for name in names {
+		IntoIterator::into_iter(names).for_each(|name| {
 			p.frames.push(Frame {
 				buf:         cursor::EMPTY,
 				pos:         0,
 				alias:       name.clone(),
 				expand_next: false,
 			});
-		}
+		});
 		p.buf = &resume.pending;
 		p.pos = 0;
 		p
@@ -563,12 +563,16 @@ impl Parser<'_> {
 		self.raw_depth = 0;
 		self.arith_semis = None;
 		self.expand_aliases = true;
-		while let Some(c) = self.peek() {
-			self.bump();
-			if c == b'\n' {
-				break;
-			}
-		}
+		omp_continuum::unfold(|| match self.peek() {
+			Some(c) => {
+				self.bump();
+				if c == b'\n' {
+					return Some(());
+				}
+				None
+			},
+			_ => Some(()),
+		});
 	}
 
 	/// Put the here-document bodies gathered for the registrations from
@@ -577,11 +581,11 @@ impl Parser<'_> {
 	/// parses its commands into one tree), and a substitution must not
 	/// fill the enclosing command's documents before they are read.
 	fn fill_docs(&mut self, from: usize) {
-		for (node, seq) in self.doc_nodes.drain(from..) {
+		self.doc_nodes.drain(from..).for_each(|(node, seq)| {
 			if let Some(text) = self.docs.get(seq as usize) {
 				self.t.set_text(node, text);
 			}
-		}
+		});
 	}
 
 	/// Run `f` one nesting level deeper. Past [`MAX_NESTING`] levels the
@@ -643,19 +647,23 @@ fn sub_parse_list(
 	let mark = p.t.open();
 	let mut too_deep = depth >= MAX_NESTING;
 	let mut failed = too_deep;
-	while !failed {
+	omp_continuum::unfold(|| {
+		if failed {
+			return Some(());
+		}
 		match p.top_list() {
 			Ok(Some(top)) => {
 				p.fill_docs(0);
 				p.t.kid_items(mark, top.list);
 			},
-			Ok(None) => break,
+			Ok(None) => return Some(()),
 			Err(e) => {
 				too_deep = matches!(&e.kind, ParseErrorKind::Message(m) if **m == *TOO_DEEP);
 				failed = true;
 			},
 		}
-	}
+		None
+	});
 	if failed {
 		p.t.drop_opened(mark);
 	}

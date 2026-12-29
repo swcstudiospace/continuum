@@ -38,33 +38,39 @@ fn echo_bytes(args: &[BString], out: &mut Vec<u8>, xpg: bool, options: bool) {
 	let mut newline = true;
 	let mut escapes = xpg;
 	let mut rest = args;
-	while options && let Some((first, tail)) = rest.split_first() {
-		let Some(flags) = first.strip_prefix(b"-") else {
-			break;
-		};
-		if flags.is_empty() || !flags.iter().all(|c| matches!(c, b'n' | b'e' | b'E')) {
-			break;
-		}
-		for &c in flags {
-			match c {
+	omp_continuum::unfold(|| {
+		if options && let Some((first, tail)) = rest.split_first() {
+			let Some(flags) = first.strip_prefix(b"-") else {
+				return Some(());
+			};
+			if flags.is_empty() || !flags.iter().all(|c| matches!(c, b'n' | b'e' | b'E')) {
+				return Some(());
+			}
+			IntoIterator::into_iter(flags).for_each(|&c| match c {
 				b'n' => newline = false,
 				b'e' => escapes = true,
 				_ => escapes = false,
-			}
+			});
+			rest = tail;
+			None
+		} else {
+			Some(())
 		}
-		rest = tail;
-	}
-	for (i, arg) in rest.iter().enumerate() {
+	});
+	if let std::ops::ControlFlow::Break(value) = rest.iter().enumerate().try_for_each(|(i, arg)| {
 		if i > 0 {
 			out.push(b' ');
 		}
 		if escapes {
 			if escapes_into(arg, out, false) {
-				return;
+				return std::ops::ControlFlow::Break(());
 			}
 		} else {
 			out.extend_from_slice(arg);
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	if newline {
 		out.push(b'\n');
@@ -77,19 +83,22 @@ fn echo_bytes(args: &[BString], out: &mut Vec<u8>, xpg: bool, options: bool) {
 /// output.
 pub fn escapes_into(arg: &[u8], out: &mut Vec<u8>, printf_b: bool) -> bool {
 	let mut pos = 0;
-	while pos < arg.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if pos >= arg.len() {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let byte = arg[pos];
 		pos += 1;
 		if byte != b'\\' || pos == arg.len() {
 			out.push(byte);
-			continue;
+			return None;
 		}
 		let esc = arg[pos];
 		pos += 1;
 		match esc {
 			b'a' => out.push(0x07),
 			b'b' => out.push(0x08),
-			b'c' => return true,
+			b'c' => return Some(std::ops::ControlFlow::Break(true)),
 			b'e' | b'E' => out.push(0x1b),
 			b'f' => out.push(0x0c),
 			b'n' => out.push(b'\n'),
@@ -127,6 +136,9 @@ pub fn escapes_into(arg: &[u8], out: &mut Vec<u8>, printf_b: bool) -> bool {
 			},
 			_ => out.extend_from_slice(&[b'\\', esc]),
 		}
+		None
+	}) {
+		return value;
 	}
 	false
 }
@@ -135,13 +147,14 @@ pub fn escapes_into(arg: &[u8], out: &mut Vec<u8>, printf_b: bool) -> bool {
 pub fn digits(text: &[u8], radix: u32, max: usize) -> (u32, usize) {
 	let mut value = 0u32;
 	let mut count = 0;
-	for &byte in text.iter().take(max) {
+	let _ = text.iter().take(max).try_for_each(|&byte| {
 		let Some(digit) = char::from(byte).to_digit(radix) else {
-			break;
+			return std::ops::ControlFlow::Break(());
 		};
 		value = value * radix + digit;
 		count += 1;
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 	(value, count)
 }
 
@@ -314,36 +327,45 @@ struct LineState {
 impl LineState {
 	/// Feed `data`; `true` when an unescaped delimiter ended the line.
 	fn feed(&mut self, mut data: &[u8], raw: bool, delim: Option<u8>, cs: Charset) -> bool {
-		while let Some((&c, after)) = data.split_first() {
-			if self.mb.is_empty() && !self.pass_next {
-				let run = plain_len(data, raw, delim, cs);
-				if run > 0 {
-					self.line.push_bytes(&data[..run]);
-					data = &data[run..];
-					continue;
-				}
-			}
-			data = after;
-			if self.mb.is_empty() {
-				if self.step(c, raw, delim, cs) {
-					return true;
-				}
-				continue;
-			}
-			self.mb.push(c);
-			let Some(n) = locale::char_len(cs, &self.mb, true) else {
-				continue;
-			};
-			// A complete character, or (invalid) the lead byte alone: the
-			// bytes after it are input again.
-			let rest = self.mb.split_off(n);
-			let ch = std::mem::take(&mut self.mb);
-			self.line.push(&ch, self.mb_escaped);
-			for r in rest {
-				if self.step(r, raw, delim, cs) {
-					return true;
-				}
-			}
+		if let std::ops::ControlFlow::Break(value) =
+			omp_continuum::unfold(|| match data.split_first() {
+				Some((&c, after)) => {
+					if self.mb.is_empty() && !self.pass_next {
+						let run = plain_len(data, raw, delim, cs);
+						if run > 0 {
+							self.line.push_bytes(&data[..run]);
+							data = &data[run..];
+							return None;
+						}
+					}
+					data = after;
+					if self.mb.is_empty() {
+						if self.step(c, raw, delim, cs) {
+							return Some(std::ops::ControlFlow::Break(true));
+						}
+						return None;
+					}
+					self.mb.push(c);
+					let n = locale::char_len(cs, &self.mb, true)?;
+					// A complete character, or (invalid) the lead byte alone: the
+					// bytes after it are input again.
+					let rest = self.mb.split_off(n);
+					let ch = std::mem::take(&mut self.mb);
+					self.line.push(&ch, self.mb_escaped);
+					if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(rest)
+						.try_for_each(|r| {
+							if self.step(r, raw, delim, cs) {
+								return std::ops::ControlFlow::Break(true);
+							}
+							std::ops::ControlFlow::Continue(())
+						}) {
+						return Some(std::ops::ControlFlow::Break(value));
+					}
+					None
+				},
+				_ => Some(std::ops::ControlFlow::Continue(())),
+			}) {
+			return value;
 		}
 		false
 	}
@@ -418,11 +440,15 @@ impl<'a> Ifs<'a> {
 	fn new(ifs: &'a [u8], cs: Charset) -> Self {
 		let mut chars = Vec::new();
 		let mut i = 0;
-		while i < ifs.len() {
+		omp_continuum::unfold(|| {
+			if i >= ifs.len() {
+				return Some(());
+			}
 			let n = locale::char_len(cs, &ifs[i..], false).unwrap_or(1);
 			chars.push(&ifs[i..i + n]);
 			i += n;
-		}
+			None
+		});
 		Self { chars, sh_style: ifs == b" \t\n" }
 	}
 
@@ -459,26 +485,42 @@ fn field(ifs: &Ifs<'_>, m: &Line, mut i: usize) -> (BString, usize) {
 	if ifs.chars.is_empty() {
 		return (m.text(i.min(m.len()), m.len()), m.len());
 	}
-	while i < m.len() && ifs.sep(m, i) && ifs.whitesep(m, i) {
+	omp_continuum::unfold(|| {
+		if !(i < m.len() && ifs.sep(m, i) && ifs.whitesep(m, i)) {
+			return Some(());
+		}
 		i += 1;
-	}
+		None
+	});
 	let mut j = i;
-	while j < m.len() && !ifs.sep(m, j) {
+	omp_continuum::unfold(|| {
+		if j >= m.len() || ifs.sep(m, j) {
+			return Some(());
+		}
 		j += 1;
-	}
+		None
+	});
 	let word = m.text(i, j);
 	let whitesep = j < m.len() && ifs.whitesep(m, j);
 	if j < m.len() {
 		j += 1;
 	}
-	while j < m.len() && spctabnl(m, j) && ifs.sep(m, j) {
+	omp_continuum::unfold(|| {
+		if !(j < m.len() && spctabnl(m, j) && ifs.sep(m, j)) {
+			return Some(());
+		}
 		j += 1;
-	}
+		None
+	});
 	if j < m.len() && whitesep && ifs.sep(m, j) && !ifs.whitesep(m, j) {
 		j += 1;
-		while j < m.len() && ifs.whitesep(m, j) && ifs.sep(m, j) {
+		omp_continuum::unfold(|| {
+			if !(j < m.len() && ifs.whitesep(m, j) && ifs.sep(m, j)) {
+				return Some(());
+			}
 			j += 1;
-		}
+			None
+		});
 	}
 	(word, j)
 }
@@ -496,14 +538,18 @@ fn last_value(ifs: &Ifs<'_>, m: &Line, i: usize) -> BString {
 		return word;
 	}
 	let mut end = m.len();
-	while end > i + 1 {
+	omp_continuum::unfold(|| {
+		if end <= i + 1 {
+			return Some(());
+		}
 		let c = m.char_bytes(end - 1);
 		if !(matches!(c, b" " | b"\t" | b"\n" | b"\x0b" | b"\x0c" | b"\r") && ifs.chars.contains(&c))
 		{
-			break;
+			return Some(());
 		}
 		end -= 1;
-	}
+		None
+	});
 	m.text(i, end)
 }
 
@@ -519,11 +565,15 @@ fn skip_ifs_ws(ifs: &Ifs<'_>, m: &Line) -> usize {
 fn split_all(ifs: &Ifs<'_>, m: &Line) -> Vec<BString> {
 	let mut out = Vec::new();
 	let mut i = skip_ifs_ws(ifs, m);
-	while i < m.len() {
+	omp_continuum::unfold(|| {
+		if i >= m.len() {
+			return Some(());
+		}
 		let (f, next) = field(ifs, m, i);
 		out.push(f);
 		i = next;
-	}
+		None
+	});
 	out
 }
 
@@ -560,9 +610,12 @@ fn read_line(
 	let LineSpec { fd, delim, nchars, raw, cs, timeout_ns } = spec;
 	let mut st = LineState::default();
 	let mut part = 0;
-	loop {
+	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Need> {
 		if nchars.is_some_and(|n| st.full(n)) {
-			return Ok((st.finish(), Ended::Complete));
+			return Ok(std::ops::ControlFlow::Break((
+				std::mem::take(&mut st).finish(),
+				Ended::Complete,
+			)));
 		}
 		let want = nchars.map(|n| st.want(n));
 		let probe = Probe::Input {
@@ -596,22 +649,31 @@ fn read_line(
 			// counted: nothing is kept, not even those parts.
 			ProbeResult::Bytes(Err(msg)) => {
 				ctx.err(Diag::Usage { msg: msg.to_string().into() });
-				return Ok((LineState::default().finish(), Ended::Eof));
+				return Ok(std::ops::ControlFlow::Break((LineState::default().finish(), Ended::Eof)));
 			},
-			_ => return Ok((st.finish(), Ended::Eof)),
+			_ => {
+				return Ok(std::ops::ControlFlow::Break((
+					std::mem::take(&mut st).finish(),
+					Ended::Eof,
+				)));
+			},
 		};
 		let ended = st.feed(&data, raw, delim, cs);
-		if timed_out {
-			return Ok((st.finish(), Ended::TimedOut));
-		}
-		if ended {
-			return Ok((st.finish(), Ended::Complete));
-		}
-		if eof {
-			return Ok((st.finish(), Ended::Eof));
+		let stopped = if timed_out {
+			Some(Ended::TimedOut)
+		} else if ended {
+			Some(Ended::Complete)
+		} else if eof {
+			Some(Ended::Eof)
+		} else {
+			None
+		};
+		if let Some(stopped) = stopped {
+			return Ok(std::ops::ControlFlow::Break((std::mem::take(&mut st).finish(), stopped)));
 		}
 		part += 1;
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})
 }
 
 /// A `read -t` / `TMOUT` value in seconds (decimal fraction allowed) as ns;
@@ -627,9 +689,9 @@ fn timeout_value(text: &[u8]) -> Option<u64> {
 	}
 	let secs: u64 = if int.is_empty() { 0 } else { int.parse().ok()? };
 	let mut nanos: u64 = 0;
-	for (i, c) in frac.bytes().take(9).enumerate() {
+	frac.bytes().take(9).enumerate().for_each(|(i, c)| {
 		nanos += u64::from(c - b'0') * 10u64.pow(8 - i as u32);
-	}
+	});
 	secs.checked_mul(1_000_000_000)?.checked_add(nanos)
 }
 
@@ -676,35 +738,39 @@ pub fn read(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	let mut fd = 0;
 	let mut timeout = None;
 	let mut prompt = None;
-	for (c, _, arg) in &o.flags {
-		let arg = arg.as_ref().map_or(&[][..], |a| a.as_slice());
-		match *c {
-			b'r' => raw = true,
-			b'a' => array = Some(arg),
-			b'd' => delim = Some(arg.first().copied().unwrap_or(0)),
-			b'p' => prompt = Some(arg),
-			b't' => {
-				let Some(ns) = timeout_value(arg) else {
-					ctx.usage(format!("{}: invalid timeout specification", arg.as_bstr()));
-					return done(1);
-				};
-				timeout = Some(ns);
-			},
-			b'n' | b'N' => {
-				let Some(n) = count_arg(arg) else {
-					ctx.usage(invalid_number(arg));
-					return done(1);
-				};
-				nchars = Some(n);
-				exact |= *c == b'N';
-			},
-			b'u' => match fd_arg(ctx, arg) {
-				Ok(f) => fd = f,
-				Err(st) => return done(st),
-			},
-			// -s (no echo) and -e/-E/-i (readline) only act on a terminal.
-			_ => {},
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(&o.flags).try_for_each(|(c, _, arg)| {
+			let arg = arg.as_ref().map_or(&[][..], |a| a.as_slice());
+			match *c {
+				b'r' => raw = true,
+				b'a' => array = Some(arg),
+				b'd' => delim = Some(arg.first().copied().unwrap_or(0)),
+				b'p' => prompt = Some(arg),
+				b't' => {
+					let Some(ns) = timeout_value(arg) else {
+						ctx.usage(format!("{}: invalid timeout specification", arg.as_bstr()));
+						return std::ops::ControlFlow::Break(done(1));
+					};
+					timeout = Some(ns);
+				},
+				b'n' | b'N' => {
+					let Some(n) = count_arg(arg) else {
+						ctx.usage(invalid_number(arg));
+						return std::ops::ControlFlow::Break(done(1));
+					};
+					nchars = Some(n);
+					exact |= *c == b'N';
+				},
+				b'u' => match fd_arg(ctx, arg) {
+					Ok(f) => fd = f,
+					Err(st) => return std::ops::ControlFlow::Break(done(st)),
+				},
+				// -s (no echo) and -e/-E/-i (readline) only act on a terminal.
+				_ => {},
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	if timeout == Some(0) {
 		// `read -t 0`: report whether input is available; read nothing.
@@ -774,10 +840,10 @@ pub fn read(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	};
 	let ifs = Ifs::new(&ifs, cs);
 	let mut i = skip_ifs_ws(&ifs, &marked);
-	for (j, name) in init.iter().enumerate() {
+	let failed = omp_continuum::try_each(init.iter().enumerate(), |(j, name)| -> Result<_, Need> {
 		if !super::vars::assignable_name(ctx, name, base + j)? {
 			ctx.err(Diag::InvalidIdent { name: name.clone() });
-			return done(1);
+			return done(1).map(std::ops::ControlFlow::Break);
 		}
 		let value = if i < marked.len() {
 			let (f, next) = field(&ifs, &marked, i);
@@ -787,8 +853,12 @@ pub fn read(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 			BString::default()
 		};
 		if !bind(ctx, name, AssignValue::Scalar(value)) {
-			return done(2);
+			return done(2).map(std::ops::ControlFlow::Break);
 		}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
+	if let std::ops::ControlFlow::Break(outcome) = failed {
+		return Ok(outcome);
 	}
 	if !super::vars::assignable_name(ctx, last, base + init.len())? {
 		ctx.err(Diag::InvalidIdent { name: last.clone() });
@@ -825,21 +895,24 @@ fn select_menu(items: &[BString], columns: usize) -> Vec<u8> {
 	};
 	let (rows, _cols) = if rows == 1 { (cols, 1) } else { (rows, cols) };
 	let first_len = number_len(rows);
-	for row in 0..rows {
+	(0..rows).for_each(|row| {
 		let mut ind = row;
 		let mut pos = 0;
-		loop {
+		omp_continuum::unfold(|| {
 			let width = if pos == 0 { first_len } else { indices_len };
 			let item = items[ind].to_str_lossy();
 			let _ = write!(out, "{:>width$}) {item}", ind + 1);
 			let elem_len = item.chars().count() + width + 2;
 			ind += rows;
 			if ind >= n {
-				break;
+				return Some(());
 			}
 			// bash `indent`: tabs to tab stops, then spaces.
 			let (mut from, to) = (pos + elem_len, pos + max_elem_len);
-			while from < to {
+			omp_continuum::unfold(|| {
+				if from >= to {
+					return Some(());
+				}
 				if to / 8 > from / 8 {
 					out.push('\t');
 					from += 8 - from % 8;
@@ -847,11 +920,13 @@ fn select_menu(items: &[BString], columns: usize) -> Vec<u8> {
 					out.push(' ');
 					from += 1;
 				}
-			}
+				None
+			});
 			pos += max_elem_len;
-		}
+			None
+		});
 		out.push('\n');
-	}
+	});
 	out.into_bytes()
 }
 
@@ -890,7 +965,7 @@ pub fn select_next(
 	if items.is_empty() {
 		return Ok(None);
 	}
-	let (var, items, mut print_menu, mut more) = (var.clone(), items.clone(), *first, *more);
+	let (mut var, items, mut print_menu, mut more) = (var.clone(), items.clone(), *first, *more);
 	let zsh = vp.mode.dialect() == crate::bash::ids::Dialect::Zsh;
 	let mut sc = vp
 		.frames
@@ -898,7 +973,7 @@ pub fn select_next(
 		.and_then(|f| f.scratch.take())
 		.unwrap_or_default();
 	let mut part = 0;
-	let result = loop {
+	let result = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Flow> {
 		let p = Probe::Input {
 			fd: 0,
 			delim: Some(b'\n'),
@@ -938,14 +1013,14 @@ pub fn select_next(
 				Ok(r) => r,
 				Err(key) => {
 					if let Some(f) = vp.frames.last_mut() {
-						f.scratch = Some(sc);
+						f.scratch = Some(std::mem::take(&mut sc));
 					}
 					return Err(Flow::Block(key));
 				},
 			}
 		};
 		let ProbeResult::Input { data, eof, .. } = answer else {
-			break None;
+			return Ok(std::ops::ControlFlow::Break(None));
 		};
 		if eof && data.is_empty() {
 			if zsh {
@@ -955,14 +1030,14 @@ pub fn select_next(
 				state::store_var(&mut k.root, cx.store, vp, b"REPLY", reply, Level::Dynamic);
 				vp.out
 					.push_back(PendingWrite { fd: 2, bytes: BString::from("\n"), off: 0 });
-				break None;
+				return Ok(std::ops::ControlFlow::Break(None));
 			}
 			vp.out
 				.push_back(PendingWrite { fd: 1, bytes: BString::from("\n"), off: 0 });
 			if let Some(rec) = vp.frames.last_mut().and_then(|f| f.loops.last_mut()) {
 				rec.status = 1;
 			}
-			break None;
+			return Ok(std::ops::ControlFlow::Break(None));
 		}
 		let mut line = LineState::default();
 		// REPLY is the whole line: character boundaries do not matter.
@@ -979,7 +1054,7 @@ pub fn select_next(
 		if reply.is_empty() {
 			print_menu = true;
 			part += 1;
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		let choice = if zsh {
 			// zsh `atoi`: the leading digits.
@@ -991,8 +1066,11 @@ pub fn select_next(
 			number(&reply).and_then(|n| usize::try_from(n).ok())
 		};
 		let choice = choice.filter(|&n| n >= 1 && n <= items.len());
-		break Some((var, choice.map_or_else(BString::default, |n| items[n - 1].clone())));
-	};
+		Ok(std::ops::ControlFlow::Break(Some((
+			std::mem::take(&mut var),
+			choice.map_or_else(BString::default, |n| items[n - 1].clone()),
+		))))
+	})?;
 	if let Some(rec) = vp.frames.last_mut().and_then(|f| f.loops.last_mut())
 		&& let LoopKind::Select { first, more: m, .. } = &mut rec.kind
 	{
@@ -1009,10 +1087,14 @@ fn zsh_select_list(items: &[BString], start: u32, columns: usize, lines: usize) 
 	let ct = items.len();
 	let mut longest = items.iter().map(|i| i.len()).max().unwrap_or(0).max(1) + 1;
 	let mut t0 = ct;
-	while t0 > 0 {
+	omp_continuum::unfold(|| {
+		if t0 == 0 {
+			return Some(());
+		}
 		t0 /= 10;
 		longest += 1;
-	}
+		None
+	});
 	let width = columns.saturating_sub(1);
 	let fct = (width / (longest + 3)).max(1);
 	let fw = if width / (longest + 3) == 0 {
@@ -1024,9 +1106,12 @@ fn zsh_select_list(items: &[BString], start: u32, columns: usize, lines: usize) 
 	let start = start as usize;
 	let mut out = Vec::new();
 	let mut t1 = start;
-	while t1 != colsz && t1 - start < lines.saturating_sub(2) {
+	omp_continuum::unfold(|| {
+		if !(t1 != colsz && t1 - start < lines.saturating_sub(2)) {
+			return Some(());
+		}
 		let mut ap = t1;
-		loop {
+		omp_continuum::unfold(|| {
 			let n = ap + 1;
 			let before = out.len();
 			out.extend_from_slice(n.to_string().as_bytes());
@@ -1036,12 +1121,14 @@ fn zsh_select_list(items: &[BString], start: u32, columns: usize, lines: usize) 
 			out.resize(before + shown.max(fw), b' ');
 			ap += colsz;
 			if ap >= ct {
-				break;
+				return Some(());
 			}
-		}
+			None
+		});
 		out.push(b'\n');
 		t1 += 1;
-	}
+		None
+	});
 	let more = if t1 < colsz { t1 } else { 0 };
 	(out, u32::try_from(more).unwrap_or(0))
 }

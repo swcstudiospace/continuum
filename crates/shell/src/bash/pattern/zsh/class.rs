@@ -211,18 +211,24 @@ fn iwsep(b: u8, env: &CharEnv) -> bool {
 	}
 	let ifs = env.ifs;
 	let mut i = 0;
-	while i < ifs.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if i >= ifs.len() {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let c = ifs[i];
 		if c < 0x80 && inblank(c) {
 			if ifs.get(i + 1) == Some(&c) {
 				i += 2;
-				continue;
+				return None;
 			}
 			if c == b {
-				return true;
+				return Some(std::ops::ControlFlow::Break(true));
 			}
 		}
 		i += 1;
+		None
+	}) {
+		return value;
 	}
 	false
 }

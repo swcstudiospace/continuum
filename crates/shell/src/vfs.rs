@@ -1002,26 +1002,32 @@ impl File for VfsFile {
 		if buf.is_empty() {
 			return probe(self.desc.read);
 		}
-		loop {
+		omp_continuum::unfold(|| {
 			if self.ahead_at < self.ahead.len() {
-				return Poll::Ready(Ok(self.take_ahead(buf)));
+				return Some(Poll::Ready(Ok(self.take_ahead(buf))));
 			}
 			match &mut self.op {
 				Some(Op::Read(task)) => {
-					let data = ready!(poll_task(task, cx));
+					let Poll::Ready(data) = poll_task(task, cx) else {
+						return Some(Poll::Pending);
+					};
 					self.op = None;
 					match data {
 						Ok(data) => {
 							self.ahead = data;
 							self.ahead_at = 0;
 							if self.ahead.is_empty() {
-								return Poll::Ready(Ok(0));
+								return Some(Poll::Ready(Ok(0)));
 							}
 						},
-						Err(err) => return Poll::Ready(Err(err)),
+						Err(err) => return Some(Poll::Ready(Err(err))),
 					}
 				},
-				Some(_) => ready!(self.settle(cx)),
+				Some(_) => {
+					if self.settle(cx).is_pending() {
+						return Some(Poll::Pending);
+					}
+				},
 				None => {
 					let len = buf.len().min(MAX_CHUNK);
 					self.op = Some(Op::Read(self.desc.spawn(|file| async move {
@@ -1032,24 +1038,31 @@ impl File for VfsFile {
 					})));
 				},
 			}
-		}
+			None
+		})
 	}
 
 	fn poll_write(&mut self, cx: &mut Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
 		if buf.is_empty() {
 			return probe(self.desc.write);
 		}
-		loop {
+		omp_continuum::unfold(|| {
 			match &mut self.op {
 				Some(Op::Write(task)) => {
-					let written = ready!(poll_task(task, cx));
+					let Poll::Ready(written) = poll_task(task, cx) else {
+						return Some(Poll::Pending);
+					};
 					self.op = None;
 					if let Ok(n) = written {
 						self.desc.advance(n, true);
 					}
-					return Poll::Ready(written);
+					return Some(Poll::Ready(written));
 				},
-				Some(_) => ready!(self.settle(cx)),
+				Some(_) => {
+					if self.settle(cx).is_pending() {
+						return Some(Poll::Pending);
+					}
+				},
 				None => {
 					self.drop_ahead();
 					let data = buf[..buf.len().min(MAX_CHUNK)].to_vec();
@@ -1060,25 +1073,33 @@ impl File for VfsFile {
 					));
 				},
 			}
-		}
+			None
+		})
 	}
 
 	fn poll_flush(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-		loop {
+		omp_continuum::unfold(|| {
 			match &mut self.op {
 				Some(Op::Flush(task)) => {
-					let flushed = ready!(poll_task(task, cx));
+					let Poll::Ready(flushed) = poll_task(task, cx) else {
+						return Some(Poll::Pending);
+					};
 					self.op = None;
-					return Poll::Ready(flushed);
+					return Some(Poll::Ready(flushed));
 				},
-				Some(_) => ready!(self.settle(cx)),
+				Some(_) => {
+					if self.settle(cx).is_pending() {
+						return Some(Poll::Pending);
+					}
+				},
 				None => {
 					let file = Arc::clone(&self.desc.file);
 					self.op =
 						Some(Op::Flush(self.desc.rt.spawn(async move { file.flush_async().await })));
 				},
 			}
-		}
+			None
+		})
 	}
 
 	/// Records the target for the next read or write; see the module docs.

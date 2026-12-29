@@ -341,29 +341,36 @@ impl Resume {
 			stats:    Stats::default(),
 		};
 		let mut run = None;
-		for field in text.split(',') {
-			let (key, value) = field.split_once('=').ok_or_else(bad)?;
-			let value: u64 = value.parse().map_err(|_| bad())?;
-			let s = &mut r.stats;
-			match key {
-				"img" => r.image_fd = i32::try_from(value).map_err(|_| bad())?,
-				"run" => run = Some(RunId(value)),
-				"events" => r.events = value,
-				"depth" => r.depth = value,
-				"clock" => r.clock_ns = value,
-				"ignored" => r.ignored = value,
-				"sigmask" => r.sigmask = value,
-				"snapshots" => s.snapshots = value,
-				"restored" => s.restored = value,
-				"skipped" => s.skipped = value,
-				"skipped_ext" => s.skipped_ext = value,
-				"skipped_task" => s.skipped_task = value,
-				"skipped_fd" => s.skipped_fd = value,
-				"lost" => s.lost = value,
-				"pauses" => s.pauses = value,
-				"deferred" => s.deferred = value,
-				_ => return Err(bad()),
-			}
+		if omp_continuum::try_each(
+			text.split(','),
+			|field| -> Result<std::ops::ControlFlow<_>, FaultError> {
+				let (key, value) = field.split_once('=').ok_or_else(bad)?;
+				let value: u64 = value.parse().map_err(|_| bad())?;
+				let s = &mut r.stats;
+				match key {
+					"img" => r.image_fd = i32::try_from(value).map_err(|_| bad())?,
+					"run" => run = Some(RunId(value)),
+					"events" => r.events = value,
+					"depth" => r.depth = value,
+					"clock" => r.clock_ns = value,
+					"ignored" => r.ignored = value,
+					"sigmask" => r.sigmask = value,
+					"snapshots" => s.snapshots = value,
+					"restored" => s.restored = value,
+					"skipped" => s.skipped = value,
+					"skipped_ext" => s.skipped_ext = value,
+					"skipped_task" => s.skipped_task = value,
+					"skipped_fd" => s.skipped_fd = value,
+					"lost" => s.lost = value,
+					"pauses" => s.pauses = value,
+					"deferred" => s.deferred = value,
+					_ => return Ok(std::ops::ControlFlow::Break(())),
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? == std::ops::ControlFlow::Break(())
+		{
+			return Err(bad());
 		}
 		r.run = run.ok_or_else(bad)?;
 		if r.image_fd < 3 {
@@ -563,84 +570,54 @@ impl Injector {
 	///
 	/// A failed snapshot, restore, pause or re-exec ([`FaultError`]).
 	pub fn drive(&mut self, parts: Parts) -> Result<i32, FaultError> {
-		let Parts { cfg, mut host, mut store, mut shell, run, mask } = parts;
+		let Parts { cfg, mut host, mut store, shell, run, mask } = parts;
+		// Empty only while a restore replaces the shell.
+		let mut running = Some(shell);
 		let root = Vpid(cfg.vpid_base);
 		let every_k = self.budget();
 		let mut callouts = Callouts::new(&self.parker);
-		let status = loop {
-			// While a deferred snapshot waits, every op is a safepoint.
-			let budget = if self.pending {
-				Budget { max_ops: 1, max_ns: u64::MAX }
-			} else {
-				every_k
-			};
-			NativeHost::dispatch_signals(&shell.control(), root);
-			callouts.poll(&mut shell, &mut host, &mut store);
-			match shell.step(&mut Cx { host: &mut host, store: &mut store }, budget) {
-				Step::Done { run: done, status } if done == run => break status,
-				Step::Done { run, status } => callouts.on_done(&shell, run, status),
-				Step::Call { id, call } => {
-					callouts.on_call(&mut shell, &mut host, &mut store, id, call);
-				},
-				Step::Blocked | Step::Paused => {
-					wait_runnable(&mut self.parker, &shell, root, &callouts);
-				},
-				Step::Yield => {
-					// A busy shell never parks: notice background exits here.
-					self.parker.poll_exits();
-					let Some(plan) = self.plan else {
-						continue;
-					};
-					match plan.mode {
-						Mode::Pause => {
-							if self.coin.chance(1.0 / f64::from(plan.k)) {
-								self.pause(&mut shell, &mut host, &mut store, budget)?;
-							}
-						},
-						Mode::Step if !self.pending && self.coin.chance(0.5) => {
-							self.pause(&mut shell, &mut host, &mut store, budget)?;
-						},
-						Mode::Step => {
-							let ext = match suspend(
-								&mut self.parker,
-								&mut callouts,
-								&mut shell,
-								&mut host,
-								&mut store,
-								root,
-								run,
-								budget,
-							)? {
-								Suspended::Ready(ext) => ext,
-								Suspended::Finished(status) => break status,
-							};
-							if !self.accept(plan, &ext.lost) {
-								// Externalize leaves the shell running: keep it.
-								continue;
-							}
-							// The old shell goes first, as when its process ends.
-							drop(shell);
-							store = MemStore::from_bytes(&store.to_bytes())?;
-							let (restored, report) = Shell::restore(
-								&Engine::new(cfg),
-								&mut Cx { host: &mut host, store: &mut store },
-								RestoreOpts::default(),
-							)?;
-							self.stats.restored += 1;
-							self.log_lost(&report.lost);
-							shell = restored;
-							// The old shell's callouts went with it: dropping
-							// them cancels their utilities.
-							callouts = Callouts::new(&self.parker);
-							host.bind_signals(shell.control(), root);
-							shell.set_event_mask(mask);
-						},
-						Mode::Exec => {
-							#[cfg(unix)]
-							{
-								let ext = match self.block_and_suspend(
+		let status =
+			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<i32>, FaultError> {
+				let shell = running.as_mut().expect("a shell runs between restores");
+				// While a deferred snapshot waits, every op is a safepoint.
+				let budget = if self.pending {
+					Budget { max_ops: 1, max_ns: u64::MAX }
+				} else {
+					every_k
+				};
+				NativeHost::dispatch_signals(&shell.control(), root);
+				callouts.poll(shell, &mut host, &mut store);
+				match shell.step(&mut Cx { host: &mut host, store: &mut store }, budget) {
+					Step::Done { run: done, status } if done == run => {
+						return Ok(std::ops::ControlFlow::Break(status));
+					},
+					Step::Done { run, status } => callouts.on_done(shell, run, status),
+					Step::Call { id, call } => {
+						callouts.on_call(shell, &mut host, &mut store, id, call);
+					},
+					Step::Blocked | Step::Paused => {
+						wait_runnable(&mut self.parker, shell, root, &callouts);
+					},
+					Step::Yield => {
+						// A busy shell never parks: notice background exits here.
+						self.parker.poll_exits();
+						let Some(plan) = self.plan else {
+							return Ok(std::ops::ControlFlow::Continue(()));
+						};
+						match plan.mode {
+							Mode::Pause => {
+								if self.coin.chance(1.0 / f64::from(plan.k)) {
+									self.pause(shell, &mut host, &mut store, budget)?;
+								}
+							},
+							Mode::Step if !self.pending && self.coin.chance(0.5) => {
+								self.pause(shell, &mut host, &mut store, budget)?;
+							},
+							Mode::Step => {
+								let ext = match suspend(
+									&mut self.parker,
 									&mut callouts,
-									&mut shell,
+									shell,
 									&mut host,
 									&mut store,
 									root,
@@ -648,23 +625,64 @@ impl Injector {
 									budget,
 								)? {
 									Suspended::Ready(ext) => ext,
-									Suspended::Finished(status) => break status,
+									Suspended::Finished(status) => {
+										return Ok(std::ops::ControlFlow::Break(status));
+									},
 								};
 								if !self.accept(plan, &ext.lost) {
-									self.unblock()?;
-									continue;
+									// Externalize leaves the shell running: keep it.
+									return Ok(std::ops::ControlFlow::Continue(()));
 								}
-								return Err(self.relaunch(plan, &mut host, &store, run, mask));
-							}
-							#[cfg(not(unix))]
-							return Err(FaultError::ExecUnsupported);
-						},
-					}
-				},
-				Step::SuspendReady => {},
-				Step::Idle => break 0,
-			}
-		};
+								// The old shell goes first, as when its process ends.
+								drop(running.take());
+								store = MemStore::from_bytes(&store.to_bytes())?;
+								let (mut restored, report) = Shell::restore(
+									&Engine::new(cfg),
+									&mut Cx { host: &mut host, store: &mut store },
+									RestoreOpts::default(),
+								)?;
+								self.stats.restored += 1;
+								self.log_lost(&report.lost);
+								// The old shell's callouts went with it: dropping
+								// them cancels their utilities.
+								callouts = Callouts::new(&self.parker);
+								host.bind_signals(restored.control(), root);
+								restored.set_event_mask(mask);
+								running = Some(restored);
+							},
+							Mode::Exec => {
+								#[cfg(unix)]
+								{
+									let ext = match self.block_and_suspend(
+										&mut callouts,
+										shell,
+										&mut host,
+										&mut store,
+										root,
+										run,
+										budget,
+									)? {
+										Suspended::Ready(ext) => ext,
+										Suspended::Finished(status) => {
+											return Ok(std::ops::ControlFlow::Break(status));
+										},
+									};
+									if !self.accept(plan, &ext.lost) {
+										self.unblock()?;
+										return Ok(std::ops::ControlFlow::Continue(()));
+									}
+									return Err(self.relaunch(plan, &mut host, &store, run, mask));
+								}
+								#[cfg(not(unix))]
+								return Err(FaultError::ExecUnsupported);
+							},
+						}
+					},
+					Step::SuspendReady => {},
+					Step::Idle => return Ok(std::ops::ControlFlow::Break(0)),
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
 		host.flush()?;
 		Ok(status)
 	}
@@ -801,9 +819,9 @@ impl Injector {
 			return;
 		}
 		let mut text = String::new();
-		for l in lost {
+		IntoIterator::into_iter(lost).for_each(|l| {
 			let _ = writeln!(text, "lost {l:?}");
-		}
+		});
 		append(path, &text);
 	}
 
@@ -867,17 +885,23 @@ fn suspend(
 	budget: Budget,
 ) -> Result<Suspended, FaultError> {
 	shell.control().request_suspend();
-	loop {
+	match omp_continuum::unfold(|| {
 		callouts.poll(shell, host, store);
 		match shell.step(&mut Cx { host: &mut *host, store: &mut *store }, budget) {
-			Step::SuspendReady => break,
-			Step::Done { run: done, status } if done == run => return Ok(Suspended::Finished(status)),
+			Step::SuspendReady => return Some(std::ops::ControlFlow::Continue(())),
+			Step::Done { run: done, status } if done == run => {
+				return Some(std::ops::ControlFlow::Break(Ok(Suspended::Finished(status))));
+			},
 			Step::Done { run, status } => callouts.on_done(shell, run, status),
 			Step::Call { id, call } => callouts.on_call(shell, host, store, id, call),
 			Step::Blocked => wait_runnable(parker, shell, root, callouts),
 			Step::Yield => parker.poll_exits(),
 			Step::Paused | Step::Idle => {},
 		}
+		None
+	}) {
+		std::ops::ControlFlow::Continue(value) => value,
+		std::ops::ControlFlow::Break(value) => return value,
 	}
 	Ok(Suspended::Ready(shell.externalize(&mut Cx { host, store })?))
 }
@@ -905,13 +929,13 @@ mod os {
 	)]
 	fn bits_of(set: &libc::sigset_t) -> u64 {
 		let mut bits = 0;
-		for n in 1..=64 {
+		(1..=64).for_each(|n| {
 			// SAFETY: sigismember only reads the initialized set; a number the
 			// platform does not have answers -1.
 			if unsafe { libc::sigismember(set, n) } == 1 {
 				bits |= 1u64 << (n - 1);
 			}
-		}
+		});
 		bits
 	}
 
@@ -921,12 +945,12 @@ mod os {
 		let mut set: libc::sigset_t = unsafe { std::mem::zeroed() };
 		// SAFETY: the set is valid and writable.
 		unsafe { libc::sigemptyset(&raw mut set) };
-		for n in 1..=64 {
+		(1..=64).for_each(|n| {
 			if bits & (1u64 << (n - 1)) != 0 {
 				// SAFETY: as above; a number the platform lacks fails harmlessly.
 				unsafe { libc::sigaddset(&raw mut set, n) };
 			}
-		}
+		});
 		set
 	}
 
@@ -963,9 +987,9 @@ mod os {
 	/// its default disposition: an `exec` keeps what `trap ''` ignored, and
 	/// the restored traps must not mistake it for ignored on entry.
 	pub fn reset_ignored(entry: u64) -> io::Result<()> {
-		for n in 1..=64 {
+		if let std::ops::ControlFlow::Break(value) = (1..=64).try_for_each(|n| {
 			if entry & (1u64 << (n - 1)) != 0 || n == libc::SIGKILL || n == libc::SIGSTOP {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
 			// SAFETY: plain data, written by sigaction on success.
 			let mut current: libc::sigaction = unsafe { std::mem::zeroed() };
@@ -974,7 +998,7 @@ mod os {
 			if unsafe { libc::sigaction(n, ptr::null(), &raw mut current) } != 0
 				|| current.sa_sigaction != libc::SIG_IGN
 			{
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
 			// SAFETY: plain data; SIG_DFL with an empty mask is a valid action.
 			let mut default: libc::sigaction = unsafe { std::mem::zeroed() };
@@ -983,9 +1007,12 @@ mod os {
 			unsafe { libc::sigemptyset(&raw mut default.sa_mask) };
 			// SAFETY: a valid action for a signal the query accepted.
 			if unsafe { libc::sigaction(n, &raw const default, ptr::null_mut()) } != 0 {
-				return Err(io::Error::last_os_error());
+				return std::ops::ControlFlow::Break(Err(io::Error::last_os_error()));
 			}
 			omp_shell::sys::dispositions_changed();
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		Ok(())
 	}
@@ -996,38 +1023,49 @@ mod os {
 	pub fn image_fd(bytes: &[u8]) -> io::Result<i32> {
 		let pid = std::process::id();
 		let mut last = io::Error::from(io::ErrorKind::AlreadyExists);
-		for dir in [std::env::temp_dir(), PathBuf::from("/tmp")] {
-			for n in 0..16u32 {
-				let path = dir.join(format!(".obash-frames-{pid}-{n}"));
-				let mut file = match fs::OpenOptions::new()
-					.read(true)
-					.write(true)
-					.create_new(true)
-					.open(&path)
-				{
-					Ok(file) => file,
-					Err(err) => {
-						let taken = err.kind() == io::ErrorKind::AlreadyExists;
-						last = err;
-						if taken {
-							continue;
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+			IntoIterator::into_iter([std::env::temp_dir(), PathBuf::from("/tmp")]),
+			|dir| -> io::Result<std::ops::ControlFlow<_>> {
+				if let std::ops::ControlFlow::Break(Some(value)) =
+					omp_continuum::try_each(0..16u32, |n| -> io::Result<std::ops::ControlFlow<_>> {
+						let path = dir.join(format!(".obash-frames-{pid}-{n}"));
+						let mut file = match fs::OpenOptions::new()
+							.read(true)
+							.write(true)
+							.create_new(true)
+							.open(&path)
+						{
+							Ok(file) => file,
+							Err(err) => {
+								let taken = err.kind() == io::ErrorKind::AlreadyExists;
+								last = err;
+								if taken {
+									return Ok(std::ops::ControlFlow::Continue(()));
+								}
+								return Ok(std::ops::ControlFlow::Break(None));
+							},
+						};
+						fs::remove_file(&path)?;
+						file.write_all(bytes)?;
+						file.seek(SeekFrom::Start(0))?;
+						// F_DUPFD: the lowest free fd ≥ 10, close-on-exec clear (a
+						// closed standard stream would otherwise get the image).
+						// SAFETY: the fd is open; the duplicate is owned by the
+						// caller and handed to the next process image.
+						let fd = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_DUPFD, 10) };
+						if fd < 0 {
+							return Ok(std::ops::ControlFlow::Break(Some(
+								Err(io::Error::last_os_error()),
+							)));
 						}
-						break;
-					},
-				};
-				fs::remove_file(&path)?;
-				file.write_all(bytes)?;
-				file.seek(SeekFrom::Start(0))?;
-				// F_DUPFD: the lowest free fd ≥ 10, close-on-exec clear (a
-				// closed standard stream would otherwise get the image).
-				// SAFETY: the fd is open; the duplicate is owned by the caller
-				// and handed to the next process image.
-				let fd = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_DUPFD, 10) };
-				if fd < 0 {
-					return Err(io::Error::last_os_error());
+						Ok(std::ops::ControlFlow::Break(Some(Ok(fd))))
+					})? {
+					return Ok(std::ops::ControlFlow::Break(value));
 				}
-				return Ok(fd);
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			return value;
 		}
 		Err(last)
 	}

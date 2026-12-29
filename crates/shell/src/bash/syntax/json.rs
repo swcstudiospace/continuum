@@ -32,27 +32,25 @@ fn s(b: &[u8]) -> V {
 
 fn write_str(out: &mut String, b: &[u8]) {
 	out.push('"');
-	for ch in String::from_utf8_lossy(b).chars() {
-		match ch {
-			'"' => out.push_str("\\\""),
-			'\\' => out.push_str("\\\\"),
-			'\n' => out.push_str("\\n"),
-			'\r' => out.push_str("\\r"),
-			'\t' => out.push_str("\\t"),
-			'\u{8}' => out.push_str("\\b"),
-			'\u{c}' => out.push_str("\\f"),
-			'\u{2028}' => out.push_str("\\u2028"),
-			'\u{2029}' => out.push_str("\\u2029"),
-			c if (c as u32) < 0x20 || c == '\u{7f}' => {
-				const HEX: &[u8; 16] = b"0123456789abcdef";
-				let n = c as u32;
-				out.push_str("\\u00");
-				out.push(HEX[(n >> 4) as usize] as char);
-				out.push(HEX[(n & 0xf) as usize] as char);
-			},
-			c => out.push(c),
-		}
-	}
+	String::from_utf8_lossy(b).chars().for_each(|ch| match ch {
+		'"' => out.push_str("\\\""),
+		'\\' => out.push_str("\\\\"),
+		'\n' => out.push_str("\\n"),
+		'\r' => out.push_str("\\r"),
+		'\t' => out.push_str("\\t"),
+		'\u{8}' => out.push_str("\\b"),
+		'\u{c}' => out.push_str("\\f"),
+		'\u{2028}' => out.push_str("\\u2028"),
+		'\u{2029}' => out.push_str("\\u2029"),
+		c if (c as u32) < 0x20 || c == '\u{7f}' => {
+			const HEX: &[u8; 16] = b"0123456789abcdef";
+			let n = c as u32;
+			out.push_str("\\u00");
+			out.push(HEX[(n >> 4) as usize] as char);
+			out.push(HEX[(n & 0xf) as usize] as char);
+		},
+		c => out.push(c),
+	});
 	out.push('"');
 }
 
@@ -64,9 +62,9 @@ fn write(out: &mut String, v: &V, pretty: bool, depth: usize) {
 	let nl = |out: &mut String, d: usize| {
 		if pretty {
 			out.push('\n');
-			for _ in 0..d {
+			(0..d).for_each(|_| {
 				out.push('\t');
-			}
+			});
 		}
 	};
 	match v {
@@ -76,13 +74,13 @@ fn write(out: &mut String, v: &V, pretty: bool, depth: usize) {
 		V::Str(b) => write_str(out, b),
 		V::Arr(items) => {
 			out.push('[');
-			for (i, it) in items.iter().enumerate() {
+			items.iter().enumerate().for_each(|(i, it)| {
 				if i > 0 {
 					out.push(',');
 				}
 				nl(out, depth + 1);
 				write(out, it, pretty, depth + 1);
-			}
+			});
 			if !items.is_empty() {
 				nl(out, depth);
 			}
@@ -90,7 +88,7 @@ fn write(out: &mut String, v: &V, pretty: bool, depth: usize) {
 		},
 		V::Obj(fields) => {
 			out.push('{');
-			for (i, (k, it)) in fields.iter().enumerate() {
+			fields.iter().enumerate().for_each(|(i, (k, it))| {
 				if i > 0 {
 					out.push(',');
 				}
@@ -101,7 +99,7 @@ fn write(out: &mut String, v: &V, pretty: bool, depth: usize) {
 					out.push(' ');
 				}
 				write(out, it, pretty, depth + 1);
-			}
+			});
 			if !fields.is_empty() {
 				nl(out, depth);
 			}
@@ -215,9 +213,9 @@ fn set_at(v: &mut V, a: At) {
 fn clip(v: &mut V, point: Option<At>, outer: Option<(At, At)>) {
 	match v {
 		V::Arr(items) => {
-			for x in items {
+			IntoIterator::into_iter(items).for_each(|x| {
 				clip(x, point, outer);
-			}
+			});
 		},
 		V::Obj(fields) => {
 			let find = |k: &str| fields.iter().position(|(n, _)| *n == k);
@@ -245,16 +243,16 @@ fn clip(v: &mut V, point: Option<At>, outer: Option<(At, At)>) {
 				inner = (lo.0 == hi.0).then_some(lo);
 				range = Some((lo, hi));
 			}
-			for (k, x) in fields.iter_mut() {
+			fields.iter_mut().for_each(|(k, x)| {
 				if matches!(*k, "Pos" | "End") {
-					continue;
+					return;
 				}
 				match (at(x), inner) {
 					(Some(_), Some(pt)) => set_at(x, pt),
 					(Some(_), None) => {},
 					(None, _) => clip(x, inner, range),
 				}
-			}
+			});
 		},
 		_ => {},
 	}
@@ -264,9 +262,9 @@ fn clip(v: &mut V, point: Option<At>, outer: Option<(At, At)>) {
 fn clip_spans(v: &mut V, point: Option<u64>, outer: Option<(u64, u64)>) {
 	match v {
 		V::Arr(items) => {
-			for x in items {
+			IntoIterator::into_iter(items).for_each(|x| {
 				clip_spans(x, point, outer);
-			}
+			});
 		},
 		V::Obj(fields) => {
 			let (mut inner, mut range) = (point, outer);
@@ -284,11 +282,11 @@ fn clip_spans(v: &mut V, point: Option<u64>, outer: Option<(u64, u64)>) {
 				inner = (*lo == *hi).then_some(*lo);
 				range = Some((*lo, *hi));
 			}
-			for (k, x) in fields.iter_mut() {
+			fields.iter_mut().for_each(|(k, x)| {
 				if *k != "span" {
 					clip_spans(x, inner, range);
 				}
-			}
+			});
 		},
 		_ => {},
 	}
@@ -304,22 +302,22 @@ struct OffMap {
 impl OffMap {
 	fn new(src: &[u8], offsets: Offsets) -> Self {
 		let mut line_starts = vec![0u32];
-		for (i, &c) in src.iter().enumerate() {
+		src.iter().enumerate().for_each(|(i, &c)| {
 			if c == b'\n' {
 				line_starts.push(i as u32 + 1);
 			}
-		}
+		});
 		let utf16 = (offsets == Offsets::Utf16).then(|| {
 			let mut m = Vec::with_capacity(src.len() + 1);
 			let mut u = 0u32;
-			for &c in src {
+			IntoIterator::into_iter(src).for_each(|&c| {
 				m.push(u);
 				match c {
 					0x80..=0xbf => {},
 					0xf0..=0xf7 => u += 2,
 					_ => u += 1,
 				}
-			}
+			});
 			m.push(u);
 			m
 		});
@@ -874,13 +872,13 @@ mod shfmt {
 		let ctx = Ctx { m: map, src };
 		let mut stmts = Vec::new();
 		let mut floor = 0;
-		for unit in &prog.commands {
-			for item in unit.list().items() {
+		IntoIterator::into_iter(&prog.commands).for_each(|unit| {
+			IntoIterator::into_iter(unit.list().items()).for_each(|item| {
 				let (v, end) = ctx.item(item, floor);
 				stmts.push(v);
 				floor = end;
-			}
-		}
+			});
+		});
 		// shfmt's file ends where its last statement does.
 		let pos = prog.commands.first().map_or(0, |a| a.span.lo);
 		let mut f = vec![("Type", s(b"File"))];
@@ -904,44 +902,53 @@ mod shfmt {
 
 		/// Skip blanks, newlines, `\newline` and comments from `i`.
 		fn skip_ws(&self, mut i: u32) -> u32 {
-			loop {
+			omp_continuum::unfold(|| {
 				match self.at(i) {
 					b' ' | b'\t' | b'\n' => i += 1,
 					b'\\' if self.at(i + 1) == b'\n' => i += 2,
 					b'#' => {
-						while (i as usize) < self.src.len() && self.at(i) != b'\n' {
+						omp_continuum::unfold(|| {
+							if !((i as usize) < self.src.len() && self.at(i) != b'\n') {
+								return Some(());
+							}
 							i += 1;
-						}
+							None
+						});
 					},
-					_ => return i,
+					_ => return Some(i),
 				}
-			}
+				None
+			})
 		}
 
 		/// Position of `kw` at or after `i` (skipping blanks, comments,
 		/// separators); `i` when not found.
 		fn find(&self, i: u32, kw: &[u8]) -> u32 {
 			let mut j = i;
-			loop {
+			omp_continuum::unfold(|| {
 				j = self.skip_ws(j);
 				if self
 					.src
 					.get(j as usize..)
 					.is_some_and(|r| r.starts_with(kw))
 				{
-					return j;
+					return Some(j);
 				}
 				match self.at(j) {
 					b';' | b'&' => j += 1,
-					_ => return i,
+					_ => return Some(i),
 				}
-			}
+				None
+			})
 		}
 
 		/// End of the token text that ends right before `hi`, trimming blanks
 		/// and line continuations.
 		fn trim_back(&self, lo: u32, mut hi: u32) -> u32 {
-			while hi > lo {
+			omp_continuum::unfold(|| {
+				if hi <= lo {
+					return Some(());
+				}
 				match self.at(hi - 1) {
 					b' ' | b'\t' => hi -= 1,
 					b'\n' => {
@@ -953,9 +960,10 @@ mod shfmt {
 							hi -= 1;
 						}
 					},
-					_ => break,
+					_ => return Some(()),
 				}
-			}
+				None
+			});
 			hi
 		}
 
@@ -1054,11 +1062,11 @@ mod shfmt {
 			let mut floor = 0;
 			let items = l.items();
 			let mut out = Vec::with_capacity(items.len());
-			for it in items {
+			IntoIterator::into_iter(items).for_each(|it| {
 				let (v, end) = self.item(it, floor);
 				out.push(v);
 				floor = end;
-			}
+			});
 			V::Arr(out)
 		}
 
@@ -1066,9 +1074,13 @@ mod shfmt {
 		/// line.
 		fn comment(&self, hash: u32) -> V {
 			let mut end = hash as usize;
-			while end < self.src.len() && self.src[end] != b'\n' {
+			omp_continuum::unfold(|| {
+				if !(end < self.src.len() && self.src[end] != b'\n') {
+					return Some(());
+				}
 				end += 1;
-			}
+				None
+			});
 			V::Obj(vec![
 				("Pos", self.m.pos(hash)),
 				("End", self.m.pos(end as u32)),
@@ -1090,14 +1102,17 @@ mod shfmt {
 				return Vec::new();
 			}
 			let mut found = Vec::new();
-			while start > floor as usize && start > 0 {
+			omp_continuum::unfold(|| {
+				if !(start > floor as usize && start > 0) {
+					return Some(());
+				}
 				let line_end = start - 1;
 				let line_start = src[..line_end]
 					.iter()
 					.rposition(|&c| c == b'\n')
 					.map_or(0, |i| i + 1);
 				if line_start < floor as usize {
-					break;
+					return Some(());
 				}
 				let line = &src[line_start..line_end];
 				let indent = line
@@ -1107,10 +1122,11 @@ mod shfmt {
 				match line.get(indent) {
 					None => {},
 					Some(b'#') => found.push(self.comment((line_start + indent) as u32)),
-					Some(_) => break,
+					Some(_) => return Some(()),
 				}
 				start = line_start;
-			}
+				None
+			});
 			found.reverse();
 			found
 		}
@@ -1118,15 +1134,18 @@ mod shfmt {
 		/// A comment after a statement on the same line.
 		fn comment_after(&self, end: u32) -> Option<V> {
 			let mut i = end as usize;
-			while i < self.src.len() && matches!(self.src[i], b' ' | b'\t') {
+			omp_continuum::unfold(|| {
+				if !(i < self.src.len() && matches!(self.src[i], b' ' | b'\t')) {
+					return Some(());
+				}
 				i += 1;
-			}
+				None
+			});
 			(self.src.get(i) == Some(&b'#')).then(|| self.comment(i as u32))
 		}
 
 		fn and_or(&self, ao: AndOr<'_>) -> St {
-			let mut st = self.pipeline(ao.first());
-			for (op, p) in ao.rest() {
+			ao.rest().fold(self.pipeline(ao.first()), |st, (op, p)| {
 				let left_end = st.end;
 				let x = self.stmt(st);
 				let yst = self.pipeline(p);
@@ -1143,7 +1162,7 @@ mod shfmt {
 					("X", x),
 					("Y", y),
 				]);
-				st = St {
+				St {
 					pos: ao.span().lo,
 					end,
 					cmd: Some(cmd),
@@ -1152,44 +1171,45 @@ mod shfmt {
 					rend: 0,
 					semi: None,
 					bg: false,
-				};
-			}
-			st
+				}
+			})
 		}
 
 		fn pipeline(&self, p: Pipeline<'_>) -> St {
 			let stages = p.stages();
 			let first = stages.first().expect("a pipeline has a stage");
-			let mut inner = self.stage(first);
-			let mut prev = first;
-			for st in stages.skip(1) {
-				let opt: &[u8] = if prev.pipe_stderr() { b"|&" } else { b"|" };
-				let op_pos = self.find(prev.span().hi, opt);
-				let pos = inner.pos;
-				let x = self.stmt(inner);
-				let yst = self.stage(st);
-				let end = stmt_end(&yst);
-				let y = self.stmt(yst);
-				inner = St {
-					pos,
-					end,
-					cmd: Some(V::Obj(vec![
-						("Type", s(b"BinaryCmd")),
-						("Pos", self.m.pos(pos)),
-						("End", self.m.pos(end)),
-						("OpPos", self.m.pos(op_pos)),
-						("Op", s(opt)),
-						("X", x),
-						("Y", y),
-					])),
-					negated: false,
-					redirs: Vec::new(),
-					rend: 0,
-					semi: None,
-					bg: false,
-				};
-				prev = st;
-			}
+			let (mut inner, _) =
+				stages
+					.skip(1)
+					.into_iter()
+					.fold((self.stage(first), first), |(inner, prev), st| {
+						let opt: &[u8] = if prev.pipe_stderr() { b"|&" } else { b"|" };
+						let op_pos = self.find(prev.span().hi, opt);
+						let pos = inner.pos;
+						let x = self.stmt(inner);
+						let yst = self.stage(st);
+						let end = stmt_end(&yst);
+						let y = self.stmt(yst);
+						let inner = St {
+							pos,
+							end,
+							cmd: Some(V::Obj(vec![
+								("Type", s(b"BinaryCmd")),
+								("Pos", self.m.pos(pos)),
+								("End", self.m.pos(end)),
+								("OpPos", self.m.pos(op_pos)),
+								("Op", s(opt)),
+								("X", x),
+								("Y", y),
+							])),
+							negated: false,
+							redirs: Vec::new(),
+							rend: 0,
+							semi: None,
+							bg: false,
+						};
+						(inner, st)
+					});
 			let span = p.span();
 			if let Some(t) = p.time() {
 				let tpos = self.find(span.lo + u32::from(p.bang()), b"time");
@@ -1302,11 +1322,18 @@ mod shfmt {
 
 		fn find_op(&self, lo: u32, op: &[u8]) -> u32 {
 			let mut i = lo;
-			while (i as usize) < self.src.len() {
+			if omp_continuum::unfold(|| {
+				if (i as usize) >= self.src.len() {
+					return Some(std::ops::ControlFlow::Continue(()));
+				}
 				if self.src[i as usize..].starts_with(op) {
-					return i;
+					return Some(std::ops::ControlFlow::Break(()));
 				}
 				i += 1;
+				None
+			}) == std::ops::ControlFlow::Break(())
+			{
+				return i;
 			}
 			lo
 		}
@@ -1314,9 +1341,13 @@ mod shfmt {
 		/// Start of the line after the one containing `i`.
 		fn line_after(&self, i: u32) -> u32 {
 			let mut j = i as usize;
-			while j < self.src.len() && self.src[j] != b'\n' {
+			omp_continuum::unfold(|| {
+				if !(j < self.src.len() && self.src[j] != b'\n') {
+					return Some(());
+				}
 				j += 1;
-			}
+				None
+			});
 			(j + 1).min(self.src.len()) as u32
 		}
 
@@ -1324,21 +1355,31 @@ mod shfmt {
 		/// delimiter text and the end of the delimiter line (without newline).
 		fn doc_end(&self, body: u32, delim: &[u8], strip: bool) -> (u32, u32) {
 			let mut i = body as usize;
-			while i < self.src.len() {
+			if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+				if i >= self.src.len() {
+					return Some(std::ops::ControlFlow::Continue(()));
+				}
 				let end = self.src[i..]
 					.iter()
 					.position(|&c| c == b'\n')
 					.map_or(self.src.len(), |n| i + n);
 				let mut j = i;
 				if strip {
-					while j < end && self.src[j] == b'\t' {
+					omp_continuum::unfold(|| {
+						if !(j < end && self.src[j] == b'\t') {
+							return Some(());
+						}
 						j += 1;
-					}
+						None
+					});
 				}
 				if &self.src[j..end] == delim {
-					return (j as u32, end as u32);
+					return Some(std::ops::ControlFlow::Break((j as u32, end as u32)));
 				}
 				i = end + 1;
+				None
+			}) {
+				return value;
 			}
 			let n = self.src.len() as u32;
 			(n, n)
@@ -1369,9 +1410,13 @@ mod shfmt {
 			};
 			if parts.last().is_some_and(lit_kind) {
 				let mut k = parts.len() - 1;
-				while k > 0 && parts.get(k - 1).is_some_and(lit_kind) {
+				omp_continuum::unfold(|| {
+					if !(k > 0 && parts.get(k - 1).is_some_and(lit_kind)) {
+						return Some(());
+					}
 					k -= 1;
-				}
+					None
+				});
 				let run_lo = spans[k].0;
 				out.pop();
 				out.push(self.lit_with(run_lo, doc_end, &self.src[run_lo as usize..hi as usize]));
@@ -1471,18 +1516,23 @@ mod shfmt {
 						("Lparen", p(lp)),
 						("Rparen", p(rp)),
 					];
-					for (k, t) in [("Init", a.init()), ("Cond", a.cond()), ("Post", a.step())] {
+					IntoIterator::into_iter([
+						("Init", a.init()),
+						("Cond", a.cond()),
+						("Post", a.step()),
+					])
+					.for_each(|(k, t)| {
 						if let Some(x) = self.arith(t) {
 							l.push((k, x));
 						}
-					}
+					});
 					self.for_clause(lo, hi, false, V::Obj(l), rp + 2, a.body())
 				},
 				CommandKind::Case(cs) => {
 					let in_pos = self.find(cs.word().span().hi, b"in");
 					let mut items = Vec::new();
 					let mut at = in_pos + 2;
-					for arm in cs.arms() {
+					IntoIterator::into_iter(cs.arms()).for_each(|arm| {
 						let pats = arm.patterns();
 						let plo = pats.first().map_or(at, |w| w.span().lo);
 						// An empty arm's terminator follows its `)`, which may come
@@ -1528,7 +1578,7 @@ mod shfmt {
 						}
 						items.push(V::Obj(f));
 						at = end.unwrap_or(body_end);
-					}
+					});
 					let mut f = vec![
 						("Type", s(b"CaseClause")),
 						("Pos", p(lo)),
@@ -1766,9 +1816,13 @@ mod shfmt {
 		fn arith(&self, a: ArithText<'_>) -> Option<V> {
 			let span = a.span();
 			let mut lo = span.lo;
-			while lo < span.hi && matches!(self.at(lo), b' ' | b'\t' | b'\n') {
+			omp_continuum::unfold(|| {
+				if !(lo < span.hi && matches!(self.at(lo), b' ' | b'\t' | b'\n')) {
+					return Some(());
+				}
 				lo += 1;
-			}
+				None
+			});
 			let hi = self.trim_back(lo, span.hi);
 			(hi > lo).then(|| {
 				V::Obj(vec![
@@ -1853,9 +1907,13 @@ mod shfmt {
 		/// Position of `op` written before `i` (skipping blanks).
 		fn find_back_op(&self, i: u32, op: &[u8]) -> u32 {
 			let mut j = i;
-			while j > 0 && matches!(self.at(j - 1), b' ' | b'\t' | b'\n') {
+			omp_continuum::unfold(|| {
+				if !(j > 0 && matches!(self.at(j - 1), b' ' | b'\t' | b'\n')) {
+					return Some(());
+				}
 				j -= 1;
-			}
+				None
+			});
 			let n = op.len() as u32;
 			if j >= n && self.src.get((j - n) as usize..j as usize) == Some(op) {
 				j - n
@@ -2015,10 +2073,10 @@ mod shfmt {
 						let l = t.text_part(TextPk::Lit, rest);
 						t.kid(mark, l);
 					}
-					for q in parts.skip(1) {
+					IntoIterator::into_iter(parts.skip(1)).for_each(|q| {
 						let c = t.copy(src, q.handle());
 						t.kid(mark, c);
-					}
+					});
 					let r = t.close_run(mark);
 					let value = t.word_unmerged(Span::new(vlo, hi), r);
 					f.push(("Value", self.word(Word::of(&t, value), false)));
@@ -2061,13 +2119,13 @@ mod shfmt {
 		fn parts(&self, parts: Seq<'_, WordPart<'_>>, spans: &[(u32, u32)]) -> Vec<V> {
 			let mut out = Vec::new();
 			let mut run: Option<(u32, u32)> = None;
-			for (part, &(lo, hi)) in parts.iter().zip(spans) {
+			parts.iter().zip(spans).for_each(|(part, &(lo, hi))| {
 				let pv = part.get();
 				if matches!(pv, Part::Lit(_)) {
 					// shfmt makes every `$` that starts no expansion a `Lit` of
 					// its own; a literal part's `$` bytes are exactly those.
 					let mut start = lo;
-					for at in lo..hi {
+					(lo..hi).for_each(|at| {
 						if self.at(at) == b'$' {
 							if let Some((a, _)) = run.take() {
 								out.push(self.lit(a, at, true));
@@ -2077,11 +2135,11 @@ mod shfmt {
 							out.push(self.lit(at, at + 1, true));
 							start = at + 1;
 						}
-					}
+					});
 					if start < hi {
 						run = Some(run.map_or((start, hi), |(a, _)| (a, hi)));
 					}
-					continue;
+					return;
 				}
 				if matches!(
 					pv,
@@ -2092,13 +2150,13 @@ mod shfmt {
 						| Part::Zsh(_)
 				) {
 					run = Some(run.map_or((lo, hi), |(a, _)| (a, hi)));
-					continue;
+					return;
 				}
 				if let Some((a, b)) = run.take() {
 					out.push(self.lit(a, b, true));
 				}
 				out.push(self.part(pv, lo, hi));
-			}
+			});
 			if let Some((a, b)) = run {
 				out.push(self.lit(a, b, true));
 			}
@@ -2401,7 +2459,7 @@ mod shfmt {
 	/// `#x` of `${a/#x/y}` as one literal).
 	fn merge_lit_vs(parts: Vec<V>, c: &Ctx<'_>) -> Vec<V> {
 		let mut out: Vec<V> = Vec::new();
-		for v in parts {
+		IntoIterator::into_iter(parts).for_each(|v| {
 			if let (Some(prev), Some((lo2, hi2))) = (out.last(), lit_span(&v))
 				&& let Some((lo1, hi1)) = lit_span(prev)
 				&& hi1 == lo2
@@ -2409,10 +2467,10 @@ mod shfmt {
 				let merged = c.lit(lo1, hi2, true);
 				out.pop();
 				out.push(merged);
-				continue;
+				return;
 			}
 			out.push(v);
-		}
+		});
 		out
 	}
 
@@ -2469,12 +2527,12 @@ mod shfmt {
 fn part_spans(src: &[u8], lo: u32, hi: u32, parts: Seq<'_, WordPart<'_>>) -> Vec<(u32, u32)> {
 	let mut sc = PartScan { src, i: lo as usize, hi: hi as usize };
 	let mut out = Vec::with_capacity(parts.len());
-	for p in parts {
+	IntoIterator::into_iter(parts).for_each(|p| {
 		let a = sc.i;
 		sc.part(p.get());
 		let b = sc.i.min(sc.hi.max(a));
 		out.push((a as u32, b as u32));
-	}
+	});
 	// A zsh word ends at the word's end whatever its stored text dropped
 	// (`\newline`).
 	if let (Some(Part::Zsh(_)), Some(last)) = (parts.last().map(WordPart::get), out.last_mut()) {
@@ -2495,32 +2553,37 @@ impl PartScan<'_> {
 	}
 
 	fn skip_cont(&mut self) {
-		while self.at(self.i) == b'\\' && self.at(self.i + 1) == b'\n' {
+		omp_continuum::unfold(|| {
+			if !(self.at(self.i) == b'\\' && self.at(self.i + 1) == b'\n') {
+				return Some(());
+			}
 			self.i += 2;
-		}
+			None
+		});
 	}
 
 	fn part(&mut self, p: Part<'_>) {
 		self.skip_cont();
 		match p {
 			Part::Lit(s) => {
-				for &b in s {
+				let _ = IntoIterator::into_iter(s).try_for_each(|&b| {
 					self.skip_cont();
 					if self.at(self.i) == b {
 						self.i += 1;
 					} else {
-						break;
+						return std::ops::ControlFlow::Break(());
 					}
-				}
+					std::ops::ControlFlow::Continue(())
+				});
 			},
 			Part::Escaped(s) => self.i += 1 + s.len(),
 			Part::SQuote(s) => self.i += 2 + s.len(),
 			Part::AnsiC(s) => self.i += 3 + s.len(),
 			Part::DQuote(inner) | Part::Locale(inner) => {
 				self.i += if matches!(p, Part::Locale(_)) { 2 } else { 1 };
-				for q in inner {
+				IntoIterator::into_iter(inner).for_each(|q| {
 					self.part(q.get());
-				}
+				});
 				self.skip_cont();
 				self.i += 1;
 			},
@@ -2539,12 +2602,16 @@ impl PartScan<'_> {
 			Part::Comsub(c) => match c.kind() {
 				ComsubKind::Backtick => {
 					self.i += 1;
-					while self.i < self.src.len() && self.at(self.i) != b'`' {
+					omp_continuum::unfold(|| {
+						if !(self.i < self.src.len() && self.at(self.i) != b'`') {
+							return Some(());
+						}
 						if self.at(self.i) == b'\\' {
 							self.i += 1;
 						}
 						self.i += 1;
-					}
+						None
+					});
 					self.i += 1;
 				},
 				ComsubKind::Dollar if c.body().items().is_empty() || self.at(self.i + 2) == b'(' => {
@@ -2570,14 +2637,15 @@ impl PartScan<'_> {
 			Part::Zsh(raw) => {
 				let mut text = Vec::new();
 				crate::bash::syntax::print::zsh_text(raw, &mut text);
-				for &b in &text {
+				let _ = IntoIterator::into_iter(&text).try_for_each(|&b| {
 					self.skip_cont();
 					if self.at(self.i) == b {
 						self.i += 1;
 					} else {
-						break;
+						return std::ops::ControlFlow::Break(());
 					}
-				}
+					std::ops::ControlFlow::Continue(())
+				});
 			},
 		}
 	}
@@ -2589,30 +2657,42 @@ impl PartScan<'_> {
 			.last()
 			.map_or(self.i + 2, |it| it.and_or().span().hi as usize);
 		let mut j = start.max(self.i);
-		while j < self.src.len() {
+		omp_continuum::unfold(|| {
+			if j >= self.src.len() {
+				return Some(());
+			}
 			match self.at(j) {
 				b' ' | b'\t' | b'\n' | b';' | b'&' => j += 1,
 				b'#' => {
-					while j < self.src.len() && self.at(j) != b'\n' {
+					omp_continuum::unfold(|| {
+						if !(j < self.src.len() && self.at(j) != b'\n') {
+							return Some(());
+						}
 						j += 1;
-					}
+						None
+					});
 				},
 				c if c == close => {
 					j += 1;
-					break;
+					return Some(());
 				},
 				_ => j += 1,
 			}
-		}
+			None
+		});
 		self.i = j;
 	}
 
 	/// Move to just after the first `close` at or after `from`.
 	fn close_after(&mut self, from: usize, close: u8) {
 		let mut j = from.max(self.i);
-		while j < self.src.len() && self.at(j) != close {
+		omp_continuum::unfold(|| {
+			if !(j < self.src.len() && self.at(j) != close) {
+				return Some(());
+			}
 			j += 1;
-		}
+			None
+		});
 		self.i = (j + 1).min(self.src.len());
 	}
 }

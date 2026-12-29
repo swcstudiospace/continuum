@@ -151,25 +151,33 @@ impl Shape {
 		}
 		let mut lit = Vec::with_capacity(src.len());
 		let mut i = lead;
-		while let Some(&c) = src.get(i) {
-			match c {
-				b'*' => break,
-				b'?' | b'[' => return Self::General,
-				b'+' | b'@' | b'!' if opts.extglob && src.get(i + 1) == Some(&b'(') => {
-					return Self::General;
-				},
-				// After `*`, bash compares the next subject unit with the
-				// NUL that follows a final `\`: `*\` matches nothing.
-				b'\\' if lead > 0 && i == lead && i + 1 == src.len() => return Self::General,
-				b'\\' => {
-					// A trailing backslash matches itself at the very end.
-					lit.push(src.get(i + 1).copied().unwrap_or(b'\\'));
-					i += 2;
-					continue;
-				},
-				_ => lit.push(c),
-			}
-			i += 1;
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match src.get(i) {
+			Some(&c) => {
+				match c {
+					b'*' => return Some(std::ops::ControlFlow::Continue(())),
+					b'?' | b'[' => return Some(std::ops::ControlFlow::Break(Self::General)),
+					b'+' | b'@' | b'!' if opts.extglob && src.get(i + 1) == Some(&b'(') => {
+						return Some(std::ops::ControlFlow::Break(Self::General));
+					},
+					// After `*`, bash compares the next subject unit with the
+					// NUL that follows a final `\`: `*\` matches nothing.
+					b'\\' if lead > 0 && i == lead && i + 1 == src.len() => {
+						return Some(std::ops::ControlFlow::Break(Self::General));
+					},
+					b'\\' => {
+						// A trailing backslash matches itself at the very end.
+						lit.push(src.get(i + 1).copied().unwrap_or(b'\\'));
+						i += 2;
+						return None;
+					},
+					_ => lit.push(c),
+				}
+				i += 1;
+				None
+			},
+			_ => Some(std::ops::ControlFlow::Continue(())),
+		}) {
+			return value;
 		}
 		let i = i.min(src.len());
 		if i + stars(i) != src.len() {
@@ -287,10 +295,10 @@ impl Pattern {
 		{
 			let mut chars = Vec::with_capacity(text.len());
 			let mut offsets = Vec::with_capacity(text.len() + 1);
-			for (at, c) in text.char_indices() {
+			text.char_indices().for_each(|(at, c)| {
 				offsets.push(at);
 				chars.push(u32::from(c));
-			}
+			});
 			offsets.push(text.len());
 			return Units::Wide { pat, chars, offsets };
 		}

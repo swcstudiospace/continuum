@@ -155,15 +155,12 @@ fn is_structured_kubectl_output(input: &str) -> bool {
 fn kubectl_output_formats(command: &str) -> impl Iterator<Item = &str> {
 	let mut tokens = command.split_whitespace();
 	std::iter::from_fn(move || {
-		loop {
+		omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
 			let tok = tokens.next()?;
 			let val = if tok == "-o" || tok == "--output" {
 				// The value token is consumed here so it is never re-read as a
 				// flag.
-				let Some(fmt) = tokens.next() else {
-					continue;
-				};
-				fmt
+				tokens.next()?
 			} else if let Some(val) = tok
 				.strip_prefix("-o=")
 				.or_else(|| tok.strip_prefix("--output="))
@@ -175,10 +172,10 @@ fn kubectl_output_formats(command: &str) -> impl Iterator<Item = &str> {
 			{
 				val
 			} else {
-				continue;
+				return Some(std::ops::ControlFlow::Continue(()));
 			};
-			return Some(val.split('=').next().unwrap_or(val));
-		}
+			Some(std::ops::ControlFlow::Break(val.split('=').next().unwrap_or(val)))
+		})
 	})
 }
 
@@ -241,7 +238,7 @@ fn try_compact_kubectl_json(input: &str) -> Option<String> {
 fn compact_kubectl_pods(items: &[Value]) -> String {
 	let mut out = String::from("NAME\tREADY\tSTATUS\tRESTARTS\tAGE\tIP\tNODE\n");
 	let mut count = 0usize;
-	for item in items {
+	IntoIterator::into_iter(items).for_each(|item| {
 		let meta = item.get("metadata").unwrap_or(&Value::Null);
 		let spec = item.get("spec").unwrap_or(&Value::Null);
 		let status = item.get("status").unwrap_or(&Value::Null);
@@ -280,7 +277,7 @@ fn compact_kubectl_pods(items: &[Value]) -> String {
 		let _ =
 			writeln!(out, "{display}\t{ready}/{total}\t{phase}\t{restarts}\t{age}\t{pod_ip}\t{node}");
 		count += 1;
-	}
+	});
 	out.push('\n');
 	let _ = writeln!(out, "{count} pod(s)");
 	out
@@ -293,7 +290,7 @@ fn compute_pod_container_stats(status: &Value) -> (usize, usize, i32) {
 	let total = container_statuses.len();
 	let mut ready = 0usize;
 	let mut restarts = 0i32;
-	for cs in container_statuses {
+	IntoIterator::into_iter(container_statuses).for_each(|cs| {
 		if cs
 			.get("ready")
 			.and_then(serde_json::Value::as_bool)
@@ -305,14 +302,14 @@ fn compute_pod_container_stats(status: &Value) -> (usize, usize, i32) {
 			.get("restartCount")
 			.and_then(serde_json::Value::as_i64)
 			.unwrap_or(0) as i32;
-	}
+	});
 	(ready, total, restarts)
 }
 
 fn compact_kubectl_services(items: &[Value]) -> String {
 	let mut out = String::from("NAME\tTYPE\tCLUSTER-IP\tEXTERNAL-IP\tPORT(S)\n");
 	let mut count = 0usize;
-	for item in items {
+	IntoIterator::into_iter(items).for_each(|item| {
 		let meta = item.get("metadata").unwrap_or(&Value::Null);
 		let spec = item.get("spec").unwrap_or(&Value::Null);
 
@@ -352,7 +349,7 @@ fn compact_kubectl_services(items: &[Value]) -> String {
 
 		let _ = writeln!(out, "{display}\t{svc_type}\t{cluster_ip}\t{external_ip}\t{ports}");
 		count += 1;
-	}
+	});
 	out.push('\n');
 	let _ = writeln!(out, "{count} service(s)");
 	out
@@ -409,17 +406,17 @@ fn filter_helm(ctx: &MinimizerCtx<'_>, input: &str, exit_code: i32) -> String {
 
 fn strip_helm_noise(input: &str) -> String {
 	let mut out = String::new();
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let trimmed = line.trim_start();
 		if is_glog_prefix(trimmed) {
-			continue;
+			return;
 		}
 		if trimmed.starts_with("WARNING: Kubernetes configuration file is") {
-			continue;
+			return;
 		}
 		out.push_str(line);
 		out.push('\n');
-	}
+	});
 	out
 }
 
@@ -487,15 +484,16 @@ fn compose_action(command: &str) -> Option<&str> {
 		.split_whitespace()
 		.skip_while(|token| *token != "compose");
 	tokens.next()?;
-	loop {
+	omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
 		let tok = tokens.next()?;
 		if !tok.starts_with('-') {
-			return Some(tok);
+			return Some(std::ops::ControlFlow::Break(Some(tok)));
 		}
 		if !tok.contains('=') && compose_option_consumes_next(tok) {
 			tokens.next(); // skip value
 		}
-	}
+		Some(std::ops::ControlFlow::Continue(()))
+	})?
 }
 
 fn is_log_command(ctx: &MinimizerCtx<'_>) -> bool {
@@ -553,16 +551,24 @@ fn is_compose_up_command(ctx: &MinimizerCtx<'_>) -> bool {
 
 fn docker_listing_requests_table(command: &str) -> bool {
 	let mut tokens = command.split_whitespace();
-	while let Some(token) = tokens.next() {
-		if matches!(token, "-q" | "--quiet") {
-			return false;
-		}
-		if token == "--format" {
-			return tokens.next().is_some_and(docker_format_requests_table);
-		}
-		if let Some(format) = token.strip_prefix("--format=") {
-			return docker_format_requests_table(format);
-		}
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match tokens.next() {
+		Some(token) => {
+			if matches!(token, "-q" | "--quiet") {
+				return Some(std::ops::ControlFlow::Break(false));
+			}
+			if token == "--format" {
+				return Some(std::ops::ControlFlow::Break(
+					tokens.next().is_some_and(docker_format_requests_table),
+				));
+			}
+			if let Some(format) = token.strip_prefix("--format=") {
+				return Some(std::ops::ControlFlow::Break(docker_format_requests_table(format)));
+			}
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	true
 }
@@ -624,10 +630,10 @@ fn compact_table(input: &str, visible_rows: usize) -> String {
 	}
 	out.push_str((lines.len() - 1).format_into(&mut NumBuffer::new()));
 	out.push_str(" rows\n");
-	for line in lines.iter().skip(1).take(visible_rows) {
+	lines.iter().skip(1).take(visible_rows).for_each(|line| {
 		out.push_str(line.trim_end());
 		out.push('\n');
-	}
+	});
 	out.push_str("[…");
 	out.push_str((lines.len() - 1 - visible_rows).format_into(&mut NumBuffer::new()));
 	out.push_str(" rows elided…]\n");
@@ -636,14 +642,14 @@ fn compact_table(input: &str, visible_rows: usize) -> String {
 
 fn compact_build_or_progress(input: &str) -> String {
 	let mut out = String::new();
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let trimmed = line.trim();
 		if trimmed.is_empty() || is_progress_line(trimmed) {
-			continue;
+			return;
 		}
 		out.push_str(line.trim_end());
 		out.push('\n');
-	}
+	});
 	primitives::head_tail_dedup(&out)
 }
 
@@ -676,18 +682,18 @@ fn is_compose_container_status_line(line: &str) -> bool {
 fn drop_repeated_blank_lines(input: &str) -> String {
 	let mut out = String::new();
 	let mut saw_blank = false;
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		if line.trim().is_empty() {
 			if !saw_blank {
 				out.push('\n');
 			}
 			saw_blank = true;
-			continue;
+			return;
 		}
 		saw_blank = false;
 		out.push_str(line);
 		out.push('\n');
-	}
+	});
 	out
 }
 

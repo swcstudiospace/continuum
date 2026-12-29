@@ -60,10 +60,10 @@ pub fn caller(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 		return done(1);
 	};
 	let mut out = line.to_vec();
-	for part in [&func, &file] {
+	IntoIterator::into_iter([&func, &file]).for_each(|part| {
 		out.push(b' ');
 		out.extend_from_slice(part);
-	}
+	});
 	out.push(b'\n');
 	ctx.out(&out);
 	done(0)

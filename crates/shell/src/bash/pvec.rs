@@ -172,10 +172,14 @@ impl<T> Trie<T> {
 		}
 		let mut node = self.root.as_deref()?;
 		let mut level = self.shift;
-		while level > 0 {
+		omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
+			if level == 0 {
+				return Some(std::ops::ControlFlow::Break(()));
+			}
 			node = node.branch().get((index >> level) & MASK)?;
 			level -= BITS;
-		}
+			Some(std::ops::ControlFlow::Continue(()))
+		})?;
 		node.leaf().get(index & MASK)
 	}
 }
@@ -341,9 +345,13 @@ impl<T> Vector<T> {
 
 	/// Shorten to `len` elements; does nothing when already shorter.
 	pub fn truncate(&mut self, len: usize) {
-		while self.len() > len {
+		omp_continuum::unfold(|| {
+			if self.len() <= len {
+				return Some(());
+			}
 			self.pop_arc();
-		}
+			None
+		});
 	}
 }
 
@@ -417,9 +425,9 @@ impl<T> From<Vec<T>> for Vector<T> {
 
 impl<T> Extend<T> for Vector<T> {
 	fn extend<I: IntoIterator<Item = T>>(&mut self, iter: I) {
-		for value in iter {
+		IntoIterator::into_iter(iter).for_each(|value| {
 			self.push(value);
-		}
+		});
 	}
 }
 

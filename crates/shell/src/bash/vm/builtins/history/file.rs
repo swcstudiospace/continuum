@@ -172,29 +172,32 @@ fn flockhistfile(
 	let mut sleep_us: u64 = 0x10000;
 	let start = steps.now()?;
 	let end = start + 10;
-	loop {
+	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Pending> {
 		match steps.ask(HistOp::Lock { path: fn_.into() })? {
 			Ok(_) => {
 				l.flock = true;
-				return Ok(Lock::Ok);
+				return Ok(std::ops::ControlFlow::Break(Ok(Lock::Ok)));
 			},
 			// A missing file is "successfully" locked.
-			Err(e) if e.kind == ErrKind::NotFound => return Ok(Lock::Ok),
+			Err(e) if e.kind == ErrKind::NotFound => {
+				return Ok(std::ops::ControlFlow::Break(Ok(Lock::Ok)));
+			},
 			Err(e) if e.kind == ErrKind::WouldBlock => {
 				l.errno = Some(e);
 				let now = steps.now()?;
 				if !keep_trying || now >= end {
-					return Ok(Lock::Failed);
+					return Ok(std::ops::ControlFlow::Break(Ok(Lock::Failed)));
 				}
 				backoff(steps, sleep_us, now, end)?;
 				sleep_us <<= 1;
 			},
 			Err(e) => {
 				l.errno = Some(e);
-				return Ok(Lock::Permanent);
+				return Ok(std::ops::ControlFlow::Break(Ok(Lock::Permanent)));
 			},
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?
 }
 
 /// zsh `lockhistfile`: `Ok`, `Failed` this time, or `Permanent`.
@@ -222,36 +225,36 @@ fn lockhistfile(
 	let mut sleep_us: u64 = 0x10000;
 	let mut ret = Lock::Ok;
 	let mut got = false;
-	loop {
+	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Pending> {
 		match steps.ask(HistOp::Symlink { target: target.clone(), path: lock.clone() })? {
 			Ok(_) => {
 				got = true;
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			},
 			Err(e) if e.kind != ErrKind::Exists => {
 				l.errno = Some(e);
 				ret = Lock::Permanent;
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			},
 			Err(e) => {
 				l.errno = Some(e);
 				if !keep_trying {
 					ret = Lock::Failed;
-					break;
+					return Ok(std::ops::ControlFlow::Break(()));
 				}
 			},
 		}
 		let then = match steps.ask(HistOp::Stat { path: lock.clone(), follow: false })? {
 			Ok(HistOut::Stat(st)) => st.mtime_ns.div_euclid(1_000_000_000),
-			Err(e) if e.kind == ErrKind::NotFound => continue,
-			_ => break,
+			Err(e) if e.kind == ErrKind::NotFound => return Ok(std::ops::ControlFlow::Continue(())),
+			_ => return Ok(std::ops::ControlFlow::Break(())),
 		};
 		// zsh `checklocktime`.
 		let now = steps.now()?;
 		if now + 10 < then {
 			l.errno = Some(HistErr { kind: ErrKind::Exists, msg: "file exists".into() });
 			ret = Lock::Failed;
-			break;
+			return Ok(std::ops::ControlFlow::Break(()));
 		}
 		if now - then < 10 {
 			backoff(steps, sleep_us, now, then + 10)?;
@@ -264,11 +267,12 @@ fn lockhistfile(
 				Err(e) => {
 					l.errno = Some(e);
 					ret = Lock::Permanent;
-					break;
+					return Ok(std::ops::ControlFlow::Break(()));
 				},
 			}
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	if !got {
 		l.ct -= 1;
 	}
@@ -354,10 +358,14 @@ fn strtol0(s: &[u8]) -> (i64, usize) {
 	};
 	i += skip;
 	let mut n: i64 = 0;
-	while let Some(d) = s.get(i).and_then(|&c| char::from(c).to_digit(base)) {
-		n = n.wrapping_mul(i64::from(base)).wrapping_add(i64::from(d));
-		i += 1;
-	}
+	omp_continuum::unfold(|| match s.get(i).and_then(|&c| char::from(c).to_digit(base)) {
+		Some(d) => {
+			n = n.wrapping_mul(i64::from(base)).wrapping_add(i64::from(d));
+			i += 1;
+			None
+		},
+		_ => Some(()),
+	});
 	(if neg { -n } else { n }, i)
 }
 
@@ -368,12 +376,12 @@ fn readhistline(data: &[u8], mut pos: usize) -> Option<(Vec<u8>, usize)> {
 		return None;
 	}
 	let mut buf: Vec<u8> = Vec::new();
-	loop {
+	Some(omp_continuum::unfold(|| {
 		let end = data[pos..].find_byte(b'\n').map(|i| pos + i);
 		let Some(nl) = end else {
 			// The last line, without its newline.
 			buf.extend_from_slice(&data[pos..]);
-			return Some((buf, data.len()));
+			return Some((std::mem::take(&mut buf), data.len()));
 		};
 		buf.extend_from_slice(&data[pos..nl]);
 		pos = nl + 1;
@@ -382,7 +390,7 @@ fn readhistline(data: &[u8], mut pos: usize) -> Option<(Vec<u8>, usize)> {
 			let last = buf.len() - 1;
 			buf[last] = b'\n';
 			if pos < data.len() {
-				continue;
+				return None;
 			}
 		}
 		// A trailing space after backslashes was added by the writer.
@@ -390,8 +398,8 @@ fn readhistline(data: &[u8], mut pos: usize) -> Option<(Vec<u8>, usize)> {
 		if spaces > 0 && buf.len() > spaces && buf[buf.len() - spaces - 1] == b'\\' {
 			buf.pop();
 		}
-		return Some((buf, pos));
-	}
+		Some((std::mem::take(&mut buf), pos))
+	}))
 }
 
 /// The word bounds of a line read from the file (zsh `histsplitwords`):
@@ -499,87 +507,91 @@ fn parse_file(h: &mut Hist, o: &FileOpts, data: &[u8], readflags: u32, tim: i64)
 	if h.tab.is_none() {
 		h.build_tab();
 	}
-	while let Some((line, next)) = readhistline(data, pos) {
-		let fpos = pos;
-		pos = next;
-		let raw = unmetafy(&line);
-		let (stim, ftim, text) = if raw.first() == Some(&b':') {
-			let rest = &raw[1..];
-			let (stim, used) = strtol0(rest);
-			let mut p = rest[used..]
-				.iter()
-				.position(|&c| c == b':')
-				.map(|i| used + i);
-			match p.take() {
-				Some(colon) => {
-					let after = &rest[colon + 1..];
-					let (ftim, used2) = strtol0(after);
-					let semi = after[used2..]
-						.iter()
-						.position(|&c| c == b';')
-						.map(|i| used2 + i);
-					let text = semi.map_or(&b""[..], |s| &after[s + 1..]);
-					(stim, ftim, text.to_vec())
-				},
-				None => (stim, stim, Vec::new()),
-			}
-		} else {
-			let text = if raw.starts_with(b"\\:") {
-				raw[1..].to_vec()
-			} else {
-				raw
-			};
-			(0, 0, text)
-		};
-		if searching != 0 {
-			if searching > 0 {
-				let same = h
-					.st
-					.last
-					.text
-					.as_ref()
-					.is_some_and(|t| super::model::same_text(&text, t));
-				if stim == h.st.last.stim && same {
-					searching = 0;
-				} else {
-					pos = 0;
-					h.st.linect = 0;
-					searching = -1;
+	omp_continuum::unfold(|| match readhistline(data, pos) {
+		Some((line, next)) => {
+			let fpos = pos;
+			pos = next;
+			let raw = unmetafy(&line);
+			let (stim, ftim, text) = if raw.first() == Some(&b':') {
+				let rest = &raw[1..];
+				let (stim, used) = strtol0(rest);
+				let mut p = rest[used..]
+					.iter()
+					.position(|&c| c == b':')
+					.map(|i| used + i);
+				match p.take() {
+					Some(colon) => {
+						let after = &rest[colon + 1..];
+						let (ftim, used2) = strtol0(after);
+						let semi = after[used2..]
+							.iter()
+							.position(|&c| c == b';')
+							.map(|i| used2 + i);
+						let text = semi.map_or(&b""[..], |s| &after[s + 1..]);
+						(stim, ftim, text.to_vec())
+					},
+					None => (stim, stim, Vec::new()),
 				}
-				continue;
-			} else if stim < h.st.last.stim {
-				h.st.linect += 1;
-				continue;
-			}
-			searching = 0;
-		}
-		if use_opts {
-			h.st.linect += 1;
-			h.st.last.fpos = fpos as u64;
-			h.st.last.stim = stim;
-		}
-		let i = h.prepnext(o.dups_first);
-		let (words, wflag) = file_words(&text, uselex, o.comments);
-		{
-			let he = &mut h.events_mut()[i];
-			he.text = BString::from(text.clone());
-			he.flags = newflags | wflag;
-			if stim == 0 {
-				he.stim = tim;
-				he.ftim = tim;
 			} else {
-				he.stim = stim;
-				he.ftim = if ftim < stim { stim + ftim } else { ftim };
+				let text = if raw.starts_with(b"\\:") {
+					raw[1..].to_vec()
+				} else {
+					raw
+				};
+				(0, 0, text)
+			};
+			if searching != 0 {
+				if searching > 0 {
+					let same = h
+						.st
+						.last
+						.text
+						.as_ref()
+						.is_some_and(|t| super::model::same_text(&text, t));
+					if stim == h.st.last.stim && same {
+						searching = 0;
+					} else {
+						pos = 0;
+						h.st.linect = 0;
+						searching = -1;
+					}
+					return None;
+				} else if stim < h.st.last.stim {
+					h.st.linect += 1;
+					return None;
+				}
+				searching = 0;
 			}
-			he.words = words;
-		}
-		let i = h.addhistnode(i);
-		if h.entries[i].flags & HIST_DUP != 0 {
-			h.remove(i);
-			h.st.curhist -= 1;
-		}
-		start = Some(BString::from(text));
-	}
+			if use_opts {
+				h.st.linect += 1;
+				h.st.last.fpos = fpos as u64;
+				h.st.last.stim = stim;
+			}
+			let i = h.prepnext(o.dups_first);
+			let (words, wflag) = file_words(&text, uselex, o.comments);
+			{
+				let he = &mut h.events_mut()[i];
+				he.text = BString::from(text.clone());
+				he.flags = newflags | wflag;
+				if stim == 0 {
+					he.stim = tim;
+					he.ftim = tim;
+				} else {
+					he.stim = stim;
+					he.ftim = if ftim < stim { stim + ftim } else { ftim };
+				}
+				he.words = words;
+			}
+			let i = h.addhistnode(i);
+			if h.entries[i].flags & HIST_DUP != 0 {
+				h.remove(i);
+				h.st.curhist -= 1;
+			}
+			start = Some(BString::from(text));
+			None
+		},
+		_ => Some(()),
+	});
 	if let Some(s) = start
 		&& use_opts
 	{
@@ -597,13 +609,13 @@ fn event_line(out: &mut Vec<u8>, text: &[u8], stim: i64, ftim: i64, extended: bo
 		out.push(b'\\');
 	}
 	let mut end_backslashes = false;
-	for &c in &t {
+	IntoIterator::into_iter(&t).for_each(|&c| {
 		if c == b'\n' {
 			out.push(b'\\');
 		}
 		end_backslashes = c == b'\\' || (end_backslashes && c == b' ');
 		out.push(c);
-	}
+	});
 	if end_backslashes {
 		out.push(b' ');
 	}
@@ -640,12 +652,14 @@ pub fn savehistfile(
 		first = h
 			.gethistent(h.st.last.next_write_ev, 1)
 			.filter(|&i| i < h.entries.len());
-		while let Some(i) = first
-			&& h.entries[i].flags & HIST_OLD != 0
-		{
-			h.st.last.next_write_ev = h.entries[i].num + 1;
-			first = (i + 1 < h.entries.len()).then_some(i + 1);
-		}
+		omp_continuum::unfold(|| match first {
+			Some(i) if h.entries[i].flags & HIST_OLD != 0 => {
+				h.st.last.next_write_ev = h.entries[i].num + 1;
+				first = (i + 1 < h.entries.len()).then_some(i + 1);
+				None
+			},
+			_ => Some(()),
+		});
 		if first.is_none() || lockhistfile(steps, l, o, &fn_, false)? != Lock::Ok {
 			return Ok(());
 		}
@@ -725,7 +739,10 @@ pub fn savehistfile(
 		let mut out: Vec<u8> = Vec::new();
 		let mut start: Option<BString> = None;
 		let mut i = first.unwrap_or(0);
-		while i < h.entries.len() && h.entries[i].num <= xcurhist {
+		omp_continuum::unfold(|| {
+			if !(i < h.entries.len() && h.entries[i].num <= xcurhist) {
+				return Some(());
+			}
 			let flags = h.entries[i].flags;
 			let skip = (writeflags & HFILE_SKIPDUPS != 0 && flags & HIST_DUP != 0)
 				|| (writeflags & HFILE_SKIPFOREIGN != 0 && flags & HIST_FOREIGN != 0)
@@ -736,12 +753,12 @@ pub fn savehistfile(
 					.is_some_and(|p| p.matches(&metafy(&h.entries[i].text), &CharEnv::DEFAULT));
 			if skip {
 				i += 1;
-				continue;
+				return None;
 			}
 			if writeflags & HFILE_SKIPOLD != 0 {
 				if flags & (HIST_OLD | HIST_NOWRITE) != 0 {
 					i += 1;
-					continue;
+					return None;
 				}
 				h.events_mut()[i].flags |= HIST_OLD;
 				if writeflags & HFILE_USE_OPTIONS != 0 {
@@ -757,7 +774,8 @@ pub fn savehistfile(
 			event_line(&mut out, &e.text, e.stim, e.ftim, extended);
 			start = Some(e.text.clone());
 			i += 1;
-		}
+			None
+		});
 		let target = tmpfile.clone().unwrap_or_else(|| fn_.clone());
 		let how = if writeflags & HFILE_APPEND != 0 {
 			WriteHow::Append

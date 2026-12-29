@@ -155,9 +155,9 @@ pub fn close_session(ctx: &mut Ctx<'_, '_>, fd: i32) -> Result<(), super::Need> 
 /// # Errors
 /// [`super::Need::Store`] when the store fails.
 pub fn cleanup(ctx: &mut Ctx<'_, '_>) -> Result<(), super::Need> {
-	for s in sessions(ctx)? {
+	IntoIterator::into_iter(sessions(ctx)?).for_each(|s| {
 		ctx.vp.fds.set(s.fd, None);
-	}
+	});
 	store_sessions(ctx, &[]);
 	Ok(())
 }
@@ -332,17 +332,20 @@ pub fn ztcp(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 	// Each address in turn until one connects; the last error otherwise.
 	let mut connected = None;
 	let mut last_err = None;
-	for ip in addrs {
-		let addr = SocketAddr::new(ip, port);
-		match fd_probe(ctx, FdProbe::Connect { addr: SockAddr::Inet(addr), slot: slot(targetfd) })? {
-			FdAnswer::Opened { fd, .. } => {
-				connected = Some((fd, addr));
-				break;
-			},
-			FdAnswer::Err(e) => last_err = Some(e),
-			_ => {},
-		}
-	}
+	let _ =
+		omp_continuum::try_each(addrs, |ip| -> Result<std::ops::ControlFlow<()>, super::Need> {
+			let addr = SocketAddr::new(ip, port);
+			match fd_probe(ctx, FdProbe::Connect { addr: SockAddr::Inet(addr), slot: slot(targetfd) })?
+			{
+				FdAnswer::Opened { fd, .. } => {
+					connected = Some((fd, addr));
+					return Ok(std::ops::ControlFlow::Break(()));
+				},
+				FdAnswer::Err(e) => last_err = Some(e),
+				_ => {},
+			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 	let Some((fd, peer)) = connected else {
 		let e = last_err.unwrap_or_else(|| FsErr::of(&io::Error::from(io::ErrorKind::Unsupported)));
 		set_errno(ctx, &e);
@@ -367,7 +370,7 @@ pub fn ztcp(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 fn list(ctx: &mut Ctx<'_, '_>, machine: bool) -> R {
 	let list = sessions(ctx)?;
 	let mut out = Vec::new();
-	for s in &list {
+	list.iter().try_for_each(|s| -> Result<(), super::Need> {
 		let local = name_of(ctx, s.local.ip())?;
 		let remote = name_of(ctx, s.peer.ip())?;
 		let line = if machine {
@@ -397,7 +400,8 @@ fn list(ctx: &mut Ctx<'_, '_>, machine: bool) -> R {
 			)
 		};
 		out.extend_from_slice(line.as_bytes());
-	}
+		Ok(())
+	})?;
 	ctx.out(&out);
 	done(0)
 }

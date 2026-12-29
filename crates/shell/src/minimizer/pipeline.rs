@@ -304,18 +304,20 @@ impl CompiledPipeline {
 		let stage2 = apply_replaces(stage1, &self.replace);
 
 		// Stage 3: match_output short-circuit
-		if !self.match_output.is_empty() {
-			for rule in &self.match_output {
-				if !rule.pattern.is_match(&stage2) {
-					continue;
-				}
-				if let Some(anti) = rule.unless.as_ref()
-					&& anti.is_match(&stage2)
-				{
-					continue;
-				}
-				return Cow::Owned(rule.message.clone());
-			}
+		if !self.match_output.is_empty()
+			&& let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(&self.match_output)
+				.try_for_each(|rule| {
+					if !rule.pattern.is_match(&stage2) {
+						return std::ops::ControlFlow::Continue(());
+					}
+					if let Some(anti) = rule.unless.as_ref()
+						&& anti.is_match(&stage2)
+					{
+						return std::ops::ControlFlow::Continue(());
+					}
+					std::ops::ControlFlow::Break(Cow::Owned(rule.message.clone()))
+				}) {
+			return value;
 		}
 
 		// Stage 4: strip/keep lines (keep AND NOT strip; absent set = no
@@ -338,10 +340,10 @@ impl CompiledPipeline {
 		// Stage 6: truncate each line
 		let stage6: Cow<'_, str> = if let Some(n) = self.truncate_lines_at {
 			let mut out = String::with_capacity(stage5.len());
-			for line in stage5.lines() {
+			stage5.lines().for_each(|line| {
 				out.push_str(&primitives::truncate_line(line, n));
 				out.push('\n');
-			}
+			});
 			Cow::Owned(out)
 		} else {
 			stage5
@@ -388,19 +390,19 @@ fn apply_replaces<'a>(input: Cow<'a, str>, rules: &[CompiledReplace]) -> Cow<'a,
 		return input;
 	}
 	let mut out = String::with_capacity(input.len());
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let mut current = Cow::Borrowed(line);
-		for rule in rules {
+		IntoIterator::into_iter(rules).for_each(|rule| {
 			let replaced = rule
 				.pattern
 				.replace_all(&current, rule.replacement.as_str());
 			if let Cow::Owned(s) = replaced {
 				current = Cow::Owned(s);
 			}
-		}
+		});
 		out.push_str(&current);
 		out.push('\n');
-	}
+	});
 	Cow::Owned(out)
 }
 
@@ -445,12 +447,10 @@ pub fn parse_file(contents: &str, source_label: &str) -> Result<ParsedPipelineFi
 
 	let mut compiled = Vec::with_capacity(file.filters.len());
 	let mut errors = Vec::new();
-	for (name, def) in file.filters {
-		match compile(name.clone(), def) {
-			Ok(pipeline) => compiled.push(pipeline),
-			Err(e) => errors.push(format!("[{source_label}] filter '{name}': {e}")),
-		}
-	}
+	IntoIterator::into_iter(file.filters).for_each(|(name, def)| match compile(name.clone(), def) {
+		Ok(pipeline) => compiled.push(pipeline),
+		Err(e) => errors.push(format!("[{source_label}] filter '{name}': {e}")),
+	});
 	if !errors.is_empty() {
 		return Err(errors.join("\n"));
 	}
@@ -473,9 +473,9 @@ pub struct TestOutcome {
 #[must_use]
 pub fn run_tests(registry: &PipelineRegistry) -> Vec<TestOutcome> {
 	let mut out = Vec::new();
-	for (filter_name, tests) in &registry.tests {
+	IntoIterator::into_iter(&registry.tests).for_each(|(filter_name, tests)| {
 		let Some(pipeline) = registry.pipelines.iter().find(|p| &p.name == filter_name) else {
-			for test in tests {
+			IntoIterator::into_iter(tests).for_each(|test| {
 				out.push(TestOutcome {
 					filter_name: filter_name.clone(),
 					test_name:   test.name.clone(),
@@ -483,10 +483,10 @@ pub fn run_tests(registry: &PipelineRegistry) -> Vec<TestOutcome> {
 					actual:      format!("pipeline '{filter_name}' not found"),
 					expected:    test.expected.clone(),
 				});
-			}
-			continue;
+			});
+			return;
 		};
-		for test in tests {
+		IntoIterator::into_iter(tests).for_each(|test| {
 			if test.exit.is_some_and(|exit| pipeline.skipped_by_exit(exit))
 				|| pipeline.skipped_by_size(test.input.len())
 			{
@@ -500,7 +500,7 @@ pub fn run_tests(registry: &PipelineRegistry) -> Vec<TestOutcome> {
 					actual: test.input.clone(),
 					expected: test.expected.clone(),
 				});
-				continue;
+				return;
 			}
 			let actual = pipeline.apply(&test.input).to_string();
 			let passed = actual == test.expected;
@@ -511,8 +511,8 @@ pub fn run_tests(registry: &PipelineRegistry) -> Vec<TestOutcome> {
 				actual,
 				expected: test.expected.clone(),
 			});
-		}
-	}
+		});
+	});
 	out
 }
 

@@ -270,7 +270,7 @@ impl Watcher {
 	}
 
 	fn run(&self) {
-		loop {
+		return omp_continuum::unfold(|| {
 			let (mut msg, mut key, mut overlapped) = (0u32, 0usize, ptr::null_mut());
 			// SAFETY: our port; writable out-parameters.
 			let ok = unsafe {
@@ -283,10 +283,10 @@ impl Watcher {
 				)
 			};
 			if ok == 0 || key == 0 {
-				return;
+				return Some(());
 			}
 			if msg != JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO {
-				continue;
+				return None;
 			}
 			let job = self.jobs.lock().get(&key).and_then(Weak::upgrade);
 			if let Some(job) = job
@@ -294,7 +294,8 @@ impl Watcher {
 			{
 				pty.close_if_idle(&job);
 			}
-		}
+			None
+		});
 	}
 
 	fn stop(&self) {
@@ -370,12 +371,12 @@ impl Job {
 		}
 		let roots = self.roots.lock().clone();
 		let mut result = Ok(());
-		for root in roots {
+		IntoIterator::into_iter(roots).for_each(|root| {
 			// SAFETY: plain call with scalar arguments.
 			if unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, root) } == 0 && result.is_ok() {
 				result = Err(last_error());
 			}
-		}
+		});
 		result
 	}
 
@@ -398,7 +399,7 @@ impl Job {
 	fn pids(&self) -> io::Result<Vec<u32>> {
 		let header = mem::offset_of!(JOBOBJECT_BASIC_PROCESS_ID_LIST, ProcessIdList);
 		let mut slots = 64usize;
-		loop {
+		return omp_continuum::unfold(|| {
 			// usize-aligned buffer: the header, then `slots` ids.
 			let words = header.div_ceil(mem::size_of::<usize>()) + slots;
 			let mut buf = vec![0usize; words];
@@ -418,9 +419,9 @@ impl Job {
 				let e = last_error();
 				if e.raw_os_error() == Some(ERROR_MORE_DATA as i32) {
 					slots *= 4;
-					continue;
+					return None;
 				}
-				return Err(e);
+				return Some(Err(e));
 			}
 			let list = buf.as_ptr().cast::<JOBOBJECT_BASIC_PROCESS_ID_LIST>();
 			// SAFETY: the call filled the header; ids follow at `header` within
@@ -429,8 +430,8 @@ impl Job {
 				let n = ((*list).NumberOfProcessIdsInList as usize).min(slots);
 				std::slice::from_raw_parts(buf.as_ptr().cast::<u8>().add(header).cast::<usize>(), n)
 			};
-			return Ok(ids.iter().map(|&id| id as u32).collect());
-		}
+			return Some(Ok(ids.iter().map(|&id| id as u32).collect()));
+		});
 	}
 }
 
@@ -553,24 +554,32 @@ impl JobOps for Ops<'_> {
 
 	fn members(&self) -> io::Result<Vec<OwnedHandle>> {
 		let mut out = Vec::new();
-		for pid in self.0.pids()? {
-			// SAFETY: plain call with scalar arguments.
-			let h = unsafe {
-				OpenProcess(PROCESS_SUSPEND_RESUME | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid)
-			};
-			let h = match owned(h) {
-				Ok(h) => h,
-				// Exited since the listing.
-				Err(e) if e.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) => continue,
-				Err(e) => return Err(e),
-			};
-			// The pid may have been recycled: only real members count.
-			let mut inside = 0;
-			// SAFETY: both handles are open; `inside` is writable.
-			check(unsafe { IsProcessInJob(raw(&h), raw(&self.0.handle), &raw mut inside) })?;
-			if inside != 0 {
-				out.push(h);
-			}
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+			IntoIterator::into_iter(self.0.pids()?),
+			|pid| -> io::Result<std::ops::ControlFlow<_>> {
+				// SAFETY: plain call with scalar arguments.
+				let h = unsafe {
+					OpenProcess(PROCESS_SUSPEND_RESUME | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid)
+				};
+				let h = match owned(h) {
+					Ok(h) => h,
+					// Exited since the listing.
+					Err(e) if e.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) => {
+						return Ok(std::ops::ControlFlow::Continue(()));
+					},
+					Err(e) => return Ok(std::ops::ControlFlow::Break(Err(e))),
+				};
+				// The pid may have been recycled: only real members count.
+				let mut inside = 0;
+				// SAFETY: both handles are open; `inside` is writable.
+				check(unsafe { IsProcessInJob(raw(&h), raw(&self.0.handle), &raw mut inside) })?;
+				if inside != 0 {
+					out.push(h);
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			return value;
 		}
 		Ok(out)
 	}
@@ -710,14 +719,20 @@ fn program(path: &BStr) -> io::Result<std::path::PathBuf> {
 /// case as Windows requires (case-insensitive duplicates: the last wins).
 fn env_block(env: &EnvView) -> io::Result<Vec<u16>> {
 	let mut vars: Vec<(String, &str)> = Vec::with_capacity(env.len());
-	for (k, v) in env.iter() {
-		let k = k.to_str().map_err(invalid)?;
-		let v = v.to_str().map_err(invalid)?;
-		// Names may start with `=` (the per-drive `=C:` variables).
-		if k.contains('\0') || v.contains('\0') || k.get(1..).is_some_and(|r| r.contains('=')) {
-			return Err(invalid("environment entry contains NUL or `=` in its name"));
-		}
-		vars.push((k.to_uppercase(), v));
+	if let std::ops::ControlFlow::Break(value) =
+		omp_continuum::try_each(env.iter(), |(k, v)| -> io::Result<std::ops::ControlFlow<_>> {
+			let k = k.to_str().map_err(invalid)?;
+			let v = v.to_str().map_err(invalid)?;
+			// Names may start with `=` (the per-drive `=C:` variables).
+			if k.contains('\0') || v.contains('\0') || k.get(1..).is_some_and(|r| r.contains('=')) {
+				return Ok(std::ops::ControlFlow::Break(Err(invalid(
+					"environment entry contains NUL or `=` in its name",
+				))));
+			}
+			vars.push((k.to_uppercase(), v));
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+		return value;
 	}
 	let names: Vec<&str> = env
 		.iter()
@@ -733,12 +748,12 @@ fn env_block(env: &EnvView) -> io::Result<Vec<u16>> {
 		same
 	});
 	let mut block = Vec::new();
-	for i in order {
+	IntoIterator::into_iter(order).for_each(|i| {
 		block.extend(names[i].encode_utf16());
 		block.push(u16::from(b'='));
 		block.extend(vars[i].1.encode_utf16());
 		block.push(0);
-	}
+	});
 	if block.is_empty() {
 		block.push(0);
 	}
@@ -864,18 +879,18 @@ fn bridge_fds(
 	pumps: &mut Vec<Pump>,
 ) -> io::Result<Vec<BString>> {
 	let mut argv = argv.to_vec();
-	for (fd, spec) in extra {
+	IntoIterator::into_iter(extra).try_for_each(|(fd, spec)| -> io::Result<()> {
 		let word = format!("/dev/fd/{fd}");
 		if !argv
 			.iter()
 			.any(|a| fd_path_at(a, word.as_bytes()).is_some())
 		{
-			continue;
+			return Ok(());
 		}
 		let mut end = match spec {
 			StdioSpec::Pipe(f) => End::Fd(f),
 			StdioSpec::File(f) => End::File(f),
-			StdioSpec::Inherit(_) | StdioSpec::Null | StdioSpec::Closed => continue,
+			StdioSpec::Inherit(_) | StdioSpec::Null | StdioSpec::Closed => return Ok(()),
 		};
 		let child_reads = end.direction().0;
 		let (ours, name) = os::named_pipe(child_reads)?;
@@ -884,12 +899,17 @@ fn bridge_fds(
 		} else {
 			Pump::Out(ours, end)
 		});
-		for a in &mut argv {
-			while let Some(at) = fd_path_at(a, word.as_bytes()) {
-				a.splice(at..at + word.len(), name.bytes());
-			}
-		}
-	}
+		IntoIterator::into_iter(&mut argv).for_each(|a| {
+			omp_continuum::unfold(|| match fd_path_at(a, word.as_bytes()) {
+				Some(at) => {
+					a.splice(at..at + word.len(), name.bytes());
+					None
+				},
+				_ => Some(()),
+			});
+		});
+		Ok(())
+	})?;
 	Ok(argv)
 }
 
@@ -897,13 +917,20 @@ fn bridge_fds(
 /// longer number (`/dev/fd/63` for `/dev/fd/6`).
 fn fd_path_at(arg: &[u8], word: &[u8]) -> Option<usize> {
 	let mut from = 0;
-	while let Some(i) = arg[from..].find(word) {
-		let at = from + i;
-		let end = at + word.len();
-		if !arg.get(end).is_some_and(u8::is_ascii_digit) {
-			return Some(at);
-		}
-		from = end;
+	if let std::ops::ControlFlow::Break(value) =
+		omp_continuum::unfold(|| match arg[from..].find(word) {
+			Some(i) => {
+				let at = from + i;
+				let end = at + word.len();
+				if !arg.get(end).is_some_and(u8::is_ascii_digit) {
+					return Some(std::ops::ControlFlow::Break(Some(at)));
+				}
+				from = end;
+				None
+			},
+			_ => Some(std::ops::ControlFlow::Continue(())),
+		}) {
+		return value;
 	}
 	None
 }
@@ -1012,11 +1039,11 @@ fn create(
 	own_group: bool,
 ) -> io::Result<(OwnedHandle, u32)> {
 	let mut list: Vec<HANDLE> = Vec::with_capacity(3);
-	for h in handles {
+	IntoIterator::into_iter(handles).for_each(|h| {
 		if !list.contains(&raw(h)) {
 			list.push(raw(h));
 		}
-	}
+	});
 	// Held until the process is in the job: no hang-up or idle close takes
 	// the console from under it.
 	let attached = match &job.con {
@@ -1097,10 +1124,13 @@ pub(crate) fn has_console_groups(pgid: u32) -> bool {
 pub(crate) fn break_console_groups(pgid: u32) -> bool {
 	let leaders = GROUP_LEADERS.lock();
 	let mut sent = false;
-	for &(_, pid) in leaders.iter().filter(|&&(job, _)| job == pgid) {
-		// SAFETY: plain call with scalar arguments.
-		sent |= unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, pid) } != 0;
-	}
+	leaders
+		.iter()
+		.filter(|&&(job, _)| job == pgid)
+		.for_each(|&(_, pid)| {
+			// SAFETY: plain call with scalar arguments.
+			sent |= unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, pid) } != 0;
+		});
 	sent
 }
 
@@ -1108,7 +1138,7 @@ pub(crate) fn break_console_groups(pgid: u32) -> bool {
 /// KILL (TERM or abandon) still sweeps stragglers left in the job.
 fn wait_loop(inner: &Inner, tracker: &Tracker) {
 	let handles = [raw(&inner.process), raw(&inner.wake)];
-	loop {
+	return omp_continuum::unfold(|| {
 		let due = tracker.lock().kill_due();
 		let timeout = due.map_or(INFINITE, |d| {
 			d.saturating_duration_since(Instant::now())
@@ -1134,21 +1164,21 @@ fn wait_loop(inner: &Inner, tracker: &Tracker) {
 					let _ = inner.job.terminate();
 				}
 			}
-			return;
+			return Some(());
 		}
 		if r == WAIT_OBJECT_0 + 1 {
-			continue;
+			return None;
 		}
 		if r == WAIT_TIMEOUT {
 			if tracker.lock().take_kill(Instant::now()) {
 				let _ = inner.job.terminate();
 			}
-			continue;
+			return None;
 		}
 		// WAIT_FAILED: nothing sensible to wait on; report a failure.
 		tracker.exited(ExitStatus::Exited(127));
-		return;
-	}
+		return Some(());
+	});
 }
 
 /// A spawned external in its job.
@@ -1319,12 +1349,13 @@ fn image_name(pid: u32) -> BString {
 fn leftover_jobs(shared: &Shared) -> io::Result<Vec<(Arc<Job>, Vec<u32>)>> {
 	let me = std::process::id();
 	let mut out = Vec::new();
-	for job in shared.state.jobs() {
+	IntoIterator::into_iter(shared.state.jobs()).try_for_each(|job| -> io::Result<()> {
 		let pids: Vec<u32> = job.pids()?.into_iter().filter(|&p| p != me).collect();
 		if !pids.is_empty() {
 			out.push((job, pids));
 		}
-	}
+		Ok(())
+	})?;
 	Ok(out)
 }
 
@@ -1341,14 +1372,17 @@ pub(super) fn leftovers(shared: &Shared) -> io::Result<Vec<Leftover>> {
 
 pub(super) fn kill_leftovers(shared: &Shared) -> io::Result<Vec<Leftover>> {
 	let mut killed = Vec::new();
-	for (job, pids) in leftover_jobs(shared)? {
-		let names: Vec<Leftover> = pids
-			.iter()
-			.map(|&pid| Leftover { pid, group: job.leader(), name: image_name(pid) })
-			.collect();
-		job.terminate()?;
-		killed.extend(names);
-	}
+	IntoIterator::into_iter(leftover_jobs(shared)?).try_for_each(
+		|(job, pids)| -> io::Result<()> {
+			let names: Vec<Leftover> = pids
+				.iter()
+				.map(|&pid| Leftover { pid, group: job.leader(), name: image_name(pid) })
+				.collect();
+			job.terminate()?;
+			killed.extend(names);
+			Ok(())
+		},
+	)?;
 	Ok(killed)
 }
 

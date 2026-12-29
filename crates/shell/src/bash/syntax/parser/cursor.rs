@@ -61,23 +61,24 @@ impl<'s> Parser<'s> {
 
 	#[cold]
 	fn peek_slow(&mut self) -> Option<u8> {
-		loop {
+		omp_continuum::unfold(|| {
 			if let Some(&c) = self.buf.get(self.pos) {
-				return Some(c);
+				return Some(Some(c));
 			}
 			let Some(frame) = self.frames.pop() else {
-				return if self.virt != 0 && !self.virt_done {
+				return Some(if self.virt != 0 && !self.virt_done {
 					Some(self.virt)
 				} else {
 					None
-				};
+				});
 			};
 			self.buf = frame.buf;
 			self.pos = frame.pos;
 			if frame.expand_next {
 				self.lx.alexpnext = true;
 			}
-		}
+			None
+		})
 	}
 
 	/// The byte `n` places after the cursor in the current buffer.
@@ -125,9 +126,13 @@ impl<'s> Parser<'s> {
 		if self.in_source() {
 			let end = self.pos + n;
 			if self.skip.is_some() {
-				while self.pos < end {
+				omp_continuum::unfold(|| {
+					if self.pos >= end {
+						return Some(());
+					}
 					self.bump();
-				}
+					None
+				});
 				return;
 			}
 			#[allow(clippy::naive_bytecount, reason = "dependency-free no_std crate")]
@@ -215,15 +220,22 @@ impl<'s> Parser<'s> {
 
 	/// Skip blanks and line continuations.
 	pub(super) fn skip_blanks(&mut self) {
-		loop {
-			while let Some(&c) = self.buf.get(self.pos) {
-				if !matches!(c, b' ' | b'\t') {
-					if c != b'\\' {
-						return;
-					}
-					break;
-				}
-				self.pos += 1;
+		omp_continuum::unfold(|| {
+			if let std::ops::ControlFlow::Break(value) =
+				omp_continuum::unfold(|| match self.buf.get(self.pos) {
+					Some(&c) => {
+						if !matches!(c, b' ' | b'\t') {
+							if c != b'\\' {
+								return Some(std::ops::ControlFlow::Break(()));
+							}
+							return Some(std::ops::ControlFlow::Continue(()));
+						}
+						self.pos += 1;
+						None
+					},
+					_ => Some(std::ops::ControlFlow::Continue(())),
+				}) {
+				return Some(value);
 			}
 			match self.peek() {
 				Some(b' ' | b'\t') => self.bump(),
@@ -231,30 +243,32 @@ impl<'s> Parser<'s> {
 					self.bump();
 					self.bump();
 				},
-				_ => return,
+				_ => return Some(()),
 			}
-		}
+			None
+		});
 	}
 
 	/// Skip a comment up to (not including) the newline.
 	pub(super) fn skip_comment(&mut self) {
-		loop {
+		omp_continuum::unfold(|| {
 			let buf: &'s [u8] = self.buf;
 			let rest = &buf[self.pos.min(buf.len())..];
 			if let Some(n) = rest.iter().position(|&c| c == b'\n') {
 				self.advance(n);
-				return;
+				return Some(());
 			}
 			self.advance(rest.len());
 			match self.peek() {
-				None | Some(b'\n') => return,
+				None | Some(b'\n') => return Some(()),
 				Some(_) => {
 					let virt_done = self.virt_done;
 					self.bump();
 					self.virt_comment |= !virt_done && self.virt_done;
 				},
 			}
-		}
+			None
+		});
 	}
 
 	/// Alias text not yet read: the rest of every pushed buffer, innermost
@@ -265,20 +279,20 @@ impl<'s> Parser<'s> {
 			return out;
 		}
 		out.extend_from_slice(self.buf.get(self.pos..).unwrap_or_default());
-		for f in self.frames.iter().skip(1).rev() {
+		self.frames.iter().skip(1).rev().for_each(|f| {
 			out.extend_from_slice(f.buf.get(f.pos..).unwrap_or_default());
-		}
+		});
 		out
 	}
 
 	/// Alias names still being expanded (recursion guard).
 	pub(super) fn active_aliases(&self) -> Vec<Vec<u8>> {
 		let mut out: Vec<Vec<u8>> = Vec::new();
-		for f in &self.frames {
+		IntoIterator::into_iter(&self.frames).for_each(|f| {
 			if !f.alias.is_empty() && !out.contains(&f.alias) {
 				out.push(f.alias.clone());
 			}
-		}
+		});
 		out
 	}
 

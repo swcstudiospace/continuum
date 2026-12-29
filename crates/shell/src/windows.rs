@@ -27,10 +27,10 @@ pub fn configure_windows_path<S: std::hash::BuildHasher>(vars: &mut HashMap<Stri
 	// resolve executables shipped with Git Bash.
 	let mut segments: Vec<String> = Vec::new();
 	let mut seen_normalized: HashSet<String> = HashSet::new();
-	for raw in env::split_paths(&existing_path) {
+	IntoIterator::into_iter(env::split_paths(&existing_path)).for_each(|raw| {
 		let raw_str = raw.to_string_lossy().into_owned();
 		if raw_str.trim().is_empty() {
-			continue;
+			return;
 		}
 		let translated = translate_msys_segment(&raw_str, &install_roots)
 			.map(|native| native.to_string_lossy().into_owned())
@@ -38,24 +38,24 @@ pub fn configure_windows_path<S: std::hash::BuildHasher>(vars: &mut HashMap<Stri
 		let normalized = normalize_path(Path::new(&translated));
 		if normalized.is_empty() {
 			segments.push(translated);
-			continue;
+			return;
 		}
 		if !seen_normalized.insert(normalized) {
-			continue;
+			return;
 		}
 		segments.push(translated);
-	}
+	});
 
-	for git_path in &git_paths {
+	IntoIterator::into_iter(&git_paths).for_each(|git_path| {
 		if !Path::new(git_path).is_dir() {
-			continue;
+			return;
 		}
 		let normalized = normalize_path(Path::new(git_path));
 		if normalized.is_empty() || !seen_normalized.insert(normalized) {
-			continue;
+			return;
 		}
 		segments.push(git_path.clone());
-	}
+	});
 
 	let updated_path = segments.join(";");
 	if updated_path != existing_path {
@@ -91,23 +91,23 @@ fn query_path_name(
 		return path.to_path_buf();
 	}
 	let mut buf = vec![0u16; needed as usize];
-	loop {
+	return omp_continuum::unfold(|| {
 		let Ok(len) = u32::try_from(buf.len()) else {
-			return path.to_path_buf();
+			return Some(path.to_path_buf());
 		};
 		// SAFETY: `wide` is NUL-terminated and `buf` is writable for `len` u16s.
 		let written = unsafe { query(wide.as_ptr(), buf.as_mut_ptr(), len) };
 		if written == 0 {
-			return path.to_path_buf();
+			return Some(path.to_path_buf());
 		}
 		// A result longer than the buffer reports the size it needs instead.
 		if written as usize >= buf.len() {
 			buf.resize(written as usize, 0);
-			continue;
+			return None;
 		}
 		buf.truncate(written as usize);
-		return PathBuf::from(std::ffi::OsString::from_wide(&buf));
-	}
+		return Some(PathBuf::from(std::ffi::OsString::from_wide(&buf)));
+	});
 }
 
 fn normalize_path(path: &Path) -> String {
@@ -124,9 +124,9 @@ fn normalize_path(path: &Path) -> String {
 	}
 
 	let mut normalized = PathBuf::new();
-	for component in path.components() {
+	IntoIterator::into_iter(path.components()).for_each(|component| {
 		normalized.push(component.as_os_str());
-	}
+	});
 
 	normalized.to_string_lossy().into_owned()
 }
@@ -141,14 +141,14 @@ struct GitDiscovery {
 fn discover_git_with(roots: Vec<PathBuf>) -> GitDiscovery {
 	let mut paths = Vec::new();
 	let mut seen_paths = HashSet::new();
-	for root in &roots {
-		for path in git_paths_for_install_root(root) {
+	IntoIterator::into_iter(&roots).for_each(|root| {
+		IntoIterator::into_iter(git_paths_for_install_root(root)).for_each(|path| {
 			let normalized_path = normalize_path(Path::new(&path));
 			if !normalized_path.is_empty() && seen_paths.insert(normalized_path) {
 				paths.push(path);
 			}
-		}
-	}
+		});
+	});
 	GitDiscovery { install_roots: roots.into_iter().filter_map(GitRoot::read).collect(), paths }
 }
 

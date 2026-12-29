@@ -149,10 +149,10 @@ fn list(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	out.extend_from_slice(b") for zsh-");
 	out.extend_from_slice(head.version());
 	out.push(b'\n');
-	for f in head.funcs() {
+	IntoIterator::into_iter(head.funcs()).for_each(|f| {
 		out.extend_from_slice(f.name);
 		out.push(b'\n');
-	}
+	});
 	ctx.out(&out);
 	done(0)
 }
@@ -184,9 +184,9 @@ fn compile(
 	match wordcode::compile(text, setup.0, lookup, noaliases) {
 		Ok(p) => Some(p),
 		Err(CompileError::Syntax(msgs)) => {
-			for (line, msg) in msgs {
+			IntoIterator::into_iter(msgs).for_each(|(line, msg)| {
 				ctx.diag(Diag::ZshAtLine { line, msg: BString::from(msg) });
-			}
+			});
 			None
 		},
 		Err(CompileError::Undefined(why)) => {
@@ -258,25 +258,29 @@ fn build_dump(
 	let mark = ctx.chunks.len();
 	let setup = parse_setup(ctx)?;
 	let mut progs: Vec<(Vec<u8>, Eprog, u32)> = Vec::new();
-	for file in files {
-		if check_cond(file, b"k") {
-			flags = FDHF_KSHLOAD;
-			continue;
-		}
-		if check_cond(file, b"z") {
-			flags = FDHF_ZSHLOAD;
-			continue;
-		}
-		let Some(text) = read_file(ctx, file)? else {
-			ctx.usage(format!("can't open file: {}", file.as_bstr()));
-			return finish(ctx, mark, &dump, None);
-		};
-		let Some(prog) = compile(ctx, &setup, &text, noaliases, file) else {
-			ctx.usage(format!("can't read file: {}", file.as_bstr()));
-			return finish(ctx, mark, &dump, None);
-		};
-		// zsh stores the name as given (metafied).
-		progs.push((metafy(file), prog, flags));
+	if let std::ops::ControlFlow::Break(out) =
+		omp_continuum::try_each(files, |file| -> Result<std::ops::ControlFlow<R>, Need> {
+			if check_cond(file, b"k") {
+				flags = FDHF_KSHLOAD;
+				return Ok(std::ops::ControlFlow::Continue(()));
+			}
+			if check_cond(file, b"z") {
+				flags = FDHF_ZSHLOAD;
+				return Ok(std::ops::ControlFlow::Continue(()));
+			}
+			let Some(text) = read_file(ctx, file)? else {
+				ctx.usage(format!("can't open file: {}", file.as_bstr()));
+				return Ok(std::ops::ControlFlow::Break(finish(ctx, mark, &dump, None)));
+			};
+			let Some(prog) = compile(ctx, &setup, &text, noaliases, file) else {
+				ctx.usage(format!("can't read file: {}", file.as_bstr()));
+				return Ok(std::ops::ControlFlow::Break(finish(ctx, mark, &dump, None)));
+			};
+			// zsh stores the name as given (metafied).
+			progs.push((metafy(file), prog, flags));
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+		return out;
 	}
 	let entries: Vec<DumpProg<'_>> = progs
 		.iter()
@@ -302,17 +306,21 @@ fn build_cur_dump(
 	let mut chosen: Vec<(BString, Attrs)> = Vec::new();
 	if names.is_empty() || matching {
 		let mut pats = Vec::new();
-		for n in names {
-			let Some(p) = super::zsh_args::pattern_arg(ctx, n)? else {
-				return finish(ctx, mark, &dump, None);
-			};
-			pats.push(p);
+		if let std::ops::ControlFlow::Break(out) =
+			omp_continuum::try_each(names, |n| -> Result<std::ops::ControlFlow<R>, Need> {
+				let Some(p) = super::zsh_args::pattern_arg(ctx, n)? else {
+					return Ok(std::ops::ControlFlow::Break(finish(ctx, mark, &dump, None)));
+				};
+				pats.push(p);
+				Ok(std::ops::ControlFlow::Continue(()))
+			})? {
+			return out;
 		}
-		for (name, _, attrs) in &funcs {
+		IntoIterator::into_iter(&funcs).for_each(|(name, _, attrs)| {
 			if names.is_empty() || pats.iter().any(|p| p.matches(name)) {
 				chosen.push((name.clone(), *attrs));
 			}
-		}
+		});
 		if chosen.len() > 1 {
 			// zsh walks its function hash table: an order this engine
 			// does not keep.
@@ -321,23 +329,29 @@ fn build_cur_dump(
 			});
 			return done(1);
 		}
-	} else {
-		for n in names {
-			if let Some((name, _, attrs)) = funcs.iter().find(|(name, ..)| name == n) {
-				chosen.push((name.clone(), *attrs));
-			} else {
-				ctx.usage(format!("unknown function: {}", n.as_bstr()));
-				return finish(ctx, mark, &dump, None);
-			}
+	} else if IntoIterator::into_iter(names).try_for_each(|n| {
+		if let Some((name, _, attrs)) = funcs.iter().find(|(name, ..)| name == n) {
+			chosen.push((name.clone(), *attrs));
+		} else {
+			ctx.usage(format!("unknown function: {}", n.as_bstr()));
+			return std::ops::ControlFlow::Break(());
 		}
+		std::ops::ControlFlow::Continue(())
+	}) == std::ops::ControlFlow::Break(())
+	{
+		return finish(ctx, mark, &dump, None);
 	}
 	let setup = parse_setup(ctx)?;
 	let mut progs: Vec<(Vec<u8>, Eprog)> = Vec::new();
-	for (name, attrs) in &chosen {
-		match cur_add_func(ctx, &setup, name, *attrs, what)? {
-			Some(prog) => progs.push((metafy(name), prog)),
-			None => return finish(ctx, mark, &dump, None),
-		}
+	if let std::ops::ControlFlow::Break(out) =
+		omp_continuum::try_each(&chosen, |(name, attrs)| -> Result<std::ops::ControlFlow<R>, Need> {
+			match cur_add_func(ctx, &setup, name, *attrs, what)? {
+				Some(prog) => progs.push((metafy(name), prog)),
+				None => return Ok(std::ops::ControlFlow::Break(finish(ctx, mark, &dump, None))),
+			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+		return out;
 	}
 	if progs.is_empty() {
 		ctx.usage("no functions");
@@ -380,28 +394,34 @@ fn cur_add_func(
 	// zsh `getfpfunc`.
 	let fpath = ctx.scalar(b"FPATH")?.unwrap_or_default();
 	let sep = crate::bash::vm::probe::path_separator(ctx.k.engine.config().platform);
-	for dir in fpath.split(|&c| c == sep).filter(|d| !d.is_empty()) {
-		let mut file = BString::from(dir);
-		file.push(b'/');
-		file.extend_from_slice(name);
-		let cwd = ctx.vp.cwd.clone();
-		let found = {
-			let mut ask = |p: Probe| ctx.probe(p);
-			match try_dump_file::<Need>(&mut ask, &cwd, dir, name, &file)? {
-				Some(dump) => check_dump_file::<Need>(&mut ask, &cwd, &dump, name)?,
-				None => None,
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		fpath.split(|&c| c == sep).filter(|d| !d.is_empty()),
+		|dir| -> Result<std::ops::ControlFlow<_>, Need> {
+			let mut file = BString::from(dir);
+			file.push(b'/');
+			file.extend_from_slice(name);
+			let cwd = ctx.vp.cwd.clone();
+			let found = {
+				let mut ask = |p: Probe| ctx.probe(p);
+				match try_dump_file::<Need>(&mut ask, &cwd, dir, name, &file)? {
+					Some(dump) => check_dump_file::<Need>(&mut ask, &cwd, &dump, name)?,
+					None => None,
+				}
+			};
+			if let Some(prog) = found {
+				return Ok(std::ops::ControlFlow::Break(Ok(Some(prog))));
 			}
-		};
-		if let Some(prog) = found {
-			return Ok(Some(prog));
-		}
-		if let Some(text) = read_file(ctx, &file)? {
-			let prog = compile(ctx, setup, &text, noaliases, &file);
-			if prog.is_none() {
-				ctx.usage(format!("can't load function: {}", name.as_bstr()));
+			if let Some(text) = read_file(ctx, &file)? {
+				let prog = compile(ctx, setup, &text, noaliases, &file);
+				if prog.is_none() {
+					ctx.usage(format!("can't load function: {}", name.as_bstr()));
+				}
+				return Ok(std::ops::ControlFlow::Break(Ok(prog)));
 			}
-			return Ok(prog);
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	ctx.usage(format!("can't load function: {}", name.as_bstr()));
 	Ok(None)

@@ -364,33 +364,34 @@ fn read(
 ) -> Poll<HistAnswer> {
 	// The bytes so far, beside `sc.live` (the file).
 	let input = &mut sc.io.get_or_insert_with(Box::default).input;
-	loop {
+	omp_continuum::unfold(|| {
 		match &mut sc.live {
 			Live::None => match cx.host.fs().open(BStr::new(path), OpenFlags::READ, 0) {
 				FsPoll::Ready(Ok(f)) => sc.live = Live::File(f),
-				FsPoll::Ready(Err(e)) => return Poll::Ready(Err(HistErr::of(&e))),
+				FsPoll::Ready(Err(e)) => return Some(Poll::Ready(Err(HistErr::of(&e)))),
 				FsPoll::Pending(f) => sc.live = Live::Open(f),
 			},
 			Live::Open(f) => match f.poll(tcx) {
 				Poll::Ready(Ok(file)) => sc.live = Live::File(file),
-				Poll::Ready(Err(e)) => return Poll::Ready(Err(HistErr::of(&e))),
-				Poll::Pending => return Poll::Pending,
+				Poll::Ready(Err(e)) => return Some(Poll::Ready(Err(HistErr::of(&e)))),
+				Poll::Pending => return Some(Poll::Pending),
 			},
 			Live::File(f) => {
 				let mut buf = [0u8; 16384];
 				match f.poll_read(tcx, &mut buf) {
 					Poll::Ready(Ok(0)) => {
 						let data = std::mem::take(input);
-						return Poll::Ready(Ok(HistOut::Bytes(BString::from(data))));
+						return Some(Poll::Ready(Ok(HistOut::Bytes(BString::from(data)))));
 					},
 					Poll::Ready(Ok(n)) => input.extend_from_slice(&buf[..n]),
-					Poll::Ready(Err(e)) => return Poll::Ready(Err(HistErr::of(&e))),
-					Poll::Pending => return Poll::Pending,
+					Poll::Ready(Err(e)) => return Some(Poll::Ready(Err(HistErr::of(&e)))),
+					Poll::Pending => return Some(Poll::Pending),
 				}
 			},
 			_ => sc.live = Live::None,
 		}
-	}
+		None
+	})
 }
 
 /// [`HistOp::Write`]: open, then write `data` from where the file stood
@@ -412,17 +413,17 @@ fn write(
 	});
 	// The file's position once opened, beside `sc.live` (the file).
 	let input = &mut sc.io.get_or_insert_with(Box::default).input;
-	loop {
+	omp_continuum::unfold(|| {
 		match &mut sc.live {
 			Live::None => match cx.host.fs().open(BStr::new(path), flags, mode) {
 				FsPoll::Ready(Ok(f)) => sc.live = Live::File(f),
-				FsPoll::Ready(Err(e)) => return Poll::Ready(Err(HistErr::of(&e))),
+				FsPoll::Ready(Err(e)) => return Some(Poll::Ready(Err(HistErr::of(&e)))),
 				FsPoll::Pending(f) => sc.live = Live::Open(f),
 			},
 			Live::Open(f) => match f.poll(tcx) {
 				Poll::Ready(Ok(file)) => sc.live = Live::File(file),
-				Poll::Ready(Err(e)) => return Poll::Ready(Err(HistErr::of(&e))),
-				Poll::Pending => return Poll::Pending,
+				Poll::Ready(Err(e)) => return Some(Poll::Ready(Err(HistErr::of(&e)))),
+				Poll::Pending => return Some(Poll::Pending),
 			},
 			Live::File(f) => {
 				let known = input
@@ -446,23 +447,24 @@ fn write(
 					.map_or(0, |p| usize::try_from(p.saturating_sub(start)).unwrap_or(0));
 				let rest = data.get(done..).unwrap_or_default();
 				if rest.is_empty() {
-					return match f.poll_flush(tcx) {
+					return Some(match f.poll_flush(tcx) {
 						Poll::Ready(Ok(())) => Poll::Ready(Ok(HistOut::Done)),
 						Poll::Ready(Err(e)) => Poll::Ready(Err(HistErr::of(&e))),
 						Poll::Pending => Poll::Pending,
-					};
+					});
 				}
 				match f.poll_write(tcx, rest) {
 					Poll::Ready(Ok(0)) => {
 						let e = io::Error::from(io::ErrorKind::WriteZero);
-						return Poll::Ready(Err(HistErr::of(&e)));
+						return Some(Poll::Ready(Err(HistErr::of(&e))));
 					},
 					Poll::Ready(Ok(_)) => {},
-					Poll::Ready(Err(e)) => return Poll::Ready(Err(HistErr::of(&e))),
-					Poll::Pending => return Poll::Pending,
+					Poll::Ready(Err(e)) => return Some(Poll::Ready(Err(HistErr::of(&e)))),
+					Poll::Pending => return Some(Poll::Pending),
 				}
 			},
 			_ => sc.live = Live::None,
 		}
-	}
+		None
+	})
 }

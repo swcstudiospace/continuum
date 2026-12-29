@@ -92,12 +92,18 @@ pub fn locale_name(ex: &mut Expander<'_, '_>, cat: Cat) -> X<BString> {
 		Cat::Messages => b"LC_MESSAGES",
 		Cat::Monetary => b"LC_MONETARY",
 	};
-	for v in [&b"LC_ALL"[..], var, b"LANG"] {
-		if let Some(s) = params::getsparam(ex, v)?
-			&& !s.is_empty()
-		{
-			return Ok(s);
-		}
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		IntoIterator::into_iter([&b"LC_ALL"[..], var, b"LANG"]),
+		|v| -> X<std::ops::ControlFlow<_>> {
+			if let Some(s) = params::getsparam(ex, v)?
+				&& !s.is_empty()
+			{
+				return Ok(std::ops::ControlFlow::Break(Ok(s)));
+			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	Ok(BString::default())
 }
@@ -108,14 +114,20 @@ pub fn locale_name(ex: &mut Expander<'_, '_>, cat: Cat) -> X<BString> {
 /// A target without the C library's locale data, a store failure.
 pub fn scan(ex: &mut Expander<'_, '_>) -> X<Option<PValue>> {
 	let mut out = Vec::with_capacity(ITEMS.len());
-	for &(name, cat) in ITEMS {
-		let loc = locale_name(ex, cat)?;
-		let Some(value) = sys::langinfo(&loc, cat, name) else {
-			return Err(Stop::Fail(Diag::Unsupported {
-				what: format!("$langinfo[{name}] on this platform").into(),
-			}));
-		};
-		out.push((BString::from(name), BString::from(value)));
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		IntoIterator::into_iter(ITEMS),
+		|&(name, cat)| -> X<std::ops::ControlFlow<_>> {
+			let loc = locale_name(ex, cat)?;
+			let Some(value) = sys::langinfo(&loc, cat, name) else {
+				return Ok(std::ops::ControlFlow::Break(Err(Stop::Fail(Diag::Unsupported {
+					what: format!("$langinfo[{name}] on this platform").into(),
+				}))));
+			};
+			out.push((BString::from(name), BString::from(value)));
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	Ok(Some(PValue::Hash(out)))
 }

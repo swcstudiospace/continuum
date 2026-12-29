@@ -212,7 +212,7 @@ impl<'a> Runtime<'a> {
 		let mut next_arm: HashMap<(Option<Vpid>, Option<u64>, NodeKey), usize> = HashMap::new();
 		let mut ended = false;
 		let mut previous: Option<&HistoryEvent> = None;
-		for event in history.take(cursor) {
+		IntoIterator::into_iter(history.take(cursor)).for_each(|event| {
 			result.timeline.elapsed_ns = event.t_ns;
 			let key = event
 				.u
@@ -389,14 +389,14 @@ impl<'a> Runtime<'a> {
 				_ => {},
 			}
 			previous = Some(event);
-		}
+		});
 		if !replay {
 			result.timeline.elapsed_ns = result.timeline.elapsed_ns.max(t_ns);
 			ended = status.is_some() || ended;
 			result.executing = !ended;
-			for u in 0..source.unit_count() {
-				let Some(unit) = source.unit(u) else { continue };
-				for (n, node) in unit.nodes.iter().enumerate() {
+			(0..source.unit_count()).for_each(|u| {
+				let Some(unit) = source.unit(u) else { return };
+				unit.nodes.iter().enumerate().for_each(|(n, node)| {
 					let key = NodeKey::engine(u as u32, NodeId(n as u32));
 					let previous = result.observations.remove(&key).unwrap_or_default();
 					result.observations.insert(key, Observation {
@@ -429,12 +429,12 @@ impl<'a> Runtime<'a> {
 						execution_seq:  node.end_seq.or(previous.execution_seq),
 						live:           node.live,
 					});
-				}
-			}
+				});
+			});
 		}
-		for u in 0..source.unit_count() {
-			let Some(unit) = source.unit(u) else { continue };
-			for (n, node) in unit.nodes.iter().enumerate() {
+		(0..source.unit_count()).for_each(|u| {
+			let Some(unit) = source.unit(u) else { return };
+			unit.nodes.iter().enumerate().for_each(|(n, node)| {
 				let key = NodeKey::engine(u as u32, NodeId(n as u32));
 				let observation = result.observations.entry(key).or_default();
 				if ended && observation.state == trace::State::Pending {
@@ -447,19 +447,22 @@ impl<'a> Runtime<'a> {
 				{
 					result.active.insert(key);
 				}
-			}
-		}
+			});
+		});
 		// A substitution can run a leaf inside another leaf. Only deepest actual
 		// leaves light up.
 		let active: Vec<_> = result.active.iter().copied().collect();
-		for leaf in &active {
+		IntoIterator::into_iter(&active).for_each(|leaf| {
 			let mut parent = analysis.parents.get(leaf).copied();
-			for _ in 0..analysis.parents.len() {
-				let Some(key) = parent else { break };
+			let _ = (0..analysis.parents.len()).try_for_each(|_| {
+				let Some(key) = parent else {
+					return std::ops::ControlFlow::Break(());
+				};
 				result.active.remove(&key);
 				parent = analysis.parents.get(&key).copied();
-			}
-		}
+				std::ops::ControlFlow::Continue(())
+			});
+		});
 		// The unit and command standing for a unit: the one with its literal
 		// word, else the one that ran its script.
 		let outer = |unit: &SourceUnit<'_>| match unit.syntax.and_then(|syntax| syntax.parent) {
@@ -469,23 +472,27 @@ impl<'a> Runtime<'a> {
 			},
 			None => unit.runner.map(|runner| (runner.unit, Some(runner))),
 		};
-		for leaf in &active {
+		IntoIterator::into_iter(&active).for_each(|leaf| {
 			let mut unit = source.unit(leaf.unit as usize);
-			for _ in 0..source.unit_count() {
+			let _ = (0..source.unit_count()).try_for_each(|_| {
 				let Some((outer, mut node)) = unit.as_ref().and_then(outer) else {
-					break;
+					return std::ops::ControlFlow::Break(());
 				};
 				let Some(parent_unit) = source.unit(outer as usize) else {
-					break;
+					return std::ops::ControlFlow::Break(());
 				};
-				for _ in 0..=analysis.parents.len() {
-					let Some(key) = node else { break };
+				let _ = (0..=analysis.parents.len()).try_for_each(|_| {
+					let Some(key) = node else {
+						return std::ops::ControlFlow::Break(());
+					};
 					result.active.remove(&key);
 					node = analysis.parents.get(&key).copied();
-				}
+					std::ops::ControlFlow::Continue(())
+				});
 				unit = Some(parent_unit);
-			}
-		}
+				std::ops::ControlFlow::Continue(())
+			});
+		});
 		result.running = !result.active.is_empty();
 		result.watches = setters
 			.into_values()

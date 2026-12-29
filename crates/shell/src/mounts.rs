@@ -88,21 +88,27 @@ impl fmt::Debug for Mounts {
 fn parse_url(text: &str) -> Result<(String, Vec<String>), MountError> {
 	let scheme = omp_vfs::url_scheme(Path::new(text)).ok_or(MountError::NotUrl)?;
 	let mut segments: Vec<String> = Vec::new();
-	for part in text[scheme.len() + 3..].split('/') {
-		match part {
-			"" | "." => {},
-			".." => {
-				segments.pop().ok_or(MountError::Outside)?;
-			},
-			_ => {
-				let name = omp_vfs::decode_segment(OsStr::new(part));
-				let name = name.to_str().ok_or(MountError::Outside)?;
-				if matches!(name, "." | "..") || name.contains(['/', '\\', '\0']) {
-					return Err(MountError::Outside);
-				}
-				segments.push(name.to_owned());
-			},
-		}
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		text[scheme.len() + 3..].split('/'),
+		|part| -> Result<std::ops::ControlFlow<_>, MountError> {
+			match part {
+				"" | "." => {},
+				".." => {
+					segments.pop().ok_or(MountError::Outside)?;
+				},
+				_ => {
+					let name = omp_vfs::decode_segment(OsStr::new(part));
+					let name = name.to_str().ok_or(MountError::Outside)?;
+					if matches!(name, "." | "..") || name.contains(['/', '\\', '\0']) {
+						return Ok(std::ops::ControlFlow::Break(Err(MountError::Outside)));
+					}
+					segments.push(name.to_owned());
+				},
+			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	Ok((scheme.to_ascii_lowercase(), segments))
 }
@@ -139,12 +145,12 @@ impl Mounts {
 	) -> Result<(), MountError> {
 		let (scheme, segments) = parse_url(url)?;
 		let mut spelled = format!("{scheme}://");
-		for (at, segment) in segments.iter().enumerate() {
+		segments.iter().enumerate().for_each(|(at, segment)| {
 			if at > 0 {
 				spelled.push('/');
 			}
 			spelled.push_str(&omp_vfs::encode_segment(OsStr::new(segment)).to_string_lossy());
-		}
+		});
 		let mount = Mount { url: spelled, host, read_only, exact, scheme, segments };
 		let mut table = self.0.write();
 		match table
@@ -184,16 +190,25 @@ impl Mounts {
 			return Resolved::Outside;
 		};
 		let mut below: Option<&Mount> = None;
-		for mount in table.iter().filter(|m| m.scheme == scheme) {
-			if mount.exact {
-				if mount.segments == segments {
-					return Resolved::Host { path: mount.host.clone(), read_only: mount.read_only };
+		if let std::ops::ControlFlow::Break(value) = table
+			.iter()
+			.filter(|m| m.scheme == scheme)
+			.try_for_each(|mount| {
+				if mount.exact {
+					if mount.segments == segments {
+						return std::ops::ControlFlow::Break(Resolved::Host {
+							path:      mount.host.clone(),
+							read_only: mount.read_only,
+						});
+					}
+				} else if segments.starts_with(&mount.segments)
+					&& below.is_none_or(|best| mount.segments.len() > best.segments.len())
+				{
+					below = Some(mount);
 				}
-			} else if segments.starts_with(&mount.segments)
-				&& below.is_none_or(|best| mount.segments.len() > best.segments.len())
-			{
-				below = Some(mount);
-			}
+				std::ops::ControlFlow::Continue(())
+			}) {
+			return value;
 		}
 		let Some(mount) = below else {
 			return Resolved::Miss;

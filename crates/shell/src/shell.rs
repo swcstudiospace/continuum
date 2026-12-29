@@ -986,16 +986,16 @@ fn merge_path_values(existing: &str, incoming: &str) -> String {
 
 #[cfg(windows)]
 fn push_unique_paths(merged: &mut Vec<String>, seen: &mut HashSet<String>, value: &str) {
-	for segment in std::env::split_paths(value) {
+	IntoIterator::into_iter(std::env::split_paths(value)).for_each(|segment| {
 		let segment_str = segment.to_string_lossy().into_owned();
 		let normalized = normalize_path_segment(&segment_str);
 		if normalized.is_empty() {
-			continue;
+			return;
 		}
 		if seen.insert(normalized) {
 			merged.push(segment_str);
 		}
-	}
+	});
 }
 
 #[cfg(windows)]
@@ -1006,9 +1006,9 @@ fn normalize_path_segment(segment: &str) -> String {
 	}
 
 	let mut normalized = std::path::PathBuf::new();
-	for component in Path::new(trimmed).components() {
+	IntoIterator::into_iter(Path::new(trimmed).components()).for_each(|component| {
 		normalized.push(component.as_os_str());
-	}
+	});
 
 	normalized.to_string_lossy().to_ascii_lowercase()
 }
@@ -1038,26 +1038,26 @@ fn copy_env_into(
 	env: impl Iterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
 ) {
 	let mut merged_path: Option<String> = None;
-	for (key, value) in env {
+	env.for_each(|(key, value)| {
 		// A key or value that cannot be decoded as Unicode is unusable; drop
 		// it rather than panicking startup for a corrupt host environment.
 		let (Some(key), Some(value)) = (key.to_str(), value.to_str()) else {
-			continue;
+			return;
 		};
 		let normalized_key = normalize_inherited_env_key(key);
 		if should_skip_env_var(normalized_key) || is_git_repo_location_var(normalized_key) {
-			continue;
+			return;
 		}
 		if normalized_key == "PATH" {
-			merged_path = Some(match merged_path {
+			merged_path = Some(match merged_path.take() {
 				Some(existing) => merge_path_values(&existing, value),
 				None => value.to_string(),
 			});
-			continue;
+			return;
 		}
 		let value = inherited_env_value(normalized_key, value);
 		vars.insert(normalized_key.to_owned(), value.into_owned());
-	}
+	});
 
 	#[cfg(windows)]
 	if merged_path.is_none()
@@ -1074,16 +1074,16 @@ fn copy_env_into(
 /// Apply the caller's session env over the inherited one, with the same skips
 /// and temp-path expansion.
 fn apply_session_env(vars: &mut HashMap<String, String>, session_env: &HashMap<String, String>) {
-	for (key, value) in session_env {
+	IntoIterator::into_iter(session_env).for_each(|(key, value)| {
 		let normalized_key = normalize_inherited_env_key(key);
 		if should_skip_env_var(normalized_key) || is_git_repo_location_var(normalized_key) {
-			continue;
+			return;
 		}
 		// The agent forwards its whole host env here, so temp paths need the
 		// same long-form expansion as the direct host copy.
 		let value = inherited_env_value(normalized_key, value);
 		vars.insert(normalized_key.to_owned(), value.into_owned());
-	}
+	});
 }
 
 /// The shell's starting environment: the host's, then the session env.
@@ -1720,15 +1720,35 @@ async fn run_shell_command_segmented_chain(
 		return run_shell_command_single(session, scope, cwd, on_chunk, unsegmented).await;
 	};
 
-	let mut cwd = cwd;
-	let mut aggregate = Some(ChainCapture::new());
-	let mut previous_succeeded = true;
-	let mut last_status = None;
-	let mut ended_early = false;
 	let max_capture_bytes = config.max_capture_bytes as usize;
-	for segment in segments {
+	// What the chain has come to so far: the unused directory, the buffered
+	// aggregate, whether the last segment succeeded, its status, and whether
+	// `exit` ended it.
+	let state = (segments.into_iter(), session, cwd, Some(ChainCapture::new()), true, None, false);
+	let on_chunk = &on_chunk;
+	let (aggregate, last_status, ended_early) = omp_continuum::drive(state, |state| async move {
+		let (
+			mut segments,
+			session,
+			mut cwd,
+			mut aggregate,
+			mut previous_succeeded,
+			mut last_status,
+			mut ended_early,
+		) = state;
+		let Some(segment) = segments.next() else {
+			return std::ops::ControlFlow::Break(Ok((aggregate, last_status, ended_early)));
+		};
 		if segment.run_if_previous_succeeded && !previous_succeeded {
-			continue;
+			return std::ops::ControlFlow::Continue((
+				segments,
+				session,
+				cwd,
+				aggregate,
+				previous_succeeded,
+				last_status,
+				ended_early,
+			));
 		}
 
 		let capture_mode = if aggregate.is_some() {
@@ -1751,8 +1771,8 @@ async fn run_shell_command_segmented_chain(
 				prefix: if segment.suppress_errexit { 2 } else { 0 },
 			})
 		});
-		let command_run = run_shell_command_once(
-			session,
+		let command_run = match run_shell_command_once(
+			&mut *session,
 			scope,
 			source,
 			cwd.take(),
@@ -1760,7 +1780,11 @@ async fn run_shell_command_segmented_chain(
 			capture_mode,
 			events,
 		)
-		.await?;
+		.await
+		{
+			Ok(command_run) => command_run,
+			Err(err) => return std::ops::ControlFlow::Break(Err(err)),
+		};
 
 		let exit = command_run.outcome.status;
 		let exited = command_run.outcome.exited;
@@ -1801,9 +1825,19 @@ async fn run_shell_command_segmented_chain(
 			ended_early = true;
 		}
 		if !keep_running {
-			break;
+			return std::ops::ControlFlow::Break(Ok((aggregate, last_status, ended_early)));
 		}
-	}
+		std::ops::ControlFlow::Continue((
+			segments,
+			session,
+			cwd,
+			aggregate,
+			previous_succeeded,
+			last_status,
+			ended_early,
+		))
+	})
+	.await?;
 
 	let Some(status) = last_status else {
 		return Err(Error::msg("Segmented chain executed no segments"));
@@ -1941,30 +1975,34 @@ async fn run_shell_command_once(
 	const READER_SHUTDOWN_TIMEOUT: Duration = CANCEL_READER_GRACE;
 
 	let cancelled = cancel_token.is_cancelled();
-	let mut reader_finished = false;
 	let mut reader_output = None;
 	let mut idle_timer = Box::pin(time::sleep(POST_EXIT_IDLE));
 	let mut max_timer = Box::pin(time::sleep(POST_EXIT_MAX));
 
-	loop {
+	let activity = &activity_rx;
+	let state = (&mut reader_handle, &mut reader_output, &mut idle_timer, &mut max_timer);
+	// Whether the reader ended, rather than the wait for it.
+	let reader_finished = omp_continuum::drive(state, |state| async move {
+		let (reader_handle, reader_output, idle_timer, max_timer) = state;
 		tokio::select! {
-			res = &mut reader_handle => {
+			res = &mut *reader_handle => {
 				if let Ok(Ok(output)) = res {
-					reader_output = Some(output);
+					*reader_output = Some(output);
 				}
-				reader_finished = true;
-				break;
+				return std::ops::ControlFlow::Break(true);
 			}
-			msg = activity_rx.recv_async() => {
+			msg = activity.recv_async() => {
 				if msg.is_err() {
-					break;
+					return std::ops::ControlFlow::Break(false);
 				}
 				idle_timer.as_mut().reset(time::Instant::now() + POST_EXIT_IDLE);
 			}
-			() = &mut idle_timer, if !cancelled => break,
-			() = &mut max_timer, if !cancelled => break,
+			() = &mut *idle_timer, if !cancelled => return std::ops::ControlFlow::Break(false),
+			() = &mut *max_timer, if !cancelled => return std::ops::ControlFlow::Break(false),
 		}
-	}
+		std::ops::ControlFlow::Continue((reader_handle, reader_output, idle_timer, max_timer))
+	})
+	.await;
 
 	if !reader_finished {
 		reader_cancel.cancel();
@@ -2065,34 +2103,49 @@ async fn run_shell_command_streams(
 	const READER_SHUTDOWN_TIMEOUT: Duration = CANCEL_READER_GRACE;
 
 	let cancelled = cancel_token.is_cancelled();
-	let mut stdout_finished = false;
-	let mut stderr_finished = false;
 	let mut idle_timer = Box::pin(time::sleep(POST_EXIT_IDLE));
 	let mut max_timer = Box::pin(time::sleep(POST_EXIT_MAX));
 
-	loop {
+	let activity = &activity_rx;
+	let state =
+		(&mut stdout_handle, &mut stderr_handle, &mut idle_timer, &mut max_timer, false, false);
+	let (stdout_finished, stderr_finished) = omp_continuum::drive(state, |state| async move {
+		let (stdout, stderr, idle_timer, max_timer, mut stdout_finished, mut stderr_finished) = state;
 		if stdout_finished && stderr_finished {
-			break;
+			return std::ops::ControlFlow::Break((stdout_finished, stderr_finished));
 		}
 		tokio::select! {
-			res = &mut stdout_handle, if !stdout_finished => {
+			res = &mut *stdout, if !stdout_finished => {
 				let _ = res;
 				stdout_finished = true;
 			}
-			res = &mut stderr_handle, if !stderr_finished => {
+			res = &mut *stderr, if !stderr_finished => {
 				let _ = res;
 				stderr_finished = true;
 			}
-			msg = activity_rx.recv_async() => {
+			msg = activity.recv_async() => {
 				if msg.is_err() {
-					break;
+					return std::ops::ControlFlow::Break((stdout_finished, stderr_finished));
 				}
 				idle_timer.as_mut().reset(time::Instant::now() + POST_EXIT_IDLE);
 			}
-			() = &mut idle_timer, if !cancelled => break,
-			() = &mut max_timer, if !cancelled => break,
+			() = &mut *idle_timer, if !cancelled => {
+				return std::ops::ControlFlow::Break((stdout_finished, stderr_finished));
+			}
+			() = &mut *max_timer, if !cancelled => {
+				return std::ops::ControlFlow::Break((stdout_finished, stderr_finished));
+			}
 		}
-	}
+		std::ops::ControlFlow::Continue((
+			stdout,
+			stderr,
+			idle_timer,
+			max_timer,
+			stdout_finished,
+			stderr_finished,
+		))
+	})
+	.await;
 
 	if !stdout_finished || !stderr_finished {
 		reader_cancel.cancel();
@@ -2138,13 +2191,18 @@ async fn read_output_bytes(
 	#[cfg(not(unix))]
 	let mut reader = tokio::fs::File::from_std(reader);
 
-	#[cfg(unix)]
-	let mut drain = None;
-	loop {
+	// The bytes still to take after a cancel (Unix).
+	let drain: Option<usize> = None;
+	let (sink, cancel_token, activity) = (&sink, &cancel_token, &activity);
+	omp_continuum::drive((reader, drain), |(reader, drain)| async move {
+		#[cfg(unix)]
+		let mut drain = drain;
+		#[cfg(not(unix))]
+		let mut reader = reader;
 		let mut buf = vec![0u8; BUF];
 		#[cfg(unix)]
-		let Some(n) = next_read(&reader, &mut buf, &cancel_token, &mut drain).await else {
-			break;
+		let Some(n) = next_read(&reader, &mut buf, cancel_token, &mut drain).await else {
+			return std::ops::ControlFlow::Break(());
 		};
 		#[cfg(not(unix))]
 		let n = {
@@ -2152,12 +2210,14 @@ async fn read_output_bytes(
 			tokio::pin!(read_future);
 			match tokio::select! {
 				res = &mut read_future => res,
-				() = cancel_token.cancelled() => break,
+				() = cancel_token.cancelled() => return std::ops::ControlFlow::Break(()),
 			} {
-				Ok(0) => break,
+				Ok(0) => return std::ops::ControlFlow::Break(()),
 				Ok(n) => n,
-				Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-				Err(_) => break,
+				Err(e) if e.kind() == io::ErrorKind::Interrupted => {
+					return std::ops::ControlFlow::Continue((reader, drain));
+				},
+				Err(_) => return std::ops::ControlFlow::Break(()),
 			}
 		};
 		let _ = activity.try_send(());
@@ -2168,9 +2228,11 @@ async fn read_output_bytes(
 			&& sink.send_async(Bytes::from(buf)).await.is_err()
 		{
 			// Receiver dropped — stop forwarding and let the pipe close.
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
-	}
+		std::ops::ControlFlow::Continue((reader, drain))
+	})
+	.await;
 }
 
 fn ensure_trailing_newline_for_heredoc(command: &mut String) {
@@ -2218,8 +2280,8 @@ async fn read_output(
 	activity: Sender<()>,
 ) {
 	const BUF: usize = 65536;
-	let mut buf = vec![0u8; BUF];
-	let mut decoder = CaptureDecoder::new();
+	let buf = vec![0u8; BUF];
+	let decoder = CaptureDecoder::new();
 
 	#[cfg(unix)]
 	let Ok(reader) = register_nonblocking_pipe(reader) else {
@@ -2230,44 +2292,60 @@ async fn read_output(
 	#[cfg(not(unix))]
 	tokio::pin!(reader);
 
-	#[cfg(unix)]
-	let mut drain = None;
-	loop {
-		#[cfg(unix)]
-		let Some(n) = next_read(&reader, &mut buf, &cancel_token, &mut drain).await else {
-			break;
-		};
-		#[cfg(not(unix))]
-		let n = {
-			let read_future = reader.read(&mut buf);
-			tokio::pin!(read_future);
-			let res = loop {
-				tokio::select! {
-					res = &mut read_future => break Some(res),
-					() = cancel_token.cancelled() => break None,
-					() = capture_line_idle(decoder.holds_line()) => {
-						emit_chunk(decoder.flush_line(), on_chunk.as_ref()).await;
-					}
+	// The bytes still to take after a cancel (Unix).
+	let drain: Option<usize> = None;
+	let (chunks, cancel_token, activity) = (on_chunk.as_ref(), &cancel_token, &activity);
+	let state = (reader, buf, decoder, drain);
+	let mut decoder =
+		omp_continuum::drive(state, |(reader, mut buf, mut decoder, drain)| async move {
+			#[cfg(unix)]
+			let mut drain = drain;
+			#[cfg(not(unix))]
+			let mut reader = reader;
+			#[cfg(unix)]
+			let Some(n) = next_read(&reader, &mut buf, cancel_token, &mut drain).await else {
+				return std::ops::ControlFlow::Break(decoder);
+			};
+			#[cfg(not(unix))]
+			let n = {
+				let res = {
+					let read_future = reader.read(&mut buf);
+					tokio::pin!(read_future);
+					let state = (read_future, &mut decoder);
+					omp_continuum::drive(state, |(mut read_future, decoder)| async move {
+						tokio::select! {
+							res = &mut read_future => return std::ops::ControlFlow::Break(Some(res)),
+							() = cancel_token.cancelled() => return std::ops::ControlFlow::Break(None),
+							() = capture_line_idle(decoder.holds_line()) => {
+								emit_chunk(decoder.flush_line(), chunks).await;
+							}
+						}
+						std::ops::ControlFlow::Continue((read_future, decoder))
+					})
+					.await
+				};
+				let Some(res) = res else {
+					return std::ops::ControlFlow::Break(decoder);
+				};
+				match res {
+					Ok(0) => return std::ops::ControlFlow::Break(decoder), // EOF
+					Ok(n) => n,
+					Err(e) if e.kind() == io::ErrorKind::Interrupted => {
+						return std::ops::ControlFlow::Continue((reader, buf, decoder, drain));
+					},
+					Err(_) => return std::ops::ControlFlow::Break(decoder),
 				}
 			};
-			let Some(res) = res else {
-				break;
-			};
-			match res {
-				Ok(0) => break, // EOF
-				Ok(n) => n,
-				Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-				Err(_) => break,
+			if n > 0 {
+				let _ = activity.try_send(());
+				let text = decoder.push(&buf[..n]);
+				if !text.is_empty() {
+					emit_chunk(text, chunks).await;
+				}
 			}
-		};
-		if n > 0 {
-			let _ = activity.try_send(());
-			let text = decoder.push(&buf[..n]);
-			if !text.is_empty() {
-				emit_chunk(text, on_chunk.as_ref()).await;
-			}
-		}
-	}
+			std::ops::ControlFlow::Continue((reader, buf, decoder, drain))
+		})
+		.await;
 
 	let rest = decoder.finish();
 	if !rest.is_empty() {
@@ -2283,14 +2361,14 @@ async fn read_output_buffered(
 	max_capture_bytes: usize,
 ) -> BufferedOutput {
 	const BUF: usize = 65536;
-	let mut buf = vec![0u8; BUF];
-	let mut input_bytes = 0usize;
+	let buf = vec![0u8; BUF];
+	let input_bytes = 0usize;
 	// The decoded capture, built from the same decoder output that streams,
 	// so the bytes are decoded once rather than again at the end.
-	let mut captured = String::new();
-	let mut captured_bytes = 0usize;
-	let mut exceeded = false;
-	let mut decoder = CaptureDecoder::new();
+	let captured = String::new();
+	let captured_bytes = 0usize;
+	let exceeded = false;
+	let decoder = CaptureDecoder::new();
 
 	#[cfg(unix)]
 	let Ok(reader) = register_nonblocking_pipe(reader) else {
@@ -2301,38 +2379,74 @@ async fn read_output_buffered(
 	#[cfg(not(unix))]
 	tokio::pin!(reader);
 
-	#[cfg(unix)]
-	let mut drain = None;
-	loop {
+	// The bytes still to take after a cancel (Unix).
+	let drain: Option<usize> = None;
+	let (chunks, cancel_token, activity) = (on_chunk.as_ref(), &cancel_token, &activity);
+	let state = (reader, buf, decoder, captured, input_bytes, captured_bytes, exceeded, drain);
+	let done = omp_continuum::drive(state, |state| async move {
+		let (
+			reader,
+			mut buf,
+			mut decoder,
+			mut captured,
+			mut input_bytes,
+			mut captured_bytes,
+			mut exceeded,
+			drain,
+		) = state;
 		#[cfg(unix)]
-		let Some(n) = next_read(&reader, &mut buf, &cancel_token, &mut drain).await else {
-			break;
+		let mut drain = drain;
+		#[cfg(not(unix))]
+		let mut reader = reader;
+		#[cfg(unix)]
+		let Some(n) = next_read(&reader, &mut buf, cancel_token, &mut drain).await else {
+			return std::ops::ControlFlow::Break((decoder, captured, input_bytes, exceeded));
 		};
 		#[cfg(not(unix))]
 		let n = {
-			let read_future = reader.read(&mut buf);
-			tokio::pin!(read_future);
-			let res = loop {
-				tokio::select! {
-					res = &mut read_future => break Some(res),
-					() = cancel_token.cancelled() => break None,
-					() = capture_line_idle(decoder.holds_line()) => {
-						let text = decoder.flush_line();
-						if !exceeded {
-							captured.push_str(&text);
+			let res = {
+				let read_future = reader.read(&mut buf);
+				tokio::pin!(read_future);
+				let state = (read_future, &mut decoder, &mut captured);
+				omp_continuum::drive(state, |(mut read_future, decoder, captured)| async move {
+					tokio::select! {
+						res = &mut read_future => return std::ops::ControlFlow::Break(Some(res)),
+						() = cancel_token.cancelled() => return std::ops::ControlFlow::Break(None),
+						() = capture_line_idle(decoder.holds_line()) => {
+							let text = decoder.flush_line();
+							if !exceeded {
+								captured.push_str(&text);
+							}
+							emit_chunk(text, chunks).await;
 						}
-						emit_chunk(text, on_chunk.as_ref()).await;
 					}
-				}
+					std::ops::ControlFlow::Continue((read_future, decoder, captured))
+				})
+				.await
 			};
 			let Some(res) = res else {
-				break;
+				return std::ops::ControlFlow::Break((decoder, captured, input_bytes, exceeded));
 			};
 			match res {
-				Ok(0) => break,
+				Ok(0) => {
+					return std::ops::ControlFlow::Break((decoder, captured, input_bytes, exceeded));
+				},
 				Ok(n) => n,
-				Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-				Err(_) => break,
+				Err(e) if e.kind() == io::ErrorKind::Interrupted => {
+					return std::ops::ControlFlow::Continue((
+						reader,
+						buf,
+						decoder,
+						captured,
+						input_bytes,
+						captured_bytes,
+						exceeded,
+						drain,
+					));
+				},
+				Err(_) => {
+					return std::ops::ControlFlow::Break((decoder, captured, input_bytes, exceeded));
+				},
 			}
 		};
 		if n > 0 {
@@ -2355,9 +2469,21 @@ async fn read_output_buffered(
 			if !exceeded {
 				captured.push_str(&text);
 			}
-			emit_chunk(text, on_chunk.as_ref()).await;
+			emit_chunk(text, chunks).await;
 		}
-	}
+		std::ops::ControlFlow::Continue((
+			reader,
+			buf,
+			decoder,
+			captured,
+			input_bytes,
+			captured_bytes,
+			exceeded,
+			drain,
+		))
+	})
+	.await;
+	let (mut decoder, mut captured, input_bytes, exceeded) = done;
 
 	let rest = decoder.finish();
 	if !rest.is_empty() {
@@ -2424,21 +2550,23 @@ async fn next_read(
 	cancel_token: &CancellationToken,
 	drain: &mut Option<usize>,
 ) -> Option<usize> {
-	loop {
+	omp_continuum::drive((buf, drain), |(buf, drain)| async move {
 		if let Some(left) = drain {
 			let want = (*left).min(buf.len());
 			if want == 0 {
-				return None;
+				return std::ops::ControlFlow::Break(None);
 			}
 			return match read_nonblocking(reader.get_ref(), &mut buf[..want]) {
-				Ok(0) => None,
+				Ok(0) => std::ops::ControlFlow::Break(None),
 				Ok(n) => {
 					*left -= n;
-					Some(n)
+					std::ops::ControlFlow::Break(Some(n))
 				},
-				Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+				Err(e) if e.kind() == io::ErrorKind::Interrupted => {
+					std::ops::ControlFlow::Continue((buf, drain))
+				},
 				// `WouldBlock` included: nothing more was queued.
-				Err(_) => None,
+				Err(_) => std::ops::ControlFlow::Break(None),
 			};
 		}
 		// The cancel first, so the snapshot is taken on it and no normal read
@@ -2447,18 +2575,23 @@ async fn next_read(
 			biased;
 			() = cancel_token.cancelled() => {
 				*drain = Some(queued_bytes(reader.get_ref()));
-				continue;
+				return std::ops::ControlFlow::Continue((buf, drain));
 			}
-			ready = reader.readable() => ready.ok()?,
+			ready = reader.readable() => match ready {
+				Ok(ready) => ready,
+				Err(_) => return std::ops::ControlFlow::Break(None),
+			},
 		};
 		match readiness.try_io(|inner| read_nonblocking(inner.get_ref(), buf)) {
-			Ok(Ok(0)) => return None,
-			Ok(Ok(n)) => return Some(n),
+			Ok(Ok(0)) => return std::ops::ControlFlow::Break(None),
+			Ok(Ok(n)) => return std::ops::ControlFlow::Break(Some(n)),
 			Ok(Err(e)) if e.kind() == io::ErrorKind::Interrupted => {},
-			Ok(Err(_)) => return None,
+			Ok(Err(_)) => return std::ops::ControlFlow::Break(None),
 			Err(_would_block) => {},
 		}
-	}
+		std::ops::ControlFlow::Continue((buf, drain))
+	})
+	.await
 }
 
 /// How many bytes `file`, a pipe's read end, holds (`FIONREAD`); 0 if that

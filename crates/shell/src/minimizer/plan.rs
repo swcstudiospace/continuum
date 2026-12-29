@@ -150,38 +150,58 @@ fn classify(program: &Program, src: &str) -> CommandPlan {
 fn classify_chain(items: &[ListItem<'_>], src: &str) -> Option<CommandPlan> {
 	let mut segments = Vec::new();
 
-	for item in items {
-		if is_async(item.sep()) {
-			return None;
-		}
-
-		let mut run_if_previous_succeeded = false;
-		let mut pipeline = item.and_or().first();
-		let mut rest = item.and_or().rest().peekable();
-
-		loop {
-			let (command, program) = simple_segment(pipeline, src)?;
-
-			let suppress_errexit = rest.peek().is_some_and(|(op, _)| *op == AndOrOp::And);
-			let span = pipeline.span();
-			segments.push(ChainSegment {
-				command,
-				source_at: span.lo,
-				source_len: span.hi - span.lo,
-				program,
-				run_if_previous_succeeded,
-				suppress_errexit,
-			});
-
-			match rest.next() {
-				None => break,
-				Some((AndOrOp::And, next_pipeline)) => {
-					run_if_previous_succeeded = true;
-					pipeline = next_pipeline;
-				},
-				Some((AndOrOp::Or, _)) => return None,
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		IntoIterator::into_iter(items),
+		|item| -> Option<std::ops::ControlFlow<_>> {
+			if is_async(item.sep()) {
+				return Some(std::ops::ControlFlow::Break(None));
 			}
-		}
+
+			let mut run_if_previous_succeeded = false;
+			let mut pipeline = item.and_or().first();
+			let mut rest = item.and_or().rest().peekable();
+
+			match omp_continuum::try_unfold(
+				|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+					let (command, program) = simple_segment(pipeline, src)?;
+
+					let suppress_errexit = rest.peek().is_some_and(|(op, _)| *op == AndOrOp::And);
+					let span = pipeline.span();
+					segments.push(ChainSegment {
+						command,
+						source_at: span.lo,
+						source_len: span.hi - span.lo,
+						program,
+						run_if_previous_succeeded,
+						suppress_errexit,
+					});
+
+					match rest.next() {
+						None => {
+							return Some(std::ops::ControlFlow::Break(
+								std::ops::ControlFlow::Continue(()),
+							));
+						},
+						Some((AndOrOp::And, next_pipeline)) => {
+							run_if_previous_succeeded = true;
+							pipeline = next_pipeline;
+						},
+						Some((AndOrOp::Or, _)) => {
+							return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(None)));
+						},
+					}
+					Some(std::ops::ControlFlow::Continue(()))
+				},
+			)? {
+				std::ops::ControlFlow::Continue(value) => value,
+				std::ops::ControlFlow::Break(value) => {
+					return Some(std::ops::ControlFlow::Break(value));
+				},
+			}
+			Some(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 
 	(segments.len() >= 2).then_some(CommandPlan::Chain { segments })

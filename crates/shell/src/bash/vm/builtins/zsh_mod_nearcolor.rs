@@ -65,19 +65,19 @@ fn nearest(
 			win = (r, g, b);
 		}
 	};
-	for r in 0..component.len() {
+	(0..component.len()).for_each(|r| {
 		if r >= cube {
 			// zsh advances the inner loops to the block of greys
 			// (`g = b = r`): one candidate per grey.
 			consider(r, r, r);
-			continue;
+			return;
 		}
-		for g in 0..cube {
-			for b in 0..cube {
+		(0..cube).for_each(|g| {
+			(0..cube).for_each(|b| {
 				consider(r, g, b);
-			}
-		}
-	}
+			});
+		});
+	});
 	win
 }
 

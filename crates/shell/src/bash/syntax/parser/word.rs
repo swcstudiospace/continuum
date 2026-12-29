@@ -172,16 +172,18 @@ const fn special_dollar(c: u8) -> Option<Special> {
 }
 
 /// Bytes with no special meaning in an unquoted word.
-const PLAIN_WORD_BYTES: [bool; 256] = {
-	let mut bytes = [true; 256];
-	let special = b"\\'\"`$<>();&| \t\n[]=+}@*?!";
-	let mut i = 0;
-	while i < special.len() {
-		bytes[special[i] as usize] = false;
-		i += 1;
+const PLAIN_WORD_BYTES: [bool; 256] = without([true; 256], b"\\'\"`$<>();&| \t\n[]=+}@*?!");
+
+/// `bytes` with the entry of every byte in `special` cleared.
+const fn without(mut bytes: [bool; 256], special: &[u8]) -> [bool; 256] {
+	match special {
+		[] => bytes,
+		[c, rest @ ..] => {
+			bytes[*c as usize] = false;
+			without(bytes, rest)
+		},
 	}
-	bytes
-};
+}
 
 const fn plain_word_byte(c: u8) -> bool {
 	PLAIN_WORD_BYTES[c as usize]
@@ -262,7 +264,7 @@ impl<'s> Parser<'s> {
 		let mut split: Option<Box<AsgSplit>> = None;
 		let mut sub: Option<(usize, usize, Span)> = None;
 		let mut first = true;
-		loop {
+		omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 			// A run of ordinary bytes in the current buffer.
 			if self.pos < self.buf.len() {
 				let buf: &'s [u8] = self.buf;
@@ -285,16 +287,18 @@ impl<'s> Parser<'s> {
 					acc.lit.extend_from_slice(run);
 					self.advance(n);
 					first = false;
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
 			}
-			let Some(c) = self.peek() else { break };
+			let Some(c) = self.peek() else {
+				return Ok(std::ops::ControlFlow::Break(()));
+			};
 			match c {
 				b'\\' => {
 					if self.peek_at(1) == Some(b'\n') {
 						self.bump();
 						self.bump();
-						continue;
+						return Ok(std::ops::ControlFlow::Continue(()));
 					}
 					self.bump();
 					quoted = true;
@@ -318,7 +322,7 @@ impl<'s> Parser<'s> {
 				{
 					self.bump();
 					acc.lit.push(b'}');
-					break;
+					return Ok(std::ops::ControlFlow::Break(()));
 				},
 				b'\'' | b'"' | b'`' => {
 					if c != b'`' {
@@ -459,7 +463,7 @@ impl<'s> Parser<'s> {
 						scan = Scan::No;
 					}
 				},
-				_ if is_break(c) => break,
+				_ if is_break(c) => return Ok(std::ops::ControlFlow::Break(())),
 				_ => {
 					// `]`, `}`, `@`, `*`, `?`, `!` and bytes read one at a time
 					// (across alias buffers, where the fast path stops).
@@ -473,7 +477,8 @@ impl<'s> Parser<'s> {
 				},
 			}
 			first = false;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		let hi = self.off();
 		// A word that is one literal keeps its text for the lexer's checks.
 		let plain = if !quoted && acc.len(&self.t) == 0 && !acc.lit.is_empty() {
@@ -578,26 +583,30 @@ impl<'s> Parser<'s> {
 			// they look like.
 			let n = self.feat.char_len(c, self.peek_at(1).unwrap_or(0));
 			let mut out = SmallBytes::new();
-			for _ in 0..n {
-				let Some(d) = self.peek() else { break };
+			let _ = (0..n).try_for_each(|_| {
+				let Some(d) = self.peek() else {
+					return std::ops::ControlFlow::Break(());
+				};
 				out.push(d);
 				self.bump();
-			}
+				std::ops::ControlFlow::Continue(())
+			});
 			return out;
 		}
 		let n = char_len(c);
 		let mut out = SmallBytes::new();
 		out.push(c);
 		self.bump();
-		for _ in 1..n {
+		let _ = (1..n).try_for_each(|_| {
 			match self.peek() {
 				Some(d) if (d & 0xc0) == 0x80 => {
 					out.push(d);
 					self.bump();
 				},
-				_ => break,
+				_ => return std::ops::ControlFlow::Break(()),
 			}
-		}
+			std::ops::ControlFlow::Continue(())
+		});
 		out
 	}
 
@@ -609,7 +618,7 @@ impl<'s> Parser<'s> {
 			b'\'' if !dq => {
 				self.bump();
 				let mut s = SmallBytes::new();
-				loop {
+				omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<_>> {
 					let buf: &'s [u8] = self.buf;
 					let rest = buf.get(self.pos..).unwrap_or_default();
 					if let Some(n) = rest.iter().position(|&c| c == b'\'') {
@@ -621,7 +630,7 @@ impl<'s> Parser<'s> {
 						};
 						self.advance_lines(n);
 						self.bump();
-						return Ok(part);
+						return Ok(std::ops::ControlFlow::Break(part));
 					}
 					s.extend_from_slice(rest);
 					self.advance_lines(rest.len());
@@ -629,14 +638,15 @@ impl<'s> Parser<'s> {
 						None => return Err(unmatched_error(self.eof_span(), line, "'")),
 						Some(b'\'') => {
 							self.bump();
-							return Ok(self.t.text_part(TextPk::SQuote, &s));
+							return Ok(std::ops::ControlFlow::Break(self.t.text_part(TextPk::SQuote, &s)));
 						},
 						Some(d) => {
 							s.push(d);
 							self.bump();
 						},
 					}
-				}
+					Ok(std::ops::ControlFlow::Continue(()))
+				})
 			},
 			b'"' => {
 				self.bump();
@@ -650,12 +660,17 @@ impl<'s> Parser<'s> {
 	/// Consume a run of name characters (`[A-Za-z0-9_]`).
 	fn take_name(&mut self) -> SmallBytes {
 		let mut name = SmallBytes::new();
-		while let Some(c) = self.peek()
-			&& is_name_char(c)
-		{
-			name.push(c);
-			self.bump();
-		}
+		omp_continuum::unfold(|| {
+			if let Some(c) = self.peek()
+				&& is_name_char(c)
+			{
+				name.push(c);
+				self.bump();
+				None
+			} else {
+				Some(())
+			}
+		});
 		name
 	}
 
@@ -671,14 +686,18 @@ impl<'s> Parser<'s> {
 		self.bump();
 		let text_lo = self.off();
 		let mut text = Vec::new();
-		loop {
+		match omp_continuum::unfold(|| {
 			let Some(c) = self.peek() else {
-				return Err(unmatched_error(self.eof_span(), line, "`"));
+				return Some(std::ops::ControlFlow::Break(Err(unmatched_error(
+					self.eof_span(),
+					line,
+					"`",
+				))));
 			};
 			match c {
 				b'`' => {
 					self.bump();
-					break;
+					return Some(std::ops::ControlFlow::Continue(()));
 				},
 				b'\\' => {
 					self.bump();
@@ -696,10 +715,17 @@ impl<'s> Parser<'s> {
 					self.take_char_into(c, &mut text);
 				},
 			}
+			None
+		}) {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
 		}
 		let mut code = Vec::with_capacity(text.len());
 		let mut i = 0;
-		while i < text.len() {
+		omp_continuum::unfold(|| {
+			if i >= text.len() {
+				return Some(());
+			}
 			if text[i] == b'\\'
 				&& i + 1 < text.len()
 				&& (matches!(text[i + 1], b'$' | b'`' | b'\\') || (dq && text[i + 1] == b'"'))
@@ -710,7 +736,8 @@ impl<'s> Parser<'s> {
 				code.push(text[i]);
 				i += 1;
 			}
-		}
+			None
+		});
 		let body = super::sub_parse_list(&mut self.t, &code, self.feat, text_lo, self.depth)
 			.ok_or_else(|| self.too_deep())?;
 		Ok(self.t.comsub(ComsubKind::Backtick, body, &text))
@@ -742,7 +769,7 @@ impl<'s> Parser<'s> {
 		let mut depth = 0u32;
 		let mut lit_sq = false;
 		let mut sq_line = line;
-		loop {
+		omp_continuum::try_unfold(|| -> PResult<std::ops::ControlFlow<()>> {
 			if self.pos < self.buf.len() {
 				let buf: &'s [u8] = self.buf;
 				let rest = &buf[self.pos..];
@@ -768,7 +795,7 @@ impl<'s> Parser<'s> {
 				if n > 0 {
 					acc.lit.extend_from_slice(&rest[..n]);
 					self.advance(n);
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
 			}
 			let Some(c) = self.peek() else {
@@ -776,7 +803,7 @@ impl<'s> Parser<'s> {
 					return Err(unmatched_error(self.eof_span(), sq_line, "'"));
 				}
 				return match stop {
-					Stop::Text(_) => Ok(()),
+					Stop::Text(_) => Ok(std::ops::ControlFlow::Break(())),
 					Stop::DQuote { .. } => Err(unmatched_error(self.eof_span(), line, "\"")),
 					Stop::Brace { .. } => Err(unmatched_error(self.eof_span(), line, "}")),
 					Stop::Bracket => Err(unmatched_error(self.eof_span(), line, "]")),
@@ -809,15 +836,21 @@ impl<'s> Parser<'s> {
 				},
 				b'"' if matches!(stop, Stop::DQuote { .. }) => {
 					self.bump();
-					return Ok(());
+					return Ok(std::ops::ControlFlow::Break(()));
 				},
-				b'}' if matches!(stop, Stop::Brace { .. }) => return Ok(()),
-				b'/' if matches!(stop, Stop::Brace { slash: true, .. }) => return Ok(()),
-				b']' if stop == Stop::Bracket && depth == 0 => return Ok(()),
+				b'}' if matches!(stop, Stop::Brace { .. }) => {
+					return Ok(std::ops::ControlFlow::Break(()));
+				},
+				b'/' if matches!(stop, Stop::Brace { slash: true, .. }) => {
+					return Ok(std::ops::ControlFlow::Break(()));
+				},
+				b']' if stop == Stop::Bracket && depth == 0 => {
+					return Ok(std::ops::ControlFlow::Break(()));
+				},
 				b')' if stop == Stop::Group && depth == 0 => {
 					self.bump();
 					acc.lit.push(b')');
-					return Ok(());
+					return Ok(std::ops::ControlFlow::Break(()));
 				},
 				b'[' | b'('
 					if (stop == Stop::Bracket && c == b'[') || (stop == Stop::Group && c == b'(') =>
@@ -911,7 +944,7 @@ impl<'s> Parser<'s> {
 						// The text ran to the `}` ending the word.
 						acc.push(&mut self.t, part);
 						lit_sq = false;
-						continue;
+						return Ok(std::ops::ControlFlow::Continue(()));
 					}
 					let ansi_ok = !matches!(
 						stop,
@@ -933,7 +966,8 @@ impl<'s> Parser<'s> {
 					self.take_char_into(c, &mut acc.lit);
 				},
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})
 	}
 
 	/// A `$` expansion at the cursor; `None` when the `$` is literal.
@@ -997,13 +1031,13 @@ impl<'s> Parser<'s> {
 				let line = self.bash_line();
 				self.bump();
 				let mut raw = SmallBytes::new();
-				loop {
+				match omp_continuum::unfold(|| {
 					let Some(d) = self.peek() else {
-						return Err(unmatched_error(self.eof_span(), line, "'"));
+						return Some(std::ops::ControlFlow::Break(()));
 					};
 					self.bump();
 					match d {
-						b'\'' => break,
+						b'\'' => return Some(std::ops::ControlFlow::Continue(())),
 						b'\\' => {
 							raw.push(b'\\');
 							if let Some(e) = self.peek() {
@@ -1013,6 +1047,12 @@ impl<'s> Parser<'s> {
 						},
 						_ => raw.push(d),
 					}
+					None
+				}) {
+					std::ops::ControlFlow::Continue(value) => value,
+					std::ops::ControlFlow::Break(()) => {
+						return Err(unmatched_error(self.eof_span(), line, "'"));
+					},
 				}
 				Ok(Some(self.t.text_part(TextPk::AnsiC, &raw)))
 			},
@@ -1252,12 +1292,17 @@ impl<'s> Parser<'s> {
 			NameOwned::Var(self.take_name())
 		} else if c.is_ascii_digit() {
 			let mut n = 0u32;
-			while let Some(d) = self.peek()
-				&& d.is_ascii_digit()
-			{
-				n = n.saturating_mul(10).saturating_add(u32::from(d - b'0'));
-				self.bump();
-			}
+			omp_continuum::unfold(|| {
+				if let Some(d) = self.peek()
+					&& d.is_ascii_digit()
+				{
+					n = n.saturating_mul(10).saturating_add(u32::from(d - b'0'));
+					self.bump();
+					None
+				} else {
+					Some(())
+				}
+			});
 			NameOwned::Positional(n)
 		} else if let Some(s) = special_dollar(c) {
 			self.bump();
@@ -1465,7 +1510,10 @@ fn arith_inner(text: &[u8]) -> Option<&[u8]> {
 	let mut depth = 0i32;
 	let mut quote = 0u8;
 	let mut i = 0;
-	while i < text.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if i >= text.len() {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let c = text[i];
 		if quote != 0 {
 			if c == b'\\' && quote == b'"' {
@@ -1481,13 +1529,18 @@ fn arith_inner(text: &[u8]) -> Option<&[u8]> {
 				b')' => {
 					depth -= 1;
 					if depth == 0 {
-						return (i == text.len() - 1).then(|| &text[1..i]);
+						return Some(std::ops::ControlFlow::Break(
+							(i == text.len() - 1).then(|| &text[1..i]),
+						));
 					}
 				},
 				_ => {},
 			}
 		}
 		i += 1;
+		None
+	}) {
+		return value;
 	}
 	None
 }
@@ -1497,28 +1550,46 @@ fn arith_inner(text: &[u8]) -> Option<&[u8]> {
 fn word_end_in_quote(rest: &[u8]) -> Option<usize> {
 	let mut i = rest.iter().position(|&c| c == b'\'')? + 1;
 	let mut depth = 0u32;
-	while let Some(&c) = rest.get(i) {
-		match c {
-			b'\\' => i += 1,
-			b'\'' => i += rest.get(i + 1..)?.iter().position(|&c| c == b'\'')? + 1,
-			b'"' => {
-				i += 1;
-				while let Some(&d) = rest.get(i) {
-					if d == b'"' {
-						break;
-					}
-					if d == b'\\' {
-						i += 1;
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+		|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+			match rest.get(i) {
+				Some(&c) => {
+					match c {
+						b'\\' => i += 1,
+						b'\'' => i += rest.get(i + 1..)?.iter().position(|&c| c == b'\'')? + 1,
+						b'"' => {
+							i += 1;
+							omp_continuum::unfold(|| match rest.get(i) {
+								Some(&d) => {
+									if d == b'"' {
+										return Some(());
+									}
+									if d == b'\\' {
+										i += 1;
+									}
+									i += 1;
+									None
+								},
+								_ => Some(()),
+							});
+						},
+						b'{' => depth += 1,
+						b'}' if depth == 0 => {
+							return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+								Some(i),
+							)));
+						},
+						b'}' => depth -= 1,
+						_ => {},
 					}
 					i += 1;
-				}
-			},
-			b'{' => depth += 1,
-			b'}' if depth == 0 => return Some(i),
-			b'}' => depth -= 1,
-			_ => {},
-		}
-		i += 1;
+					Some(std::ops::ControlFlow::Continue(()))
+				},
+				_ => Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
+			}
+		},
+	)? {
+		return value;
 	}
 	None
 }
@@ -1537,18 +1608,24 @@ fn run_len(
 		return rest.iter().position(|&c| special(c)).unwrap_or(rest.len());
 	}
 	let mut i = 0;
-	while let Some(&c) = rest.get(i) {
-		if c >= 0x80 {
-			let n = feat.char_len(c, rest.get(i + 1).copied().unwrap_or(0));
-			if i + n > rest.len() {
-				return i;
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match rest.get(i) {
+		Some(&c) => {
+			if c >= 0x80 {
+				let n = feat.char_len(c, rest.get(i + 1).copied().unwrap_or(0));
+				if i + n > rest.len() {
+					return Some(std::ops::ControlFlow::Break(i));
+				}
+				i += n;
+			} else if special(c) {
+				return Some(std::ops::ControlFlow::Break(i));
+			} else {
+				i += 1;
 			}
-			i += n;
-		} else if special(c) {
-			return i;
-		} else {
-			i += 1;
-		}
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	i
 }

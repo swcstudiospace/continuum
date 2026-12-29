@@ -108,9 +108,12 @@ impl MemStore {
 	pub fn from_bytes(bytes: &[u8]) -> Result<Self, StoreError> {
 		let image: StoreImage = postcard::from_bytes(bytes).map_err(StoreError::Image)?;
 		let mut store = Self::new();
-		for (key, record) in image.records {
-			store.put(key.as_key(), record)?;
-		}
+		IntoIterator::into_iter(image.records).try_for_each(
+			|(key, record)| -> Result<(), StoreError> {
+				store.put(key.as_key(), record)?;
+				Ok(())
+			},
+		)?;
 		store.blobs = image.blobs.into_iter().collect();
 		store.epoch = image.epoch;
 		Ok(store)
@@ -182,16 +185,18 @@ impl MemStore {
 	/// Visit every record.
 	fn each(&self, f: &mut dyn FnMut(Key<'_>, &Record)) {
 		self.image.each_var(&mut |name, r| f(Key::Var(name), r));
-		for (depth, (scope, vars)) in (0_u32..).zip(&self.scopes) {
-			f(Key::Scope(depth), scope);
-			for (name, r) in vars {
-				f(Key::Local { depth, name: BStr::new(name) }, r);
-			}
-		}
+		(0_u32..)
+			.zip(&self.scopes)
+			.for_each(|(depth, (scope, vars))| {
+				f(Key::Scope(depth), scope);
+				IntoIterator::into_iter(vars).for_each(|(name, r)| {
+					f(Key::Local { depth, name: BStr::new(name) }, r);
+				});
+			});
 		self.image.each_other(f);
-		for (k, r) in &self.other {
+		IntoIterator::into_iter(&self.other).for_each(|(k, r)| {
 			f(k.as_key(), r);
-		}
+		});
 	}
 
 	/// Insert or replace `record` at `key` ([`Change::Put`]).
@@ -231,11 +236,11 @@ impl MemStore {
 				} else {
 					vars.insert(BString::from(bytes(name)), record);
 					let bits = local_bits(name);
-					for words in &mut self.local_bloom[depth as usize..] {
-						for (w, b) in bits {
+					IntoIterator::into_iter(&mut self.local_bloom[depth as usize..]).for_each(|words| {
+						IntoIterator::into_iter(bits).for_each(|(w, b)| {
 							words[w] |= b;
-						}
-					}
+						});
+					});
 				}
 			},
 			_ if key.forked() => self.image.put(key, record),
@@ -352,25 +357,25 @@ impl StateStore for MemStore {
 		match table {
 			Table::Var => self.image.each_var(&mut |name, r| f(Key::Var(name), r)),
 			Table::Scope => {
-				for (depth, (scope, _)) in (0_u32..).zip(&self.scopes) {
+				(0_u32..).zip(&self.scopes).for_each(|(depth, (scope, _))| {
 					f(Key::Scope(depth), scope);
-				}
+				});
 			},
 			Table::Local => {
-				for (depth, (_, vars)) in (0_u32..).zip(&self.scopes) {
-					for (name, r) in vars {
+				(0_u32..).zip(&self.scopes).for_each(|(depth, (_, vars))| {
+					IntoIterator::into_iter(vars).for_each(|(name, r)| {
 						f(Key::Local { depth, name: BStr::new(name) }, r);
-					}
-				}
+					});
+				});
 			},
 			_ => {
 				self.image.each_record(table, f);
-				for (k, r) in &self.other {
+				IntoIterator::into_iter(&self.other).for_each(|(k, r)| {
 					let key = k.as_key();
 					if key.table() == table {
 						f(key, r);
 					}
-				}
+				});
 			},
 		}
 		Ok(())

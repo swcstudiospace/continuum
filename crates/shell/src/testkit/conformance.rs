@@ -349,9 +349,9 @@ fn samples() -> Vec<(KeyBuf, Record)> {
 
 /// Put every [`samples`] record into `store`.
 fn put_samples(store: &mut dyn StateStore, samples: &[(KeyBuf, Record)]) {
-	for (k, r) in samples {
+	IntoIterator::into_iter(samples).for_each(|(k, r)| {
 		apply(store, Change::Put(k.as_key(), r.clone()));
-	}
+	});
 }
 
 /// Every record reads back exactly as it was put (bytes, order,
@@ -359,13 +359,13 @@ fn put_samples(store: &mut dyn StateStore, samples: &[(KeyBuf, Record)]) {
 fn records_round_trip(store: &mut dyn StateStore) {
 	let samples = samples();
 	put_samples(store, &samples);
-	for (k, r) in &samples {
+	IntoIterator::into_iter(&samples).for_each(|(k, r)| {
 		assert_eq!(
 			store.get(k.as_key()).expect("get"),
 			Some(r),
 			"{k:?} round-trips exactly (bytes, order, sparseness)"
 		);
-	}
+	});
 	assert_eq!(store.get(var(b"absent")).expect("get"), None, "absent keys read as None");
 	assert_eq!(store.get(local(0, b"absent")).expect("get"), None, "absent locals read as None");
 	assert_eq!(store.get(Key::Scope(5)).expect("get"), None, "absent scopes read as None");
@@ -402,7 +402,7 @@ fn put_rejects_a_record_of_another_table(store: &mut dyn StateStore) {
 		(Key::ZshOpt(ZshOpt::Errexit), Record::Opt(true)),
 		(Key::ZshAlias { suffix: true, name: BStr::new("txt") }, Record::Opt(true)),
 	];
-	for (key, rec) in cases {
+	IntoIterator::into_iter(cases).for_each(|(key, rec)| {
 		let what = format!("Put({key:?}, {rec:?})");
 		let table = key.table();
 		let res = store.apply(Change::Put(key, rec));
@@ -411,7 +411,7 @@ fn put_rejects_a_record_of_another_table(store: &mut dyn StateStore) {
 			"{what} is a shape error of table {table}, got {res:?}"
 		);
 		assert_eq!(read(store, key), None, "the rejected {what} stored nothing");
-	}
+	});
 }
 
 /// `SetScalar` replaces an existing scalar's value (any bytes, empty too)
@@ -442,9 +442,9 @@ fn set_elem_keeps_indices_sorted_and_assoc_keys_in_order(store: &mut dyn StateSt
 	let a = VarValue::Indexed(vec![(0, bytes(b"a")), (10, bytes(b"k"))].into());
 	apply(store, Change::Put(var(b"a"), var_rec(attrs, a)));
 	let elems: [(i64, &[u8]); 4] = [(10, b"K"), (5, b"f"), (-2, b"neg"), (i64::MAX, b"\xffmax")];
-	for (i, v) in elems {
+	IntoIterator::into_iter(elems).for_each(|(i, v)| {
 		apply(store, Change::SetElem(var(b"a"), Elem::Index(i), BStr::new(v)));
-	}
+	});
 	let want = VarValue::Indexed(
 		vec![
 			(-2, bytes(b"neg")),
@@ -459,9 +459,9 @@ fn set_elem_keeps_indices_sorted_and_assoc_keys_in_order(store: &mut dyn StateSt
 	let m = VarValue::Assoc(vec![(bytes(b"z"), bytes(b"1")), (bytes(b"a"), bytes(b"2"))].into());
 	apply(store, Change::Put(var(b"m"), var_rec(Attrs::ASSOC, m)));
 	let elems: [(&[u8], &[u8]); 3] = [(b"a", b"A"), (b"\xff", b"new"), (b"b", b"b")];
-	for (k, v) in elems {
+	IntoIterator::into_iter(elems).for_each(|(k, v)| {
 		apply(store, Change::SetElem(var(b"m"), Elem::Key(BStr::new(k)), BStr::new(v)));
-	}
+	});
 	let want = VarValue::Assoc(
 		vec![
 			(bytes(b"z"), bytes(b"1")),
@@ -492,18 +492,18 @@ fn append_changes_keep_attributes_and_order(store: &mut dyn StateStore) {
 	assert_eq!(read(store, local(0, b"s")), Some(str_var(b"local+", attrs)));
 	let indexed = VarValue::Indexed(vec![(2, bytes(b"x")), (9, bytes(b"z"))].into());
 	apply(store, Change::Put(var(b"a"), var_rec(Attrs::INDEXED, indexed)));
-	for (i, v) in [(9, "Z"), (5, "m"), (12, ""), (2, "")] {
+	IntoIterator::into_iter([(9, "Z"), (5, "m"), (12, ""), (2, "")]).for_each(|(i, v)| {
 		apply(store, Change::AppendElem(var(b"a"), Elem::Index(i), BStr::new(v)));
-	}
+	});
 	let want = VarValue::Indexed(
 		vec![(2, bytes(b"x")), (5, bytes(b"m")), (9, bytes(b"zZ")), (12, bytes(b""))].into(),
 	);
 	assert_eq!(read(store, var(b"a")), Some(var_rec(Attrs::INDEXED, want)));
 	let assoc = VarValue::Assoc(vec![(bytes(b"z"), bytes(b"1")), (bytes(b"a"), bytes(b"2"))].into());
 	apply(store, Change::Put(var(b"m"), var_rec(Attrs::ASSOC, assoc)));
-	for (k, v) in [("a", "+"), ("b", "3"), ("z", "")] {
+	IntoIterator::into_iter([("a", "+"), ("b", "3"), ("z", "")]).for_each(|(k, v)| {
 		apply(store, Change::AppendElem(var(b"m"), Elem::Key(BStr::new(k)), BStr::new(v)));
-	}
+	});
 	let want = VarValue::Assoc(
 		vec![(bytes(b"z"), bytes(b"1")), (bytes(b"a"), bytes(b"2+")), (bytes(b"b"), bytes(b"3"))]
 			.into(),
@@ -555,11 +555,11 @@ fn insert_elem_places_a_new_key(store: &mut dyn StateStore) {
 			.collect(),
 	);
 	apply(store, Change::Put(var(b"m"), var_rec(Attrs::ASSOC, m)));
-	for new in ["q", "e", "k9"] {
+	IntoIterator::into_iter(["q", "e", "k9"]).for_each(|new| {
 		apply(store, Change::InsertElem(var(b"m"), BUCKETS, BStr::new(new), BStr::new("9")));
 		let at = keys.partition_point(|k| bucket(k) < bucket(new));
 		keys.insert(at, new);
-	}
+	});
 	apply(store, Change::InsertElem(var(b"m"), BUCKETS, BStr::new("a"), BStr::new("3")));
 	let want = VarValue::Assoc(
 		keys
@@ -628,7 +628,7 @@ fn fine_grained_changes_reject_the_wrong_shape(store: &mut dyn StateStore) {
 		Change::DelElem(var(b"a"), assoc_key),
 		Change::DelElem(var(b"m"), Elem::Index(0)),
 	];
-	for change in cases {
+	IntoIterator::into_iter(cases).for_each(|change| {
 		let what = format!("{change:?}");
 		let table = match change {
 			Change::Put(key, _)
@@ -645,7 +645,7 @@ fn fine_grained_changes_reject_the_wrong_shape(store: &mut dyn StateStore) {
 			matches!(res, Err(StoreError::Shape { table: found }) if found == table),
 			"{what} is a shape error of table {table}, got {res:?}"
 		);
-	}
+	});
 	assert_eq!(read(store, var(b"s")), Some(scalar), "rejected changes leave the scalar");
 	assert_eq!(read(store, var(b"a")), Some(indexed), "rejected changes leave the indexed array");
 	assert_eq!(read(store, var(b"m")), Some(assoc), "rejected changes leave the assoc array");
@@ -710,7 +710,7 @@ const TABLES: [Table; 14] = [
 fn scan_visits_each_table_alone(store: &mut dyn StateStore) {
 	let samples = samples();
 	put_samples(store, &samples);
-	for table in TABLES {
+	IntoIterator::into_iter(TABLES).for_each(|table| {
 		let mut seen = Vec::new();
 		store
 			.scan(table, &mut |k, r| {
@@ -727,7 +727,7 @@ fn scan_visits_each_table_alone(store: &mut dyn StateStore) {
 		want.sort_by(|x, y| x.0.cmp(&y.0));
 		assert!(!want.is_empty(), "the samples cover table {table}");
 		assert_eq!(seen, want, "a scan of {table} visits exactly its records");
-	}
+	});
 }
 
 /// zsh options put, read, scan and delete like any keyed record, and a
@@ -826,9 +826,9 @@ fn copies_hold_the_same_records<S: StateStore>(store: &mut S, copy: &mut impl Fn
 	let unit = BlobSlot::Unit(UnitId([2; 32]));
 	store.put_blob(unit, b"\xffunit\x00").expect("put_blob");
 	let mut dup = copy(&*store);
-	for (k, r) in &samples {
+	IntoIterator::into_iter(&samples).for_each(|(k, r)| {
 		assert_eq!(dup.get(k.as_key()).expect("get"), Some(r), "the copy holds {k:?} exactly");
-	}
+	});
 	assert_eq!(dup.get_blob(unit).expect("get_blob").as_deref(), Some(&b"\xffunit\x00"[..]));
 	apply(&mut dup, Change::SetScalar(var(b"empty"), BStr::new("changed")));
 	apply(&mut dup, Change::Del(Key::Scope(1)));
@@ -854,12 +854,15 @@ fn create<S: StateStore>(host: &mut FakeHost, store: &mut S) -> Shell {
 /// Run `src` to completion with the default budget; its status.
 fn run<S: StateStore>(shell: &mut Shell, host: &mut FakeHost, store: &mut S, src: &str) -> i32 {
 	let id = shell.submit(Script::command(src.as_bytes()));
-	for _ in 0..MAX_STEPS {
+	if let std::ops::ControlFlow::Break(value) = (0..MAX_STEPS).try_for_each(|_| {
 		match advance(shell, host, &mut *store, id, Budget::default()) {
-			Stop::Done(status) => return status,
+			Stop::Done(status) => return std::ops::ControlFlow::Break(status),
 			Stop::Yield => {},
 			other => panic!("`{src}`: unexpected {other:?}"),
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	panic!("`{src}` did not finish");
 }
@@ -935,12 +938,15 @@ fn each_op<S: StateStore>(
 	observe: &mut dyn FnMut(&mut S, bool),
 ) -> i32 {
 	let run = shell.submit(Script::command(src.as_bytes()));
-	for _ in 0..MAX_STEPS {
+	if let std::ops::ControlFlow::Break(value) = (0..MAX_STEPS).try_for_each(|_| {
 		let done = one_op(shell, host, store, run, &mut |s: &mut S| observe(s, true));
 		observe(&mut *store, false);
 		if let Some(status) = done {
-			return status;
+			return std::ops::ControlFlow::Break(status);
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	panic!("`{src}` did not finish in {MAX_STEPS} ops");
 }
@@ -954,10 +960,13 @@ fn finish<S: StateStore>(
 	max_ops: u32,
 	what: &str,
 ) -> i32 {
-	for _ in 0..max_ops {
+	if let std::ops::ControlFlow::Break(value) = (0..max_ops).try_for_each(|_| {
 		if let Some(status) = one_op(shell, host, store, run, &mut |_| {}) {
-			return status;
+			return std::ops::ControlFlow::Break(status);
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	panic!("{what}: not finished within {max_ops} ops");
 }
@@ -1093,9 +1102,9 @@ fn a_local_is_visible_while_its_function_runs<S: StateStore>(store: &mut S) {
 /// the op that made them, one change at a time.
 fn cd_set_o_and_alias_are_visible_after_each_op<S: StateStore>(store: &mut S) {
 	let mut host = FakeHost::new();
-	for d in ["/one", "/two", "/three"] {
+	IntoIterator::into_iter(["/one", "/two", "/three"]).for_each(|d| {
 		host.fs.add_dir(d);
-	}
+	});
 	let mut shell = create(&mut host, store);
 	let cwd = distinct_values(
 		&mut shell,
@@ -1187,10 +1196,10 @@ fn a_host_write_ends_a_running_loop_at_its_next_test<S: StateStore>(
 	let mut shell = create(&mut host, store);
 	let src = "x=go; n=0; while [ \"$x\" != stop ]; do n=$((n+1)); done; echo \"$x $n\"";
 	let run = shell.submit(Script::command(src.as_bytes()));
-	for _ in 0..200 {
+	(0..200).for_each(|_| {
 		let done = one_op(&mut shell, &mut host, store, run, &mut |_| {});
 		assert_eq!(done, None, "the loop runs until the host stops it");
-	}
+	});
 	let n0 = read_number(store, b"n");
 	assert!(n0 >= 3, "the loop ran before the host write ({n0} iterations)");
 	apply(store, Change::Put(var(b"x"), str_var(b"stop", Attrs::NONE)));
@@ -1214,10 +1223,10 @@ fn a_host_option_write_reaches_the_next_glob<S: StateStore>(
 	let src = "n=0; set -- /dir/*; while [ \"$1\" != '/dir/*' ]; do n=$((n+1)); set -- /dir/*; \
 	           done; echo \"$1 $n\"";
 	let run = shell.submit(Script::command(src.as_bytes()));
-	for _ in 0..200 {
+	(0..200).for_each(|_| {
 		let done = one_op(&mut shell, &mut host, store, run, &mut |_| {});
 		assert_eq!(done, None, "the glob matches until the host sets noglob");
-	}
+	});
 	let n0 = read_number(store, b"n");
 	assert!(n0 >= 3, "the loop ran before the host write ({n0} iterations)");
 	apply(store, Change::Put(Key::Opt(OptId::Noglob), Record::Opt(true)));
@@ -1298,7 +1307,7 @@ fn a_copy_between_commands_restores_in_a_fresh_shell<S: StateStore>(
 	let mut shell_a = create(&mut host_a, &mut store_a);
 	let mut original = Vec::with_capacity(SESSION.len());
 	let mut resumed = Vec::with_capacity(SESSION.len() + 1);
-	for k in 0..=SESSION.len() {
+	(0..=SESSION.len()).for_each(|k| {
 		let mut store_b = copy(&store_a);
 		assert!(
 			store_b
@@ -1317,27 +1326,30 @@ fn a_copy_between_commands_restores_in_a_fresh_shell<S: StateStore>(
 		.expect("restore");
 		assert!(report.lost.is_empty(), "split {k}: nothing is lost, got {:?}", report.lost);
 		let mut ran = Vec::with_capacity(SESSION.len() - k);
-		for src in &SESSION[k..] {
+		IntoIterator::into_iter(&SESSION[k..]).for_each(|src| {
 			ran.push(run_settled(&mut shell_b, &mut host_b, &mut store_b, src));
-		}
+		});
 		drop(shell_b);
 		host_b.assert_released();
 		resumed.push(ran);
 		if let Some(src) = SESSION.get(k) {
 			original.push(run_settled(&mut shell_a, &mut host_a, &mut store_a, src));
 		}
-	}
-	for (k, ran) in resumed.iter().enumerate() {
-		for (i, (b, a)) in ran.iter().zip(&original[k..]).enumerate() {
-			assert_eq!(
-				b,
-				a,
-				"split at {k}: command {} (`{}`) differs on the restored shell",
-				k + i,
-				SESSION[k + i]
-			);
-		}
-	}
+	});
+	resumed.iter().enumerate().for_each(|(k, ran)| {
+		ran.iter()
+			.zip(&original[k..])
+			.enumerate()
+			.for_each(|(i, (b, a))| {
+				assert_eq!(
+					b,
+					a,
+					"split at {k}: command {} (`{}`) differs on the restored shell",
+					k + i,
+					SESSION[k + i]
+				);
+			});
+	});
 	host_a.assert_no_leaks(&mut shell_a, &mut store_a);
 }
 
@@ -1486,10 +1498,10 @@ fn a_host_zsh_option_write_reaches_the_next_split<S: StateStore>(
 	let src =
 		"x='a b'; n=0; set -- $x; while [ $# = 1 ]; do n=$((n+1)); set -- $x; done; echo \"$# $n\"";
 	let run = shell.submit(Script::command(src.as_bytes()));
-	for _ in 0..200 {
+	(0..200).for_each(|_| {
 		let done = one_op(&mut shell, &mut host, store, run, &mut |_| {});
 		assert_eq!(done, None, "$x stays one word until the host sets shwordsplit");
-	}
+	});
 	let n0 = read_number(store, b"n");
 	assert!(n0 >= 3, "the loop ran before the host write ({n0} iterations)");
 	apply(store, Change::Put(Key::ZshOpt(ZshOpt::Shwordsplit), Record::Opt(true)));

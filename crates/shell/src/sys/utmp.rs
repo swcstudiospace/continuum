@@ -55,10 +55,10 @@ pub fn logins() -> io::Result<Logins> {
 	// before the next `getutxent` call replaces it.
 	unsafe {
 		libc::setutxent();
-		loop {
+		omp_continuum::unfold(|| {
 			let u = libc::getutxent();
 			if u.is_null() {
-				break;
+				return Some(());
 			}
 			let u = &*u;
 			if u.ut_type == libc::USER_PROCESS {
@@ -73,7 +73,8 @@ pub fn logins() -> io::Result<Logins> {
 					time: i64::from(u.ut_tv.tv_sec),
 				});
 			}
-		}
+			None
+		});
 		libc::endutxent();
 	}
 	Ok(Logins { mtime, entries })

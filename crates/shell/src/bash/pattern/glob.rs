@@ -12,21 +12,29 @@ use crate::bash::pattern::strmatch::patscan;
 pub fn glob_pattern_p(pat: &[u8]) -> bool {
 	let mut open = false;
 	let mut i = 0;
-	while let Some(&c) = pat.get(i) {
-		i += 1;
-		match c {
-			b'?' | b'*' => return true,
-			b'[' => open = true,
-			b']' if open => return true,
-			b'+' | b'@' | b'!' if pat.get(i) == Some(&b'(') => return true,
-			b'\\' => {
-				if i == pat.len() {
-					return false;
-				}
-				i += 1;
-			},
-			_ => {},
-		}
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match pat.get(i) {
+		Some(&c) => {
+			i += 1;
+			match c {
+				b'?' | b'*' => return Some(std::ops::ControlFlow::Break(true)),
+				b'[' => open = true,
+				b']' if open => return Some(std::ops::ControlFlow::Break(true)),
+				b'+' | b'@' | b'!' if pat.get(i) == Some(&b'(') => {
+					return Some(std::ops::ControlFlow::Break(true));
+				},
+				b'\\' => {
+					if i == pat.len() {
+						return Some(std::ops::ControlFlow::Break(false));
+					}
+					i += 1;
+				},
+				_ => {},
+			}
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	false
 }
@@ -42,20 +50,24 @@ pub const fn extglob_pattern_p(pat: &[u8]) -> bool {
 pub fn dirscan(pat: &[u8]) -> Option<usize> {
 	let mut dir = None;
 	let mut p = 0;
-	while p < pat.len() {
+	omp_continuum::unfold(|| {
+		if p >= pat.len() {
+			return Some(());
+		}
 		if extglob_pattern_p(&pat[p..]) {
 			if let Some(pe) = patscan(pat, p + 2, pat.len() - 1, false) {
 				if pe >= pat.len() {
-					break;
+					return Some(());
 				}
 				p = pe;
-				continue;
+				return None;
 			}
 		} else if pat[p] == b'/' {
 			dir = Some(p);
 		}
 		p += 1;
-	}
+		None
+	});
 	dir
 }
 
@@ -107,21 +119,28 @@ fn extglob_skipname(pat: &[u8], name: &[u8], opts: SkipOpts) -> bool {
 	}
 	let mut pp = 2;
 	let mut skip = true;
-	while let Some(t) = patscan(pat, pp, pe, true) {
-		// A nested group keeps the rest of the pattern, as bash does.
-		let sub = if extglob_pattern_p(&pat[pp..]) && pat[t - 1] == b')' {
-			&pat[pp..]
-		} else {
-			&pat[pp..t - 1]
-		};
-		skip = skipname(sub, name, opts);
-		if !skip {
-			return false;
-		}
-		pp = t;
-		if pp == pe {
-			break;
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		omp_continuum::unfold(|| match patscan(pat, pp, pe, true) {
+			Some(t) => {
+				// A nested group keeps the rest of the pattern, as bash does.
+				let sub = if extglob_pattern_p(&pat[pp..]) && pat[t - 1] == b')' {
+					&pat[pp..]
+				} else {
+					&pat[pp..t - 1]
+				};
+				skip = skipname(sub, name, opts);
+				if !skip {
+					return Some(std::ops::ControlFlow::Break(false));
+				}
+				pp = t;
+				if pp == pe {
+					return Some(std::ops::ControlFlow::Continue(()));
+				}
+				None
+			},
+			_ => Some(std::ops::ControlFlow::Continue(())),
+		}) {
+		return value;
 	}
 	if pp == se {
 		return skip;

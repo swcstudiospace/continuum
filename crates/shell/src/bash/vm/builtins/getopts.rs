@@ -263,9 +263,9 @@ fn atoi(text: &[u8]) -> i64 {
 		_ => (false, t),
 	};
 	let mut v: i64 = 0;
-	for &c in digits.iter().take_while(|c| c.is_ascii_digit()) {
+	IntoIterator::into_iter(digits.iter().take_while(|c| c.is_ascii_digit())).for_each(|&c| {
 		v = v.wrapping_mul(10).wrapping_add(i64::from(c - b'0'));
-	}
+	});
 	if neg { v.wrapping_neg() } else { v }
 }
 

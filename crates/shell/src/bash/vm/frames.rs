@@ -518,14 +518,14 @@ impl Shell {
 			.iter()
 			.map(|p| p.image.as_ref().map(|image| image.diff(&base)))
 			.collect();
-		for diff in diffs.iter().flatten() {
-			for rec in diff.records() {
+		IntoIterator::into_iter(diffs.iter().flatten()).for_each(|diff| {
+			IntoIterator::into_iter(diff.records()).for_each(|rec| {
 				if let Record::Func { unit, .. } = rec {
 					funcs.push(*unit);
 				}
-			}
-		}
-		for id in funcs {
+			});
+		});
+		IntoIterator::into_iter(funcs).try_for_each(|id| -> Result<(), ExtError> {
 			if !self.k.written.contains(&id)
 				&& let Some(unit) = self.k.engine.cached(&id)
 			{
@@ -534,109 +534,116 @@ impl Shell {
 				self.k.note_written(id);
 				report.units_written += 1;
 			}
-		}
+			Ok(())
+		})?;
 		let mut procs = Vec::with_capacity(self.procs.len());
 		let mut runs = Vec::new();
 		let mut fds = FdImager::default();
-		for (p, diff) in self.procs.iter_mut().zip(&mut diffs) {
-			let mut frames = Vec::with_capacity(p.frames.len());
-			for f in &mut p.frames {
-				if let Some(unit) = &f.unit
-					&& self.k.note_written(unit.id)
-				{
-					let bytes = postcard::to_stdvec(&**unit).map_err(ExtError::Encode)?;
-					cx.store.put_blob(BlobSlot::Unit(unit.id), &bytes)?;
-					report.units_written += 1;
-				}
-				let scratch = f
-					.scratch
-					.as_mut()
-					.map(|sc| scratch_image(sc, p.vpid, &mut report, &mut fds));
-				frames.push(FrameImage {
-					unit: f.unit.as_ref().map(|u| u.id),
-					pc: f.pc,
-					kind: f.kind.clone(),
-					loops: f.loops.clone(),
-					enters: f.enters.clone(),
-					cases: f.cases.clone(),
-					times: f.times.clone(),
-					redirs: f.redirs.iter().map(|r| saved_image(r, &mut fds)).collect(),
-					scratch,
-					line_shift: f.line_shift,
-					debug_pc: f.debug_pc,
-					debug_trap_local: f.debug_trap_local,
-					err_trap_local: f.err_trap_local,
-					return_trap_local: f.return_trap_local,
-					trace_local: f.trace_local,
-					debug_errexit: f.debug_errexit,
-					err_reported: f.err_reported,
-					ignore_errexit: f.ignore_errexit,
-					subshell_line: f.subshell_line,
-					getopts: f.getopts.as_deref().cloned().unwrap_or_default(),
-				});
-			}
-			for (fd, h) in p.fds.iter() {
-				if h.origin() == FdOrigin::Host
-					&& let Some(kind) = h.kind()
-				{
-					report.lost.push(Lost::Fd { vpid: p.vpid, fd, kind });
-				}
-			}
-			let slots = p
-				.fds
-				.slots()
-				.iter()
-				.map(|s| s.as_ref().map(|h| fds.fd(h)))
-				.collect();
-			runs.extend(p.runs.iter().map(|r| r.id));
-			let command = match &p.command {
-				Some((unit, node)) => {
-					if self.k.note_written(unit.id) {
+		self
+			.procs
+			.iter_mut()
+			.zip(&mut diffs)
+			.try_for_each(|(p, diff)| -> Result<(), ExtError> {
+				let mut frames = Vec::with_capacity(p.frames.len());
+				IntoIterator::into_iter(&mut p.frames).try_for_each(|f| -> Result<(), ExtError> {
+					if let Some(unit) = &f.unit
+						&& self.k.note_written(unit.id)
+					{
 						let bytes = postcard::to_stdvec(&**unit).map_err(ExtError::Encode)?;
 						cx.store.put_blob(BlobSlot::Unit(unit.id), &bytes)?;
 						report.units_written += 1;
 					}
-					Some((unit.id, *node))
-				},
-				None => None,
-			};
-			let fields = diff.take().map(|image| Fields {
-				scopes: p.scopes.clone(),
-				cwd: p.cwd.clone(),
-				status: p.status,
-				pipestatus: p.pipestatus.clone(),
-				image,
-				jobs: p.jobs.clone(),
-				last_bg: p.last_bg,
-				getopts: p.getopts.clone(),
-				rlimits: p.rlimits.clone(),
-			});
-			procs.push(ProcImage {
-				vpid: p.vpid,
-				parent: p.parent,
-				runs: p.runs.iter().map(run_image).collect(),
-				frames,
-				fds: slots,
-				fields,
-				out: p.out.iter().cloned().collect(),
-				pending_traps: p.pending_traps,
-				stopped: p.stopped,
-				transient: p.transient,
-				exit_trap_run: p.exit_trap_run,
-				procsubs: p.procsubs.clone(),
-				coprocs: p.coprocs.clone(),
-				restore_opts: p.restore_opts.clone(),
-				trace_base: p.trace_base,
-				subshell: p.subshell,
-				command,
-				calls: p.calls.clone(),
-				own_traps: p.own_traps,
-				mode: p.mode,
-				zsh: p.zsh.clone(),
-				lineage: *p.lineage,
-				blocked: p.blocked.as_ref().map(|b| (b.key.clone(), b.at)),
-			});
-		}
+					let scratch = f
+						.scratch
+						.as_mut()
+						.map(|sc| scratch_image(sc, p.vpid, &mut report, &mut fds));
+					frames.push(FrameImage {
+						unit: f.unit.as_ref().map(|u| u.id),
+						pc: f.pc,
+						kind: f.kind.clone(),
+						loops: f.loops.clone(),
+						enters: f.enters.clone(),
+						cases: f.cases.clone(),
+						times: f.times.clone(),
+						redirs: f.redirs.iter().map(|r| saved_image(r, &mut fds)).collect(),
+						scratch,
+						line_shift: f.line_shift,
+						debug_pc: f.debug_pc,
+						debug_trap_local: f.debug_trap_local,
+						err_trap_local: f.err_trap_local,
+						return_trap_local: f.return_trap_local,
+						trace_local: f.trace_local,
+						debug_errexit: f.debug_errexit,
+						err_reported: f.err_reported,
+						ignore_errexit: f.ignore_errexit,
+						subshell_line: f.subshell_line,
+						getopts: f.getopts.as_deref().cloned().unwrap_or_default(),
+					});
+					Ok(())
+				})?;
+				p.fds.iter().for_each(|(fd, h)| {
+					if h.origin() == FdOrigin::Host
+						&& let Some(kind) = h.kind()
+					{
+						report.lost.push(Lost::Fd { vpid: p.vpid, fd, kind });
+					}
+				});
+				let slots = p
+					.fds
+					.slots()
+					.iter()
+					.map(|s| s.as_ref().map(|h| fds.fd(h)))
+					.collect();
+				runs.extend(p.runs.iter().map(|r| r.id));
+				let command = match &p.command {
+					Some((unit, node)) => {
+						if self.k.note_written(unit.id) {
+							let bytes = postcard::to_stdvec(&**unit).map_err(ExtError::Encode)?;
+							cx.store.put_blob(BlobSlot::Unit(unit.id), &bytes)?;
+							report.units_written += 1;
+						}
+						Some((unit.id, *node))
+					},
+					None => None,
+				};
+				let fields = diff.take().map(|image| Fields {
+					scopes: p.scopes.clone(),
+					cwd: p.cwd.clone(),
+					status: p.status,
+					pipestatus: p.pipestatus.clone(),
+					image,
+					jobs: p.jobs.clone(),
+					last_bg: p.last_bg,
+					getopts: p.getopts.clone(),
+					rlimits: p.rlimits.clone(),
+				});
+				procs.push(ProcImage {
+					vpid: p.vpid,
+					parent: p.parent,
+					runs: p.runs.iter().map(run_image).collect(),
+					frames,
+					fds: slots,
+					fields,
+					out: p.out.iter().cloned().collect(),
+					pending_traps: p.pending_traps,
+					stopped: p.stopped,
+					transient: p.transient,
+					exit_trap_run: p.exit_trap_run,
+					procsubs: p.procsubs.clone(),
+					coprocs: p.coprocs.clone(),
+					restore_opts: p.restore_opts.clone(),
+					trace_base: p.trace_base,
+					subshell: p.subshell,
+					command,
+					calls: p.calls.clone(),
+					own_traps: p.own_traps,
+					mode: p.mode,
+					zsh: p.zsh.clone(),
+					lineage: *p.lineage,
+					blocked: p.blocked.as_ref().map(|b| (b.key.clone(), b.at)),
+				});
+				Ok(())
+			})?;
 		let k = &self.k;
 		let header = Header {
 			magic: MAGIC,
@@ -744,10 +751,10 @@ impl Shell {
 			let (header, body) =
 				postcard::take_from_bytes::<Header>(&bytes).map_err(RestoreError::Corrupt)?;
 			if opts.drop_frames {
-				for &run in &header.runs {
+				IntoIterator::into_iter(&header.runs).for_each(|&run| {
 					shell.k.done.push_back((run, 255));
 					shell.k.next_run = shell.k.next_run.max(run.0 + 1);
-				}
+				});
 				report.abandoned = header.runs;
 			} else {
 				check(&header).map_err(|why| RestoreError::Incompatible { why })?;
@@ -824,243 +831,260 @@ impl Shell {
 		// it changed from it.
 		let base = cx.store.snapshot()?;
 		let mut procs = Vec::with_capacity(img.procs.len());
-		for p in img.procs {
-			let vpid = p.vpid;
-			let mut fds = FdTable::default();
-			for (fd, obj) in p.fds.into_iter().enumerate() {
-				if let Some(obj) = obj {
-					if let Some(kind) = objs.host_kind(obj) {
-						report.lost.push(Lost::Fd { vpid, fd: fd as i32, kind });
-					}
-					fds.set(fd as i32, Some(objs.fd(cx.host, obj)));
-				}
-			}
-			let mut vp = if let Some(f) = p.fields {
-				let image = crate::bash::Image::patched(base.clone(), f.image);
-				let mut vp = Vproc::new(vpid, p.parent, fds, f.cwd, Some(image), p.transient);
-				vp.scopes = f.scopes;
-				vp.status = f.status;
-				vp.pipestatus = f.pipestatus;
-				vp.jobs = f.jobs;
-				vp.last_bg = f.last_bg;
-				vp.getopts = f.getopts;
-				vp.rlimits = f.rlimits;
-				vp
-			} else {
-				let mut vp = Vproc::new(vpid, p.parent, fds, loaded.cwd.clone(), None, p.transient);
-				vp.status = loaded.status;
-				vp.pipestatus.clone_from(&loaded.pipestatus);
-				vp.jobs.clone_from(&loaded.jobs);
-				vp.last_bg = loaded.last_bg;
-				vp.getopts.clone_from(&loaded.getopts);
-				vp.rlimits.clone_from(&loaded.rlimits);
-				vp
-			};
-			vp.out = p.out.into();
-			vp.pending_traps = p.pending_traps;
-			vp.stopped = p.stopped;
-			vp.exit_trap_run = p.exit_trap_run;
-			vp.procsubs = p.procsubs;
-			vp.coprocs = p.coprocs;
-			vp.restore_opts = p.restore_opts;
-			vp.trace_base = p.trace_base;
-			vp.subshell = p.subshell;
-			vp.calls = p.calls;
-			vp.own_traps = p.own_traps;
-			vp.mode = p.mode;
-			vp.zsh = p.zsh;
-			vp.lineage.set(p.lineage, crate::bash::RunId(0));
-			if let Some((id, node)) = p.command {
-				let unit = load_unit(
-					engine,
-					cx.store,
-					id,
-					k.mask.contains(crate::bash::event::EventKind::UnitCompiled),
-				)?;
-				k.note_written(unit.id);
-				vp.command = Some((unit, node));
-			}
-			// Waits on engine objects whose wake-ups were restored (child
-			// vprocs, jobs, in-memory pipes) keep their mark, so scheduling
-			// matches the plain run. Every other source (externals,
-			// callouts, tasks, fs, host files) was dropped or replaced by
-			// the restore: an `at` the count never holds retries it once.
-			let blocked = p.blocked.map(|(key, at)| {
-				let exact = match &key {
-					WaitKey::Proc(_) | WaitKey::Job(_) => true,
-					WaitKey::Read { fd } | WaitKey::Write { fd } => vp
-						.fds
-						.get(*fd)
-						.is_some_and(|h| h.with_mem(|_| ()).is_some()),
-					_ => false,
-				};
-				super::proc::Blocked { key, at: if exact { at } else { u64::MAX } }
-			});
-			vp.blocked = blocked;
-			for r in p.runs {
-				vp.runs.push_back(Run {
-					id:                r.id,
-					tag:               r.tag,
-					src:               Arc::from(r.src.as_slice()),
-					chain:             r.chain,
-					mode:              r.mode,
-					restore_mode:      r.restore_mode,
-					explicit_mode:     r.explicit_mode,
-					lossy:             r.lossy,
-					args:              r.args,
-					cwd:               r.cwd,
-					env:               r.env,
-					started:           r.started,
-					exit_trap_started: r.exit_trap_started,
-				});
-			}
-			report.runs += vp.runs.len() as u32;
-			for f in p.frames {
-				let unit = match f.unit {
-					Some(id) => {
-						let unit = load_unit(
-							engine,
-							cx.store,
-							id,
-							k.mask.contains(crate::bash::event::EventKind::UnitCompiled),
-						)?;
-						k.note_written(unit.id);
-						let in_range = |pc: u32| (pc as usize) < unit.ops.len();
-						if !in_range(f.pc)
-							|| !f.loops.iter().all(|l| in_range(l.exit) && in_range(l.cont))
-						{
-							return Err(RestoreError::InvalidUnit { unit: id });
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+			IntoIterator::into_iter(img.procs),
+			|p| -> Result<std::ops::ControlFlow<_>, RestoreError> {
+				let vpid = p.vpid;
+				let mut fds = FdTable::default();
+				p.fds.into_iter().enumerate().for_each(|(fd, obj)| {
+					if let Some(obj) = obj {
+						if let Some(kind) = objs.host_kind(obj) {
+							report.lost.push(Lost::Fd { vpid, fd: fd as i32, kind });
 						}
-						Some(unit)
-					},
-					None => None,
+						fds.set(fd as i32, Some(objs.fd(cx.host, obj)));
+					}
+				});
+				let mut vp = if let Some(f) = p.fields {
+					let image = crate::bash::Image::patched(base.clone(), f.image);
+					let mut vp = Vproc::new(vpid, p.parent, fds, f.cwd, Some(image), p.transient);
+					vp.scopes = f.scopes;
+					vp.status = f.status;
+					vp.pipestatus = f.pipestatus;
+					vp.jobs = f.jobs;
+					vp.last_bg = f.last_bg;
+					vp.getopts = f.getopts;
+					vp.rlimits = f.rlimits;
+					vp
+				} else {
+					let mut vp = Vproc::new(vpid, p.parent, fds, loaded.cwd.clone(), None, p.transient);
+					vp.status = loaded.status;
+					vp.pipestatus.clone_from(&loaded.pipestatus);
+					vp.jobs.clone_from(&loaded.jobs);
+					vp.last_bg = loaded.last_bg;
+					vp.getopts.clone_from(&loaded.getopts);
+					vp.rlimits.clone_from(&loaded.rlimits);
+					vp
 				};
-				let scratch = match f.scratch {
-					Some(img) => {
-						let mut live = Live::None;
-						let ext_live = img.ext_live;
-						let exec = img.exec.map(|mut state| {
-							match state.waiting {
-								Some(Awaited::Task(native)) => match state.checkpoint.take() {
-									Some(bytes) => match cx.host.restore_task(&native, &bytes) {
-										Ok(task) => {
-											live = Live::Task(task);
-											report.tasks_resumed += 1;
-										},
-										Err(_) => report.lost.push(Lost::Task { vpid, native }),
-									},
-									None => report.lost.push(Lost::Task { vpid, native }),
-								},
-								Some(Awaited::Ext { pid }) if ext_live => {
-									report.lost.push(Lost::Ext { vpid, pid });
-								},
-								Some(
-									Awaited::Ext { .. }
-									| Awaited::Call(_)
-									| Awaited::Frame
-									| Awaited::Jobs { .. }
-									| Awaited::AllJobs
-									| Awaited::AnyJob,
-								)
-								| None => {},
-							}
-							if state.stage == Stage::Lookup
-								&& state.target.as_ref().is_some_and(Target::is_path_search)
-							{
-								report.reissued_fs += 1;
-							}
-							state
-						});
-						let saved = objs.saved(cx.host, img.saved);
-						// I/O progress only where the image holds some
-						// (`Scratch::io`).
-						let io = if img.redir_done == 0
-							&& img.redir_target.is_none()
-							&& img.redir_more.is_empty()
-							&& img.probes.is_empty()
-							&& img.probing.is_none()
-							&& img.input.is_empty()
-							&& saved.is_empty()
-						{
-							None
-						} else {
-							Some(Box::new(ScratchIo {
-								redir: RedirProgress {
-									done:    img.redir_done,
-									target:  img.redir_target,
-									opening: None,
-								},
-								saved,
-								probes: img.probes,
-								probing: img.probing,
-								search: None,
-								input: img.input,
-								walk: None,
-								zsh: (!img.redir_more.is_empty()).then(|| {
-									Box::new(ScratchZsh { more: img.redir_more, ..ScratchZsh::default() })
-								}),
-							}))
-						};
-						Some(Box::new(Scratch {
-							logs: img.logs,
-							sub: img.sub.map(|s| match s {
-								SubImage::Fork { vpid, capture } => {
-									PendingSub::Fork { vpid, capture: objs.capture(capture) }
-								},
-								SubImage::NoFork { value, capture } => {
-									PendingSub::NoFork { capture: objs.capture(capture), value }
-								},
-								SubImage::Here { status } => PendingSub::Here { status },
-								SubImage::Math { status, slot } => PendingSub::Math {
-									status,
-									slot: match slot {
-										1 => super::proc::Slot::Redirs,
-										2 => super::proc::Slot::Assigns,
-										3 => super::proc::Slot::Builtin,
-										_ => super::proc::Slot::Words,
-									},
-								},
-							}),
-							exec: exec.map(Box::new),
-							io,
-							live,
-							children: img.children,
-							inline: img.inline,
-							..Scratch::default()
-						}))
-					},
-					None => None,
-				};
-				let redirs = f
-					.redirs
-					.into_iter()
-					.map(|r| objs.saved(cx.host, r))
-					.collect();
-				let mut frame = Frame::new(unit, f.pc, f.kind);
-				frame.loops = f.loops;
-				frame.enters = f.enters;
-				frame.cases = f.cases;
-				frame.times = f.times;
-				frame.redirs = redirs;
-				frame.scratch = scratch;
-				frame.line_shift = f.line_shift;
-				frame.debug_pc = f.debug_pc;
-				frame.debug_trap_local = f.debug_trap_local;
-				frame.err_trap_local = f.err_trap_local;
-				frame.return_trap_local = f.return_trap_local;
-				frame.trace_local = f.trace_local;
-				frame.debug_errexit = f.debug_errexit;
-				frame.err_reported = f.err_reported;
-				frame.ignore_errexit = f.ignore_errexit;
-				frame.subshell_line = f.subshell_line;
-				frame.getopts =
-					(f.getopts != super::proc::GetoptsState::default()).then(|| Box::new(f.getopts));
-				if matches!(frame.kind, FrameKind::Script { what: ScriptKind::Trap { .. }, .. }) {
-					vp.trap_frames += 1;
+				vp.out = p.out.into();
+				vp.pending_traps = p.pending_traps;
+				vp.stopped = p.stopped;
+				vp.exit_trap_run = p.exit_trap_run;
+				vp.procsubs = p.procsubs;
+				vp.coprocs = p.coprocs;
+				vp.restore_opts = p.restore_opts;
+				vp.trace_base = p.trace_base;
+				vp.subshell = p.subshell;
+				vp.calls = p.calls;
+				vp.own_traps = p.own_traps;
+				vp.mode = p.mode;
+				vp.zsh = p.zsh;
+				vp.lineage.set(p.lineage, crate::bash::RunId(0));
+				if let Some((id, node)) = p.command {
+					let unit = load_unit(
+						engine,
+						cx.store,
+						id,
+						k.mask.contains(crate::bash::event::EventKind::UnitCompiled),
+					)?;
+					k.note_written(unit.id);
+					vp.command = Some((unit, node));
 				}
-				vp.frames.push(frame);
-			}
-			procs.push(Box::new(vp));
+				// Waits on engine objects whose wake-ups were restored (child
+				// vprocs, jobs, in-memory pipes) keep their mark, so scheduling
+				// matches the plain run. Every other source (externals,
+				// callouts, tasks, fs, host files) was dropped or replaced by
+				// the restore: an `at` the count never holds retries it once.
+				let blocked = p.blocked.map(|(key, at)| {
+					let exact = match &key {
+						WaitKey::Proc(_) | WaitKey::Job(_) => true,
+						WaitKey::Read { fd } | WaitKey::Write { fd } => vp
+							.fds
+							.get(*fd)
+							.is_some_and(|h| h.with_mem(|_| ()).is_some()),
+						_ => false,
+					};
+					super::proc::Blocked { key, at: if exact { at } else { u64::MAX } }
+				});
+				vp.blocked = blocked;
+				IntoIterator::into_iter(p.runs).for_each(|r| {
+					vp.runs.push_back(Run {
+						id:                r.id,
+						tag:               r.tag,
+						src:               Arc::from(r.src.as_slice()),
+						chain:             r.chain,
+						mode:              r.mode,
+						restore_mode:      r.restore_mode,
+						explicit_mode:     r.explicit_mode,
+						lossy:             r.lossy,
+						args:              r.args,
+						cwd:               r.cwd,
+						env:               r.env,
+						started:           r.started,
+						exit_trap_started: r.exit_trap_started,
+					});
+				});
+				report.runs += vp.runs.len() as u32;
+				if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+					IntoIterator::into_iter(p.frames),
+					|f| -> Result<std::ops::ControlFlow<_>, RestoreError> {
+						let unit = match f.unit {
+							Some(id) => {
+								let unit = load_unit(
+									engine,
+									cx.store,
+									id,
+									k.mask.contains(crate::bash::event::EventKind::UnitCompiled),
+								)?;
+								k.note_written(unit.id);
+								let in_range = |pc: u32| (pc as usize) < unit.ops.len();
+								if !in_range(f.pc)
+									|| !f.loops.iter().all(|l| in_range(l.exit) && in_range(l.cont))
+								{
+									return Ok(std::ops::ControlFlow::Break(Err(
+										RestoreError::InvalidUnit { unit: id },
+									)));
+								}
+								Some(unit)
+							},
+							None => None,
+						};
+						let scratch = match f.scratch {
+							Some(img) => {
+								let mut live = Live::None;
+								let ext_live = img.ext_live;
+								let exec = img.exec.map(|mut state| {
+									match state.waiting {
+										Some(Awaited::Task(native)) => match state.checkpoint.take() {
+											Some(bytes) => match cx.host.restore_task(&native, &bytes) {
+												Ok(task) => {
+													live = Live::Task(task);
+													report.tasks_resumed += 1;
+												},
+												Err(_) => report.lost.push(Lost::Task { vpid, native }),
+											},
+											None => report.lost.push(Lost::Task { vpid, native }),
+										},
+										Some(Awaited::Ext { pid }) if ext_live => {
+											report.lost.push(Lost::Ext { vpid, pid });
+										},
+										Some(
+											Awaited::Ext { .. }
+											| Awaited::Call(_)
+											| Awaited::Frame
+											| Awaited::Jobs { .. }
+											| Awaited::AllJobs
+											| Awaited::AnyJob,
+										)
+										| None => {},
+									}
+									if state.stage == Stage::Lookup
+										&& state.target.as_ref().is_some_and(Target::is_path_search)
+									{
+										report.reissued_fs += 1;
+									}
+									state
+								});
+								let saved = objs.saved(cx.host, img.saved);
+								// I/O progress only where the image holds some
+								// (`Scratch::io`).
+								let io = if img.redir_done == 0
+									&& img.redir_target.is_none()
+									&& img.redir_more.is_empty()
+									&& img.probes.is_empty()
+									&& img.probing.is_none()
+									&& img.input.is_empty()
+									&& saved.is_empty()
+								{
+									None
+								} else {
+									Some(Box::new(ScratchIo {
+										redir: RedirProgress {
+											done:    img.redir_done,
+											target:  img.redir_target,
+											opening: None,
+										},
+										saved,
+										probes: img.probes,
+										probing: img.probing,
+										search: None,
+										input: img.input,
+										walk: None,
+										zsh: (!img.redir_more.is_empty()).then(|| {
+											Box::new(ScratchZsh {
+												more: img.redir_more,
+												..ScratchZsh::default()
+											})
+										}),
+									}))
+								};
+								Some(Box::new(Scratch {
+									logs: img.logs,
+									sub: img.sub.map(|s| match s {
+										SubImage::Fork { vpid, capture } => {
+											PendingSub::Fork { vpid, capture: objs.capture(capture) }
+										},
+										SubImage::NoFork { value, capture } => {
+											PendingSub::NoFork { capture: objs.capture(capture), value }
+										},
+										SubImage::Here { status } => PendingSub::Here { status },
+										SubImage::Math { status, slot } => PendingSub::Math {
+											status,
+											slot: match slot {
+												1 => super::proc::Slot::Redirs,
+												2 => super::proc::Slot::Assigns,
+												3 => super::proc::Slot::Builtin,
+												_ => super::proc::Slot::Words,
+											},
+										},
+									}),
+									exec: exec.map(Box::new),
+									io,
+									live,
+									children: img.children,
+									inline: img.inline,
+									..Scratch::default()
+								}))
+							},
+							None => None,
+						};
+						let redirs = f
+							.redirs
+							.into_iter()
+							.map(|r| objs.saved(cx.host, r))
+							.collect();
+						let mut frame = Frame::new(unit, f.pc, f.kind);
+						frame.loops = f.loops;
+						frame.enters = f.enters;
+						frame.cases = f.cases;
+						frame.times = f.times;
+						frame.redirs = redirs;
+						frame.scratch = scratch;
+						frame.line_shift = f.line_shift;
+						frame.debug_pc = f.debug_pc;
+						frame.debug_trap_local = f.debug_trap_local;
+						frame.err_trap_local = f.err_trap_local;
+						frame.return_trap_local = f.return_trap_local;
+						frame.trace_local = f.trace_local;
+						frame.debug_errexit = f.debug_errexit;
+						frame.err_reported = f.err_reported;
+						frame.ignore_errexit = f.ignore_errexit;
+						frame.subshell_line = f.subshell_line;
+						frame.getopts = (f.getopts != super::proc::GetoptsState::default())
+							.then(|| Box::new(f.getopts));
+						if matches!(frame.kind, FrameKind::Script { what: ScriptKind::Trap { .. }, .. }) {
+							vp.trap_frames += 1;
+						}
+						vp.frames.push(frame);
+						Ok(std::ops::ControlFlow::Continue(()))
+					},
+				)? {
+					return Ok(std::ops::ControlFlow::Break(value));
+				}
+				procs.push(Box::new(vp));
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			return value;
 		}
 		if procs.is_empty() {
 			self.procs.push(loaded);
@@ -1094,7 +1118,7 @@ impl Shell {
 			}
 		})?;
 		children.sort_unstable_by_key(|(vpid, ..)| *vpid);
-		for (vpid, parent, status) in children {
+		IntoIterator::into_iter(children).for_each(|(vpid, parent, status)| {
 			if parent != Some(root) {
 				self.k.root.write(cx.store, Change::Del(Key::Proc(vpid)));
 			} else if status.is_none() {
@@ -1102,7 +1126,7 @@ impl Shell {
 				if fork && let Some(job) = job {
 					job.origin = JobOrigin::Sibling;
 					self.k.root.write(cx.store, Change::Del(Key::Proc(vpid)));
-					continue;
+					return;
 				}
 				report.lost.push(Lost::Vproc { vpid });
 				self.k.proc_exited(cx.store, vpid, parent, 137);
@@ -1111,7 +1135,7 @@ impl Shell {
 					job.notified = false;
 				}
 			}
-		}
+		});
 		Ok(())
 	}
 }
@@ -1136,12 +1160,13 @@ fn reinstall_signal_traps(cx: &mut Cx<'_>) -> Result<(), RestoreError> {
 			traps.push((sig, action.clone()));
 		}
 	})?;
-	for (sig, action) in traps {
+	IntoIterator::into_iter(traps).try_for_each(|(sig, action)| -> Result<(), RestoreError> {
 		// `Ok(false)`: ignored on entry, which the trap table already says.
 		cx.host
 			.set_signal_trap(sig, Some(BStr::new(&action)))
 			.map_err(|source| RestoreError::SignalSetup { sig, source })?;
-	}
+		Ok(())
+	})?;
 	Ok(())
 }
 

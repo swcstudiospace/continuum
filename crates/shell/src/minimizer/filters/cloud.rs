@@ -62,7 +62,7 @@ pub fn filter(ctx: &MinimizerCtx<'_>, input: &str, exit_code: i32) -> MinimizerO
 /// excluded.
 fn is_s3_ls(command: &str) -> bool {
 	let mut past_s3 = false;
-	for token in command.split_whitespace() {
+	if let std::ops::ControlFlow::Break(value) = command.split_whitespace().try_for_each(|token| {
 		if !past_s3 {
 			if token == "s3" {
 				past_s3 = true;
@@ -70,8 +70,11 @@ fn is_s3_ls(command: &str) -> bool {
 		} else if token.starts_with('-') {
 			// skip flags between "s3" and the action word
 		} else {
-			return token == "ls";
+			return std::ops::ControlFlow::Break(token == "ls");
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	false
 }
@@ -312,10 +315,10 @@ fn is_s3_time(token: &str) -> bool {
 fn compact_aws_s3_ls_text(input: &str) -> Option<String> {
 	let mut rows = Vec::new();
 	let mut passthrough_lines = Vec::new();
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let mut parts = line.split_whitespace();
 		let Some(first) = parts.next() else {
-			continue;
+			return;
 		};
 		if first == "PRE" {
 			// A common-prefix name may contain spaces (`PRE my folder/`), so
@@ -329,25 +332,25 @@ fn compact_aws_s3_ls_text(input: &str) -> Option<String> {
 					"prefix".to_string(),
 				]);
 			}
-			continue;
+			return;
 		}
 		let Some(time) = parts.next() else {
 			passthrough_lines.push(line);
-			continue;
+			return;
 		};
 		// Require a real date/time prefix so `--summarize` footers
 		// (`Total Objects: 1`, `Total Size: ...`) and any diagnostic/error
 		// text are not reinterpreted as object rows.
 		if !is_s3_date(first) || !is_s3_time(time) {
 			passthrough_lines.push(line);
-			continue;
+			return;
 		}
 		let Some(third) = parts.next() else {
 			passthrough_lines.push(line);
-			continue;
+			return;
 		};
 		if third == "0" && parts.clone().next().is_none() {
-			continue;
+			return;
 		}
 		// Collect all remaining tokens as the key so that S3 keys
 		// containing spaces (e.g. "reports/June 2026.csv") are
@@ -359,7 +362,7 @@ fn compact_aws_s3_ls_text(input: &str) -> Option<String> {
 			rest.join(" ")
 		};
 		rows.push(vec![name, format!("{first} {time}")]);
-	}
+	});
 	if rows.is_empty() {
 		None
 	} else {
@@ -368,10 +371,10 @@ fn compact_aws_s3_ls_text(input: &str) -> Option<String> {
 			if !out.ends_with('\n') {
 				out.push('\n');
 			}
-			for line in passthrough_lines {
+			IntoIterator::into_iter(passthrough_lines).for_each(|line| {
 				out.push_str(line);
 				out.push('\n');
-			}
+			});
 		}
 		Some(out)
 	}
@@ -403,7 +406,7 @@ fn compact_aws_logs_events(rows: Vec<&Map<String, Value>>) -> String {
 }
 
 fn extract_aws_arn_list(root: &Value, keys: &[&str]) -> Option<Vec<String>> {
-	for key in keys {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(keys).try_for_each(|key| {
 		if let Some(values) = root.get(key).and_then(Value::as_array) {
 			let rows = values
 				.iter()
@@ -411,9 +414,12 @@ fn extract_aws_arn_list(root: &Value, keys: &[&str]) -> Option<Vec<String>> {
 				.map(ToOwned::to_owned)
 				.collect::<Vec<_>>();
 			if !rows.is_empty() {
-				return Some(rows);
+				return std::ops::ControlFlow::Break(Some(rows));
 			}
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	None
 }
@@ -454,16 +460,19 @@ fn compact_aws_sqs(root: &Value) -> Option<String> {
 }
 
 fn extract_array<'a>(root: &'a Value, keys: &[&str]) -> Option<Vec<&'a Map<String, Value>>> {
-	for key in keys {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(keys).try_for_each(|key| {
 		if let Some(values) = root.get(key).and_then(Value::as_array) {
 			let rows = values
 				.iter()
 				.filter_map(Value::as_object)
 				.collect::<Vec<_>>();
 			if !rows.is_empty() {
-				return Some(rows);
+				return std::ops::ControlFlow::Break(Some(rows));
 			}
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	None
 }
@@ -515,26 +524,30 @@ fn prune_aws_sensitive(value: &Value) -> Value {
 
 fn first_object_array(root: &Value) -> Option<(&str, Vec<Map<String, Value>>)> {
 	let map = root.as_object()?;
-	for (key, value) in map {
-		let Some(values) = value.as_array() else {
-			continue;
-		};
-		let rows = values
-			.iter()
-			.filter_map(Value::as_object)
-			.cloned()
-			.collect::<Vec<_>>();
-		if !rows.is_empty() {
-			return Some((key.as_str(), rows));
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(map).try_for_each(|(key, value)| {
+			let Some(values) = value.as_array() else {
+				return std::ops::ControlFlow::Continue(());
+			};
+			let rows = values
+				.iter()
+				.filter_map(Value::as_object)
+				.cloned()
+				.collect::<Vec<_>>();
+			if !rows.is_empty() {
+				return std::ops::ControlFlow::Break(Some((key.as_str(), rows)));
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	None
 }
 
 fn generic_columns(rows: &[Map<String, Value>]) -> Vec<String> {
 	let mut columns = Vec::new();
-	for row in rows {
-		for key in row.keys() {
+	if IntoIterator::into_iter(rows).try_for_each(|row| {
+		if row.keys().try_for_each(|key| {
 			let lower = key.to_ascii_lowercase();
 			if (matches!(
 				lower.as_str(),
@@ -560,9 +573,17 @@ fn generic_columns(rows: &[Map<String, Value>]) -> Vec<String> {
 				columns.push(key.clone());
 			}
 			if columns.len() >= 6 {
-				return columns;
+				return std::ops::ControlFlow::Break(());
 			}
+			std::ops::ControlFlow::Continue(())
+		}) == std::ops::ControlFlow::Break(())
+		{
+			return std::ops::ControlFlow::Break(());
 		}
+		std::ops::ControlFlow::Continue(())
+	}) == std::ops::ControlFlow::Break(())
+	{
+		return columns;
 	}
 	columns
 }
@@ -571,10 +592,10 @@ fn compact_named_rows(headers: &[&str], rows: &[Vec<String>]) -> String {
 	let mut out = String::new();
 	out.push_str(&headers.join("\t"));
 	out.push('\n');
-	for row in rows.iter().take(MAX_AWS_ROWS) {
+	rows.iter().take(MAX_AWS_ROWS).for_each(|row| {
 		out.push_str(&row.join("\t"));
 		out.push('\n');
-	}
+	});
 	if rows.len() > MAX_AWS_ROWS {
 		let _ = writeln!(out, "[…{} rows elided…]", rows.len() - MAX_AWS_ROWS);
 	}
@@ -593,10 +614,13 @@ fn string_field(value: &Value, keys: &[&str]) -> String {
 }
 
 fn string_field_map(map: &Map<String, Value>, keys: &[&str]) -> String {
-	for key in keys {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(keys).try_for_each(|key| {
 		if let Some(value) = map.get(*key) {
-			return value_to_cell(value);
+			return std::ops::ControlFlow::Break(value_to_cell(value));
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	"-".to_string()
 }
@@ -614,10 +638,14 @@ fn value_to_cell(value: &Value) -> String {
 
 fn infer_level(message: &str) -> &str {
 	let upper = message.to_ascii_uppercase();
-	for level in ["ERROR", "WARN", "INFO", "DEBUG", "TRACE"] {
-		if upper.contains(level) {
-			return level;
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(["ERROR", "WARN", "INFO", "DEBUG", "TRACE"]).try_for_each(|level| {
+			if upper.contains(level) {
+				return std::ops::ControlFlow::Break(level);
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	"-"
 }
@@ -627,12 +655,13 @@ fn infer_level(message: &str) -> &str {
 fn extract_aws_ec2_instances(root: &Value) -> Option<Vec<&Value>> {
 	let reservations = root.get("Reservations")?.as_array()?;
 	let mut instances = Vec::new();
-	for res in reservations {
+	IntoIterator::into_iter(reservations).try_for_each(|res| -> Option<()> {
 		let insts = res.get("Instances")?.as_array()?;
-		for inst in insts {
+		IntoIterator::into_iter(insts).for_each(|inst| {
 			instances.push(inst);
-		}
-	}
+		});
+		Some(())
+	})?;
 	if instances.is_empty() {
 		None
 	} else {
@@ -642,7 +671,7 @@ fn extract_aws_ec2_instances(root: &Value) -> Option<Vec<&Value>> {
 
 fn compact_aws_ec2_instances(instances: &[&Value]) -> String {
 	let mut out = String::new();
-	for inst in instances {
+	IntoIterator::into_iter(instances).for_each(|inst| {
 		let id = inst
 			.get("InstanceId")
 			.and_then(|v| v.as_str())
@@ -675,7 +704,7 @@ fn compact_aws_ec2_instances(instances: &[&Value]) -> String {
 			})
 			.unwrap_or("-");
 		let _ = writeln!(out, "{id}\t{typ}\t{state}\t{ip}\t{name}");
-	}
+	});
 	if instances.len() > 1 {
 		out.push('\n');
 	}
@@ -724,7 +753,7 @@ const fn civil_from_days(z: i32) -> (i32, u32, u32) {
 fn compact_aws_cloudwatch_events(events: &[&Value]) -> String {
 	let mut out = String::new();
 	let mut count = 0usize;
-	for event in events {
+	IntoIterator::into_iter(events).for_each(|event| {
 		let ts = event
 			.get("timestamp")
 			.and_then(serde_json::Value::as_i64)
@@ -737,7 +766,7 @@ fn compact_aws_cloudwatch_events(events: &[&Value]) -> String {
 		out.push_str(&msg);
 		out.push('\n');
 		count += 1;
-	}
+	});
 	if count > 1 {
 		out.push('\n');
 	}
@@ -754,19 +783,19 @@ fn extract_aws_dynamodb_items(root: &Value) -> Option<Vec<&serde_json::Map<Strin
 	}
 	let items = root.get("Items")?.as_array()?;
 	let mut out = Vec::new();
-	for item in items {
+	IntoIterator::into_iter(items).for_each(|item| {
 		if let Some(map) = item.as_object() {
 			out.push(map);
 		}
-	}
+	});
 	if out.is_empty() { None } else { Some(out) }
 }
 
 fn compact_aws_dynamodb_items(items: &[&serde_json::Map<String, Value>]) -> String {
 	let mut out = String::new();
-	for item in items.iter().take(40) {
+	items.iter().take(40).for_each(|item| {
 		let mut first = true;
-		for (key, value) in *item {
+		IntoIterator::into_iter(*item).for_each(|(key, value)| {
 			if !first {
 				out.push('\t');
 			}
@@ -774,9 +803,9 @@ fn compact_aws_dynamodb_items(items: &[&serde_json::Map<String, Value>]) -> Stri
 			out.push_str(key);
 			out.push('=');
 			push_dynamodb_value(&mut out, value);
-		}
+		});
 		out.push('\n');
-	}
+	});
 	if items.len() > 40 {
 		let _ = writeln!(out, "[…{} items elided…]", items.len() - 40);
 	}
@@ -816,12 +845,12 @@ fn push_dynamodb_value(out: &mut String, value: &Value) {
 		}
 		if let Some(values) = map.get("L").and_then(Value::as_array) {
 			out.push('[');
-			for (idx, value) in values.iter().enumerate() {
+			values.iter().enumerate().for_each(|(idx, value)| {
 				if idx > 0 {
 					out.push(',');
 				}
 				push_dynamodb_value(out, value);
-			}
+			});
 			out.push(']');
 			return;
 		}
@@ -835,25 +864,25 @@ fn push_dynamodb_value(out: &mut String, value: &Value) {
 
 fn push_dynamodb_map(out: &mut String, values: &serde_json::Map<String, Value>) {
 	out.push('{');
-	for (idx, (key, value)) in values.iter().enumerate() {
+	values.iter().enumerate().for_each(|(idx, (key, value))| {
 		if idx > 0 {
 			out.push(',');
 		}
 		out.push_str(key);
 		out.push(':');
 		push_dynamodb_value(out, value);
-	}
+	});
 	out.push('}');
 }
 
 fn push_json_array(out: &mut String, values: &[Value]) {
 	out.push('[');
-	for (idx, value) in values.iter().enumerate() {
+	values.iter().enumerate().for_each(|(idx, value)| {
 		if idx > 0 {
 			out.push(',');
 		}
 		push_json_scalar(out, value);
-	}
+	});
 	out.push(']');
 }
 
@@ -929,7 +958,7 @@ fn filter_psql(input: &str, exit_code: i32) -> String {
 
 fn strip_transfer_progress(input: &str) -> String {
 	let mut out = String::new();
-	for segment in input.split_inclusive('\n') {
+	input.split_inclusive('\n').for_each(|segment| {
 		let line = if let Some(line) = segment.strip_suffix('\n') {
 			line
 		} else {
@@ -941,10 +970,10 @@ fn strip_transfer_progress(input: &str) -> String {
 			line
 		};
 		if is_transfer_progress_line(line) {
-			continue;
+			return;
 		}
 		out.push_str(segment);
-	}
+	});
 	out
 }
 
@@ -995,7 +1024,7 @@ fn looks_like_wget_transfer_progress(line: &str) -> bool {
 	}
 	let mut saw_meter = false;
 	let mut saw_percent = false;
-	for part in parts {
+	IntoIterator::into_iter(parts).for_each(|part| {
 		if part.chars().all(|ch| ch == '.') {
 			saw_meter = true;
 		}
@@ -1003,7 +1032,7 @@ fn looks_like_wget_transfer_progress(line: &str) -> bool {
 			let number = part.trim_end_matches('%');
 			saw_percent = !number.is_empty() && number.chars().all(|ch| ch.is_ascii_digit());
 		}
-	}
+	});
 	saw_meter && saw_percent
 }
 
@@ -1018,11 +1047,11 @@ fn compact_jsonish_or_text(input: &str, max_lines: usize, head: usize, tail: usi
 
 fn compact_long_lines(input: &str) -> String {
 	let mut out = String::new();
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let compacted = compact_line(line, MAX_LINE_CHARS);
 		out.push_str(&compacted);
 		out.push('\n');
-	}
+	});
 	out
 }
 
@@ -1086,10 +1115,10 @@ fn compact_delimited_table(input: &str, max_rows: usize) -> String {
 	let mut out = Vec::new();
 	let mut data_rows = 0usize;
 	let mut saw_header = false;
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let trimmed = line.trim();
 		if trimmed.is_empty() || is_border_line(trimmed) {
-			continue;
+			return;
 		}
 		let normalized = if trimmed.contains('|') {
 			normalize_pipe_row(trimmed)
@@ -1099,13 +1128,13 @@ fn compact_delimited_table(input: &str, max_rows: usize) -> String {
 		if !saw_header {
 			saw_header = true;
 			out.push(normalized);
-			continue;
+			return;
 		}
 		data_rows += 1;
 		if data_rows <= max_rows || is_important_line(trimmed) {
 			out.push(normalized);
 		}
-	}
+	});
 	if data_rows > max_rows {
 		out.push(format!("[…{} rows elided…]", data_rows - max_rows));
 	}
@@ -1118,14 +1147,14 @@ fn compact_psql_table(input: &str) -> String {
 	let mut data_rows = 0usize;
 	let mut saw_header = false;
 
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let trimmed = line.trim();
 		if trimmed.is_empty() || is_border_line(trimmed) {
-			continue;
+			return;
 		}
 		if is_psql_row_count(trimmed) {
 			row_count_lines.push(trimmed.to_string());
-			continue;
+			return;
 		}
 		// psql's own messages stay verbatim, even when they quote SQL with `|`
 		// (`ERROR:  operator does not exist: integer || integer`). Any other
@@ -1133,14 +1162,14 @@ fn compact_psql_table(input: &str) -> String {
 		// counts against the row cap.
 		if is_psql_message(line) {
 			out.push(trimmed.to_string());
-			continue;
+			return;
 		}
 		if trimmed.contains('|') {
 			let normalized = normalize_pipe_row(trimmed);
 			if !saw_header {
 				saw_header = true;
 				out.push(normalized);
-				continue;
+				return;
 			}
 			data_rows += 1;
 			if data_rows <= MAX_PSQL_ROWS {
@@ -1149,7 +1178,7 @@ fn compact_psql_table(input: &str) -> String {
 		} else {
 			out.push(trimmed.to_string());
 		}
-	}
+	});
 
 	if data_rows > MAX_PSQL_ROWS {
 		out.push(format!("[…{} rows elided…]", data_rows - MAX_PSQL_ROWS));
@@ -1163,38 +1192,38 @@ fn compact_psql_expanded(input: &str) -> String {
 	let mut current = Vec::new();
 	let mut row_count_lines = Vec::new();
 	let mut records = 0usize;
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let trimmed = line.trim();
 		if trimmed.is_empty() {
-			continue;
+			return;
 		}
 		if is_psql_row_count(trimmed) {
 			row_count_lines.push(trimmed.to_string());
-			continue;
+			return;
 		}
 		if is_psql_expanded_header(trimmed) {
 			flush_record(&mut out, &mut current, records);
 			records += 1;
 			current.push(trimmed.to_string());
-			continue;
+			return;
 		}
 		// A psql message ends the record before it and stays verbatim, even
 		// when it quotes SQL with `|`.
 		if is_psql_message(line) {
 			flush_record(&mut out, &mut current, records);
 			out.push(trimmed.to_string());
-			continue;
+			return;
 		}
 		if is_important_line(trimmed) && current.is_empty() {
 			out.push(trimmed.to_string());
-			continue;
+			return;
 		}
 		if let Some((key, value)) = trimmed.split_once('|') {
 			current.push(format!("{}={}", key.trim(), value.trim()));
 		} else if current.is_empty() {
 			out.push(trimmed.to_string());
 		}
-	}
+	});
 	flush_record(&mut out, &mut current, records);
 	if records > MAX_PSQL_ROWS {
 		out.push(format!("[…{} records elided…]", records - MAX_PSQL_ROWS));
@@ -1246,7 +1275,7 @@ fn preserve_important_lines(original: &str, compacted: &str, structured: bool) -
 	let mut kept: Option<HashSet<&str>> = None;
 	let mut seen = HashSet::new();
 	let mut out = Vec::new();
-	for line in original.lines() {
+	original.lines().for_each(|line| {
 		let trimmed = line.trim();
 		let important = if structured && trimmed.contains('|') {
 			is_psql_message(line)
@@ -1254,23 +1283,23 @@ fn preserve_important_lines(original: &str, compacted: &str, structured: bool) -
 			is_important_line(trimmed)
 		};
 		if !important {
-			continue;
+			return;
 		}
 		let kept = kept.get_or_insert_with(|| compacted.lines().map(str::trim).collect());
 		if !kept.contains(trimmed) && seen.insert(trimmed) {
 			out.push(trimmed);
 		}
-	}
+	});
 	if out.is_empty() {
 		return compacted.to_string();
 	}
 	let mut text = String::with_capacity(
 		out.iter().map(|line| line.len() + 1).sum::<usize>() + compacted.len() + 1,
 	);
-	for line in out {
+	IntoIterator::into_iter(out).for_each(|line| {
 		text.push_str(line);
 		text.push('\n');
-	}
+	});
 	text.push_str(compacted.trim_end());
 	text.push('\n');
 	text

@@ -527,13 +527,19 @@ impl Refusal {
 
 impl Task for Refusal {
 	fn poll(&mut self, cx: &mut Context<'_>) -> Poll<i32> {
-		while self.written < self.message.len() {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if self.written >= self.message.len() {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			match self.stderr.poll_write(cx, &self.message[self.written..]) {
 				Poll::Ready(Ok(n)) if n > 0 => self.written += n,
 				// A closed or failing stderr loses the message.
-				Poll::Ready(_) => break,
-				Poll::Pending => return Poll::Pending,
+				Poll::Ready(_) => return Some(std::ops::ControlFlow::Continue(())),
+				Poll::Pending => return Some(std::ops::ControlFlow::Break(Poll::Pending)),
 			}
+			None
+		}) {
+			return value;
 		}
 		Poll::Ready(1)
 	}

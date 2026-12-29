@@ -140,34 +140,38 @@ fn split_args(args: Vec<OsString>) -> (Vec<OsString>, Vec<BString>) {
 	let argv0 = it.next().unwrap_or_else(|| OsString::from("obash"));
 	let mut clap_args = vec![argv0.clone()];
 	let mut argv = vec![bytes(&argv0)];
-	while let Some(arg) = it.next() {
-		let b = arg.as_encoded_bytes();
-		let name = b.split(|&c| c == b'=').next().unwrap_or(b);
-		if OBASH_FLAGS.iter().any(|f| f.as_bytes() == b) {
-			clap_args.push(arg);
-			continue;
-		}
-		if OBASH_WITH_VALUE.iter().any(|f| f.as_bytes() == name) {
-			let inline = name.len() < b.len();
-			clap_args.push(arg);
-			if !inline && let Some(v) = it.next() {
-				clap_args.push(v);
+	omp_continuum::unfold(|| match it.next() {
+		Some(arg) => {
+			let b = arg.as_encoded_bytes();
+			let name = b.split(|&c| c == b'=').next().unwrap_or(b);
+			if OBASH_FLAGS.iter().any(|f| f.as_bytes() == b) {
+				clap_args.push(arg);
+				return None;
 			}
-			continue;
-		}
-		let option = matches!(b.first(), Some(b'-' | b'+')) && !matches!(b, b"-" | b"--");
-		// The next argument is this option's value, not an option.
-		let takes_value = option
-			&& (matches!(b, b"--rcfile" | b"--init-file" | b"-rcfile" | b"-init-file")
-				|| (!b.starts_with(b"--") && b[1..].iter().any(|&c| matches!(c, b'o' | b'O'))));
-		argv.push(bytes(&arg));
-		if !option {
-			break;
-		}
-		if takes_value && let Some(v) = it.next() {
-			argv.push(bytes(&v));
-		}
-	}
+			if OBASH_WITH_VALUE.iter().any(|f| f.as_bytes() == name) {
+				let inline = name.len() < b.len();
+				clap_args.push(arg);
+				if !inline && let Some(v) = it.next() {
+					clap_args.push(v);
+				}
+				return None;
+			}
+			let option = matches!(b.first(), Some(b'-' | b'+')) && !matches!(b, b"-" | b"--");
+			// The next argument is this option's value, not an option.
+			let takes_value = option
+				&& (matches!(b, b"--rcfile" | b"--init-file" | b"-rcfile" | b"-init-file")
+					|| (!b.starts_with(b"--") && b[1..].iter().any(|&c| matches!(c, b'o' | b'O'))));
+			argv.push(bytes(&arg));
+			if !option {
+				return Some(());
+			}
+			if takes_value && let Some(v) = it.next() {
+				argv.push(bytes(&v));
+			}
+			None
+		},
+		_ => Some(()),
+	});
 	argv.extend(it.map(|a| bytes(&a)));
 	(clap_args, argv)
 }
@@ -286,10 +290,15 @@ fn obash() -> i32 {
 
 fn print_ir(input: &Input) -> u8 {
 	let mut out = io::stdout().lock();
-	for unit in ir::compile_all(&input.source, ModeId::Bash, Features::NONE) {
-		if out.write_all(ir::asm::disasm(&unit).as_bytes()).is_err() {
-			return 1;
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(ir::compile_all(&input.source, ModeId::Bash, Features::NONE))
+			.try_for_each(|unit| {
+				if out.write_all(ir::asm::disasm(&unit).as_bytes()).is_err() {
+					return std::ops::ControlFlow::Break(1);
+				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+		return value;
 	}
 	0
 }

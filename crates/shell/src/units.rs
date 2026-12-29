@@ -277,16 +277,16 @@ impl Units {
 			records.remove(&token);
 		}
 		let mut children = Vec::new();
-		for child in records
+		records
 			.values_mut()
 			.filter(|r| r.info.parent == Some(token) && r.exit.is_none())
-		{
-			if published && child.streams.is_some() && !child.published {
-				child.published = true;
-				children.push(child.info.clone());
-			}
-			child.info.parent = parent;
-		}
+			.for_each(|child| {
+				if published && child.streams.is_some() && !child.published {
+					child.published = true;
+					children.push(child.info.clone());
+				}
+				child.info.parent = parent;
+			});
 		drop(records);
 		if let Some(streams) = streams {
 			streams.end();
@@ -301,7 +301,7 @@ impl Units {
 
 	pub(crate) fn lost(&self) {
 		let records = std::mem::take(&mut *self.records.lock());
-		for (token, r) in records {
+		IntoIterator::into_iter(records).for_each(|(token, r)| {
 			if r.exit.is_none()
 				&& let Some(streams) = r.streams
 			{
@@ -319,7 +319,7 @@ impl Units {
 					});
 				}
 			}
-		}
+		});
 	}
 
 	pub(crate) fn cancel(&self, token: JobToken) -> Vec<JobToken> {
@@ -332,7 +332,10 @@ impl Units {
 		};
 		let mut targets = vec![root.info.token];
 		let mut at = 0;
-		while at < targets.len() {
+		omp_continuum::unfold(|| {
+			if at >= targets.len() {
+				return Some(());
+			}
 			let parent = targets[at];
 			if let Some(r) = records.get_mut(&parent) {
 				r.cancelled = true;
@@ -344,7 +347,8 @@ impl Units {
 					.map(|r| r.info.token),
 			);
 			at += 1;
-		}
+			None
+		});
 		targets
 	}
 
@@ -357,19 +361,23 @@ impl Units {
 		}
 		// Still-live unpublished children have no observer of their own.
 		let mut retiring = vec![token];
-		while let Some(parent) = retiring.pop() {
-			if let Some(r) = records.get_mut(&parent) {
-				r.streams = None;
-				r.output = None;
-				r.watch = None;
-			}
-			retiring.extend(
-				records
-					.values()
-					.filter(|r| !r.published && r.streams.is_some() && r.info.parent == Some(parent))
-					.map(|r| r.info.token),
-			);
-		}
+		omp_continuum::unfold(|| match retiring.pop() {
+			Some(parent) => {
+				if let Some(r) = records.get_mut(&parent) {
+					r.streams = None;
+					r.output = None;
+					r.watch = None;
+				}
+				retiring.extend(
+					records
+						.values()
+						.filter(|r| !r.published && r.streams.is_some() && r.info.parent == Some(parent))
+						.map(|r| r.info.token),
+				);
+				None
+			},
+			_ => Some(()),
+		});
 	}
 
 	pub(crate) fn exit(&self, token: JobToken) -> Option<UnitExit> {
@@ -403,17 +411,16 @@ impl Units {
 		r.watch = Some(stop.clone().drop_guard());
 		let family = self.family.clone();
 		runtime.spawn(async move {
-			let mut seen = BTreeMap::new();
-			let mut last = None;
-			loop {
+			let state = (streams, stop, family, BTreeMap::new(), None);
+			omp_continuum::drive(state, |(streams, stop, family, mut seen, mut last)| async move {
 				// File indexing reads at most a bounded extent and never holds
 				// the unit registry lock or occupies the shell driver thread.
 				let taps = streams.clone();
 				let Ok(snapshot) = tokio::task::spawn_blocking(move || taps.scan()).await else {
-					break;
+					return std::ops::ControlFlow::Break(());
 				};
 				if stop.is_cancelled() {
-					break;
+					return std::ops::ControlFlow::Break(());
 				}
 				let changed =
 					|s: &&crate::taps::PipeStreamInfo| s.lines > seen.get(&s.id).copied().unwrap_or(0);
@@ -433,10 +440,12 @@ impl Units {
 					});
 				}
 				tokio::select! {
-					() = stop.cancelled() => break,
+					() = stop.cancelled() => return std::ops::ControlFlow::Break(()),
 					() = tokio::time::sleep(Duration::from_millis(250)) => {},
 				}
-			}
+				std::ops::ControlFlow::Continue((streams, stop, family, seen, last))
+			})
+			.await;
 		});
 	}
 }

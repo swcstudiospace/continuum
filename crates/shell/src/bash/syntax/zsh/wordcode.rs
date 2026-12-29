@@ -385,11 +385,11 @@ impl<'c, 's> Wc<'c, 's> {
 
 	/// zsh `ecadjusthere`.
 	fn ecadjusthere(&mut self, p: usize, d: isize) {
-		for h in &mut self.hdocs {
+		IntoIterator::into_iter(&mut self.hdocs).for_each(|h| {
 			if h.pc >= p {
 				h.pc = h.pc.wrapping_add_signed(d);
 			}
-		}
+		});
 	}
 
 	/// zsh `ecispace`: `n` free slots at `p`.
@@ -494,9 +494,9 @@ impl<'c, 's> Wc<'c, 's> {
 	fn lex(&mut self) {
 		self.cx.zshlex();
 		if !self.hdocs.is_empty() && self.cx.ps.hdocs.is_empty() {
-			for h in core::mem::take(&mut self.hdocs) {
+			IntoIterator::into_iter(core::mem::take(&mut self.hdocs)).for_each(|h| {
 				self.setheredoc(h);
-			}
+			});
 		}
 	}
 
@@ -547,9 +547,13 @@ impl<'c, 's> Wc<'c, 's> {
 
 	/// `while (tok == SEPER) zshlex();`
 	fn skip_seps(&mut self) {
-		while self.cx.lx.tok == T::Seper {
+		omp_continuum::unfold(|| {
+			if !(self.cx.lx.tok == T::Seper) {
+				return Some(());
+			}
 			self.lex();
-		}
+			None
+		});
 	}
 
 	/// `YYERROR(o)`.
@@ -618,7 +622,7 @@ impl<'c, 's> Wc<'c, 's> {
 
 	fn par_list_items(&mut self, cmplx: &mut bool) {
 		let mut lp: Option<usize> = None;
-		loop {
+		omp_continuum::unfold(|| {
 			self.skip_seps();
 			let p = self.ecadd(0);
 			let mut c = false;
@@ -636,14 +640,15 @@ impl<'c, 's> Wc<'c, 's> {
 					};
 					self.set_list_code(p, ty, c);
 					self.cx.ps.incmdpos = true;
-					loop {
+					omp_continuum::unfold(|| {
 						self.lex();
 						if self.cx.lx.tok != T::Seper {
-							break;
+							return Some(());
 						}
-					}
+						None
+					});
 					lp = Some(p);
-					continue;
+					return None;
 				}
 				self.set_list_code(p, Z_SYNC | Z_END, c);
 			} else {
@@ -653,8 +658,8 @@ impl<'c, 's> Wc<'c, 's> {
 					self.set(lp, c);
 				}
 			}
-			return;
-		}
+			Some(())
+		});
 	}
 
 	/// zsh `par_list1`.
@@ -743,9 +748,13 @@ impl<'c, 's> Wc<'c, 's> {
 			},
 			T::Baramp => {
 				let mut r = p + 1;
-				while wc_code(self.get(r)) == WC_REDIR {
+				omp_continuum::unfold(|| {
+					if wc_code(self.get(r)) != WC_REDIR {
+						return Some(());
+					}
 					r += wc_redir_words(self.get(r));
-				}
+					None
+				});
 				self.ecispace(r, 3);
 				self.set(r, wcb_redir(REDIR_MERGEOUT));
 				self.set(r + 1, 2);
@@ -775,9 +784,13 @@ impl<'c, 's> Wc<'c, 's> {
 		let mut nr = 0;
 		if self.cx.lx.tok.is_redirop() {
 			*cmplx = true;
-			while self.cx.lx.tok.is_redirop() {
+			omp_continuum::unfold(|| {
+				if !(self.cx.lx.tok.is_redirop()) {
+					return Some(());
+				}
 				nr += self.par_redir(&mut r, None);
-			}
+				None
+			});
 		}
 		match self.cx.lx.tok {
 			T::For | T::Foreach => self.par_for(cmplx),
@@ -825,9 +838,13 @@ impl<'c, 's> Wc<'c, 's> {
 		}
 		if self.cx.lx.tok.is_redirop() {
 			*cmplx = true;
-			while self.cx.lx.tok.is_redirop() {
+			omp_continuum::unfold(|| {
+				if !(self.cx.lx.tok.is_redirop()) {
+					return Some(());
+				}
 				self.par_redir(&mut r, None);
-			}
+				None
+			});
 		}
 		self.cx.ps.incmdpos = true;
 		self.cx.ps.incasepat = 0;
@@ -889,13 +906,20 @@ impl<'c, 's> Wc<'c, 's> {
 		self.lex();
 		let ty;
 		if self.cx.lx.tok == T::Dinpar {
-			for want in [T::Dinpar, T::Dinpar, T::Doutpar] {
-				self.lex();
-				if self.cx.lx.tok != want {
-					return self.yyerror_at(oecused);
-				}
-				let s = self.tokstr();
-				self.ecstr(&s);
+			if let std::ops::ControlFlow::Break(value) =
+				IntoIterator::into_iter([T::Dinpar, T::Dinpar, T::Doutpar]).try_for_each(|want| {
+					self.lex();
+					if self.cx.lx.tok != want {
+						return {
+							self.yyerror_at(oecused);
+							std::ops::ControlFlow::Break(())
+						};
+					}
+					let s = self.tokstr();
+					self.ecstr(&s);
+					std::ops::ControlFlow::Continue(())
+				}) {
+				return value;
 			}
 			self.cx.ps.infor = 0;
 			self.cx.ps.incmdpos = true;
@@ -913,27 +937,38 @@ impl<'c, 's> Wc<'c, 's> {
 			self.cx.ps.incmdpos = true;
 			let ona = self.cx.noaliases;
 			self.cx.noaliases = true;
-			loop {
+			match omp_continuum::unfold(|| {
 				n += 1;
 				let s = self.tokstr();
 				self.ecstr(&s);
 				self.lex();
 				if self.cx.lx.tok != T::String || self.cx.lx.buf == b"in" || sel {
-					break;
+					return Some(std::ops::ControlFlow::Continue(()));
 				}
 				if !isident(&self.tokstr(), self.cx.opt(Features::ZSH_WIDE_IDENT)) || self.cx.errflag {
 					self.cx.noaliases = ona;
-					return self.yyerror_at(oecused);
+					return Some({
+						self.yyerror_at(oecused);
+						std::ops::ControlFlow::Break(())
+					});
 				}
+				None
+			}) {
+				std::ops::ControlFlow::Continue(value) => value,
+				std::ops::ControlFlow::Break(value) => return value,
 			}
 			self.cx.noaliases = ona;
 			if let Some(np) = np {
 				self.set(np, n);
 			}
 			let posix_in = self.cx.ps.isnewlin;
-			while self.cx.ps.isnewlin != 0 {
+			omp_continuum::unfold(|| {
+				if self.cx.ps.isnewlin == 0 {
+					return Some(());
+				}
 				self.lex();
-			}
+				None
+			});
 			if self.cx.lx.tok == T::String && self.cx.lx.buf == b"in" {
 				self.cx.ps.incmdpos = false;
 				self.lex();
@@ -1002,10 +1037,10 @@ impl<'c, 's> Wc<'c, 's> {
 		self.cx.ps.incmdpos = false;
 		self.cx.noaliases = ona;
 		self.lex();
-		loop {
+		match omp_continuum::unfold(|| {
 			self.skip_seps();
 			if self.cx.lx.tok == T::Outbrace {
-				break;
+				return Some(std::ops::ControlFlow::Continue(()));
 			}
 			if self.cx.lx.tok == T::Inpar {
 				self.lex();
@@ -1015,10 +1050,13 @@ impl<'c, 's> Wc<'c, 's> {
 				Vec::new()
 			} else {
 				if self.cx.lx.tok != T::String {
-					return self.yyerror_at(oecused);
+					return Some({
+						self.yyerror_at(oecused);
+						std::ops::ControlFlow::Break(())
+					});
 				}
 				if self.cx.lx.buf == b"esac" {
-					break;
+					return Some(std::ops::ControlFlow::Continue(()));
 				}
 				self.tokstr()
 			};
@@ -1031,7 +1069,7 @@ impl<'c, 's> Wc<'c, 's> {
 			if !skip_zshlex {
 				self.lex();
 			}
-			loop {
+			match omp_continuum::unfold(|| {
 				if self.cx.lx.tok == T::Outpar {
 					self.ecstr(&s);
 					self.ecadd(self.ecnpats);
@@ -1040,7 +1078,7 @@ impl<'c, 's> Wc<'c, 's> {
 					self.cx.ps.incasepat = 0;
 					self.cx.ps.incmdpos = true;
 					self.lex();
-					break;
+					return Some(std::ops::ControlFlow::Continue(()));
 				} else if self.cx.lx.tok == T::Bar {
 					self.ecstr(&s);
 					self.ecadd(self.ecnpats);
@@ -1051,15 +1089,21 @@ impl<'c, 's> Wc<'c, 's> {
 				} else {
 					if nalts == 0 && s.first() == Some(&INPAR) {
 						if !case_paren_pattern(&mut s) {
-							return self.yyerror_at(oecused);
+							return Some({
+								self.yyerror_at(oecused);
+								std::ops::ControlFlow::Break(())
+							});
 						}
 						self.ecstr(&s);
 						self.ecadd(self.ecnpats);
 						self.ecnpats += 1;
 						nalts += 1;
-						break;
+						return Some(std::ops::ControlFlow::Continue(()));
 					}
-					return self.yyerror_at(oecused);
+					return Some({
+						self.yyerror_at(oecused);
+						std::ops::ControlFlow::Break(())
+					});
 				}
 				self.lex();
 				match self.cx.lx.tok {
@@ -1068,8 +1112,19 @@ impl<'c, 's> Wc<'c, 's> {
 						self.lex();
 					},
 					T::Outpar | T::Bar => s.clear(),
-					_ => return self.yyerror_at(oecused),
+					_ => {
+						return Some({
+							self.yyerror_at(oecused);
+							std::ops::ControlFlow::Break(())
+						});
+					},
 				}
+				None
+			}) {
+				std::ops::ControlFlow::Continue(value) => value,
+				std::ops::ControlFlow::Break(value) => {
+					return Some(std::ops::ControlFlow::Break(value));
+				},
 			}
 			self.cx.ps.incasepat = 0;
 			self.par_save_list(cmplx);
@@ -1082,14 +1137,21 @@ impl<'c, 's> Wc<'c, 's> {
 			self.set(pp, wcb_case(ty, skip));
 			self.set(palts, nalts);
 			if (self.cx.lx.tok == T::Esac && !brflag) || (self.cx.lx.tok == T::Outbrace && brflag) {
-				break;
+				return Some(std::ops::ControlFlow::Continue(()));
 			}
 			if !matches!(self.cx.lx.tok, T::Dsemi | T::Semiamp | T::Semibar) {
-				return self.yyerror_at(oecused);
+				return Some({
+					self.yyerror_at(oecused);
+					std::ops::ControlFlow::Break(())
+				});
 			}
 			self.cx.ps.incasepat = 1;
 			self.cx.ps.incmdpos = false;
 			self.lex();
+			None
+		}) {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
 		}
 		self.cx.ps.incmdpos = true;
 		self.cx.ps.incasepat = 0;
@@ -1102,29 +1164,31 @@ impl<'c, 's> Wc<'c, 's> {
 	fn par_if(&mut self, cmplx: &mut bool) {
 		let oecused = self.ec.len();
 		let mut usebrace = false;
-		let mut xtok;
 		let p = self.ecadd(0);
-		loop {
-			xtok = self.cx.lx.tok;
+		// `None` is a failed parse, already reported.
+		let Some(xtok) = omp_continuum::unfold(|| {
+			let mut xtok = self.cx.lx.tok;
 			if xtok == T::Fi {
 				self.cx.ps.incmdpos = false;
 				self.lex();
-				break;
+				return Some(Some(xtok));
 			}
 			self.lex();
 			if xtok == T::Else {
-				break;
+				return Some(Some(xtok));
 			}
 			self.skip_seps();
 			if !(xtok == T::If || xtok == T::Elif) {
-				return self.yyerror_at(oecused);
+				self.yyerror_at(oecused);
+				return Some(None);
 			}
 			let pp = self.ecadd(0);
 			let ty = if xtok == T::If { WC_IF_IF } else { WC_IF_ELIF };
 			self.par_save_list(cmplx);
 			self.cx.ps.incmdpos = true;
 			if self.cx.lx.tok == T::Endinput {
-				return self.yyerror_at(oecused);
+				self.yyerror_at(oecused);
+				return Some(None);
 			}
 			self.skip_seps();
 			xtok = T::Fi;
@@ -1140,25 +1204,30 @@ impl<'c, 's> Wc<'c, 's> {
 				self.lex();
 				self.par_save_list(cmplx);
 				if self.cx.lx.tok != T::Outbrace {
-					return self.yyerror_at(oecused);
+					self.yyerror_at(oecused);
+					return Some(None);
 				}
 				let skip = (self.ec.len() - 1 - pp) as u32;
 				self.set(pp, wcb_if(ty, skip));
 				self.lex();
 				self.cx.ps.incmdpos = true;
 				if self.cx.lx.tok == T::Seper {
-					break;
+					return Some(Some(xtok));
 				}
 			} else if !self.cx.opt(Features::ZSH_SHORT_LOOPS) {
-				return self.yyerror_at(oecused);
+				self.yyerror_at(oecused);
+				return Some(None);
 			} else {
 				self.par_save_list1(cmplx);
 				let skip = (self.ec.len() - 1 - pp) as u32;
 				self.set(pp, wcb_if(ty, skip));
 				self.cx.ps.incmdpos = true;
-				break;
+				return Some(Some(xtok));
 			}
-		}
+			None
+		}) else {
+			return;
+		};
 		if xtok == T::Else || self.cx.lx.tok == T::Else {
 			let pp = self.ecadd(0);
 			self.skip_seps();
@@ -1248,12 +1317,13 @@ impl<'c, 's> Wc<'c, 's> {
 			let skip = (self.ec.len() - 1 - pp) as u32;
 			self.set(pp, wc_bld(WC_TRY, skip));
 			self.cx.ps.incmdpos = true;
-			loop {
+			omp_continuum::unfold(|| {
 				self.lex();
 				if self.cx.lx.tok != T::Seper {
-					break;
+					return Some(());
 				}
-			}
+				None
+			});
 			if self.cx.lx.tok != T::Inbrace {
 				return self.yyerror_at(oecused);
 			}
@@ -1339,19 +1409,23 @@ impl<'c, 's> Wc<'c, 's> {
 				self.lex();
 			}
 		}
-		while self.cx.lx.tok == T::String {
+		omp_continuum::unfold(|| {
+			if !(self.cx.lx.tok == T::String) {
+				return Some(());
+			}
 			if matches!(self.cx.lx.buf[..], [INBRACE | b'{']) {
 				self.cx.lx.tok = T::Inbrace;
-				break;
+				return Some(());
 			}
 			let s = self.tokstr();
 			self.ecstr(&s);
 			num += 1;
 			self.lex();
-		}
-		for _ in 0..4 {
+			None
+		});
+		(0..4).for_each(|_| {
 			self.ecadd(0);
-		}
+		});
 		self.cx.ps.incmdpos = true;
 		if self.cx.lx.tok == T::Inoutpar {
 			self.lex();
@@ -1383,12 +1457,16 @@ impl<'c, 's> Wc<'c, 's> {
 			// Arguments of an anonymous function.
 			let parg = self.ecadd(0);
 			self.ecadd(0);
-			while self.cx.lx.tok == T::String {
+			omp_continuum::unfold(|| {
+				if !(self.cx.lx.tok == T::String) {
+					return Some(());
+				}
 				let s = self.tokstr();
 				self.ecstr(&s);
 				num += 1;
 				self.lex();
-			}
+				None
+			});
 			if num > 0 {
 				*cmplx = true;
 			}
@@ -1439,9 +1517,13 @@ impl<'c, 's> Wc<'c, 's> {
 	fn split_envstring(&mut self, inc: bool) -> Option<(Vec<u8>, Vec<u8>, bool)> {
 		let s = self.tokstr();
 		let mut ptr = 0;
-		while ptr < s.len() && !matches!(s[ptr], INBRACK | b'=' | b'+') {
+		omp_continuum::unfold(|| {
+			if ptr >= s.len() || matches!(s[ptr], INBRACK | b'=' | b'+') {
+				return Some(());
+			}
 			ptr += 1;
-		}
+			None
+		});
 		if at(&s, ptr) == INBRACK {
 			skipparens(INBRACK, OUTBRACK, &s, &mut ptr);
 		}
@@ -1482,7 +1564,7 @@ impl<'c, 's> Wc<'c, 's> {
 		let mut hasalias = self.cx.input_hasalias();
 		let mut postassigns = 0u32;
 		let mut r = self.ec.len();
-		loop {
+		match omp_continuum::unfold(|| {
 			match self.cx.lx.tok {
 				T::Nocorrect => {
 					*cmplx = true;
@@ -1490,18 +1572,22 @@ impl<'c, 's> Wc<'c, 's> {
 				},
 				T::Envstring => {
 					let Some((name, value, plus)) = self.split_envstring(true) else {
-						return 0;
+						return Some(std::ops::ControlFlow::Break(0));
 					};
 					let ty = if plus { WC_ASSIGN_INC } else { WC_ASSIGN_NEW };
 					self.ecadd(wcb_assign(WC_ASSIGN_SCALAR, ty, 0));
 					let mut i = 0;
-					while i < value.len() {
+					omp_continuum::unfold(|| {
+						if i >= value.len() {
+							return Some(());
+						}
 						if at(&value, i + 1) == INPAR && matches!(value[i], EQUALS | INANG | OUTANGPROC) {
 							*cmplx = true;
-							break;
+							return Some(());
 						}
 						i += 1;
-					}
+						None
+					});
 					self.ecstr(&name);
 					self.ecstr(&value);
 					isnull = false;
@@ -1526,7 +1612,7 @@ impl<'c, 's> Wc<'c, 's> {
 					self.set(p, wcb_assign(WC_ASSIGN_ARRAY, type2, n));
 					if self.cx.lx.tok != T::Outpar {
 						self.yyerror_at(oecused);
-						return 0;
+						return Some(std::ops::ControlFlow::Break(0));
 					}
 					self.cx.ps.incmdpos = oldcmdpos;
 					isnull = false;
@@ -1536,21 +1622,25 @@ impl<'c, 's> Wc<'c, 's> {
 					*cmplx = true;
 					c = true;
 					nr += self.par_redir(&mut r, None);
-					continue;
+					return None;
 				},
-				_ => break,
+				_ => return Some(std::ops::ControlFlow::Continue(())),
 			}
 			self.lex();
 			if hasalias.is_none() {
 				hasalias = self.cx.input_hasalias();
 			}
+			None
+		}) {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
 		}
 		if matches!(self.cx.lx.tok, T::Amper | T::Amperbang) {
 			self.yyerror_at(oecused);
 			return 0;
 		}
 		let mut p = self.ecadd(wc_bld(WC_SIMPLE, 0));
-		loop {
+		match omp_continuum::unfold(|| {
 			match self.cx.lx.tok {
 				T::String | T::Typeset => {
 					let mut redir_var = false;
@@ -1623,7 +1713,7 @@ impl<'c, 's> Wc<'c, 's> {
 					}
 					postassigns += 1;
 					let Some((name, value, _)) = self.split_envstring(false) else {
-						return 0;
+						return Some(std::ops::ControlFlow::Break(0));
 					};
 					self.ecadd(wcb_assign(WC_ASSIGN_SCALAR, WC_ASSIGN_NEW, 0));
 					self.ecstr(&name);
@@ -1649,7 +1739,7 @@ impl<'c, 's> Wc<'c, 's> {
 					self.cx.ps.intypeset = true;
 					if self.cx.lx.tok != T::Outpar {
 						self.yyerror_at(oecused);
-						return 0;
+						return Some(std::ops::ControlFlow::Break(0));
 					}
 					self.lex();
 				},
@@ -1657,11 +1747,11 @@ impl<'c, 's> Wc<'c, 's> {
 					let oldlineno = self.cx.line;
 					if !self.cx.opt(Features::ZSH_MULTI_FUNC_DEF) && argc > 1 {
 						self.yyerror_at(oecused);
-						return 0;
+						return Some(std::ops::ControlFlow::Break(0));
 					}
 					if assignments || postassigns > 0 {
 						self.yyerror_at(oecused);
-						return 0;
+						return Some(std::ops::ControlFlow::Break(0));
 					}
 					if let Some(a) = &hasalias
 						&& !self.cx.opt(Features::ZSH_ALIAS_FUNC_DEF)
@@ -1673,7 +1763,7 @@ impl<'c, 's> Wc<'c, 's> {
 						msg.push(b'\'');
 						self.cx.zwarn(msg);
 						self.yyerror_at(oecused);
-						return 0;
+						return Some(std::ops::ControlFlow::Break(0));
 					}
 					*cmplx = c;
 					self.cx.line = 0;
@@ -1682,9 +1772,9 @@ impl<'c, 's> Wc<'c, 's> {
 					self.skip_seps();
 					self.ecispace(p + 1, 1);
 					self.set(p + 1, argc);
-					for _ in 0..4 {
+					(0..4).for_each(|_| {
 						self.ecadd(0);
-					}
+					});
 					let saved = self.enter_function();
 					let (_, oecssub, onp) = saved;
 					// The body's own complexity; the outer `c` stays the command's.
@@ -1695,7 +1785,7 @@ impl<'c, 's> Wc<'c, 's> {
 						if self.cx.lx.tok != T::Outbrace {
 							self.abort_function(oldlineno, oecssub, onp);
 							self.yyerror_at(oecused);
-							return 0;
+							return Some(std::ops::ControlFlow::Break(0));
 						}
 						if argc == 0 {
 							// Anonymous function, possibly with arguments.
@@ -1708,7 +1798,7 @@ impl<'c, 's> Wc<'c, 's> {
 						self.ecadd(wcb_pipe(WC_PIPE_END, 0));
 						if !self.par_cmd(&mut body_c, argc == 0) {
 							self.yyerror_at(oecused);
-							return 0;
+							return Some(std::ops::ControlFlow::Break(0));
 						}
 						if argc == 0 {
 							self.cx.ps.incmdpos = false;
@@ -1722,7 +1812,10 @@ impl<'c, 's> Wc<'c, 's> {
 						// Arguments of an anonymous function.
 						let mut parg = self.ecadd(0);
 						self.ecadd(0);
-						while self.cx.lx.tok == T::String || self.cx.lx.tok.is_redirop() {
+						omp_continuum::unfold(|| {
+							if !(self.cx.lx.tok == T::String || self.cx.lx.tok.is_redirop()) {
+								return Some(());
+							}
 							if self.cx.lx.tok == T::String {
 								let s = self.tokstr();
 								self.ecstr(&s);
@@ -1739,7 +1832,8 @@ impl<'c, 's> Wc<'c, 's> {
 								sr += n;
 								parg += n;
 							}
-						}
+							None
+						});
 						if argc > 0 {
 							*cmplx = true;
 						}
@@ -1750,11 +1844,15 @@ impl<'c, 's> Wc<'c, 's> {
 					self.cx.line = self.cx.line.wrapping_add(oldlineno);
 					isfunc = true;
 					isnull = false;
-					break;
+					return Some(std::ops::ControlFlow::Continue(()));
 				},
-				_ => break,
+				_ => return Some(std::ops::ControlFlow::Continue(())),
 			}
 			isnull = false;
+			None
+		}) {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
 		}
 		// zsh's local `c` is only read by a function definition.
 		let _ = c;
@@ -1886,26 +1984,34 @@ impl<'c, 's> Wc<'c, 's> {
 	/// zsh `par_wordlist`.
 	fn par_wordlist(&mut self) -> u32 {
 		let mut num = 0;
-		while self.cx.lx.tok == T::String {
+		omp_continuum::unfold(|| {
+			if !(self.cx.lx.tok == T::String) {
+				return Some(());
+			}
 			let s = self.tokstr();
 			self.ecstr(&s);
 			num += 1;
 			self.lex();
-		}
+			None
+		});
 		num
 	}
 
 	/// zsh `par_nl_wordlist`.
 	fn par_nl_wordlist(&mut self) -> u32 {
 		let mut num = 0;
-		while matches!(self.cx.lx.tok, T::String | T::Seper) {
+		omp_continuum::unfold(|| {
+			if !(matches!(self.cx.lx.tok, T::String | T::Seper)) {
+				return Some(());
+			}
 			if self.cx.lx.tok != T::Seper {
 				let s = self.tokstr();
 				self.ecstr(&s);
 				num += 1;
 			}
 			self.lex();
-		}
+			None
+		});
 		num
 	}
 
@@ -1918,19 +2024,24 @@ impl<'c, 's> Wc<'c, 's> {
 
 	/// `while (COND_SEP()) condlex();`
 	fn skip_cond_seps(&mut self) {
-		while self.cond_sep() {
+		omp_continuum::unfold(|| {
+			if !(self.cond_sep()) {
+				return Some(());
+			}
 			self.lex();
-		}
+			None
+		});
 	}
 
 	/// `do condlex(); while (COND_SEP());`
 	fn cond_next(&mut self) {
-		loop {
+		omp_continuum::unfold(|| {
 			self.lex();
 			if !self.cond_sep() {
-				break;
+				return Some(());
 			}
-		}
+			None
+		});
 	}
 
 	/// zsh `COND_ERROR`.
@@ -2075,10 +2186,14 @@ impl<'c, 's> Wc<'c, 's> {
 			self.cond_next();
 			if self.cx.lx.tok == T::String {
 				let mut l = alloc::vec![s2, s3];
-				while self.cx.lx.tok == T::String {
+				omp_continuum::unfold(|| {
+					if !(self.cx.lx.tok == T::String) {
+						return Some(());
+					}
 					l.push(self.tokstr());
 					self.cond_next();
-				}
+					None
+				});
 				return self.par_cond_multi(&s1, &l);
 			}
 			return self.par_cond_triple(&s1, &s2, &s3);
@@ -2148,9 +2263,9 @@ impl<'c, 's> Wc<'c, 's> {
 		}
 		self.ecadd(wcb_cond(COND_MOD, l.len() as u32));
 		self.ecstr(a);
-		for s in l {
+		IntoIterator::into_iter(l).for_each(|s| {
 			self.ecstr(s);
-		}
+		});
 		true
 	}
 }

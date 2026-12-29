@@ -309,10 +309,10 @@ fn bundle_wrapped_command(command: &str) -> Option<String> {
 	}
 	let tool = next_command_word(&mut iter)?;
 	let mut inner = String::from(tool);
-	for tok in iter {
+	IntoIterator::into_iter(iter).for_each(|tok| {
 		inner.push(' ');
 		inner.push_str(tok);
-	}
+	});
 	Some(inner)
 }
 
@@ -417,13 +417,19 @@ const WRAPPER_VALUE_OPTIONS: &[&str] = &[
 /// the space-separated values of value-taking options (see
 /// [`WRAPPER_VALUE_OPTIONS`]). Inline `--opt=value` flags are skipped whole.
 fn next_command_word<'a>(tokens: &mut impl Iterator<Item = &'a str>) -> Option<&'a str> {
-	while let Some(tok) = tokens.next() {
-		if !tok.starts_with('-') {
-			return Some(tok);
-		}
-		if !tok.contains('=') && WRAPPER_VALUE_OPTIONS.contains(&tok) {
-			tokens.next(); // consume the option's value
-		}
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match tokens.next() {
+		Some(tok) => {
+			if !tok.starts_with('-') {
+				return Some(std::ops::ControlFlow::Break(Some(tok)));
+			}
+			if !tok.contains('=') && WRAPPER_VALUE_OPTIONS.contains(&tok) {
+				tokens.next(); // consume the option's value
+			}
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	None
 }
@@ -447,22 +453,18 @@ fn wrapper_command_word(command: &str) -> Option<&str> {
 		word = next_command_word(&mut tokens)?;
 	}
 	if matches!(word, "python" | "python3" | "py") {
-		while let Some(tok) = tokens.next() {
-			if tok == "--" {
-				return Some(word);
-			}
-			if matches!(tok, "-c" | "--command") {
-				return Some(word);
-			}
-			if matches!(tok, "-m" | "--module") {
+		// The first word that decides: other flags are passed over.
+		let decisive = tokens.find(|&tok| {
+			matches!(tok, "--" | "-c" | "--command" | "-m" | "--module") || !tok.starts_with('-')
+		});
+		match decisive {
+			None | Some("--" | "-c" | "--command") => {},
+			Some("-m" | "--module") => {
 				return tokens
 					.find(|candidate| !candidate.starts_with('-'))
 					.or(Some(word));
-			}
-			if tok.starts_with('-') {
-				continue;
-			}
-			return Some(tok);
+			},
+			Some(tok) => return Some(tok),
 		}
 	}
 	Some(word)

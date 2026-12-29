@@ -64,9 +64,10 @@ struct Nodes<'a>(&'a Tree);
 impl Serialize for Nodes<'_> {
 	fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
 		let mut seq = s.serialize_seq(Some(self.0.nodes.len()))?;
-		for at in 0..self.0.nodes.len() {
+		(0..self.0.nodes.len()).try_for_each(|at| -> Result<(), S::Error> {
 			seq.serialize_element(&Stored(self.0, at))?;
-		}
+			Ok(())
+		})?;
 		seq.end()
 	}
 }
@@ -108,9 +109,10 @@ impl Serialize for Kids<'_> {
 		let n = &self.0.nodes[self.1];
 		let kids = &self.0.kids[n.a as usize..(n.a + n.b) as usize];
 		let mut seq = s.serialize_seq(Some(kids.len()))?;
-		for &k in kids {
+		IntoIterator::into_iter(kids).try_for_each(|&k| -> Result<(), S::Error> {
 			seq.serialize_element(&kid_code(self.1, k))?;
-		}
+			Ok(())
+		})?;
 		seq.end()
 	}
 }
@@ -169,7 +171,12 @@ impl<'de> Visitor<'de> for NodesSeed<'_> {
 		if let Some(n) = seq.size_hint() {
 			self.0.nodes.reserve(n);
 		}
-		while seq.next_element_seed(NodeSeed(&mut *self.0))?.is_some() {}
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, A::Error> {
+			if seq.next_element_seed(NodeSeed(&mut *self.0))?.is_none() {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		Ok(())
 	}
 }
@@ -248,11 +255,18 @@ impl<'de> Visitor<'de> for KidsSeed<'_> {
 	}
 
 	fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
-		while let Some(code) = seq.next_element::<u64>()? {
-			let kid = kid_of(self.at, code)
-				.ok_or_else(|| de::Error::custom("a stored syntax node's child is not a node index"))?;
-			self.kids.push(kid);
-		}
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, A::Error> {
+			match seq.next_element::<u64>()? {
+				Some(code) => {
+					let kid = kid_of(self.at, code).ok_or_else(|| {
+						de::Error::custom("a stored syntax node's child is not a node index")
+					})?;
+					self.kids.push(kid);
+					Ok(std::ops::ControlFlow::Continue(()))
+				},
+				_ => Ok(std::ops::ControlFlow::Break(())),
+			}
+		})?;
 		Ok(())
 	}
 }

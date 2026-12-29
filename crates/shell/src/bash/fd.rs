@@ -287,19 +287,22 @@ impl FdRef {
 	/// [`Self::poll_held`] and [`Self::seek_held`]. A read-ahead already in
 	/// place ends first.
 	pub fn read_ahead(&self, host: Arc<dyn ReadAhead>) {
-		loop {
+		let mut host = Some(host);
+		omp_continuum::unfold(|| {
 			let old = {
 				let mut state = self.0.state.lock();
 				if let FdState::Ahead(a) = &*state {
 					Arc::clone(&a.host)
 				} else {
 					let object = std::mem::replace(&mut *state, FdState::Closed);
+					let host = host.take().expect("installed once, then the unfold stops");
 					*state = FdState::Ahead(Box::new(Ahead { object, host }));
-					return;
+					return Some(());
 				}
 			};
 			old.end();
-		}
+			None
+		});
 	}
 
 	/// The host stops reading this object ahead. `unread`, what it took and
@@ -628,7 +631,7 @@ impl FdTable {
 	/// Bind only observed final-capture slots to this execution. Tags live
 	/// in trace-only heap wrappers, never inline in an idle vproc/table.
 	pub(crate) fn set_command_tag(&mut self, tag: Option<crate::bash::ids::CmdTag>) {
-		for slot in self.slots.iter_mut().flatten() {
+		IntoIterator::into_iter(self.slots.iter_mut().flatten()).for_each(|slot| {
 			if let Some(tag) = tag {
 				if slot.observes_output() {
 					*slot = slot.clone().with_tag(tag);
@@ -636,7 +639,7 @@ impl FdTable {
 			} else if slot.is_tagged() {
 				*slot = slot.untagged();
 			}
-		}
+		});
 	}
 
 	pub(crate) fn get(&self, fd: i32) -> Option<&FdRef> {

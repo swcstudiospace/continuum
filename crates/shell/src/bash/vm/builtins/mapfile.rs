@@ -89,52 +89,58 @@ pub fn mapfile(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 		chop:     false,
 		callback: None,
 	};
-	for (flag, _, arg) in &o.flags {
-		let arg = arg.as_ref().map_or(&[][..], |a| a.as_slice());
-		let bad = match *flag {
-			b'd' => {
-				spec.delim = arg.first().copied().unwrap_or(0);
-				None
-			},
-			b'u' => match fd_arg(ctx, arg) {
-				Ok(fd) => {
-					spec.fd = fd;
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(&o.flags).try_for_each(|(flag, _, arg)| {
+			let arg = arg.as_ref().map_or(&[][..], |a| a.as_slice());
+			let bad = match *flag {
+				b'd' => {
+					spec.delim = arg.first().copied().unwrap_or(0);
 					None
 				},
-				Err(st) => return done(st),
-			},
-			b'n' => unsigned(arg).map_or(Some("invalid line count"), |n| {
-				spec.count = n;
-				None
-			}),
-			b'O' => unsigned(arg).map_or(Some("invalid array origin"), |n| {
-				spec.origin = n;
-				spec.clear = false;
-				None
-			}),
-			b's' => unsigned(arg).map_or(Some("invalid line count"), |n| {
-				spec.skip = n;
-				None
-			}),
-			b'c' => unsigned(arg)
-				.filter(|&n| n > 0)
-				.map_or(Some("invalid callback quantum"), |n| {
-					spec.quantum = n;
+				b'u' => match fd_arg(ctx, arg) {
+					Ok(fd) => {
+						spec.fd = fd;
+						None
+					},
+					Err(st) => return std::ops::ControlFlow::Break(done(st)),
+				},
+				b'n' => unsigned(arg).map_or(Some("invalid line count"), |n| {
+					spec.count = n;
 					None
 				}),
-			b'C' => {
-				spec.callback = Some(arg);
-				None
-			},
-			_ => {
-				spec.chop = true;
-				None
-			},
-		};
-		if let Some(what) = bad {
-			ctx.usage(format!("{}: {what}", bstr::BStr::new(arg)));
-			return done(1);
-		}
+				b'O' => unsigned(arg).map_or(Some("invalid array origin"), |n| {
+					spec.origin = n;
+					spec.clear = false;
+					None
+				}),
+				b's' => unsigned(arg).map_or(Some("invalid line count"), |n| {
+					spec.skip = n;
+					None
+				}),
+				b'c' => {
+					unsigned(arg)
+						.filter(|&n| n > 0)
+						.map_or(Some("invalid callback quantum"), |n| {
+							spec.quantum = n;
+							None
+						})
+				},
+				b'C' => {
+					spec.callback = Some(arg);
+					None
+				},
+				_ => {
+					spec.chop = true;
+					None
+				},
+			};
+			if let Some(what) = bad {
+				ctx.usage(format!("{}: {what}", bstr::BStr::new(arg)));
+				return std::ops::ControlFlow::Break(done(1));
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	let name: &[u8] = match o.rest.first() {
 		None => DEFAULT_ARRAY,

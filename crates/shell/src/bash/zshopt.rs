@@ -496,9 +496,9 @@ impl ZshOpts {
 	pub fn defaults(mode: ModeId) -> Self {
 		use strum::IntoEnumIterator;
 		let mut set = Self::default();
-		for opt in ZshOpt::iter() {
+		IntoIterator::into_iter(ZshOpt::iter()).for_each(|opt| {
 			set.set(opt, opt.default_in(mode));
-		}
+		});
 		set
 	}
 

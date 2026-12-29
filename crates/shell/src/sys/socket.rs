@@ -114,12 +114,17 @@ fn to_c(addr: &SockAddr) -> (libc::sockaddr_storage, libc::socklen_t) {
 			// zsh `strncpy(sun_path, path, sizeof(sun_path) - 1)`: longer
 			// paths are cut, the last byte stays NUL.
 			let room = un.sun_path.len() - 1;
-			for (dst, &src) in un.sun_path.iter_mut().zip(path.iter().take(room)) {
-				if src == 0 {
-					break;
-				}
-				*dst = src as libc::c_char;
-			}
+			let _ = un
+				.sun_path
+				.iter_mut()
+				.zip(path.iter().take(room))
+				.try_for_each(|(dst, &src)| {
+					if src == 0 {
+						return std::ops::ControlFlow::Break(());
+					}
+					*dst = src as libc::c_char;
+					std::ops::ControlFlow::Continue(())
+				});
 			size_of::<libc::sockaddr_un>()
 		},
 		SockAddr::Inet(SocketAddr::V4(v4)) => {
@@ -262,7 +267,7 @@ struct Accepting {
 /// `accept(2)` on `fd`, retried on `EINTR`; the new socket is
 /// close-on-exec.
 fn accept(fd: RawFd) -> io::Result<Accepted> {
-	loop {
+	omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 		// SAFETY: plain data; all-zero is a valid value.
 		let mut ss: libc::sockaddr_storage = unsafe { zeroed() };
 		let mut len = size_of::<libc::sockaddr_storage>() as libc::socklen_t;
@@ -271,16 +276,16 @@ fn accept(fd: RawFd) -> io::Result<Accepted> {
 		if new < 0 {
 			let e = last_error();
 			if e.kind() == io::ErrorKind::Interrupted {
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
-			return Err(e);
+			return Ok(std::ops::ControlFlow::Break(Err(e)));
 		}
 		// SAFETY: a fresh descriptor nothing else owns.
 		let owned = unsafe { OwnedFd::from_raw_fd(new) };
 		cloexec(new)?;
 		let peer = from_c(&ss, len)?;
-		return Ok(Accepted { file: file(owned), peer });
-	}
+		Ok(std::ops::ControlFlow::Break(Ok(Accepted { file: file(owned), peer })))
+	})?
 }
 
 impl FsPending<Accepted> for Accepting {
@@ -357,7 +362,7 @@ fn lookup(host: &str, family: IpFamily) -> io::Result<Vec<IpAddr>> {
 	let found = (host, 0)
 		.to_socket_addrs()
 		.map_err(|e| io::Error::new(io::ErrorKind::NotFound, e))?;
-	for a in found {
+	IntoIterator::into_iter(found).for_each(|a| {
 		let ip = a.ip();
 		let wanted = match family {
 			IpFamily::V4 => ip.is_ipv4(),
@@ -367,7 +372,7 @@ fn lookup(host: &str, family: IpFamily) -> io::Result<Vec<IpAddr>> {
 		if wanted && !out.contains(&ip) {
 			out.push(ip);
 		}
-	}
+	});
 	if out.is_empty() {
 		return Err(io::ErrorKind::NotFound.into());
 	}
@@ -542,17 +547,18 @@ impl Sockets for NativeSockets {
 
 	fn send_urgent(&mut self, sock: OsHandle, data: &[u8]) -> io::Result<usize> {
 		let fd = raw(sock)?;
-		loop {
+		omp_continuum::unfold(|| {
 			// SAFETY: a valid buffer of `data.len()` bytes.
 			let n = unsafe { libc::send(fd, data.as_ptr().cast(), data.len(), libc::MSG_OOB) };
 			if n >= 0 {
-				return Ok(n as usize);
+				return Some(Ok(n as usize));
 			}
 			let e = last_error();
 			if e.kind() != io::ErrorKind::Interrupted {
-				return Err(e);
+				return Some(Err(e));
 			}
-		}
+			None
+		})
 	}
 }
 

@@ -71,11 +71,11 @@ fn encode(events: &[SchedEvent]) -> Option<Record> {
 		return None;
 	}
 	let mut w = Vec::with_capacity(events.len() * 3);
-	for e in events {
+	IntoIterator::into_iter(events).for_each(|e| {
 		w.push(BString::from(e.time.to_string()));
 		w.push(BString::from(e.flags.to_string()));
 		w.push(e.cmd.clone());
-	}
+	});
 	Some(Record::Words(w))
 }
 
@@ -155,9 +155,13 @@ fn insert(events: &mut Vec<SchedEvent>, e: SchedEvent) {
 		return;
 	}
 	let mut k = 0;
-	while k + 1 < events.len() && events[k + 1].time < e.time {
+	omp_continuum::unfold(|| {
+		if !(k + 1 < events.len() && events[k + 1].time < e.time) {
+			return Some(());
+		}
 		k += 1;
-	}
+		None
+	});
 	events.insert(k + 1, e);
 }
 
@@ -166,38 +170,45 @@ fn insert(events: &mut Vec<SchedEvent>, e: SchedEvent) {
 pub fn sched(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	let mut flags = 0;
 	let mut i = 0;
-	while let Some(a) = args.get(i).filter(|a| a.first() == Some(&b'-')) {
-		let arg = &a[1..];
-		if arg.first().is_some_and(u8::is_ascii_digit) {
-			// `atoi`.
-			#[allow(clippy::cast_possible_truncation, reason = "zsh's int")]
-			let sn = zstrtol(arg).0 as i32;
-			if sn == 0 {
-				ctx.usage("usage for delete: sched -<item#>.");
-				return done(1);
-			}
-			let mut ev = events(ctx.cx.store, ctx.vp)?;
-			let Some(idx) = usize::try_from(sn - 1).ok().filter(|&n| n < ev.len()) else {
-				ctx.usage("not that many entries");
-				return done(1);
+	if let Some(out) =
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<Option<R>>, super::Need> {
+			let Some(a) = args.get(i).filter(|a| a.first() == Some(&b'-')) else {
+				return Ok(std::ops::ControlFlow::Break(None));
 			};
-			ev.remove(idx);
-			save(&mut ctx.k.root, ctx.cx.store, ctx.vp, &ev);
-			return done(0);
-		} else if arg.first() == Some(&b'-') {
-			// `--` ends the options.
-			i += 1;
-			break;
-		} else if arg == b"o" {
-			flags |= TRASH_ZLE;
-		} else {
-			match arg.first() {
-				Some(&c) => ctx.usage(format!("bad option: -{}", BStr::new(&[c]))),
-				None => ctx.usage("option expected"),
+			let arg = &a[1..];
+			if arg.first().is_some_and(u8::is_ascii_digit) {
+				// `atoi`.
+				#[allow(clippy::cast_possible_truncation, reason = "zsh's int")]
+				let sn = zstrtol(arg).0 as i32;
+				if sn == 0 {
+					ctx.usage("usage for delete: sched -<item#>.");
+					return Ok(std::ops::ControlFlow::Break(Some(done(1))));
+				}
+				let mut ev = events(ctx.cx.store, ctx.vp)?;
+				let Some(idx) = usize::try_from(sn - 1).ok().filter(|&n| n < ev.len()) else {
+					ctx.usage("not that many entries");
+					return Ok(std::ops::ControlFlow::Break(Some(done(1))));
+				};
+				ev.remove(idx);
+				save(&mut ctx.k.root, ctx.cx.store, ctx.vp, &ev);
+				return Ok(std::ops::ControlFlow::Break(Some(done(0))));
+			} else if arg.first() == Some(&b'-') {
+				// `--` ends the options.
+				i += 1;
+				return Ok(std::ops::ControlFlow::Break(None));
+			} else if arg == b"o" {
+				flags |= TRASH_ZLE;
+			} else {
+				match arg.first() {
+					Some(&c) => ctx.usage(format!("bad option: -{}", BStr::new(&[c]))),
+					None => ctx.usage("option expected"),
+				}
+				return Ok(std::ops::ControlFlow::Break(Some(done(1))));
 			}
-			return done(1);
-		}
-		i += 1;
+			i += 1;
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+		return out;
 	}
 	let rest = &args[i..];
 	let Some(spec) = rest.first() else {
@@ -287,26 +298,32 @@ fn parse_time(ctx: &mut Ctx<'_, '_>, s: &[u8]) -> Result<Option<i64>, super::Nee
 fn list(ctx: &mut Ctx<'_, '_>) -> R {
 	let ev = events(ctx.cx.store, ctx.vp)?;
 	let mut out = Vec::new();
-	for (n, e) in ev.iter().enumerate() {
-		let tbuf = match zx(ctx, |ex| ztrftime(ex, b"%a %b %e %k:%M:%S", e.time))? {
-			Ok(t) => t,
-			Err(d) => {
-				ctx.out(&out);
-				ctx.diag(d);
-				return done(1);
-			},
-		};
-		out.extend_from_slice(format!("{:3} ", n + 1).as_bytes());
-		out.extend_from_slice(&tbuf);
-		out.push(b' ');
-		if e.trash_zle() {
-			out.extend_from_slice(b"-o ");
-		}
-		if e.cmd.first() == Some(&b'-') {
-			out.extend_from_slice(b"-- ");
-		}
-		out.extend_from_slice(&e.cmd);
-		out.push(b'\n');
+	if let std::ops::ControlFlow::Break(out) = omp_continuum::try_each(
+		ev.iter().enumerate(),
+		|(n, e)| -> Result<std::ops::ControlFlow<R>, super::Need> {
+			let tbuf = match zx(ctx, |ex| ztrftime(ex, b"%a %b %e %k:%M:%S", e.time))? {
+				Ok(t) => t,
+				Err(d) => {
+					ctx.out(&out);
+					ctx.diag(d);
+					return Ok(std::ops::ControlFlow::Break(done(1)));
+				},
+			};
+			out.extend_from_slice(format!("{:3} ", n + 1).as_bytes());
+			out.extend_from_slice(&tbuf);
+			out.push(b' ');
+			if e.trash_zle() {
+				out.extend_from_slice(b"-o ");
+			}
+			if e.cmd.first() == Some(&b'-') {
+				out.extend_from_slice(b"-- ");
+			}
+			out.extend_from_slice(&e.cmd);
+			out.push(b'\n');
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return out;
 	}
 	ctx.out(&out);
 	done(0)

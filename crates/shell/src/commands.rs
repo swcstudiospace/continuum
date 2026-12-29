@@ -409,37 +409,53 @@ async fn serve(
 /// `fd` to end of file, as UTF-8 of at most [`STDIN_LIMIT_BYTES`]; the
 /// descriptor is released once read.
 async fn read_stdin(fd: FdRef) -> Result<String, String> {
-	let mut bytes = Vec::new();
-	let mut chunk = vec![0_u8; READ_CHUNK];
-	loop {
+	let state = (&fd, Vec::new(), vec![0_u8; READ_CHUNK]);
+	let bytes = omp_continuum::drive(state, |(fd, mut bytes, mut chunk)| async move {
 		let read = poll_fn(|cx| fd.poll_read(cx, &mut chunk)).await;
 		let n = match read {
-			Ok(0) => break,
+			Ok(0) => return std::ops::ControlFlow::Break(Ok(bytes)),
 			Ok(n) => n,
-			Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
-			Err(err) => return Err(format!("cannot read stdin: {err}")),
+			Err(err) if err.kind() == io::ErrorKind::Interrupted => {
+				return std::ops::ControlFlow::Continue((fd, bytes, chunk));
+			},
+			Err(err) => {
+				return std::ops::ControlFlow::Break(Err(format!("cannot read stdin: {err}")));
+			},
 		};
 		if bytes.len() + n > STDIN_LIMIT_BYTES {
-			return Err(format!("stdin exceeds the {STDIN_LIMIT_BYTES} byte limit"));
+			return std::ops::ControlFlow::Break(Err(format!(
+				"stdin exceeds the {STDIN_LIMIT_BYTES} byte limit"
+			)));
 		}
 		bytes.extend_from_slice(&chunk[..n]);
-	}
+		std::ops::ControlFlow::Continue((fd, bytes, chunk))
+	})
+	.await?;
 	drop(fd);
 	String::from_utf8(bytes).map_err(|_| "stdin is not valid UTF-8".to_owned())
 }
 
 /// Write all of `bytes` to `fd`; a descriptor that stops taking them (a
 /// closed pipe, a closed fd) loses the rest.
-async fn write_all(fd: &FdRef, mut bytes: &[u8]) {
-	while !bytes.is_empty() {
-		match poll_fn(|cx| fd.poll_write(cx, bytes)).await {
-			Ok(0) => return,
-			Ok(n) => bytes = &bytes[n..],
-			Err(err) if err.kind() == io::ErrorKind::Interrupted => {},
-			Err(_) => return,
+async fn write_all(fd: &FdRef, bytes: &[u8]) {
+	// Whether every byte was written.
+	let written = omp_continuum::drive(bytes, |bytes| async move {
+		if bytes.is_empty() {
+			return std::ops::ControlFlow::Break(true);
 		}
+		match poll_fn(|cx| fd.poll_write(cx, bytes)).await {
+			Ok(0) => std::ops::ControlFlow::Break(false),
+			Ok(n) => std::ops::ControlFlow::Continue(&bytes[n..]),
+			Err(err) if err.kind() == io::ErrorKind::Interrupted => {
+				std::ops::ControlFlow::Continue(bytes)
+			},
+			Err(_) => std::ops::ControlFlow::Break(false),
+		}
+	})
+	.await;
+	if written {
+		let _ = poll_fn(|cx| fd.poll_flush(cx)).await;
 	}
-	let _ = poll_fn(|cx| fd.poll_flush(cx)).await;
 }
 
 /// A running session command, as the engine's [`Task`].

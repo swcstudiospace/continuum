@@ -74,7 +74,7 @@ fn compact_env(input: &str) -> String {
 	let mut transformed = false;
 	let mut lines = 0usize;
 
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		lines += 1;
 		let rendered_line = if let Some((prefix, key, value)) = split_env_assignment(line) {
 			let rendered = render_env_value(key, value);
@@ -92,7 +92,7 @@ fn compact_env(input: &str) -> String {
 		};
 		out.push_str(&rendered_line);
 		out.push('\n');
-	}
+	});
 
 	if lines > 80 {
 		let compacted = primitives::head_tail_lines(&out, 40, 25);
@@ -190,7 +190,7 @@ fn compact_log(input: &str) -> String {
 	let mut warnings = 0usize;
 	let mut info = 0usize;
 
-	for line in &lines {
+	IntoIterator::into_iter(&lines).for_each(|line| {
 		let lower = line.to_ascii_lowercase();
 		if lower.contains("error") || lower.contains("fatal") || lower.contains("panic") {
 			errors += 1;
@@ -209,7 +209,7 @@ fn compact_log(input: &str) -> String {
 			by_normalized.insert(normalized, unique.len());
 			unique.push(LogLine { original: (*line).to_string(), count: 1 });
 		}
-	}
+	});
 
 	if unique.len() == lines.len() && lines.len() <= 80 {
 		return primitives::dedup_consecutive_lines(input);
@@ -236,12 +236,12 @@ struct LogLine {
 pub(super) fn normalize_log_line(line: &str) -> String {
 	let without_timestamp = strip_leading_timestamp(line.trim());
 	let mut out = String::new();
-	for token in without_timestamp.split_whitespace() {
+	without_timestamp.split_whitespace().for_each(|token| {
 		if !out.is_empty() {
 			out.push(' ');
 		}
 		push_normalized_token(&mut out, token);
-	}
+	});
 	out
 }
 
@@ -276,14 +276,14 @@ fn push_normalized_token(out: &mut String, token: &str) {
 	}
 
 	let mut digits = String::new();
-	for ch in token.chars() {
+	token.chars().for_each(|ch| {
 		if ch.is_ascii_digit() {
 			digits.push(ch);
-			continue;
+			return;
 		}
 		flush_digits(out, &mut digits);
 		out.push(ch);
-	}
+	});
 	flush_digits(out, &mut digits);
 }
 
@@ -329,7 +329,7 @@ pub(super) fn compact_log_lines(
 	let mut unique: Vec<LogLine> = Vec::new();
 	let mut by_key: HashMap<String, usize> = HashMap::new();
 
-	for (idx, line) in input.lines().enumerate() {
+	input.lines().enumerate().for_each(|(idx, line)| {
 		let key = if line.trim().is_empty() {
 			// Blank lines are section separators; do not globally deduplicate
 			// them. drop_repeated_blank_lines already collapsed consecutive
@@ -351,7 +351,7 @@ pub(super) fn compact_log_lines(
 			by_key.insert(key, unique.len());
 			unique.push(LogLine { original: line.to_string(), count: 1 });
 		}
-	}
+	});
 
 	render_counted_lines(&unique, head, tail)
 }
@@ -359,18 +359,18 @@ pub(super) fn compact_log_lines(
 fn render_counted_lines(lines: &[LogLine], head: usize, tail: usize) -> String {
 	let mut out = String::new();
 	if lines.len() <= head + tail {
-		for line in lines {
+		IntoIterator::into_iter(lines).for_each(|line| {
 			push_counted_line(&mut out, &line.original, line.count);
-		}
+		});
 		return out;
 	}
-	for line in lines.iter().take(head) {
+	lines.iter().take(head).for_each(|line| {
 		push_counted_line(&mut out, &line.original, line.count);
-	}
+	});
 	let _ = writeln!(out, "[…{} unique lines elided…]", lines.len() - head - tail);
-	for line in lines.iter().skip(lines.len() - tail) {
+	lines.iter().skip(lines.len() - tail).for_each(|line| {
 		push_counted_line(&mut out, &line.original, line.count);
-	}
+	});
 	out
 }
 
@@ -390,14 +390,14 @@ fn compact_dependency_output(input: &str) -> String {
 		return input.to_string();
 	}
 	let mut out = String::from("dependency output summary\n");
-	for line in lines
+	lines
 		.iter()
 		.copied()
 		.filter(|line| is_dependency_heading(line))
-	{
-		out.push_str(line);
-		out.push('\n');
-	}
+		.for_each(|line| {
+			out.push_str(line);
+			out.push('\n');
+		});
 	out.push_str(&primitives::head_tail_lines(input, 35, 25));
 	out
 }
@@ -465,42 +465,42 @@ fn compact_failure_output(
 	let mut keep = vec![false; lines.len()];
 	let mut saw_relevant = false;
 
-	for (idx, line) in lines.iter().enumerate() {
+	lines.iter().enumerate().for_each(|(idx, line)| {
 		let trimmed = line.trim_start();
 		if is_relevant_line(trimmed) {
 			saw_relevant = true;
 		}
 		if is_summary_line(trimmed) {
 			keep[idx] = true;
-			continue;
+			return;
 		}
 		if is_signal_line(trimmed) {
 			let start = idx.saturating_sub(keep_before);
 			let end = idx
 				.saturating_add(keep_after)
 				.min(lines.len().saturating_sub(1));
-			for slot in keep.iter_mut().take(end + 1).skip(start) {
+			keep.iter_mut().take(end + 1).skip(start).for_each(|slot| {
 				*slot = true;
-			}
+			});
 		}
-	}
+	});
 
 	if !saw_relevant {
 		return input.to_string();
 	}
 
 	let mut out = String::new();
-	for (idx, line) in lines.iter().enumerate() {
+	lines.iter().enumerate().for_each(|(idx, line)| {
 		if !keep[idx] {
-			continue;
+			return;
 		}
 		let trimmed = line.trim_start();
 		if is_noise_line(trimmed) {
-			continue;
+			return;
 		}
 		out.push_str(line);
 		out.push('\n');
-	}
+	});
 
 	primitives::dedup_consecutive_lines(&out)
 }
@@ -692,16 +692,17 @@ fn is_count_summary(trimmed: &str) -> bool {
 
 fn push_important_lines(out: &mut String, input: &str, max: usize) {
 	let mut pushed = 0usize;
-	for line in input.lines() {
+	let _ = input.lines().try_for_each(|line| {
 		if pushed >= max {
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
 		if is_important_line(line) && !out.lines().any(|existing| existing == line) {
 			out.push_str(line);
 			out.push('\n');
 			pushed += 1;
 		}
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 }
 
 fn is_important_line(line: &str) -> bool {
@@ -728,7 +729,7 @@ fn compact_format_output(input: &str) -> String {
 	let mut files = Vec::new();
 	let mut summary = Vec::new();
 	let mut lower_buf = String::new();
-	for line in &lines {
+	IntoIterator::into_iter(&lines).for_each(|line| {
 		let lower = primitives::lower_into(&mut lower_buf, line);
 		if lower.contains("error") || lower.contains("failed") || lower.contains("oh no") {
 			errors.push(*line);
@@ -741,29 +742,29 @@ fn compact_format_output(input: &str) -> String {
 		{
 			summary.push(*line);
 		}
-	}
+	});
 
 	let mut out = format!("format output: {} lines\n", lines.len());
 	if !errors.is_empty() {
 		out.push_str("errors:\n");
-		for line in errors.iter().take(40) {
+		errors.iter().take(40).for_each(|line| {
 			out.push_str(line);
 			out.push('\n');
-		}
+		});
 	}
 	if !summary.is_empty() {
 		out.push_str("summary:\n");
-		for line in summary.iter().take(20) {
+		summary.iter().take(20).for_each(|line| {
 			out.push_str(line);
 			out.push('\n');
-		}
+		});
 	}
 	if !files.is_empty() {
 		out.push_str("files:\n");
-		for line in files.iter().take(50) {
+		files.iter().take(50).for_each(|line| {
 			out.push_str(line);
 			out.push('\n');
-		}
+		});
 		if files.len() > 50 {
 			let _ = writeln!(out, "[…{} files elided…]", files.len() - 50);
 		}
@@ -857,10 +858,10 @@ fn looks_like_path_listing(input: &str) -> bool {
 
 fn compact_ps_output(input: &str) -> String {
 	let mut out = String::new();
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		out.push_str(&primitives::truncate_line(line, 120));
 		out.push('\n');
-	}
+	});
 	if out.lines().count() > 30 {
 		primitives::head_tail_lines(&out, 15, 15)
 	} else {
@@ -870,16 +871,16 @@ fn compact_ps_output(input: &str) -> String {
 
 fn compact_ping_output(input: &str) -> String {
 	let mut kept = String::new();
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		if is_ping_noise(line) {
-			continue;
+			return;
 		}
 		if line.trim().is_empty() && kept.is_empty() {
-			continue;
+			return;
 		}
 		kept.push_str(line);
 		kept.push('\n');
-	}
+	});
 	if kept.is_empty() {
 		input.to_string()
 	} else {
@@ -897,13 +898,13 @@ fn is_ping_noise(line: &str) -> bool {
 
 fn compact_ssh_output(input: &str) -> String {
 	let mut out = String::new();
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		if is_ssh_noise(line) {
-			continue;
+			return;
 		}
 		out.push_str(line);
 		out.push('\n');
-	}
+	});
 	if input.len() > primitives::WHOLE_OUTPUT_BYTES && out.lines().count() > 200 {
 		primitives::head_tail_lines(&out, 100, 80)
 	} else if out.trim().is_empty() {
@@ -925,12 +926,12 @@ fn is_ssh_noise(line: &str) -> bool {
 
 fn compact_sops_output(input: &str) -> String {
 	let mut out = String::new();
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		if !line.trim().is_empty() {
 			out.push_str(line);
 			out.push('\n');
 		}
-	}
+	});
 	if out.lines().count() > 40 {
 		primitives::head_tail_lines(&out, 20, 20)
 	} else if out.is_empty() && !input.is_empty() {

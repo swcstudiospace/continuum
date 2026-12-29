@@ -411,14 +411,18 @@ fn igetmatch(
 					// Then the shortest, by brute force.
 					let lim = mlen;
 					let mut t = 0;
-					while t < lim {
+					omp_continuum::unfold(|| {
+						if t >= lim {
+							return Some(());
+						}
 						im.set_end(at(&raw, t));
 						if let Some(ml) = im.try_(0, t, 0) {
 							mlen = ml;
-							break;
+							return Some(());
 						}
 						t += im.inc(t, lim);
-					}
+						None
+					});
 				}
 				return GetMatch { value: im.ret(0, mlen, repl), keep: true };
 			}
@@ -435,17 +439,21 @@ fn igetmatch(
 			}
 			let mut ioff = 0;
 			let mut t = 0;
-			while t < send {
+			omp_continuum::unfold(|| {
+				if t >= send {
+					return Some(());
+				}
 				im.set_start(t);
 				if im.try_(t, send - t, ioff).is_some() {
 					tmatch = Some(t);
 				}
 				if start_only {
-					break;
+					return Some(());
 				}
 				t += im.inc(t, send);
 				ioff += 1;
-			}
+				None
+			});
 			if let Some(tm) = tmatch {
 				return GetMatch { value: im.ret(tm, umltot, repl), keep: true };
 			}
@@ -456,16 +464,22 @@ fn igetmatch(
 			// Longest match at the tail: move forwards until a match.
 			let mut ioff = 0;
 			let mut t = 0;
-			loop {
+			match omp_continuum::unfold(|| {
 				im.set_start(t);
 				if im.try_(t, send - t, ioff).is_some() {
-					return GetMatch { value: im.ret(t, umltot, repl), keep: true };
+					return Some(std::ops::ControlFlow::Break(()));
 				}
 				if start_only || t == send {
-					break;
+					return Some(std::ops::ControlFlow::Continue(()));
 				}
 				t += im.inc(t, send);
 				ioff += 1;
+				None
+			}) {
+				std::ops::ControlFlow::Continue(value) => value,
+				std::ops::ControlFlow::Break(()) => {
+					return GetMatch { value: im.ret(t, umltot, repl), keep: true };
+				},
 			}
 			if !start_only && im.try_(send, 0, ioff).is_some() {
 				return GetMatch { value: im.ret(umltot, umltot, repl), keep: true };
@@ -487,10 +501,13 @@ fn igetmatch(
 			}
 			let mut t = 0;
 			let mut ioff = 0;
-			loop {
+			match omp_continuum::unfold(|| {
 				// Loop over all matches for a global substitution.
 				let mut found = false;
-				while t <= send {
+				if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+					if t > send {
+						return Some(std::ops::ControlFlow::Continue(()));
+					}
 					// The longest match from this position.
 					im.set_start(t);
 					if let Some(ml) = im.try_(t, send - t, ioff) {
@@ -498,14 +515,18 @@ fn igetmatch(
 						if !long && !pures {
 							// The shortest: grow from zero length.
 							let mut ptr = t;
-							while ptr < mpos {
+							omp_continuum::unfold(|| {
+								if ptr >= mpos {
+									return Some(());
+								}
 								im.set_end(at(&raw, ptr));
 								if let Some(ml2) = im.try_(t, ptr - t, ioff) {
 									mpos = t + ml2;
-									break;
+									return Some(());
 								}
 								ptr += im.inc(ptr, mpos);
-							}
+								None
+							});
 						}
 						n -= 1;
 						let value = if n == 0 || (n <= 0 && global) {
@@ -522,30 +543,41 @@ fn igetmatch(
 								// A later match may overlap this one.
 								t += im.inc(t, send);
 								ioff += 1;
-								continue;
+								return None;
 							}
-							return GetMatch { value, keep: true };
+							return Some(std::ops::ControlFlow::Break(GetMatch { value, keep: true }));
 						}
 						// Skip what is already marked for replacement.
 						found = true;
 						if t == send {
-							break;
+							return Some(std::ops::ControlFlow::Continue(()));
 						}
-						while t < mpos {
+						omp_continuum::unfold(|| {
+							if t >= mpos {
+								return Some(());
+							}
 							ioff += 1;
 							t += im.inc(t, send);
-						}
-						break;
+							None
+						});
+						return Some(std::ops::ControlFlow::Continue(()));
 					}
 					if t == send {
-						break;
+						return Some(std::ops::ControlFlow::Continue(()));
 					}
 					t += im.inc(t, send);
 					ioff += 1;
+					None
+				}) {
+					return Some(std::ops::ControlFlow::Break(value));
 				}
 				if !(found && t < send) {
-					break;
+					return Some(std::ops::ControlFlow::Continue(()));
 				}
+				None
+			}) {
+				std::ops::ControlFlow::Continue(value) => value,
+				std::ops::ControlFlow::Break(value) => return value,
 			}
 			// An empty match at the start, but not for global ones.
 			im.set_start(mlen);
@@ -569,7 +601,10 @@ fn igetmatch(
 			let mut tmatch = 0;
 			let mut ioff = 0;
 			let mut t = 0;
-			while t < send {
+			omp_continuum::unfold(|| {
+				if t >= send {
+					return Some(());
+				}
 				im.set_start(t);
 				if im.try_(t, send - t, ioff).is_some() {
 					nmatches += 1;
@@ -577,38 +612,47 @@ fn igetmatch(
 				}
 				t += im.inc(t, send);
 				ioff += 1;
-			}
+				None
+			});
 			if nmatches > 0 {
 				if n > 1 {
 					n = nmatches - n;
 					ioff = 0;
 					t = 0;
-					while t < send {
+					omp_continuum::unfold(|| {
+						if t >= send {
+							return Some(());
+						}
 						im.set_start(t);
 						if im.try_(t, send - t, ioff).is_some() {
 							let was = n;
 							n -= 1;
 							if was == 0 {
 								tmatch = t;
-								break;
+								return Some(());
 							}
 						}
 						t += im.inc(t, send);
 						ioff += 1;
-					}
+						None
+					});
 				}
 				let mut mpos = tmatch + im.last_len;
 				if !long && !pures {
 					// The shortest match from there.
 					let mut t = tmatch;
-					while t < mpos {
+					omp_continuum::unfold(|| {
+						if t >= mpos {
+							return Some(());
+						}
 						im.set_end(at(&raw, t));
 						if let Some(ml) = im.try_(tmatch, t - tmatch, ioff) {
 							mpos = tmatch + ml;
-							break;
+							return Some(());
 						}
 						t += im.inc(t, mpos);
-					}
+						None
+					});
 				}
 				return GetMatch { value: im.ret(tmatch, mpos, repl), keep: true };
 			}
@@ -632,11 +676,11 @@ fn igetmatch(
 		// Put the bits of a global substitution together.
 		let mut out = Vec::with_capacity(mlen + im.arena.len());
 		let mut from = 0;
-		for (rb, re, rt) in rl {
+		IntoIterator::into_iter(rl).for_each(|(rb, re, rt)| {
 			out.extend_from_slice(span(mstr, from, rb));
 			out.extend_from_slice(im.arena.get(rt).unwrap_or_default());
 			from = re;
-		}
+		});
 		out.extend_from_slice(tail(mstr, from));
 		return GetMatch { value: out, keep: true };
 	}

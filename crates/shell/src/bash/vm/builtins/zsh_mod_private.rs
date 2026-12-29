@@ -97,20 +97,27 @@ fn declare(ctx: &mut Ctx<'_, '_>, ops: &mut Ops, args: &[BString], base: usize) 
 	let hide = ops.minus(b'h');
 	let readonly = ops.minus(b'r');
 	let mut plans = Vec::with_capacity(args.len());
-	for arg in args {
-		let pname = BString::from(arg.find_byte(b'=').map_or(arg.as_slice(), |eq| &arg[..eq]));
-		let plan = match zx(ctx, |ex| plan_for(ex, &pname, level, hide, readonly))? {
-			Ok(Ok(plan)) => plan,
-			Ok(Err(what)) => {
-				ctx.diag(Diag::Unsupported { what: what.into() });
-				return done(1);
-			},
-			Err(d) => {
-				ctx.diag(d);
-				return Ok(Outcome { status: 1, control: Control::DiscardAll });
-			},
-		};
-		plans.push((pname, plan));
+	if let std::ops::ControlFlow::Break(out) =
+		omp_continuum::try_each(args, |arg| -> Result<std::ops::ControlFlow<R>, super::Need> {
+			let pname = BString::from(arg.find_byte(b'=').map_or(arg.as_slice(), |eq| &arg[..eq]));
+			let plan = match zx(ctx, |ex| plan_for(ex, &pname, level, hide, readonly))? {
+				Ok(Ok(plan)) => plan,
+				Ok(Err(what)) => {
+					ctx.diag(Diag::Unsupported { what: what.into() });
+					return Ok(std::ops::ControlFlow::Break(done(1)));
+				},
+				Err(d) => {
+					ctx.diag(d);
+					return Ok(std::ops::ControlFlow::Break(Ok(Outcome {
+						status:  1,
+						control: Control::DiscardAll,
+					})));
+				},
+			};
+			plans.push((pname, plan));
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+		return out;
 	}
 	// zsh runs `bin_typeset` over every argument, then `makeprivate`; an
 	// element of a parameter of this scope ends `bin_typeset` with its
@@ -129,9 +136,9 @@ fn declare(ctx: &mut Ctx<'_, '_>, ops: &mut Ops, args: &[BString], base: usize) 
 		Ok(o) => o,
 		Err(need) => {
 			// Re-run from scratch: forget what this run declared.
-			for name in &fresh {
+			IntoIterator::into_iter(&fresh).for_each(|name| {
 				state::scope_unbind(&mut ctx.k.root, ctx.cx.store, ctx.vp, level, name.as_slice());
-			}
+			});
 			return Err(need);
 		},
 	};
@@ -139,26 +146,29 @@ fn declare(ctx: &mut Ctx<'_, '_>, ops: &mut Ops, args: &[BString], base: usize) 
 	// becomes private (also after an error, which only silences the
 	// warnings).
 	let mut failed = false;
-	for name in &fresh {
-		match state::scope_var(ctx.cx.store, ctx.vp, level, name.as_slice())? {
-			Some(Some(var)) if !var.attrs.contains(Attrs::ZSH_PRIVATE) => {
-				let attrs = var.attrs.with(Attrs::ZSH_PRIVATE).with(Attrs::ZSH_HIDE);
-				let var = Var { attrs, ..var };
-				state::scope_set(
-					&mut ctx.k.root,
-					ctx.cx.store,
-					ctx.vp,
-					level,
-					name.as_slice(),
-					Some(var),
-				);
-			},
-			// A declaration without a variable: zsh's `makeprivate` of a
-			// parameter of no known type (an error, no message).
-			Some(None) => failed = true,
-			Some(Some(_)) | None => {},
-		}
-	}
+	fresh
+		.iter()
+		.try_for_each(|name| -> Result<(), super::Need> {
+			match state::scope_var(ctx.cx.store, ctx.vp, level, name.as_slice())? {
+				Some(Some(var)) if !var.attrs.contains(Attrs::ZSH_PRIVATE) => {
+					let attrs = var.attrs.with(Attrs::ZSH_PRIVATE).with(Attrs::ZSH_HIDE);
+					let var = Var { attrs, ..var };
+					state::scope_set(
+						&mut ctx.k.root,
+						ctx.cx.store,
+						ctx.vp,
+						level,
+						name.as_slice(),
+						Some(var),
+					);
+				},
+				// A declaration without a variable: zsh's `makeprivate` of a
+				// parameter of no known type (an error, no message).
+				Some(None) => failed = true,
+				Some(Some(_)) | None => {},
+			}
+			Ok(())
+		})?;
 	if !matches!(outcome.control, Control::None) {
 		return Ok(outcome);
 	}
@@ -166,12 +176,12 @@ fn declare(ctx: &mut Ctx<'_, '_>, ops: &mut Ops, args: &[BString], base: usize) 
 		ctx.usage(format!("{}: can't create local array elements", BStr::new(&plans[i].0)));
 		return Ok(Outcome { status: 1, control: Control::DiscardAll });
 	}
-	for (pname, plan) in &plans {
+	IntoIterator::into_iter(&plans).for_each(|(pname, plan)| {
 		if matches!(plan, Plan::Refuse) {
 			ctx.usage(format!("can't change scope of existing param: {}", BStr::new(pname)));
 			failed = true;
 		}
-	}
+	});
 	Ok(Outcome { status: outcome.status | i32::from(failed), control: Control::None })
 }
 

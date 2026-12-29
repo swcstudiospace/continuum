@@ -511,10 +511,14 @@ impl Curses {
 		if wide && x + 1 >= cols {
 			// It does not fit: blanks to the end of the line, then wrap.
 			let blank = self.blank(w);
-			while x < cols {
+			omp_continuum::unfold(|| {
+				if x >= cols {
+					return Some(());
+				}
 				self.put_char(w, y, x, blank, false);
 				x += 1;
-			}
+				None
+			});
 			self.wins[w].curx = cols - 1;
 			if !self.wrap(w) {
 				return false;
@@ -573,14 +577,15 @@ impl Curses {
 			},
 			'\t' => {
 				let blank = self.render(w, u32::from(b' '), attrs);
-				loop {
+				omp_continuum::unfold(|| {
 					if !self.add_literal(w, blank, false) {
-						return false;
+						return Some(false);
 					}
 					if self.wins[w].curx % 8 == 0 {
-						return true;
+						return Some(true);
 					}
-				}
+					None
+				})
 			},
 			c if (c as u32) < 0x20 || c as u32 == 0x7f => {
 				let shown = if c as u32 == 0x7f {
@@ -608,11 +613,11 @@ impl Curses {
 	pub fn werase(&mut self, w: usize) {
 		let blank = self.blank(w);
 		let (rows, cols) = (self.wins[w].rows, self.wins[w].cols);
-		for y in 0..rows {
-			for x in 0..cols {
+		(0..rows).for_each(|y| {
+			(0..cols).for_each(|x| {
 				self.put(w, y, x, blank);
-			}
-		}
+			});
+		});
 		let win = &mut self.wins[w];
 		win.cury = 0;
 		win.curx = 0;
@@ -626,9 +631,9 @@ impl Curses {
 		if x > 0 && self.cell(w, y, x).ch == 0 {
 			self.put(w, y, x - 1, blank);
 		}
-		for i in x..cols {
+		(x..cols).for_each(|i| {
 			self.put(w, y, i, blank);
-		}
+		});
 	}
 
 	/// ncurses `wclrtobot`.
@@ -636,11 +641,11 @@ impl Curses {
 		self.clrtoeol(w);
 		let blank = self.blank(w);
 		let (y, rows, cols) = (self.wins[w].cury, self.wins[w].rows, self.wins[w].cols);
-		for line in y + 1..rows {
-			for i in 0..cols {
+		(y + 1..rows).for_each(|line| {
+			(0..cols).for_each(|i| {
 				self.put(w, line, i, blank);
-			}
-		}
+			});
+		});
 	}
 
 	/// ncurses `wborder(win, 0, …, 0)`: the default line-drawing border.
@@ -649,14 +654,14 @@ impl Curses {
 		let acs = |s: &Self, c: u8| s.render(w, u32::from(c), A_ALTCHARSET);
 		let (hl, vl) = (acs(self, b'q'), acs(self, b'x'));
 		let (ul, ur, ll, lr) = (acs(self, b'l'), acs(self, b'k'), acs(self, b'm'), acs(self, b'j'));
-		for x in 1..cols - 1 {
+		(1..cols - 1).for_each(|x| {
 			self.put_char(w, 0, x, hl, false);
 			self.put_char(w, rows - 1, x, hl, false);
-		}
-		for y in 1..rows - 1 {
+		});
+		(1..rows - 1).for_each(|y| {
 			self.put_char(w, y, 0, vl, false);
 			self.put_char(w, y, cols - 1, vl, false);
-		}
+		});
 		self.put_char(w, 0, 0, ul, false);
 		self.put_char(w, 0, cols - 1, ur, false);
 		self.put_char(w, rows - 1, 0, ll, false);
@@ -675,8 +680,8 @@ impl Curses {
 			win.bkgd = new;
 		}
 		let (rows, cols) = (self.wins[w].rows, self.wins[w].cols);
-		for y in 0..rows {
-			for x in 0..cols {
+		(0..rows).for_each(|y| {
+			(0..cols).for_each(|x| {
 				let c = self.cell(w, y, x);
 				let cell = if c.ch == old.ch {
 					new
@@ -688,8 +693,8 @@ impl Curses {
 					}
 				};
 				self.put(w, y, x, cell);
-			}
-		}
+			});
+		});
 		self.touchwin(w);
 	}
 
@@ -700,6 +705,10 @@ impl Curses {
 		let (rows, cols) = (self.wins[w].rows, self.wins[w].cols);
 		let n = n.clamp(-rows, rows);
 		let src = |y: i32| y + n;
+		#[expect(
+			clippy::needless_collect,
+			reason = "every source line is read before `put` overwrites the window"
+		)]
 		let lines: Vec<Vec<Cell>> = (0..rows)
 			.map(|y| {
 				let s = src(y);
@@ -714,11 +723,11 @@ impl Curses {
 					.collect()
 			})
 			.collect();
-		for (y, line) in lines.into_iter().enumerate() {
-			for (x, c) in line.into_iter().enumerate() {
+		lines.into_iter().enumerate().for_each(|(y, line)| {
+			line.into_iter().enumerate().for_each(|(x, c)| {
 				self.put(w, y as i32, x as i32, c);
-			}
-		}
+			});
+		});
 		self.touchwin(w);
 	}
 
@@ -744,25 +753,25 @@ impl Curses {
 			self.clear = true;
 			self.wins[w].clearok = false;
 		}
-		for y in 0..rows {
+		(0..rows).for_each(|y| {
 			let (first, last) = self.wins[w].touched[y as usize];
 			if first < 0 {
-				continue;
+				return;
 			}
 			let sy = begy + y;
 			if sy < 0 || sy >= self.lines {
-				continue;
+				return;
 			}
-			for x in first..=last.min(cols - 1) {
+			(first..=last.min(cols - 1)).for_each(|x| {
 				let sx = begx + x;
 				if sx < 0 || sx >= self.cols {
-					continue;
+					return;
 				}
 				let c = self.cell(w, y, x);
 				self.new.cells[(sy * self.cols + sx) as usize] = c;
-			}
+			});
 			self.wins[w].touched[y as usize] = (-1, -1);
-		}
+		});
 		let win = &mut self.wins[w];
 		win.moved = false;
 		self.new.y = (begy + win.cury).clamp(0, self.lines - 1);
@@ -888,7 +897,7 @@ impl Curses {
 			);
 		} else {
 			emit(out, caps.s("sgr0"));
-			for (bit, cap) in [
+			IntoIterator::into_iter([
 				(A_STANDOUT, "smso"),
 				(A_UNDERLINE, "smul"),
 				(A_REVERSE, "rev"),
@@ -896,11 +905,12 @@ impl Curses {
 				(A_DIM, "dim"),
 				(A_BOLD, "bold"),
 				(A_ALTCHARSET, "smacs"),
-			] {
+			])
+			.for_each(|(bit, cap)| {
 				if attrs & bit != 0 {
 					emit(out, caps.s(cap));
 				}
-			}
+			});
 			if attrs & A_ALTCHARSET == 0 && self.vid.0 & A_ALTCHARSET != 0 {
 				emit(out, caps.s("rmacs"));
 			}
@@ -990,15 +1000,18 @@ impl Curses {
 			self.clear = false;
 		}
 		let cols = self.cols;
-		for y in 0..self.lines {
+		(0..self.lines).for_each(|y| {
 			let row = (y * cols) as usize;
 			let mut x = 0;
-			while x < cols {
+			omp_continuum::unfold(|| {
+				if x >= cols {
+					return Some(());
+				}
 				let i = row + x as usize;
 				let want = self.new.cells[i];
 				if want == self.cur.cells[i] {
 					x += 1;
-					continue;
+					return None;
 				}
 				// The right half of a wide character is drawn with its left.
 				let (sx, si) = if want.ch == 0 {
@@ -1007,7 +1020,7 @@ impl Curses {
 					} else {
 						self.cur.cells[i] = want;
 						x += 1;
-						continue;
+						return None;
 					}
 				} else {
 					(x, i)
@@ -1030,8 +1043,9 @@ impl Curses {
 				} else {
 					x = next;
 				}
-			}
-		}
+				None
+			});
+		});
 		if self.vid != (0, 0) {
 			self.vid(caps, &mut out, 0, 0);
 		}
@@ -1070,7 +1084,7 @@ impl Curses {
 		self.cur = Screen::blank(lines, cols);
 		self.new = Screen::blank(lines, cols);
 		self.clear = true;
-		for w in 0..self.wins.len() {
+		(0..self.wins.len()).for_each(|w| {
 			let (begy, begx, rows, wcols, permanent) = {
 				let win = &self.wins[w];
 				(win.begy, win.begx, win.rows, win.cols, win.permanent)
@@ -1088,7 +1102,7 @@ impl Curses {
 			if (nrows, ncols) != (rows, wcols) {
 				self.resize_win(w, nrows, ncols);
 			}
-		}
+		});
 	}
 
 	/// Window `w` (owning its buffer) with `rows` × `cols` cells, keeping
@@ -1101,11 +1115,11 @@ impl Curses {
 			let (orows, ocols) = (self.bufs[bi].rows, self.bufs[bi].cols);
 			let old = std::mem::take(&mut self.bufs[bi].cells);
 			let mut cells = vec![blank; (rows * cols) as usize];
-			for y in 0..rows.min(orows) {
-				for x in 0..cols.min(ocols) {
+			(0..rows.min(orows)).for_each(|y| {
+				(0..cols.min(ocols)).for_each(|x| {
 					cells[(y * cols + x) as usize] = old[(y * ocols + x) as usize];
-				}
-			}
+				});
+			});
 			let b = &mut self.bufs[bi];
 			b.rows = rows;
 			b.cols = cols;

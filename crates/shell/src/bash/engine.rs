@@ -196,9 +196,9 @@ impl Engine {
 
 	fn share_syntax(unit: &Unit, syntax: &Arc<crate::bash::trace::syntax::UnitSyntax>) {
 		let _ = unit.trace_syntax.set(Arc::clone(syntax));
-		for function in &unit.funcs {
+		IntoIterator::into_iter(&unit.funcs).for_each(|function| {
 			Self::share_syntax(&function.body, syntax);
-		}
+		});
 	}
 
 	/// Share `unit` through the cache (an identical cached unit wins). The
@@ -216,14 +216,18 @@ impl Engine {
 		cache.map.insert(id, Arc::clone(&unit));
 		cache.order.push_back(id);
 		cache.bytes += weight;
-		while cache.bytes > self.cfg.unit_cache_bytes && cache.order.len() > 1 {
+		omp_continuum::unfold(|| {
+			if !(cache.bytes > self.cfg.unit_cache_bytes && cache.order.len() > 1) {
+				return Some(());
+			}
 			let Some(old) = cache.order.pop_front() else {
-				break;
+				return Some(());
 			};
 			if let Some(u) = cache.map.remove(&old) {
 				cache.bytes -= u.weight();
 			}
-		}
+			None
+		});
 		unit
 	}
 

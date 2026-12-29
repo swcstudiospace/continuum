@@ -96,19 +96,19 @@ fn filter_pytest(input: &str, exit_code: i32) -> String {
 	let mut error_blocks = 0usize;
 	let mut suppressing = false;
 
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let trimmed = line.trim();
 		if is_pytest_summary_header(trimmed) {
 			in_failure = false;
 			suppressing = false;
 			primitives::push_line(&mut out, line);
-			continue;
+			return;
 		}
 		if is_pytest_summary_line(trimmed) {
 			in_failure = false;
 			suppressing = false;
 			push_pytest_summary_line(&mut out, trimmed);
-			continue;
+			return;
 		}
 		// XFAIL/XPASS short-summary report lines (emitted under `-r` flags)
 		// must survive verbatim: XPASS in particular signals a behavior change
@@ -118,7 +118,7 @@ fn filter_pytest(input: &str, exit_code: i32) -> String {
 			in_failure = false;
 			suppressing = false;
 			primitives::push_line(&mut out, line);
-			continue;
+			return;
 		}
 
 		// `=== ERRORS ===` banners (`___ ERROR collecting … ___`,
@@ -139,7 +139,7 @@ fn filter_pytest(input: &str, exit_code: i32) -> String {
 			if !suppressing {
 				primitives::push_line(&mut out, line);
 			}
-			continue;
+			return;
 		}
 
 		if starts_pytest_failure(trimmed) {
@@ -151,24 +151,24 @@ fn filter_pytest(input: &str, exit_code: i32) -> String {
 			if !suppressing {
 				primitives::push_line(&mut out, line);
 			}
-			continue;
+			return;
 		}
 
 		if in_failure {
 			if is_pytest_section_delimiter(trimmed) && !starts_pytest_failure(trimmed) {
 				in_failure = false;
-				continue;
+				return;
 			}
 			if !suppressing && !is_pytest_pass_noise(trimmed) {
 				primitives::push_line(&mut out, line);
 			}
-			continue;
+			return;
 		}
 
 		if trimmed.starts_with("FAILED ") || trimmed.starts_with("ERROR ") {
 			primitives::push_line(&mut out, line);
 		}
-	}
+	});
 
 	// Errors render before failures in pytest; mirror that order for the
 	// overflow markers so the compact output reads top-to-bottom.
@@ -196,23 +196,23 @@ fn pytest_success(input: &str) -> String {
 	let mut out = String::new();
 	let mut summary = String::new();
 
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let trimmed = line.trim();
 		if is_pytest_summary_header(trimmed) {
 			primitives::push_line(&mut summary, line);
 			primitives::push_line(&mut out, line);
-			continue;
+			return;
 		}
 		if is_pytest_summary_line(trimmed) {
 			push_pytest_summary_line(&mut summary, trimmed);
 			push_pytest_summary_line(&mut out, trimmed);
-			continue;
+			return;
 		}
 		if is_pytest_pass_noise(trimmed) {
-			continue;
+			return;
 		}
 		primitives::push_line(&mut out, line);
-	}
+	});
 
 	if primitives::has_content(&out) {
 		out
@@ -365,15 +365,15 @@ fn is_ruff_format(ctx: &MinimizerCtx<'_>) -> bool {
 fn filter_ruff_format(input: &str) -> String {
 	let mut out = String::new();
 
-	for line in input.lines() {
+	input.lines().for_each(|line| {
 		let trimmed = line.trim();
 		if trimmed.is_empty() {
-			continue;
+			return;
 		}
 		if is_ruff_format_line(trimmed) {
 			primitives::push_line(&mut out, line);
 		}
-	}
+	});
 
 	if primitives::has_content(&out) {
 		out

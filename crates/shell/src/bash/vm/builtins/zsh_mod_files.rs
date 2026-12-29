@@ -55,14 +55,21 @@ impl<'a> Fsq<'a> {
 		let seq = self.seq;
 		self.seq += 1;
 		let answered = self.answered;
-		for (i, (p, r)) in answered.iter().enumerate().skip(self.at) {
-			if let (Probe::Fs { seq: s, req: q }, ProbeResult::Fs(res)) = (p, r)
-				&& *s == seq
-				&& **q == req
-			{
-				self.at = i + 1;
-				return Ok(res);
-			}
+		if let std::ops::ControlFlow::Break(value) = answered
+			.iter()
+			.enumerate()
+			.skip(self.at)
+			.try_for_each(|(i, (p, r))| {
+				if let (Probe::Fs { seq: s, req: q }, ProbeResult::Fs(res)) = (p, r)
+					&& *s == seq
+					&& **q == req
+				{
+					self.at = i + 1;
+					return std::ops::ControlFlow::Break(Ok(res));
+				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+			return value;
 		}
 		Err(Need::Probe(Probe::Fs { seq, req: Box::new(req) }))
 	}
@@ -142,7 +149,7 @@ impl<'a> Fsq<'a> {
 				)
 			},
 			Err(need) => {
-				for c in std::mem::take(&mut ctx.chunks) {
+				IntoIterator::into_iter(std::mem::take(&mut ctx.chunks)).for_each(|c| {
 					let (fd, bytes) = match c {
 						Chunk::Out(fd, b) => (fd, b),
 						Chunk::Diag(d) => (2, ctx.k.render_diag(ctx.cx, ctx.vp, ctx.line, &d)),
@@ -150,7 +157,7 @@ impl<'a> Fsq<'a> {
 					ctx.vp
 						.out
 						.push_back(PendingWrite { fd, bytes: bytes.into(), off: 0 });
-				}
+				});
 				ctx.vp
 					.out
 					.push_back(PendingWrite { fd: 2, bytes: prompt.into(), off: 0 });
@@ -210,15 +217,15 @@ fn normalize_on(abs: &[u8], platform: Platform) -> BString {
 		[a, b, rest @ ..] if windows && is_sep(a) && is_sep(b) => (BString::from("//"), rest),
 		_ => (BString::from("/"), abs),
 	};
-	for part in rest.split(is_sep) {
+	rest.split(is_sep).for_each(|part| {
 		if part.is_empty() || part == b"." {
-			continue;
+			return;
 		}
 		if !out.ends_with(b"/") {
 			out.push(b'/');
 		}
 		out.extend_from_slice(part);
-	}
+	});
 	if abs.last().is_some_and(is_sep) && !out.ends_with(b"/") {
 		out.push(b'/');
 	}
@@ -257,12 +264,17 @@ fn octal(s: &[u8]) -> Option<u32> {
 		_ => false,
 	};
 	let mut v: u32 = 0;
-	while let Some(&c) = s.get(i)
-		&& (b'0'..=b'7').contains(&c)
-	{
-		v = v.wrapping_mul(8).wrapping_add(u32::from(c - b'0'));
-		i += 1;
-	}
+	omp_continuum::unfold(|| {
+		if let Some(&c) = s.get(i)
+			&& (b'0'..=b'7').contains(&c)
+		{
+			v = v.wrapping_mul(8).wrapping_add(u32::from(c - b'0'));
+			i += 1;
+			None
+		} else {
+			Some(())
+		}
+	});
 	(i == s.len()).then_some(if neg { v.wrapping_neg() } else { v })
 }
 
@@ -310,7 +322,7 @@ fn mkdir(
 		}
 	}
 	let mut err = 0;
-	for arg in args {
+	IntoIterator::into_iter(args).try_for_each(|arg| -> Result<(), Need> {
 		let (path, root) = trim_to_root(arg, cfg!(windows));
 		if ops.isset(b'p') {
 			// A Windows root (`C:/`, `//server/share/`) cannot be made even when
@@ -321,29 +333,39 @@ fn mkdir(
 				if !matches!(q.stat(&host_path(ctx, path), true)?, Ok(st) if st.kind == StatKind::Dir) {
 					err |= domkdir(ctx, q, cs, path, mode, true)?;
 				}
-				continue;
+				return Ok(());
 			}
 			let mut i = root;
-			loop {
-				while path.get(i) == Some(&b'/') {
+			omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Need> {
+				omp_continuum::unfold(|| {
+					if path.get(i) != Some(&b'/') {
+						return Some(());
+					}
 					i += 1;
-				}
-				while i < path.len() && path[i] != b'/' {
+					None
+				});
+				omp_continuum::unfold(|| {
+					if !(i < path.len() && path[i] != b'/') {
+						return Some(());
+					}
 					i += 1;
-				}
+					None
+				});
 				if i >= path.len() {
 					err |= domkdir(ctx, q, cs, path, mode, true)?;
-					break;
+					return Ok(std::ops::ControlFlow::Break(()));
 				}
 				if domkdir(ctx, q, cs, &path[..i], mode | 0o300, true)? != 0 {
 					err = 1;
-					break;
+					return Ok(std::ops::ControlFlow::Break(()));
 				}
-			}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
 		} else {
 			err |= domkdir(ctx, q, cs, path, mode, false)?;
 		}
-	}
+		Ok(())
+	})?;
 	Ok(err)
 }
 
@@ -352,9 +374,13 @@ fn mkdir(
 fn trim_to_root(arg: &[u8], windows: bool) -> (&[u8], usize) {
 	let root = root_len(arg, windows);
 	let mut end = arg.len();
-	while end > root && arg[end - 1] == b'/' {
+	omp_continuum::unfold(|| {
+		if !(end > root && arg[end - 1] == b'/') {
+			return Some(());
+		}
 		end -= 1;
-	}
+		None
+	});
 	(&arg[..end], root)
 }
 
@@ -370,27 +396,33 @@ fn domkdir(
 ) -> Result<i32, Need> {
 	let rpath = host_path(ctx, path);
 	let mut err = None;
-	for _ in 0..8 {
-		let e = match q.op(FsReq::Mkdir { path: rpath.clone(), mode })? {
-			Ok(()) => return Ok(0),
-			Err(e) => e,
-		};
-		if !p || !e.is(eexist()) {
-			err = Some(e);
-			break;
-		}
-		match q.stat(&rpath, true)? {
-			Err(se) if se.is(enoent()) => err = Some(e),
-			Err(se) => {
-				err = Some(se);
-				break;
-			},
-			Ok(st) if st.kind == StatKind::Dir => return Ok(0),
-			Ok(_) => {
+	if let std::ops::ControlFlow::Break(Some(value)) =
+		omp_continuum::try_each(0..8, |_| -> Result<std::ops::ControlFlow<_>, Need> {
+			let e = match q.op(FsReq::Mkdir { path: rpath.clone(), mode })? {
+				Ok(()) => return Ok(std::ops::ControlFlow::Break(Some(Ok(0)))),
+				Err(e) => e,
+			};
+			if !p || !e.is(eexist()) {
 				err = Some(e);
-				break;
-			},
-		}
+				return Ok(std::ops::ControlFlow::Break(None));
+			}
+			match q.stat(&rpath, true)? {
+				Err(se) if se.is(enoent()) => err = Some(e),
+				Err(se) => {
+					err = Some(se);
+					return Ok(std::ops::ControlFlow::Break(None));
+				},
+				Ok(st) if st.kind == StatKind::Dir => {
+					return Ok(std::ops::ControlFlow::Break(Some(Ok(0))));
+				},
+				Ok(_) => {
+					err = Some(e);
+					return Ok(std::ops::ControlFlow::Break(None));
+				},
+			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+		return value;
 	}
 	let msg = err.map_or_else(String::new, |e| errmsg(&e));
 	ctx.usage(format!("cannot make directory `{}': {msg}", nice(cs, path)));
@@ -421,13 +453,14 @@ fn rmdir(
 	args: &[BString],
 ) -> Result<i32, Need> {
 	let mut err = 0;
-	for arg in args {
+	IntoIterator::into_iter(args).try_for_each(|arg| -> Result<(), Need> {
 		let path = host_path(ctx, arg);
 		if let Err(e) = q.op(FsReq::Rmdir { path })? {
 			ctx.usage(format!("cannot remove directory `{}': {}", nice(cs, arg), errmsg(&e)));
 			err = 1;
 		}
-	}
+		Ok(())
+	})?;
 	Ok(err)
 }
 
@@ -455,45 +488,49 @@ impl Recursive<'_, '_> {
 	/// zsh `recursivecmd`.
 	fn run(&mut self, ctx: &mut Ctx<'_, '_>, safe: bool, args: &[BString]) -> Result<i32, Need> {
 		let mut err = 0;
-		for arg in args {
-			if err & 2 != 0 {
-				break;
-			}
-			if !safe {
-				let rp = host_path(ctx, arg);
-				err |= self.doone(ctx, arg, &rp)?;
-				continue;
-			}
-			// `-s`: change to the directory holding the last component (no
-			// symbolic link followed there), then act on the component.
-			if let Some((dir, leaf)) = safe_split(arg) {
-				let d = host_path(ctx, &dir);
-				let failed = match self.q.stat(&d, true)? {
-					Ok(st) if st.kind == StatKind::Dir => None,
-					Ok(_) => Some(FsErr::of(&io::ErrorKind::NotADirectory.into())),
-					Err(e) => Some(e),
-				};
-				match failed {
-					None => {
-						let mut rp = d;
-						if !rp.ends_with(b"/") {
-							rp.push(b'/');
-						}
-						rp.extend_from_slice(&leaf);
-						err |= self.doone(ctx, arg, &rp)?;
-					},
-					Some(e) => {
-						err |= 1;
-						if !self.noerr {
-							ctx.usage(format!("{}: {}", nice(self.cs, arg), errmsg(&e)));
-						}
-					},
+		let _ = omp_continuum::try_each(
+			IntoIterator::into_iter(args),
+			|arg| -> Result<std::ops::ControlFlow<_>, Need> {
+				if err & 2 != 0 {
+					return Ok(std::ops::ControlFlow::Break(()));
 				}
-			} else {
-				let rp = host_path(ctx, arg);
-				err |= self.doone(ctx, arg, &rp)?;
-			}
-		}
+				if !safe {
+					let rp = host_path(ctx, arg);
+					err |= self.doone(ctx, arg, &rp)?;
+					return Ok(std::ops::ControlFlow::Continue(()));
+				}
+				// `-s`: change to the directory holding the last component (no
+				// symbolic link followed there), then act on the component.
+				if let Some((dir, leaf)) = safe_split(arg) {
+					let d = host_path(ctx, &dir);
+					let failed = match self.q.stat(&d, true)? {
+						Ok(st) if st.kind == StatKind::Dir => None,
+						Ok(_) => Some(FsErr::of(&io::ErrorKind::NotADirectory.into())),
+						Err(e) => Some(e),
+					};
+					match failed {
+						None => {
+							let mut rp = d;
+							if !rp.ends_with(b"/") {
+								rp.push(b'/');
+							}
+							rp.extend_from_slice(&leaf);
+							err |= self.doone(ctx, arg, &rp)?;
+						},
+						Some(e) => {
+							err |= 1;
+							if !self.noerr {
+								ctx.usage(format!("{}: {}", nice(self.cs, arg), errmsg(&e)));
+							}
+						},
+					}
+				} else {
+					let rp = host_path(ctx, arg);
+					err |= self.doone(ctx, arg, &rp)?;
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)?;
 		Ok(i32::from(err != 0))
 	}
 
@@ -540,20 +577,24 @@ impl Recursive<'_, '_> {
 				err = 1;
 			},
 			Ok(names) => {
-				for name in names {
-					if err & 2 != 0 {
-						break;
-					}
-					let mut narg = BString::from(arg);
-					narg.push(b'/');
-					narg.extend_from_slice(name);
-					let mut nrp = BString::from(rp);
-					if !nrp.ends_with(b"/") {
-						nrp.push(b'/');
-					}
-					nrp.extend_from_slice(name);
-					err |= self.doone(ctx, &narg, &nrp)?;
-				}
+				let _ = omp_continuum::try_each(
+					IntoIterator::into_iter(names),
+					|name| -> Result<std::ops::ControlFlow<_>, Need> {
+						if err & 2 != 0 {
+							return Ok(std::ops::ControlFlow::Break(()));
+						}
+						let mut narg = BString::from(arg);
+						narg.push(b'/');
+						narg.extend_from_slice(name);
+						let mut nrp = BString::from(rp);
+						if !nrp.ends_with(b"/") {
+							nrp.push(b'/');
+						}
+						nrp.extend_from_slice(name);
+						err |= self.doone(ctx, &narg, &nrp)?;
+						Ok(std::ops::ControlFlow::Continue(()))
+					},
+				)?;
 			},
 		}
 		if err & 2 != 0 {
@@ -684,13 +725,21 @@ fn safe_split(arg: &[u8]) -> Option<(BString, BString)> {
 	let mut rp = arg.to_vec();
 	let mut s = rp.iter().rposition(|&c| c == b'/')?;
 	if s + 1 == rp.len() {
-		while s > 0 && rp[s] == b'/' {
+		omp_continuum::unfold(|| {
+			if !(s > 0 && rp[s] == b'/') {
+				return Some(());
+			}
 			rp[s] = 0;
 			s -= 1;
-		}
-		while s > 0 && rp[s] != b'/' {
+			None
+		});
+		omp_continuum::unfold(|| {
+			if !(s > 0 && rp[s] != b'/') {
+				return Some(());
+			}
 			s -= 1;
-		}
+			None
+		});
 	}
 	let leaf_start = s + 1;
 	let leaf_end = rp[leaf_start..]
@@ -929,13 +978,16 @@ fn ln(
 			}
 			if have_dir {
 				let mut err = 0;
-				for a in &args[..args.len() - 1] {
-					let base = a.rfind_byte(b'/').map_or(&a[..], |i| &a[i + 1..]);
-					let mut target = last.clone();
-					target.push(b'/');
-					target.extend_from_slice(base);
-					err |= domove(ctx, q, cs, f, a, &target)?;
-				}
+				IntoIterator::into_iter(&args[..args.len() - 1]).try_for_each(
+					|a| -> Result<(), Need> {
+						let base = a.rfind_byte(b'/').map_or(&a[..], |i| &a[i + 1..]);
+						let mut target = last.clone();
+						target.push(b'/');
+						target.extend_from_slice(base);
+						err |= domove(ctx, q, cs, f, a, &target)?;
+						Ok(())
+					},
+				)?;
 				return Ok(err);
 			}
 		}

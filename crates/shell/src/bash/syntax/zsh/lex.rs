@@ -272,10 +272,13 @@ pub fn ident_end(s: &[u8], from: usize, wide: bool) -> usize {
 		return from + tail(s, from).iter().take_while(|&&c| iident(c)).count();
 	}
 	let mut i = from;
-	while i < s.len() {
+	omp_continuum::unfold(|| {
+		if i >= s.len() {
+			return Some(());
+		}
 		let c = s[i];
 		if super::tok::is_tok(c) {
-			break;
+			return Some(());
 		}
 		let (len, wc) = mb_metacharlenconv(s, i);
 		let ok = match wc {
@@ -285,10 +288,11 @@ pub fn ident_end(s: &[u8], from: usize, wide: bool) -> usize {
 			Some(w) => char::from_u32(w).is_some_and(char::is_alphanumeric),
 		};
 		if !ok {
-			break;
+			return Some(());
 		}
 		i += len;
-	}
+		None
+	});
 	i
 }
 
@@ -308,21 +312,29 @@ pub fn mb_metacharlenconv(s: &[u8], i: usize) -> (usize, Option<u32>) {
 	}
 	let mut decoder = Utf8Decoder::new();
 	let mut pos = i;
-	while pos < s.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if pos >= s.len() {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let inchar = if s[pos] == META {
 			pos += 1;
 			at(s, pos) ^ 32
 		} else if is_meta(s[pos]) {
-			break;
+			return Some(std::ops::ControlFlow::Continue(()));
 		} else {
 			s[pos]
 		};
 		pos += 1;
 		match decoder.push(inchar) {
-			Utf8Step::Char(ch) => return (pos - i, Some(u32::from(ch))),
+			Utf8Step::Char(ch) => {
+				return Some(std::ops::ControlFlow::Break((pos - i, Some(u32::from(ch)))));
+			},
 			Utf8Step::Pending => {},
-			Utf8Step::Reject => break,
+			Utf8Step::Reject => return Some(std::ops::ControlFlow::Continue(())),
 		}
+		None
+	}) {
+		return value;
 	}
 	(1 + usize::from(c == META && i + 1 < s.len()), None)
 }
@@ -338,18 +350,21 @@ pub fn skipparens(inpar: u8, outpar: u8, s: &[u8], at: &mut usize) -> i32 {
 		return -1;
 	}
 	let mut level = 1;
-	loop {
+	omp_continuum::unfold(|| {
 		*at += 1;
-		let Some(&c) = s.get(*at) else { break };
+		let Some(&c) = s.get(*at) else {
+			return Some(());
+		};
 		if level == 0 {
-			break;
+			return Some(());
 		}
 		if c == inpar {
 			level += 1;
 		} else if c == outpar {
 			level -= 1;
 		}
-	}
+		None
+	});
 	level
 }
 
@@ -393,22 +408,26 @@ pub(super) fn plain(s: &[u8]) -> Vec<u8> {
 pub(super) fn munge_terminator(s: &[u8]) -> Vec<u8> {
 	let mut out = Vec::with_capacity(s.len());
 	let mut i = 0;
-	while i < s.len() {
+	omp_continuum::unfold(|| {
+		if i >= s.len() {
+			return Some(());
+		}
 		let c = s[i];
 		if c == STRING && s.get(i + 1) == Some(&SNULL) {
 			i = dollar_quote(s, i + 2, &mut out);
-			continue;
+			return None;
 		}
 		if c == META && i + 1 < s.len() {
 			out.push(s[i + 1] ^ 32);
 			i += 2;
-			continue;
+			return None;
 		}
 		if !is_null(c) {
 			out.push(tok_char(c).unwrap_or(c));
 		}
 		i += 1;
-	}
+		None
+	});
 	out
 }
 
@@ -417,21 +436,24 @@ pub(super) fn munge_terminator(s: &[u8]) -> Vec<u8> {
 /// `GETKEYS_DOLLARS_QUOTE` that a terminator can use; returns the index
 /// after the closing `Snull`.
 fn dollar_quote(text: &[u8], mut pos: usize, out: &mut Vec<u8>) -> usize {
-	while pos < text.len() && text[pos] != SNULL {
+	omp_continuum::unfold(|| {
+		if !(pos < text.len() && text[pos] != SNULL) {
+			return Some(());
+		}
 		let ch = text[pos];
 		pos += 1;
 		if ch == META && pos < text.len() {
 			out.push(text[pos] ^ 32);
 			pos += 1;
-			continue;
+			return None;
 		}
 		if ch != b'\\' && ch != BNULL {
 			out.push(ch);
-			continue;
+			return None;
 		}
 		let Some(&esc) = text.get(pos) else {
 			out.push(b'\\');
-			break;
+			return Some(());
 		};
 		pos += 1;
 		let simple = match esc {
@@ -451,26 +473,35 @@ fn dollar_quote(text: &[u8], mut pos: usize, out: &mut Vec<u8>) -> usize {
 		} else if esc == b'x' {
 			let mut val = 0u8;
 			let mut count = 0;
-			while count < 2 && pos < text.len() && text[pos].is_ascii_hexdigit() {
+			omp_continuum::unfold(|| {
+				if !(count < 2 && pos < text.len() && text[pos].is_ascii_hexdigit()) {
+					return Some(());
+				}
 				val = val * 16 + (text[pos] as char).to_digit(16).unwrap_or(0) as u8;
 				pos += 1;
 				count += 1;
-			}
+				None
+			});
 			out.push(val);
 		} else if (b'0'..=b'7').contains(&esc) {
 			let mut val = u32::from(esc - b'0');
 			let mut count = 1;
-			while count < 3 && pos < text.len() && (b'0'..=b'7').contains(&text[pos]) {
+			omp_continuum::unfold(|| {
+				if !(count < 3 && pos < text.len() && (b'0'..=b'7').contains(&text[pos])) {
+					return Some(());
+				}
 				val = val * 8 + u32::from(text[pos] - b'0');
 				pos += 1;
 				count += 1;
-			}
+				None
+			});
 			out.push(val as u8);
 		} else {
 			out.push(b'\\');
 			out.push(esc);
 		}
-	}
+		None
+	});
 	pos + 1
 }
 
@@ -989,9 +1020,9 @@ impl<'s> Ctx<'s> {
 	/// zsh `inbufct`: metafied bytes of input left (all live frames).
 	fn inbufct(&self) -> i32 {
 		let mut n = 0usize;
-		for (i, f) in self.live().iter().enumerate() {
+		self.live().iter().enumerate().for_each(|(i, f)| {
 			if f.restored {
-				continue;
+				return;
 			}
 			let rest = match self.meta_rest.get(f.pos) {
 				Some(&r) if i == 0 => r as usize,
@@ -1001,7 +1032,7 @@ impl<'s> Ctx<'s> {
 					.sum(),
 			};
 			n += rest.saturating_sub(usize::from(f.half));
-		}
+		});
 		i32::try_from(n).unwrap_or(i32::MAX)
 	}
 
@@ -1087,12 +1118,12 @@ impl<'s> Ctx<'s> {
 	pub(super) fn pending_alias_text(&self) -> (Vec<u8>, Vec<Vec<u8>>) {
 		let mut text = Vec::new();
 		let mut names = Vec::new();
-		for f in tail(self.live(), 1).iter().rev() {
+		tail(self.live(), 1).iter().rev().for_each(|f| {
 			if !f.restored {
 				text.extend_from_slice(tail(&f.buf, f.pos));
 			}
-		}
-		for f in tail(self.live(), 1) {
+		});
+		IntoIterator::into_iter(tail(self.live(), 1)).for_each(|f| {
 			if let Some(a) = &f.alias {
 				let mut n = Vec::with_capacity(a.name.len() + 1);
 				if a.suffix {
@@ -1101,20 +1132,20 @@ impl<'s> Ctx<'s> {
 				n.extend_from_slice(&a.name);
 				names.push(n);
 			}
-		}
+		});
 		(text, names)
 	}
 
 	/// Pushes the unread alias text of a [`crate::bash::syntax::Resume`]: one
 	/// empty frame per still-active alias, then the text.
 	pub(super) fn push_resume(&mut self, pending: &'s [u8], active: &[Vec<u8>]) {
-		for name in active {
+		IntoIterator::into_iter(active).for_each(|name| {
 			let key = match name.strip_prefix(b".") {
 				Some(s) => AliasKey { suffix: true, name: s.to_vec() },
 				None => AliasKey { suffix: false, name: name.clone() },
 			};
 			self.inpush(Cow::Borrowed(&[]), Some(key), false, false);
-		}
+		});
 		if !pending.is_empty() {
 			self.inpush(Cow::Borrowed(pending), None, true, false);
 		}
@@ -1128,19 +1159,19 @@ impl<'s> Ctx<'s> {
 		if self.lexstop {
 			return b' ';
 		}
-		loop {
+		omp_continuum::unfold(|| {
 			let top = self.top;
 			let src0 = self.src_off();
 			let Some(f) = self.frames.get_mut(top) else {
 				self.input_ended();
-				return b' ';
+				return Some(b' ');
 			};
 			if f.half {
 				f.half = false;
 				let c = at(&f.buf, f.pos) ^ 32;
 				f.pos += 1;
 				self.raw_add(c);
-				return c;
+				return Some(c);
 			}
 			if !f.restored && f.pos < f.buf.len() {
 				let c = at(&f.buf, f.pos);
@@ -1148,14 +1179,14 @@ impl<'s> Ctx<'s> {
 				if is_meta(c) {
 					f.half = true;
 					self.raw_add(META);
-					return META;
+					return Some(META);
 				}
 				f.pos += 1;
 				if top == 0 && c == b'\n' {
 					self.line += 1;
 				}
 				self.raw_add(c);
-				return c;
+				return Some(c);
 			}
 			// zsh: with no input left anywhere the input ends without
 			// popping, which would mark the aliases being expanded unused
@@ -1167,10 +1198,11 @@ impl<'s> Ctx<'s> {
 				.all(|f| f.restored || f.pos >= f.buf.len())
 			{
 				self.input_ended();
-				return b' ';
+				return Some(b' ');
 			}
 			self.inpoptop();
-		}
+			None
+		})
 	}
 
 	/// The input ran out (`lexstop`). The first time in an event this is
@@ -1233,21 +1265,24 @@ impl<'s> Ctx<'s> {
 	/// an alias expansion was pushed, the popped alias frames above become
 	/// current again (marking their aliases in use).
 	fn restore_aliases(&mut self) {
-		while let (Some(cur), Some(next)) = (self.frames.get(self.top), self.frames.get(self.top + 1))
-		{
-			let below = if cur.restored {
-				(cur.buf.len(), false)
-			} else {
-				(cur.pos, cur.half)
-			};
-			if !next.alcont || next.below != below {
-				break;
-			}
-			self.top += 1;
-			if let Some(f) = self.frames.get_mut(self.top) {
-				f.restored = true;
-			}
-		}
+		omp_continuum::unfold(|| match (self.frames.get(self.top), self.frames.get(self.top + 1)) {
+			(Some(cur), Some(next)) => {
+				let below = if cur.restored {
+					(cur.buf.len(), false)
+				} else {
+					(cur.pos, cur.half)
+				};
+				if !next.alcont || next.below != below {
+					return Some(());
+				}
+				self.top += 1;
+				if let Some(f) = self.frames.get_mut(self.top) {
+					f.restored = true;
+				}
+				None
+			},
+			_ => Some(()),
+		});
 	}
 
 	/// zsh `inpush`: read `buf` before the rest of the input.
@@ -1286,9 +1321,9 @@ impl<'s> Ctx<'s> {
 		if f.alcont && f.alias.is_some() && f.al_space {
 			self.inalmore = true;
 		}
-		for _ in 0..n {
+		(0..n).for_each(|_| {
 			self.raw_back();
-		}
+		});
 		self.top -= 1;
 	}
 
@@ -1398,7 +1433,7 @@ impl<'s> Ctx<'s> {
 			return;
 		}
 		self.lx.last_hi = self.lx.hi;
-		loop {
+		omp_continuum::unfold(|| {
 			if self.ps.inrepeat > 0 {
 				self.ps.inrepeat += 1;
 			}
@@ -1410,19 +1445,20 @@ impl<'s> Ctx<'s> {
 			self.lx.tok = self.gettok();
 			self.lx.hi = self.src_off();
 			if self.lx.tok == T::Endinput || !self.exalias() {
-				break;
+				return Some(());
 			}
-		}
+			None
+		});
 		if matches!(self.lx.tok, T::Newlin | T::Endinput) {
 			let docs = core::mem::take(&mut self.ps.hdocs);
-			for h in docs {
+			IntoIterator::into_iter(docs).for_each(|h| {
 				self.cmdpush(if h.strip { CS_HEREDOCD } else { CS_HEREDOC });
 				let text = self.gethere(&h);
 				self.cmdpop();
 				if let Some(slot) = self.docs.get_mut(h.seq) {
 					*slot = text;
 				}
-			}
+			});
 		}
 		self.ps.isnewlin = i32::from(self.lx.tok == T::Newlin);
 		self.lx.sep_nl = self.lx.tok == T::Newlin;
@@ -1438,27 +1474,32 @@ impl<'s> Ctx<'s> {
 		let mut ec = b'-';
 		let mut read = Vec::new();
 		let mut ret = false;
-		loop {
+		omp_continuum::unfold(|| {
 			let c = self.hgetc();
 			if self.lexstop {
 				self.lexstop = false;
-				break;
+				return Some(());
 			}
 			read.push(c);
 			if !c.is_ascii_digit() {
 				if c != ec {
-					break;
+					return Some(());
 				}
 				if ec == b'>' {
 					ret = true;
-					break;
+					return Some(());
 				}
 				ec = b'>';
 			}
-		}
-		while let Some(c) = read.pop() {
-			self.hungetc(c);
-		}
+			None
+		});
+		omp_continuum::unfold(|| match read.pop() {
+			Some(c) => {
+				self.hungetc(c);
+				None
+			},
+			_ => Some(()),
+		});
 		ret
 	}
 
@@ -1466,17 +1507,21 @@ impl<'s> Ctx<'s> {
 	#[allow(clippy::cognitive_complexity, reason = "a direct port of zsh's gettok")]
 	fn gettok(&mut self) -> T {
 		let mut peekfd: i32 = -1;
-		loop {
+		omp_continuum::unfold(|| {
 			self.lx.has_str = false;
 			let mut c = self.hgetc();
-			while iblank(c) && !self.lexstop {
+			omp_continuum::unfold(|| {
+				if !iblank(c) || self.lexstop {
+					return Some(());
+				}
 				c = self.hgetc();
-			}
+				None
+			});
 			self.lx.toklineno = self.line;
 			self.lx.lo = self.last_src_off;
 			if self.lexstop {
 				self.lx.lo = self.src_off();
-				return if self.errflag { T::Lexerr } else { T::Endinput };
+				return Some(if self.errflag { T::Lexerr } else { T::Endinput });
 			}
 			if self.zle_on() {
 				let ct = self.inbufct();
@@ -1494,7 +1539,7 @@ impl<'s> Ctx<'s> {
 				self.cmdpop();
 				if r.is_none() && self.ps.infor > 0 {
 					self.ps.infor -= 1;
-					return T::Dinpar;
+					return Some(T::Dinpar);
 				}
 				let c2 = match r {
 					Some(e) => e,
@@ -1502,10 +1547,10 @@ impl<'s> Ctx<'s> {
 				};
 				if r.is_some() || c2 != b')' {
 					self.hungetc(c2);
-					return T::Lexerr;
+					return Some(T::Lexerr);
 				}
 				self.lx.dbparens = false;
-				return T::Doutpar;
+				return Some(T::Doutpar);
 			}
 			if c.is_ascii_digit() {
 				let mut d = self.hgetc();
@@ -1541,77 +1586,78 @@ impl<'s> Ctx<'s> {
 					self.lx.has_str = true;
 					self.add(c);
 				}
-				loop {
+				omp_continuum::unfold(|| {
 					c = self.hgetc();
 					if c == b'\n' || self.lexstop {
-						break;
+						return Some(());
 					}
 					if keep {
 						self.add(c);
 					}
-				}
+					None
+				});
 				if self.errflag {
-					return T::Lexerr;
+					return Some(T::Lexerr);
 				}
 				if keep {
 					if !self.lexstop {
 						self.hungetc(c);
 					}
-					return T::String;
+					return Some(T::String);
 				}
 				if self.lexflags & LEXFLAGS_COMMENTS_STRIP != 0 && self.lexstop {
-					return T::Endinput;
+					return Some(T::Endinput);
 				}
-				return T::Newlin;
+				return Some(T::Newlin);
 			}
 			let mut unpeek = false;
 			match lexact1(c) {
 				Act1::Bkslash => {
 					let d = self.hgetc();
 					if d == b'\n' {
-						continue;
+						return None;
 					}
 					self.hungetc(d);
 					self.lexstop = false;
 				},
-				Act1::Newlin => return T::Newlin,
+				Act1::Newlin => return Some(T::Newlin),
 				Act1::Semi => {
 					let d = self.hgetc();
 					match d {
-						b';' => return T::Dsemi,
-						b'&' => return T::Semiamp,
-						b'|' => return T::Semibar,
+						b';' => return Some(T::Dsemi),
+						b'&' => return Some(T::Semiamp),
+						b'|' => return Some(T::Semibar),
 						_ => {},
 					}
 					self.hungetc(d);
 					self.lexstop = false;
-					return T::Semi;
+					return Some(T::Semi);
 				},
-				Act1::Amper => return self.amper(peekfd),
+				Act1::Amper => return Some(self.amper(peekfd)),
 				Act1::Bar => {
 					let d = self.hgetc();
 					if d == b'|' && self.ps.incasepat == 0 {
-						return T::Dbar;
+						return Some(T::Dbar);
 					} else if d == b'&' {
-						return T::Baramp;
+						return Some(T::Baramp);
 					}
 					self.hungetc(d);
 					self.lexstop = false;
-					return T::Bar;
+					return Some(T::Bar);
 				},
 				Act1::Inpar => {
 					let d = self.hgetc();
 					if d == b'(' {
 						if self.ps.infor > 0 {
 							self.lx.dbparens = true;
-							return T::Dinpar;
+							return Some(T::Dinpar);
 						}
 						if self.ps.incmdpos
 							|| (self.opt(Features::ZSH_SH_GLOB) && !self.opt(Features::ZSH_KSH_GLOB))
 						{
 							self.lx.buf.clear();
 							self.lx.has_str = true;
-							return match self.cmd_or_math(CS_MATH) {
+							return Some(match self.cmd_or_math(CS_MATH) {
 								Com::Math => T::Dinpar,
 								Com::Cmd => {
 									self.lx.has_str = false;
@@ -1625,18 +1671,18 @@ impl<'s> Ctx<'s> {
 									}
 									T::Lexerr
 								},
-							};
+							});
 						}
 					} else if d == b')' {
-						return T::Inoutpar;
+						return Some(T::Inoutpar);
 					}
 					self.hungetc(d);
 					self.lexstop = false;
 					if self.opt(Features::ZSH_SH_GLOB) || self.ps.incond == 1 || self.ps.incmdpos {
-						return T::Inpar;
+						return Some(T::Inpar);
 					}
 				},
-				Act1::Outpar => return T::Outpar,
+				Act1::Outpar => return Some(T::Outpar),
 				Act1::Inang => {
 					let d = self.hgetc();
 					if d == b'(' {
@@ -1674,7 +1720,7 @@ impl<'s> Ctx<'s> {
 						match peek {
 							Some(p) => {
 								self.lx.tokfd = peekfd;
-								return p;
+								return Some(p);
 							},
 							None => unpeek = true,
 						}
@@ -1725,7 +1771,7 @@ impl<'s> Ctx<'s> {
 							T::Outang
 						};
 						self.lx.tokfd = peekfd;
-						return peek;
+						return Some(peek);
 					}
 				},
 				Act1::Other => {},
@@ -1734,8 +1780,8 @@ impl<'s> Ctx<'s> {
 				self.hungetc(c);
 				c = b'0' + peekfd as u8;
 			}
-			return self.gettokstr(c, false);
-		}
+			Some(self.gettokstr(c, false))
+		})
 	}
 
 	/// The `LX1_AMPER` case of zsh `gettok`.
@@ -1795,7 +1841,10 @@ impl<'s> Ctx<'s> {
 		}
 		self.hungetc(c);
 		self.lexstop = false;
-		while self.lx.buf.len() > oldlen && !self.errflag {
+		omp_continuum::unfold(|| {
+			if self.lx.buf.len() <= oldlen || self.errflag {
+				return Some(());
+			}
 			let b = self.lx.buf.pop().unwrap_or(b' ');
 			let back = if is_tok(b) {
 				tok_char(b).unwrap_or(b)
@@ -1803,7 +1852,8 @@ impl<'s> Ctx<'s> {
 				b
 			};
 			self.hungetc(back);
-		}
+			None
+		});
 		if self.errflag {
 			return Com::Err;
 		}
@@ -1863,7 +1913,9 @@ impl<'s> Ctx<'s> {
 			self.lx.buf.clear();
 			self.lx.has_str = true;
 		}
-		'outer: loop {
+		// One byte of the word per step: `Some(None)` ends the word,
+		// `Some(Some(t))` is the token to return at once.
+		let early = omp_continuum::unfold(|| -> Option<Option<T>> {
 			let inbl = inblank(c);
 			if fdpar && !inbl && c != b')' {
 				fdpar = false;
@@ -1879,7 +1931,7 @@ impl<'s> Ctx<'s> {
 				match act {
 					Act2::Break => {
 						if in_brace_param == 0 && !sub {
-							break 'outer;
+							return Some(None);
 						}
 					},
 					Act2::Meta => {
@@ -1889,7 +1941,7 @@ impl<'s> Ctx<'s> {
 					Act2::Outpar => {
 						if fdpar {
 							self.add(c);
-							return T::Inoutpar;
+							return Some(Some(T::Inoutpar));
 						}
 						if (sub || in_brace_param > 0) && self.opt(Features::ZSH_SH_GLOB) {
 							break 'sw;
@@ -1902,7 +1954,7 @@ impl<'s> Ctx<'s> {
 									pct = 0;
 									break 'sw;
 								}
-								break 'outer;
+								return Some(None);
 							}
 						}
 						c = OUTPAR;
@@ -1912,7 +1964,7 @@ impl<'s> Ctx<'s> {
 							if sub {
 								break 'sw;
 							}
-							break 'outer;
+							return Some(None);
 						}
 						if !self.opt(Features::ZSH_SH_GLOB) || (!sub && in_brace_param == 0) {
 							c = BAR;
@@ -1939,7 +1991,7 @@ impl<'s> Ctx<'s> {
 							if let Some(err) = r {
 								c = err;
 								peek = T::Lexerr;
-								break 'outer;
+								return Some(None);
 							}
 							c = OUTBRACK;
 						} else if e == b'(' {
@@ -1949,7 +2001,7 @@ impl<'s> Ctx<'s> {
 								Com::Math => c = OUTPARMATH,
 								Com::Err => {
 									peek = T::Lexerr;
-									break 'outer;
+									return Some(None);
 								},
 							}
 						} else if e == b'{' {
@@ -1988,10 +2040,10 @@ impl<'s> Ctx<'s> {
 								break 'sw;
 							}
 							if self.ps.incasepat > 0 && self.lx.buf.is_empty() {
-								return T::Inpar;
+								return Some(Some(T::Inpar));
 							}
 							if !self.opt(Features::ZSH_KSH_GLOB) && !self.lx.buf.is_empty() {
-								break 'outer;
+								return Some(None);
 							}
 						}
 						if in_brace_param == 0 {
@@ -2007,7 +2059,7 @@ impl<'s> Ctx<'s> {
 										&& intpos == 0
 										&& self.ps.incmdpos)
 								{
-									break 'outer;
+									return Some(None);
 								}
 							}
 							let was = pct;
@@ -2029,7 +2081,7 @@ impl<'s> Ctx<'s> {
 						} else {
 							if self.lx.buf.is_empty() && self.ps.incmdpos {
 								self.add(b'{');
-								return T::String;
+								return Some(Some(T::String));
 							}
 							if in_brace_param > 0 {
 								self.cmdpush(CS_BRACE);
@@ -2066,12 +2118,12 @@ impl<'s> Ctx<'s> {
 						if e != b'(' {
 							self.hungetc(e);
 							self.lexstop = false;
-							break 'outer;
+							return Some(None);
 						}
 						self.add(OUTANGPROC);
 						if self.skipcomm() {
 							peek = T::Lexerr;
-							break 'outer;
+							return Some(None);
 						}
 						c = OUTPAR;
 					},
@@ -2084,7 +2136,7 @@ impl<'s> Ctx<'s> {
 							self.add(INANG);
 							if self.skipcomm() {
 								peek = T::Lexerr;
-								break 'outer;
+								return Some(None);
 							}
 							c = OUTPAR;
 							break 'sw;
@@ -2092,13 +2144,14 @@ impl<'s> Ctx<'s> {
 						self.hungetc(e);
 						if self.isnumglob() {
 							self.add(INANG);
-							loop {
+							omp_continuum::unfold(|| {
 								c = self.hgetc();
 								if c == b'>' || self.lexstop {
-									break;
+									return Some(());
 								}
 								self.add(c);
-							}
+								None
+							});
 							c = OUTANG;
 							break 'sw;
 						}
@@ -2106,7 +2159,7 @@ impl<'s> Ctx<'s> {
 						if in_brace_param > 0 || sub {
 							break 'sw;
 						}
-						break 'outer;
+						return Some(None);
 					},
 					Act2::Equals => {
 						if sub {
@@ -2118,7 +2171,7 @@ impl<'s> Ctx<'s> {
 								self.add(EQUALS);
 								if self.skipcomm() {
 									peek = T::Lexerr;
-									break 'outer;
+									return Some(None);
 								}
 								c = OUTPAR;
 							} else {
@@ -2135,9 +2188,13 @@ impl<'s> Ctx<'s> {
 							let mut t;
 							if buf.first().is_some_and(u8::is_ascii_digit) {
 								t = 1;
-								while t < buf.len() && buf[t].is_ascii_digit() {
+								omp_continuum::unfold(|| {
+									if !(t < buf.len() && buf[t].is_ascii_digit()) {
+										return Some(());
+									}
 									t += 1;
-								}
+									None
+								});
 							} else {
 								t = ident_end(buf, 0, self.opt(Features::ZSH_WIDE_IDENT));
 								if t < buf.len() {
@@ -2150,7 +2207,7 @@ impl<'s> Ctx<'s> {
 							if t == buf.len() {
 								let e = self.hgetc();
 								if e == b'(' {
-									return T::Envarray;
+									return Some(Some(T::Envarray));
 								}
 								self.hungetc(e);
 								self.lexstop = false;
@@ -2168,7 +2225,7 @@ impl<'s> Ctx<'s> {
 						if c == b'\n' {
 							c = self.hgetc();
 							if !self.lexstop {
-								continue 'outer;
+								return None;
 							}
 						} else {
 							self.add(BNULL);
@@ -2178,24 +2235,23 @@ impl<'s> Ctx<'s> {
 							}
 						}
 						if self.lexstop {
-							break 'outer;
+							return Some(None);
 						}
 					},
 					Act2::Quote => {
 						let strquote = self.lx.buf.last() == Some(&STRING);
 						self.add(SNULL);
 						self.cmdpush(CS_QUOTE);
-						let e;
-						loop {
-							loop {
+						let Some(e) = omp_continuum::unfold(|| {
+							omp_continuum::unfold(|| {
 								c = self.hgetc();
 								if c == b'\'' || self.lexstop {
-									break;
+									return Some(());
 								}
 								if strquote && c == b'\\' {
 									c = self.hgetc();
 									if self.lexstop {
-										break;
+										return Some(());
 									}
 									if c == b'\\' || c == b'\'' {
 										self.add(BNULL);
@@ -2206,26 +2262,29 @@ impl<'s> Ctx<'s> {
 									if self.lx.buf.last() == Some(&b'\\') {
 										self.lx.buf.pop();
 									} else {
-										break;
+										return Some(());
 									}
 								}
 								self.add(c);
-							}
+								None
+							});
 							if c != b'\'' {
 								unmatched = b'\'';
 								if self.lexflags & LEXFLAGS_ACTIVE == 0 {
 									peek = T::Lexerr;
 								}
 								self.cmdpop();
-								break 'outer;
+								return Some(None);
 							}
 							let e2 = self.hgetc();
 							if e2 != b'\'' || !self.opt(Features::ZSH_RC_QUOTES) || strquote {
-								e = e2;
-								break;
+								return Some(Some(e2));
 							}
 							self.add(c);
-						}
+							None
+						}) else {
+							return Some(None);
+						};
 						self.cmdpop();
 						self.hungetc(e);
 						self.lexstop = false;
@@ -2242,7 +2301,7 @@ impl<'s> Ctx<'s> {
 							if self.lexflags & LEXFLAGS_ACTIVE == 0 {
 								peek = T::Lexerr;
 							}
-							break 'outer;
+							return Some(None);
 						}
 						c = DNULL;
 					},
@@ -2250,10 +2309,10 @@ impl<'s> Ctx<'s> {
 						self.add(TICK);
 						self.cmdpush(CS_BQUOTE);
 						self.setparbegin();
-						loop {
+						omp_continuum::unfold(|| {
 							c = self.hgetc();
 							if c == b'`' || self.lexstop {
-								break;
+								return Some(());
 							}
 							if c == b'\\' {
 								c = self.hgetc();
@@ -2269,18 +2328,19 @@ impl<'s> Ctx<'s> {
 								}
 							} else {
 								if !sub && self.opt(Features::ZSH_CSH_JUNKIE_QUOTES) && c == b'\n' {
-									break;
+									return Some(());
 								}
 								self.add(c);
 							}
-						}
+							None
+						});
 						self.cmdpop();
 						if c != b'`' {
 							unmatched = b'`';
 							if self.lexflags & LEXFLAGS_ACTIVE == 0 {
 								peek = T::Lexerr;
 							}
-							break 'outer;
+							return Some(None);
 						}
 						c = TICK;
 						self.setparend();
@@ -2294,14 +2354,18 @@ impl<'s> Ctx<'s> {
 			c = self.hgetc();
 			intpos = intpos.saturating_sub(1);
 			if self.lexstop {
-				break;
+				return Some(None);
 			}
+			None
+		});
+		if let Some(token) = early {
+			return token;
 		}
 		// brk:
 		if in_brace_param > 0 {
-			for _ in in_brace_param..=bct {
+			(in_brace_param..=bct).for_each(|_| {
 				self.cmdpop();
-			}
+			});
 		}
 		if self.errflag {
 			return T::Lexerr;
@@ -2340,18 +2404,17 @@ impl<'s> Ctx<'s> {
 			&& self
 				.zle
 				.is_some_and(|z| z.zlemetacs > z.zlemetall + z.addedx - self.inbufct());
-		let mut c;
-		loop {
-			c = self.hgetc();
+		let c = omp_continuum::unfold(|| {
+			let mut c = self.hgetc();
 			let more = (c != endchar || bct > 0 || (math && (pct > 0 || brct > 0)) || intick > 0)
 				&& !self.lexstop;
 			if !more {
-				break;
+				return Some(c);
 			}
 			// `continue` of zsh's loop: the byte is dropped.
 			let mut skip = false;
 			// `goto cont` re-dispatches the byte after a backslash.
-			'cont: loop {
+			omp_continuum::unfold(|| {
 				match c {
 					b'\\' => {
 						c = self.hgetc();
@@ -2368,7 +2431,7 @@ impl<'s> Ctx<'s> {
 								self.add(BNULL);
 							} else {
 								self.add(b'\\');
-								continue 'cont;
+								return None;
 							}
 						} else if sub || !self.opt(Features::ZSH_CSH_JUNKIE_QUOTES) || endchar != b'"' {
 							skip = true;
@@ -2462,22 +2525,23 @@ impl<'s> Ctx<'s> {
 					},
 					_ => {},
 				}
-				break 'cont;
-			}
+				Some(())
+			});
 			if skip {
-				continue;
+				return None;
 			}
 			if err != 0 || self.lexstop {
-				break;
+				return Some(c);
 			}
 			self.add(c);
-		}
+			None
+		});
 		if intick != 0 {
 			self.cmdpop();
 		}
-		for _ in 0..bct.max(0) {
+		(0..bct.max(0)).for_each(|_| {
 			self.cmdpop();
-		}
+		});
 		if self.lexstop {
 			err = u32::from(intick != 0 || endchar != 0 || err != 0);
 		} else if err == 1 {
@@ -2524,9 +2588,13 @@ impl<'s> Ctx<'s> {
 		let ok = self.parse_event_nested(T::Outpar) && self.lx.tok == T::Outpar;
 		if !ok {
 			// zsh reads the rest of a string input raw.
-			while !self.lexstop {
+			omp_continuum::unfold(|| {
+				if self.lexstop {
+					return Some(());
+				}
 				self.hgetc();
-			}
+				None
+			});
 		}
 		let new_lexstop = self.lexstop;
 		self.lx = saved_lx;
@@ -2678,15 +2746,19 @@ impl<'s> Ctx<'s> {
 	fn gethere(&mut self, h: &PendingDoc) -> Vec<u8> {
 		let term = metafy(&h.delim);
 		let mut buf: Vec<u8> = Vec::new();
-		loop {
+		omp_continuum::unfold(|| {
 			let t = buf.len();
 			let mut c = self.hgetc();
-			while c == b'\t' && h.strip {
+			omp_continuum::unfold(|| {
+				if !(c == b'\t' && h.strip) {
+					return Some(());
+				}
 				c = self.hgetc();
-			}
-			loop {
+				None
+			});
+			omp_continuum::unfold(|| {
 				if self.lexstop || c == b'\n' {
-					break;
+					return Some(());
 				}
 				if !h.quoted && c == b'\\' {
 					buf.push(c);
@@ -2694,21 +2766,23 @@ impl<'s> Ctx<'s> {
 					if c == b'\n' {
 						buf.pop();
 						c = self.hgetc();
-						continue;
+						return None;
 					}
 				}
 				buf.push(c);
 				c = self.hgetc();
-			}
+				None
+			});
 			if tail(&buf, t) == term.as_slice() {
 				buf.truncate(t);
-				break;
+				return Some(());
 			}
 			if self.lexstop {
-				break;
+				return Some(());
 			}
 			buf.push(b'\n');
-		}
+			None
+		});
 		unmetafy(&buf)
 	}
 }
@@ -2798,9 +2872,9 @@ impl<'s> ZleLex<'s> {
 		cx.noaliases = noaliases;
 		cx.strin = true;
 		let mut rest = vec![0u32; src.len() + 1];
-		for i in (0..src.len()).rev() {
+		(0..src.len()).rev().for_each(|i| {
 			rest[i] = rest[i + 1] + 1 + u32::from(is_meta(src[i]));
-		}
+		});
 		cx.meta_rest = rest;
 		cx.zle = Some(z);
 		Self { cx, ct: CtxtLex::default() }
@@ -2905,12 +2979,16 @@ pub fn ctxtlex_ends(text: &[u8], interactive_comments: bool) -> Vec<usize> {
 	cx.noaliases = true;
 	let mut ctxt = CtxtLex::default();
 	let mut ends = Vec::new();
-	loop {
-		cx.ctxtlex(&mut ctxt);
-		if matches!(cx.lx.tok, T::Endinput | T::Lexerr) {
-			return ends;
-		}
-		ends.push(cx.src_off() as usize);
+	{
+		omp_continuum::unfold(|| {
+			cx.ctxtlex(&mut ctxt);
+			if matches!(cx.lx.tok, T::Endinput | T::Lexerr) {
+				return Some(());
+			}
+			ends.push(cx.src_off() as usize);
+			None
+		});
+		ends
 	}
 }
 
@@ -2944,19 +3022,20 @@ pub fn zle_curcmd(text: &[u8], cs: usize, interactive_comments: bool) -> Option<
 	cx.noaliases = true;
 	let mut ctxt = CtxtLex::default();
 	let mut s = None;
-	loop {
+	omp_continuum::unfold(|| {
 		let curlincmd = cx.ps.incmdpos;
 		cx.ctxtlex(&mut ctxt);
 		if matches!(cx.lx.tok, T::Endinput | T::Lexerr) {
-			break;
+			return Some(());
 		}
 		if cx.lx.tok == T::String && curlincmd {
 			s = Some(cx.lx.buf.clone());
 		}
 		if cx.lx.has_str && cx.top == 0 && cs <= cx.src_off() as usize {
-			break;
+			return Some(());
 		}
-	}
+		None
+	});
 	s
 }
 
@@ -2999,7 +3078,7 @@ fn bufferwords_in(
 			p.pop();
 		}
 	};
-	loop {
+	omp_continuum::unfold(|| {
 		if cx.ps.incond > 0 {
 			cx.ps.incond = 1
 				+ i32::from(!matches!(
@@ -3010,7 +3089,7 @@ fn bufferwords_in(
 		cx.ctxtlex(&mut ctxt);
 		let tok = cx.lx.tok;
 		if matches!(tok, T::Endinput | T::Lexerr) {
-			break;
+			return Some(());
 		}
 		// zsh `gotword` (in `exalias`, for a token with text read from
 		// the line): the word ends `nwe` into the line.
@@ -3068,7 +3147,8 @@ fn bufferwords_in(
 		if gotword {
 			cur = list.len().checked_sub(1);
 		}
-	}
+		None
+	});
 	if cursor.is_none() && cx.lx.tok == T::Lexerr && cx.lx.has_str && !cx.lx.buf.is_empty() {
 		let mut p = untok(&cx.lx.buf);
 		strip(&mut p);

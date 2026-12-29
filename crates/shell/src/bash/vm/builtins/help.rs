@@ -42,9 +42,10 @@ fn entries(ctx: &mut Ctx<'_, '_>) -> Result<Vec<(&'static Entry, bool)>, Need> {
 		list.sort_by_key(|e| e.name.as_bytes());
 	}
 	let mut out = Vec::with_capacity(list.len());
-	for e in list {
+	IntoIterator::into_iter(list).try_for_each(|e| -> Result<(), Need> {
 		out.push((e, misc::enabled(ctx, e.name.as_bytes())?));
-	}
+		Ok(())
+	})?;
 	Ok(out)
 }
 
@@ -60,9 +61,9 @@ fn version_line(ctx: &mut Ctx<'_, '_>) -> Result<String, Need> {
 fn long_doc(out: &mut Vec<u8>, e: &Entry, synopsis_only: bool) {
 	out.extend_from_slice(format!("{}: {}\n", e.name, e.short).as_bytes());
 	if !synopsis_only {
-		for line in e.long {
+		IntoIterator::into_iter(e.long).for_each(|line| {
 			out.extend_from_slice(format!("{INDENT}{line}\n").as_bytes());
-		}
+		});
 	}
 }
 
@@ -121,22 +122,22 @@ fn listing(entries: &[(&Entry, bool)], columns: usize, utf8: bool) -> String {
 		 the shell in general.\nUse `man -k' or `info' to find out more about commands not in this \
 		 list.\n\nA star (*) next to a name means that the command is disabled.\n\n",
 	);
-	for i in 0..height {
+	(0..height).for_each(|i| {
 		let (e, on) = entries[i];
 		let first = column(e.short, on, width, true, utf8);
 		if (i << 1) >= n || i + height >= n {
 			out.push_str(&first);
 			out.push('\n');
-			continue;
+			return;
 		}
 		out.push_str(&first);
-		for _ in first.chars().count()..width {
+		(first.chars().count()..width).for_each(|_| {
 			out.push(' ');
-		}
+		});
 		let (e2, on2) = entries[i + height];
 		out.push_str(&column(e2.short, on2, width, false, utf8));
 		out.push('\n');
-	}
+	});
 	out
 }
 
@@ -176,11 +177,11 @@ pub fn help(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	let opts = PatOpts::shell(extglob, false, utf8);
 	let mut found = 0;
 	let mut pattern: &[u8] = b"";
-	for pat in o.rest {
+	o.rest.iter().try_for_each(|pat| -> Result<(), Need> {
 		pattern = pat;
-		for pass in 1..3 {
+		let _ = omp_continuum::try_each(1..3, |pass| -> Result<_, Need> {
 			let mut this = false;
-			for &(e, _) in &list {
+			list.iter().try_for_each(|&(e, _)| -> Result<(), Need> {
 				let name = e.name.as_bytes();
 				let matched = if pass == 1 {
 					name == pat.as_slice() || ctx.k.engine.patterns().get(pat, opts).matches(name)
@@ -188,7 +189,7 @@ pub fn help(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 					name.starts_with(pat)
 				};
 				if !matched {
-					continue;
+					return Ok(());
 				}
 				this = true;
 				found += 1;
@@ -200,12 +201,16 @@ pub fn help(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 				} else {
 					long_doc(&mut out, e, short);
 				}
-			}
-			if pass == 1 && this {
-				break;
-			}
-		}
-	}
+				Ok(())
+			})?;
+			Ok(if pass == 1 && this {
+				std::ops::ControlFlow::Break(())
+			} else {
+				std::ops::ControlFlow::Continue(())
+			})
+		})?;
+		Ok(())
+	})?;
 	if found == 0 {
 		let p = pattern.as_bstr();
 		ctx.usage(format!(
@@ -229,23 +234,26 @@ fn manpage(out: &mut Vec<u8>, e: &Entry, version: &str) {
 		String::new(),
 		"DESCRIPTION".to_owned(),
 	];
-	for line in lines {
+	IntoIterator::into_iter(lines).for_each(|line| {
 		out.extend_from_slice(line.as_bytes());
 		out.push(b'\n');
-	}
-	for line in e.long {
+	});
+	IntoIterator::into_iter(e.long).for_each(|line| {
 		out.extend_from_slice(INDENT.as_bytes());
 		out.extend_from_slice(line.as_bytes());
 		out.push(b'\n');
-	}
-	for line in ["", "SEE ALSO", "    bash(1)", "", "IMPLEMENTATION"] {
-		out.extend_from_slice(line.as_bytes());
-		out.push(b'\n');
-	}
+	});
+	IntoIterator::into_iter(["", "SEE ALSO", "    bash(1)", "", "IMPLEMENTATION"]).for_each(
+		|line| {
+			out.extend_from_slice(line.as_bytes());
+			out.push(b'\n');
+		},
+	);
 	// The version line and the license carry their own newlines.
-	for part in [INDENT, version, INDENT, COPYRIGHT, "\n", INDENT, LICENSE, "\n"] {
-		out.extend_from_slice(part.as_bytes());
-	}
+	IntoIterator::into_iter([INDENT, version, INDENT, COPYRIGHT, "\n", INDENT, LICENSE, "\n"])
+		.for_each(|part| {
+			out.extend_from_slice(part.as_bytes());
+		});
 }
 
 #[cfg(test)]

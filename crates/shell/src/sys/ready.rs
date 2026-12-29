@@ -63,17 +63,18 @@ pub fn now(fd: RawFd, events: i16) -> io::Result<bool> {
 
 fn poll_now(fd: RawFd, events: i16) -> io::Result<bool> {
 	let mut p = libc::pollfd { fd, events, revents: 0 };
-	loop {
+	omp_continuum::unfold(|| {
 		// SAFETY: one valid pollfd; a zero timeout never waits.
 		let n = unsafe { libc::poll(&raw mut p, 1, 0) };
 		if n >= 0 {
-			return Ok(n > 0 && p.revents != 0);
+			return Some(Ok(n > 0 && p.revents != 0));
 		}
 		let e = io::Error::last_os_error();
 		if e.kind() != io::ErrorKind::Interrupted {
-			return Err(e);
+			return Some(Err(e));
 		}
-	}
+		None
+	})
 }
 
 /// A registered wait; dropping it forgets the registration, and returns
@@ -222,9 +223,13 @@ impl Poller {
 		let ended = polling.ended;
 		#[cfg(test)]
 		FORGET_WAITS.set(FORGET_WAITS.get() + 1);
-		while polling.ended == ended {
+		omp_continuum::unfold(|| {
+			if polling.ended != ended {
+				return Some(());
+			}
 			self.waited.wait(&mut polling);
-		}
+			None
+		});
 	}
 }
 
@@ -319,7 +324,8 @@ fn run(mut wake: PipeReader) {
 	ON_READINESS_THREAD.set(true);
 	let mut watched: Vec<Watched> = Vec::new();
 	let mut drain = [0u8; 64];
-	loop {
+	// The thread polls for as long as the process runs.
+	match omp_continuum::unfold(|| {
 		watched.clear();
 		{
 			let entries = POLLER.entries.lock();
@@ -344,7 +350,7 @@ fn run(mut wake: PipeReader) {
 			let _ = wake.read(&mut drain);
 		}
 		if ready.is_empty() {
-			continue;
+			return None;
 		}
 		let mut woken = Vec::with_capacity(ready.len());
 		POLLER.entries.lock().retain(|e| {
@@ -357,10 +363,11 @@ fn run(mut wake: PipeReader) {
 				true
 			}
 		});
-		for w in woken {
+		IntoIterator::into_iter(woken).for_each(|w| {
 			w.wake();
-		}
-	}
+		});
+		None::<std::convert::Infallible>
+	}) {}
 }
 
 /// Wait until the wake pipe or a watched fd is ready: whether the wake pipe
@@ -415,18 +422,19 @@ fn select_now(fd: RawFd, events: i16) -> io::Result<bool> {
 	} else {
 		(&raw mut set, std::ptr::null_mut())
 	};
-	loop {
+	return omp_continuum::unfold(|| {
 		let mut zero = libc::timeval { tv_sec: 0, tv_usec: 0 };
 		// SAFETY: the set pointer is valid or null; a zero timeout never waits.
 		let n = unsafe { libc::select(fd + 1, rd, wr, std::ptr::null_mut(), &raw mut zero) };
 		if n >= 0 {
-			return Ok(n > 0);
+			return Some(Ok(n > 0));
 		}
 		let e = io::Error::last_os_error();
 		if e.kind() != io::ErrorKind::Interrupted {
-			return Err(e);
+			return Some(Err(e));
 		}
-	}
+		None
+	});
 }
 
 /// Whether `fd` is still an open descriptor.
@@ -453,7 +461,7 @@ fn wait(wake: RawFd, watched: &[Watched]) -> (bool, Vec<u64>) {
 		add(wake, &mut rd);
 	}
 	let mut slow = !wake_selectable;
-	for w in watched {
+	IntoIterator::into_iter(watched).for_each(|w| {
 		if !selectable(w.fd) {
 			slow = true;
 		} else if w.events & WRITE != 0 {
@@ -461,7 +469,7 @@ fn wait(wake: RawFd, watched: &[Watched]) -> (bool, Vec<u64>) {
 		} else {
 			add(w.fd, &mut rd);
 		}
-	}
+	});
 	let mut tick = libc::timeval { tv_sec: 0, tv_usec: 20_000 };
 	let timeout = if slow {
 		&raw mut tick

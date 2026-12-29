@@ -103,7 +103,7 @@ impl<'s> ZshParser<'s> {
 		if self.failed {
 			return None;
 		}
-		loop {
+		omp_continuum::unfold(|| {
 			let cx = &mut self.cx;
 			cx.docs.clear();
 			cx.doc_nodes.clear();
@@ -122,7 +122,7 @@ impl<'s> ZshParser<'s> {
 				debug_assert_eq!(cx.t.scratch_len(), 0, "a builder left children on the scratch stack");
 				cx.fill_docs();
 				let node_count = cx.t.assign_ids(list.index());
-				return Some(Ok(CompleteCommand {
+				return Some(Some(Ok(CompleteCommand {
 					span: Span::new(lo, hi),
 					line: cx.ev_line,
 					tree: core::mem::take(&mut cx.t),
@@ -131,16 +131,17 @@ impl<'s> ZshParser<'s> {
 					source_replay: false,
 					aliases: core::mem::take(&mut cx.alias_uses),
 					warnings: Vec::new(),
-				}));
+				})));
 			}
 			if cx.errflag || !cx.msgs.is_empty() {
 				self.failed = true;
-				return Some(Err(self.error()));
+				return Some(Some(Err(self.error())));
 			}
 			if cx.lx.tok == T::Endinput {
-				return None;
+				return Some(None);
 			}
-		}
+			None
+		})
 	}
 
 	/// zsh's `cmdstack` (`CS_*` codes, outermost first; name them with

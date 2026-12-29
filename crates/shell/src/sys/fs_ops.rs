@@ -146,21 +146,22 @@ mod xattr {
 
 	/// Size, then fetch; again when it grew in between (`ERANGE`).
 	fn sized(mut call: impl FnMut(&mut [u8]) -> io::Result<usize>) -> io::Result<Vec<u8>> {
-		loop {
+		omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 			let want = call(&mut [])?;
 			if want == 0 {
-				return Ok(Vec::new());
+				return Ok(std::ops::ControlFlow::Break(Ok(Vec::new())));
 			}
 			let mut buf = vec![0u8; want];
 			match call(&mut buf) {
 				Ok(n) => {
 					buf.truncate(n);
-					return Ok(buf);
+					return Ok(std::ops::ControlFlow::Break(Ok(buf)));
 				},
 				Err(e) if e.raw_os_error() == Some(libc::ERANGE) => {},
-				Err(e) => return Err(e),
+				Err(e) => return Ok(std::ops::ControlFlow::Break(Err(e))),
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?
 	}
 
 	pub fn get(path: &Path, name: &[u8], follow: bool) -> io::Result<BString> {
@@ -267,25 +268,26 @@ pub fn user_db(query: &PwQuery) -> io::Result<Vec<PwEntry>> {
 		read: impl FnOnce(&T) -> PwEntry,
 	) -> io::Result<Option<PwEntry>> {
 		let mut size = 1024;
-		loop {
+		let (rc, ent, found, _buf) = omp_continuum::unfold(|| {
 			let mut buf = vec![0 as libc::c_char; size];
 			let mut ent = std::mem::MaybeUninit::<T>::zeroed();
 			let mut found: *mut T = std::ptr::null_mut();
 			let rc = call(ent.as_mut_ptr(), buf.as_mut_ptr(), buf.len(), &raw mut found);
 			if rc == libc::ERANGE && size < 1 << 20 {
 				size *= 4;
-				continue;
+				return None;
 			}
-			if rc != 0 {
-				return Err(io::Error::from_raw_os_error(rc));
-			}
-			if found.is_null() {
-				return Ok(None);
-			}
-			// SAFETY: the call succeeded and filled `ent`; its strings
-			// point into `buf`, alive until the end of this scope.
-			return Ok(Some(read(unsafe { ent.assume_init_ref() })));
+			Some((rc, ent, found, buf))
+		});
+		if rc != 0 {
+			return Err(io::Error::from_raw_os_error(rc));
 		}
+		if found.is_null() {
+			return Ok(None);
+		}
+		// SAFETY: the call succeeded and filled `ent`; its strings point into
+		// `_buf`'s allocation, alive until the end of this scope.
+		Ok(Some(read(unsafe { ent.assume_init_ref() })))
 	}
 
 	/// A C string field (null: empty).
@@ -348,13 +350,14 @@ pub fn user_db(query: &PwQuery) -> io::Result<Vec<PwEntry>> {
 			// is copied out before the next call overwrites it.
 			unsafe {
 				libc::setpwent();
-				loop {
+				omp_continuum::unfold(|| {
 					let pw = libc::getpwent();
 					if pw.is_null() {
-						break;
+						return Some(());
 					}
 					out.push(user(&*pw));
-				}
+					None
+				});
 				libc::endpwent();
 			}
 			return Ok(out);

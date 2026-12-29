@@ -289,9 +289,13 @@ fn zstrtol(s: &[u8]) -> i64 {
 /// zsh `zstrtol(s, &end, 10)`: the number and where it ended.
 fn zstrtol_end(s: &[u8]) -> (i64, usize) {
 	let mut i = 0;
-	while matches!(s.get(i), Some(b' ' | b'\t')) {
+	omp_continuum::unfold(|| {
+		if !(matches!(s.get(i), Some(b' ' | b'\t'))) {
+			return Some(());
+		}
 		i += 1;
-	}
+		None
+	});
 	let neg = match s.get(i) {
 		Some(b'-') => {
 			i += 1;
@@ -304,10 +308,14 @@ fn zstrtol_end(s: &[u8]) -> (i64, usize) {
 		_ => false,
 	};
 	let mut n: i64 = 0;
-	while let Some(&c) = s.get(i).filter(|c| c.is_ascii_digit()) {
-		n = n.wrapping_mul(10).wrapping_add(i64::from(c - b'0'));
-		i += 1;
-	}
+	omp_continuum::unfold(|| match s.get(i).filter(|c| c.is_ascii_digit()) {
+		Some(&c) => {
+			n = n.wrapping_mul(10).wrapping_add(i64::from(c - b'0'));
+			i += 1;
+			None
+		},
+		_ => Some(()),
+	});
 	(if neg { n.wrapping_neg() } else { n }, i)
 }
 
@@ -315,17 +323,25 @@ fn zstrtol_end(s: &[u8]) -> (i64, usize) {
 /// value and the rest, or `None` without digits.
 fn scan_int(s: &[u8]) -> Option<(i64, &[u8])> {
 	let mut i = 0;
-	while s.get(i).is_some_and(u8::is_ascii_whitespace) {
+	omp_continuum::unfold(|| {
+		if !(s.get(i).is_some_and(u8::is_ascii_whitespace)) {
+			return Some(());
+		}
 		i += 1;
-	}
+		None
+	});
 	let start = i;
 	if matches!(s.get(i), Some(b'-' | b'+')) {
 		i += 1;
 	}
 	let digits = i;
-	while s.get(i).is_some_and(u8::is_ascii_digit) {
+	omp_continuum::unfold(|| {
+		if !(s.get(i).is_some_and(u8::is_ascii_digit)) {
+			return Some(());
+		}
 		i += 1;
-	}
+		None
+	});
 	(i > digits).then(|| (zstrtol(&s[start..i]), &s[i..]))
 }
 
@@ -696,12 +712,15 @@ impl<'r, 'a, 'c> Zf<'r, 'a, 'c> {
 			self.out(2, l)?;
 		}
 		let mut last = line;
-		while self.st.cfinish != 2 && !stopit {
+		omp_continuum::try_unfold(|| -> Z<std::ops::ControlFlow<_>> {
+			if self.st.cfinish == 2 || stopit {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			let (line, _) = self.getline(fd, tmout)?;
 			if self.st.drrrring {
 				last = BString::default();
 				ptr = BString::default();
-				break;
+				return Ok(std::ops::ControlFlow::Break(()));
 			}
 			ptr = line.clone();
 			if line.len() >= 3 && line[..3] == code {
@@ -728,7 +747,8 @@ impl<'r, 'a, 'c> Zf<'r, 'a, 'c> {
 				self.out(2, l)?;
 			}
 			last = line;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		self.st.lastmsg = ptr;
 		self.setsparam("ZFTP_REPLY", &last)?;
 		if (self.st.cfinish == 2 || self.st.lastcode == 421) && !self.st.closing {
@@ -906,12 +926,20 @@ impl<'r, 'a, 'c> Zf<'r, 'a, 'c> {
 			self.set_status(s);
 			let msg = self.st.lastmsg.clone();
 			if let Some(mut p) = msg.find("bytes") {
-				while p > 0 && !msg[p].is_ascii_digit() {
+				omp_continuum::unfold(|| {
+					if p == 0 || msg[p].is_ascii_digit() {
+						return Some(());
+					}
 					p -= 1;
-				}
-				while p > 0 && msg[p - 1].is_ascii_digit() {
+					None
+				});
+				omp_continuum::unfold(|| {
+					if !(p > 0 && msg[p - 1].is_ascii_digit()) {
+						return Some(());
+					}
 					p -= 1;
-				}
+					None
+				});
 				if msg[p].is_ascii_digit() {
 					let s = self.status() & !ST_NOSZ;
 					self.set_status(s);
@@ -958,7 +986,7 @@ impl<'r, 'a, 'c> Zf<'r, 'a, 'c> {
 		let block = st & ST_MMSK == ST_BLOC;
 		let interact = self.ctx.zsh_option(ZshOpt::Interactive)?;
 		let mut eof = false;
-		let mut ret = loop {
+		let mut ret = omp_continuum::try_unfold(|| -> Z<std::ops::ControlFlow<_>> {
 			let one = progress && self.func("zftp_progress")?;
 			let spec = XferSpec {
 				recv,
@@ -975,9 +1003,10 @@ impl<'r, 'a, 'c> Zf<'r, 'a, 'c> {
 				ZftpAns::Xfer(out) => out,
 				_ => io::XferOut { ret: 1, done: true, ..io::XferOut::default() },
 			};
-			for (full, msg) in &out.msgs {
+			IntoIterator::into_iter(&out.msgs).try_for_each(|(full, msg)| -> Z<()> {
 				self.warn(if *full { name } else { "zftp" }, msg.clone())?;
-			}
+				Ok(())
+			})?;
 			sofar += out.n;
 			eof = out.eof;
 			if out.ret == 0 && sofar != last && one {
@@ -986,9 +1015,10 @@ impl<'r, 'a, 'c> Zf<'r, 'a, 'c> {
 				last = sofar;
 			}
 			if out.done {
-				break out.ret;
+				return Ok(std::ops::ControlFlow::Break(out.ret));
 			}
-		};
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		// A timeout here was on the data connection: the control one stays.
 		self.st.drrrring = false;
 		if ret == 0 && !recv && block {
@@ -1127,9 +1157,11 @@ impl<'r, 'a, 'c> Zf<'r, 'a, 'c> {
 
 	/// zsh `zfendtrans`.
 	fn endtrans(&mut self) -> Z<()> {
-		for p in ["ZFTP_SIZE", "ZFTP_FILE", "ZFTP_TRANSFER", "ZFTP_COUNT"] {
-			self.unsetparam(p)?;
-		}
+		IntoIterator::into_iter(["ZFTP_SIZE", "ZFTP_FILE", "ZFTP_TRANSFER", "ZFTP_COUNT"])
+			.try_for_each(|p| -> Z<()> {
+				self.unsetparam(p)?;
+				Ok(())
+			})?;
 		Ok(())
 	}
 
@@ -1144,9 +1176,13 @@ impl<'r, 'a, 'c> Zf<'r, 'a, 'c> {
 		}
 		let msg = self.st.lastmsg.clone();
 		let mut p = 0;
-		while msg.get(p) == Some(&b' ') {
+		omp_continuum::unfold(|| {
+			if msg.get(p) != Some(&b' ') {
+				return Some(());
+			}
 			p += 1;
-		}
+			None
+		});
 		if p >= msg.len() {
 			return Ok(1);
 		}
@@ -1195,9 +1231,10 @@ impl<'r, 'a, 'c> Zf<'r, 'a, 'c> {
 			}
 		}
 		if !leaveparams {
-			for p in ZFPARAMS {
+			IntoIterator::into_iter(ZFPARAMS).try_for_each(|p| -> Z<()> {
 				self.unsetparam(p)?;
-			}
+				Ok(())
+			})?;
 			// ZFTP_PWD is gone: up to zftp_chpwd to notice.
 			self.hook("zftp_chpwd")?;
 		}
@@ -1223,23 +1260,31 @@ impl<'r, 'a, 'c> Zf<'r, 'a, 'c> {
 
 	/// zsh `savesession`.
 	fn savesession(&mut self) -> Z<()> {
-		for (i, p) in ZFPARAMS.iter().enumerate() {
-			let v = self.getsparam(p)?;
-			self.sess().params[i] = v;
-		}
+		ZFPARAMS
+			.iter()
+			.enumerate()
+			.try_for_each(|(i, p)| -> Z<()> {
+				let v = self.getsparam(p)?;
+				self.sess().params[i] = v;
+				Ok(())
+			})?;
 		Ok(())
 	}
 
 	/// zsh `switchsession`.
 	fn switchsession(&mut self, nm: &[u8]) -> Z<()> {
 		self.newsession(nm)?;
-		for (i, p) in ZFPARAMS.iter().enumerate() {
-			match self.sess().params[i].take() {
-				// Restored as a scalar, as zsh does.
-				Some(v) => self.setsparam(p, &v)?,
-				None => self.unsetparam(p)?,
-			}
-		}
+		ZFPARAMS
+			.iter()
+			.enumerate()
+			.try_for_each(|(i, p)| -> Z<()> {
+				match self.sess().params[i].take() {
+					// Restored as a scalar, as zsh does.
+					Some(v) => self.setsparam(p, &v)?,
+					None => self.unsetparam(p)?,
+				}
+				Ok(())
+			})?;
 		Ok(())
 	}
 
@@ -1266,9 +1311,9 @@ impl<'r, 'a, 'c> Zf<'r, 'a, 'c> {
 			// The status in case a subshell changed it.
 			let old = self.status();
 			if let Some(words) = self.statfile().cloned() {
-				for (s, w) in self.st.sessions.iter_mut().zip(words) {
+				self.st.sessions.iter_mut().zip(words).for_each(|(s, w)| {
 					s.status = w;
-				}
+				});
 			}
 			if self.control_fd().is_some() && self.status() & ST_CLOS != 0 {
 				// Closed in a subshell without us knowing.
@@ -1298,7 +1343,7 @@ impl<'r, 'a, 'c> Zf<'r, 'a, 'c> {
 		}
 		if let Some(prefs) = self.getsparam("ZFTP_PREFS")? {
 			self.st.prefs = 0;
-			for &c in prefs.iter() {
+			prefs.iter().try_for_each(|&c| -> Z<()> {
 				match c.to_ascii_uppercase() {
 					b'S' => self.st.prefs |= PF_SNDP,
 					// Never passive once sendport was asked for.
@@ -1310,7 +1355,8 @@ impl<'r, 'a, 'c> Zf<'r, 'a, 'c> {
 						self.warn("zftp", msg)?;
 					},
 				}
-			}
+				Ok(())
+			})?;
 		}
 		let ret = match fun {
 			Fun::Open => self.open(&fullname, args)?,
@@ -1427,50 +1473,65 @@ impl<'r, 'a, 'c> Zf<'r, 'a, 'c> {
 			None
 		};
 		let mut connected = None;
-		for v6 in [true, false] {
-			let addrs = match self.ask(ZftpOp::Resolve { host: hostnam.clone(), v6, deadline })? {
-				ZftpAns::Addrs(Ok(a)) => a,
-				ZftpAns::Addrs(Err(true)) => return self.open_timeout(name, false),
-				_ => {
-					if v6 {
-						continue;
-					}
-					self.warn(name, format!("host not found: {}", hostnam.to_str_lossy()))?;
-					return Ok(1);
-				},
-			};
-			self.setsparam("ZFTP_HOST", &hostnam)?;
-			self.setiparam("ZFTP_PORT", i64::from(tcp_port))?;
-			// The socket counts as open from here.
-			self.st.nopen += 1;
-			let mut err = None;
-			for addr in &addrs {
-				let sa = SocketAddr::new(*addr, tcp_port);
-				match self.ask(ZftpOp::Connect { addr: sa, deadline })? {
-					ZftpAns::Sock(Ok(info)) => {
-						connected = Some((info, *addr));
-						break;
+		if let std::ops::ControlFlow::Break(Some(value)) = omp_continuum::try_each(
+			IntoIterator::into_iter([true, false]),
+			|v6| -> Z<std::ops::ControlFlow<_>> {
+				let addrs = match self.ask(ZftpOp::Resolve { host: hostnam.clone(), v6, deadline })? {
+					ZftpAns::Addrs(Ok(a)) => a,
+					ZftpAns::Addrs(Err(true)) => {
+						return Ok(std::ops::ControlFlow::Break(Some(self.open_timeout(name, false))));
 					},
-					ZftpAns::Sock(Err(f)) if f.timed_out => {
-						self.st.nopen -= 1;
-						return self.open_timeout(name, true);
+					_ => {
+						if v6 {
+							return Ok(std::ops::ControlFlow::Continue(()));
+						}
+						self.warn(name, format!("host not found: {}", hostnam.to_str_lossy()))?;
+						return Ok(std::ops::ControlFlow::Break(Some(Ok(1))));
 					},
-					ZftpAns::Sock(Err(f)) => err = Some(f),
-					_ => {},
+				};
+				self.setsparam("ZFTP_HOST", &hostnam)?;
+				self.setiparam("ZFTP_PORT", i64::from(tcp_port))?;
+				// The socket counts as open from here.
+				self.st.nopen += 1;
+				let mut err = None;
+				if let std::ops::ControlFlow::Break(Some(value)) = omp_continuum::try_each(
+					IntoIterator::into_iter(&addrs),
+					|addr| -> Z<std::ops::ControlFlow<_>> {
+						let sa = SocketAddr::new(*addr, tcp_port);
+						match self.ask(ZftpOp::Connect { addr: sa, deadline })? {
+							ZftpAns::Sock(Ok(info)) => {
+								connected = Some((info, *addr));
+								return Ok(std::ops::ControlFlow::Break(None));
+							},
+							ZftpAns::Sock(Err(f)) if f.timed_out => {
+								self.st.nopen -= 1;
+								return Ok(std::ops::ControlFlow::Break(Some(
+									self.open_timeout(name, true),
+								)));
+							},
+							ZftpAns::Sock(Err(f)) => err = Some(f),
+							_ => {},
+						}
+						Ok(std::ops::ControlFlow::Continue(()))
+					},
+				)? {
+					return Ok(std::ops::ControlFlow::Break(Some(value)));
 				}
-			}
-			if connected.is_some() {
-				break;
-			}
-			// zsh `zfclose(0)` of the unconnected socket.
-			self.st.nopen -= 1;
-			self.unconnected_close()?;
-			if v6 {
-				continue;
-			}
-			let text = err.map_or_else(|| "connection refused".to_owned(), |f| f.text());
-			self.warn(name, format!("connect failed: {text}"))?;
-			return Ok(1);
+				if connected.is_some() {
+					return Ok(std::ops::ControlFlow::Break(None));
+				}
+				// zsh `zfclose(0)` of the unconnected socket.
+				self.st.nopen -= 1;
+				self.unconnected_close()?;
+				if v6 {
+					return Ok(std::ops::ControlFlow::Continue(()));
+				}
+				let text = err.map_or_else(|| "connection refused".to_owned(), |f| f.text());
+				self.warn(name, format!("connect failed: {text}"))?;
+				Ok(std::ops::ControlFlow::Break(Some(Ok(1))))
+			},
+		)? {
+			return value;
 		}
 		let Some((info, addr)) = connected else {
 			return Ok(1);
@@ -1537,9 +1598,10 @@ impl<'r, 'a, 'c> Zf<'r, 'a, 'c> {
 				self.st.statfd = None;
 			}
 		}
-		for p in ZFPARAMS {
+		IntoIterator::into_iter(ZFPARAMS).try_for_each(|p| -> Z<()> {
 			self.unsetparam(p)?;
-		}
+			Ok(())
+		})?;
 		self.hook("zftp_chpwd")?;
 		self.st.closing = false;
 		self.st.drrrring = false;
@@ -1589,14 +1651,14 @@ impl<'r, 'a, 'c> Zf<'r, 'a, 'c> {
 				return Ok(1);
 			};
 			let mut out = BString::default();
-			for (i, a) in u.iter().enumerate() {
+			u.iter().enumerate().for_each(|(i, a)| {
 				if i == 2 {
 					out.extend_from_slice(&vec![b'*'; a.len()]);
 				} else {
 					out.extend_from_slice(a);
 				}
 				out.push(b'\n');
-			}
+			});
 			self.out(1, out)?;
 			return Ok(0);
 		}
@@ -1606,7 +1668,7 @@ impl<'r, 'a, 'c> Zf<'r, 'a, 'c> {
 		}
 		const PROMPTS: [&str; 4] = ["Host: ", "User: ", "Password: ", "Account: "];
 		let mut new = Vec::with_capacity(args.len());
-		for (i, a) in args.iter().enumerate() {
+		args.iter().enumerate().try_for_each(|(i, a)| -> Z<()> {
 			let s = if a.first() == Some(&b'?') {
 				let prompt = if a.len() > 1 {
 					BString::from(&a[1..])
@@ -1620,7 +1682,8 @@ impl<'r, 'a, 'c> Zf<'r, 'a, 'c> {
 				a.clone()
 			};
 			new.push(s);
-		}
+			Ok(())
+		})?;
 		self.sess().userparams = Some(new);
 		Ok(0)
 	}
@@ -1645,7 +1708,10 @@ impl<'r, 'a, 'c> Zf<'r, 'a, 'c> {
 		if self.sendcmd(&cmd)? == 6 {
 			stopit = 2;
 		}
-		while stopit == 0 {
+		omp_continuum::try_unfold(|| -> Z<std::ops::ControlFlow<_>> {
+			if stopit != 0 {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			match self.st.lastcode {
 				230 | 202 => stopit = 1,
 				331 => {
@@ -1675,7 +1741,8 @@ impl<'r, 'a, 'c> Zf<'r, 'a, 'c> {
 				},
 				_ => stopit = 2,
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		if self.control_fd().is_none() {
 			return Ok(1);
 		}
@@ -1823,37 +1890,44 @@ impl<'r, 'a, 'c> Zf<'r, 'a, 'c> {
 		let dofd = args.is_empty();
 		let mut ret = 0;
 		let mut i = 0;
-		while i < args.len() || dofd {
-			let arg = args.get(i).cloned().unwrap_or_default();
-			let (newret, sz, mt) = self.stats(&arg, flags & HERE == 0, true, dofd)?;
-			if newret == 2 {
-				return Ok(2);
-			}
-			if newret != 0 {
-				ret = 1;
+		if let std::ops::ControlFlow::Break(value) =
+			omp_continuum::try_unfold(|| -> Z<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+				if !(i < args.len() || dofd) {
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+				}
+				let arg = args.get(i).cloned().unwrap_or_default();
+				let (newret, sz, mt) = self.stats(&arg, flags & HERE == 0, true, dofd)?;
+				if newret == 2 {
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(2))));
+				}
+				if newret != 0 {
+					ret = 1;
+					if dofd {
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+					}
+					i += 1;
+					return Ok(std::ops::ControlFlow::Continue(()));
+				}
+				let mut out = BString::default();
+				if more {
+					out.extend_from_slice(&arg);
+					out.push(b' ');
+				}
+				out.extend_from_slice(sz.to_string().as_bytes());
+				out.push(b' ');
+				match mt {
+					Some(m) => out.extend_from_slice(&m),
+					None => out.extend_from_slice(b"(null)"),
+				}
+				out.push(b'\n');
+				self.out(1, out)?;
 				if dofd {
-					break;
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 				}
 				i += 1;
-				continue;
-			}
-			let mut out = BString::default();
-			if more {
-				out.extend_from_slice(&arg);
-				out.push(b' ');
-			}
-			out.extend_from_slice(sz.to_string().as_bytes());
-			out.push(b' ');
-			match mt {
-				Some(m) => out.extend_from_slice(&m),
-				None => out.extend_from_slice(b"(null)"),
-			}
-			out.push(b'\n');
-			self.out(1, out)?;
-			if dofd {
-				break;
-			}
-			i += 1;
+				Ok(std::ops::ControlFlow::Continue(()))
+			})? {
+			return value;
 		}
 		Ok(ret)
 	}
@@ -1875,7 +1949,10 @@ impl<'r, 'a, 'c> Zf<'r, 'a, 'c> {
 		let ty = self.status() & ST_TMSK;
 		self.settype(ty)?;
 		let mut i = 0;
-		while i < args.len() {
+		omp_continuum::try_unfold(|| -> Z<std::ops::ControlFlow<_>> {
+			if i >= args.len() {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			let arg = args[i].clone();
 			let mut rest = None;
 			let mut startat = 0;
@@ -1919,7 +1996,8 @@ impl<'r, 'a, 'c> Zf<'r, 'a, 'c> {
 				i += 1;
 			}
 			i += 1;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 		self.endtrans()?;
 		Ok(i32::from(ret != 0))
 	}
@@ -1927,14 +2005,15 @@ impl<'r, 'a, 'c> Zf<'r, 'a, 'c> {
 	/// zsh `zftp_delete`.
 	fn delete(&mut self, args: &[BString]) -> Z<i32> {
 		let mut ret = 0;
-		for a in args {
+		IntoIterator::into_iter(args).try_for_each(|a| -> Z<()> {
 			let mut cmd = BString::from("DELE ");
 			cmd.extend_from_slice(a);
 			cmd.extend_from_slice(b"\r\n");
 			if self.sendcmd(&cmd)? > 2 {
 				ret = 1;
 			}
-		}
+			Ok(())
+		})?;
 		Ok(ret)
 	}
 
@@ -1976,10 +2055,10 @@ impl<'r, 'a, 'c> Zf<'r, 'a, 'c> {
 	fn session(&mut self, args: &[BString]) -> Z<i32> {
 		let Some(nm) = args.first() else {
 			let mut out = BString::default();
-			for s in &self.st.sessions {
+			IntoIterator::into_iter(&self.st.sessions).for_each(|s| {
 				out.extend_from_slice(&s.name);
 				out.push(b'\n');
-			}
+			});
 			self.out(1, out)?;
 			return Ok(0);
 		};
@@ -2036,11 +2115,12 @@ impl<'r, 'a, 'c> Zf<'r, 'a, 'c> {
 	/// zsh `zftp_cleanup`: close every session (module unload, shell exit).
 	fn cleanup(&mut self) -> Z<()> {
 		let cur = self.st.cur;
-		for i in 0..self.st.sessions.len() {
+		(0..self.st.sessions.len()).try_for_each(|i| -> Z<()> {
 			self.st.cur = i;
 			self.closedata()?;
 			self.zfclose(i != cur)?;
-		}
+			Ok(())
+		})?;
 		self.st.cur = cur.min(self.st.sessions.len().saturating_sub(1));
 		self.unsetparam("ZFTP_SESSION")
 	}
@@ -2049,10 +2129,10 @@ impl<'r, 'a, 'c> Zf<'r, 'a, 'c> {
 /// zsh `zfargstring`: `cmd args…\r\n`.
 fn argstring(cmd: &[u8], args: &[BString]) -> BString {
 	let mut line = BString::from(cmd);
-	for a in args {
+	IntoIterator::into_iter(args).for_each(|a| {
 		line.push(b' ');
 		line.extend_from_slice(a);
-	}
+	});
 	line.extend_from_slice(b"\r\n");
 	line
 }
@@ -2063,14 +2143,18 @@ fn pasv_addr(msg: &[u8]) -> Option<SocketAddr> {
 	let start = msg.iter().position(u8::is_ascii_digit)?;
 	let mut rest = &msg[start..];
 	let mut nums = [0u8; 6];
-	for (i, slot) in nums.iter_mut().enumerate() {
-		if i > 0 {
-			rest = rest.strip_prefix(b",")?;
-		}
-		let (n, r) = scan_int(rest)?;
-		*slot = n as u8;
-		rest = r;
-	}
+	nums
+		.iter_mut()
+		.enumerate()
+		.try_for_each(|(i, slot)| -> Option<()> {
+			if i > 0 {
+				rest = rest.strip_prefix(b",")?;
+			}
+			let (n, r) = scan_int(rest)?;
+			*slot = n as u8;
+			rest = r;
+			Some(())
+		})?;
 	let ip = IpAddr::from([nums[0], nums[1], nums[2], nums[3]]);
 	Some(SocketAddr::new(ip, u16::from_be_bytes([nums[4], nums[5]])))
 }
@@ -2089,9 +2173,13 @@ fn epsv_port(msg: &[u8]) -> Option<u16> {
 		return None;
 	}
 	let mut digits = &body[..end];
-	while digits.first() == Some(&b'0') {
+	omp_continuum::unfold(|| {
+		if digits.first() != Some(&b'0') {
+			return Some(());
+		}
 		digits = &digits[1..];
-	}
+		None
+	});
 	if digits.is_empty() || digits.len() > 5 || !digits.iter().all(u8::is_ascii_digit) {
 		return None;
 	}

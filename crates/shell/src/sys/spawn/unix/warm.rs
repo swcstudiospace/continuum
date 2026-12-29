@@ -154,12 +154,16 @@ impl Pool {
 	/// Add `spare`; the spares it evicts, to drop once the pool is unlocked.
 	fn add(&mut self, spare: Spare) -> Vec<Spare> {
 		let mut evicted = Vec::new();
-		while self.spares.len() >= MAX_SPARES {
+		omp_continuum::unfold(|| {
+			if self.spares.len() < MAX_SPARES {
+				return Some(());
+			}
 			let oldest = (0..self.spares.len())
 				.min_by_key(|&i| self.spares[i].expires)
 				.expect("a full pool has a spare");
 			evicted.push(self.spares.swap_remove(oldest));
-		}
+			None
+		});
 		self.spares.push(spare);
 		if !self.janitor {
 			self.janitor = thread::Builder::new()
@@ -177,19 +181,20 @@ impl Pool {
 /// empty.
 fn janitor() {
 	let mut pool = POOL.lock();
-	loop {
+	omp_continuum::unfold(|| {
 		let now = Instant::now();
 		let expired: Vec<Spare> = pool.spares.extract_if(.., |s| s.expires <= now).collect();
 		if !expired.is_empty() {
 			MutexGuard::unlocked(&mut pool, || drop(expired));
-			continue;
+			return None;
 		}
 		let Some(next) = pool.spares.iter().map(|s| s.expires).min() else {
 			pool.janitor = false;
-			return;
+			return Some(());
 		};
 		JANITOR.wait_until(&mut pool, next);
-	}
+		None
+	});
 }
 
 /// What makes two spawns servable by the same spare.
@@ -295,10 +300,10 @@ impl<'a> Job<'a> {
 		out.numbers(&closed);
 		let vars: Vec<_> = self.env.iter().filter(|(name, _)| volatile(name)).collect();
 		out.count(vars.len());
-		for (name, value) in vars {
+		IntoIterator::into_iter(vars).for_each(|(name, value)| {
 			out.bytes(name);
 			out.bytes(value);
-		}
+		});
 		let mut out = out.0;
 		let len = u32::try_from(out.len() - 4).unwrap_or(u32::MAX);
 		out[..4].copy_from_slice(&len.to_le_bytes());
@@ -325,16 +330,16 @@ impl Message {
 
 	fn list<'b>(&mut self, items: impl ExactSizeIterator<Item = &'b [u8]>) {
 		self.count(items.len());
-		for item in items {
+		IntoIterator::into_iter(items).for_each(|item| {
 			self.bytes(item);
-		}
+		});
 	}
 
 	fn numbers(&mut self, numbers: &[u32]) {
 		self.count(numbers.len());
-		for &n in numbers {
+		IntoIterator::into_iter(numbers).for_each(|&n| {
 			self.u32(n);
-		}
+		});
 	}
 }
 
@@ -361,10 +366,10 @@ pub(super) fn claim(
 	// An interpreter that cannot be a spare returns before it is ready; a
 	// spare killed while it started (`pkill python`) proves nothing.
 	let mut unsupported = false;
-	for mut spare in gone {
+	IntoIterator::into_iter(gone).for_each(|mut spare| {
 		let status = spare.end();
 		unsupported |= libc::WIFEXITED(status) && !spare.ready;
-	}
+	});
 	let mut pool = POOL.lock();
 	if unsupported {
 		pool.mark_broken(key);
@@ -556,10 +561,15 @@ impl Spare {
 		// cannot have been recycled.
 		unsafe { libc::kill(self.pid, libc::SIGKILL) };
 		let mut status = 0;
-		// SAFETY: `status` is writable; `pid` is our unreaped child.
-		while unsafe { libc::waitpid(self.pid, &raw mut status, 0) } < 0
-			&& io::Error::last_os_error().kind() == io::ErrorKind::Interrupted
-		{}
+		omp_continuum::unfold(|| {
+			// SAFETY: `status` is writable; `pid` is our unreaped child.
+			if !(unsafe { libc::waitpid(self.pid, &raw mut status, 0) } < 0
+				&& io::Error::last_os_error().kind() == io::ErrorKind::Interrupted)
+			{
+				return Some(());
+			}
+			None
+		});
 		status
 	}
 }
@@ -580,7 +590,10 @@ fn send(sock: &UnixStream, mut data: &[u8], mut fds: &[RawFd]) -> io::Result<()>
 		unsafe { libc::CMSG_SPACE(u32::try_from(fd_bytes).map_err(io::Error::other)?) } as usize;
 	// `u64`s align the control buffer for `cmsghdr`.
 	let mut control = vec![0u64; space.div_ceil(8)];
-	while !data.is_empty() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if data.is_empty() {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let mut iov = libc::iovec { iov_base: data.as_ptr().cast_mut().cast(), iov_len: data.len() };
 		// SAFETY: msghdr is plain data, valid zeroed.
 		let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
@@ -597,9 +610,9 @@ fn send(sock: &UnixStream, mut data: &[u8], mut fds: &[RawFd]) -> io::Result<()>
 				(*cmsg).cmsg_type = libc::SCM_RIGHTS;
 				(*cmsg).cmsg_len = libc::CMSG_LEN(fd_bytes as u32) as _;
 				let out = libc::CMSG_DATA(cmsg).cast::<RawFd>();
-				for (i, &fd) in fds.iter().enumerate() {
+				fds.iter().enumerate().for_each(|(i, &fd)| {
 					out.add(i).write_unaligned(fd);
-				}
+				});
 			}
 		}
 		// SAFETY: `msg` points at live buffers for the call.
@@ -610,9 +623,12 @@ fn send(sock: &UnixStream, mut data: &[u8], mut fds: &[RawFd]) -> io::Result<()>
 		} else {
 			let error = io::Error::last_os_error();
 			if error.kind() != io::ErrorKind::Interrupted {
-				return Err(error);
+				return Some(std::ops::ControlFlow::Break(Err(error)));
 			}
 		}
+		None
+	}) {
+		return value;
 	}
 	Ok(())
 }
@@ -697,12 +713,14 @@ fn startup_reads_cwd(argv0: &[u8], env: &EnvView) -> bool {
 
 fn digest(env: &EnvView) -> blake3::Hash {
 	let mut hasher = blake3::Hasher::new();
-	for (name, value) in env.iter().filter(|(name, _)| !volatile(name)) {
-		hasher.update(&(name.len() as u64).to_le_bytes());
-		hasher.update(name);
-		hasher.update(&(value.len() as u64).to_le_bytes());
-		hasher.update(value);
-	}
+	env.iter()
+		.filter(|(name, _)| !volatile(name))
+		.for_each(|(name, value)| {
+			hasher.update(&(name.len() as u64).to_le_bytes());
+			hasher.update(name);
+			hasher.update(&(value.len() as u64).to_le_bytes());
+			hasher.update(value);
+		});
 	hasher.finalize()
 }
 
@@ -741,20 +759,27 @@ struct Parsed<'a> {
 fn parse(argv: &[BString]) -> Option<Parsed<'_>> {
 	let mut flags = Vec::new();
 	let mut i = 1;
-	while let Some(arg) = argv.get(i) {
+	// `Some`: a `-c` or `-m` ended the options.
+	let found = omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<Option<_>>> {
+		let Some(arg) = argv.get(i) else {
+			return Some(std::ops::ControlFlow::Break(None));
+		};
 		let arg = arg.as_slice();
 		if arg == b"--" {
 			i += 1;
-			break;
+			return Some(std::ops::ControlFlow::Break(None));
 		}
 		if arg == b"-" || !arg.starts_with(b"-") {
-			break;
+			return Some(std::ops::ControlFlow::Break(None));
 		}
 		if arg.starts_with(b"--") {
 			return None;
 		}
 		let mut j = 1;
-		while let Some(&c) = arg.get(j) {
+		let found = omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<Option<_>>> {
+			let Some(&c) = arg.get(j) else {
+				return Some(std::ops::ControlFlow::Break(None));
+			};
 			j += 1;
 			match c {
 				b'b' | b'B' | b'E' | b'I' | b'O' | b'P' | b'q' | b'R' | b's' | b'S' | b'u' => {
@@ -775,7 +800,12 @@ fn parse(argv: &[BString]) -> Option<Parsed<'_>> {
 					let sys_argv = std::iter::once(name)
 						.chain(rest.iter().map(|arg| arg.as_slice()))
 						.collect();
-					return Some(Parsed { flags, mode, operand, sys_argv });
+					return Some(std::ops::ControlFlow::Break(Some(Parsed {
+						flags: std::mem::take(&mut flags),
+						mode,
+						operand,
+						sys_argv,
+					})));
 				},
 				b'W' | b'X' => {
 					let value = if j < arg.len() {
@@ -789,12 +819,20 @@ fn parse(argv: &[BString]) -> Option<Parsed<'_>> {
 					}
 					flags.push(BString::from(vec![b'-', c]));
 					flags.push(value.into());
-					break;
+					return Some(std::ops::ControlFlow::Break(None));
 				},
 				_ => return None,
 			}
+			Some(std::ops::ControlFlow::Continue(()))
+		})?;
+		if found.is_some() {
+			return Some(std::ops::ControlFlow::Break(found));
 		}
 		i += 1;
+		Some(std::ops::ControlFlow::Continue(()))
+	})?;
+	if found.is_some() {
+		return found;
 	}
 	let rest = argv.get(i..).unwrap_or_default();
 	let sys_argv: Vec<&[u8]> = rest.iter().map(|arg| arg.as_slice()).collect();

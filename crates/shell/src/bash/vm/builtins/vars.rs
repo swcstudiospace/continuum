@@ -125,7 +125,7 @@ fn assignment_preview<'a>(values: impl Iterator<Item = &'a [u8]>) -> (BString, u
 	const KEEP: usize = ASSIGN_PREVIEW_BYTES + 1;
 	let mut shown = BString::default();
 	let mut full_len = 0usize;
-	for (index, value) in values.enumerate() {
+	IntoIterator::into_iter(values.enumerate()).for_each(|(index, value)| {
 		if index != 0 {
 			full_len = full_len.saturating_add(1);
 			if shown.len() < KEEP {
@@ -135,7 +135,7 @@ fn assignment_preview<'a>(values: impl Iterator<Item = &'a [u8]>) -> (BString, u
 		full_len = full_len.saturating_add(value.len());
 		let kept = value.len().min(KEEP - shown.len());
 		shown.extend_from_slice(&value[..kept]);
-	}
+	});
 	let end = text::cut(&shown, ASSIGN_PREVIEW_BYTES).len();
 	shown.truncate(end);
 	(shown, full_len)
@@ -455,11 +455,18 @@ fn drop_nameref(
 /// Whether a function scope (not a temporary environment) of `vp` binds
 /// `name`.
 fn func_binds(k: &Kernel, cx: &mut Cx<'_>, vp: &Vproc, name: &[u8]) -> Result<bool, StoreError> {
-	for i in 0..state::scope_count(&k.root, vp) {
-		if state::scope_binds(cx.store, vp, i, name)? && state::scope_func(cx.store, vp, i)?.is_some()
-		{
-			return Ok(true);
-		}
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		0..state::scope_count(&k.root, vp),
+		|i| -> Result<std::ops::ControlFlow<_>, StoreError> {
+			if state::scope_binds(cx.store, vp, i, name)?
+				&& state::scope_func(cx.store, vp, i)?.is_some()
+			{
+				return Ok(std::ops::ControlFlow::Break(Ok(true)));
+			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	Ok(false)
 }
@@ -475,7 +482,7 @@ fn element_of_chain_start(
 ) -> Result<Option<BString>, Diag> {
 	let mut cur = BString::from(name);
 	// bash's `NAMEREF_MAX`.
-	for hop in 0..8 {
+	if let std::ops::ControlFlow::Break(value) = (0..8).try_for_each(|hop| {
 		let target = match state::lookup_declared(&k.root, cx.store, vp, &cur) {
 			Ok(v) => v
 				.filter(|v| v.attrs.contains(Attrs::NAMEREF) && !v.attrs.contains(Attrs::INVISIBLE))
@@ -483,22 +490,27 @@ fn element_of_chain_start(
 				.map(BString::from),
 			Err(e) => {
 				k.fail(e);
-				return Err(Diag::StoreFailed);
+				return std::ops::ControlFlow::Break(Err(Diag::StoreFailed));
 			},
 		};
 		let Some(target) = target.filter(|t| !t.is_empty()) else {
-			return Ok(None);
+			return std::ops::ControlFlow::Break(Ok(None));
 		};
 		if let Some(open) = target.iter().position(|&c| c == b'[')
 			&& target.ends_with(b"]")
 		{
 			let hit = hop > 0 && &target[..open] == name;
-			return Ok(hit.then(|| BString::from(&target[open + 1..target.len() - 1])));
+			return std::ops::ControlFlow::Break(Ok(
+				hit.then(|| BString::from(&target[open + 1..target.len() - 1]))
+			));
 		}
 		if target == name {
-			return Ok(None);
+			return std::ops::ControlFlow::Break(Ok(None));
 		}
 		cur = target;
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	Ok(None)
 }
@@ -661,39 +673,42 @@ fn set_value_plain(
 				// `[key]=`; otherwise an unkeyed word is an error (reported
 				// after the rest is assigned).
 				let kvpair = elems.first().is_some_and(|(key, ..)| key.is_none());
-				for (key, eappend, v) in elems {
-					let key = if let Some(key) = key {
-						key
-					} else if !kvpair {
-						deferred.push(Diag::Usage {
-							msg: format!(
-								"{}: {}: must use subscript when assigning associative array",
-								name.as_bstr(),
-								v.as_bstr()
-							)
-							.into(),
-						});
-						continue;
-					} else {
-						let Some(key) = pending_key.take() else {
-							pending_key = Some(v);
-							continue;
-						};
-						// `declare -A a=("" v)`: bash reports the key as
-						// `declare` got it (single-quoted), drops the pair
-						// and goes on.
-						if key.is_empty() {
-							k.diag(cx, vp, exec::current_line(vp), Diag::Usage {
-								msg: "'': bad array subscript".into(),
+				IntoIterator::into_iter(elems).try_for_each(
+					|(key, eappend, v)| -> Result<(), Diag> {
+						let key = if let Some(key) = key {
+							key
+						} else if !kvpair {
+							deferred.push(Diag::Usage {
+								msg: format!(
+									"{}: {}: must use subscript when assigning associative array",
+									name.as_bstr(),
+									v.as_bstr()
+								)
+								.into(),
 							});
-							continue;
-						}
-						key
-					};
-					let old = eappend.then(|| tmp.key(&key).map_or_default(BString::from));
-					let v = convert(k, cx, vp, attrs, &v, old.as_deref().map(|o| o.as_slice()))?;
-					tmp.set_key(key, v);
-				}
+							return Ok(());
+						} else {
+							let Some(key) = pending_key.take() else {
+								pending_key = Some(v);
+								return Ok(());
+							};
+							// `declare -A a=("" v)`: bash reports the key as
+							// `declare` got it (single-quoted), drops the pair
+							// and goes on.
+							if key.is_empty() {
+								k.diag(cx, vp, exec::current_line(vp), Diag::Usage {
+									msg: "'': bad array subscript".into(),
+								});
+								return Ok(());
+							}
+							key
+						};
+						let old = eappend.then(|| tmp.key(&key).map_or_default(BString::from));
+						let v = convert(k, cx, vp, attrs, &v, old.as_deref().map(|o| o.as_slice()))?;
+						tmp.set_key(key, v);
+						Ok(())
+					},
+				)?;
 				if let Some(key) = pending_key {
 					tmp.set_key(key, BString::default());
 				}
@@ -712,55 +727,62 @@ fn set_value_plain(
 					_ => Var { attrs, value: VarValue::Indexed(Default::default()) },
 				};
 				let mut i = if lhs.append { tmp.next_index() } else { 0 };
-				for (key, eappend, v) in elems {
-					if let Some(mut key) = key {
-						// bash evaluates the subscript with its quoting
-						// markers (`CTLESC`, 0x01) removed: `[$'x\001y']=v`
-						// evaluates `xy`.
-						key.retain(|&c| c != 0x01);
-						// An empty subscript ends the assignment there.
-						if key.is_empty() {
-							deferred.push(Diag::Usage {
-								msg: format!("[]={}: bad array subscript", v.as_bstr()).into(),
-							});
-							break;
-						}
-						// A bad element is reported and skipped.
-						let shown = || {
-							let mut s = BString::from("[");
-							s.extend_from_slice(&key);
-							s.extend_from_slice(if eappend { b"]+=" } else { b"]=" });
-							s.extend_from_slice(&v);
-							s
-						};
-						if matches!(key.as_slice(), b"@" | b"*") {
-							deferred.push(Diag::Usage {
-								msg: format!("{}: cannot assign to non-numeric index", shown().as_bstr())
+				let _ = omp_continuum::try_each(
+					IntoIterator::into_iter(elems),
+					|(key, eappend, v)| -> Result<std::ops::ControlFlow<_>, Diag> {
+						if let Some(mut key) = key {
+							// bash evaluates the subscript with its quoting
+							// markers (`CTLESC`, 0x01) removed: `[$'x\001y']=v`
+							// evaluates `xy`.
+							key.retain(|&c| c != 0x01);
+							// An empty subscript ends the assignment there.
+							if key.is_empty() {
+								deferred.push(Diag::Usage {
+									msg: format!("[]={}: bad array subscript", v.as_bstr()).into(),
+								});
+								return Ok(std::ops::ControlFlow::Break(()));
+							}
+							// A bad element is reported and skipped.
+							let shown = || {
+								let mut s = BString::from("[");
+								s.extend_from_slice(&key);
+								s.extend_from_slice(if eappend { b"]+=" } else { b"]=" });
+								s.extend_from_slice(&v);
+								s
+							};
+							if matches!(key.as_slice(), b"@" | b"*") {
+								deferred.push(Diag::Usage {
+									msg: format!(
+										"{}: cannot assign to non-numeric index",
+										shown().as_bstr()
+									)
 									.into(),
-							});
-							continue;
+								});
+								return Ok(std::ops::ControlFlow::Continue(()));
+							}
+							match index_of(k, cx, vp, tmp.next_index(), &key, &shown) {
+								Ok(n) => i = n,
+								// An arithmetic error abandons the rest of the
+								// assignment (bash longjmps out of
+								// `array_expand_index` after emptying the array and
+								// assigning the elements before it).
+								Err(d @ Diag::ArithSubscript { .. }) => {
+									aborted = Some(d);
+									return Ok(std::ops::ControlFlow::Break(()));
+								},
+								Err(d) => {
+									deferred.push(d);
+									return Ok(std::ops::ControlFlow::Continue(()));
+								},
+							}
 						}
-						match index_of(k, cx, vp, tmp.next_index(), &key, &shown) {
-							Ok(n) => i = n,
-							// An arithmetic error abandons the rest of the
-							// assignment (bash longjmps out of
-							// `array_expand_index` after emptying the array and
-							// assigning the elements before it).
-							Err(d @ Diag::ArithSubscript { .. }) => {
-								aborted = Some(d);
-								break;
-							},
-							Err(d) => {
-								deferred.push(d);
-								continue;
-							},
-						}
-					}
-					let old = eappend.then(|| tmp.index(i).map_or_default(BString::from));
-					let v = convert(k, cx, vp, attrs, &v, old.as_deref().map(|o| o.as_slice()))?;
-					tmp.set_index(i, v);
-					i += 1;
-				}
+						let old = eappend.then(|| tmp.index(i).map_or_default(BString::from));
+						let v = convert(k, cx, vp, attrs, &v, old.as_deref().map(|o| o.as_slice()))?;
+						tmp.set_index(i, v);
+						i += 1;
+						Ok(std::ops::ControlFlow::Continue(()))
+					},
+				)?;
 				var.value = tmp.value;
 			}
 		},
@@ -1210,11 +1232,11 @@ pub fn define_function(
 			_ => None,
 		});
 		if innermost.flatten().is_some_and(|n| *n == f.name) {
-			for bit in [Attrs::TRACE, Attrs::ZSH_TRACE_ONCE] {
+			IntoIterator::into_iter([Attrs::TRACE, Attrs::ZSH_TRACE_ONCE]).for_each(|bit| {
 				if attrs.contains(bit) {
 					fresh = fresh.with(bit);
 				}
-			}
+			});
 		}
 		fresh
 	} else {
@@ -1276,7 +1298,7 @@ pub fn declare_line(name: &[u8], var: Option<&Var>, out: &mut Vec<u8>) {
 		VarValue::Str(s) => out.extend_from_slice(&quote::declare(s)),
 		VarValue::Indexed(items) => {
 			out.push(b'(');
-			for (n, (i, v)) in items.iter().enumerate() {
+			items.iter().enumerate().for_each(|(n, (i, v))| {
 				if n > 0 {
 					out.push(b' ');
 				}
@@ -1284,18 +1306,20 @@ pub fn declare_line(name: &[u8], var: Option<&Var>, out: &mut Vec<u8>) {
 				out.extend_from_slice(i.format_into(&mut NumBuffer::new()).as_bytes());
 				out.extend_from_slice(b"]=");
 				out.extend_from_slice(&quote::declare(v));
-			}
+			});
 			out.push(b')');
 		},
 		VarValue::Assoc(items) => {
 			out.push(b'(');
-			for (key, v) in state::assoc_order_sized(items, var.attrs) {
-				out.push(b'[');
-				out.extend_from_slice(&quote::assoc_key(key));
-				out.extend_from_slice(b"]=");
-				out.extend_from_slice(&quote::declare(v));
-				out.push(b' ');
-			}
+			IntoIterator::into_iter(state::assoc_order_sized(items, var.attrs)).for_each(
+				|(key, v)| {
+					out.push(b'[');
+					out.extend_from_slice(&quote::assoc_key(key));
+					out.extend_from_slice(b"]=");
+					out.extend_from_slice(&quote::declare(v));
+					out.push(b' ');
+				},
+			);
 			out.push(b')');
 		},
 	}
@@ -1383,26 +1407,30 @@ fn all_vars(ctx: &mut Ctx<'_, '_>, declared: bool) -> Result<Vec<(BString, Var)>
 		.collect();
 	// bash lists its alias and command-hash tables as the associative
 	// arrays `BASH_ALIASES` and `BASH_CMDS`.
-	for (name, table) in [(&b"BASH_ALIASES"[..], Table::Alias), (b"BASH_CMDS", Table::CmdHash)] {
-		if vars.iter().any(|(n, _)| n.as_slice() == name) {
-			continue;
-		}
-		let items = state::scan(&ctx.k.root, ctx.cx.store, ctx.vp, table)?
-			.into_iter()
-			.filter_map(|(k, r)| match (k, r) {
-				(KeyBuf::Alias(n), Record::Alias(v))
-				| (KeyBuf::CmdHash(n), Record::CmdHash { path: v, .. }) => Some((n, v)),
-				_ => None,
-			})
-			.collect();
-		vars.push((BString::from(name), Var { attrs: Attrs::NONE, value: VarValue::Assoc(items) }));
-	}
+	IntoIterator::into_iter([(&b"BASH_ALIASES"[..], Table::Alias), (b"BASH_CMDS", Table::CmdHash)])
+		.try_for_each(|(name, table)| -> Result<(), Need> {
+			if vars.iter().any(|(n, _)| n.as_slice() == name) {
+				return Ok(());
+			}
+			let items = state::scan(&ctx.k.root, ctx.cx.store, ctx.vp, table)?
+				.into_iter()
+				.filter_map(|(k, r)| match (k, r) {
+					(KeyBuf::Alias(n), Record::Alias(v))
+					| (KeyBuf::CmdHash(n), Record::CmdHash { path: v, .. }) => Some((n, v)),
+					_ => None,
+				})
+				.collect();
+			vars
+				.push((BString::from(name), Var { attrs: Attrs::NONE, value: VarValue::Assoc(items) }));
+			Ok(())
+		})?;
 	// bash's call-stack arrays and `DIRSTACK` are real arrays there.
-	for (name, var) in crate::bash::vm::callstack::listed(ctx.k, ctx.cx.store, ctx.vp)? {
-		if !vars.iter().any(|(n, _)| *n == name) {
-			vars.push((name, var));
-		}
-	}
+	IntoIterator::into_iter(crate::bash::vm::callstack::listed(ctx.k, ctx.cx.store, ctx.vp)?)
+		.for_each(|(name, var)| {
+			if !vars.iter().any(|(n, _)| *n == name) {
+				vars.push((name, var));
+			}
+		});
 	vars.sort_by(|a, b| a.0.cmp(&b.0));
 	Ok(vars)
 }
@@ -1472,12 +1500,19 @@ fn split_assignment(arg: &[u8], flat: bool) -> AssignParts<'_> {
 pub fn parse_compound(text: &[u8]) -> Vec<(Option<BString>, bool, BString)> {
 	let mut out = Vec::new();
 	let mut i = 0;
-	while i < text.len() {
-		while i < text.len() && text[i].is_ascii_whitespace() {
-			i += 1;
-		}
+	omp_continuum::unfold(|| {
 		if i >= text.len() {
-			break;
+			return Some(());
+		}
+		omp_continuum::unfold(|| {
+			if !(i < text.len() && text[i].is_ascii_whitespace()) {
+				return Some(());
+			}
+			i += 1;
+			None
+		});
+		if i >= text.len() {
+			return Some(());
 		}
 		let mut key = None;
 		let mut append = false;
@@ -1499,14 +1534,18 @@ pub fn parse_compound(text: &[u8]) -> Vec<(Option<BString>, bool, BString)> {
 		let (v, next) = unquote_until(text, i, b" \t\n");
 		out.push((key, append, v));
 		i = next;
-	}
+		None
+	});
 	out
 }
 
 /// Unquote shell text from `i` until an unquoted byte of `stop`.
 fn unquote_until(text: &[u8], mut i: usize, stop: &[u8]) -> (BString, usize) {
 	let mut out = Vec::new();
-	while i < text.len() && !stop.contains(&text[i]) {
+	omp_continuum::unfold(|| {
+		if i >= text.len() || stop.contains(&text[i]) {
+			return Some(());
+		}
 		match text[i] {
 			b'\'' => {
 				let end = text[i + 1..]
@@ -1517,24 +1556,32 @@ fn unquote_until(text: &[u8], mut i: usize, stop: &[u8]) -> (BString, usize) {
 			},
 			b'$' if text.get(i + 1) == Some(&b'\'') => {
 				let mut j = i + 2;
-				while j < text.len() && text[j] != b'\'' {
+				omp_continuum::unfold(|| {
+					if !(j < text.len() && text[j] != b'\'') {
+						return Some(());
+					}
 					if text[j] == b'\\' {
 						j += 1;
 					}
 					j += 1;
-				}
+					None
+				});
 				out.extend_from_slice(&ir::ansi_c(&text[i + 2..j.min(text.len())]));
 				i = j + 1;
 			},
 			b'"' => {
 				i += 1;
-				while i < text.len() && text[i] != b'"' {
+				omp_continuum::unfold(|| {
+					if !(i < text.len() && text[i] != b'"') {
+						return Some(());
+					}
 					if text[i] == b'\\' && matches!(text.get(i + 1), Some(b'"' | b'\\' | b'$' | b'`')) {
 						i += 1;
 					}
 					out.push(text[i]);
 					i += 1;
-				}
+					None
+				});
 				i += 1;
 			},
 			b'\\' if i + 1 < text.len() => {
@@ -1546,7 +1593,8 @@ fn unquote_until(text: &[u8], mut i: usize, stop: &[u8]) -> (BString, usize) {
 				i += 1;
 			},
 		}
-	}
+		None
+	});
 	(BString::from(out), i.min(text.len()))
 }
 
@@ -1567,11 +1615,11 @@ pub fn declare(ctx: &mut Ctx<'_, '_>, args: &[BString], kind: DeclareKind) -> R 
 	}
 	let mut on = Attrs::NONE;
 	let mut off = Attrs::NONE;
-	for &(f, set, _) in &o.flags {
+	IntoIterator::into_iter(&o.flags).for_each(|&(f, set, _)| {
 		// `export -n` removes the export attribute (below); `readonly -n`
 		// is accepted and changes nothing. Neither makes a nameref.
 		if matches!(kind, DeclareKind::Export | DeclareKind::Readonly) && f == b'n' {
-			continue;
+			return;
 		}
 		// `-t`: the trace attribute (a function inherits DEBUG and RETURN).
 		let attr = if f == b't' {
@@ -1586,7 +1634,7 @@ pub fn declare(ctx: &mut Ctx<'_, '_>, args: &[BString], kind: DeclareKind) -> R 
 				off = off.with(a);
 			}
 		}
-	}
+	});
 	match kind {
 		DeclareKind::Export => {
 			if o.has(b'n') {
@@ -1612,14 +1660,14 @@ pub fn declare(ctx: &mut Ctx<'_, '_>, args: &[BString], kind: DeclareKind) -> R 
 			};
 		vars.sort_by(|a, b| a.0.cmp(&b.0));
 		let mut out = Vec::new();
-		for (name, var) in &vars {
+		IntoIterator::into_iter(&vars).for_each(|(name, var)| {
 			if name.as_slice() == b"-" {
 				out.extend_from_slice(b"local -\n");
-				continue;
+				return;
 			}
 			declare_line(name, var.as_ref(), &mut out);
 			out.push(b'\n');
-		}
+		});
 		ctx.out(&out);
 		return done(0);
 	}
@@ -1633,9 +1681,9 @@ pub fn declare(ctx: &mut Ctx<'_, '_>, args: &[BString], kind: DeclareKind) -> R 
 			DeclareKind::Export if ctx.option(OptId::Posix)? => Some((b"export", b'x')),
 			_ => None,
 		};
-		for (name, var) in &vars {
+		IntoIterator::into_iter(&vars).for_each(|(name, var)| {
 			if filter != Attrs::NONE && !has_every_attr(&attr_letters(var), filter) {
-				continue;
+				return;
 			}
 			if let Some((verb, own)) = posix_verb {
 				let mut line = Vec::new();
@@ -1664,12 +1712,12 @@ pub fn declare(ctx: &mut Ctx<'_, '_>, args: &[BString], kind: DeclareKind) -> R 
 			} else if !var.attrs.contains(Attrs::INVISIBLE) {
 				set_line(name, var, &mut out);
 			}
-		}
+		});
 		if kind == DeclareKind::Declare && !o.has(b'p') && filter == Attrs::NONE {
-			for (_, source, _) in all_functions(ctx)? {
+			IntoIterator::into_iter(all_functions(ctx)?).for_each(|(_, source, _)| {
 				out.extend_from_slice(&source);
 				out.push(b'\n');
-			}
+			});
 		}
 		ctx.out(&out);
 		return done(0);
@@ -1684,7 +1732,7 @@ pub fn declare(ctx: &mut Ctx<'_, '_>, args: &[BString], kind: DeclareKind) -> R 
 	let mut status = 0;
 	if print && !args.iter().any(|a| a.contains(&b'=')) {
 		let mut out = Vec::new();
-		for name in o.rest {
+		o.rest.iter().try_for_each(|name| -> Result<(), Need> {
 			// `local -p NAME` reports the running function's own variable.
 			let var = if kind == DeclareKind::Local {
 				func_local(ctx, name)?
@@ -1699,12 +1747,15 @@ pub fn declare(ctx: &mut Ctx<'_, '_>, args: &[BString], kind: DeclareKind) -> R 
 				ctx.err(Diag::NotFound { name: name.clone() });
 				status = 1;
 			}
-		}
+			Ok(())
+		})?;
 		ctx.out(&out);
 		return done(status);
 	}
 	let first = args.len() - o.rest.len();
-	for (j, arg) in o.rest.iter().enumerate() {
+	// `Break(None)` abandons the remaining words, `Break(Some(_))` returns at
+	// once.
+	let ended = omp_continuum::try_each(o.rest.iter().enumerate(), |(j, arg)| -> Result<_, Need> {
 		let compound_word = ctx.compound.contains(&((1 + first + j) as u32));
 		if kind == DeclareKind::Local && arg.as_slice() == b"-" {
 			// `local -`: the `set` options, restored when the function
@@ -1712,7 +1763,7 @@ pub fn declare(ctx: &mut Ctx<'_, '_>, args: &[BString], kind: DeclareKind) -> R 
 			let saved = state::set_options_on(&mut ctx.k.root, ctx.cx.store, ctx.vp)?;
 			ctx.set_var(b"-", Some(Var::scalar(saved, Attrs::NONE)), Level::Local);
 			super::emit_assignment(ctx.k, ctx.cx, ctx.vp, b"-", Level::Local);
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		let flat = match arg.find_byte(b'[') {
 			Some(open) if ctx.option(OptId::AssocExpandOnce)? => {
@@ -1733,7 +1784,7 @@ pub fn declare(ctx: &mut Ctx<'_, '_>, args: &[BString], kind: DeclareKind) -> R 
 			};
 			ctx.usage(format!("{}: reference variable cannot be an array", shown.as_bstr()));
 			status = 1;
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		// `declare -n a=(…)` written as a compound: bash reports the
 		// reference as an array and assigns the array.
@@ -1757,7 +1808,7 @@ pub fn declare(ctx: &mut Ctx<'_, '_>, args: &[BString], kind: DeclareKind) -> R 
 		{
 			ctx.usage(format!("`{}': invalid variable name for name reference", v.as_bstr()));
 			status = 1;
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		// `declare -r c[100]` declares an indexed array; `readonly a[5]`
 		// and `export a[5]` are no names.
@@ -1770,9 +1821,9 @@ pub fn declare(ctx: &mut Ctx<'_, '_>, args: &[BString], kind: DeclareKind) -> R 
 			status = 1;
 			// A posix shell stops (and exits) at the first one.
 			if ctx.option(OptId::Posix)? {
-				break;
+				return Ok(std::ops::ControlFlow::Break(None));
 			}
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		let on = if subscripted && !on.contains(Attrs::ASSOC) {
 			on.with(Attrs::INDEXED)
@@ -1784,9 +1835,9 @@ pub fn declare(ctx: &mut Ctx<'_, '_>, args: &[BString], kind: DeclareKind) -> R 
 			ctx.err(Diag::InvalidIdent { name: arg.clone() });
 			status = 1;
 			if special && ctx.option(OptId::Posix)? {
-				break;
+				return Ok(std::ops::ControlFlow::Break(None));
 			}
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		// The binding this declaration acts on: a new local shadows rather
 		// than follows an outer reference.
@@ -1839,7 +1890,7 @@ pub fn declare(ctx: &mut Ctx<'_, '_>, args: &[BString], kind: DeclareKind) -> R 
 		{
 			ctx.usage(format!("{}: reference variable cannot be an array", name.as_bstr()));
 			status = 1;
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		// A readonly reference with a target keeps being one (bash
 		// `sh_readonly`); `+r` on one without a target follows it to
@@ -1853,7 +1904,7 @@ pub fn declare(ctx: &mut Ctx<'_, '_>, args: &[BString], kind: DeclareKind) -> R 
 		if off.contains(Attrs::NAMEREF) && raw_ref && raw_readonly && !raw_unset {
 			ctx.err(Diag::Readonly { name: BString::from(name) });
 			status = 1;
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		if off.contains(Attrs::READONLY)
 			&& !off.contains(Attrs::NAMEREF)
@@ -1861,7 +1912,7 @@ pub fn declare(ctx: &mut Ctx<'_, '_>, args: &[BString], kind: DeclareKind) -> R 
 			&& raw_unset
 			&& value.is_none()
 		{
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		if off.contains(Attrs::NAMEREF) && raw_ref {
 			// `declare +n ref=v`: the value goes to the target first, then
@@ -1893,14 +1944,14 @@ pub fn declare(ctx: &mut Ctx<'_, '_>, args: &[BString], kind: DeclareKind) -> R 
 				) {
 					ctx.err(d);
 					status = 1;
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
 			}
 			if let Some(mut v) = raw {
 				v.attrs = v.attrs.without(Attrs::NAMEREF).without(off).with(ref_on);
 				ctx.set_var(name, Some(v), Level::Dynamic);
 			}
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		// Other attributes given to a reference act on its target. A
 		// reference to an element (`declare -n r=a[0]`) is no name for
@@ -1930,7 +1981,7 @@ pub fn declare(ctx: &mut Ctx<'_, '_>, args: &[BString], kind: DeclareKind) -> R 
 					if special {
 						ctx.err(Diag::InvalidIdent { name: element_text(&t, &i) });
 						status = 1;
-						continue;
+						return Ok(std::ops::ControlFlow::Continue(()));
 					}
 					if !on.contains(Attrs::ASSOC) {
 						on = on.with(Attrs::INDEXED);
@@ -1960,7 +2011,7 @@ pub fn declare(ctx: &mut Ctx<'_, '_>, args: &[BString], kind: DeclareKind) -> R 
 			Err(d) => {
 				ctx.err(d);
 				status = 1;
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			},
 		};
 		let mut binds_value = false;
@@ -1977,7 +2028,7 @@ pub fn declare(ctx: &mut Ctx<'_, '_>, args: &[BString], kind: DeclareKind) -> R 
 				}
 				ctx.err(Diag::Readonly { name: name.into() });
 				status = 1;
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			cur = new_local_start(ctx, name, o.has(b'I'))?;
 			binds_value = cur
@@ -2025,7 +2076,7 @@ pub fn declare(ctx: &mut Ctx<'_, '_>, args: &[BString], kind: DeclareKind) -> R 
 				ctx.err(d);
 			}
 			status = 1;
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		if (off.contains(Attrs::INDEXED) || off.contains(Attrs::ASSOC))
 			&& cur
@@ -2042,7 +2093,7 @@ pub fn declare(ctx: &mut Ctx<'_, '_>, args: &[BString], kind: DeclareKind) -> R 
 				ctx.usage(format!("{}: cannot destroy array variables in this way", name.as_bstr()));
 			}
 			status = 1;
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		let conversion = match cur.as_ref().map(|v| &v.value) {
 			Some(VarValue::Indexed(_)) if on.contains(Attrs::ASSOC) => {
@@ -2084,7 +2135,7 @@ pub fn declare(ctx: &mut Ctx<'_, '_>, args: &[BString], kind: DeclareKind) -> R 
 				}
 			}
 			status = 1;
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		let exists = cur.is_some();
 		let mut var = cur.unwrap_or_else(|| {
@@ -2158,14 +2209,14 @@ pub fn declare(ctx: &mut Ctx<'_, '_>, args: &[BString], kind: DeclareKind) -> R 
 			if r.attrs.contains(Attrs::READONLY) {
 				ctx.err(Diag::Readonly { name: BString::from(name) });
 				status = 1;
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			if let Some(s) = r.as_scalar()
 				&& !valid_ref_target(s)
 			{
 				ctx.usage(format!("`{}': invalid variable name for name reference", s.as_bstr()));
 				status = 1;
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 		}
 		match value {
@@ -2214,7 +2265,7 @@ pub fn declare(ctx: &mut Ctx<'_, '_>, args: &[BString], kind: DeclareKind) -> R 
 							.into(),
 						});
 						status = 1;
-						continue;
+						return Ok(std::ops::ControlFlow::Continue(()));
 					}
 					ctx.diag(Diag::CircularNameref { name: name.into() });
 				} else if value == name || element_of_self {
@@ -2224,7 +2275,7 @@ pub fn declare(ctx: &mut Ctx<'_, '_>, args: &[BString], kind: DeclareKind) -> R 
 							name.as_bstr()
 						));
 						status = 1;
-						continue;
+						return Ok(std::ops::ControlFlow::Continue(()));
 					}
 					// In a function bash warns and makes the reference (a
 					// reference to the name itself warns twice, and later
@@ -2237,7 +2288,7 @@ pub fn declare(ctx: &mut Ctx<'_, '_>, args: &[BString], kind: DeclareKind) -> R 
 				if value.is_empty() {
 					ctx.err(Diag::InvalidIdent { name: BString::default() });
 					status = 1;
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
 				// `declare -in b='a[0]'`: the integer attribute evaluates the
 				// value first; a number names no variable, and bash drops
@@ -2249,7 +2300,7 @@ pub fn declare(ctx: &mut Ctx<'_, '_>, args: &[BString], kind: DeclareKind) -> R 
 						Ok(_) => {},
 					}
 					status = 1;
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
 				if !valid_ref_target(value) {
 					ctx.usage(format!(
@@ -2257,7 +2308,7 @@ pub fn declare(ctx: &mut Ctx<'_, '_>, args: &[BString], kind: DeclareKind) -> R 
 						value.as_bstr()
 					));
 					status = 1;
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
 				var.value = VarValue::Str(BString::from(value));
 				var.attrs = var.attrs.without(Attrs::INVISIBLE);
@@ -2321,7 +2372,7 @@ pub fn declare(ctx: &mut Ctx<'_, '_>, args: &[BString], kind: DeclareKind) -> R 
 						Err(d) => {
 							ctx.err(d);
 							status = 1;
-							continue;
+							return Ok(std::ops::ControlFlow::Continue(()));
 						},
 					}
 				};
@@ -2359,7 +2410,7 @@ pub fn declare(ctx: &mut Ctx<'_, '_>, args: &[BString], kind: DeclareKind) -> R 
 				if index.as_ref().is_some_and(|i| i.is_empty()) {
 					ctx.err(Diag::BadSubscript { shown: element_text(name, b"") });
 					status = 1;
-					continue;
+					return Ok(std::ops::ControlFlow::Continue(()));
 				}
 				let lhs = Lhs { name, index: index.as_ref().map(|i| i.as_slice()), append };
 				match set_value(ctx.k, ctx.cx, ctx.vp, lhs, assign_value, level) {
@@ -2368,12 +2419,15 @@ pub fn declare(ctx: &mut Ctx<'_, '_>, args: &[BString], kind: DeclareKind) -> R 
 					// the line (bash `jump_to_top_level (DISCARD)`).
 					Err(d @ Diag::ArithSubscript { .. }) => {
 						ctx.diag(d);
-						return Ok(super::Outcome { status: 1, control: super::Control::DiscardAll });
+						return Ok(std::ops::ControlFlow::Break(Some(super::Outcome {
+							status:  1,
+							control: super::Control::DiscardAll,
+						})));
 					},
 					Err(d) => {
 						ctx.err(d);
 						status = 1;
-						continue;
+						return Ok(std::ops::ControlFlow::Continue(()));
 					},
 				}
 				if on.contains(Attrs::READONLY)
@@ -2385,6 +2439,10 @@ pub fn declare(ctx: &mut Ctx<'_, '_>, args: &[BString], kind: DeclareKind) -> R 
 				propagate_temp(ctx, name, kind, on, level);
 			},
 		}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
+	if let std::ops::ControlFlow::Break(Some(outcome)) = ended {
+		return Ok(outcome);
 	}
 	done(status)
 }
@@ -2577,11 +2635,13 @@ fn declare_functions(
 	// `declare -f[rx] NAME`.
 	let attr_line = |out: &mut Vec<u8>, name: &[u8], attrs: Attrs| {
 		out.extend_from_slice(b"declare -f");
-		for (a, c) in [(Attrs::READONLY, b'r'), (Attrs::EXPORT, b'x')] {
-			if attrs.contains(a) {
-				out.push(c);
-			}
-		}
+		IntoIterator::into_iter([(Attrs::READONLY, b'r'), (Attrs::EXPORT, b'x')]).for_each(
+			|(a, c)| {
+				if attrs.contains(a) {
+					out.push(c);
+				}
+			},
+		);
 		out.push(b' ');
 		out.extend_from_slice(name);
 		out.push(b'\n');
@@ -2590,37 +2650,37 @@ fn declare_functions(
 		// Attribute flags (`-x`, `export -f`, `readonly -f`) filter the
 		// listing, and each body is then followed by its attribute line.
 		let filter = on.without(Attrs::INDEXED).without(Attrs::ASSOC);
-		for (name, source, attrs) in all_functions(ctx)? {
+		IntoIterator::into_iter(all_functions(ctx)?).for_each(|(name, source, attrs)| {
 			if !attrs.contains(filter) {
-				continue;
+				return;
 			}
 			if names_only {
 				attr_line(&mut out, &name, attrs);
-				continue;
+				return;
 			}
 			out.extend_from_slice(&source);
 			out.push(b'\n');
 			if attrs.bits() & (Attrs::READONLY.bits() | Attrs::EXPORT.bits()) != 0 {
 				attr_line(&mut out, &name, attrs);
 			}
-		}
+		});
 		ctx.out(&out);
 		return done(0);
 	}
-	for name in o.rest {
+	let _ = omp_continuum::try_each(o.rest, |name| -> Result<std::ops::ControlFlow<()>, Need> {
 		// bash will not put a function whose name has `=` or `/` in the
 		// environment.
 		if kind == DeclareKind::Export && name.iter().any(|&c| matches!(c, b'=' | b'/')) {
 			ctx.out(&std::mem::take(&mut out));
 			ctx.usage(format!("{}: cannot export", name.as_bstr()));
 			status = 1;
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		if kind == DeclareKind::Declare && name.contains(&b'=') {
 			ctx.out(&std::mem::take(&mut out));
 			ctx.usage("cannot use `-f' to make functions");
 			status = 1;
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		if let Some(Record::Func { mode, sticky, source, unit, attrs, file }) = ctx.function(name)? {
 			if modify && off.contains(Attrs::READONLY) && attrs.contains(Attrs::READONLY) {
@@ -2671,7 +2731,8 @@ fn declare_functions(
 			}
 			status = 1;
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	ctx.out(&out);
 	done(status)
 }
@@ -2749,53 +2810,70 @@ fn subscript_end(s: &[u8], mut i: usize, flat: bool) -> Option<usize> {
 		return s[i..].find_byte(b']').map(|e| i + e);
 	}
 	let mut depth = 1usize;
-	while let Some(&c) = s.get(i) {
-		match c {
-			b'\\' => i += 2,
-			b'`' => i += s.get(i + 1..)?.find_byte(b'`')? + 2,
-			b'\'' => i += s.get(i + 1..)?.find_byte(b'\'')? + 2,
-			b'"' => {
-				i += 1;
-				loop {
-					match *s.get(i)? {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+		|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+			match s.get(i) {
+				Some(&c) => {
+					match c {
 						b'\\' => i += 2,
-						b'"' => break,
+						b'`' => i += s.get(i + 1..)?.find_byte(b'`')? + 2,
+						b'\'' => i += s.get(i + 1..)?.find_byte(b'\'')? + 2,
+						b'"' => {
+							i += 1;
+							omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
+								match *s.get(i)? {
+									b'\\' => i += 2,
+									b'"' => return Some(std::ops::ControlFlow::Break(())),
+									_ => i += 1,
+								}
+								Some(std::ops::ControlFlow::Continue(()))
+							})?;
+							i += 1;
+						},
+						b'$' if matches!(s.get(i + 1), Some(b'(' | b'{')) => {
+							let (open, close) = if s[i + 1] == b'(' {
+								(b'(', b')')
+							} else {
+								(b'{', b'}')
+							};
+							let mut d = 1usize;
+							i += 2;
+							omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
+								if d == 0 {
+									return Some(std::ops::ControlFlow::Break(()));
+								}
+								let c = *s.get(i)?;
+								if c == open {
+									d += 1;
+								} else if c == close {
+									d -= 1;
+								}
+								i += 1;
+								Some(std::ops::ControlFlow::Continue(()))
+							})?;
+						},
+						b'[' => {
+							depth += 1;
+							i += 1;
+						},
+						b']' => {
+							depth -= 1;
+							if depth == 0 {
+								return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+									Some(i),
+								)));
+							}
+							i += 1;
+						},
 						_ => i += 1,
 					}
-				}
-				i += 1;
-			},
-			b'$' if matches!(s.get(i + 1), Some(b'(' | b'{')) => {
-				let (open, close) = if s[i + 1] == b'(' {
-					(b'(', b')')
-				} else {
-					(b'{', b'}')
-				};
-				let mut d = 1usize;
-				i += 2;
-				while d > 0 {
-					let c = *s.get(i)?;
-					if c == open {
-						d += 1;
-					} else if c == close {
-						d -= 1;
-					}
-					i += 1;
-				}
-			},
-			b'[' => {
-				depth += 1;
-				i += 1;
-			},
-			b']' => {
-				depth -= 1;
-				if depth == 0 {
-					return Some(i);
-				}
-				i += 1;
-			},
-			_ => i += 1,
-		}
+					Some(std::ops::ControlFlow::Continue(()))
+				},
+				_ => Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
+			}
+		},
+	)? {
+		return value;
 	}
 	None
 }
@@ -2813,14 +2891,15 @@ pub fn unset(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	let mut status = 0;
 	let first = args.len() - o.rest.len();
 	let expand_once = ctx.option(OptId::AssocExpandOnce)?;
-	for (j, arg) in o.rest.iter().enumerate() {
+	let words = o.rest.iter().enumerate();
+	let _ = omp_continuum::try_each(words, |(j, arg)| -> Result<std::ops::ControlFlow<()>, Need> {
 		// bash's variables with the `nounset` attribute.
 		if !o.has(b'f')
 			&& matches!(arg.as_slice(), b"BASH_LINENO" | b"BASH_SOURCE" | b"BASH_ARGC" | b"BASH_ARGV")
 		{
 			ctx.usage(format!("{}: cannot unset", arg.as_bstr()));
 			status = 1;
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		// A word written as an array reference (bash's `W_ARRAYREF`) names
 		// its key verbatim; otherwise the key is expanded again unless
@@ -2839,13 +2918,13 @@ pub fn unset(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 		// function (`unset /bin/sh` is silent).
 		if o.has(b'f') || (!is_ident(name) && !o.has(b'v') && index.is_none()) {
 			status |= unset_function(ctx, arg)?;
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		if !is_ident(name) {
 			ctx.err(Diag::InvalidIdent { name: arg.clone() });
 			ctx.usage_error = true;
 			status = 1;
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		// `unset ref` unsets the reference's target; `unset -n ref` the
 		// reference itself.
@@ -2882,16 +2961,16 @@ pub fn unset(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 		});
 		if var.is_none() && !o.has(b'v') && !o.has(b'n') && index.is_none() {
 			status |= unset_function(ctx, name)?;
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		let Some((attrs, assoc, scalar, next)) = var else {
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		};
 		// `unset -n` acts on a name reference only (bash
 		// `find_variable_last_nameref`, `unbind_nameref`): any other
 		// variable stays.
 		if o.has(b'n') && !attrs.contains(Attrs::NAMEREF) {
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		if attrs.contains(Attrs::READONLY) {
 			ctx.err(Diag::Usage {
@@ -2900,7 +2979,7 @@ pub fn unset(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 			// Fatal to a posix shell.
 			ctx.usage_error = true;
 			status = 1;
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		match index {
 			None => {
@@ -2944,7 +3023,7 @@ pub fn unset(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 						Err(d) => {
 							ctx.err(d);
 							status = 1;
-							continue;
+							return Ok(std::ops::ControlFlow::Continue(()));
 						},
 					}
 				} else {
@@ -2963,7 +3042,7 @@ pub fn unset(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 						});
 						if compat.is_some_and(|c| c <= 51) {
 							ctx.set_var(name, None, Level::Dynamic);
-							continue;
+							return Ok(std::ops::ControlFlow::Continue(()));
 						}
 						if let Some(mut var) = declared(ctx, name)? {
 							if let VarValue::Indexed(items) = &mut var.value {
@@ -2971,17 +3050,19 @@ pub fn unset(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 							}
 							ctx.set_var(name, Some(var), Level::Dynamic);
 						}
-						continue;
+						return Ok(std::ops::ControlFlow::Continue(()));
 					}
 					let i = match subscript_value(ctx.k, ctx.cx, ctx.vp, idx) {
 						// Through a reference bash ignores it silently.
-						Ok(i) if via_ref && scalar && i != 0 => continue,
+						Ok(i) if via_ref && scalar && i != 0 => {
+							return Ok(std::ops::ControlFlow::Continue(()));
+						},
 						Ok(i) if scalar && (i != 0 || matches!(idx, b"@" | b"*")) => {
 							ctx.err(Diag::Usage {
 								msg: format!("{}: not an array variable", name.as_bstr()).into(),
 							});
 							status = 1;
-							continue;
+							return Ok(std::ops::ControlFlow::Continue(()));
 						},
 						Ok(i) => i,
 						Err(_) if scalar && matches!(idx, b"@" | b"*") => {
@@ -2989,12 +3070,12 @@ pub fn unset(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 								msg: format!("{}: not an array variable", name.as_bstr()).into(),
 							});
 							status = 1;
-							continue;
+							return Ok(std::ops::ControlFlow::Continue(()));
 						},
 						Err(d) => {
 							ctx.err(d);
 							status = 1;
-							continue;
+							return Ok(std::ops::ControlFlow::Continue(()));
 						},
 					};
 					let i = if i < 0 { next + i } else { i };
@@ -3003,11 +3084,11 @@ pub fn unset(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 							msg: format!("[{}]: bad array subscript", idx.as_bstr()).into(),
 						});
 						status = 1;
-						continue;
+						return Ok(std::ops::ControlFlow::Continue(()));
 					}
 					if scalar && i == 0 {
 						ctx.set_var(name, None, Level::Dynamic);
-						continue;
+						return Ok(std::ops::ControlFlow::Continue(()));
 					}
 					Elem::Index(i)
 				};
@@ -3021,7 +3102,8 @@ pub fn unset(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 				)?;
 			},
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	done(status)
 }
 
@@ -3069,31 +3151,35 @@ pub fn shift(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 pub fn set(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	if args.is_empty() {
 		let mut out = Vec::new();
-		for (name, var) in all_vars(ctx, false)? {
+		IntoIterator::into_iter(all_vars(ctx, false)?).for_each(|(name, var)| {
 			set_line(&name, &var, &mut out);
-		}
-		for (_, source, _) in all_functions(ctx)? {
+		});
+		IntoIterator::into_iter(all_functions(ctx)?).for_each(|(_, source, _)| {
 			out.extend_from_slice(&source);
 			out.push(b'\n');
-		}
+		});
 		ctx.out(&out);
 		return done(0);
 	}
 	let mut i = 0;
 	let mut changes: Vec<(OptId, bool)> = Vec::new();
 	let mut positional = None;
-	while let Some(a) = args.get(i) {
+	// `Break(None)` ends the options, `Break(Some(_))` returns at once.
+	let stopped = omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Need> {
+		let Some(a) = args.get(i) else {
+			return Ok(std::ops::ControlFlow::Break(None));
+		};
 		let on = match a.first() {
 			Some(b'-') => true,
 			Some(b'+') => false,
 			_ => {
 				positional = Some(args[i..].to_vec());
-				break;
+				return Ok(std::ops::ControlFlow::Break(None));
 			},
 		};
 		if a.as_slice() == b"--" {
 			positional = Some(args[i + 1..].to_vec());
-			break;
+			return Ok(std::ops::ControlFlow::Break(None));
 		}
 		if a.as_slice() == b"-" {
 			changes.push((OptId::Xtrace, false));
@@ -3101,10 +3187,10 @@ pub fn set(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 			if args.len() > i + 1 {
 				positional = Some(args[i + 1..].to_vec());
 			}
-			break;
+			return Ok(std::ops::ControlFlow::Break(None));
 		}
 		i += 1;
-		for &c in &a[1..] {
+		let failed = omp_continuum::try_each(&a[1..], |&c| -> Result<_, Need> {
 			if c == b'o' {
 				// A following option word is no option name: bash lists
 				// the options, then goes on (`set -o -B`).
@@ -3117,7 +3203,7 @@ pub fn set(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 						ctx.err(Diag::Usage {
 							msg: format!("{}: invalid option name", name.as_bstr()).into(),
 						});
-						return done(1);
+						return done(1).map(std::ops::ControlFlow::Break);
 					};
 					changes.push((opt, on));
 				} else {
@@ -3125,21 +3211,29 @@ pub fn set(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 					list_set_options(ctx, on, &mut out)?;
 					ctx.out(&out);
 				}
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			let Some(opt) = set_flag(c) else {
 				let sign = if on { '-' } else { '+' };
 				ctx.err(Diag::Usage { msg: format!("{sign}{}: invalid option", c as char).into() });
 				ctx.builtin_usage();
-				return done(2);
+				return done(2).map(std::ops::ControlFlow::Break);
 			};
 			changes.push((opt, on));
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
+		if let std::ops::ControlFlow::Break(outcome) = failed {
+			return Ok(std::ops::ControlFlow::Break(Some(outcome)));
 		}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
+	if let Some(outcome) = stopped {
+		return Ok(outcome);
 	}
 	let changed = !changes.is_empty();
-	for (opt, on) in changes {
+	IntoIterator::into_iter(changes).for_each(|(opt, on)| {
 		change_option(ctx, opt, on);
-	}
+	});
 	if changed {
 		state::sync_option_vars(&mut ctx.k.root, ctx.cx.store, ctx.vp)?;
 	}
@@ -3189,7 +3283,7 @@ fn list_set_options(ctx: &mut Ctx<'_, '_>, minus: bool, out: &mut Vec<u8>) -> Re
 	use strum::IntoEnumIterator;
 	let mut opts: Vec<OptId> = OptId::iter().filter(|o| o.kind() == OptKind::Set).collect();
 	opts.sort_by_key(|o| <&'static str>::from(*o));
-	for opt in opts {
+	IntoIterator::into_iter(opts).try_for_each(|opt| -> Result<(), Need> {
 		let on = ctx.option(opt)?;
 		let name: &'static str = opt.into();
 		if minus {
@@ -3199,7 +3293,8 @@ fn list_set_options(ctx: &mut Ctx<'_, '_>, minus: bool, out: &mut Vec<u8>) -> Re
 		} else {
 			out.extend_from_slice(format!("set {}o {name}\n", if on { '-' } else { '+' }).as_bytes());
 		}
-	}
+		Ok(())
+	})?;
 	Ok(())
 }
 
@@ -3222,7 +3317,7 @@ pub fn shopt(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	let quiet = o.has(b'q');
 	let mut status = 0;
 	let mut named = Vec::with_capacity(o.rest.len());
-	for name in o.rest {
+	IntoIterator::into_iter(o.rest).for_each(|name| {
 		if let Some(opt) = OptId::from_name(name).filter(|opt| opt.kind() == kind) {
 			named.push(opt);
 		} else {
@@ -3234,14 +3329,14 @@ pub fn shopt(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 			ctx.err(Diag::Usage { msg: format!("{}: {what}", name.as_bstr()).into() });
 			status = 1;
 		}
-	}
+	});
 	if (set || unset) && !o.rest.is_empty() {
 		// `login_shell` and `restricted_shell` report the process; setting
 		// them is silently ignored.
-		for opt in named
+		let mut toggled = named
 			.into_iter()
-			.filter(|o| !matches!(o, OptId::LoginShell | OptId::RestrictedShell))
-		{
+			.filter(|o| !matches!(o, OptId::LoginShell | OptId::RestrictedShell));
+		toggled.try_for_each(|opt| -> Result<(), Need> {
 			change_option(ctx, opt, set);
 			// bash's `shopt_set_debug_mode`: `extdebug` sets `errtrace` and
 			// `functrace` with it, and on pushes the `BASH_ARGV` base.
@@ -3252,7 +3347,8 @@ pub fn shopt(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 					crate::bash::vm::callstack::read_base(ctx.k, ctx.cx.store, ctx.vp)?;
 				}
 			}
-		}
+			Ok(())
+		})?;
 		state::sync_option_vars(&mut ctx.k.root, ctx.cx.store, ctx.vp)?;
 		return done(status);
 	}
@@ -3264,10 +3360,10 @@ pub fn shopt(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 		named
 	};
 	let mut out = Vec::new();
-	for opt in listed {
+	let _ = omp_continuum::try_each(listed, |opt| -> Result<std::ops::ControlFlow<()>, Need> {
 		let on = ctx.option(opt)?;
 		if (set || unset) && on != set {
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		if !on && !o.rest.is_empty() {
 			status = 1;
@@ -3275,7 +3371,8 @@ pub fn shopt(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 		if !quiet {
 			option_line(opt, on, o.has(b'p'), !o.rest.is_empty(), &mut out);
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	ctx.out(&out);
 	done(status)
 }
@@ -3318,7 +3415,7 @@ pub fn let_(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	// already: subscripts keep their quotes.
 	let expanded = ctx.option(OptId::AssocExpandOnce)?;
 	let mut last = 0;
-	for a in args {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(args).try_for_each(|a| {
 		match expand::arith_let(ctx.k, ctx.cx, ctx.vp, a, expanded) {
 			Ok(v) => last = v,
 			// An error in a subscript abandons the rest of the line, under
@@ -3326,18 +3423,24 @@ pub fn let_(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 			// `jump_to_top_level (DISCARD)` in `array_expand_index`).
 			Err(d @ Diag::ArithSubscript { .. }) => {
 				ctx.diag(d);
-				return Ok(super::Outcome { status: 1, control: super::Control::DiscardAll });
+				return std::ops::ControlFlow::Break(Ok(super::Outcome {
+					status:  1,
+					control: super::Control::DiscardAll,
+				}));
 			},
 			// bash prints a readonly assignment without the `let: ` prefix.
 			Err(d @ Diag::Readonly { .. }) => {
 				ctx.diag(d);
-				return done(1);
+				return std::ops::ControlFlow::Break(done(1));
 			},
 			Err(d) => {
 				ctx.err(d);
-				return done(1);
+				return std::ops::ControlFlow::Break(done(1));
 			},
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	done(i32::from(last == 0))
 }

@@ -274,7 +274,7 @@ fn build_filter() -> Vec<SockFilter> {
 	jump(&mut filter, BPF_JEQ_K, audit_arch, 2, allow);
 	filter.push(load(offset_of!(SeccompData, nr)));
 	let mut check = first_check;
-	for call in TRACED {
+	IntoIterator::into_iter(TRACED).for_each(|call| {
 		let to = match call.gate {
 			Gate::Flags(_) => {
 				let at = check;
@@ -285,10 +285,10 @@ fn build_filter() -> Vec<SockFilter> {
 		};
 		let next = filter.len() + 1;
 		jump(&mut filter, BPF_JEQ_K, call.nr as u32, to, next);
-	}
+	});
 	filter.push(ret(SECCOMP_RET_ALLOW));
 	assert_eq!(filter.len(), first_check, "seccomp filter layout");
-	for call in TRACED {
+	IntoIterator::into_iter(TRACED).for_each(|call| {
 		if let Gate::Flags(arg) = call.gate {
 			// The flags are an `int`: the argument's low word (little-endian).
 			filter.push(load(offset_of!(SeccompData, args) + arg * size_of::<u64>()));
@@ -296,7 +296,7 @@ fn build_filter() -> Vec<SockFilter> {
 			jump(&mut filter, BPF_JSET_K, DIRECTORY_FLAG, allow, next);
 			jump(&mut filter, BPF_JSET_K, WRITE_FLAGS, notify, allow);
 		}
-	}
+	});
 	assert_eq!(filter.len(), allow, "seccomp filter layout");
 	filter.push(ret(SECCOMP_RET_ALLOW));
 	filter.push(ret(SECCOMP_RET_USER_NOTIF));
@@ -512,15 +512,16 @@ fn send_fd(sock: RawFd, fd: RawFd) -> bool {
 		(*cmsg).cmsg_len = libc::CMSG_LEN(size_of::<RawFd>() as libc::c_uint) as _;
 		libc::CMSG_DATA(cmsg).cast::<RawFd>().write_unaligned(fd);
 	}
-	loop {
+	omp_continuum::unfold(|| {
 		// SAFETY: `msg` and the buffers it points at are live for the call.
 		if unsafe { libc::sendmsg(sock, &raw const msg, libc::MSG_NOSIGNAL) } >= 0 {
-			return true;
+			return Some(true);
 		}
 		if errno() != libc::EINTR {
-			return false;
+			return Some(false);
 		}
-	}
+		None
+	})
 }
 
 /// What one message on the parent's socket brought.
@@ -539,14 +540,15 @@ fn recv_fd(sock: RawFd) -> Received {
 	let mut iov = libc::iovec { iov_base: byte.as_mut_ptr().cast(), iov_len: byte.len() };
 	let mut control = Control { bytes: [0; FD_SPACE] };
 	let mut msg = message(&mut iov, &mut control);
-	let received = loop {
+	let received = omp_continuum::unfold(|| {
 		// SAFETY: `msg` describes `iov` and `control`, live and writable for
 		// the call.
 		let received = unsafe { libc::recvmsg(sock, &raw mut msg, libc::MSG_CMSG_CLOEXEC) };
 		if received >= 0 || errno() != libc::EINTR {
-			break received;
+			return Some(received);
 		}
-	};
+		None
+	});
 	if received <= 0 {
 		return Received::End;
 	}
@@ -575,7 +577,10 @@ fn supervisor_loop(sock: OwnedFd, collector: ChangeCollector) {
 	let mut listeners: Vec<OwnedFd> = Vec::with_capacity(1);
 	let mut polled: Vec<libc::pollfd> = Vec::with_capacity(2);
 	let mut buf = [0; PATH_BYTES];
-	while sock.is_some() || !listeners.is_empty() {
+	omp_continuum::unfold(|| {
+		if sock.is_none() && listeners.is_empty() {
+			return Some(());
+		}
 		polled.clear();
 		polled.extend(sock.iter().chain(&listeners).map(|fd| libc::pollfd {
 			fd:      fd.as_raw_fd(),
@@ -585,9 +590,9 @@ fn supervisor_loop(sock: OwnedFd, collector: ChangeCollector) {
 		// SAFETY: `polled` holds `polled.len()` initialized entries.
 		if unsafe { libc::poll(polled.as_mut_ptr(), polled.len() as libc::nfds_t, -1) } < 0 {
 			if errno() == libc::EINTR {
-				continue;
+				return None;
 			}
-			break;
+			return Some(());
 		}
 		let (sock_polled, listeners_polled) = polled.split_at(usize::from(sock.is_some()));
 		let mut events = listeners_polled.iter().map(|entry| entry.revents);
@@ -609,7 +614,8 @@ fn supervisor_loop(sock: OwnedFd, collector: ChangeCollector) {
 				Received::End => sock = None,
 			}
 		}
-	}
+		None
+	});
 }
 
 /// Answers one notification on `listener`: remembers the paths the call is
@@ -630,20 +636,21 @@ fn serve(listener: RawFd, collector: &ChangeCollector, buf: &mut [u8; PATH_BYTES
 		error: 0,
 		flags: SECCOMP_USER_NOTIF_FLAG_CONTINUE,
 	};
-	loop {
+	omp_continuum::unfold(|| {
 		// SAFETY: `resp` is a `struct seccomp_notif_resp`, the size the
 		// request encodes.
 		if unsafe { libc::ioctl(listener, SECCOMP_IOCTL_NOTIF_SEND, &raw const resp) } == 0 {
-			return true;
+			return Some(true);
 		}
 		match errno() {
 			libc::EINTR => {},
 			// The caller is gone, or a signal interrupted its call (which
 			// restarts with a new notification).
-			libc::ENOENT => return true,
-			_ => return false,
+			libc::ENOENT => return Some(true),
+			_ => return Some(false),
 		}
-	}
+		None
+	})
 }
 
 /// Touches the paths the call of `req` is about to change.
@@ -661,14 +668,14 @@ fn record(req: &SeccompNotif, collector: &ChangeCollector, buf: &mut [u8; PATH_B
 	{
 		return;
 	}
-	for &(dir_arg, path_arg) in call.paths {
+	IntoIterator::into_iter(call.paths).for_each(|&(dir_arg, path_arg)| {
 		let dirfd = dir_arg.map_or(libc::AT_FDCWD, |arg| args[arg] as libc::c_int);
 		if let Some(path) =
 			read_child_cstr(pid, args[path_arg], buf).and_then(|path| resolve_at(pid, dirfd, path))
 		{
 			collector.touch(&path);
 		}
-	}
+	});
 }
 
 /// Whether open `flags` may change the file they name.
@@ -707,19 +714,23 @@ fn read_u64(pid: libc::pid_t, addr: u64) -> Option<u64> {
 /// read; `None` past `PATH_MAX` or unreadable memory.
 fn read_child_cstr(pid: libc::pid_t, addr: u64, buf: &mut [u8; PATH_BYTES]) -> Option<&[u8]> {
 	let mut len = 0;
-	while len < buf.len() {
+	let end = omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<usize>> {
+		if len >= buf.len() {
+			return None;
+		}
 		let at = addr.checked_add(len as u64)?;
 		let chunk = (buf.len() - len).min(PAGE - (at as usize % PAGE));
 		let read = read_child(pid, at, &mut buf[len..len + chunk])?;
 		if let Some(nul) = buf[len..len + read].iter().position(|&byte| byte == 0) {
-			return Some(&buf[..len + nul]);
+			return Some(std::ops::ControlFlow::Break(len + nul));
 		}
 		if read < chunk {
 			return None;
 		}
 		len += read;
-	}
-	None
+		Some(std::ops::ControlFlow::Continue(()))
+	})?;
+	Some(&buf[..end])
 }
 
 /// Host path `path` names for process `pid` relative to directory

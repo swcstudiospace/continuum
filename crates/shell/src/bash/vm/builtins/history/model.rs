@@ -216,9 +216,13 @@ fn normalized(s: &[u8]) -> impl Iterator<Item = u8> + '_ {
 	std::iter::from_fn(move || {
 		let c = *s.get(i)?;
 		if inblank(c) {
-			while s.get(i).is_some_and(|&c| inblank(c)) {
+			omp_continuum::unfold(|| {
+				if !(s.get(i).is_some_and(|&c| inblank(c))) {
+					return Some(());
+				}
 				i += 1;
-			}
+				None
+			});
 			return Some(b' ');
 		}
 		i += 1;
@@ -476,14 +480,18 @@ impl Hist {
 	/// The first ring position whose number is not below `num`.
 	fn lower_bound(&self, num: i64) -> usize {
 		let (mut lo, mut hi) = (0, self.ring_len());
-		while lo < hi {
+		omp_continuum::unfold(|| {
+			if lo >= hi {
+				return Some(());
+			}
 			let mid = usize::midpoint(lo, hi);
 			if self.num_at(mid) < num {
 				lo = mid + 1;
 			} else {
 				hi = mid;
 			}
-		}
+			None
+		});
 		lo
 	}
 
@@ -509,20 +517,30 @@ impl Hist {
 	/// zsh `movehistent`: `n` positions away from `i`, skipping those
 	/// whose flags meet `xflags`.
 	pub fn movehistent(&self, mut i: usize, mut n: i64, xflags: u32) -> Option<usize> {
-		while n < 0 {
+		omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
+			if n >= 0 {
+				return Some(std::ops::ControlFlow::Break(()));
+			}
 			i = i.checked_sub(1)?;
 			if self.flags_at(i) & xflags == 0 {
 				n += 1;
 			}
-		}
-		while n > 0 {
+			Some(std::ops::ControlFlow::Continue(()))
+		})?;
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if n <= 0 {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			i += 1;
 			if i >= self.ring_len() {
-				return None;
+				return Some(std::ops::ControlFlow::Break(None));
 			}
 			if self.flags_at(i) & xflags == 0 {
 				n -= 1;
 			}
+			None
+		}) {
+			return value;
 		}
 		Some(i)
 	}
@@ -579,11 +597,11 @@ impl Hist {
 	/// Build [`Hist::tab`] for appends or a bulk update.
 	pub fn build_tab(&mut self) {
 		let mut tab = HashMap::with_capacity(self.entries.len());
-		for e in self.entries.iter() {
+		self.entries.iter().for_each(|e| {
 			if e.flags & (HIST_DUP | HIST_TMPSTORE) == 0 {
 				tab.insert(normalize(&e.text), e.num);
 			}
-		}
+		});
 		self.tab = Some(tab);
 	}
 
@@ -662,21 +680,22 @@ impl Hist {
 			if !cursor.going {
 				cursor.max_unique = self.st.savehistsiz;
 			}
-			loop {
+			omp_continuum::unfold(|| {
 				let at_top = he == n - 1;
 				cursor.max_unique -= 1;
 				if cursor.max_unique < 0 || at_top {
 					cursor.max_unique = 0;
 					he = 0;
 					cursor.next = Some(n - 1);
-					break;
+					return Some(());
 				}
 				he = cursor.next.unwrap_or(0);
 				cursor.next = Some(down(he));
 				if self.entries[he].flags & HIST_DUP != 0 {
-					break;
+					return Some(());
 				}
-			}
+				None
+			});
 		}
 		cursor.going = true;
 		self.remove(he);
@@ -691,13 +710,17 @@ impl Hist {
 	pub fn resize(&mut self, dups_first: bool) {
 		let max = usize::try_from(self.st.histsiz.max(1)).unwrap_or(usize::MAX);
 		let mut cursor = Expire::default();
-		while self.entries.len() > max {
+		omp_continuum::unfold(|| {
+			if self.entries.len() <= max {
+				return Some(());
+			}
 			let before = self.entries.len();
 			self.expire_one(&mut cursor, dups_first);
 			if self.entries.len() == before {
-				break;
+				return Some(());
 			}
-		}
+			None
+		});
 	}
 
 	/// zsh `prepnexthistent`: make room for a new event and push it,

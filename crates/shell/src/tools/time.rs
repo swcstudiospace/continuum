@@ -58,23 +58,33 @@ enum Parsed {
 fn options(argv: &[BString]) -> Result<(Options, usize), u8> {
 	let mut opts = Options::default();
 	let mut i = 1;
-	while let Some(arg) = argv.get(i) {
-		if arg == "--" {
-			i += 1;
-			break;
-		}
-		let Some(letters) = arg.strip_prefix(b"-").filter(|letters| !letters.is_empty()) else {
-			break;
-		};
-		for &letter in letters {
-			match letter {
-				b'l' => opts.rusage = true,
-				b'p' => opts.posix = true,
-				b'v' => opts.verbose = true,
-				_ => return Err(letter),
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match argv.get(i) {
+		Some(arg) => {
+			if arg == "--" {
+				i += 1;
+				return Some(std::ops::ControlFlow::Continue(()));
 			}
-		}
-		i += 1;
+			let Some(letters) = arg.strip_prefix(b"-").filter(|letters| !letters.is_empty()) else {
+				return Some(std::ops::ControlFlow::Continue(()));
+			};
+			if let std::ops::ControlFlow::Break(value) =
+				IntoIterator::into_iter(letters).try_for_each(|&letter| {
+					match letter {
+						b'l' => opts.rusage = true,
+						b'p' => opts.posix = true,
+						b'v' => opts.verbose = true,
+						_ => return std::ops::ControlFlow::Break(Err(letter)),
+					}
+					std::ops::ControlFlow::Continue(())
+				}) {
+				return Some(std::ops::ControlFlow::Break(value));
+			}
+			i += 1;
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	Ok((opts, i))
 }
@@ -175,9 +185,9 @@ fn bsd_report(out: &mut String, opts: &Options, ended: &Ended) {
 			(u.peak_footprint, "peak memory footprint"),
 		]);
 	}
-	for (n, what) in rows {
+	IntoIterator::into_iter(rows).for_each(|(n, what)| {
 		let _ = writeln!(out, "{n:20}  {what}");
-	}
+	});
 }
 
 /// GNU `time -v`'s report.

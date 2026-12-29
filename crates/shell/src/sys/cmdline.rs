@@ -60,7 +60,7 @@ fn append_arg(out: &mut Vec<u16>, arg: &str, force_quotes: bool) {
 		out.push(u16::from(b'"'));
 	}
 	let mut backslashes = 0usize;
-	for unit in arg.encode_utf16() {
+	IntoIterator::into_iter(arg.encode_utf16()).for_each(|unit| {
 		if unit == u16::from(b'\\') {
 			backslashes += 1;
 		} else {
@@ -71,7 +71,7 @@ fn append_arg(out: &mut Vec<u16>, arg: &str, force_quotes: bool) {
 			backslashes = 0;
 		}
 		out.push(unit);
-	}
+	});
 	if quote {
 		// 2n backslashes in total before the closing quote.
 		out.extend(std::iter::repeat_n(u16::from(b'\\'), backslashes));
@@ -93,10 +93,11 @@ pub fn command_line<A: AsRef<[u8]>>(argv: &[A]) -> Result<Vec<u16>, CmdlineError
 		push_str(&mut out, prog);
 		out.push(u16::from(b'"'));
 	}
-	for arg in args {
+	IntoIterator::into_iter(args).try_for_each(|arg| -> Result<(), CmdlineError> {
 		out.push(u16::from(b' '));
 		append_arg(&mut out, text(arg.as_ref().as_bstr())?, false);
-	}
+		Ok(())
+	})?;
 	Ok(out)
 }
 
@@ -116,7 +117,7 @@ fn append_bat_arg(out: &mut Vec<u16>, arg: &str) {
 		out.push(u16::from(b'"'));
 	}
 	let mut backslashes = 0usize;
-	for unit in arg.encode_utf16() {
+	IntoIterator::into_iter(arg.encode_utf16()).for_each(|unit| {
 		if unit == u16::from(b'\\') {
 			backslashes += 1;
 		} else {
@@ -129,7 +130,7 @@ fn append_bat_arg(out: &mut Vec<u16>, arg: &str) {
 			backslashes = 0;
 		}
 		out.push(unit);
-	}
+	});
 	if quote {
 		out.extend(std::iter::repeat_n(u16::from(b'\\'), backslashes));
 		out.push(u16::from(b'"'));
@@ -151,13 +152,19 @@ pub fn batch_command_line<A: AsRef<[u8]>>(
 	push_str(&mut out, "cmd.exe /e:ON /v:OFF /d /c \"\"");
 	push_str(&mut out, script);
 	out.push(u16::from(b'"'));
-	for arg in args {
-		let arg = text(arg.as_ref().as_bstr())?;
-		if arg.contains(['\r', '\n']) {
-			return Err(CmdlineError::BatchNewline);
-		}
-		out.push(u16::from(b' '));
-		append_bat_arg(&mut out, arg);
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		IntoIterator::into_iter(args),
+		|arg| -> Result<std::ops::ControlFlow<_>, CmdlineError> {
+			let arg = text(arg.as_ref().as_bstr())?;
+			if arg.contains(['\r', '\n']) {
+				return Ok(std::ops::ControlFlow::Break(Err(CmdlineError::BatchNewline)));
+			}
+			out.push(u16::from(b' '));
+			append_bat_arg(&mut out, arg);
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	out.push(u16::from(b'"'));
 	Ok(out)
@@ -174,7 +181,7 @@ pub fn find_command_line<A: AsRef<[u8]>>(argv: &[A]) -> Result<Vec<u16>, Cmdline
 		return Ok(Vec::new());
 	};
 	let mut out = command_line(std::slice::from_ref(program))?;
-	for arg in args {
+	IntoIterator::into_iter(args).try_for_each(|arg| -> Result<(), CmdlineError> {
 		let arg = text(arg.as_ref().as_bstr())?;
 		out.push(u16::from(b' '));
 		if crate::cmd_dialect::is_switch(b"find", arg.as_bytes()) {
@@ -184,7 +191,8 @@ pub fn find_command_line<A: AsRef<[u8]>>(argv: &[A]) -> Result<Vec<u16>, Cmdline
 			push_str(&mut out, &arg.replace('"', "\"\""));
 			out.push(u16::from(b'"'));
 		}
-	}
+		Ok(())
+	})?;
 	Ok(out)
 }
 

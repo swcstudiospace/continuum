@@ -42,20 +42,20 @@ impl<'a> Ids<'a> {
 	}
 
 	fn list(&mut self, l: u32) {
-		for &item in self.run(l) {
+		IntoIterator::into_iter(self.run(l)).for_each(|&item| {
 			let ao = self.run(item)[0];
 			self.and_or(ao);
-		}
+		});
 	}
 
 	fn and_or(&mut self, ao: u32) {
 		self.number(ao);
-		for &p in self.run(ao) {
+		IntoIterator::into_iter(self.run(ao)).for_each(|&p| {
 			self.number(p);
-			for &c in self.run(p) {
+			IntoIterator::into_iter(self.run(p)).for_each(|&c| {
 				self.command(c);
-			}
-		}
+			});
+		});
 	}
 
 	fn command(&mut self, c: u32) {
@@ -63,29 +63,29 @@ impl<'a> Ids<'a> {
 		let run = self.run(c);
 		let payload = run[CMD_PAYLOAD];
 		if self.nodes[payload as usize].kind == K::Simple {
-			for &x in self.run(payload) {
+			IntoIterator::into_iter(self.run(payload)).for_each(|&x| {
 				if self.nodes[x as usize].kind == K::Word {
 					self.word(x);
 				} else {
 					self.any(x);
 				}
-			}
+			});
 		} else {
 			self.any(payload);
 		}
-		for &r in &run[CMD_REDIRS..] {
+		IntoIterator::into_iter(&run[CMD_REDIRS..]).for_each(|&r| {
 			self.any(r);
-		}
+		});
 	}
 
 	fn word(&mut self, w: u32) {
 		self.number(w);
-		for &p in self.run(w) {
+		IntoIterator::into_iter(self.run(w)).for_each(|&p| {
 			// Literal parts have no children.
 			if self.nodes[p as usize].b != 0 {
 				self.any(p);
 			}
-		}
+		});
 	}
 
 	/// Any node: number it if it carries an id, then its children in walk
@@ -114,15 +114,15 @@ impl<'a> Ids<'a> {
 				self.any(run[FOR_BODY]);
 			},
 			K::CaseArm => {
-				for &p in &run[ARM_PATTERNS..] {
+				IntoIterator::into_iter(&run[ARM_PATTERNS..]).for_each(|&p| {
 					self.any(p);
-				}
+				});
 				self.any(run[ARM_BODY]);
 			},
 			_ => {
-				for &k in run {
+				IntoIterator::into_iter(run).for_each(|&k| {
 					self.any(k);
-				}
+				});
 			},
 		}
 	}

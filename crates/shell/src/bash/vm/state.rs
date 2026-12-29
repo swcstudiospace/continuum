@@ -68,15 +68,15 @@ impl Random {
 	}
 
 	/// The next `$RANDOM` value (0–32767).
-	pub const fn next(&mut self) -> u32 {
-		loop {
+	pub fn next(&mut self) -> u32 {
+		omp_continuum::unfold(|| {
 			self.seed = Self::step(self.seed);
 			let v = ((self.seed >> 16) ^ (self.seed & 0xffff)) & 0x7fff;
-			if v != self.last {
+			(v != self.last).then(|| {
 				self.last = v;
-				return v;
-			}
-		}
+				v
+			})
+		})
 	}
 }
 
@@ -134,20 +134,20 @@ pub fn hash_order(items: &[(BString, BString)], buckets: usize) -> Vec<&(BString
 	// Each bucket lists its items oldest-linked first, so the head is last.
 	let mut n = buckets;
 	let mut table: Vec<Vec<usize>> = vec![Vec::new(); n];
-	for i in 0..items.len() {
+	(0..items.len()).for_each(|i| {
 		if i >= n * 2 {
 			let grown = n * 4;
 			let mut next: Vec<Vec<usize>> = vec![Vec::new(); grown];
-			for old in &table {
-				for &j in old.iter().rev() {
+			IntoIterator::into_iter(&table).for_each(|old| {
+				old.iter().rev().for_each(|&j| {
 					next[bucket(hashes[j], grown)].push(j);
-				}
-			}
+				});
+			});
 			table = next;
 			n = grown;
 		}
 		table[bucket(hashes[i], n)].push(i);
-	}
+	});
 	table
 		.iter()
 		.flat_map(|b| b.iter().rev())
@@ -493,12 +493,16 @@ impl Root {
 	/// a scope is pushed above them, something is bound in one, or the
 	/// frames are externalized (a restored shell counts the store's).
 	pub fn materialize(&mut self, store: &mut dyn StateStore) {
-		while self.lazy > 0 {
+		omp_continuum::unfold(|| {
+			if self.lazy == 0 {
+				return Some(());
+			}
 			let rec = Record::Scope { func: None, positional: None, zsh: None };
 			self.write(store, Change::Put(Key::Scope(self.depth), rec));
 			self.depth += 1;
 			self.lazy -= 1;
-		}
+			None
+		});
 	}
 
 	/// Drop every root scope (a shell restored without its frames: the
@@ -794,17 +798,35 @@ fn root_binding_below(
 	}
 	// The innermost function scope, read once a private binding needs it.
 	let mut func = FuncScope::Unread;
-	for depth in (SCOPE_BITS..top).rev() {
-		if root_binds(root, store, name, depth, hide_private, &mut func)? {
-			return Ok(Some(depth));
-		}
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		(SCOPE_BITS..top).rev(),
+		|depth| -> Result<std::ops::ControlFlow<_>, StoreError> {
+			if root_binds(root, store, name, depth, hide_private, &mut func)? {
+				return Ok(std::ops::ControlFlow::Break(Ok(Some(depth))));
+			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	let mut bits = root.locals & below(top);
-	while let Some(depth) = bits.checked_ilog2() {
-		if root_binds(root, store, name, depth, hide_private, &mut func)? {
-			return Ok(Some(depth));
-		}
-		bits &= !(1 << depth);
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+		|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, StoreError> {
+			match bits.checked_ilog2() {
+				Some(depth) => {
+					if root_binds(root, store, name, depth, hide_private, &mut func)? {
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(Some(
+							depth,
+						)))));
+					}
+					bits &= !(1 << depth);
+					Ok(std::ops::ControlFlow::Continue(()))
+				},
+				_ => Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
+			}
+		},
+	)? {
+		return value;
 	}
 	Ok(None)
 }
@@ -912,20 +934,32 @@ pub fn innermost_private(
 
 /// The innermost root function scope.
 fn root_func_scope(root: &Root, store: &mut dyn StateStore) -> Result<Option<u32>, StoreError> {
-	for depth in (SCOPE_BITS..root.depth).rev() {
-		if root_scope(store, depth)?.0.is_some() {
-			return Ok(Some(depth));
-		}
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		(SCOPE_BITS..root.depth).rev(),
+		|depth| -> Result<std::ops::ControlFlow<_>, StoreError> {
+			if root_scope(store, depth)?.0.is_some() {
+				return Ok(std::ops::ControlFlow::Break(Ok(Some(depth))));
+			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	Ok(top_bit(root.funcs, root.depth))
 }
 
 /// The innermost root scope holding positional parameters.
 fn root_params_scope(root: &Root, store: &mut dyn StateStore) -> Result<Option<u32>, StoreError> {
-	for depth in (SCOPE_BITS..root.depth).rev() {
-		if root_scope(store, depth)?.1.is_some() {
-			return Ok(Some(depth));
-		}
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		(SCOPE_BITS..root.depth).rev(),
+		|depth| -> Result<std::ops::ControlFlow<_>, StoreError> {
+			if root_scope(store, depth)?.1.is_some() {
+				return Ok(std::ops::ControlFlow::Break(Ok(Some(depth))));
+			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	Ok(top_bit(root.params, root.depth))
 }
@@ -1097,38 +1131,45 @@ pub fn deref(
 		return Ok(Deref::Plain);
 	}
 	let mut cur = BString::from(name);
-	for hop in 0..MAX_DEREF {
-		let Some(target) = lookup_declared(root, store, vp, &cur)?
-			.filter(|v| v.attrs.contains(Attrs::NAMEREF) && !v.attrs.contains(Attrs::INVISIBLE))
-			.and_then(Var::as_scalar)
-			.filter(|t| !t.is_empty())
-			.map(BString::from)
-		else {
-			return Ok(if hop == 0 {
-				Deref::Plain
-			} else {
-				Deref::To { name: cur, index: None }
-			});
-		};
-		if target == name || target == cur {
-			return Ok(Deref::Circular);
-		}
-		if let Some(open) = target.iter().position(|&c| c == b'[')
-			&& target.ends_with(b"]")
-		{
-			// `declare -n a=a[0]`: an element of itself.
-			let base = &target.as_slice()[..open];
-			if base == name || base == cur.as_slice() {
-				return Ok(Deref::Circular);
+	let walk = omp_continuum::try_each(
+		0..MAX_DEREF,
+		|hop| -> Result<std::ops::ControlFlow<Deref>, StoreError> {
+			let Some(target) = lookup_declared(root, store, vp, &cur)?
+				.filter(|v| v.attrs.contains(Attrs::NAMEREF) && !v.attrs.contains(Attrs::INVISIBLE))
+				.and_then(Var::as_scalar)
+				.filter(|t| !t.is_empty())
+				.map(BString::from)
+			else {
+				return Ok(std::ops::ControlFlow::Break(if hop == 0 {
+					Deref::Plain
+				} else {
+					Deref::To { name: std::mem::take(&mut cur), index: None }
+				}));
+			};
+			if target == name || target == cur {
+				return Ok(std::ops::ControlFlow::Break(Deref::Circular));
 			}
-			return Ok(Deref::To {
-				name:  BString::from(&target[..open]),
-				index: Some(BString::from(&target[open + 1..target.len() - 1])),
-			});
-		}
-		cur = target;
-	}
-	Ok(Deref::Circular)
+			if let Some(open) = target.iter().position(|&c| c == b'[')
+				&& target.ends_with(b"]")
+			{
+				// `declare -n a=a[0]`: an element of itself.
+				let base = &target.as_slice()[..open];
+				if base == name || base == cur.as_slice() {
+					return Ok(std::ops::ControlFlow::Break(Deref::Circular));
+				}
+				return Ok(std::ops::ControlFlow::Break(Deref::To {
+					name:  BString::from(&target[..open]),
+					index: Some(BString::from(&target[open + 1..target.len() - 1])),
+				}));
+			}
+			cur = target;
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)?;
+	Ok(match walk {
+		std::ops::ControlFlow::Break(found) => found,
+		std::ops::ControlFlow::Continue(()) => Deref::Circular,
+	})
 }
 
 /// A variable as `vp` sees it: its scopes first, then its global state,
@@ -1553,9 +1594,9 @@ fn store_edit(
 		},
 		Ok(Fast::Push(first)) => {
 			if let VarEdit::Push(elems) = &edit {
-				for (i, v) in (first..).zip(elems) {
+				(first..).zip(elems).for_each(|(i, v)| {
 					root.write(store, Change::SetElem(key, Elem::Index(i), BStr::new(v)));
-				}
+				});
 			}
 		},
 		Ok(Fast::Remove(elem)) => root.write(store, Change::DelElem(key, elem)),
@@ -1878,21 +1919,24 @@ pub fn sync_option_vars(
 	vp: &mut Vproc,
 ) -> Result<(), StoreError> {
 	let (set, shopt) = option_lists(|opt| option(root, store, vp, opt))?;
-	for (name, value) in [(&b"SHELLOPTS"[..], set), (b"BASHOPTS", shopt)] {
-		// An exported one stays exported (bash updates the value in place).
-		let current = lookup(root, store, vp, name)?;
-		// Unchanged (the common case: a `$( )` that found `errexit` off, a
-		// `set` that changed nothing): no write, so a subshell's image
-		// keeps sharing its parent's variable.
-		let unchanged = current.is_some_and(|v| {
-			v.attrs.contains(Attrs::READONLY) && matches!(&v.value, VarValue::Str(s) if *s == value)
-		});
-		let attrs = current.map_or(Attrs::READONLY, |v| v.attrs.with(Attrs::READONLY));
-		if unchanged && binding_scope(root, store, vp, name)?.is_none() {
-			continue;
-		}
-		store_var(root, store, vp, name, Some(Var::scalar(value, attrs)), Level::Global);
-	}
+	IntoIterator::into_iter([(&b"SHELLOPTS"[..], set), (b"BASHOPTS", shopt)]).try_for_each(
+		|(name, value)| -> Result<(), StoreError> {
+			// An exported one stays exported (bash updates the value in place).
+			let current = lookup(root, store, vp, name)?;
+			// Unchanged (the common case: a `$( )` that found `errexit` off, a
+			// `set` that changed nothing): no write, so a subshell's image
+			// keeps sharing its parent's variable.
+			let unchanged = current.is_some_and(|v| {
+				v.attrs.contains(Attrs::READONLY) && matches!(&v.value, VarValue::Str(s) if *s == value)
+			});
+			let attrs = current.map_or(Attrs::READONLY, |v| v.attrs.with(Attrs::READONLY));
+			if unchanged && binding_scope(root, store, vp, name)?.is_none() {
+				return Ok(());
+			}
+			store_var(root, store, vp, name, Some(Var::scalar(value, attrs)), Level::Global);
+			Ok(())
+		},
+	)?;
 	Ok(())
 }
 
@@ -1921,24 +1965,26 @@ pub fn restore_set_options(
 	saved: &[u8],
 ) -> Result<(), StoreError> {
 	use strum::IntoEnumIterator;
-	for opt in OptId::iter().filter(|o| o.kind() == crate::bash::store::OptKind::Set) {
-		let name: &'static str = opt.into();
-		let on = saved.split(|&c| c == b':').any(|n| n == name.as_bytes());
-		// bash's `set_current_options` goes through the option's setter,
-		// which binds (or unbinds) its variable when the value changes.
-		if option(root, store, vp, opt)? != on {
-			let bound: Option<(&[u8], &str)> = match opt {
-				OptId::Ignoreeof => Some((b"IGNOREEOF", "10")),
-				OptId::Posix => Some((b"POSIXLY_CORRECT", "y")),
-				_ => None,
-			};
-			if let Some((var, value)) = bound {
-				let var_value = on.then(|| Var::scalar(value, Attrs::NONE));
-				store_var(root, store, vp, var, var_value, Level::Dynamic);
+	IntoIterator::into_iter(OptId::iter().filter(|o| o.kind() == crate::bash::store::OptKind::Set))
+		.try_for_each(|opt| -> Result<(), StoreError> {
+			let name: &'static str = opt.into();
+			let on = saved.split(|&c| c == b':').any(|n| n == name.as_bytes());
+			// bash's `set_current_options` goes through the option's setter,
+			// which binds (or unbinds) its variable when the value changes.
+			if option(root, store, vp, opt)? != on {
+				let bound: Option<(&[u8], &str)> = match opt {
+					OptId::Ignoreeof => Some((b"IGNOREEOF", "10")),
+					OptId::Posix => Some((b"POSIXLY_CORRECT", "y")),
+					_ => None,
+				};
+				if let Some((var, value)) = bound {
+					let var_value = on.then(|| Var::scalar(value, Attrs::NONE));
+					store_var(root, store, vp, var, var_value, Level::Dynamic);
+				}
 			}
-		}
-		store_record(root, store, vp, KeyBuf::Opt(opt), Some(Record::Opt(on)));
-	}
+			store_record(root, store, vp, KeyBuf::Opt(opt), Some(Record::Opt(on)));
+			Ok(())
+		})?;
 	sync_option_vars(root, store, vp)
 }
 
@@ -1956,31 +2002,42 @@ pub fn init_option_vars(root: &mut Root, store: &mut dyn StateStore) -> Result<(
 /// Every option in bash's listing order. Sorting the generated variant
 /// names at compile time avoids allocating and sorting on every shell start.
 const OPTS_BY_NAME: [OptId; <OptId as strum::VariantArray>::VARIANTS.len()] = {
-	const fn before(a: &str, b: &str) -> bool {
-		let (a, b) = (a.as_bytes(), b.as_bytes());
-		let mut i = 0;
-		while i < a.len() && i < b.len() {
-			if a[i] != b[i] {
-				return a[i] < b[i];
+	const fn before(a: &[u8], b: &[u8], i: usize) -> bool {
+		if i < a.len() && i < b.len() {
+			if a[i] == b[i] {
+				before(a, b, i + 1)
+			} else {
+				a[i] < b[i]
 			}
-			i += 1;
+		} else {
+			a.len() < b.len()
 		}
-		a.len() < b.len()
 	}
-	let variants = <OptId as strum::VariantArray>::VARIANTS;
-	let names = <OptId as strum::VariantNames>::VARIANTS;
+	// Both halve their range: const evaluation limits the stack depth.
+	/// How many of the names in `lo..hi` sort before `name`.
+	const fn rank(name: &str, lo: usize, hi: usize) -> usize {
+		if hi - lo == 1 {
+			let other = <OptId as strum::VariantNames>::VARIANTS[lo];
+			return before(other.as_bytes(), name.as_bytes(), 0) as usize;
+		}
+		let mid = lo + (hi - lo) / 2;
+		rank(name, lo, mid) + rank(name, mid, hi)
+	}
+	/// Puts each variant of `lo..hi` at its rank.
+	const fn place(sorted: &mut [OptId], lo: usize, hi: usize) {
+		if hi - lo == 1 {
+			let opt = <OptId as strum::VariantArray>::VARIANTS[lo];
+			let names = <OptId as strum::VariantNames>::VARIANTS;
+			sorted[rank(names[opt as usize], 0, names.len())] = opt;
+			return;
+		}
+		let mid = lo + (hi - lo) / 2;
+		place(sorted, lo, mid);
+		place(sorted, mid, hi);
+	}
 	let mut sorted = [OptId::Allexport; <OptId as strum::VariantArray>::VARIANTS.len()];
-	let mut i = 0;
-	while i < variants.len() {
-		let next = variants[i];
-		let mut at = i;
-		while at > 0 && before(names[next as usize], names[sorted[at - 1] as usize]) {
-			sorted[at] = sorted[at - 1];
-			at -= 1;
-		}
-		sorted[at] = next;
-		i += 1;
-	}
+	let len = sorted.len();
+	place(&mut sorted, 0, len);
 	sorted
 };
 
@@ -1990,9 +2047,9 @@ fn option_lists(
 	mut on: impl FnMut(OptId) -> Result<bool, StoreError>,
 ) -> Result<(BString, BString), StoreError> {
 	let (mut set, mut shopt) = (BString::default(), BString::default());
-	for &opt in &OPTS_BY_NAME {
+	IntoIterator::into_iter(&OPTS_BY_NAME).try_for_each(|&opt| -> Result<(), StoreError> {
 		if !on(opt)? {
-			continue;
+			return Ok(());
 		}
 		let out = match opt.kind() {
 			crate::bash::store::OptKind::Set => &mut set,
@@ -2002,7 +2059,8 @@ fn option_lists(
 			out.push(b':');
 		}
 		out.extend_from_slice(<&'static str>::from(opt).as_bytes());
-	}
+		Ok(())
+	})?;
 	Ok((set, shopt))
 }
 
@@ -2011,12 +2069,12 @@ fn option_lists(
 /// `login_shell` and `restricted_shell` describe the process and stay.
 pub fn reset_options(root: &mut Root, store: &mut dyn StateStore, vp: &mut Vproc) {
 	use strum::IntoEnumIterator;
-	for opt in OptId::iter() {
+	IntoIterator::into_iter(OptId::iter()).for_each(|opt| {
 		if matches!(opt, OptId::LoginShell | OptId::RestrictedShell) {
-			continue;
+			return;
 		}
 		store_record(root, store, vp, KeyBuf::Opt(opt), Some(Record::Opt(opt.default_on())));
-	}
+	});
 }
 
 /// `$0` as `vp` sees it: the last value assigned to `BASH_ARGV0`, else
@@ -2137,9 +2195,10 @@ pub fn zsh_options(
 ) -> Result<ZshOpts, StoreError> {
 	use strum::IntoEnumIterator;
 	let mut set = ZshOpts::default();
-	for opt in ZshOpt::iter() {
+	IntoIterator::into_iter(ZshOpt::iter()).try_for_each(|opt| -> Result<(), StoreError> {
 		set.set(opt, zsh_option(root, store, vp, opt)?);
-	}
+		Ok(())
+	})?;
 	Ok(set)
 }
 
@@ -2155,9 +2214,10 @@ pub fn set_zsh_options(
 	want: &ZshOpts,
 ) -> Result<(), StoreError> {
 	use strum::IntoEnumIterator;
-	for opt in ZshOpt::iter() {
+	IntoIterator::into_iter(ZshOpt::iter()).try_for_each(|opt| -> Result<(), StoreError> {
 		set_zsh_option(root, store, vp, opt, want.get(opt))?;
-	}
+		Ok(())
+	})?;
 	Ok(())
 }
 
@@ -2247,14 +2307,14 @@ pub fn exported(
 	};
 	// Names decided already: by an inner level, or unset there.
 	let mut seen: hashbrown::HashSet<&[u8]> = hashbrown::HashSet::new();
-	for (_, name, entry) in locals.iter().rev() {
+	locals.iter().rev().for_each(|(_, name, entry)| {
 		exported_level(&mut seen, out, name.as_slice(), entry.as_ref());
-	}
-	for scope in vp.scopes.iter().rev() {
-		for (name, entry) in &scope.vars {
+	});
+	vp.scopes.iter().rev().for_each(|scope| {
+		IntoIterator::into_iter(&scope.vars).for_each(|(name, entry)| {
 			exported_level(&mut seen, out, name.as_slice(), entry.as_ref());
-		}
-	}
+		});
+	});
 	scan_globals(store, vp, Table::Var, &mut |key, rec| {
 		if let (Key::Var(name), Record::Var(v)) = (key, rec) {
 			let name: &[u8] = name;
@@ -2379,22 +2439,22 @@ fn scan_vars(
 		let private = |var: Option<&Var>| var.is_some_and(|v| v.attrs.contains(Attrs::ZSH_PRIVATE));
 		if vp.image.is_none() && root.depth > 0 {
 			let innermost = root_func_scope(root, store)?.map(|f| f as usize);
-			for (depth, name, var) in &root_locals(store)? {
+			IntoIterator::into_iter(&root_locals(store)?).for_each(|(depth, name, var)| {
 				if private(var.as_ref()) && private_hidden(*depth as usize, innermost) {
-					continue;
+					return;
 				}
 				shadow(name, var.as_ref());
-			}
+			});
 		}
 		let innermost = vp.scopes.iter().rposition(|s| s.func.is_some());
-		for (i, scope) in vp.scopes.iter().enumerate() {
-			for (name, var) in &scope.vars {
+		vp.scopes.iter().enumerate().for_each(|(i, scope)| {
+			IntoIterator::into_iter(&scope.vars).for_each(|(name, var)| {
 				if private(var.as_ref()) && private_hidden(i, innermost) {
-					continue;
+					return;
 				}
 				shadow(name, var.as_ref());
-			}
-		}
+			});
+		});
 	}
 	Ok(all.into_iter().collect())
 }
@@ -2747,9 +2807,9 @@ pub fn scope_clear(root: &mut Root, store: &mut dyn StateStore, vp: &mut Vproc, 
 		},
 		In::Store(depth) => match scope_vars(store, vp, i) {
 			Ok(vars) => {
-				for (name, _) in vars {
+				IntoIterator::into_iter(vars).for_each(|(name, _)| {
 					root.write(store, Change::Del(local_key(depth, &name)));
-				}
+				});
 			},
 			Err(err) => root.fail(err),
 		},
@@ -2825,9 +2885,9 @@ pub fn push_scope(root: &mut Root, store: &mut dyn StateStore, vp: &mut Vproc, s
 		Record::Scope { func: scope.func, positional: scope.positional, zsh: scope.zsh };
 	root.write(store, Change::Put(Key::Scope(depth), rec));
 	root.depth += 1;
-	for (name, var) in scope.vars {
+	IntoIterator::into_iter(scope.vars).for_each(|(name, var)| {
 		root.write(store, Change::Put(local_key(depth, &name), binding_record(var)));
-	}
+	});
 }
 
 /// Pop `vp`'s innermost scope without reading it back (a function's
@@ -2872,9 +2932,9 @@ pub fn pop_scope(root: &mut Root, store: &mut dyn StateStore, vp: &mut Vproc) ->
 /// Scope `i` of `vp`, copied.
 fn read_scope(store: &mut dyn StateStore, vp: &Vproc, i: usize) -> Result<Scope, StoreError> {
 	let mut vars = VarMap::default();
-	for (name, var) in scope_vars(store, vp, i)? {
+	IntoIterator::into_iter(scope_vars(store, vp, i)?).for_each(|(name, var)| {
 		vars.insert(name, var);
-	}
+	});
 	Ok(Scope {
 		vars,
 		positional: scope_positional(store, vp, i)?,
@@ -2899,16 +2959,20 @@ pub fn insert_scope(
 		return;
 	}
 	let mut above = Vec::new();
-	while (root.depth + root.lazy) as usize > at {
+	omp_continuum::unfold(|| {
+		if (root.depth + root.lazy) as usize <= at {
+			return Some(());
+		}
 		match pop_scope(root, store, vp) {
 			Some(s) => above.push(s),
-			None => break,
+			None => return Some(()),
 		}
-	}
+		None
+	});
 	push_scope(root, store, vp, scope);
-	for s in above.into_iter().rev() {
+	above.into_iter().rev().for_each(|s| {
 		push_scope(root, store, vp, s);
-	}
+	});
 }
 
 /// Every scope of `vp`, copied (a subshell forked from it starts with
@@ -3013,38 +3077,43 @@ fn write_jobs(root: &mut Root, store: &mut dyn StateStore, jobs: &JobTable) {
 	let same_ids =
 		ids.len() == jobs.list.len() && ids.iter().zip(&jobs.list).all(|(id, j)| *id == j.id);
 	if !same_ids {
-		for id in &ids {
+		IntoIterator::into_iter(&ids).for_each(|id| {
 			if !jobs.list.iter().any(|j| j.id == *id) {
 				root.write(store, Change::Del(Key::Job(*id)));
 			}
-		}
+		});
 		ids.clear();
 		ids.extend(jobs.list.iter().map(|j| j.id));
 	}
 	root.synced.job_ids = ids;
-	for job in &jobs.list {
-		let written = match store.get(Key::Job(job.id)) {
-			Ok(Some(Record::Job(have))) => have == job,
-			Ok(_) => false,
-			Err(err) => {
-				root.fail(err);
-				return;
-			},
-		};
-		if !written {
-			root.write(store, Change::Put(Key::Job(job.id), Record::Job(job.clone())));
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(&jobs.list).try_for_each(|job| {
+			let written = match store.get(Key::Job(job.id)) {
+				Ok(Some(Record::Job(have))) => have == job,
+				Ok(_) => false,
+				Err(err) => {
+					root.fail(err);
+					return std::ops::ControlFlow::Break(());
+				},
+			};
+			if !written {
+				root.write(store, Change::Put(Key::Job(job.id), Record::Job(job.clone())));
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	let (current, previous, chld) = root.synced.job_marks;
-	for (key, new, was) in [
+	IntoIterator::into_iter([
 		(MiscKey::JobCurrent, jobs.current, current),
 		(MiscKey::JobPrevious, jobs.previous, previous),
 		(MiscKey::ChldOwed, Some(jobs.chld).filter(|&n| n > 0), Some(chld).filter(|&n| n > 0)),
-	] {
+	])
+	.for_each(|(key, new, was)| {
 		if new != was {
 			root.set_record(store, KeyBuf::Misc(key), new.map(|n| Record::Misc(decimal(n))));
 		}
-	}
+	});
 	root.synced.job_marks = (jobs.current, jobs.previous, jobs.chld);
 }
 

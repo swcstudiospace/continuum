@@ -77,7 +77,7 @@ pub fn apply(
 	let zsh = unit.mode.dialect() == Dialect::Zsh;
 	let multios =
 		zsh && state::zsh_option(&mut k.root, cx.store, vp, ZshOpt::Multios).unwrap_or(true);
-	loop {
+	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, Halt> {
 		// Read without creating the progress: an empty list needs none.
 		let done = scratch(vp).io.as_ref().map_or(0, |io| io.redir.done);
 		// Past the list: the zsh duplicates of a several-word target.
@@ -91,7 +91,7 @@ pub fn apply(
 				.and_then(|z| z.more.get(done - redirs.len()));
 			match more {
 				Some((i, t)) => (&redirs[*i as usize], Some(t.clone())),
-				None => return Ok(()),
+				None => return Ok(std::ops::ControlFlow::Break(Ok(()))),
 			}
 		};
 		if multios && done == 0 && io(vp).zsh.as_ref().is_none_or(|z| z.multio.is_empty()) {
@@ -111,7 +111,7 @@ pub fn apply(
 					.extend(words.into_iter().map(|w| (at, w)));
 				progress.redir.done += 1;
 				scratch(vp).logs[Slot::Redirs as usize].clear();
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			let t = words.pop().unwrap_or_default();
 			io(vp).redir.target = Some(t.clone());
@@ -139,7 +139,7 @@ pub fn apply(
 				let path = absolute(&vp.cwd, &target);
 				if deferrable(k, vp, cx, &redirs[done..], &path) {
 					start_deferral(vp, k);
-					return Ok(());
+					return Ok(std::ops::ControlFlow::Break(Ok(())));
 				}
 			}
 			match install(k, vp, cx, unit, r, &target, line) {
@@ -147,9 +147,11 @@ pub fn apply(
 					if !k.bangs.is_empty() =>
 				{
 					if defer(k, vp, cx, &redirs[done..], &path) {
-						return Ok(());
+						return Ok(std::ops::ControlFlow::Break(Ok(())));
 					}
-					return Err(Halt::Flow(Flow::Block(WaitKey::Fs { op: FsOp::Open, path })));
+					return Ok(std::ops::ControlFlow::Break(Err(Halt::Flow(Flow::Block(
+						WaitKey::Fs { op: FsOp::Open, path },
+					)))));
 				},
 				res => res?,
 			}
@@ -161,13 +163,17 @@ pub fn apply(
 			// A `{var}` fd outlives its command (unless `varredir_close`).
 			let saved = &mut io(vp).saved;
 			let mut i = before;
-			while i < saved.len() {
+			omp_continuum::unfold(|| {
+				if i >= saved.len() {
+					return Some(());
+				}
 				if saved[i].fd == fd {
 					saved.remove(i);
 				} else {
 					i += 1;
 				}
-			}
+				None
+			});
 		}
 		let sc = scratch(vp);
 		let progress = &mut sc.io().redir;
@@ -180,12 +186,13 @@ pub fn apply(
 				RedirFdIr::Num(n) => n as i32,
 				_ => default_fd(r.op),
 			};
-			let info = RedirInfo { fd, op: r.op, target: target.clone() };
+			let info = RedirInfo { fd, op: r.op, target };
 			k.emit_op(cx, vp, unit.words.get(word_of(r)).map_or(0, |w| w.node), EventData::Redirect {
 				redir: &info,
 			});
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?
 }
 
 /// Tell the host's pipe tap ([`crate::bash::PipeTap::file`]) of the regular
@@ -1296,18 +1303,26 @@ impl File for Tee {
 	fn poll_write(&mut self, cx: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
 		self.done.resize(self.targets.len(), 0);
 		let mut pending = false;
-		for (t, done) in self.targets.iter().zip(&mut self.done) {
-			while *done < buf.len() {
-				match t.poll_write(cx, &buf[*done..]) {
-					Poll::Ready(Ok(n)) if n > 0 => *done += n,
-					Poll::Ready(_) => *done = buf.len(),
-					Poll::Pending => {
-						pending = true;
-						break;
-					},
-				}
-			}
-		}
+		self
+			.targets
+			.iter()
+			.zip(&mut self.done)
+			.for_each(|(t, done)| {
+				omp_continuum::unfold(|| {
+					if *done >= buf.len() {
+						return Some(());
+					}
+					match t.poll_write(cx, &buf[*done..]) {
+						Poll::Ready(Ok(n)) if n > 0 => *done += n,
+						Poll::Ready(_) => *done = buf.len(),
+						Poll::Pending => {
+							pending = true;
+							return Some(());
+						},
+					}
+					None
+				});
+			});
 		if pending {
 			return Poll::Pending;
 		}
@@ -1316,10 +1331,14 @@ impl File for Tee {
 	}
 
 	fn poll_flush(&mut self, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-		for t in &self.targets {
-			if t.poll_flush(cx).is_pending() {
-				return Poll::Pending;
-			}
+		if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(&self.targets)
+			.try_for_each(|t| {
+				if t.poll_flush(cx).is_pending() {
+					return std::ops::ControlFlow::Break(Poll::Pending);
+				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+			return value;
 		}
 		Poll::Ready(Ok(()))
 	}
@@ -1350,11 +1369,18 @@ struct Cat {
 
 impl File for Cat {
 	fn poll_read(&mut self, cx: &mut Context<'_>, buf: &mut [u8]) -> Poll<std::io::Result<usize>> {
-		while let Some(src) = self.sources.get(self.at) {
-			match src.poll_read(cx, buf) {
-				Poll::Ready(Ok(0)) => self.at += 1,
-				other => return other,
-			}
+		if let std::ops::ControlFlow::Break(value) =
+			omp_continuum::unfold(|| match self.sources.get(self.at) {
+				Some(src) => {
+					match src.poll_read(cx, buf) {
+						Poll::Ready(Ok(0)) => self.at += 1,
+						other => return Some(std::ops::ControlFlow::Break(other)),
+					}
+					None
+				},
+				_ => Some(std::ops::ControlFlow::Continue(())),
+			}) {
+			return value;
 		}
 		Poll::Ready(Ok(0))
 	}
@@ -1395,9 +1421,9 @@ fn open_into(
 	line: u32,
 ) -> Result<(), Halt> {
 	if let Some(h) = session_tty(vp, path) {
-		for &fd in fds {
+		IntoIterator::into_iter(fds).for_each(|&fd| {
 			set_fd(vp, fd, Some(h.clone()));
-		}
+		});
 		return Ok(());
 	}
 	if let Some(src) = dev_fd(path) {
@@ -1408,9 +1434,9 @@ fn open_into(
 			});
 			return Err(Halt::Failed);
 		};
-		for &fd in fds {
+		IntoIterator::into_iter(fds).for_each(|&fd| {
 			set_fd(vp, fd, Some(h.clone()));
-		}
+		});
 		return Ok(());
 	}
 	let abs = absolute(&vp.cwd, path);
@@ -1435,9 +1461,9 @@ fn open_into(
 		Poll::Ready(Ok(file)) => {
 			io(vp).redir.opening = None;
 			let h = FdRef::open(file, FdOrigin::Host);
-			for &fd in fds {
+			IntoIterator::into_iter(fds).for_each(|&fd| {
 				set_fd(vp, fd, Some(h.clone()));
-			}
+			});
 			Ok(())
 		},
 		Poll::Ready(Err(err)) => {

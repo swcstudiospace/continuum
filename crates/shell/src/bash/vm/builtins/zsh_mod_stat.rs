@@ -54,30 +54,33 @@ pub fn stat(ctx: &mut Ctx<'_, '_>, argv: &[BString]) -> R {
 	let mut flags = 0u32;
 	let mut found = 0;
 	let mut i = 0;
-	while i < argv.len() && matches!(argv[i].first(), Some(b'+' | b'-')) {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if !(i < argv.len() && matches!(argv[i].first(), Some(b'+' | b'-'))) {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		let word = &argv[i];
 		let arg = &word[1..];
 		if arg.is_empty() || matches!(arg[0], b'-' | b'+') {
 			i += 1;
-			break;
+			return Some(std::ops::ControlFlow::Continue(()));
 		}
 		if word[0] == b'+' {
 			if found > 0 {
-				break;
+				return Some(std::ops::ControlFlow::Continue(()));
 			}
-			for (n, e) in ELEMENTS.iter().enumerate() {
+			ELEMENTS.iter().enumerate().for_each(|(n, e)| {
 				if e.as_bytes().starts_with(arg) {
 					found += 1;
 					iwhich = Some(n);
 				}
-			}
+			});
 			if found > 1 {
 				ctx.usage(format!("{}: ambiguous stat element", BString::from(arg)));
-				return done(1);
+				return Some(std::ops::ControlFlow::Break(done(1)));
 			}
 			if found == 0 {
 				ctx.usage(format!("{}: no such stat element", BString::from(arg)));
-				return done(1);
+				return Some(std::ops::ControlFlow::Break(done(1)));
 			}
 			// The name of a link is wanted: lstat it.
 			if iwhich == Some(LINK) {
@@ -86,7 +89,10 @@ pub fn stat(ctx: &mut Ctx<'_, '_>, argv: &[BString]) -> R {
 			flags |= STF_PICK;
 		} else {
 			let mut j = 0;
-			while j < arg.len() {
+			if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+				if j >= arg.len() {
+					return Some(std::ops::ControlFlow::Continue(()));
+				}
 				let c = arg[j];
 				let rest = &arg[j + 1..];
 				// The value of an option taking one: the rest of this word,
@@ -106,53 +112,59 @@ pub fn stat(ctx: &mut Ctx<'_, '_>, argv: &[BString]) -> R {
 					b'A' => {
 						let Some(v) = value(&mut i) else {
 							ctx.usage("missing parameter name");
-							return done(1);
+							return Some(std::ops::ControlFlow::Break(done(1)));
 						};
 						arrnam = Some(v);
 						flags |= STF_ARRAY;
-						break;
+						return Some(std::ops::ControlFlow::Continue(()));
 					},
 					b'H' => {
 						let Some(v) = value(&mut i) else {
 							ctx.usage("missing parameter name");
-							return done(1);
+							return Some(std::ops::ControlFlow::Break(done(1)));
 						};
 						hashnam = Some(v);
 						flags |= STF_HASH;
-						break;
+						return Some(std::ops::ControlFlow::Continue(()));
 					},
 					b'f' => {
 						on[usize::from(b'f')] = true;
 						let Some(v) = value(&mut i) else {
 							ctx.usage("missing file descriptor");
-							return done(1);
+							return Some(std::ops::ControlFlow::Break(done(1)));
 						};
 						let (n, tail) = super::zsh_mod_util::zstrtol(&v);
 						if !tail.is_empty() {
 							ctx.usage("bad file descriptor");
-							return done(1);
+							return Some(std::ops::ControlFlow::Break(done(1)));
 						}
 						fd = n as i32;
-						break;
+						return Some(std::ops::ControlFlow::Continue(()));
 					},
 					b'F' => {
 						let Some(v) = value(&mut i) else {
 							ctx.usage("missing time format");
-							return done(1);
+							return Some(std::ops::ControlFlow::Break(done(1)));
 						};
 						timefmt = v.into();
 						on[usize::from(b's')] = true;
-						break;
+						return Some(std::ops::ControlFlow::Continue(()));
 					},
 					_ => {
 						ctx.usage(format!("bad option: -{}", char::from(c)));
-						return done(1);
+						return Some(std::ops::ControlFlow::Break(done(1)));
 					},
 				}
 				j += 1;
+				None
+			}) {
+				return Some(std::ops::ControlFlow::Break(value));
 			}
 		}
 		i += 1;
+		None
+	}) {
+		return value;
 	}
 	let args = &argv[i.min(argv.len())..];
 	let opt = |c: u8| on[usize::from(c)];
@@ -224,9 +236,9 @@ pub fn stat(ctx: &mut Ctx<'_, '_>, argv: &[BString]) -> R {
 	let mut hash: Vec<BString> = Vec::new();
 	let mut ret = 0;
 	let mut k = 0;
-	loop {
+	omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, Need> {
 		if !opt(b'f') && k >= args.len() {
-			break;
+			return Ok(std::ops::ControlFlow::Break(()));
 		}
 		let fname: Option<&BString> = if opt(b'f') { None } else { Some(&args[k]) };
 		let st = match fname {
@@ -243,10 +255,10 @@ pub fn stat(ctx: &mut Ctx<'_, '_>, argv: &[BString]) -> R {
 				ctx.usage(format!("{what}: {}", errmsg(&e)));
 				ret = 1;
 				if opt(b'f') || arrnam.is_some() {
-					break;
+					return Ok(std::ops::ControlFlow::Break(()));
 				}
 				k += 1;
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			},
 		};
 		if flags & STF_FILE != 0
@@ -267,7 +279,7 @@ pub fn stat(ctx: &mut Ctx<'_, '_>, argv: &[BString]) -> R {
 			Some(w) => vec![w],
 			None => (0..ELEMENTS.len()).collect(),
 		};
-		for w in which {
+		which.into_iter().try_for_each(|w| -> Result<(), Need> {
 			let text = statprint(ctx, &mut q, &st, fname, w, flags, &timefmt)?;
 			if arrnam.is_some() {
 				array.push(text);
@@ -278,15 +290,17 @@ pub fn stat(ctx: &mut Ctx<'_, '_>, argv: &[BString]) -> R {
 				ctx.out(&text);
 				ctx.out(b"\n");
 			}
-		}
+			Ok(())
+		})?;
 		if opt(b'f') {
-			break;
+			return Ok(std::ops::ControlFlow::Break(()));
 		}
 		if arrnam.is_none() && hashnam.is_none() && k + 1 < args.len() && flags & STF_PICK == 0 {
 			ctx.out(b"\n");
 		}
 		k += 1;
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	if ret == 0 {
 		if let Some(name) = &arrnam {
 			return set_array(ctx, name, array);
@@ -426,11 +440,11 @@ fn modeprint(out: &mut Vec<u8>, mode: u32, flags: u32) {
 			0o140_000 => b's',
 			_ => b'?',
 		};
-		for (i, bit) in (0..9).rev().enumerate() {
+		(0..9).rev().enumerate().for_each(|(i, bit)| {
 			if mode & (1 << bit) == 0 {
 				pm[i + 1] = b'-';
 			}
-		}
+		});
 		if mode & 0o4000 != 0 {
 			pm[3] = if mode & 0o100 != 0 { b's' } else { b'S' };
 		}
@@ -505,14 +519,17 @@ pub fn ztrftime(
 	};
 	let digit = |n: u32| b'0' + u8::try_from(n % 10).unwrap_or(0);
 	let mut i = 0;
-	while i < fmt.len() {
+	if omp_continuum::unfold(|| {
+		if i >= fmt.len() {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		if fmt[i] != b'%' {
 			if !room(&mut left, 1) {
-				return out;
+				return Some(std::ops::ControlFlow::Break(()));
 			}
 			out.push(fmt[i]);
 			i += 1;
-			continue;
+			return None;
 		}
 		let start = i;
 		i += 1;
@@ -524,9 +541,13 @@ pub fn ztrftime(
 		}
 		if fmt.get(i).is_some_and(u8::is_ascii_digit) {
 			let mut d = i + 1;
-			while fmt.get(d).is_some_and(u8::is_ascii_digit) {
+			omp_continuum::unfold(|| {
+				if !(fmt.get(d).is_some_and(u8::is_ascii_digit)) {
+					return Some(());
+				}
 				d += 1;
-			}
+				None
+			});
 			if fmt.get(d) == Some(&b'.') {
 				digs = std::str::from_utf8(&fmt[i..d])
 					.ok()
@@ -536,41 +557,45 @@ pub fn ztrftime(
 			}
 		}
 		if !room(&mut left, 2) {
-			return out;
+			return Some(std::ops::ControlFlow::Break(()));
 		}
 		// zsh's `morefmt`: flags and widths go to `strftime` whole.
 		let mut via_strftime = false;
-		loop {
+		match omp_continuum::unfold(|| {
 			let n = i - start;
 			if !(n == 1 || (n == 2 && strip) || fmt.get(i) == Some(&b'.')) {
-				while fmt.get(i).is_some_and(|c| b"OE^#_-0123456789".contains(c)) {
+				omp_continuum::unfold(|| {
+					if !(fmt.get(i).is_some_and(|c| b"OE^#_-0123456789".contains(c))) {
+						return Some(());
+					}
 					i += 1;
-				}
+					None
+				});
 				if i < fmt.len() {
 					i += 1;
 					via_strftime = true;
-					break;
+					return Some(std::ops::ControlFlow::Continue(()));
 				}
 			}
 			let Some(&c) = fmt.get(i) else {
 				// A `%` at the end.
 				out.push(b'%');
-				break;
+				return Some(std::ops::ControlFlow::Continue(()));
 			};
 			i += 1;
 			match c {
 				b'.' => {
 					let digs = if (0..=9).contains(&digs) { digs } else { 9 };
 					if !room(&mut left, digs) {
-						return out;
+						return Some(std::ops::ControlFlow::Break(()));
 					}
 					let mut fnsec = nsec;
 					if digs < 9 {
 						let mut max: i64 = 100_000_000;
-						for _ in 0..(8 - digs) {
+						(0..(8 - digs)).for_each(|_| {
 							max /= 10;
 							fnsec /= 10;
-						}
+						});
 						max -= 1;
 						fnsec = (fnsec + 5) / 10;
 						if fnsec > max {
@@ -637,7 +662,7 @@ pub fn ztrftime(
 				},
 				b'N' => {
 					if !room(&mut left, 9) {
-						return out;
+						return Some(std::ops::ControlFlow::Break(()));
 					}
 					out.extend_from_slice(format!("{nsec:09}").as_bytes());
 				},
@@ -648,10 +673,13 @@ pub fn ztrftime(
 					}
 					out.push(digit(y));
 				},
-				b'E' | b'O' | b'^' | b'#' | b'_' | b'-' | b'0'..=b'9' => continue,
+				b'E' | b'O' | b'^' | b'#' | b'_' | b'-' | b'0'..=b'9' => return None,
 				_ => via_strftime = true,
 			}
-			break;
+			Some(std::ops::ControlFlow::Continue(()))
+		}) {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(()) => return Some(std::ops::ControlFlow::Break(())),
 		}
 		if via_strftime {
 			let spec = &fmt[start..i];
@@ -661,11 +689,15 @@ pub fn ztrftime(
 			// and an empty text reads as failure but for `%p`/`%P`.
 			let fits = i64::try_from(text.len()).unwrap_or(i64::MAX) < left + 2;
 			if !fits || (text.is_empty() && origchar != b'p' && origchar != b'P') {
-				return out;
+				return Some(std::ops::ControlFlow::Break(()));
 			}
 			left -= i64::try_from(text.len()).unwrap_or(0) - 2;
 			out.extend_from_slice(&text);
 		}
+		None
+	}) == std::ops::ControlFlow::Break(())
+	{
+		return out;
 	}
 	out
 }

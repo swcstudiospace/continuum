@@ -164,12 +164,16 @@ impl MemFs {
 	fn add_parents(&self, path: &str) {
 		let mut nodes = self.nodes.lock();
 		let mut at = 0;
-		while let Some(i) = path[at + 1..].find('/') {
-			at += 1 + i;
-			nodes
-				.entry(BString::from(&path[..at]))
-				.or_insert(Node::Dir { mode: 0o755 });
-		}
+		omp_continuum::unfold(|| match path[at + 1..].find('/') {
+			Some(i) => {
+				at += 1 + i;
+				nodes
+					.entry(BString::from(&path[..at]))
+					.or_insert(Node::Dir { mode: 0o755 });
+				None
+			},
+			_ => Some(()),
+		});
 	}
 
 	/// Contents of a file.
@@ -249,12 +253,13 @@ impl MemFs {
 	fn resolve_links(&self, path: &[u8]) -> BString {
 		let mut path = BString::from(trim(path));
 		let nodes = self.nodes.lock();
-		for _ in 0..40 {
+		let _ = (0..40).try_for_each(|_| {
 			match nodes.get(path.as_slice()) {
 				Some(Node::Link { target }) => path = link_target(&path, target),
-				_ => break,
+				_ => return std::ops::ControlFlow::Break(()),
 			}
-		}
+			std::ops::ControlFlow::Continue(())
+		});
 		path
 	}
 
@@ -330,15 +335,13 @@ fn link_target(link: &[u8], target: &[u8]) -> BString {
 		.split(|&c| c == b'/')
 		.filter(|p| !p.is_empty())
 		.collect();
-	for part in target.split(|&c| c == b'/') {
-		match part {
-			b"" | b"." => {},
-			b".." => {
-				parts.pop();
-			},
-			p => parts.push(p),
-		}
-	}
+	target.split(|&c| c == b'/').for_each(|part| match part {
+		b"" | b"." => {},
+		b".." => {
+			parts.pop();
+		},
+		p => parts.push(p),
+	});
 	let mut out = BString::from("/");
 	out.extend_from_slice(&parts.join(&b'/'));
 	out
@@ -718,13 +721,13 @@ impl Fs for MemFs {
 						.filter(|k| k.as_slice() == from || k.starts_with(prefix.as_slice()))
 						.cloned()
 						.collect();
-					for key in moved {
+					IntoIterator::into_iter(moved).for_each(|key| {
 						if let Some(node) = nodes.remove(&key) {
 							let mut dest = BString::from(to);
 							dest.extend_from_slice(&key[from.len()..]);
 							nodes.insert(dest, node);
 						}
-					}
+					});
 					Ok(())
 				},
 			}

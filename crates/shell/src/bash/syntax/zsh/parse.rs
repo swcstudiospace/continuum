@@ -86,9 +86,13 @@ const fn is_dash(c: u8) -> bool {
 /// subscript token string.
 fn split_name(s: &[u8]) -> (Vec<u8>, Option<Vec<u8>>, usize) {
 	let mut p = 0;
-	while p < s.len() && !matches!(at(s, p), INBRACK | b'=' | b'+') {
+	omp_continuum::unfold(|| {
+		if p >= s.len() || matches!(at(s, p), INBRACK | b'=' | b'+') {
+			return Some(());
+		}
 		p += 1;
-	}
+		None
+	});
 	let name = plain(head(s, p));
 	if s.get(p) != Some(&INBRACK) {
 		return (name, None, p);
@@ -109,31 +113,43 @@ fn split_name(s: &[u8]) -> (Vec<u8>, Option<Vec<u8>>, usize) {
 pub(super) fn case_paren_pattern(s: &mut Vec<u8>) -> bool {
 	let mut i = 0;
 	let mut pct = 0;
-	while i < s.len() {
+	omp_continuum::unfold(|| {
+		if i >= s.len() {
+			return Some(());
+		}
 		if at(s, i) == INPAR {
 			pct += 1;
 		}
 		if pct == 0 {
-			break;
+			return Some(());
 		}
 		if pct == 1 {
 			if matches!(at(s, i), BAR | INPAR) {
-				while i + 1 < s.len() && iblank(at(s, i + 1)) {
+				omp_continuum::unfold(|| {
+					if !(i + 1 < s.len() && iblank(at(s, i + 1))) {
+						return Some(());
+					}
 					s.remove(i + 1);
-				}
+					None
+				});
 			}
 			if matches!(at(s, i), BAR | OUTPAR) {
-				while i >= 1 && iblank(at(s, i - 1)) && (i < 2 || at(s, i - 2) != META) {
+				omp_continuum::unfold(|| {
+					if !(i >= 1 && iblank(at(s, i - 1)) && (i < 2 || at(s, i - 2) != META)) {
+						return Some(());
+					}
 					s.remove(i - 1);
 					i -= 1;
-				}
+					None
+				});
 			}
 		}
 		if at(s, i) == OUTPAR {
 			pct -= 1;
 		}
 		i += 1;
-	}
+		None
+	});
 	if i < s.len() || pct != 0 || i == 0 {
 		return false;
 	}
@@ -193,10 +209,10 @@ fn array_elem(t: &mut Tree, s: &[u8], span: Span) -> Id<shape::Elem> {
 /// The elements of an array value from its token strings, as one run.
 fn elems_run(t: &mut Tree, words: &[Tw]) -> Run<shape::Elem> {
 	let mark = t.open();
-	for (s, sp) in words {
+	IntoIterator::into_iter(words).for_each(|(s, sp)| {
 		let e = array_elem(t, s, *sp);
 		t.kid(mark, e);
-	}
+	});
 	t.close_run(mark)
 }
 
@@ -231,9 +247,13 @@ impl Ctx<'_> {
 
 	/// Skips `SEPER` tokens.
 	fn skip_seps(&mut self) {
-		while self.lx.tok == T::Seper {
+		omp_continuum::unfold(|| {
+			if !(self.lx.tok == T::Seper) {
+				return Some(());
+			}
 			self.zshlex();
-		}
+			None
+		});
 	}
 
 	/// The separator a list item ends with, if the token is one.
@@ -290,18 +310,24 @@ impl Ctx<'_> {
 	/// zsh `par_event` (its tail recursion as a loop).
 	fn par_event(&mut self, endtok: T, items: Mark<shape::Item>) -> bool {
 		let mut first = true;
-		loop {
-			while self.lx.tok == T::Seper {
+		omp_continuum::unfold(|| {
+			if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+				if !(self.lx.tok == T::Seper) {
+					return Some(std::ops::ControlFlow::Continue(()));
+				}
 				if self.ps.isnewlin > 0 && endtok == T::Endinput {
-					return !first && !self.errflag;
+					return Some(std::ops::ControlFlow::Break(!first && !self.errflag));
 				}
 				self.zshlex();
+				None
+			}) {
+				return Some(value);
 			}
 			if self.lx.tok == T::Endinput {
-				return !first && !self.errflag;
+				return Some(!first && !self.errflag);
 			}
 			if self.lx.tok == endtok {
-				return true;
+				return Some(true);
 			}
 			if first && endtok == T::Endinput {
 				self.ev_line = self.lx.toklineno;
@@ -334,14 +360,15 @@ impl Ctx<'_> {
 				self.lx.tok = T::Lexerr;
 				if self.errflag {
 					self.yyerror(false);
-					return false;
+					return Some(false);
 				}
 				self.yyerror(true);
 				self.errflag = true;
-				return false;
+				return Some(false);
 			}
 			first = false;
-		}
+			None
+		})
 	}
 
 	/// zsh `par_list`: `{ SEPER } [ sublist [ { SEPER | AMPER | AMPERBANG }
@@ -357,27 +384,29 @@ impl Ctx<'_> {
 
 	fn par_list_items(&mut self) -> Id<shape::List> {
 		let items = self.t.open();
-		loop {
+		omp_continuum::unfold(|| {
 			self.skip_seps();
 			let Some(and_or) = self.par_sublist() else {
-				break;
+				return Some(());
 			};
 			if let Some(sep) = self.item_sep() {
 				let item = self.t.item(and_or, sep);
 				self.t.kid(items, item);
 				self.ps.incmdpos = true;
-				loop {
+				omp_continuum::unfold(|| {
 					self.zshlex();
 					if self.lx.tok != T::Seper {
-						break;
+						return Some(());
 					}
-				}
+					None
+				});
 			} else {
 				let item = self.t.item(and_or, Sep::None);
 				self.t.kid(items, item);
-				break;
+				return Some(());
 			}
-		}
+			None
+		});
 		self.t.list_at(items)
 	}
 
@@ -400,7 +429,10 @@ impl Ctx<'_> {
 		self.t.kid(pipelines, first);
 		// zsh recurses with each `&&`/`||` on the cmdstack until it returns.
 		let mut pushed = 0usize;
-		while matches!(self.lx.tok, T::Dbar | T::Damper) {
+		omp_continuum::unfold(|| {
+			if !(matches!(self.lx.tok, T::Dbar | T::Damper)) {
+				return Some(());
+			}
 			let (op, cs) = if self.lx.tok == T::Dbar {
 				(AndOrOp::Or, CS_CMDOR)
 			} else {
@@ -415,12 +447,13 @@ impl Ctx<'_> {
 					self.t.set_connector(p, op);
 					self.t.kid(pipelines, p);
 				},
-				None => break,
+				None => return Some(()),
 			}
-		}
-		for _ in 0..pushed {
+			None
+		});
+		(0..pushed).for_each(|_| {
 			self.cmdpop();
-		}
+		});
 		Some(self.t.and_or_at(Span::new(lo, self.lx.last_hi), pipelines))
 	}
 
@@ -476,13 +509,13 @@ impl Ctx<'_> {
 		let stages = self.t.open();
 		// zsh recurses with each `|`/`|&` on the cmdstack until it returns.
 		let mut pushed = 0usize;
-		loop {
+		match omp_continuum::unfold(|| {
 			let Some(c) = self.par_cmd(false) else {
 				if self.t.opened_len(stages) == 0 {
-					return None;
+					return Some(std::ops::ControlFlow::Break(None));
 				}
 				self.lx.tok = T::Lexerr;
-				break;
+				return Some(std::ops::ControlFlow::Continue(()));
 			};
 			if matches!(self.lx.tok, T::Bar | T::Baramp) {
 				let pipe_stderr = self.lx.tok == T::Baramp;
@@ -495,20 +528,23 @@ impl Ctx<'_> {
 				pushed += 1;
 				self.zshlex();
 				self.skip_seps();
-				continue;
+				return None;
 			}
 			if self.t.opened_len(stages) == 0
 				&& let Cmd::Timed(tp) = c
 			{
-				return Some(Pline::Timed(tp));
+				return Some(std::ops::ControlFlow::Break(Some(Pline::Timed(tp))));
 			}
 			let cmd = self.stage_command(c);
 			self.t.kid(stages, cmd);
-			break;
+			Some(std::ops::ControlFlow::Continue(()))
+		}) {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
 		}
-		for _ in 0..pushed {
+		(0..pushed).for_each(|_| {
 			self.cmdpop();
-		}
+		});
 		Some(Pline::Stages(stages))
 	}
 
@@ -522,11 +558,15 @@ impl Ctx<'_> {
 
 	/// Redirections following a command.
 	fn trailing_redirs(&mut self, redirs: &mut Vec<Id<shape::Redir>>) {
-		while self.lx.tok.is_redirop() {
+		omp_continuum::unfold(|| {
+			if !(self.lx.tok.is_redirop()) {
+				return Some(());
+			}
 			if let Some(r) = self.par_redir(None) {
 				redirs.push(r);
 			}
-		}
+			None
+		});
 	}
 
 	/// zsh `par_cmd`: `{ redir } ( for | case | if | while | repeat | subsh
@@ -662,13 +702,17 @@ impl Ctx<'_> {
 		self.zshlex();
 		if self.lx.tok == T::Dinpar {
 			let mut exprs = Vec::with_capacity(3);
-			for want in [T::Dinpar, T::Dinpar, T::Doutpar] {
-				self.zshlex();
-				if self.lx.tok != want {
-					return self.yyerr();
-				}
-				let (src, span) = self.tw();
-				exprs.push(self.t.arith(span, &src, false));
+			if let std::ops::ControlFlow::Break(value) =
+				IntoIterator::into_iter([T::Dinpar, T::Dinpar, T::Doutpar]).try_for_each(|want| {
+					self.zshlex();
+					if self.lx.tok != want {
+						return std::ops::ControlFlow::Break(self.yyerr());
+					}
+					let (src, span) = self.tw();
+					exprs.push(self.t.arith(span, &src, false));
+					std::ops::ControlFlow::Continue(())
+				}) {
+				return value;
 			}
 			self.ps.infor = 0;
 			self.ps.incmdpos = true;
@@ -688,22 +732,30 @@ impl Ctx<'_> {
 		self.ps.incmdpos = true;
 		let ona = self.noaliases;
 		self.noaliases = true;
-		loop {
+		match omp_continuum::unfold(|| {
 			vars.push(plain(&self.lx.buf));
 			self.zshlex();
 			if self.lx.tok != T::String || self.lx.buf == b"in" || sel {
-				break;
+				return Some(std::ops::ControlFlow::Continue(()));
 			}
 			if !isident(&self.lx.buf, self.opt(Features::ZSH_WIDE_IDENT)) || self.errflag {
 				self.noaliases = ona;
-				return self.yyerr();
+				return Some(std::ops::ControlFlow::Break(self.yyerr()));
 			}
+			None
+		}) {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
 		}
 		self.noaliases = ona;
 		let posix_in = self.ps.isnewlin;
-		while self.ps.isnewlin != 0 {
+		omp_continuum::unfold(|| {
+			if self.ps.isnewlin == 0 {
+				return Some(());
+			}
 			self.zshlex();
-		}
+			None
+		});
 		let words = if self.lx.tok == T::String && self.lx.buf == b"in" {
 			self.ps.incmdpos = false;
 			self.zshlex();
@@ -765,10 +817,10 @@ impl Ctx<'_> {
 		self.noaliases = ona;
 		self.zshlex();
 		let arms = self.t.open();
-		loop {
+		match omp_continuum::unfold(|| {
 			self.skip_seps();
 			if self.lx.tok == T::Outbrace {
-				break;
+				return Some(std::ops::ControlFlow::Continue(()));
 			}
 			if self.lx.tok == T::Inpar {
 				self.zshlex();
@@ -778,10 +830,10 @@ impl Ctx<'_> {
 				(Vec::new(), Span::new(self.lx.lo, self.lx.lo))
 			} else {
 				if self.lx.tok != T::String {
-					return self.yyerr();
+					return Some(std::ops::ControlFlow::Break(self.yyerr()));
 				}
 				if self.lx.buf == b"esac" {
-					break;
+					return Some(std::ops::ControlFlow::Continue(()));
 				}
 				self.tw()
 			};
@@ -791,14 +843,14 @@ impl Ctx<'_> {
 			if !skip_lex {
 				self.zshlex();
 			}
-			loop {
+			match omp_continuum::unfold(|| {
 				if self.lx.tok == T::Outpar {
 					let w = self.t.zword(&core::mem::take(&mut s.0), s.1);
 					self.t.kid(patterns, w);
 					self.ps.incasepat = 0;
 					self.ps.incmdpos = true;
 					self.zshlex();
-					break;
+					return Some(std::ops::ControlFlow::Continue(()));
 				} else if self.lx.tok == T::Bar {
 					let w = self.t.zword(&core::mem::take(&mut s.0), s.1);
 					self.t.kid(patterns, w);
@@ -807,13 +859,13 @@ impl Ctx<'_> {
 				} else {
 					if self.t.opened_len(patterns) == 0 && s.0.first() == Some(&INPAR) {
 						if !case_paren_pattern(&mut s.0) {
-							return self.yyerr();
+							return Some(std::ops::ControlFlow::Break(self.yyerr()));
 						}
 						let w = self.t.zword(&core::mem::take(&mut s.0), s.1);
 						self.t.kid(patterns, w);
-						break;
+						return Some(std::ops::ControlFlow::Continue(()));
 					}
-					return self.yyerr();
+					return Some(std::ops::ControlFlow::Break(self.yyerr()));
 				}
 				self.zshlex();
 				s = match self.lx.tok {
@@ -823,8 +875,14 @@ impl Ctx<'_> {
 						t
 					},
 					T::Outpar | T::Bar => (Vec::new(), Span::new(self.lx.lo, self.lx.lo)),
-					_ => return self.yyerr(),
+					_ => return Some(std::ops::ControlFlow::Break(self.yyerr())),
 				};
+				None
+			}) {
+				std::ops::ControlFlow::Continue(value) => value,
+				std::ops::ControlFlow::Break(value) => {
+					return Some(std::ops::ControlFlow::Break(value));
+				},
 			}
 			self.ps.incasepat = 0;
 			let body = self.par_list();
@@ -836,14 +894,18 @@ impl Ctx<'_> {
 			let arm = self.t.case_arm_at(body, term, patterns);
 			self.t.kid(arms, arm);
 			if (self.lx.tok == T::Esac && !brflag) || (self.lx.tok == T::Outbrace && brflag) {
-				break;
+				return Some(std::ops::ControlFlow::Continue(()));
 			}
 			if !matches!(self.lx.tok, T::Dsemi | T::Semiamp | T::Semibar) {
-				return self.yyerr();
+				return Some(std::ops::ControlFlow::Break(self.yyerr()));
 			}
 			self.ps.incasepat = 1;
 			self.ps.incmdpos = false;
 			self.zshlex();
+			None
+		}) {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
 		}
 		self.ps.incmdpos = true;
 		self.ps.incasepat = 0;
@@ -856,32 +918,31 @@ impl Ctx<'_> {
 	fn par_if(&mut self) -> Option<Payload> {
 		let arms = self.t.open();
 		let mut usebrace = false;
-		let mut xtok;
 		// Each pass pushes `if`/`elif` (zsh pushes `elif` for `fi` and
-		// `else` too); every `break` leaves one entry for the pop after the
-		// loop.
-		loop {
-			xtok = self.lx.tok;
+		// `else` too); every break (`Ok`) leaves one entry for the pop after
+		// the repetition, and `Err` is the result of a failed parse.
+		let xtok = match omp_continuum::unfold(|| {
+			let mut xtok = self.lx.tok;
 			self.cmdpush(if xtok == T::If { CS_IF } else { CS_ELIF });
 			if xtok == T::Fi {
 				self.ps.incmdpos = false;
 				self.zshlex();
-				break;
+				return Some(Ok(xtok));
 			}
 			self.zshlex();
 			if xtok == T::Else {
-				break;
+				return Some(Ok(xtok));
 			}
 			self.skip_seps();
 			if !(xtok == T::If || xtok == T::Elif) {
 				self.cmdpop();
-				return self.yyerr();
+				return Some(Err(self.yyerr()));
 			}
 			let cond = self.par_list();
 			self.ps.incmdpos = true;
 			if self.lx.tok == T::Endinput {
 				self.cmdpop();
-				return self.yyerr();
+				return Some(Err(self.yyerr()));
 			}
 			self.skip_seps();
 			xtok = T::Fi;
@@ -908,19 +969,19 @@ impl Ctx<'_> {
 				let body = self.par_list();
 				if self.lx.tok != T::Outbrace {
 					self.cmdpop();
-					return self.yyerr();
+					return Some(Err(self.yyerr()));
 				}
 				self.t.kid(arms, cond);
 				self.t.kid(arms, body);
 				self.zshlex();
 				self.ps.incmdpos = true;
 				if self.lx.tok == T::Seper {
-					break;
+					return Some(Ok(xtok));
 				}
 				self.cmdpop();
 			} else if !self.opt(Features::ZSH_SHORT_LOOPS) {
 				self.cmdpop();
-				return self.yyerr();
+				return Some(Err(self.yyerr()));
 			} else {
 				self.cmdpop();
 				self.cmdpush(then);
@@ -928,9 +989,13 @@ impl Ctx<'_> {
 				self.t.kid(arms, cond);
 				self.t.kid(arms, body);
 				self.ps.incmdpos = true;
-				break;
+				return Some(Ok(xtok));
 			}
-		}
+			None
+		}) {
+			Ok(xtok) => xtok,
+			Err(failed) => return failed,
+		};
 		self.cmdpop();
 		let mut else_body = None;
 		if xtok == T::Else || self.lx.tok == T::Else {
@@ -1006,12 +1071,13 @@ impl Ctx<'_> {
 		self.zshlex();
 		if otok == T::Inbrace && self.lx.tok == T::String && self.lx.buf == b"always" {
 			self.ps.incmdpos = true;
-			loop {
+			omp_continuum::unfold(|| {
 				self.zshlex();
 				if self.lx.tok != T::Seper {
-					break;
+					return Some(());
 				}
-			}
+				None
+			});
 			if self.lx.tok != T::Inbrace {
 				return self.yyerr();
 			}
@@ -1084,14 +1150,18 @@ impl Ctx<'_> {
 			}
 		}
 		let mut names = Vec::new();
-		while self.lx.tok == T::String {
+		omp_continuum::unfold(|| {
+			if !(self.lx.tok == T::String) {
+				return Some(());
+			}
 			if matches!(self.lx.buf[..], [INBRACE | b'{']) {
 				self.lx.tok = T::Inbrace;
-				break;
+				return Some(());
 			}
 			names.push(plain(&self.lx.buf));
 			self.zshlex();
-		}
+			None
+		});
 		self.ps.incmdpos = true;
 		if self.lx.tok == T::Inoutpar {
 			self.zshlex();
@@ -1100,10 +1170,14 @@ impl Ctx<'_> {
 		let body = self.func_body(names.is_empty(), true)?;
 		if names.is_empty() {
 			let mut args = Vec::new();
-			while self.lx.tok == T::String {
+			omp_continuum::unfold(|| {
+				if !(self.lx.tok == T::String) {
+					return Some(());
+				}
 				args.push(self.tok_word());
 				self.zshlex();
-			}
+				None
+			});
 			return Some(Payload::AnonFunc(self.t.anon_func(body, &args, traced)));
 		}
 		let names: Vec<&[u8]> = names.iter().map(Vec::as_slice).collect();
@@ -1194,7 +1268,7 @@ impl Ctx<'_> {
 		let mut argc = 0usize;
 		let mut sr = 0usize;
 		let mut typeset = false;
-		loop {
+		omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
 			match self.lx.tok {
 				T::Nocorrect => {},
 				T::Envstring => {
@@ -1228,64 +1302,83 @@ impl Ctx<'_> {
 						redirs.push(r);
 						nr += 1;
 					}
-					continue;
+					return Some(std::ops::ControlFlow::Continue(()));
 				},
-				_ => break,
+				_ => return Some(std::ops::ControlFlow::Break(())),
 			}
 			self.zshlex();
 			if hasalias.is_none() {
 				hasalias = self.input_hasalias();
 			}
-		}
+			Some(std::ops::ControlFlow::Continue(()))
+		})?;
 		if matches!(self.lx.tok, T::Amper | T::Amperbang) {
 			return self.yyerr();
 		}
 		let mut func = None;
-		loop {
-			match self.lx.tok {
-				T::String | T::Typeset => {
-					let mut redir_var = false;
-					self.ps.incmdpos = false;
-					if self.lx.tok == T::Typeset {
-						self.ps.intypeset = true;
-						typeset = true;
-					}
-					let b = &self.lx.buf;
-					if !self.opt(Features::ZSH_IGNORE_BRACES)
-						&& b.len() > 2
-						&& at(b, 0) == INBRACE
-						&& b.last() == Some(&OUTBRACE)
-						&& ident_end(b, 1, self.opt(Features::ZSH_WIDE_IDENT)) >= b.len() - 1
-					{
-						let idstring = plain(span(b, 1, b.len() - 1));
-						let text = b.clone();
-						let toksave = self.tok_word();
-						redir_var = true;
-						self.zshlex();
-						if hasalias.is_none() {
-							hasalias = self.input_hasalias();
+		match omp_continuum::try_unfold(
+			|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+				match self.lx.tok {
+					T::String | T::Typeset => {
+						let mut redir_var = false;
+						self.ps.incmdpos = false;
+						if self.lx.tok == T::Typeset {
+							self.ps.intypeset = true;
+							typeset = true;
 						}
-						if self.lx.tok.is_redirop() && self.lx.tokfd == -1 {
-							if let Some(r) = self.par_redir(Some(idstring)) {
-								redirs.push(r);
+						let b = &self.lx.buf;
+						if !self.opt(Features::ZSH_IGNORE_BRACES)
+							&& b.len() > 2
+							&& at(b, 0) == INBRACE
+							&& b.last() == Some(&OUTBRACE)
+							&& ident_end(b, 1, self.opt(Features::ZSH_WIDE_IDENT)) >= b.len() - 1
+						{
+							let idstring = plain(span(b, 1, b.len() - 1));
+							let text = b.clone();
+							let toksave = self.tok_word();
+							redir_var = true;
+							self.zshlex();
+							if hasalias.is_none() {
+								hasalias = self.input_hasalias();
 							}
-							sr += 1;
-						} else {
+							if self.lx.tok.is_redirop() && self.lx.tokfd == -1 {
+								if let Some(r) = self.par_redir(Some(idstring)) {
+									redirs.push(r);
+								}
+								sr += 1;
+							} else {
+								if postassigns > 0 {
+									postassigns += 1;
+								} else {
+									argc += 1;
+								}
+								words.push(toksave);
+								texts.push(text);
+							}
+						}
+						if !redir_var {
 							if postassigns > 0 {
 								postassigns += 1;
 							} else {
 								argc += 1;
 							}
-							words.push(toksave);
-							texts.push(text);
+							texts.push(self.lx.buf.clone());
+							let w = self.tok_word();
+							words.push(w);
+							self.zshlex();
+							if hasalias.is_none() {
+								hasalias = self.input_hasalias();
+							}
 						}
-					}
-					if !redir_var {
-						if postassigns > 0 {
-							postassigns += 1;
-						} else {
-							argc += 1;
+					},
+					t if t.is_redirop() => {
+						if let Some(r) = self.par_redir(None) {
+							redirs.push(r);
 						}
+						sr += 1;
+					},
+					T::Envstring => {
+						postassigns += 1;
 						texts.push(self.lx.buf.clone());
 						let w = self.tok_word();
 						words.push(w);
@@ -1293,97 +1386,97 @@ impl Ctx<'_> {
 						if hasalias.is_none() {
 							hasalias = self.input_hasalias();
 						}
-					}
-				},
-				t if t.is_redirop() => {
-					if let Some(r) = self.par_redir(None) {
-						redirs.push(r);
-					}
-					sr += 1;
-				},
-				T::Envstring => {
-					postassigns += 1;
-					texts.push(self.lx.buf.clone());
-					let w = self.tok_word();
-					words.push(w);
-					self.zshlex();
-					if hasalias.is_none() {
-						hasalias = self.input_hasalias();
-					}
-				},
-				T::Envarray => {
-					postassigns += 1;
-					let lo = self.lx.lo;
-					let mut head = self.lx.buf.clone();
-					head.push(b'=');
-					self.cmdpush(CS_ARRAY);
-					self.ps.intypeset = false;
-					self.zshlex();
-					let words_n = self.par_nl_wordlist_tw();
-					self.cmdpop();
-					self.ps.intypeset = true;
-					if self.lx.tok != T::Outpar {
-						return self.yyerr();
-					}
-					let headp = self.t.text_part(TextPk::Zsh, &head);
-					let elems = elems_run(&mut self.t, &words_n);
-					let compound = self.t.compound_part(elems);
-					let w = self.t.word(Span::new(lo, self.lx.hi), &[headp, compound]);
-					words.push(w);
-					texts.push(Vec::new());
-					self.zshlex();
-				},
-				T::Inoutpar => {
-					if !self.opt(Features::ZSH_MULTI_FUNC_DEF) && argc > 1 {
-						return self.yyerr();
-					}
-					if assignments || postassigns > 0 {
-						return self.yyerr();
-					}
-					if let Some(a) = &hasalias
-						&& !self.opt(Features::ZSH_ALIAS_FUNC_DEF)
-						&& argc > 0
-						&& self.input_hasalias().as_ref() != Some(a)
-					{
-						let mut msg = b"defining function based on alias `".to_vec();
-						msg.extend_from_slice(a);
-						msg.push(b'\'');
-						self.zwarn(msg);
-						return self.yyerr();
-					}
-					self.ps.incmdpos = true;
-					self.cmdpush(CS_FUNCDEF);
-					self.zshlex();
-					self.skip_seps();
-					let anon = argc == 0;
-					let body = self.func_body(anon, false);
-					self.cmdpop();
-					let body = body?;
-					if anon {
-						let mut args = Vec::new();
-						while self.lx.tok == T::String || self.lx.tok.is_redirop() {
-							if self.lx.tok == T::String {
-								args.push(self.tok_word());
-								self.zshlex();
-							} else if let Some(r) = self.par_redir(None) {
-								redirs.push(r);
+					},
+					T::Envarray => {
+						postassigns += 1;
+						let lo = self.lx.lo;
+						let mut head = self.lx.buf.clone();
+						head.push(b'=');
+						self.cmdpush(CS_ARRAY);
+						self.ps.intypeset = false;
+						self.zshlex();
+						let words_n = self.par_nl_wordlist_tw();
+						self.cmdpop();
+						self.ps.intypeset = true;
+						if self.lx.tok != T::Outpar {
+							return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+								self.yyerr(),
+							)));
+						}
+						let headp = self.t.text_part(TextPk::Zsh, &head);
+						let elems = elems_run(&mut self.t, &words_n);
+						let compound = self.t.compound_part(elems);
+						let w = self.t.word(Span::new(lo, self.lx.hi), &[headp, compound]);
+						words.push(w);
+						texts.push(Vec::new());
+						self.zshlex();
+					},
+					T::Inoutpar => {
+						if !self.opt(Features::ZSH_MULTI_FUNC_DEF) && argc > 1 {
+							return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+								self.yyerr(),
+							)));
+						}
+						if assignments || postassigns > 0 {
+							return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+								self.yyerr(),
+							)));
+						}
+						if let Some(a) = &hasalias
+							&& !self.opt(Features::ZSH_ALIAS_FUNC_DEF)
+							&& argc > 0
+							&& self.input_hasalias().as_ref() != Some(a)
+						{
+							let mut msg = b"defining function based on alias `".to_vec();
+							msg.extend_from_slice(a);
+							msg.push(b'\'');
+							self.zwarn(msg);
+							return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+								self.yyerr(),
+							)));
+						}
+						self.ps.incmdpos = true;
+						self.cmdpush(CS_FUNCDEF);
+						self.zshlex();
+						self.skip_seps();
+						let anon = argc == 0;
+						let body = self.func_body(anon, false);
+						self.cmdpop();
+						let body = body?;
+						if anon {
+							let mut args = Vec::new();
+							omp_continuum::unfold(|| {
+								if !(self.lx.tok == T::String || self.lx.tok.is_redirop()) {
+									return Some(());
+								}
+								if self.lx.tok == T::String {
+									args.push(self.tok_word());
+									self.zshlex();
+								} else if let Some(r) = self.par_redir(None) {
+									redirs.push(r);
+								}
+								None
+							});
+							func = Some(Payload::AnonFunc(self.t.anon_func(body, &args, false)));
+						} else {
+							let names: Vec<Vec<u8>> = texts.iter().map(|t| plain(t)).collect();
+							let mut refs: Vec<&[u8]> = names.iter().map(Vec::as_slice).collect();
+							if refs.is_empty() {
+								refs.push(b"");
 							}
+							func = Some(Payload::FuncDef(self.t.funcdef(&refs, false, false, body)));
 						}
-						func = Some(Payload::AnonFunc(self.t.anon_func(body, &args, false)));
-					} else {
-						let names: Vec<Vec<u8>> = texts.iter().map(|t| plain(t)).collect();
-						let mut refs: Vec<&[u8]> = names.iter().map(Vec::as_slice).collect();
-						if refs.is_empty() {
-							refs.push(b"");
-						}
-						func = Some(Payload::FuncDef(self.t.funcdef(&refs, false, false, body)));
-					}
-					isnull = false;
-					break;
-				},
-				_ => break,
-			}
-			isnull = false;
+						isnull = false;
+						return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+					},
+					_ => return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
+				}
+				isnull = false;
+				Some(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
 		}
 		if isnull && sr + nr == 0 {
 			return None;
@@ -1461,36 +1554,48 @@ impl Ctx<'_> {
 	/// zsh `par_wordlist`: `{ STRING }`.
 	fn par_wordlist(&mut self) -> Mark<shape::Word> {
 		let words = self.t.open();
-		while self.lx.tok == T::String {
+		omp_continuum::unfold(|| {
+			if !(self.lx.tok == T::String) {
+				return Some(());
+			}
 			let w = self.tok_word();
 			self.t.kid(words, w);
 			self.zshlex();
-		}
+			None
+		});
 		words
 	}
 
 	/// zsh `par_nl_wordlist`: `{ STRING | SEPER }`.
 	fn par_nl_wordlist(&mut self) -> Mark<shape::Word> {
 		let words = self.t.open();
-		while matches!(self.lx.tok, T::String | T::Seper) {
+		omp_continuum::unfold(|| {
+			if !(matches!(self.lx.tok, T::String | T::Seper)) {
+				return Some(());
+			}
 			if self.lx.tok == T::String {
 				let w = self.tok_word();
 				self.t.kid(words, w);
 			}
 			self.zshlex();
-		}
+			None
+		});
 		words
 	}
 
 	/// [`Ctx::par_nl_wordlist`] as token strings with their spans.
 	fn par_nl_wordlist_tw(&mut self) -> Vec<Tw> {
 		let mut words = Vec::new();
-		while matches!(self.lx.tok, T::String | T::Seper) {
+		omp_continuum::unfold(|| {
+			if !(matches!(self.lx.tok, T::String | T::Seper)) {
+				return Some(());
+			}
 			if self.lx.tok == T::String {
 				words.push(self.tw());
 			}
 			self.zshlex();
-		}
+			None
+		});
 		words
 	}
 
@@ -1501,12 +1606,13 @@ impl Ctx<'_> {
 
 	/// `do condlex(); while (COND_SEP());`
 	fn cond_next(&mut self) {
-		loop {
+		omp_continuum::unfold(|| {
 			self.zshlex();
 			if !self.cond_sep() {
-				break;
+				return Some(());
 			}
-		}
+			None
+		});
 	}
 
 	/// zsh `COND_ERROR`: report, set the error flag, fail.
@@ -1521,14 +1627,22 @@ impl Ctx<'_> {
 	/// zsh `par_cond`: `cond_1 { SEPER } [ DBAR { SEPER } cond ]`.
 	fn par_cond(&mut self) -> Option<Id<shape::Cond>> {
 		let a = self.par_cond_1()?;
-		while self.cond_sep() {
+		omp_continuum::unfold(|| {
+			if !(self.cond_sep()) {
+				return Some(());
+			}
 			self.zshlex();
-		}
+			None
+		});
 		if self.lx.tok == T::Dbar {
 			self.zshlex();
-			while self.cond_sep() {
+			omp_continuum::unfold(|| {
+				if !(self.cond_sep()) {
+					return Some(());
+				}
 				self.zshlex();
-			}
+				None
+			});
 			let b = self.nested_cond(Self::par_cond)?;
 			return Some(self.t.cond(CondB::Or(a, b)));
 		}
@@ -1538,14 +1652,22 @@ impl Ctx<'_> {
 	/// zsh `par_cond_1`: `cond_2 { SEPER } [ DAMPER { SEPER } cond_1 ]`.
 	fn par_cond_1(&mut self) -> Option<Id<shape::Cond>> {
 		let a = self.par_cond_2()?;
-		while self.cond_sep() {
+		omp_continuum::unfold(|| {
+			if !(self.cond_sep()) {
+				return Some(());
+			}
 			self.zshlex();
-		}
+			None
+		});
 		if self.lx.tok == T::Damper {
 			self.zshlex();
-			while self.cond_sep() {
+			omp_continuum::unfold(|| {
+				if !(self.cond_sep()) {
+					return Some(());
+				}
 				self.zshlex();
-			}
+				None
+			});
 			let b = self.nested_cond(Self::par_cond_1)?;
 			return Some(self.t.cond(CondB::And(a, b)));
 		}
@@ -1569,9 +1691,13 @@ impl Ctx<'_> {
 	/// STRING | STRING STRING | STRING ( INANG | OUTANG ) STRING`.
 	#[allow(clippy::cognitive_complexity, reason = "a direct port of zsh's par_cond_2")]
 	fn par_cond_2(&mut self) -> Option<Id<shape::Cond>> {
-		while self.cond_sep() {
+		omp_continuum::unfold(|| {
+			if !(self.cond_sep()) {
+				return Some(());
+			}
 			self.zshlex();
-		}
+			None
+		});
 		if self.lx.tok == T::Bang {
 			self.zshlex();
 			let e = self.nested_cond(Self::par_cond_2)?;
@@ -1579,13 +1705,21 @@ impl Ctx<'_> {
 		}
 		if self.lx.tok == T::Inpar {
 			self.zshlex();
-			while self.cond_sep() {
+			omp_continuum::unfold(|| {
+				if !(self.cond_sep()) {
+					return Some(());
+				}
 				self.zshlex();
-			}
+				None
+			});
 			let r = self.nested_cond(Self::par_cond);
-			while self.cond_sep() {
+			omp_continuum::unfold(|| {
+				if !(self.cond_sep()) {
+					return Some(());
+				}
 				self.zshlex();
-			}
+				None
+			});
 			if self.lx.tok != T::Outpar {
 				return self.yyerr();
 			}
@@ -1608,9 +1742,13 @@ impl Ctx<'_> {
 		}
 		let s1 = s1.unwrap_or_default();
 		self.zshlex();
-		while self.cond_sep() {
+		omp_continuum::unfold(|| {
+			if !(self.cond_sep()) {
+				return Some(());
+			}
 			self.zshlex();
-		}
+			None
+		});
 		if matches!(self.lx.tok, T::Inang | T::Outang) {
 			let op: &[u8] = if self.lx.tok == T::Inang { b"<" } else { b">" };
 			self.cond_next();
@@ -1643,10 +1781,14 @@ impl Ctx<'_> {
 			self.cond_next();
 			if self.lx.tok == T::String {
 				let mut l = vec![s2, s3];
-				while self.lx.tok == T::String {
+				omp_continuum::unfold(|| {
+					if !(self.lx.tok == T::String) {
+						return Some(());
+					}
 					l.push(self.tw());
 					self.cond_next();
-				}
+					None
+				});
 				return self.par_cond_multi(s1, l);
 			}
 			return self.par_cond_triple(s1, s2, s3);
@@ -1710,10 +1852,10 @@ impl Ctx<'_> {
 	/// Put the gathered here-document bodies into their text nodes,
 	/// retiring the registrations.
 	pub(super) fn fill_docs(&mut self) {
-		for (node, seq) in self.doc_nodes.drain(..) {
+		self.doc_nodes.drain(..).for_each(|(node, seq)| {
 			if let Some(text) = self.docs.get(seq as usize) {
 				self.t.set_text(node, text);
 			}
-		}
+		});
 	}
 }

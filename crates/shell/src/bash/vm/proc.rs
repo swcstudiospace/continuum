@@ -612,7 +612,7 @@ impl JobTable {
 			None => (spec, false),
 		};
 		let mut found = JobLookup::None;
-		for job in self.list.iter().rev() {
+		if let std::ops::ControlFlow::Break(value) = self.list.iter().rev().try_for_each(|job| {
 			let hit = if substring {
 				crate::ascii::contains_ignore_case(&job.text, name)
 			} else {
@@ -620,10 +620,13 @@ impl JobTable {
 			};
 			if hit {
 				if found != JobLookup::None {
-					return JobLookup::Ambiguous;
+					return std::ops::ControlFlow::Break(JobLookup::Ambiguous);
 				}
 				found = JobLookup::Job(job.number);
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		found
 	}
@@ -1258,9 +1261,9 @@ impl Scratch {
 	/// state becomes the spare.
 	pub fn recycle(&mut self) {
 		let Self { logs, sub, exec, io, live, children, inline, spare_exec, spare_words: _ } = self;
-		for log in logs {
+		IntoIterator::into_iter(logs).for_each(|log| {
 			log.clear();
-		}
+		});
 		// Tested first: most ops leave both empty, and an assignment would
 		// run their drop glue (a call each) anyway.
 		if sub.is_some() {

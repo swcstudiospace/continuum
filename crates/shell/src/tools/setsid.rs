@@ -72,57 +72,75 @@ fn long(spelled: &str) -> Result<&'static str, String> {
 fn parse(argv: &[BString]) -> Parsed {
 	let (mut ctty, mut fork, mut wait) = (false, false, false);
 	let mut i = 1;
-	while let Some(arg) = argv.get(i) {
-		let arg = arg.to_str_lossy();
-		if arg == "--" {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match argv.get(i) {
+		Some(arg) => {
+			let arg = arg.to_str_lossy();
+			if arg == "--" {
+				i += 1;
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
+			let flags: Vec<&str> = if let Some(spelled) = arg.strip_prefix("--") {
+				let (spelled, inline) = match spelled.split_once('=') {
+					Some((name, _)) => (name, true),
+					None => (spelled, false),
+				};
+				let name = match long(spelled) {
+					Ok(name) => name,
+					Err(msg) => return Some(std::ops::ControlFlow::Break(Parsed::Fail(msg))),
+				};
+				if inline {
+					return Some(std::ops::ControlFlow::Break(Parsed::Fail(format!(
+						"setsid: option '--{name}' doesn't allow an argument\n{USAGE_HINT}"
+					))));
+				}
+				vec![name]
+			} else if arg.len() > 1 && arg.starts_with('-') {
+				let mut flags = Vec::new();
+				if let std::ops::ControlFlow::Break(value) = arg.chars().skip(1).try_for_each(|flag| {
+					flags.push(match flag {
+						'c' => "ctty",
+						'f' => "fork",
+						'w' => "wait",
+						'h' => "help",
+						'V' => "version",
+						other => {
+							return std::ops::ControlFlow::Break(Parsed::Fail(format!(
+								"setsid: invalid option -- '{other}'\n{USAGE_HINT}"
+							)));
+						},
+					});
+					std::ops::ControlFlow::Continue(())
+				}) {
+					return Some(std::ops::ControlFlow::Break(value));
+				}
+				flags
+			} else {
+				return Some(std::ops::ControlFlow::Continue(()));
+			};
+			if let std::ops::ControlFlow::Break(value) =
+				IntoIterator::into_iter(flags).try_for_each(|flag| {
+					match flag {
+						"ctty" => ctty = true,
+						"fork" => fork = true,
+						"wait" => wait = true,
+						"help" => return std::ops::ControlFlow::Break(Parsed::Print(HELP.to_owned())),
+						_ => {
+							return std::ops::ControlFlow::Break(Parsed::Print(format!(
+								"setsid (pi) {}\n",
+								env!("CARGO_PKG_VERSION")
+							)));
+						},
+					}
+					std::ops::ControlFlow::Continue(())
+				}) {
+				return Some(std::ops::ControlFlow::Break(value));
+			}
 			i += 1;
-			break;
-		}
-		let flags: Vec<&str> = if let Some(spelled) = arg.strip_prefix("--") {
-			let (spelled, inline) = match spelled.split_once('=') {
-				Some((name, _)) => (name, true),
-				None => (spelled, false),
-			};
-			let name = match long(spelled) {
-				Ok(name) => name,
-				Err(msg) => return Parsed::Fail(msg),
-			};
-			if inline {
-				return Parsed::Fail(format!(
-					"setsid: option '--{name}' doesn't allow an argument\n{USAGE_HINT}"
-				));
-			}
-			vec![name]
-		} else if arg.len() > 1 && arg.starts_with('-') {
-			let mut flags = Vec::new();
-			for flag in arg.chars().skip(1) {
-				flags.push(match flag {
-					'c' => "ctty",
-					'f' => "fork",
-					'w' => "wait",
-					'h' => "help",
-					'V' => "version",
-					other => {
-						return Parsed::Fail(format!(
-							"setsid: invalid option -- '{other}'\n{USAGE_HINT}"
-						));
-					},
-				});
-			}
-			flags
-		} else {
-			break;
-		};
-		for flag in flags {
-			match flag {
-				"ctty" => ctty = true,
-				"fork" => fork = true,
-				"wait" => wait = true,
-				"help" => return Parsed::Print(HELP.to_owned()),
-				_ => return Parsed::Print(format!("setsid (pi) {}\n", env!("CARGO_PKG_VERSION"))),
-			}
-		}
-		i += 1;
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	let command = argv.get(i..).unwrap_or_default();
 	if command.is_empty() {
