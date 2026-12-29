@@ -404,7 +404,13 @@ describe("ctx.sessionModes in the interactive TUI", () => {
 			});
 		});
 		await mode.handlePlanModeCommand();
-		await Bun.sleep(0);
+		// `mode_changed` is emitted without being awaited, so wait for both deliveries.
+		const delivered = async (budget: number): Promise<void> => {
+			if (events.length >= 2 || budget === 0) return;
+			await Bun.sleep(5);
+			return delivered(budget - 1);
+		};
+		await delivered(400);
 		// The chaining handler runs first, so the recorder may see the nested exit before the entry.
 		expect(events.map(event => `${event.previous.plan.status}->${event.state.plan.status}`).sort()).toEqual([
 			"active->inactive",
