@@ -169,14 +169,20 @@ fn children<'a>(
 	let mut index = parent.children.start;
 	let end = parent.children.end;
 	std::iter::from_fn(move || {
-		while index < end {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if index >= end {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			match &nodes[index] {
 				Node::Tag(tag) => {
 					index = tag.children.end;
-					return Some(tag);
+					return Some(std::ops::ControlFlow::Break(Some(tag)));
 				},
 				Node::Text(_) => index += 1,
 			}
+			None
+		}) {
+			return value;
 		}
 		None
 	})
@@ -190,13 +196,16 @@ fn text(nodes: &[Node], tag: &Element, omit: Option<&Element>) -> String {
 	let mut out = String::new();
 	let mut index = tag.children.start;
 	let mut space = false;
-	while index < tag.children.end {
+	omp_continuum::unfold(|| {
+		if index >= tag.children.end {
+			return Some(());
+		}
 		if let Some(omit) = omit.filter(|omit| index == omit.index()) {
 			index = omit.children.end;
-			continue;
+			return None;
 		}
 		if let Node::Text(text) = &nodes[index] {
-			for ch in text.chars() {
+			text.chars().for_each(|ch| {
 				if ch.is_whitespace() {
 					space = !out.is_empty();
 				} else {
@@ -206,10 +215,11 @@ fn text(nodes: &[Node], tag: &Element, omit: Option<&Element>) -> String {
 					}
 					out.push(ch);
 				}
-			}
+			});
 		}
 		index += 1;
-	}
+		None
+	});
 	out
 }
 

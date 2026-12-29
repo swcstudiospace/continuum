@@ -149,10 +149,10 @@ impl Target {
 
 fn path<'a>(parts: impl IntoIterator<Item = &'a str>) -> String {
 	let mut path = String::new();
-	for part in parts {
+	IntoIterator::into_iter(parts).for_each(|part| {
 		path.push('/');
 		path.push_str(part);
-	}
+	});
 	path
 }
 
@@ -160,16 +160,18 @@ fn open(url: &Url, _: &Context) -> Option<Action> {
 	let target = Target::from_url(url)?;
 	let mut query = form_urlencoded::Serializer::new(String::new());
 	let mut raw_json = false;
-	for (key, value) in form_urlencoded::parse(target.query.as_bytes()) {
-		if key == "raw_json" {
-			if !raw_json {
-				query.append_pair("raw_json", "1");
-				raw_json = true;
+	IntoIterator::into_iter(form_urlencoded::parse(target.query.as_bytes())).for_each(
+		|(key, value)| {
+			if key == "raw_json" {
+				if !raw_json {
+					query.append_pair("raw_json", "1");
+					raw_json = true;
+				}
+			} else {
+				query.append_pair(&key, &value);
 			}
-		} else {
-			query.append_pair(&key, &value);
-		}
-	}
+		},
+	);
 	if !raw_json {
 		query.append_pair("raw_json", "1");
 	}
@@ -393,9 +395,9 @@ struct Comments<'a> {
 impl<'a> Comments<'a> {
 	fn from_json(things: &'a [Value]) -> Self {
 		let mut comments = Self::default();
-		for item in things {
+		IntoIterator::into_iter(things).for_each(|item| {
 			let Some(data) = item.get("data") else {
-				continue;
+				return;
 			};
 			match str_of(item, "kind") {
 				Some("t1") => comments.visible.push(Comment::from_json(data, true)),
@@ -407,7 +409,7 @@ impl<'a> Comments<'a> {
 				},
 				_ => {},
 			}
-		}
+		});
 		comments
 	}
 }
@@ -509,7 +511,7 @@ fn write_thread_comments(md: &mut String, comments: &Comments<'_>, target: &Targ
 }
 
 fn write_comments(md: &mut String, comments: &Comments<'_>, width: usize, hidden_label: &str) {
-	for comment in &comments.visible {
+	IntoIterator::into_iter(&comments.visible).for_each(|comment| {
 		let _ = write!(
 			md,
 			"{:width$}- **u/{}**{}",
@@ -522,7 +524,7 @@ fn write_comments(md: &mut String, comments: &Comments<'_>, width: usize, hidden
 		indent(md, &comment.body, width + 2);
 		md.push('\n');
 		write_comments(md, &comment.replies, width + 2, "reply");
-	}
+	});
 	if comments.hidden > 0 {
 		let noun = match (comments.hidden == 1, hidden_label) {
 			(true, noun) => noun,
@@ -537,37 +539,39 @@ fn listing<'a>(target: &Target, mut entries: impl Iterator<Item = Entry<'a>>) ->
 	let first = entries.next()?;
 	let title = target.listing_title();
 	let mut md = format!("# {title}\n\n");
-	for (index, entry) in iter::once(first).chain(entries).enumerate() {
-		if index > 0 {
-			md.push('\n');
-		}
-		match entry {
-			Entry::Post(post) => {
-				let _ = write!(md, "- **{}**", post.title);
-				if !post.subreddit.is_empty() {
-					let _ = write!(md, " · r/{}", post.subreddit);
-				}
-				let _ = write!(md, " · u/{}", post.author);
-				post_meta(&mut md, &post);
-				let _ = write!(md, "\n  {}\n", post.permalink);
-			},
-			Entry::Comment(comment, link) => {
-				let _ = write!(md, "- Comment by **u/{}**", comment.author);
-				if !link.title.is_empty() {
-					let _ = write!(md, " on \"{}\"", link.title);
-				}
-				if !link.subreddit.is_empty() {
-					let _ = write!(md, " · r/{}", link.subreddit);
-				}
-				comment_meta(&mut md, &comment);
+	IntoIterator::into_iter(iter::once(first).chain(entries).enumerate()).for_each(
+		|(index, entry)| {
+			if index > 0 {
 				md.push('\n');
-				if !link.permalink.is_empty() {
-					let _ = writeln!(md, "  {}", link.permalink);
-				}
-				indent(&mut md, &comment.body, 2);
-			},
-		}
-	}
+			}
+			match entry {
+				Entry::Post(post) => {
+					let _ = write!(md, "- **{}**", post.title);
+					if !post.subreddit.is_empty() {
+						let _ = write!(md, " · r/{}", post.subreddit);
+					}
+					let _ = write!(md, " · u/{}", post.author);
+					post_meta(&mut md, &post);
+					let _ = write!(md, "\n  {}\n", post.permalink);
+				},
+				Entry::Comment(comment, link) => {
+					let _ = write!(md, "- Comment by **u/{}**", comment.author);
+					if !link.title.is_empty() {
+						let _ = write!(md, " on \"{}\"", link.title);
+					}
+					if !link.subreddit.is_empty() {
+						let _ = write!(md, " · r/{}", link.subreddit);
+					}
+					comment_meta(&mut md, &comment);
+					md.push('\n');
+					if !link.permalink.is_empty() {
+						let _ = writeln!(md, "  {}", link.permalink);
+					}
+					indent(&mut md, &comment.body, 2);
+				},
+			}
+		},
+	);
 	Some(Done::new(md, METHOD).title(title))
 }
 
@@ -596,13 +600,13 @@ fn comment_meta(md: &mut String, comment: &Comment<'_>) {
 }
 
 fn indent(md: &mut String, body: &str, width: usize) {
-	for line in body.trim().split_terminator('\n') {
+	body.trim().split_terminator('\n').for_each(|line| {
 		if line.is_empty() {
 			md.push('\n');
 		} else {
 			let _ = writeln!(md, "{:width$}{line}", "");
 		}
-	}
+	});
 }
 
 #[cfg(test)]

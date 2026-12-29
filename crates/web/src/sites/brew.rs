@@ -123,9 +123,9 @@ fn bullets(md: &mut String, heading: &str, items: &[&str]) {
 		return;
 	}
 	let _ = writeln!(md, "\n## {heading}\n");
-	for item in items {
+	IntoIterator::into_iter(items).for_each(|item| {
 		let _ = writeln!(md, "- {item}");
-	}
+	});
 }
 
 /// Sum of the last 30 days' install counts; `None` without analytics.

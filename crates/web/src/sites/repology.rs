@@ -130,7 +130,7 @@ fn summary(name: &str, packages: &[Value], page_url: &str) -> Done {
 	let mut licenses: Vec<String> = Vec::new();
 	let mut categories: Vec<&str> = Vec::new();
 
-	for package in packages {
+	IntoIterator::into_iter(packages).for_each(|package| {
 		let status = str_of(package, "status").unwrap_or("");
 		if matches!(status, "newest" | "unique")
 			&& let Some(version) = str_of(package, "version")
@@ -147,12 +147,12 @@ fn summary(name: &str, packages: &[Value], page_url: &str) -> Done {
 				.map(str::to_owned)
 				.collect();
 		}
-		for category in strs_of(package, "categories") {
+		IntoIterator::into_iter(strs_of(package, "categories")).for_each(|category| {
 			if !categories.contains(&category) {
 				categories.push(category);
 			}
-		}
-	}
+		});
+	});
 	if newest_versions.is_empty()
 		&& let Some(version) = packages
 			.first()
@@ -181,7 +181,7 @@ fn summary(name: &str, packages: &[Value], page_url: &str) -> Done {
 	md.push('\n');
 
 	md.push_str("## Version Status Summary\n\n");
-	for status in STATUS_ORDER {
+	IntoIterator::into_iter(STATUS_ORDER).for_each(|status| {
 		let count = packages
 			.iter()
 			.filter(|package| str_of(package, "status") == Some(status))
@@ -189,7 +189,7 @@ fn summary(name: &str, packages: &[Value], page_url: &str) -> Done {
 		if count > 0 {
 			let _ = writeln!(md, "- {} **{status}**: {count} repos", indicator(status));
 		}
-	}
+	});
 	md.push('\n');
 
 	let mut sorted: Vec<&Value> = packages.iter().collect();
@@ -206,14 +206,14 @@ fn summary(name: &str, packages: &[Value], page_url: &str) -> Done {
 	md.push_str("|------------|---------|--------|\n");
 	let mut shown: Vec<String> = Vec::new();
 	let mut count = 0;
-	for package in sorted {
+	let _ = IntoIterator::into_iter(sorted).try_for_each(|package| {
 		let repo = str_of(package, "repo").unwrap_or("");
 		let key = match str_of(package, "subrepo") {
 			Some(subrepo) => format!("{repo}/{subrepo}"),
 			None => repo.to_owned(),
 		};
 		if shown.contains(&key) {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		shown.push(key);
 		let version = str_of(package, "origversion")
@@ -224,9 +224,10 @@ fn summary(name: &str, packages: &[Value], page_url: &str) -> Done {
 			writeln!(md, "| {} | `{version}` | {} {status} |", prettify_repo(repo), indicator(status));
 		count += 1;
 		if count >= SHOWN_REPOS {
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 	if packages.len() > SHOWN_REPOS {
 		let _ = write!(md, "\n[…{} repositories elided…]\n", packages.len() - SHOWN_REPOS);
 	}

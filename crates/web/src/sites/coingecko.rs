@@ -180,12 +180,12 @@ fn with_commas(text: &str) -> String {
 	let (integer, fraction) = text.split_once('.').unwrap_or((text, ""));
 	let digits: Vec<char> = integer.chars().collect();
 	let mut out = String::with_capacity(text.len() + digits.len() / 3);
-	for (index, digit) in digits.iter().enumerate() {
+	digits.iter().enumerate().for_each(|(index, digit)| {
 		if index > 0 && (digits.len() - index).is_multiple_of(3) {
 			out.push(',');
 		}
 		out.push(*digit);
-	}
+	});
 	if !fraction.is_empty() {
 		out.push('.');
 		out.push_str(fraction);
@@ -207,14 +207,12 @@ fn short_date(iso: &str) -> Option<String> {
 fn strip_tags(html: &str) -> String {
 	let mut out = String::with_capacity(html.len());
 	let mut in_tag = false;
-	for ch in html.chars() {
-		match ch {
-			'<' => in_tag = true,
-			'>' => in_tag = false,
-			_ if !in_tag => out.push(ch),
-			_ => {},
-		}
-	}
+	html.chars().for_each(|ch| match ch {
+		'<' => in_tag = true,
+		'>' => in_tag = false,
+		_ if !in_tag => out.push(ch),
+		_ => {},
+	});
 	out
 }
 

@@ -132,30 +132,35 @@ fn select_folded_spans(
 	let mut visible = total_lines.saturating_sub(folded_line_total);
 	let mut queue: VecDeque<usize> = forest.roots.iter().copied().collect();
 
-	while let Some(idx) = queue.pop_front() {
-		if visible >= unfold_until {
-			break;
-		}
-		if !folded.contains(&idx) {
-			continue;
-		}
-		let node = &nodes[idx];
-		let child_line_total: u32 = node.children.iter().map(|&c| nodes[c].span.lines()).sum();
-		// Unfolding swaps the parent's span for its children's, so the visible
-		// gain is the difference between them. `saturating_sub` keeps the math
-		// honest if children somehow over-cover (they shouldn't by construction).
-		let revealed = node.span.lines().saturating_sub(child_line_total);
-		let new_visible = visible.saturating_add(revealed);
-		if new_visible > unfold_limit {
-			continue;
-		}
-		folded.remove(&idx);
-		for &c in &node.children {
-			folded.insert(c);
-			queue.push_back(c);
-		}
-		visible = new_visible;
-	}
+	omp_continuum::unfold(|| match queue.pop_front() {
+		Some(idx) => {
+			if visible >= unfold_until {
+				return Some(());
+			}
+			if !folded.contains(&idx) {
+				return None;
+			}
+			let node = &nodes[idx];
+			let child_line_total: u32 = node.children.iter().map(|&c| nodes[c].span.lines()).sum();
+			// Unfolding swaps the parent's span for its children's, so the visible
+			// gain is the difference between them. `saturating_sub` keeps the math
+			// honest if children somehow over-cover (they shouldn't by
+			// construction).
+			let revealed = node.span.lines().saturating_sub(child_line_total);
+			let new_visible = visible.saturating_add(revealed);
+			if new_visible > unfold_limit {
+				return None;
+			}
+			folded.remove(&idx);
+			IntoIterator::into_iter(&node.children).for_each(|&c| {
+				folded.insert(c);
+				queue.push_back(c);
+			});
+			visible = new_visible;
+			None
+		},
+		_ => Some(()),
+	});
 
 	folded.into_iter().map(|i| nodes[i].span).collect()
 }
@@ -306,9 +311,9 @@ fn collect_elidable_tree(
 	let mut run_first: Option<Node<'_>> = None;
 	let mut run_last: Option<Node<'_>> = None;
 	let mut run_count: u32 = 0;
-	for index in 0..child_count {
+	(0..child_count).for_each(|index| {
 		let Some(child) = node.child(index) else {
-			continue;
+			return;
 		};
 		if is_groupable_kind(language, child.kind()) {
 			if run_first.is_none() {
@@ -329,10 +334,10 @@ fn collect_elidable_tree(
 			run_last = None;
 			run_count = 0;
 		}
-	}
+	});
 	flush_groupable_run(run_first, run_last, run_count, min_body_lines, forest, current_parent);
 
-	for index in 0..child_count {
+	(0..child_count).for_each(|index| {
 		if let Some(child) = node.child(index) {
 			collect_elidable_tree(
 				child,
@@ -343,7 +348,7 @@ fn collect_elidable_tree(
 				forest,
 			);
 		}
-	}
+	});
 }
 
 fn flush_groupable_run(
@@ -844,21 +849,21 @@ fn normalize_spans(mut spans: Vec<LineSpan>, total_lines: u32) -> Vec<LineSpan> 
 	if total_lines == 0 {
 		return Vec::new();
 	}
-	for span in &mut spans {
+	IntoIterator::into_iter(&mut spans).for_each(|span| {
 		span.end = span.end.min(total_lines);
-	}
+	});
 	spans.retain(|span| span.start <= span.end && span.start <= total_lines);
 	spans.sort_by_key(|span| (span.start, span.end));
 	let mut merged: Vec<LineSpan> = Vec::new();
-	for span in spans {
+	IntoIterator::into_iter(spans).for_each(|span| {
 		if let Some(last) = merged.last_mut()
 			&& span.start <= last.end.saturating_add(1)
 		{
 			last.end = last.end.max(span.end);
-			continue;
+			return;
 		}
 		merged.push(span);
-	}
+	});
 	merged
 }
 
@@ -870,7 +875,7 @@ fn build_segments(source: &str, total_lines: u32, spans: &[LineSpan]) -> Vec<Sum
 	let mut segments = Vec::with_capacity(spans.len().saturating_mul(2).saturating_add(1));
 	let mut cursor = 1;
 
-	for span in spans {
+	IntoIterator::into_iter(spans).for_each(|span| {
 		debug_assert!(cursor <= span.start && span.start <= span.end && span.end <= total_lines);
 
 		if cursor < span.start {
@@ -891,7 +896,7 @@ fn build_segments(source: &str, total_lines: u32, spans: &[LineSpan]) -> Vec<Sum
 		});
 
 		cursor = span.end.saturating_add(1);
-	}
+	});
 
 	if cursor <= total_lines {
 		segments.push(SummarySegment {

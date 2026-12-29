@@ -461,11 +461,11 @@ pub fn clone_candidates(preferred: Option<BackendKind>) -> Vec<BackendKind> {
 	{
 		candidates.push(kind);
 	}
-	for &kind in auto_order() {
+	IntoIterator::into_iter(auto_order()).for_each(|&kind| {
 		if Some(kind) != preferred && kind.clones_tree() && backend(kind).probe().available {
 			candidates.push(kind);
 		}
-	}
+	});
 	candidates
 }
 
@@ -494,9 +494,9 @@ pub fn resolve(preferred: Option<BackendKind>) -> Resolution {
 		}
 	}
 
-	for candidate in auto_order() {
+	IntoIterator::into_iter(auto_order()).for_each(|candidate| {
 		if Some(*candidate) == preferred {
-			continue;
+			return;
 		}
 		let probe = backend(*candidate).probe();
 		if probe.available {
@@ -504,7 +504,7 @@ pub fn resolve(preferred: Option<BackendKind>) -> Resolution {
 		} else if reason.is_none() {
 			reason = probe.reason;
 		}
-	}
+	});
 
 	if candidates.is_empty() {
 		candidates.push(BackendKind::Rcopy);

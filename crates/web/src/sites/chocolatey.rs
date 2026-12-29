@@ -122,24 +122,27 @@ fn xml_field(xml: &str, field: &str) -> Option<String> {
 	let open = format!("<d:{field}");
 	let close = format!("</d:{field}>");
 	let mut search = 0;
-	while let Some(offset) = crate::find_ignore_ascii_case(&xml[search..], &open) {
-		let after_open = search + offset + open.len();
-		search = after_open;
-		let Some(tag_end) = xml[after_open..].find('>') else {
-			continue;
-		};
-		let start = after_open + tag_end + 1;
-		let Some(end) = crate::find_ignore_ascii_case(&xml[start..], &close) else {
-			continue;
-		};
-		if let Some(value) = xml
-			.get(start..start + end)
-			.map(str::trim)
-			.filter(|value| !value.is_empty())
-		{
-			return Some(value.to_owned());
-		}
-		search = start;
+	if let std::ops::ControlFlow::Break(value) =
+		omp_continuum::unfold(|| match crate::find_ignore_ascii_case(&xml[search..], &open) {
+			Some(offset) => {
+				let after_open = search + offset + open.len();
+				search = after_open;
+				let tag_end = xml[after_open..].find('>')?;
+				let start = after_open + tag_end + 1;
+				let end = crate::find_ignore_ascii_case(&xml[start..], &close)?;
+				if let Some(value) = xml
+					.get(start..start + end)
+					.map(str::trim)
+					.filter(|value| !value.is_empty())
+				{
+					return Some(std::ops::ControlFlow::Break(Some(value.to_owned())));
+				}
+				search = start;
+				None
+			},
+			_ => Some(std::ops::ControlFlow::Continue(())),
+		}) {
+		return value;
 	}
 	None
 }
@@ -171,15 +174,16 @@ fn markdown(package: &Package, name: &str) -> String {
 	}
 	md.push('\n');
 
-	for (label, value) in [
+	IntoIterator::into_iter([
 		("Project URL", &package.project_url),
 		("Source", &package.source_url),
 		("License", &package.license_url),
-	] {
+	])
+	.for_each(|(label, value)| {
 		if let Some(value) = value.as_deref() {
 			let _ = writeln!(md, "**{label}:** {value}");
 		}
-	}
+	});
 	if let Some(tags) = package.tags.as_deref() {
 		let tags: Vec<&str> = tags.split_whitespace().collect();
 		if !tags.is_empty() {
@@ -205,7 +209,7 @@ fn markdown(package: &Package, name: &str) -> String {
 		.collect();
 	if !dependencies.is_empty() {
 		md.push_str("\n## Dependencies\n\n");
-		for dependency in dependencies {
+		IntoIterator::into_iter(dependencies).for_each(|dependency| {
 			let mut parts = dependency.split(':');
 			let id = parts.next().unwrap_or_default();
 			match parts.next() {
@@ -216,7 +220,7 @@ fn markdown(package: &Package, name: &str) -> String {
 					let _ = writeln!(md, "- {id}");
 				},
 			}
-		}
+		});
 	}
 
 	let _ = write!(md, "\n---\n**Install:** `choco install {name}`\n");

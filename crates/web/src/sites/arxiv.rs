@@ -88,7 +88,7 @@ fn parse_atom(xml: &str) -> Option<Atom> {
 	let mut entry_level = 0usize;
 	let mut capture: Option<(Field, usize, String)> = None;
 	let mut atom = Atom::default();
-	loop {
+	omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<_>> {
 		match reader.read_event().ok()? {
 			Event::Start(tag) => {
 				level += 1;
@@ -148,7 +148,7 @@ fn parse_atom(xml: &str) -> Option<Atom> {
 					}
 				}
 				if level == entry_level {
-					break;
+					return Some(std::ops::ControlFlow::Break(()));
 				}
 				level = level.checked_sub(1)?;
 			},
@@ -177,10 +177,11 @@ fn parse_atom(xml: &str) -> Option<Atom> {
 					}
 				}
 			},
-			Event::Eof => break,
+			Event::Eof => return Some(std::ops::ControlFlow::Break(())),
 			_ => {},
 		}
-	}
+		Some(std::ops::ControlFlow::Continue(()))
+	})?;
 	atom.entry_seen()
 }
 

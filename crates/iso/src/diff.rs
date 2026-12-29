@@ -42,16 +42,16 @@ impl Diff {
 	/// and copy them out-of-band if you need their contents.
 	pub fn unified_text(&self) -> String {
 		let mut out = String::new();
-		for file in &self.files {
-			let Some(diff) = &file.diff else { continue };
+		IntoIterator::into_iter(&self.files).for_each(|file| {
+			let Some(diff) = &file.diff else { return };
 			if diff.is_empty() {
-				continue;
+				return;
 			}
 			if !out.is_empty() && !out.ends_with('\n') {
 				out.push('\n');
 			}
 			out.push_str(diff);
-		}
+		});
 		out
 	}
 }
@@ -109,7 +109,7 @@ async fn git_diff(merged: &Path) -> IsoResult<Diff> {
 	])
 	.await?;
 
-	let mut files = parse_git_diff(&tracked);
+	let files = parse_git_diff(&tracked);
 
 	let mut untracked_paths: Vec<&[u8]> = untracked_list
 		.split(|b| *b == 0)
@@ -117,9 +117,19 @@ async fn git_diff(merged: &Path) -> IsoResult<Diff> {
 		.collect();
 	untracked_paths.sort_unstable();
 
-	for path_bytes in untracked_paths {
-		let path_str = std::str::from_utf8(path_bytes)
-			.map_err(|err| IsoError::other(format!("untracked path is not valid UTF-8: {err}")))?;
+	let state = (untracked_paths.into_iter(), files);
+	let mut files = omp_continuum::drive(state, |(mut paths, mut files)| async move {
+		let Some(path_bytes) = paths.next() else {
+			return std::ops::ControlFlow::Break(Ok::<_, IsoError>(files));
+		};
+		let path_str = match std::str::from_utf8(path_bytes) {
+			Ok(path_str) => path_str,
+			Err(err) => {
+				return std::ops::ControlFlow::Break(Err(IsoError::other(format!(
+					"untracked path is not valid UTF-8: {err}"
+				))));
+			},
+		};
 		let one = git_run_allow_exit1(merged, &[
 			"-c",
 			"core.quotepath=off",
@@ -129,9 +139,14 @@ async fn git_diff(merged: &Path) -> IsoResult<Diff> {
 			git_null_path(),
 			path_str,
 		])
-		.await?;
-		files.extend(parse_git_diff(&one));
-	}
+		.await;
+		match one {
+			Ok(one) => files.extend(parse_git_diff(&one)),
+			Err(err) => return std::ops::ControlFlow::Break(Err(err)),
+		}
+		std::ops::ControlFlow::Continue((paths, files))
+	})
+	.await?;
 
 	files.sort_by(|a, b| a.path.cmp(&b.path));
 	Ok(Diff { files })
@@ -224,7 +239,7 @@ fn parse_git_diff(blob: &[u8]) -> Vec<FileChange> {
 		*binary = false;
 	};
 
-	for line in iter {
+	IntoIterator::into_iter(iter).for_each(|line| {
 		if let Some(rest) = line.strip_prefix("diff --git ") {
 			flush(&mut buf, &mut header_path, &mut header_kind, &mut header_binary, &mut out);
 			let trimmed = rest.trim_end_matches('\n');
@@ -233,7 +248,7 @@ fn parse_git_diff(blob: &[u8]) -> Vec<FileChange> {
 				header_path = Some(PathBuf::from(path));
 			}
 			buf.push_str(line);
-			continue;
+			return;
 		}
 		if header_path.is_some() {
 			if line.starts_with("new file mode ") {
@@ -245,7 +260,7 @@ fn parse_git_diff(blob: &[u8]) -> Vec<FileChange> {
 			}
 			buf.push_str(line);
 		}
-	}
+	});
 	flush(&mut buf, &mut header_path, &mut header_kind, &mut header_binary, &mut out);
 	out
 }
@@ -266,22 +281,24 @@ fn walk_diff_blocking(lower: &Path, merged: &Path) -> IsoResult<Diff> {
 
 	let mut files: Vec<FileChange> = Vec::new();
 
-	for (rel, m_meta) in &merged_index {
+	IntoIterator::into_iter(&merged_index).try_for_each(|(rel, m_meta)| -> IsoResult<()> {
 		match lower_index.get(rel) {
 			None => files.extend(plain_change(merged, rel, ChangeKind::Added, None)?),
 			Some(l_meta) => {
 				if metas_equal(l_meta, m_meta) {
-					continue;
+					return Ok(());
 				}
 				files.extend(plain_change(merged, rel, ChangeKind::Modified, Some(lower))?);
 			},
 		}
-	}
-	for rel in lower_index.keys() {
+		Ok(())
+	})?;
+	lower_index.keys().try_for_each(|rel| -> IsoResult<()> {
 		if !merged_index.contains_key(rel) {
 			files.extend(plain_change(lower, rel, ChangeKind::Removed, None)?);
 		}
-	}
+		Ok(())
+	})?;
 
 	files.sort_by(|a, b| a.path.cmp(&b.path));
 	Ok(Diff { files })
@@ -321,7 +338,7 @@ fn index_tree(root: &Path) -> IsoResult<BTreeMap<PathBuf, Metadata>> {
 fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<PathBuf, Metadata>) -> IsoResult<()> {
 	let entries = std::fs::read_dir(dir)
 		.map_err(|err| IsoError::other(format!("read_dir {}: {err}", dir.display())))?;
-	for entry in entries {
+	IntoIterator::into_iter(entries).try_for_each(|entry| -> IsoResult<()> {
 		let entry =
 			entry.map_err(|err| IsoError::other(format!("dir entry in {}: {err}", dir.display())))?;
 		let path = entry.path();
@@ -331,15 +348,16 @@ fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<PathBuf, Metadata>) -> IsoRe
 		if meta.is_symlink() {
 			let rel = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
 			out.insert(rel, meta);
-			continue;
+			return Ok(());
 		}
 		if meta.is_dir() {
 			walk(root, &path, out)?;
-			continue;
+			return Ok(());
 		}
 		let rel = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
 		out.insert(rel, meta);
-	}
+		Ok(())
+	})?;
 	Ok(())
 }
 
@@ -471,27 +489,27 @@ fn push_unified_body(out: &mut String, old: &str, new: &str, from_label: &str, t
 		return;
 	}
 	let _ = writeln!(out, "--- {from_label}\n+++ {to_label}");
-	for hunk in hunks {
+	IntoIterator::into_iter(hunks).for_each(|hunk| {
 		let _ = write!(out, "@@ -");
 		push_hunk_range(out, hunk.old_start, hunk.old_lines);
 		out.push_str(" +");
 		push_hunk_range(out, hunk.new_start, hunk.new_lines);
 		out.push_str(" @@\n");
-		for row in hunk.lines {
+		IntoIterator::into_iter(hunk.lines).for_each(|row| {
 			let (sign, text) = match row {
 				HunkLine::Context(text) => (' ', text),
 				HunkLine::Removed(text) => ('-', text),
 				HunkLine::Added(text) => ('+', text),
 				HunkLine::NoNewlineAtEof => {
 					out.push_str("\\ No newline at end of file\n");
-					continue;
+					return;
 				},
 			};
 			out.push(sign);
 			out.push_str(text);
 			out.push('\n');
-		}
-	}
+		});
+	});
 }
 
 /// Unified ranges omit a count of one; empty sides name the preceding line.

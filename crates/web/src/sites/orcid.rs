@@ -101,21 +101,21 @@ fn record_markdown(orcid: &str, record: &Value, title: &str) -> String {
 	if !employments.is_empty() {
 		has_affiliations = true;
 		md.push_str("### Employment\n\n");
-		for summary in &employments {
+		IntoIterator::into_iter(&employments).for_each(|summary| {
 			if let Some(line) = affiliation(summary) {
 				let _ = writeln!(md, "- {line}");
 			}
-		}
+		});
 		md.push('\n');
 	}
 	if !educations.is_empty() {
 		has_affiliations = true;
 		md.push_str("### Education\n\n");
-		for summary in &educations {
+		IntoIterator::into_iter(&educations).for_each(|summary| {
 			if let Some(line) = affiliation(summary) {
 				let _ = writeln!(md, "- {line}");
 			}
-		}
+		});
 		md.push('\n');
 	}
 	if !has_affiliations {
@@ -126,9 +126,9 @@ fn record_markdown(orcid: &str, record: &Value, title: &str) -> String {
 	if works.is_empty() {
 		md.push_str("No works available.\n");
 	} else {
-		for title in &works {
+		IntoIterator::into_iter(&works).for_each(|title| {
 			let _ = writeln!(md, "- {title}");
-		}
+		});
 	}
 	md
 }
@@ -139,13 +139,13 @@ fn affiliations<'a>(activities: Option<&'a Value>, container: &str, key: &str) -
 		return Vec::new();
 	};
 	let mut summaries: Vec<&Value> = arr_of(container, key).iter().collect();
-	for group in arr_of(container, "affiliation-group") {
-		for summary in arr_of(group, "summaries") {
+	IntoIterator::into_iter(arr_of(container, "affiliation-group")).for_each(|group| {
+		IntoIterator::into_iter(arr_of(group, "summaries")).for_each(|summary| {
 			if let Some(entry) = summary.get(key) {
 				summaries.push(entry);
 			}
-		}
-	}
+		});
+	});
 	summaries
 }
 
@@ -221,23 +221,31 @@ fn work_titles(activities: Option<&Value>) -> Vec<String> {
 		return Vec::new();
 	};
 	let mut titles: Vec<String> = Vec::new();
-	for group in groups {
-		for summary in arr_of(group, "work-summary") {
+	if IntoIterator::into_iter(groups).try_for_each(|group| {
+		if IntoIterator::into_iter(arr_of(group, "work-summary")).try_for_each(|summary| {
 			let Some(title) = summary
 				.get("title")
 				.and_then(|title| title.get("title"))
 				.and_then(|title| str_of(title, "value"))
 			else {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			};
 			if titles.iter().any(|existing| existing.as_str() == title) {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
 			titles.push(title.to_owned());
 			if titles.len() >= MAX_WORKS {
-				return titles;
+				return std::ops::ControlFlow::Break(());
 			}
+			std::ops::ControlFlow::Continue(())
+		}) == std::ops::ControlFlow::Break(())
+		{
+			return std::ops::ControlFlow::Break(());
 		}
+		std::ops::ControlFlow::Continue(())
+	}) == std::ops::ControlFlow::Break(())
+	{
+		return titles;
 	}
 	titles
 }

@@ -138,9 +138,9 @@ impl MemFs {
 	/// directory, and an async facade over it.
 	pub fn with_files(files: &[(&str, &str)]) -> (Arc<Self>, Fs) {
 		let mem = Arc::new(Self::default());
-		for &(path, contents) in files {
+		IntoIterator::into_iter(files).for_each(|&(path, contents)| {
 			mem.add_file(path, contents.as_bytes());
-		}
+		});
 		let provider: Arc<dyn FileSystem> = mem.clone();
 		(mem, Fs::new(provider))
 	}

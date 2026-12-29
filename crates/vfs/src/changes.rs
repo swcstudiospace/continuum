@@ -129,16 +129,20 @@ pub fn canonical_host_path(path: &Path) -> io::Result<PathBuf> {
 /// Resolve afresh: a symlinked directory may have been replaced since the
 /// previous touch.
 pub fn change_path(path: &Path) -> PathBuf {
-	for dir in path.ancestors().skip(1) {
-		let existing = if dir.as_os_str().is_empty() {
-			Path::new(".")
-		} else {
-			dir
-		};
-		if let Ok(mut real) = canonical_host_path(existing) {
-			real.extend(path.strip_prefix(dir).expect("ancestor").components());
-			return real;
-		}
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(path.ancestors().skip(1))
+		.try_for_each(|dir| {
+			let existing = if dir.as_os_str().is_empty() {
+				Path::new(".")
+			} else {
+				dir
+			};
+			if let Ok(mut real) = canonical_host_path(existing) {
+				real.extend(path.strip_prefix(dir).expect("ancestor").components());
+				return std::ops::ControlFlow::Break(real);
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	path.components().collect()
 }
@@ -241,11 +245,15 @@ impl State {
 			return false;
 		};
 		let mut buf = [0; BINARY_SNIFF_BYTES];
-		for chunk in expected.chunks(buf.len()) {
-			let buf = &mut buf[..chunk.len()];
-			if file.read_exact(buf).is_err() || buf != chunk {
-				return false;
-			}
+		if let std::ops::ControlFlow::Break(value) =
+			expected.chunks(buf.len()).try_for_each(|chunk| {
+				let buf = &mut buf[..chunk.len()];
+				if file.read_exact(buf).is_err() || buf != chunk {
+					return std::ops::ControlFlow::Break(false);
+				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+			return value;
 		}
 		matches!(file.read(&mut buf[..1]), Ok(0))
 	}
@@ -290,28 +298,32 @@ fn files_below(dir: &Path, sink: &dyn ChangeSink, mut visit: impl FnMut(PathBuf)
 		}
 	};
 	open(dir, &mut pending);
-	while let Some(entries) = pending.last_mut() {
-		let Some(entry) = entries.next() else {
-			pending.pop();
-			continue;
-		};
-		let Ok(entry) = entry else {
-			continue;
-		};
-		let Ok(kind) = entry.file_type() else {
-			continue;
-		};
-		let path = entry.path();
-		if kind.is_dir() {
-			open(&path, &mut pending);
-		} else if kind.is_file()
-			&& sink.resolve_path(&path).is_some_and(|p| p == path)
-			&& sink.wants(&path)
-			&& !visit(path)
-		{
-			return;
-		}
-	}
+	let _ = omp_continuum::unfold(|| match pending.last_mut() {
+		Some(entries) => {
+			let Some(entry) = entries.next() else {
+				pending.pop();
+				return None;
+			};
+			let Ok(entry) = entry else {
+				return None;
+			};
+			let Ok(kind) = entry.file_type() else {
+				return None;
+			};
+			let path = entry.path();
+			if kind.is_dir() {
+				open(&path, &mut pending);
+			} else if kind.is_file()
+				&& sink.resolve_path(&path).is_some_and(|p| p == path)
+				&& sink.wants(&path)
+				&& !visit(path)
+			{
+				return Some(std::ops::ControlFlow::Break(()));
+			}
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	});
 }
 
 struct Snapshot {
@@ -349,12 +361,14 @@ impl Touched {
 		if self.cached == 0 {
 			return;
 		}
-		for (candidate, &i) in self
-			.seen
-			.range::<Path, _>((Bound::Included(path), Bound::Unbounded))
-		{
+		let _ = IntoIterator::into_iter(
+			self
+				.seen
+				.range::<Path, _>((Bound::Included(path), Bound::Unbounded)),
+		)
+		.try_for_each(|(candidate, &i)| {
 			if !candidate.starts_with(path) {
-				break;
+				return std::ops::ControlFlow::Break(());
 			}
 			let snapshot = &mut self.paths[i];
 			snapshot.disk_touched = true;
@@ -362,7 +376,8 @@ impl Touched {
 				self.bytes -= after.size();
 				self.cached -= 1;
 			}
-		}
+			std::ops::ControlFlow::Continue(())
+		});
 	}
 
 	/// A directory first touched while absent accounts for its entire final
@@ -542,7 +557,7 @@ impl ChangeScope {
 		let mut slots = MAX_SCOPE_FILES - paths.len();
 		// Cap the retained postimages as well as the pre-write baselines.
 		let mut bytes = MAX_SCOPE_BYTES;
-		for Snapshot { path, before, after, .. } in paths {
+		IntoIterator::into_iter(paths).for_each(|Snapshot { path, before, after, .. }| {
 			if matches!(before, State::Opaque | State::Directory)
 				|| self
 					.sink
@@ -550,11 +565,11 @@ impl ChangeScope {
 					.is_none_or(|p| p != path.as_ref())
 				|| !self.accepts(&path, &std::fs::symlink_metadata(&path))
 			{
-				continue;
+				return;
 			}
 			let after = match after {
 				Some(after) if after.size() <= bytes && after.matches_disk(&path) => after,
-				Some(_) => continue,
+				Some(_) => return,
 				None => State::of(&path, bytes),
 			};
 			match (before, after) {
@@ -580,7 +595,7 @@ impl ChangeScope {
 					self.report(path.to_path_buf(), before.into_content(), after.into_content());
 				},
 			}
-		}
+		});
 	}
 }
 
@@ -695,13 +710,21 @@ impl TouchSplice<'_> {
 					// the already validated postimage.
 					let continuation = |pos: usize| after.get(pos).is_some_and(|b| b & 0xc0 == 0x80);
 					let mut start = self.prefix;
-					while continuation(start) {
+					omp_continuum::unfold(|| {
+						if !(continuation(start)) {
+							return Some(());
+						}
 						start -= 1;
-					}
+						None
+					});
 					let mut stop = end;
-					while continuation(stop) {
+					omp_continuum::unfold(|| {
+						if !(continuation(stop)) {
+							return Some(());
+						}
 						stop += 1;
-					}
+						None
+					});
 					let left = &left[start..];
 					let right = &after[end..stop];
 					if !valid_utf8_join(left, old, right) {
@@ -722,27 +745,40 @@ fn valid_utf8_join(left: &[u8], mid: &[u8], right: &[u8]) -> bool {
 	let mut partial = [0; 4];
 	let mut n = left.len();
 	partial[..n].copy_from_slice(left);
-	for mut chunk in [mid, right] {
-		while n != 0
-			&& let Some((&byte, rest)) = chunk.split_first()
-		{
-			partial[n] = byte;
-			n += 1;
-			match str::from_utf8(&partial[..n]) {
-				Ok(_) => n = 0,
-				Err(err) if err.error_len().is_some() => return false,
-				Err(_) => {},
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter([mid, right]).try_for_each(|mut chunk| {
+			if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+				if n != 0
+					&& let Some((&byte, rest)) = chunk.split_first()
+				{
+					partial[n] = byte;
+					n += 1;
+					match str::from_utf8(&partial[..n]) {
+						Ok(_) => n = 0,
+						Err(err) if err.error_len().is_some() => {
+							return Some(std::ops::ControlFlow::Break(false));
+						},
+						Err(_) => {},
+					}
+					chunk = rest;
+					None
+				} else {
+					Some(std::ops::ControlFlow::Continue(()))
+				}
+			}) {
+				return std::ops::ControlFlow::Break(value);
 			}
-			chunk = rest;
-		}
-		if let Err(err) = str::from_utf8(chunk) {
-			if err.error_len().is_some() {
-				return false;
+			if let Err(err) = str::from_utf8(chunk) {
+				if err.error_len().is_some() {
+					return std::ops::ControlFlow::Break(false);
+				}
+				let tail = &chunk[err.valid_up_to()..];
+				n = tail.len();
+				partial[..n].copy_from_slice(tail);
 			}
-			let tail = &chunk[err.valid_up_to()..];
-			n = tail.len();
-			partial[..n].copy_from_slice(tail);
-		}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	n == 0
 }
@@ -874,18 +910,28 @@ pub fn report_touch_changes(id: &str, records: &[u8]) -> bool {
 		return false;
 	}
 	let mut rest = records;
-	while !rest.is_empty() {
-		if next_record(&mut rest).is_none() {
-			return false;
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if rest.is_empty() {
+			return Some(std::ops::ControlFlow::Continue(()));
 		}
+		if next_record(&mut rest).is_none() {
+			return Some(std::ops::ControlFlow::Break(false));
+		}
+		None
+	}) {
+		return value;
 	}
 	with_route(id, |collector| {
 		let mut touched = collector.scope.touched.lock();
 		let mut rest = records;
-		while !rest.is_empty() {
+		omp_continuum::unfold(|| {
+			if rest.is_empty() {
+				return Some(());
+			}
 			let (path, splice) = next_record(&mut rest).expect("validated Changes body");
 			touched.splice(path, splice, &*collector.scope.sink);
-		}
+			None
+		});
 	})
 	.is_some()
 }

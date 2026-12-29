@@ -42,7 +42,7 @@ impl TokenIndex {
 		let mut cont_ids = Vec::new();
 		let mut boundary_ids = Vec::new();
 		let mut sorted = Vec::new();
-		for id in 0..vocab as u32 {
+		(0..vocab as u32).for_each(|id| {
 			let text = is_text(id)
 				.then(|| std::str::from_utf8(tokens.get(id)).ok())
 				.flatten();
@@ -53,7 +53,7 @@ impl TokenIndex {
 			if text.is_some() {
 				sorted.push(id);
 			}
-		}
+		});
 		// Stable over ascending ids, so equal texts stay in id order.
 		sorted.sort_by(|&a, &b| tokens.get(a).cmp(tokens.get(b)));
 		Self { tokens, cont_ids, boundary_ids, sorted }
@@ -96,14 +96,14 @@ impl TokenIndex {
 	fn prefix_children(&self, r: &str) -> (Vec<u32>, Vec<u32>) {
 		let mut cand: Vec<u32> = self.proper_prefixes_of(r).collect();
 		let mut ends = Vec::new();
-		for id in self.starting_with(r) {
+		IntoIterator::into_iter(self.starting_with(r)).for_each(|id| {
 			let ext = &self.text(id)[r.len()..];
 			if ext.chars().next().is_some_and(|c| !is_word_char(c)) {
 				ends.push(id);
 			} else {
 				cand.push(id);
 			}
-		}
+		});
 		(cand, ends)
 	}
 }
@@ -229,15 +229,20 @@ pub fn complete_nbest(
 		}
 	};
 
-	while found.len() < n {
-		let Some(node) = heap.pop() else { break };
+	omp_continuum::try_unfold(|| -> anyhow::Result<std::ops::ControlFlow<_>> {
+		if found.len() >= n {
+			return Ok(std::ops::ControlFlow::Break(()));
+		}
+		let Some(node) = heap.pop() else {
+			return Ok(std::ops::ControlFlow::Break(()));
+		};
 		let logp = -node.cost;
 		if node.terminal {
 			add(&mut found, node.out, logp);
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		if expanded >= budget {
-			break;
+			return Ok(std::ops::ControlFlow::Break(()));
 		}
 		expanded += 1;
 		let row = rows.row(&node.path)?;
@@ -250,12 +255,12 @@ pub fn complete_nbest(
 			let kept: Vec<u32> = cand.iter().chain(&ends).copied().collect();
 			if kept.is_empty() {
 				mass -= node_mass;
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			mass = node_mass.mul_add(logsumexp(&row, &kept).exp_m1(), mass);
 			let mut ranked: Vec<(u32, f32)> = cand.iter().map(|&id| (id, row[id as usize])).collect();
 			ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
-			for &(id, lp) in ranked.iter().take(params.top_prefix) {
+			ranked.iter().take(params.top_prefix).for_each(|&(id, lp)| {
 				let text = index.text(id);
 				let mut path = node.path.clone();
 				path.push(id);
@@ -267,8 +272,8 @@ pub fn complete_nbest(
 					let (run, closed) = word_run(&text[r.len()..]);
 					push(&mut heap, cost, path, String::new(), run.to_owned(), closed);
 				}
-			}
-			continue;
+			});
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
 		if !node.out.is_empty() {
 			// "Stop here": the word ends before the next token.
@@ -283,31 +288,35 @@ pub fn complete_nbest(
 			);
 		}
 		if node.out.chars().count() >= params.max_chars {
-			continue;
+			return Ok(std::ops::ControlFlow::Continue(()));
 		}
-		for (id, lp) in top_k(&row, &index.cont_ids, params.top_free) {
-			let (run, closed) = word_run(index.text(id));
-			let mut path = node.path.clone();
-			path.push(id);
-			push(
-				&mut heap,
-				node.cost - f64::from(lp),
-				path,
-				String::new(),
-				format!("{}{run}", node.out),
-				closed,
-			);
-		}
-	}
+		IntoIterator::into_iter(top_k(&row, &index.cont_ids, params.top_free)).for_each(
+			|(id, lp)| {
+				let (run, closed) = word_run(index.text(id));
+				let mut path = node.path.clone();
+				path.push(id);
+				push(
+					&mut heap,
+					node.cost - f64::from(lp),
+					path,
+					String::new(),
+					format!("{}{run}", node.out),
+					closed,
+				);
+			},
+		);
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 	// Budget spent: top up with the best finished words already queued.
 	let mut finished: Vec<Node> = heap.into_iter().filter(|node| node.terminal).collect();
 	finished.sort_by(|a, b| b.cmp(a));
-	for node in finished {
+	let _ = IntoIterator::into_iter(finished).try_for_each(|node| {
 		if found.len() >= n {
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
 		add(&mut found, node.out, -node.cost);
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 	if mass <= 0.0 {
 		return Ok(Vec::new());
 	}
@@ -321,15 +330,15 @@ pub fn complete_nbest(
 /// The `k` highest `row[id]` over `ids`, best first.
 fn top_k(row: &[f32], ids: &[u32], k: usize) -> Vec<(u32, f32)> {
 	let mut best: Vec<(u32, f32)> = Vec::with_capacity(k + 1);
-	for &id in ids {
+	IntoIterator::into_iter(ids).for_each(|&id| {
 		let lp = row[id as usize];
 		if best.len() == k && best.last().is_some_and(|&(_, worst)| lp <= worst) {
-			continue;
+			return;
 		}
 		let at = best.partition_point(|&(_, other)| other >= lp);
 		best.insert(at, (id, lp));
 		best.truncate(k);
-	}
+	});
 	best
 }
 

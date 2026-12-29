@@ -92,9 +92,9 @@ impl GitRepo {
 		};
 		let mut text = first.text;
 		text.reserve_exact(rendered.as_slice().iter().map(|item| item.text.len()).sum());
-		for item in rendered {
+		IntoIterator::into_iter(rendered).for_each(|item| {
 			text.push_str(&item.text);
-		}
+		});
 		Ok(text)
 	}
 
@@ -293,11 +293,11 @@ impl GitRepo {
 			author.email,
 			author_time.format_or_unix(gix::date::time::format::DEFAULT)
 		);
-		for line in decoded.message.as_bstr().lines() {
+		decoded.message.as_bstr().lines().for_each(|line| {
 			text.push_str("    ");
 			text.push_str(&String::from_utf8_lossy(line));
 			text.push('\n');
-		}
+		});
 		text.push('\n');
 
 		let tree = commit
@@ -317,9 +317,10 @@ impl GitRepo {
 			None
 		};
 		let changes = tree_changes(&repo, parent_tree.as_ref(), Some(&tree), &[])?;
-		for rendered in render_changes(&repo, &changes, 3, false, None, None, false, true)? {
-			text.push_str(&rendered.text);
-		}
+		IntoIterator::into_iter(render_changes(&repo, &changes, 3, false, None, None, false, true)?)
+			.for_each(|rendered| {
+				text.push_str(&rendered.text);
+			});
 
 		let mut bytes = text.into_bytes();
 		let truncated = max_bytes.is_some_and(|limit| bytes.len() > limit);
@@ -431,7 +432,7 @@ fn tree_changes(
 	let mut pathspec = make_pathspec(repo, files, false)?;
 	let null = repo.object_hash().null();
 	let mut out = Vec::with_capacity(changes.len());
-	for change in changes {
+	IntoIterator::into_iter(changes).for_each(|change| {
 		use gix::object::tree::diff::ChangeDetached;
 		let item = match change {
 			ChangeDetached::Addition { location, entry_mode, id, .. } => FileChange {
@@ -482,7 +483,7 @@ fn tree_changes(
 				..
 			} => {
 				if copy {
-					continue;
+					return;
 				}
 				FileChange {
 					old_path:     path_string(source_location.as_ref()),
@@ -503,7 +504,7 @@ fn tree_changes(
 			.or(item.new_mode)
 			.is_some_and(|mode| mode.kind() == gix::objs::tree::EntryKind::Tree)
 		{
-			continue;
+			return;
 		}
 		if pathspec.as_mut().is_none_or(|spec| {
 			spec.is_included(item.old_path.as_bytes().as_bstr(), Some(false))
@@ -511,7 +512,7 @@ fn tree_changes(
 		}) {
 			out.push(item);
 		}
-	}
+	});
 	pair_gitlink_renames(&mut out);
 	sort_changes(&mut out);
 	Ok(out)
@@ -563,13 +564,13 @@ fn expand_sparse_index(
 	use gix::index::entry::{Flags, Mode, Stat};
 
 	let mut state = gix::index::State::new(repo.object_hash());
-	for entry in index.entries() {
+	IntoIterator::into_iter(index.entries()).try_for_each(|entry| -> Result<()> {
 		let path = entry.path(index);
 		if entry.mode == Mode::DIR {
 			let subtree = repo
 				.index_from_tree(&entry.id)
 				.map_err(|err| Error::backend("git diff --cached", err))?;
-			for leaf in subtree.entries() {
+			IntoIterator::into_iter(subtree.entries()).for_each(|leaf| {
 				let mut full_path = path.to_owned();
 				full_path.extend_from_slice(leaf.path(&subtree));
 				state.dangerously_push_entry(
@@ -579,11 +580,12 @@ fn expand_sparse_index(
 					leaf.mode,
 					full_path.as_ref(),
 				);
-			}
+			});
 		} else {
 			state.dangerously_push_entry(entry.stat, entry.id, entry.flags, entry.mode, path);
 		}
-	}
+		Ok(())
+	})?;
 	state.sort_entries();
 	Ok(gix::index::File::from_state(state, repo.index_path()))
 }
@@ -596,18 +598,21 @@ fn pair_gitlink_renames(changes: &mut Vec<FileChange>) {
 		mode.is_some_and(|mode| mode.kind() == gix::objs::tree::EntryKind::Commit)
 	};
 	let mut index = 0;
-	while index < changes.len() {
+	omp_continuum::unfold(|| {
+		if index >= changes.len() {
+			return Some(());
+		}
 		let deletion = &changes[index];
 		if !(deletion.new_mode.is_none() && is_gitlink(deletion.old_mode)) {
 			index += 1;
-			continue;
+			return None;
 		}
 		let old_id = deletion.old_id;
 		let Some(addition) = changes.iter().position(|change| {
 			change.old_mode.is_none() && is_gitlink(change.new_mode) && change.new_id == old_id
 		}) else {
 			index += 1;
-			continue;
+			return None;
 		};
 		let added = changes.swap_remove(addition);
 		// `swap_remove` may have moved the deletion into `addition`'s slot.
@@ -622,7 +627,8 @@ fn pair_gitlink_renames(changes: &mut Vec<FileChange>) {
 		deletion.new_mode = added.new_mode;
 		deletion.similarity = Some(100);
 		index = 0;
-	}
+		None
+	});
 }
 
 fn base_worktree_changes(
@@ -633,10 +639,10 @@ fn base_worktree_changes(
 	let staged = index_changes(repo, base_tree, files)?;
 	let worktree = worktree_changes(repo, files)?;
 	let mut combined = std::collections::BTreeMap::new();
-	for change in staged {
+	IntoIterator::into_iter(staged).for_each(|change| {
 		combined.insert(change.new_path.clone(), change);
-	}
-	for change in worktree {
+	});
+	IntoIterator::into_iter(worktree).for_each(|change| {
 		if let Some(previous) = combined.get_mut(&change.old_path) {
 			previous.new_id = change.new_id;
 			previous.new_mode = change.new_mode;
@@ -645,7 +651,7 @@ fn base_worktree_changes(
 		} else {
 			combined.insert(change.new_path.clone(), change);
 		}
-	}
+	});
 	let mut out = combined
 		.into_values()
 		.filter(|change| change.old_id != change.new_id || change.old_mode != change.new_mode)
@@ -732,20 +738,21 @@ fn worktree_changes(repo: &gix::Repository, files: &[String]) -> Result<Vec<File
 		.into_index_worktree_iter(patterns)
 		.map_err(|err| Error::backend("git diff", err))?;
 	let mut pending = Vec::new();
-	for item in &mut iter {
+	IntoIterator::into_iter(&mut iter).try_for_each(|item| -> Result<()> {
 		let item = item.map_err(|err| Error::backend("git diff", err))?;
 		if let gix::status::index_worktree::Item::Modification { entry, rela_path, status, .. } = item
 		{
 			pending.push((entry, rela_path, status));
 		}
-	}
+		Ok(())
+	})?;
 
 	let (mut filter, filter_index) = repo
 		.filter_pipeline(None)
 		.map_err(|err| Error::backend("git diff filter", err))?;
 	let null = repo.object_hash().null();
 	let mut out = Vec::with_capacity(pending.len());
-	for (entry, path, status) in pending {
+	IntoIterator::into_iter(pending).try_for_each(|(entry, path, status)| -> Result<()> {
 		use gix::status::plumbing::index_as_worktree::{Change, EntryStatus};
 		let mut old_id = entry.id;
 		let mut old_mode = index_mode(entry.mode)?;
@@ -775,10 +782,10 @@ fn worktree_changes(repo: &gix::Repository, files: &[String]) -> Result<Vec<File
 			},
 			EntryStatus::Conflict { .. }
 			| EntryStatus::NeedsUpdate(_)
-			| EntryStatus::Change(Change::SubmoduleModification(_)) => continue,
+			| EntryStatus::Change(Change::SubmoduleModification(_)) => return Ok(()),
 		}
 		if new_mode.is_some() && old_id == new_id && old_mode == new_mode {
-			continue;
+			return Ok(());
 		}
 		let path = path_string(path.as_ref());
 		out.push(FileChange {
@@ -791,7 +798,8 @@ fn worktree_changes(repo: &gix::Repository, files: &[String]) -> Result<Vec<File
 			similarity: None,
 			worktree_new: true,
 		});
-	}
+		Ok(())
+	})?;
 	sort_changes(&mut out);
 	Ok(out)
 }
@@ -861,33 +869,32 @@ fn parse_numstat_count(raw: &str) -> Option<u32> {
 fn parse_numstat_z(stdout: &str) -> Vec<NumstatEntry> {
 	let mut entries = Vec::new();
 	let mut parts = stdout.split('\0');
-	while let Some(record) = parts.next() {
-		if record.is_empty() {
-			continue;
-		}
-		let Some((added_str, rest)) = record.split_once('\t') else {
-			continue;
-		};
-		let Some((removed_str, path_part)) = rest.split_once('\t') else {
-			continue;
-		};
-		let path = if path_part.is_empty() {
-			// Rename/copy under `-z` emits `<added>\t<removed>\t\0<old>\0<new>\0`.
-			let _old = parts.next();
-			let Some(new_path) = parts.next().filter(|p| !p.is_empty()) else {
-				continue;
+	omp_continuum::unfold(|| match parts.next() {
+		Some(record) => {
+			if record.is_empty() {
+				return None;
+			}
+			let (added_str, rest) = record.split_once('\t')?;
+			let (removed_str, path_part) = rest.split_once('\t')?;
+			let path = if path_part.is_empty() {
+				// Rename/copy under `-z` emits
+				// `<added>\t<removed>\t\0<old>\0<new>\0`.
+				let _old = parts.next();
+				let new_path = parts.next().filter(|p| !p.is_empty())?;
+				new_path.to_owned()
+			} else {
+				path_part.to_owned()
 			};
-			new_path.to_owned()
-		} else {
-			path_part.to_owned()
-		};
-		entries.push(NumstatEntry {
-			path,
-			added: parse_numstat_count(added_str),
-			removed: parse_numstat_count(removed_str),
-			skipped: false,
-		});
-	}
+			entries.push(NumstatEntry {
+				path,
+				added: parse_numstat_count(added_str),
+				removed: parse_numstat_count(removed_str),
+				skipped: false,
+			});
+			None
+		},
+		_ => Some(()),
+	});
 	entries
 }
 
@@ -914,55 +921,70 @@ fn render_changes(
 		.map_err(|err| Error::backend("git diff", err))?;
 	let mut out = Vec::with_capacity(changes.len());
 	let mut total = 0usize;
-	for change in changes {
-		if let Some(input_limit) = max_input_bytes {
-			let input_bytes = change_input_bytes(repo, change);
-			if skip_large_files {
-				if input_bytes > input_limit {
-					let mut text = String::new();
-					push_diff_header(&mut text, &change.old_path, &change.new_path);
-					let limit_label =
-						if input_limit >= 1024 * 1024 && input_limit.is_multiple_of(1024 * 1024) {
-							format!("{} MiB", input_limit / (1024 * 1024))
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		IntoIterator::into_iter(changes),
+		|change| -> Result<std::ops::ControlFlow<_>> {
+			if let Some(input_limit) = max_input_bytes {
+				let input_bytes = change_input_bytes(repo, change);
+				if skip_large_files {
+					if input_bytes > input_limit {
+						let mut text = String::new();
+						push_diff_header(&mut text, &change.old_path, &change.new_path);
+						let limit_label =
+							if input_limit >= 1024 * 1024 && input_limit.is_multiple_of(1024 * 1024) {
+								format!("{} MiB", input_limit / (1024 * 1024))
+							} else {
+								format!("{input_limit} B")
+							};
+						let display_path = if change.new_path.bytes().any(|b| b < 0x20 || b == 0x7f) {
+							format!("\"{}\"", change.new_path.escape_default())
 						} else {
-							format!("{input_limit} B")
+							change.new_path.clone()
 						};
-					let display_path = if change.new_path.bytes().any(|b| b < 0x20 || b == 0x7f) {
-						format!("\"{}\"", change.new_path.escape_default())
-					} else {
-						change.new_path.clone()
-					};
-					let _ = writeln!(
-						text,
-						"File {display_path} exceeds input diff limit ({limit_label}); skipped"
-					);
-					total += text.len();
-					if let Some(limit) = max_bytes
-						&& total > limit
-					{
-						return Err(Error::OutputTooLarge { operation: "diffText", limit });
+						let _ = writeln!(
+							text,
+							"File {display_path} exceeds input diff limit ({limit_label}); skipped"
+						);
+						total += text.len();
+						if let Some(limit) = max_bytes
+							&& total > limit
+						{
+							return Ok(std::ops::ControlFlow::Break(Err(Error::OutputTooLarge {
+								operation: "diffText",
+								limit,
+							})));
+						}
+						let text = if keep_text { text } else { String::new() };
+						out.push(Rendered { text, added: None, removed: None, skipped: true });
+						return Ok(std::ops::ControlFlow::Continue(()));
 					}
-					let text = if keep_text { text } else { String::new() };
-					out.push(Rendered { text, added: None, removed: None, skipped: true });
-					continue;
+				} else if total.saturating_add(input_bytes) > input_limit {
+					return Ok(std::ops::ControlFlow::Break(Err(Error::OutputTooLarge {
+						operation: "diffText",
+						limit:     input_limit,
+					})));
 				}
-			} else if total.saturating_add(input_bytes) > input_limit {
-				return Err(Error::OutputTooLarge { operation: "diffText", limit: input_limit });
 			}
-		}
-		let budget = max_bytes.map(|limit| RenderBudget { limit, already: total });
-		let mut rendered = render_change(repo, &mut cache, change, context, binary_patch, budget)?;
-		cache.clear_resource_cache_keep_allocation();
-		total += rendered.text.len();
-		if let Some(limit) = max_bytes
-			&& total > limit
-		{
-			return Err(Error::OutputTooLarge { operation: "diffText", limit });
-		}
-		if !keep_text {
-			rendered.text = String::new();
-		}
-		out.push(rendered);
+			let budget = max_bytes.map(|limit| RenderBudget { limit, already: total });
+			let mut rendered = render_change(repo, &mut cache, change, context, binary_patch, budget)?;
+			cache.clear_resource_cache_keep_allocation();
+			total += rendered.text.len();
+			if let Some(limit) = max_bytes
+				&& total > limit
+			{
+				return Ok(std::ops::ControlFlow::Break(Err(Error::OutputTooLarge {
+					operation: "diffText",
+					limit,
+				})));
+			}
+			if !keep_text {
+				rendered.text = String::new();
+			}
+			out.push(rendered);
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	Ok(out)
 }
@@ -1258,7 +1280,10 @@ impl<'a> FunctionContext<'a> {
 		if wanted < self.lines {
 			*self = Self::default();
 		}
-		while self.lines < wanted && self.offset <= data.len() {
+		omp_continuum::unfold(|| {
+			if !(self.lines < wanted && self.offset <= data.len()) {
+				return Some(());
+			}
 			let rest = &data[self.offset..];
 			let len = rest
 				.iter()
@@ -1269,7 +1294,8 @@ impl<'a> FunctionContext<'a> {
 			}
 			self.offset += len + 1;
 			self.lines += 1;
-		}
+			None
+		});
 		self.last
 	}
 }
@@ -1357,7 +1383,7 @@ impl gix::diff::blob::unified_diff::ConsumeHunk for GitHunks<'_> {
 		}
 		self.out.push('\n');
 		self.check_budget()?;
-		for &(kind, content) in lines {
+		IntoIterator::into_iter(lines).try_for_each(|&(kind, content)| -> std::io::Result<()> {
 			self.out.push(kind.to_prefix());
 			// `String::from_utf8_lossy` replaces each maximal invalid UTF-8
 			// subsequence with one 3-byte U+FFFD, so a run of invalid bytes
@@ -1378,7 +1404,8 @@ impl gix::diff::blob::unified_diff::ConsumeHunk for GitHunks<'_> {
 			// the budget, rather than finishing every line of a hunk (or every
 			// hunk of a change) that could by itself be many times the cap.
 			self.check_budget()?;
-		}
+			Ok(())
+		})?;
 		Ok(())
 	}
 
@@ -1419,37 +1446,46 @@ fn append_binary_block(
 	budget: Option<RenderBudget>,
 ) -> Result<()> {
 	let _ = writeln!(out, "{kind} {size}");
-	for line in compressed.chunks(52) {
-		let len = line.len();
-		out.push(if len <= 26 {
-			char::from(b'A' + u8::try_from(len - 1).unwrap_or(0))
-		} else {
-			char::from(b'a' + u8::try_from(len - 27).unwrap_or(0))
-		});
-		for chunk in line.chunks(4) {
-			let mut bytes = [0_u8; 4];
-			bytes[..chunk.len()].copy_from_slice(chunk);
-			let mut value = u32::from_be_bytes(bytes);
-			let mut encoded = [0_u8; 5];
-			for byte in encoded.iter_mut().rev() {
-				*byte = BASE85[(value % 85) as usize];
-				value /= 85;
+	if let std::ops::ControlFlow::Break(value) =
+		omp_continuum::try_each(compressed.chunks(52), |line| -> Result<std::ops::ControlFlow<_>> {
+			let len = line.len();
+			out.push(if len <= 26 {
+				char::from(b'A' + u8::try_from(len - 1).unwrap_or(0))
+			} else {
+				char::from(b'a' + u8::try_from(len - 27).unwrap_or(0))
+			});
+			line.chunks(4).try_for_each(|chunk| -> Result<()> {
+				let mut bytes = [0_u8; 4];
+				bytes[..chunk.len()].copy_from_slice(chunk);
+				let mut value = u32::from_be_bytes(bytes);
+				let mut encoded = [0_u8; 5];
+				encoded.iter_mut().rev().for_each(|byte| {
+					*byte = BASE85[(value % 85) as usize];
+					value /= 85;
+				});
+				out.push_str(
+					std::str::from_utf8(&encoded)
+						.map_err(|err| Error::backend("git binary patch", err))?,
+				);
+				Ok(())
+			})?;
+			out.push('\n');
+			// Stop encoding further lines once this block alone has crossed what
+			// remains of the budget: the base85 body can be built from an input
+			// already inside the cap yet still expand past it (roughly 5/4 the
+			// zlib-compressed size), so the pre-render input check alone is not
+			// enough to bound it.
+			if let Some(budget) = budget
+				&& out.len() > budget.remaining()
+			{
+				return Ok(std::ops::ControlFlow::Break(Err(Error::OutputTooLarge {
+					operation: "diffText",
+					limit:     budget.limit,
+				})));
 			}
-			out.push_str(
-				std::str::from_utf8(&encoded).map_err(|err| Error::backend("git binary patch", err))?,
-			);
-		}
-		out.push('\n');
-		// Stop encoding further lines once this block alone has crossed what
-		// remains of the budget: the base85 body can be built from an input
-		// already inside the cap yet still expand past it (roughly 5/4 the
-		// zlib-compressed size), so the pre-render input check alone is not
-		// enough to bound it.
-		if let Some(budget) = budget
-			&& out.len() > budget.remaining()
-		{
-			return Err(Error::OutputTooLarge { operation: "diffText", limit: budget.limit });
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})? {
+		return value;
 	}
 	out.push('\n');
 	Ok(())
@@ -1470,19 +1506,23 @@ fn git_delta(source: &[u8], target: &[u8], max_size: usize) -> Option<Vec<u8>> {
 		return None;
 	}
 	let mut bits = 4_u32;
-	while (1_usize << bits) < entry_count / 4 {
+	omp_continuum::unfold(|| {
+		if (1_usize << bits) >= entry_count / 4 {
+			return Some(());
+		}
 		bits += 1;
-	}
+		None
+	});
 	let bucket_count = 1_usize << bits;
 	let mask = bucket_count - 1;
 	let mut raw = Vec::<DeltaEntry>::with_capacity(entry_count);
 	let mut previous = u32::MAX;
-	for block in (1..=entry_count).rev() {
+	(1..=entry_count).rev().for_each(|block| {
 		let end = block * WINDOW;
 		let mut hash = 0_u32;
-		for &byte in &source[end - WINDOW + 1..=end] {
+		IntoIterator::into_iter(&source[end - WINDOW + 1..=end]).for_each(|&byte| {
 			hash = rabin_update(hash, byte, &table);
-		}
+		});
 		if hash == previous {
 			if let Some(entry) = raw.last_mut() {
 				entry.offset = end;
@@ -1491,17 +1531,17 @@ fn git_delta(source: &[u8], target: &[u8], max_size: usize) -> Option<Vec<u8>> {
 			raw.push(DeltaEntry { offset: end, hash });
 			previous = hash;
 		}
-	}
+	});
 	let mut buckets = vec![Vec::new(); bucket_count];
-	for entry in raw {
+	IntoIterator::into_iter(raw).for_each(|entry| {
 		buckets[entry.hash as usize & mask].push(entry);
-	}
-	for bucket in &mut buckets {
+	});
+	IntoIterator::into_iter(&mut buckets).for_each(|bucket| {
 		bucket.sort_unstable_by_key(|entry| entry.offset);
 		if bucket.len() > 64 {
 			cull_delta_bucket(bucket);
 		}
-	}
+	});
 
 	let mut out = Vec::with_capacity(target.len().min(max_size.saturating_add(64)));
 	push_delta_varint(&mut out, source.len());
@@ -1517,30 +1557,40 @@ fn git_delta(source: &[u8], target: &[u8], max_size: usize) -> Option<Vec<u8>> {
 	let mut match_offset = 0_usize;
 	let mut match_size = 0_usize;
 
-	while position < target.len() {
+	omp_continuum::try_unfold(|| {
+		if position >= target.len() {
+			return Some(std::ops::ControlFlow::Break(()));
+		}
 		if match_size < 4096 {
 			hash ^= remove[target[position - WINDOW] as usize];
 			hash = rabin_update(hash, target[position], &table);
-			for entry in &buckets[hash as usize & mask] {
+			let _ = IntoIterator::into_iter(&buckets[hash as usize & mask]).try_for_each(|entry| {
 				if entry.hash != hash {
-					continue;
+					return std::ops::ControlFlow::Continue(());
 				}
 				let available = (source.len() - entry.offset).min(target.len() - position);
 				if available <= match_size {
-					break;
+					return std::ops::ControlFlow::Break(());
 				}
 				let mut length = 0;
-				while length < available && source[entry.offset + length] == target[position + length] {
+				omp_continuum::unfold(|| {
+					if !(length < available
+						&& source[entry.offset + length] == target[position + length])
+					{
+						return Some(());
+					}
 					length += 1;
-				}
+					None
+				});
 				if length > match_size {
 					match_size = length;
 					match_offset = entry.offset;
 					if match_size >= 4096 {
-						break;
+						return std::ops::ControlFlow::Break(());
 					}
 				}
-			}
+				std::ops::ControlFlow::Continue(())
+			});
 		}
 
 		if match_size < 4 {
@@ -1558,10 +1608,13 @@ fn git_delta(source: &[u8], target: &[u8], max_size: usize) -> Option<Vec<u8>> {
 			match_size = 0;
 		} else {
 			if insert_count != 0 {
-				while match_offset != 0
-					&& position != 0
-					&& source[match_offset - 1] == target[position - 1]
-				{
+				omp_continuum::unfold(|| {
+					if !(match_offset != 0
+						&& position != 0
+						&& source[match_offset - 1] == target[position - 1])
+					{
+						return Some(());
+					}
 					match_size += 1;
 					match_offset -= 1;
 					position -= 1;
@@ -1569,9 +1622,10 @@ fn git_delta(source: &[u8], target: &[u8], max_size: usize) -> Option<Vec<u8>> {
 					insert_count -= 1;
 					if insert_count == 0 {
 						out.pop();
-						break;
+						return Some(());
 					}
-				}
+					None
+				});
 				if insert_count != 0 {
 					let slot = out.len() - insert_count - 1;
 					out[slot] = u8::try_from(insert_count).ok()?;
@@ -1598,7 +1652,8 @@ fn git_delta(source: &[u8], target: &[u8], max_size: usize) -> Option<Vec<u8>> {
 		if out.len() > max_size {
 			return None;
 		}
-	}
+		Some(std::ops::ControlFlow::Continue(()))
+	})?;
 	if insert_count != 0 {
 		let slot = out.len() - insert_count - 1;
 		out[slot] = u8::try_from(insert_count).ok()?;
@@ -1610,7 +1665,7 @@ fn rabin_table() -> [u32; 256] {
 	const POLYNOMIAL: u32 = 0xab59_b4d1;
 	let mut basis = [0_u32; 8];
 	basis[0] = POLYNOMIAL;
-	for index in 1..basis.len() {
+	(1..basis.len()).for_each(|index| {
 		let previous = basis[index - 1];
 		basis[index] = (previous << 1)
 			^ if previous & 0x4000_0000 != 0 {
@@ -1618,27 +1673,27 @@ fn rabin_table() -> [u32; 256] {
 			} else {
 				0
 			};
-	}
+	});
 	let mut table = [0_u32; 256];
-	for (value, slot) in table.iter_mut().enumerate() {
-		for (bit, basis) in basis.iter().enumerate() {
+	table.iter_mut().enumerate().for_each(|(value, slot)| {
+		basis.iter().enumerate().for_each(|(bit, basis)| {
 			if value & (1 << bit) != 0 {
 				*slot ^= basis;
 			}
-		}
-	}
+		});
+	});
 	table
 }
 
 fn rabin_remove_table(table: &[u32; 256]) -> [u32; 256] {
 	let mut remove = [0_u32; 256];
-	for (byte, slot) in remove.iter_mut().enumerate() {
+	remove.iter_mut().enumerate().for_each(|(byte, slot)| {
 		let mut value = byte as u32;
-		for _ in 0..15 {
+		(0..15).for_each(|_| {
 			value = rabin_update(value, 0, table);
-		}
+		});
 		*slot = value;
-	}
+	});
 	remove
 }
 
@@ -1651,23 +1706,35 @@ fn cull_delta_bucket(bucket: &mut Vec<DeltaEntry>) {
 	let mut kept = Vec::with_capacity(64);
 	let mut accumulator = 0_isize;
 	let mut index = 0;
-	while index < original_len && kept.len() < 64 {
+	omp_continuum::unfold(|| {
+		if !(index < original_len && kept.len() < 64) {
+			return Some(());
+		}
 		accumulator += (original_len - 64) as isize;
 		kept.push(bucket[index]);
 		index += 1;
-		while accumulator > 0 && index < original_len {
+		omp_continuum::unfold(|| {
+			if !(accumulator > 0 && index < original_len) {
+				return Some(());
+			}
 			index += 1;
 			accumulator -= 64;
-		}
-	}
+			None
+		});
+		None
+	});
 	*bucket = kept;
 }
 
 fn push_delta_varint(out: &mut Vec<u8>, mut value: usize) {
-	while value >= 0x80 {
+	omp_continuum::unfold(|| {
+		if value < 0x80 {
+			return Some(());
+		}
 		out.push((value as u8) | 0x80);
 		value >>= 7;
-	}
+		None
+	});
 	out.push(value as u8);
 }
 
@@ -1675,20 +1742,20 @@ fn push_delta_copy(out: &mut Vec<u8>, offset: usize, size: usize) {
 	let mut opcode = 0x80_u8;
 	let slot = out.len();
 	out.push(0);
-	for index in 0..4 {
+	(0..4).for_each(|index| {
 		let byte = ((offset >> (index * 8)) & 0xff) as u8;
 		if byte != 0 {
 			opcode |= 1 << index;
 			out.push(byte);
 		}
-	}
-	for index in 0..2 {
+	});
+	(0..2).for_each(|index| {
 		let byte = ((size >> (index * 8)) & 0xff) as u8;
 		if byte != 0 {
 			opcode |= 0x10 << index;
 			out.push(byte);
 		}
-	}
+	});
 	out[slot] = opcode;
 }
 

@@ -111,14 +111,14 @@ impl Arena {
 		// SAFETY: `used + len <= cap`, so the range lies inside the chunk.
 		let start = unsafe { chunk.ptr.add(self.used) }.cast::<u8>();
 		let mut at = start.as_ptr();
-		for part in parts {
+		IntoIterator::into_iter(parts).for_each(|part| {
 			// SAFETY: `at` stays within the reserved `len` bytes; the source
 			// is a distinct borrowed slice, so the ranges do not overlap.
 			unsafe {
 				std::ptr::copy_nonoverlapping(part.as_ptr(), at, part.len());
 				at = at.add(part.len());
 			}
-		}
+		});
 		self.used += len;
 		Bytes { ptr: start, len }
 	}

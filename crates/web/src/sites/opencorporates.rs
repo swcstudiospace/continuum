@@ -54,16 +54,17 @@ fn render(company: &Value) -> Option<String> {
 		"| **Jurisdiction** | {} |",
 		str_of(company, "jurisdiction_code")?.to_uppercase()
 	);
-	for (label, key) in [
+	IntoIterator::into_iter([
 		("Status", "current_status"),
 		("Company Type", "company_type"),
 		("Incorporated", "incorporation_date"),
 		("Dissolved", "dissolution_date"),
-	] {
+	])
+	.for_each(|(label, key)| {
 		if let Some(value) = str_of(company, key) {
 			let _ = writeln!(md, "| **{label}** | {value} |");
 		}
-	}
+	});
 	if let Some(branch) = str_of(company, "branch") {
 		let status =
 			str_of(company, "branch_status").map_or_else(String::new, |status| format!(" ({status})"));
@@ -159,7 +160,7 @@ fn officers(company: &Value, md: &mut String) {
 
 	if !active.is_empty() {
 		let _ = write!(md, "## Current Officers ({})\n\n", active.len());
-		for officer in &active {
+		IntoIterator::into_iter(&active).for_each(|officer| {
 			let _ = write!(md, "- **{}**", str_of(officer, "name").unwrap_or_default());
 			if let Some(position) = str_of(officer, "position") {
 				let _ = write!(md, " - {position}");
@@ -174,13 +175,13 @@ fn officers(company: &Value, md: &mut String) {
 				let _ = write!(md, " ({nationality})");
 			}
 			md.push('\n');
-		}
+		});
 		md.push('\n');
 	}
 
 	if !former.is_empty() {
 		let _ = write!(md, "## Former Officers ({})\n\n", former.len());
-		for officer in former.iter().take(MAX_FORMER_OFFICERS) {
+		former.iter().take(MAX_FORMER_OFFICERS).for_each(|officer| {
 			let _ = write!(md, "- **{}**", str_of(officer, "name").unwrap_or_default());
 			if let Some(position) = str_of(officer, "position") {
 				let _ = write!(md, " - {position}");
@@ -195,7 +196,7 @@ fn officers(company: &Value, md: &mut String) {
 				_ => {},
 			}
 			md.push('\n');
-		}
+		});
 		if former.len() > MAX_FORMER_OFFICERS {
 			let _ =
 				write!(md, "\n[…{} former officers elided…]\n", former.len() - MAX_FORMER_OFFICERS);
@@ -210,7 +211,7 @@ fn industry_codes(company: &Value, md: &mut String) {
 		return;
 	}
 	md.push_str("## Industry Codes\n\n");
-	for code in codes {
+	IntoIterator::into_iter(codes).for_each(|code| {
 		let _ = write!(md, "- **{}**", str_of(code, "code").unwrap_or_default());
 		if let Some(description) = str_of(code, "description") {
 			let _ = write!(md, ": {description}");
@@ -219,7 +220,7 @@ fn industry_codes(company: &Value, md: &mut String) {
 			let _ = write!(md, " ({scheme})");
 		}
 		md.push('\n');
-	}
+	});
 	md.push('\n');
 }
 
@@ -229,13 +230,13 @@ fn identifiers(company: &Value, md: &mut String) {
 		return;
 	}
 	md.push_str("## Identifiers\n\n");
-	for identifier in identifiers {
+	IntoIterator::into_iter(identifiers).for_each(|identifier| {
 		let name = str_of(identifier, "identifier_system_name")
 			.or_else(|| str_of(identifier, "identifier_system_code"))
 			.unwrap_or_default();
 		let _ =
 			writeln!(md, "- **{name}**: {}", str_of(identifier, "identifier_uid").unwrap_or_default());
-	}
+	});
 	md.push('\n');
 }
 
@@ -245,13 +246,13 @@ fn previous_names(company: &Value, md: &mut String) {
 		return;
 	}
 	md.push_str("## Previous Names\n\n");
-	for name in names {
+	IntoIterator::into_iter(names).for_each(|name| {
 		let _ = write!(md, "- {}", str_of(name, "company_name").unwrap_or_default());
 		if let Some(date) = str_of(name, "con_date") {
 			let _ = write!(md, " (until {date})");
 		}
 		md.push('\n');
-	}
+	});
 	md.push('\n');
 }
 
@@ -261,13 +262,13 @@ fn alternative_names(company: &Value, md: &mut String) {
 		return;
 	}
 	md.push_str("## Alternative Names\n\n");
-	for name in names {
+	IntoIterator::into_iter(names).for_each(|name| {
 		let _ = write!(md, "- {}", str_of(name, "company_name").unwrap_or_default());
 		if let Some(kind) = str_of(name, "type") {
 			let _ = write!(md, " ({kind})");
 		}
 		md.push('\n');
-	}
+	});
 	md.push('\n');
 }
 

@@ -129,7 +129,7 @@ fn write_status(md: &mut String, status: &Value) -> Option<()> {
 	if let Some(poll) = status.get("poll").filter(|poll| poll.is_object()) {
 		let total = count(poll, "votes_count");
 		md.push_str("**Poll:**\n");
-		for option in arr_of(poll, "options") {
+		IntoIterator::into_iter(arr_of(poll, "options")).for_each(|option| {
 			let votes = count(option, "votes_count");
 			let title = str_of(option, "title").unwrap_or_default();
 			if total == 0 {
@@ -138,7 +138,7 @@ fn write_status(md: &mut String, status: &Value) -> Option<()> {
 				let percent = votes as f64 / total as f64 * 100.0;
 				let _ = writeln!(md, "- {title} ({percent:.1}%, {votes} votes)");
 			}
-		}
+		});
 		let closed = if flag(poll, "expired") {
 			" (closed)"
 		} else {
@@ -149,7 +149,7 @@ fn write_status(md: &mut String, status: &Value) -> Option<()> {
 	let attachments = status.get("media_attachments")?.as_array()?;
 	if !attachments.is_empty() {
 		md.push_str("**Attachments:**\n");
-		for media in attachments {
+		IntoIterator::into_iter(attachments).for_each(|media| {
 			let kind = str_of(media, "type").unwrap_or_default();
 			let url = str_of(media, "url").unwrap_or_default();
 			let _ = write!(md, "- [{kind}]({url})");
@@ -157,7 +157,7 @@ fn write_status(md: &mut String, status: &Value) -> Option<()> {
 				let _ = write!(md, " - {description}");
 			}
 			md.push('\n');
-		}
+		});
 		md.push('\n');
 	}
 	let _ = writeln!(
@@ -185,17 +185,21 @@ fn profile(instance: String, url: String) -> Option<Action> {
 				&& let Some(posts) = data.as_array().filter(|posts| !posts.is_empty())
 			{
 				done.markdown.push_str("\n---\n\n## Recent Posts\n\n");
-				for status in posts.iter().take(RECENT_POSTS) {
-					let content = html_to_markdown(status.get("content")?.as_str()?, None);
-					let _ = write!(
-						done.markdown,
-						"### {}\n\n{content}\n\n💬 {} · 🔁 {} · ⭐ {}\n\n",
-						date(status),
-						count(status, "replies_count"),
-						count(status, "reblogs_count"),
-						count(status, "favourites_count"),
-					);
-				}
+				posts
+					.iter()
+					.take(RECENT_POSTS)
+					.try_for_each(|status| -> Option<()> {
+						let content = html_to_markdown(status.get("content")?.as_str()?, None);
+						let _ = write!(
+							done.markdown,
+							"### {}\n\n{content}\n\n💬 {} · 🔁 {} · ⭐ {}\n\n",
+							date(status),
+							count(status, "replies_count"),
+							count(status, "reblogs_count"),
+							count(status, "favourites_count"),
+						);
+						Some(())
+					})?;
 			}
 			done.finish()
 		})
@@ -228,11 +232,12 @@ fn account_markdown(account: &Value, name: &str) -> Option<String> {
 	let fields = arr_of(account, "fields");
 	if !fields.is_empty() {
 		md.push_str("\n**Profile Fields:**\n");
-		for field in fields {
+		IntoIterator::into_iter(fields).try_for_each(|field| -> Option<()> {
 			let name = str_of(field, "name").unwrap_or_default();
 			let value = html_to_markdown(field.get("value")?.as_str()?, None);
 			let _ = writeln!(md, "- **{name}:** {value}");
-		}
+			Some(())
+		})?;
 	}
 	Some(md)
 }

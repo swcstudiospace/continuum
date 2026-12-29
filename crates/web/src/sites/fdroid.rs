@@ -77,7 +77,7 @@ fn open(url: &Url, _: &Context) -> Option<Action> {
 			let packages = arr_of(&data, "packages");
 			if !packages.is_empty() {
 				md.push_str("\n## Version History\n\n");
-				for version in packages.iter().take(10) {
+				packages.iter().take(10).for_each(|version| {
 					let label = str_of(version, "versionName").unwrap_or("unknown");
 					match u64_of(version, "versionCode").filter(|code| *code > 0) {
 						Some(code) => {
@@ -87,7 +87,7 @@ fn open(url: &Url, _: &Context) -> Option<Action> {
 							let _ = writeln!(md, "- {label}");
 						},
 					}
-				}
+				});
 			}
 
 			Done::new(md, METHOD)
@@ -149,19 +149,19 @@ fn author_email(data: &Value) -> Option<&str> {
 fn anti_features(data: &Value) -> Vec<String> {
 	let mut out: Vec<String> = Vec::new();
 	let mut add = |value: &Value| {
-		for feature in arr_of(value, "antiFeatures")
+		arr_of(value, "antiFeatures")
 			.iter()
 			.filter_map(Value::as_str)
-		{
-			if !out.iter().any(|existing| existing == feature) {
-				out.push(feature.to_owned());
-			}
-		}
+			.for_each(|feature| {
+				if !out.iter().any(|existing| existing == feature) {
+					out.push(feature.to_owned());
+				}
+			});
 	};
 	add(data);
-	for package in arr_of(data, "packages") {
+	IntoIterator::into_iter(arr_of(data, "packages")).for_each(|package| {
 		add(package);
-	}
+	});
 	out
 }
 

@@ -22,22 +22,20 @@ const HL_RANGE_SEP: &str = ".=";
 pub fn json_quote(s: &str) -> String {
 	let mut out = String::with_capacity(s.len() + 2);
 	out.push('"');
-	for c in s.chars() {
-		match c {
-			'"' => out.push_str("\\\""),
-			'\\' => out.push_str("\\\\"),
-			'\n' => out.push_str("\\n"),
-			'\r' => out.push_str("\\r"),
-			'\t' => out.push_str("\\t"),
-			'\x08' => out.push_str("\\b"),
-			'\x0C' => out.push_str("\\f"),
-			c if (c as u32) < 0x20 => {
-				use std::fmt::Write;
-				let _ = write!(out, "\\u{:04x}", c as u32);
-			},
-			c => out.push(c),
-		}
-	}
+	s.chars().for_each(|c| match c {
+		'"' => out.push_str("\\\""),
+		'\\' => out.push_str("\\\\"),
+		'\n' => out.push_str("\\n"),
+		'\r' => out.push_str("\\r"),
+		'\t' => out.push_str("\\t"),
+		'\x08' => out.push_str("\\b"),
+		'\x0C' => out.push_str("\\f"),
+		c if (c as u32) < 0x20 => {
+			use std::fmt::Write;
+			let _ = write!(out, "\\u{:04x}", c as u32);
+		},
+		c => out.push(c),
+	});
 	out.push('"');
 	out
 }
@@ -49,14 +47,14 @@ pub const MISMATCH_CONTEXT: u32 = 2;
 /// ±[`MISMATCH_CONTEXT`], ascending.
 pub fn anchored_context_lines(anchor_lines: &[u32], line_count: usize) -> BTreeSet<u32> {
 	let mut display_lines = BTreeSet::new();
-	for &line in anchor_lines {
+	IntoIterator::into_iter(anchor_lines).for_each(|&line| {
 		if line < 1 || (line as usize) > line_count {
-			continue;
+			return;
 		}
 		let lo = line.saturating_sub(MISMATCH_CONTEXT).max(1);
 		let hi = (line + MISMATCH_CONTEXT).min(line_count as u32);
 		display_lines.extend(lo..=hi);
-	}
+	});
 	display_lines
 }
 
@@ -81,7 +79,7 @@ pub fn format_context_rows<S: AsRef<str>>(
 	let anchor_set: HashSet<u32> = marked.iter().copied().collect();
 	let mut rows = Vec::new();
 	let mut previous: Option<u32> = None;
-	for &line_num in display_lines {
+	IntoIterator::into_iter(display_lines).for_each(|&line_num| {
 		if let Some(prev) = previous
 			&& line_num > prev + 1
 		{
@@ -97,7 +95,7 @@ pub fn format_context_rows<S: AsRef<str>>(
 			.get((line_num - 1) as usize)
 			.map_or("", |s| s.as_ref());
 		rows.push(format!("{marker}{}", format_numbered_line(line_num, text)));
-	}
+	});
 	rows
 }
 
@@ -917,10 +915,10 @@ fn format_line_ranges(lines: &[u32]) -> String {
 	let mut parts = Vec::new();
 	let mut start = sorted[0];
 	let mut prev = sorted[0];
-	for &current in &sorted[1..] {
+	IntoIterator::into_iter(&sorted[1..]).for_each(|&current| {
 		if current == prev + 1 {
 			prev = current;
-			continue;
+			return;
 		}
 		if start == prev {
 			parts.push(format!("{start}"));
@@ -929,7 +927,7 @@ fn format_line_ranges(lines: &[u32]) -> String {
 		}
 		start = current;
 		prev = current;
-	}
+	});
 	if start == prev {
 		parts.push(format!("{start}"));
 	} else {

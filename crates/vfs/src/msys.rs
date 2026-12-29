@@ -135,15 +135,18 @@ pub fn native(path: &[u8]) -> Option<PathBuf> {
 /// as POSIX would; `None` when a name holds a drive colon.
 fn posix_names(rest: &str) -> Option<Vec<&str>> {
 	let mut names: Vec<&str> = Vec::new();
-	for name in rest.split(['/', '\\']) {
+	if let std::ops::ControlFlow::Break(value) = rest.split(['/', '\\']).try_for_each(|name| {
 		match name {
 			"" | "." => {},
 			".." => {
 				names.pop();
 			},
-			name if name.contains(':') => return None,
+			name if name.contains(':') => return std::ops::ControlFlow::Break(None),
 			name => names.push(name),
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	Some(names)
 }
@@ -219,10 +222,10 @@ pub fn discover_git_roots_with(
 ) -> Vec<PathBuf> {
 	let mut roots: Vec<PathBuf> = Vec::new();
 	let mut seen = Vec::new();
-	for install in [registry(), where_git()].into_iter().flatten() {
+	IntoIterator::into_iter([registry(), where_git()].into_iter().flatten()).for_each(|install| {
 		let root = PathBuf::from(install.trim().trim_matches('"'));
 		if root.as_os_str().is_empty() {
-			continue;
+			return;
 		}
 		let key = root
 			.canonicalize()
@@ -231,7 +234,7 @@ pub fn discover_git_roots_with(
 			seen.push(key);
 			roots.push(root);
 		}
-	}
+	});
 	roots
 }
 

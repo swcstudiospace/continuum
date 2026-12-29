@@ -103,20 +103,21 @@ fn elision(md: &mut String, count: usize, limit: usize, kind: &str) {
 
 fn write_excerpt(md: &mut String, text: &str, max_chars: usize, table: bool) {
 	let mut remaining = max_chars;
-	for ch in text.chars() {
+	let _ = text.chars().try_for_each(|ch| {
 		if remaining == 0 {
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
 		if table && ch == '|' {
 			md.push('\\');
 			remaining -= 1;
 		}
 		if remaining < ch.len_utf16() {
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
 		md.push(if ch == '\n' { ' ' } else { ch });
 		remaining -= ch.len_utf16();
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 }
 
 fn render_module(module: &Value) -> Option<Action> {
@@ -148,7 +149,7 @@ fn render_module(module: &Value) -> Option<Action> {
 			 |\n|------|------|----------|-------------|\n",
 			inputs.len()
 		);
-		for input in inputs.iter().take(30) {
+		inputs.iter().take(30).try_for_each(|input| -> Option<()> {
 			let name = str_of(input, "name")?;
 			let kind = input["type"].as_str().unwrap_or("any");
 			let required = input["required"]
@@ -157,52 +158,66 @@ fn render_module(module: &Value) -> Option<Action> {
 			let _ = write!(md, "| {name} | `{kind}` | {} | ", if required { "Yes" } else { "No" });
 			write_excerpt(&mut md, input["description"].as_str().unwrap_or_default(), 80, true);
 			md.push_str(" |\n");
-		}
+			Some(())
+		})?;
 		elision(&mut md, inputs.len(), 30, "inputs");
 		md.push('\n');
 	}
 	let outputs = arr_of(root, "outputs");
 	if !outputs.is_empty() {
 		let _ = write!(md, "## Outputs ({})\n\n", outputs.len());
-		for output in outputs.iter().take(20) {
-			let _ = write!(md, "- **{}**", str_of(output, "name")?);
-			if let Some(description) = str_of(output, "description") {
-				md.push_str(": ");
-				write_excerpt(&mut md, description, 100, false);
-			}
-			md.push('\n');
-		}
+		outputs
+			.iter()
+			.take(20)
+			.try_for_each(|output| -> Option<()> {
+				let _ = write!(md, "- **{}**", str_of(output, "name")?);
+				if let Some(description) = str_of(output, "description") {
+					md.push_str(": ");
+					write_excerpt(&mut md, description, 100, false);
+				}
+				md.push('\n');
+				Some(())
+			})?;
 		elision(&mut md, outputs.len(), 20, "outputs");
 		md.push('\n');
 	}
 	let deps = arr_of(root, "dependencies");
 	if !deps.is_empty() {
 		let _ = write!(md, "## Dependencies ({})\n\n", deps.len());
-		for dep in deps.iter().take(15) {
+		deps.iter().take(15).try_for_each(|dep| -> Option<()> {
 			let _ = write!(md, "- **{}**: {}", str_of(dep, "name")?, str_of(dep, "source")?);
 			if let Some(version) = str_of(dep, "version") {
 				let _ = write!(md, " ({version})");
 			}
 			md.push('\n');
-		}
+			Some(())
+		})?;
 		elision(&mut md, deps.len(), 15, "dependencies");
 		md.push('\n');
 	}
 	let resources = arr_of(root, "resources");
 	if !resources.is_empty() {
 		let _ = write!(md, "## Resources ({})\n\n", resources.len());
-		for res in resources.iter().take(20) {
-			let _ = writeln!(md, "- `{}` ({})", str_of(res, "type")?, str_of(res, "name")?);
-		}
+		resources
+			.iter()
+			.take(20)
+			.try_for_each(|res| -> Option<()> {
+				let _ = writeln!(md, "- `{}` ({})", str_of(res, "type")?, str_of(res, "name")?);
+				Some(())
+			})?;
 		elision(&mut md, resources.len(), 20, "resources");
 		md.push('\n');
 	}
 	let submodules = arr_of(module, "submodules");
 	if !submodules.is_empty() {
 		let _ = write!(md, "## Submodules ({})\n\n", submodules.len());
-		for sub in submodules.iter().take(10) {
-			let _ = writeln!(md, "- **{}**: `{}`", str_of(sub, "name")?, str_of(sub, "path")?);
-		}
+		submodules
+			.iter()
+			.take(10)
+			.try_for_each(|sub| -> Option<()> {
+				let _ = writeln!(md, "- **{}**: `{}`", str_of(sub, "name")?, str_of(sub, "path")?);
+				Some(())
+			})?;
 		elision(&mut md, submodules.len(), 10, "submodules");
 	}
 	Done::new(md, METHOD).title(title).note(NOTE).finish()
@@ -234,7 +249,7 @@ fn render_provider(provider: &Value, docs_base: &str) -> Option<Action> {
 			preview: Vec<&'a Value>,
 		}
 		let mut categories: Vec<Category<'_>> = Vec::new();
-		for doc in docs {
+		IntoIterator::into_iter(docs).for_each(|doc| {
 			let name = str_of(doc, "category").unwrap_or("other");
 			if let Some(category) = categories.iter_mut().find(|entry| entry.name == name) {
 				category.count += 1;
@@ -244,14 +259,14 @@ fn render_provider(provider: &Value, docs_base: &str) -> Option<Action> {
 			} else {
 				categories.push(Category { name, count: 1, preview: vec![doc] });
 			}
-		}
+		});
 
 		md.push_str("## Documentation\n\n");
-		for category in categories {
+		IntoIterator::into_iter(categories).try_for_each(|category| -> Option<()> {
 			let mut chars = category.name.chars();
 			let capital = chars.next()?.to_uppercase();
 			let _ = write!(md, "### {capital}{} ({})\n\n", chars.as_str(), category.count);
-			for doc in category.preview {
+			IntoIterator::into_iter(category.preview).try_for_each(|doc| -> Option<()> {
 				let _ = writeln!(
 					md,
 					"- [{}]({docs_base}/{}/{})",
@@ -259,10 +274,12 @@ fn render_provider(provider: &Value, docs_base: &str) -> Option<Action> {
 					doc["category"].as_str().unwrap_or_default(),
 					str_of(doc, "slug")?,
 				);
-			}
+				Some(())
+			})?;
 			elision(&mut md, category.count, 15, "documents");
 			md.push('\n');
-		}
+			Some(())
+		})?;
 	}
 	Done::new(md, METHOD).title(title).note(NOTE).finish()
 }

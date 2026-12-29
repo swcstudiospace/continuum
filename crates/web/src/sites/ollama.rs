@@ -113,8 +113,8 @@ struct Page<'a> {
 fn page_details<'a>(nodes: &'a [Node], base: &str) -> Page<'a> {
 	let mut page = Page::default();
 	let mut descriptions = [None; 3];
-	for node in nodes {
-		let Node::Tag(element) = node else { continue };
+	IntoIterator::into_iter(nodes).for_each(|node| {
+		let Node::Tag(element) = node else { return };
 		match element.name() {
 			"meta" => {
 				let rank = if element
@@ -160,7 +160,7 @@ fn page_details<'a>(nodes: &'a [Node], base: &str) -> Page<'a> {
 		{
 			push_unique(&mut page.tags, tag);
 		}
-	}
+	});
 	page.description = descriptions.into_iter().flatten().next();
 	page
 }
@@ -183,14 +183,14 @@ fn render(base: String, tag: Option<&str>, models: &[Value], page: Fetched) -> O
 	let selected = tag.and_then(|tag| models.iter().find(|model| model_name(model) == tag));
 	let mut parameters = Vec::new();
 	let detail_models = selected.map_or(models, std::slice::from_ref);
-	for model in detail_models {
+	IntoIterator::into_iter(detail_models).for_each(|model| {
 		if let Some(size) = str_of(&model["details"], "parameter_size") {
 			push_unique(&mut parameters, size.to_uppercase());
 		}
-	}
-	for size in details.parameters {
+	});
+	IntoIterator::into_iter(details.parameters).for_each(|size| {
 		push_unique(&mut parameters, size);
-	}
+	});
 
 	let mut md = format!("# {base}\n\n");
 	if let Some(description) = details.description {
@@ -202,34 +202,41 @@ fn render(base: String, tag: Option<&str>, models: &[Value], page: Fetched) -> O
 	}
 	if !parameters.is_empty() {
 		md.push_str("**Parameters:** ");
-		for (index, parameter) in parameters.iter().enumerate() {
-			if index > 0 {
-				md.push_str(", ");
-			}
-			md.push_str(parameter);
-		}
+		parameters
+			.iter()
+			.enumerate()
+			.for_each(|(index, parameter)| {
+				if index > 0 {
+					md.push_str(", ");
+				}
+				md.push_str(parameter);
+			});
 		md.push('\n');
 	}
 	write_model_size(&mut md, models, selected);
 	let mut tags = Vec::new();
-	for model in models {
+	IntoIterator::into_iter(models).for_each(|model| {
 		let name = model_name(model);
 		if !name.is_empty() {
 			push_unique(&mut tags, name);
 		}
-	}
+	});
 	if tags.is_empty() {
 		tags = details.tags;
 	}
 	if !tags.is_empty() {
 		tags.sort_unstable_by_key(|&tag| (!tag.ends_with(":latest"), tag));
 		md.push_str("**Available Tags:** ");
-		for (index, tag) in tags.iter().take(MAX_TAGS).enumerate() {
-			if index > 0 {
-				md.push_str(", ");
-			}
-			let _ = write!(md, "`{tag}`");
-		}
+		tags
+			.iter()
+			.take(MAX_TAGS)
+			.enumerate()
+			.for_each(|(index, tag)| {
+				if index > 0 {
+					md.push_str(", ");
+				}
+				let _ = write!(md, "`{tag}`");
+			});
 		if tags.len() > MAX_TAGS {
 			let _ = write!(md, " […{} tags elided…]", tags.len() - MAX_TAGS);
 		}

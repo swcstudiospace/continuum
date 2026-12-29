@@ -26,9 +26,9 @@ impl Hasher for FxHasher {
 	#[inline]
 	fn write(&mut self, bytes: &[u8]) {
 		let (chunks, rest) = bytes.as_chunks::<8>();
-		for chunk in chunks {
+		IntoIterator::into_iter(chunks).for_each(|chunk| {
 			self.mix(u64::from_le_bytes(*chunk));
-		}
+		});
 		if !rest.is_empty() {
 			let mut word = [0u8; 8];
 			word[..rest.len()].copy_from_slice(rest);
@@ -91,9 +91,13 @@ impl<V: Copy + Default> IdTable<V> {
 	/// Table sized for about `capacity` entries.
 	pub fn with_capacity(capacity: usize) -> Self {
 		let mut slots = 16usize;
-		while slots * 3 < capacity * 4 {
+		omp_continuum::unfold(|| {
+			if slots * 3 >= capacity * 4 {
+				return Some(());
+			}
 			slots <<= 1;
-		}
+			None
+		});
 		Self {
 			keys:   vec![EMPTY_KEY; slots],
 			values: vec![V::default(); slots],
@@ -116,13 +120,14 @@ impl<V: Copy + Default> IdTable<V> {
 	fn slot(&self, key: u64) -> usize {
 		let mask = self.keys.len() - 1;
 		let mut at = (key.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> self.shift) as usize;
-		loop {
+		omp_continuum::unfold(|| {
 			let stored = self.keys[at];
 			if stored == key || stored == EMPTY_KEY {
-				return at;
+				return Some(at);
 			}
 			at = (at + 1) & mask;
-		}
+			None
+		})
 	}
 
 	/// Value stored at `key`.
@@ -167,13 +172,13 @@ impl<V: Copy + Default> IdTable<V> {
 		self.keys = vec![EMPTY_KEY; slots];
 		self.values = vec![V::default(); slots];
 		self.shift = 64 - slots.trailing_zeros();
-		for (key, value) in keys.into_iter().zip(values) {
+		keys.into_iter().zip(values).for_each(|(key, value)| {
 			if key != EMPTY_KEY {
 				let at = self.slot(key);
 				self.keys[at] = key;
 				self.values[at] = value;
 			}
-		}
+		});
 	}
 }
 
@@ -190,32 +195,40 @@ impl Fenwick {
 		tree.push(0.0);
 		tree.extend(values);
 		let n = tree.len() - 1;
-		for i in 1..=n {
+		(1..=n).for_each(|i| {
 			let parent = i + i.isolate_lowest_one();
 			if parent <= n {
 				tree[parent] += tree[i];
 			}
-		}
+		});
 		Self { tree }
 	}
 
 	/// Add `delta` at index `i`.
 	pub fn add(&mut self, i: usize, delta: f64) {
 		let mut j = i + 1;
-		while j < self.tree.len() {
+		omp_continuum::unfold(|| {
+			if j >= self.tree.len() {
+				return Some(());
+			}
 			self.tree[j] += delta;
 			j += j.isolate_lowest_one();
-		}
+			None
+		});
 	}
 
 	/// Sum over `[0, end)`.
 	pub fn prefix(&self, end: usize) -> f64 {
 		let mut sum = 0.0;
 		let mut j = end;
-		while j > 0 {
+		omp_continuum::unfold(|| {
+			if j == 0 {
+				return Some(());
+			}
 			sum += self.tree[j];
 			j -= j.isolate_lowest_one();
-		}
+			None
+		});
 		sum
 	}
 
@@ -241,13 +254,13 @@ impl MaxTree {
 	pub fn new(values: Vec<f32>) -> Self {
 		let size = values.len().next_power_of_two().max(1);
 		let mut best = vec![NO_LEAF; 2 * size];
-		for i in 0..values.len() {
+		(0..values.len()).for_each(|i| {
 			best[size + i] = i as u32;
-		}
+		});
 		let mut tree = Self { values, size, best };
-		for node in (1..size).rev() {
+		(1..size).rev().for_each(|node| {
 			tree.best[node] = tree.pick(tree.best[2 * node], tree.best[2 * node + 1]);
-		}
+		});
 		tree
 	}
 
@@ -270,10 +283,14 @@ impl MaxTree {
 	pub fn set(&mut self, i: usize, value: f32) {
 		self.values[i] = value;
 		let mut node = usize::midpoint(i, self.size);
-		while node >= 1 {
+		omp_continuum::unfold(|| {
+			if node < 1 {
+				return Some(());
+			}
 			self.best[node] = self.pick(self.best[2 * node], self.best[2 * node + 1]);
 			node >>= 1;
-		}
+			None
+		});
 	}
 
 	#[inline]
@@ -289,7 +306,10 @@ impl MaxTree {
 		}
 		heap.clear();
 		let (mut l, mut r) = (lo + self.size, hi + self.size);
-		while l < r {
+		omp_continuum::unfold(|| {
+			if l >= r {
+				return Some(());
+			}
 			if l & 1 == 1 {
 				self.push(heap, l as u32);
 				l += 1;
@@ -300,10 +320,16 @@ impl MaxTree {
 			}
 			l >>= 1;
 			r >>= 1;
-		}
+			None
+		});
 		let mut emitted = 0;
-		while emitted < k {
-			let Some(node) = self.pop(heap) else { break };
+		omp_continuum::unfold(|| {
+			if emitted >= k {
+				return Some(());
+			}
+			let Some(node) = self.pop(heap) else {
+				return Some(());
+			};
 			if node as usize >= self.size {
 				out.push(node - self.size as u32);
 				emitted += 1;
@@ -311,7 +337,8 @@ impl MaxTree {
 				self.push(heap, 2 * node);
 				self.push(heap, 2 * node + 1);
 			}
-		}
+			None
+		});
 	}
 
 	fn push(&self, heap: &mut Vec<u32>, node: u32) {
@@ -321,14 +348,18 @@ impl MaxTree {
 		let value = self.key(node);
 		let mut i = heap.len();
 		heap.push(node);
-		while i > 0 {
+		omp_continuum::unfold(|| {
+			if i == 0 {
+				return Some(());
+			}
 			let parent = (i - 1) / 2;
 			if self.key(heap[parent]) >= value {
-				break;
+				return Some(());
 			}
 			heap[i] = heap[parent];
 			i = parent;
-		}
+			None
+		});
 		heap[i] = node;
 	}
 
@@ -340,20 +371,21 @@ impl MaxTree {
 		}
 		let value = self.key(last);
 		let mut i = 0;
-		loop {
+		omp_continuum::unfold(|| {
 			let mut child = 2 * i + 1;
 			if child >= heap.len() {
-				break;
+				return Some(());
 			}
 			if child + 1 < heap.len() && self.key(heap[child + 1]) > self.key(heap[child]) {
 				child += 1;
 			}
 			if self.key(heap[child]) <= value {
-				break;
+				return Some(());
 			}
 			heap[i] = heap[child];
 			i = child;
-		}
+			None
+		});
 		heap[i] = last;
 		Some(top)
 	}

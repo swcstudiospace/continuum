@@ -351,7 +351,10 @@ mod imp {
 		let region_limit = MAX_REGION / cluster * cluster;
 		let end = len.div_ceil(cluster) * cluster;
 		let mut offset = 0;
-		while offset < end {
+		omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+			if !(offset < end) {
+				return Ok(std::ops::ControlFlow::Break(()));
+			}
 			let count = region_limit.min(end - offset);
 			let offset_i64 = i64::try_from(offset).map_err(|_| io::ErrorKind::FileTooLarge)?;
 			let data = DUPLICATE_EXTENTS_DATA {
@@ -362,7 +365,8 @@ mod imp {
 			};
 			fsctl(dst, FSCTL_DUPLICATE_EXTENTS_TO_FILE, &data, &mut ())?;
 			offset += count;
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 
 		if metadata.file_attributes() & FILE_ATTRIBUTE_SPARSE_FILE == 0 {
 			set_sparse(dst, false)?;

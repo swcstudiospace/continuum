@@ -44,9 +44,9 @@ fn open(url: &Url, _: &Context) -> Option<Action> {
 				let items = arr_of(&answers, "items");
 				if !items.is_empty() {
 					md.push_str("---\n\n## Answers\n\n");
-					for answer in items.iter().take(MAX_ANSWERS) {
+					items.iter().take(MAX_ANSWERS).for_each(|answer| {
 						write_answer(&mut md, answer);
-					}
+					});
 				}
 			}
 			Done::new(md, METHOD)
@@ -73,13 +73,17 @@ fn site_param(hostname: &str) -> Option<String> {
 
 /// The id of the first `/questions/<id>` in a path.
 fn question_id(path: &str) -> Option<&str> {
-	for rest in path.split("/questions/").skip(1) {
-		let end = rest
-			.find(|c: char| !c.is_ascii_digit())
-			.unwrap_or(rest.len());
-		if end > 0 {
-			return Some(&rest[..end]);
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		path.split("/questions/").skip(1).try_for_each(|rest| {
+			let end = rest
+				.find(|c: char| !c.is_ascii_digit())
+				.unwrap_or(rest.len());
+			if end > 0 {
+				return std::ops::ControlFlow::Break(Some(&rest[..end]));
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	None
 }

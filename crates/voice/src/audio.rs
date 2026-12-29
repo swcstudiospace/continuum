@@ -141,13 +141,15 @@ impl PlaybackState {
 	/// Resolve once every queued sample reached the speaker (or the stream
 	/// stopped). Used by the N-API `AudioPlayback.end()` graceful-close path.
 	pub async fn wait_for_drain(&self) {
-		loop {
+		omp_continuum::drive((), |()| async move {
 			let notified = self.notify.notified();
 			if self.drained.load(Ordering::Acquire) || self.stopped.load(Ordering::Acquire) {
-				return;
+				return std::ops::ControlFlow::Break(());
 			}
 			notified.await;
-		}
+			std::ops::ControlFlow::Continue(())
+		})
+		.await;
 	}
 }
 
@@ -574,14 +576,18 @@ impl Renderer {
 				.min(pauses.stretch_cap.saturating_sub(self.pause_stretched));
 		}
 		if depth > target + pauses.trim_margin {
-			while depth > target && self.load_current() && self.upcoming_quiet(pauses.window) {
+			omp_continuum::unfold(|| {
+				if !(depth > target && self.load_current() && self.upcoming_quiet(pauses.window)) {
+					return Some(());
+				}
 				let skip = (self.current.len() - self.cursor)
 					.min(pauses.window)
 					.min(depth - target);
 				self.cursor += skip;
 				depth -= skip;
 				self.state.trimmed.fetch_add(skip as u64, Ordering::Relaxed);
-			}
+				None
+			});
 		}
 		0
 	}
@@ -605,18 +611,19 @@ impl Renderer {
 				};
 				self.tail_left = self.fade;
 			}
-			for sample in &mut output[written..] {
+			let _ = IntoIterator::into_iter(&mut output[written..]).try_for_each(|sample| {
 				if self.tail_left == 0 {
-					break;
+					return std::ops::ControlFlow::Break(());
 				}
 				self.tail_left -= 1;
 				*sample = self.tail_level * self.tail_left as f32 / self.fade as f32;
-			}
+				std::ops::ControlFlow::Continue(())
+			});
 		}
 		self.last = output[output.len() - 1];
-		for tap in &self.taps {
+		IntoIterator::into_iter(&self.taps).for_each(|tap| {
 			tap.push(output);
-		}
+		});
 	}
 
 	/// Copy queued audio into the front of `output`; returns how many
@@ -664,19 +671,23 @@ impl Renderer {
 					self.tail_level = self.last;
 					self.tail_left = self.fade;
 				}
-				for sample in &mut output[..stretch] {
+				let _ = IntoIterator::into_iter(&mut output[..stretch]).try_for_each(|sample| {
 					if self.tail_left == 0 {
-						break;
+						return std::ops::ControlFlow::Break(());
 					}
 					self.tail_left -= 1;
 					*sample = self.tail_level * self.tail_left as f32 / self.fade as f32;
-				}
+					std::ops::ControlFlow::Continue(())
+				});
 				output_offset = stretch;
 			}
 		}
 		let copied_from = output_offset;
 		let gain = self.state.gain();
-		while output_offset < output.len() {
+		omp_continuum::unfold(|| {
+			if output_offset >= output.len() {
+				return Some(());
+			}
 			if self.cursor == self.current.len() {
 				match self.rx.try_recv() {
 					Ok(next) => {
@@ -684,7 +695,7 @@ impl Renderer {
 						self.current = next;
 						self.cursor = 0;
 						self.empty_callbacks = 0;
-						continue;
+						return None;
 					},
 					Err(TryRecvError::Empty) => {
 						// Underrun: rebuild the reserve before resuming.
@@ -694,14 +705,14 @@ impl Renderer {
 						self.empty_callbacks = 0;
 						self.buffering = self.reserve_samples() > 0;
 						self.buffering_callbacks = 0;
-						break;
+						return Some(());
 					},
 					Err(TryRecvError::Disconnected) => {
 						self.empty_callbacks += 1;
 						if self.empty_callbacks >= self.drain_callbacks {
 							self.state.mark_drained();
 						}
-						break;
+						return Some(());
 					},
 				}
 			}
@@ -712,9 +723,12 @@ impl Renderer {
 			if gain == 1.0 {
 				destination.copy_from_slice(source);
 			} else {
-				for (destination, source) in destination.iter_mut().zip(source) {
-					*destination = *source * gain;
-				}
+				destination
+					.iter_mut()
+					.zip(source)
+					.for_each(|(destination, source)| {
+						*destination = *source * gain;
+					});
 			}
 			if !self.sounding {
 				self.sounding = true;
@@ -723,17 +737,20 @@ impl Renderer {
 			self.ramp(destination);
 			self.cursor += count;
 			output_offset += count;
-		}
+			None
+		});
 		if let Reserve::Target { pauses, .. } = &self.reserve {
 			let window = pauses.window;
-			for played in output[copied_from..output_offset].chunks(window) {
-				if is_quiet(played) {
-					self.quiet_run += played.len();
-				} else {
-					self.quiet_run = 0;
-					self.pause_stretched = 0;
-				}
-			}
+			output[copied_from..output_offset]
+				.chunks(window)
+				.for_each(|played| {
+					if is_quiet(played) {
+						self.quiet_run += played.len();
+					} else {
+						self.quiet_run = 0;
+						self.pause_stretched = 0;
+					}
+				});
 		}
 		output_offset
 	}
@@ -741,9 +758,9 @@ impl Renderer {
 	/// Fade freshly resumed audio in and mix any still-running fade-out over
 	/// it, so a short gap neither steps up nor drops the old tail abruptly.
 	fn ramp(&mut self, audio: &mut [f32]) {
-		for sample in audio {
+		let _ = IntoIterator::into_iter(audio).try_for_each(|sample| {
 			if self.fade_in >= self.fade && self.tail_left == 0 {
-				return;
+				return std::ops::ControlFlow::Break(());
 			}
 			if self.fade_in < self.fade {
 				self.fade_in += 1;
@@ -753,7 +770,8 @@ impl Renderer {
 				self.tail_left -= 1;
 				*sample += self.tail_level * self.tail_left as f32 / self.fade as f32;
 			}
-		}
+			std::ops::ControlFlow::Continue(())
+		});
 	}
 }
 

@@ -618,11 +618,11 @@ pub(crate) fn join_into(fs: &Fs, root: &Path, rel: &[u8], out: &mut PathBuf) {
 		let start = bytes.len();
 		bytes.extend_from_slice(rel);
 		if cfg!(windows) {
-			for byte in &mut bytes[start..] {
+			IntoIterator::into_iter(&mut bytes[start..]).for_each(|byte| {
 				if *byte == b'/' {
 					*byte = b'\\';
 				}
-			}
+			});
 		}
 	}
 	// SAFETY: `bytes` concatenates an encoded `OsStr`, ASCII separators, and

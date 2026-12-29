@@ -51,14 +51,16 @@ fn parse_updates<'a>(
 	wrapped: bool,
 ) -> EditResult<Vec<Update<'a>>> {
 	let mut updates = Vec::new();
-	loop {
+	omp_continuum::try_unfold(|| -> EditResult<std::ops::ControlFlow<Vec<Update<'a>>>> {
 		let header = match lines.next() {
 			Some(header) => header,
-			None if !wrapped => return Ok(updates),
+			None if !wrapped => {
+				return Ok(std::ops::ControlFlow::Break(std::mem::take(&mut updates)));
+			},
 			None => "",
 		};
 		if header == END && lines.all(|line| line.trim().is_empty()) {
-			return Ok(updates);
+			return Ok(std::ops::ControlFlow::Break(std::mem::take(&mut updates)));
 		}
 		let path = header
 			.strip_prefix(UPDATE)
@@ -67,26 +69,38 @@ fn parse_updates<'a>(
 				EditError::parse("Expected an explicit *** Update File: path or a final *** End Patch.")
 			})?;
 		let mut rows = Vec::new();
-		while lines.next_if_eq(&"@@").is_some() {
+		if omp_continuum::unfold(|| {
+			if lines.next_if_eq(&"@@").is_none() {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			rows.push("@@");
 			let mut has_old = false;
 			let mut has_change = false;
-			while let Some(row) = lines.next_if(|row| row.starts_with([' ', '-', '+'])) {
-				has_old |= !row.starts_with('+');
-				has_change |= !row.starts_with(' ');
-				rows.push(row);
-			}
+			omp_continuum::unfold(|| match lines.next_if(|row| row.starts_with([' ', '-', '+'])) {
+				Some(row) => {
+					has_old |= !row.starts_with('+');
+					has_change |= !row.starts_with(' ');
+					rows.push(row);
+					None
+				},
+				_ => Some(()),
+			});
 			if !has_old || !has_change {
-				return Err(EditError::parse(format!(
-					"Each @@ hunk in {path} needs old or context lines and a change."
-				)));
+				return Some(std::ops::ControlFlow::Break(()));
 			}
+			None
+		}) == std::ops::ControlFlow::Break(())
+		{
+			return Err(EditError::parse(format!(
+				"Each @@ hunk in {path} needs old or context lines and a change."
+			)));
 		}
 		if rows.is_empty() {
 			return Err(EditError::parse(format!("Expected a complete @@ hunk in {path}.")));
 		}
 		updates.push(Update { path, rows });
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})
 }
 
 pub(super) fn inspect(input: &str, parsed: EditResult<Vec<Update<'_>>>) -> Inspection {
@@ -102,16 +116,16 @@ pub(super) fn inspect(input: &str, parsed: EditResult<Vec<Update<'_>>>) -> Inspe
 		}));
 		return inspection;
 	};
-	for update in updates {
+	IntoIterator::into_iter(updates).for_each(|update| {
 		inspection.paths.push(update.path.to_owned());
 		let mut added = update.rows.iter().filter_map(|row| row.strip_prefix('+'));
 		let mut digest = added.next().unwrap_or_default().to_owned();
-		for row in added {
+		IntoIterator::into_iter(added).for_each(|row| {
 			digest.push('\n');
 			digest.push_str(row);
-		}
+		});
 		inspection.entries.push((update.path.to_owned(), digest));
-	}
+	});
 	inspection
 }
 
@@ -121,50 +135,59 @@ impl Update<'_> {
 		let mut after = String::with_capacity(text.len());
 		let mut old = Vec::new();
 		let mut cursor = 0;
-		for hunk in self.rows[1..].split(|row| *row == "@@") {
-			old.clear();
-			old.extend(
-				hunk
+		if let std::ops::ControlFlow::Break(value) = self.rows[1..]
+			.split(|row| *row == "@@")
+			.try_for_each(|hunk| {
+				old.clear();
+				old.extend(
+					hunk
+						.iter()
+						.filter(|row| !row.starts_with('+'))
+						.map(|row| &row[1..]),
+				);
+				let mut matches = lines
+					.windows(old.len())
+					.enumerate()
+					.filter(|(_, window)| *window == old.as_slice());
+				let Some((start, _)) = matches.next() else {
+					return std::ops::ControlFlow::Break(Err(EditError::apply(format!(
+						"Failed to find exact hunk lines in {}.",
+						self.path
+					))));
+				};
+				if matches.next().is_some() {
+					return std::ops::ControlFlow::Break(Err(EditError::apply(format!(
+						"Ambiguous hunk in {}: provide more context lines.",
+						self.path
+					))));
+				}
+				if start < cursor {
+					return std::ops::ControlFlow::Break(Err(EditError::apply(format!(
+						"Overlapping or out-of-order hunks in {}.",
+						self.path
+					))));
+				}
+				let replacement = hunk
 					.iter()
-					.filter(|row| !row.starts_with('+'))
-					.map(|row| &row[1..]),
-			);
-			let mut matches = lines
-				.windows(old.len())
-				.enumerate()
-				.filter(|(_, window)| *window == old.as_slice());
-			let Some((start, _)) = matches.next() else {
-				return Err(EditError::apply(format!(
-					"Failed to find exact hunk lines in {}.",
-					self.path
-				)));
-			};
-			if matches.next().is_some() {
-				return Err(EditError::apply(format!(
-					"Ambiguous hunk in {}: provide more context lines.",
-					self.path
-				)));
-			}
-			if start < cursor {
-				return Err(EditError::apply(format!(
-					"Overlapping or out-of-order hunks in {}.",
-					self.path
-				)));
-			}
-			let replacement = hunk
-				.iter()
-				.filter(|row| !row.starts_with('-'))
-				.map(|row| &row[1..]);
-			for row in lines[cursor..start].iter().copied().chain(replacement) {
-				after.push_str(row);
-				after.push('\n');
-			}
-			cursor = start + old.len();
+					.filter(|row| !row.starts_with('-'))
+					.map(|row| &row[1..]);
+				lines[cursor..start]
+					.iter()
+					.copied()
+					.chain(replacement)
+					.for_each(|row| {
+						after.push_str(row);
+						after.push('\n');
+					});
+				cursor = start + old.len();
+				std::ops::ControlFlow::Continue(())
+			}) {
+			return value;
 		}
-		for row in &lines[cursor..] {
+		IntoIterator::into_iter(&lines[cursor..]).for_each(|row| {
 			after.push_str(row);
 			after.push('\n');
-		}
+		});
 		if !text.ends_with('\n') {
 			after.pop();
 		}

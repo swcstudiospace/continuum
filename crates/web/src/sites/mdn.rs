@@ -42,9 +42,9 @@ fn open(url: &Url, _: &Context) -> Option<Action> {
 
 fn body_markdown(sections: &[Value]) -> String {
 	let mut parts: Vec<String> = Vec::new();
-	for section in sections {
+	IntoIterator::into_iter(sections).for_each(|section| {
 		let Some(kind) = str_of(section, "type") else {
-			continue;
+			return;
 		};
 		let value = section.get("value").unwrap_or(&Value::Null);
 		match kind {
@@ -69,16 +69,16 @@ fn body_markdown(sections: &[Value]) -> String {
 				}
 			},
 			"definition_list" => {
-				for item in arr_of(value, "items") {
+				IntoIterator::into_iter(arr_of(value, "items")).for_each(|item| {
 					parts.push(format!("**{}**", str_of(item, "term").unwrap_or_default()));
 					let description = str_of(item, "description").unwrap_or_default();
 					parts.push(html_to_markdown(description, None).trim().to_owned());
-				}
+				});
 			},
 			"table" => table(value, &mut parts),
 			_ => {},
 		}
-	}
+	});
 	parts.join("\n\n")
 }
 
@@ -118,9 +118,9 @@ fn table(value: &Value, parts: &mut Vec<String>) {
 	let header = cells(header);
 	parts.push(format!("| {} |", header.join(" | ")));
 	parts.push(format!("| {} |", vec!["---"; header.len()].join(" | ")));
-	for row in &rows[1..] {
+	IntoIterator::into_iter(&rows[1..]).for_each(|row| {
 		parts.push(format!("| {} |", cells(row).join(" | ")));
-	}
+	});
 }
 
 #[cfg(test)]

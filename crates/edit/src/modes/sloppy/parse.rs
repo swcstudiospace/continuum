@@ -77,18 +77,22 @@ fn shift_defused_headers(row: &str, restore: bool) -> Cow<'_, str> {
 	}
 	let mut out = String::with_capacity(row.len() + 3);
 	let mut rest = row;
-	while let Some(at) = rest.find(DEFUSED_HEADER) {
-		let after = &rest[at + DEFUSED_HEADER.len()..];
-		out.push_str(&rest[..at + 2]);
-		let defused = opens_header(after);
-		if !defused || !restore {
-			out.push('\u{200b}');
-		}
-		if defused && !restore {
-			out.push('\u{200b}');
-		}
-		rest = after;
-	}
+	omp_continuum::unfold(|| match rest.find(DEFUSED_HEADER) {
+		Some(at) => {
+			let after = &rest[at + DEFUSED_HEADER.len()..];
+			out.push_str(&rest[..at + 2]);
+			let defused = opens_header(after);
+			if !defused || !restore {
+				out.push('\u{200b}');
+			}
+			if defused && !restore {
+				out.push('\u{200b}');
+			}
+			rest = after;
+			None
+		},
+		_ => Some(()),
+	});
 	out.push_str(rest);
 	Cow::Owned(out)
 }
@@ -114,7 +118,7 @@ fn opens_header(after: &str) -> bool {
 /// suggests; quoted text must not hand the model a live header to copy.
 pub(super) fn defuse_row_start_headers(text: &str) -> String {
 	let mut out = String::with_capacity(text.len());
-	for (index, row) in text.split('\n').enumerate() {
+	text.split('\n').enumerate().for_each(|(index, row)| {
 		if index != 0 {
 			out.push('\n');
 		}
@@ -127,7 +131,7 @@ pub(super) fn defuse_row_start_headers(text: &str) -> String {
 			},
 			_ => out.push_str(row),
 		}
-	}
+	});
 	out
 }
 
@@ -145,13 +149,13 @@ fn decoded_row(row: &str) -> Cow<'_, str> {
 }
 
 fn emit_rows(out: &mut String, text: &str) {
-	for row in text.split('\n') {
+	text.split('\n').for_each(|row| {
 		if control_row(row.trim_start_matches('\\')) {
 			out.push('\\');
 		}
 		out.push_str(&shift_defused_headers(row, false));
 		out.push('\n');
-	}
+	});
 }
 
 fn all_suffix(path: &str) -> bool {
@@ -206,12 +210,16 @@ impl<'a> Cursor<'a> {
 	fn take(&mut self, mut accepts: impl FnMut(&str) -> bool) -> &'a str {
 		let start = *self;
 		let mut next = *self;
-		while let Some(line) = next.pop() {
-			if !accepts(line) {
-				break;
-			}
-			*self = next;
-		}
+		omp_continuum::unfold(|| match next.pop() {
+			Some(line) => {
+				if !accepts(line) {
+					return Some(());
+				}
+				*self = next;
+				None
+			},
+			_ => Some(()),
+		});
 		start.to(*self)
 	}
 
@@ -228,12 +236,12 @@ enum Body<'a> {
 /// The cursor includes the final row delimiter; remove only that delimiter.
 fn raw_text(rows: &str) -> String {
 	let mut text = String::with_capacity(rows.len());
-	for (i, row) in rows.lines().enumerate() {
+	rows.lines().enumerate().for_each(|(i, row)| {
 		if i != 0 {
 			text.push('\n');
 		}
 		text.push_str(&decoded_row(row));
-	}
+	});
 	text
 }
 
@@ -252,10 +260,10 @@ impl Body<'_> {
 			},
 			Self::Insert { anchor, added, at } => {
 				let mut text = String::with_capacity(added.len() + usize::from(!added.ends_with('\n')));
-				for row in added.lines() {
+				added.lines().for_each(|row| {
 					text.push_str(&decoded_row(row));
 					text.push('\n');
-				}
+				});
 				Operation {
 					pattern_text: raw_text(anchor),
 					rewrite:      OperationRewrite::Insert { text, at },
@@ -324,54 +332,66 @@ fn operations<'a>(
 	let start = *rows;
 	let mut complete = start;
 	let mut number = 0;
-	while let Some(line) = rows.peek() {
-		let kind = header(line);
-		if matches!(kind, Some(Header::File(_))) || (kind.is_none() && pass == Pass::Inline) {
-			break;
-		}
-		rows.pop();
-		number += 1;
-		let problem = |why: &str| EditError::parse(format!("{path}, operation {number}: {why}"));
-		if !matches!(kind, Some(Header::Find)) {
-			return Err(problem(&format!("Unexpected row {line:?}. {OPERATIONS}")));
-		}
-		let anchor = rows.take(|row| header(row).is_none());
-		// A streaming payload's unfinished last row may still grow into a
-		// header.
-		let open_tail = |body: &str, rows: Cursor<'_>| {
-			pass == Pass::Streaming && rows.0.is_empty() && !body.ends_with('\n')
-		};
-		if let Some(row) = stray_row(anchor, open_tail(anchor, *rows)) {
-			return Err(problem(&stray_message(row)));
-		}
-		let Some(action @ (Header::Replace { .. } | Header::Insert(_))) =
-			rows.peek().and_then(header)
-		else {
-			if rows.0.is_empty() && pass == Pass::Streaming {
-				break;
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match rows.peek() {
+		Some(line) => {
+			let kind = header(line);
+			if matches!(kind, Some(Header::File(_))) || (kind.is_none() && pass == Pass::Inline) {
+				return Some(std::ops::ControlFlow::Continue(()));
 			}
-			return Err(problem(OPERATIONS));
-		};
-		if anchor.is_empty() {
-			return Err(problem("@@:find needs at least one raw anchor row."));
-		}
-		rows.pop();
-		let added = action_rows(rows, pass);
-		if added.is_empty() && rows.0.is_empty() && pass == Pass::Streaming {
-			break;
-		}
-		if let Some(row) = stray_row(added, open_tail(added, *rows)) {
-			return Err(problem(&stray_message(row)));
-		}
-		match action {
-			Header::Replace { all } => visit(Body::Replace { anchor, added, all }),
-			Header::Insert(at) if !added.is_empty() => visit(Body::Insert { anchor, added, at }),
-			Header::Insert(_) => {
-				return Err(problem("An insertion needs at least one raw row of new text."));
-			},
-			_ => unreachable!(),
-		}
-		complete = *rows;
+			rows.pop();
+			number += 1;
+			let problem = |why: &str| EditError::parse(format!("{path}, operation {number}: {why}"));
+			if !matches!(kind, Some(Header::Find)) {
+				return Some(std::ops::ControlFlow::Break(Err(problem(&format!(
+					"Unexpected row {line:?}. {OPERATIONS}"
+				)))));
+			}
+			let anchor = rows.take(|row| header(row).is_none());
+			// A streaming payload's unfinished last row may still grow into a
+			// header.
+			let open_tail = |body: &str, rows: Cursor<'_>| {
+				pass == Pass::Streaming && rows.0.is_empty() && !body.ends_with('\n')
+			};
+			if let Some(row) = stray_row(anchor, open_tail(anchor, *rows)) {
+				return Some(std::ops::ControlFlow::Break(Err(problem(&stray_message(row)))));
+			}
+			let Some(action @ (Header::Replace { .. } | Header::Insert(_))) =
+				rows.peek().and_then(header)
+			else {
+				if rows.0.is_empty() && pass == Pass::Streaming {
+					return Some(std::ops::ControlFlow::Continue(()));
+				}
+				return Some(std::ops::ControlFlow::Break(Err(problem(OPERATIONS))));
+			};
+			if anchor.is_empty() {
+				return Some(std::ops::ControlFlow::Break(Err(problem(
+					"@@:find needs at least one raw anchor row.",
+				))));
+			}
+			rows.pop();
+			let added = action_rows(rows, pass);
+			if added.is_empty() && rows.0.is_empty() && pass == Pass::Streaming {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
+			if let Some(row) = stray_row(added, open_tail(added, *rows)) {
+				return Some(std::ops::ControlFlow::Break(Err(problem(&stray_message(row)))));
+			}
+			match action {
+				Header::Replace { all } => visit(Body::Replace { anchor, added, all }),
+				Header::Insert(at) if !added.is_empty() => visit(Body::Insert { anchor, added, at }),
+				Header::Insert(_) => {
+					return Some(std::ops::ControlFlow::Break(Err(problem(
+						"An insertion needs at least one raw row of new text.",
+					))));
+				},
+				_ => unreachable!(),
+			}
+			complete = *rows;
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	Ok(start.to(complete))
 }
@@ -380,10 +400,16 @@ fn operations<'a>(
 /// row is still arriving and may yet become a header.
 fn stray_row(body: &str, open_tail: bool) -> Option<&str> {
 	let mut rows = body.lines().peekable();
-	while let Some(row) = rows.next() {
-		if stray_directive(row) && !(open_tail && rows.peek().is_none()) {
-			return Some(row);
-		}
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match rows.next() {
+		Some(row) => {
+			if stray_directive(row) && !(open_tail && rows.peek().is_none()) {
+				return Some(std::ops::ControlFlow::Break(Some(row)));
+			}
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	None
 }
@@ -406,14 +432,26 @@ fn sections<'a>(
 	pass: Pass,
 	mut visit: impl FnMut(Cow<'a, str>, &'a str),
 ) -> Result<(), EditError> {
-	while let Some(Header::File(raw)) = rows.peek().and_then(header) {
-		let path = file_path(raw)?;
-		rows.pop();
-		let body = operations(rows, &path, pass, |_| {})?;
-		if body.is_empty() && (pass != Pass::Streaming || !rows.0.is_empty()) {
-			return Err(EditError::parse(format!("{path} has no complete operation. {OPERATIONS}")));
-		}
-		visit(path, body);
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+		|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, EditError> {
+			match rows.peek().and_then(header) {
+				Some(Header::File(raw)) => {
+					let path = file_path(raw)?;
+					rows.pop();
+					let body = operations(rows, &path, pass, |_| {})?;
+					if body.is_empty() && (pass != Pass::Streaming || !rows.0.is_empty()) {
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(
+							EditError::parse(format!("{path} has no complete operation. {OPERATIONS}")),
+						))));
+					}
+					visit(path, body);
+					Ok(std::ops::ControlFlow::Continue(()))
+				},
+				_ => Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
+			}
+		},
+	)? {
+		return value;
 	}
 	Ok(())
 }
@@ -456,14 +494,14 @@ pub(super) fn declared_paths(input: &str) -> Vec<String> {
 	let rows = preamble(input);
 	let mut paths = Vec::new();
 	if matches!(rows.peek().and_then(header), Some(Header::File(_))) {
-		for line in rows.0.lines() {
+		rows.0.lines().for_each(|line| {
 			if let Some(Header::File(raw)) = header(line)
 				&& let Ok(path) = file_path(raw)
 				&& !paths.iter().any(|seen| seen == &*path)
 			{
 				paths.push(path.into_owned());
 			}
-		}
+		});
 	}
 	paths
 }
@@ -503,41 +541,45 @@ pub fn extract_inline_sloppy_regions(text: &str) -> Vec<InlineSloppyRegion> {
 	let mut rows = Cursor(text);
 	let mut position = 0;
 	let mut fenced = false;
-	while let Some(line) = rows.peek() {
-		let start = rows;
-		if fence(line) {
-			fenced = !fenced;
-		} else if !fenced && matches!(header(line), Some(Header::File(_))) {
-			let mut end = rows;
-			if sections(&mut end, Pass::Inline, |_, _| {}).is_ok()
-				&& (end.peek().is_some_and(end_patch)
-					|| (Cursor(text).to(start).trim().is_empty() && end.0.is_empty()))
-			{
-				let consumed = start.to(end);
-				// Preserve an actual final blank body row ("\n\n" or CRLF
-				// equivalent).
-				let payload = if consumed.lines().next_back() == Some("") {
-					consumed
-				} else {
-					consumed
-						.strip_suffix("\r\n")
-						.or_else(|| consumed.strip_suffix('\n'))
-						.unwrap_or(consumed)
-				};
-				let end_position = position + consumed.encode_utf16().count();
-				result.push(InlineSloppyRegion {
-					start:   position,
-					end:     end_position,
-					payload: payload.to_owned(),
-				});
-				position = end_position;
-				rows = end;
-				continue;
+	omp_continuum::unfold(|| match rows.peek() {
+		Some(line) => {
+			let start = rows;
+			if fence(line) {
+				fenced = !fenced;
+			} else if !fenced && matches!(header(line), Some(Header::File(_))) {
+				let mut end = rows;
+				if sections(&mut end, Pass::Inline, |_, _| {}).is_ok()
+					&& (end.peek().is_some_and(end_patch)
+						|| (Cursor(text).to(start).trim().is_empty() && end.0.is_empty()))
+				{
+					let consumed = start.to(end);
+					// Preserve an actual final blank body row ("\n\n" or CRLF
+					// equivalent).
+					let payload = if consumed.lines().next_back() == Some("") {
+						consumed
+					} else {
+						consumed
+							.strip_suffix("\r\n")
+							.or_else(|| consumed.strip_suffix('\n'))
+							.unwrap_or(consumed)
+					};
+					let end_position = position + consumed.encode_utf16().count();
+					result.push(InlineSloppyRegion {
+						start:   position,
+						end:     end_position,
+						payload: payload.to_owned(),
+					});
+					position = end_position;
+					rows = end;
+					return None;
+				}
 			}
-		}
-		rows.pop();
-		position += start.to(rows).encode_utf16().count();
-	}
+			rows.pop();
+			position += start.to(rows).encode_utf16().count();
+			None
+		},
+		_ => Some(()),
+	});
 	result
 }
 

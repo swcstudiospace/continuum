@@ -97,7 +97,10 @@ fn mountinfo_lists_mountpoint(table: &[u8], point: &[u8]) -> bool {
 fn unescape_mountinfo(field: &[u8]) -> Vec<u8> {
 	let mut out = Vec::with_capacity(field.len());
 	let mut i = 0;
-	while i < field.len() {
+	omp_continuum::unfold(|| {
+		if i >= field.len() {
+			return Some(());
+		}
 		if field[i] == b'\\'
 			&& let Some(digits) = field.get(i + 1..i + 4)
 			&& digits.iter().all(|b| (b'0'..=b'7').contains(b))
@@ -112,7 +115,8 @@ fn unescape_mountinfo(field: &[u8]) -> Vec<u8> {
 			out.push(field[i]);
 			i += 1;
 		}
-	}
+		None
+	});
 	out
 }
 
@@ -403,28 +407,48 @@ mod imp {
 	/// reported when every attempt fails.
 	fn fuse_umount_with(programs: &[&str], merged: &Path) -> IsoResult<()> {
 		let mut fuse_err = None;
-		'programs: for program in programs {
-			for args in [&["-u"][..], &["-u", "-z"]] {
-				let result = Command::new(program)
-					.args(args)
-					.arg(merged)
-					.stdin(Stdio::null())
-					.stdout(Stdio::null())
-					.stderr(Stdio::piped())
-					.output();
-				match result {
-					Ok(out) if out.status.success() => return Ok(()),
-					Ok(out) => {
-						fuse_err = Some(command_failed(
-							format_args!("{program} {}", args.join(" ")),
-							out.status.code().unwrap_or(-1),
-							&out.stderr,
-						));
-					},
-					Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue 'programs,
-					Err(err) => return Err(IsoError::other(format!("spawn {program}: {err}"))),
-				}
+		let flow = programs.iter().try_for_each(|program| {
+			// `Break(Some(_))` answers the caller; `Break(None)` skips a missing
+			// program.
+			let attempts = [&["-u"][..], &["-u", "-z"]]
+				.into_iter()
+				.try_for_each(|args| {
+					let result = Command::new(program)
+						.args(args)
+						.arg(merged)
+						.stdin(Stdio::null())
+						.stdout(Stdio::null())
+						.stderr(Stdio::piped())
+						.output();
+					match result {
+						Ok(out) if out.status.success() => {
+							return std::ops::ControlFlow::Break(Some(Ok(())));
+						},
+						Ok(out) => {
+							fuse_err = Some(command_failed(
+								format_args!("{program} {}", args.join(" ")),
+								out.status.code().unwrap_or(-1),
+								&out.stderr,
+							));
+						},
+						Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+							return std::ops::ControlFlow::Break(None);
+						},
+						Err(err) => {
+							return std::ops::ControlFlow::Break(Some(Err(IsoError::other(format!(
+								"spawn {program}: {err}"
+							)))));
+						},
+					}
+					std::ops::ControlFlow::Continue(())
+				});
+			match attempts {
+				std::ops::ControlFlow::Break(Some(result)) => std::ops::ControlFlow::Break(result),
+				_ => std::ops::ControlFlow::Continue(()),
 			}
+		});
+		if let std::ops::ControlFlow::Break(result) = flow {
+			return result;
 		}
 		// Last resort — the lazy kernel umount works for both kernel overlay and
 		// any fuse mount the caller is privileged to detach.

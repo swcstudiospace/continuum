@@ -65,10 +65,10 @@ fn envelope_path_start(line: &str) -> Option<&str> {
 fn envelope_paths(mut input: &str) -> impl Iterator<Item = &str> {
 	let mut in_update = false;
 	std::iter::from_fn(move || {
-		loop {
+		omp_continuum::unfold(|| {
 			let line = input.trim_start();
 			if line.is_empty() {
-				return None;
+				return Some(None);
 			}
 			// Whitespace after the last skipped newline indents this row; blank
 			// rows do not.
@@ -81,10 +81,14 @@ fn envelope_paths(mut input: &str) -> impl Iterator<Item = &str> {
 				let (path, rest) = path.split_once('\n').unwrap_or((path, ""));
 				// Any remaining whitespace is also skipped before the next header.
 				input = rest;
-				return Some(path.trim_end());
+				return Some(Some(path.trim_end()));
 			}
-			input = line.split_once('\n')?.1;
-		}
+			let Some((_, rest)) = line.split_once('\n') else {
+				return Some(None);
+			};
+			input = rest;
+			None
+		})
 	})
 }
 
@@ -148,30 +152,37 @@ fn parse_with_options(
 	};
 	let mut index = 1;
 	let mut output = Vec::new();
-	while index < end {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if index >= end {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		if js_trim(lines[index]).is_empty() {
 			index += 1;
-			continue;
+			return None;
 		}
 		let first = js_trim(lines[index]);
 		if let Some(path) = first.strip_prefix(ADD_FILE_MARKER) {
 			index += 1;
 			let mut content = String::new();
-			while index < end {
+			omp_continuum::unfold(|| {
+				if index >= end {
+					return Some(());
+				}
 				let Some(line) = lines[index].strip_prefix('+') else {
-					break;
+					return Some(());
 				};
 				content.push_str(line);
 				content.push('\n');
 				index += 1;
-			}
+				None
+			});
 			output.push(ApplyPatchEntry {
 				path:   path.to_owned(),
 				op:     Operation::Create,
 				rename: None,
 				diff:   Some(content),
 			});
-			continue;
+			return None;
 		}
 		if let Some(path) = first.strip_prefix(DELETE_FILE_MARKER) {
 			output.push(ApplyPatchEntry {
@@ -181,7 +192,7 @@ fn parse_with_options(
 				diff:   None,
 			});
 			index += 1;
-			continue;
+			return None;
 		}
 		if let Some(path) = first.strip_prefix(UPDATE_FILE_MARKER) {
 			let path = path.to_owned();
@@ -194,16 +205,20 @@ fn parse_with_options(
 				index += 1;
 			}
 			let body_start = index;
-			while index < end {
+			omp_continuum::unfold(|| {
+				if index >= end {
+					return Some(());
+				}
 				let line = lines[index];
 				if line.starts_with("*** Add File:")
 					|| line.starts_with("*** Delete File:")
 					|| line.starts_with("*** Update File:")
 				{
-					break;
+					return Some(());
 				}
 				index += 1;
-			}
+				None
+			});
 			if body_start == index {
 				if streaming || rename.is_some() {
 					output.push(ApplyPatchEntry {
@@ -212,12 +227,12 @@ fn parse_with_options(
 						rename,
 						diff: Some(String::new()),
 					});
-					continue;
+					return None;
 				}
-				return Err(parse_error(
+				return Some(std::ops::ControlFlow::Break(Err(parse_error(
 					format!("Update file hunk for path '{path}' is empty"),
 					Some(body_start + 1),
-				));
+				))));
 			}
 			output.push(ApplyPatchEntry {
 				path,
@@ -225,18 +240,20 @@ fn parse_with_options(
 				rename,
 				diff: Some(lines[body_start..index].join("\n")),
 			});
-			continue;
+			return None;
 		}
 		if streaming {
-			break;
+			return Some(std::ops::ControlFlow::Continue(()));
 		}
-		return Err(parse_error(
+		Some(std::ops::ControlFlow::Break(Err(parse_error(
 			format!(
 				"'{first}' is not a valid hunk header. Valid hunk headers: '*** Add File: {{path}}', \
 				 '*** Delete File: {{path}}', '*** Update File: {{path}}'"
 			),
 			Some(index + 1),
-		));
+		))))
+	}) {
+		return value;
 	}
 	Ok(output)
 }
@@ -438,68 +455,90 @@ fn stage_entries(
 	let engine = PatchEngine { allow_fuzzy, fuzzy_threshold: threshold, first_match: true };
 	let mut staged = Vec::with_capacity(entries.len());
 	let mut index = 0;
-	while index < entries.len() {
-		let start = index;
-		let path = &entries[start].path;
-		index += 1;
-		// Only adjacent, non-moving sections may coalesce. A move must publish
-		// its source and destination state before any later section is read.
-		if entries[start].rename.is_none() {
-			while index < entries.len()
-				&& entries[index].path == *path
-				&& entries[index].rename.is_none()
-			{
-				index += 1;
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+		|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, EditError> {
+			if index >= entries.len() {
+				return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
 			}
-		}
-		let group = &entries[start..index];
-		let result = if group.len() == 1 {
-			stage_patch(as_patch_input(&group[0]), &mut files, allow_fuzzy, threshold, false)
-				.map(|file| vec![file])
-		} else {
-			// Validate the strict Add File contract against the running state. A
-			// preceding delete permits a later add of the same path.
-			let resolved = files
-				.resolve(path, group[0].op != Operation::Create)
-				.map_err(|error| wrap_file_error(path, error, multiple_files))?;
-			let mut exists = files.exists(&resolved.location);
-			for entry in group {
-				match entry.op {
-					Operation::Create if exists => {
-						return Err(wrap_file_error(
+			let start = index;
+			let path = &entries[start].path;
+			index += 1;
+			// Only adjacent, non-moving sections may coalesce. A move must publish
+			// its source and destination state before any later section is read.
+			if entries[start].rename.is_none() {
+				omp_continuum::unfold(|| {
+					if !(index < entries.len()
+						&& entries[index].path == *path
+						&& entries[index].rename.is_none())
+					{
+						return Some(());
+					}
+					index += 1;
+					None
+				});
+			}
+			let group = &entries[start..index];
+			let result = if group.len() == 1 {
+				stage_patch(as_patch_input(&group[0]), &mut files, allow_fuzzy, threshold, false)
+					.map(|file| vec![file])
+			} else {
+				// Validate the strict Add File contract against the running state.
+				// A preceding delete permits a later add of the same path.
+				let resolved = files
+					.resolve(path, group[0].op != Operation::Create)
+					.map_err(|error| wrap_file_error(path, error, multiple_files))?;
+				let mut exists = files.exists(&resolved.location);
+				if IntoIterator::into_iter(group).try_for_each(|entry| {
+					match entry.op {
+						Operation::Create if exists => {
+							return std::ops::ControlFlow::Break(());
+						},
+						Operation::Create => exists = true,
+						Operation::Delete => exists = false,
+						Operation::Update => {},
+					}
+					std::ops::ControlFlow::Continue(())
+				}) == std::ops::ControlFlow::Break(())
+				{
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(
+						wrap_file_error(
 							path,
 							EditError::apply(format!(
 								"Cannot create {path}: file already exists. Use *** Update File to modify \
 								 it in place."
 							)),
 							multiple_files,
-						));
-					},
-					Operation::Create => exists = true,
-					Operation::Delete => exists = false,
-					Operation::Update => {},
+						),
+					))));
 				}
-			}
-			let args = ArgSnapshot {
-				path: Some(path.clone()),
-				edits: group.iter().map(as_edit_entry).collect(),
-				has_edits: true,
-				complete: true,
-				..ArgSnapshot::default()
+				let args = ArgSnapshot {
+					path: Some(path.clone()),
+					edits: group.iter().map(as_edit_entry).collect(),
+					has_edits: true,
+					complete: true,
+					..ArgSnapshot::default()
+				};
+				engine.stage(&args, &mut files, &EditStore::new())
 			};
-			engine.stage(&args, &mut files, &EditStore::new())
-		};
-		match result {
-			Ok(mut next) => {
-				if index < entries.len() {
-					for file in &next {
-						files.record(file);
+			match result {
+				Ok(mut next) => {
+					if index < entries.len() {
+						IntoIterator::into_iter(&next).for_each(|file| {
+							files.record(file);
+						});
 					}
-				}
-				staged.append(&mut next);
-			},
-			Err(error) => return Err(wrap_file_error(path, error, multiple_files)),
-		}
+					staged.append(&mut next);
+				},
+				Err(error) => {
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(
+						wrap_file_error(path, error, multiple_files),
+					))));
+				},
+			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	Ok(staged)
 }
@@ -511,10 +550,10 @@ fn natural_order_previews(input: &str) -> Vec<PreviewFile> {
 	let mut order = Vec::<String>::new();
 	let mut groups = HashMap::<String, Vec<String>>::new();
 	let mut current = None::<String>;
-	for raw in normalized.split('\n') {
+	normalized.split('\n').for_each(|raw| {
 		let trimmed = raw.trim_end();
 		if matches!(trimmed, BEGIN_PATCH_MARKER | END_PATCH_MARKER | "*** Abort Patch") {
-			continue;
+			return;
 		}
 		let header = trimmed
 			.strip_prefix(ADD_FILE_MARKER)
@@ -527,17 +566,17 @@ fn natural_order_previews(input: &str) -> Vec<PreviewFile> {
 			}
 			groups.entry(path.clone()).or_default();
 			current = Some(path);
-			continue;
+			return;
 		}
 		if trimmed.starts_with("*** Move to:") || trimmed.starts_with("*** End of File") {
-			continue;
+			return;
 		}
 		if let Some(path) = &current
 			&& (matches!(raw.as_bytes().first(), Some(b'+' | b'-' | b' ')) || raw.starts_with("@@"))
 		{
 			groups.get_mut(path).unwrap().push(raw.to_owned());
 		}
-	}
+	});
 	order
 		.into_iter()
 		.filter_map(|path| {
@@ -559,7 +598,7 @@ fn inspect_entries(input: &str) -> (Vec<String>, Vec<(String, String)>, Vec<File
 	let mut order = Vec::new();
 	let mut digests = HashMap::<String, String>::new();
 	let mut file_ops = Vec::new();
-	for entry in entries {
+	IntoIterator::into_iter(entries).for_each(|entry| {
 		if let Some(diff) = &entry.diff {
 			let added = super::added_lines(diff.split('\n')).unwrap_or_default();
 			if !added.is_empty() {
@@ -581,7 +620,7 @@ fn inspect_entries(input: &str) -> (Vec<String>, Vec<(String, String)>, Vec<File
 		if let Some(rename) = entry.rename {
 			file_ops.push(FileOpIntent::Move { from: entry.path, to: rename });
 		}
-	}
+	});
 	let matcher_entries = order
 		.into_iter()
 		.map(|path| (path.clone(), digests.remove(&path).unwrap()))

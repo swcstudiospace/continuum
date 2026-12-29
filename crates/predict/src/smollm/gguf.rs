@@ -137,7 +137,7 @@ impl<R: Read + Seek> Gguf<R> {
 
 		let mut alignment = DEFAULT_ALIGNMENT;
 		let mut architecture = None;
-		for _ in 0..kv_count {
+		(0..kv_count).try_for_each(|_| -> anyhow::Result<()> {
 			let key = read_string(&mut reader)?;
 			let kind = read_u32(&mut reader)?;
 			match (key.as_str(), kind) {
@@ -151,10 +151,11 @@ impl<R: Read + Seek> Gguf<R> {
 				},
 				_ => skip_value(&mut reader, kind, 0).with_context(|| format!("metadata {key}"))?,
 			}
-		}
+			Ok(())
+		})?;
 
 		let mut tensors = HashMap::with_capacity(tensor_count as usize);
-		for _ in 0..tensor_count {
+		(0..tensor_count).try_for_each(|_| -> anyhow::Result<()> {
 			let name = read_string(&mut reader)?;
 			let rank = read_u32(&mut reader)?;
 			ensure!(rank <= MAX_DIMS, "tensor {name}: {rank} dimensions");
@@ -170,7 +171,8 @@ impl<R: Read + Seek> Gguf<R> {
 					.is_none(),
 				"duplicate tensor {name}"
 			);
-		}
+			Ok(())
+		})?;
 		let data_start = reader.stream_position()?.next_multiple_of(alignment);
 		// Tensor reads check their extent against this.
 		let data_len = reader.seek(SeekFrom::End(0))?.saturating_sub(data_start);
@@ -320,9 +322,10 @@ fn skip_value<R: Read + Seek>(
 			let element = read_u32(reader)?;
 			let count = read_u64(reader)?;
 			if matches!(element, TYPE_STRING | TYPE_ARRAY) {
-				for _ in 0..count {
+				(0..count).try_for_each(|_| -> anyhow::Result<()> {
 					skip_value(reader, element, depth + 1)?;
-				}
+					Ok(())
+				})?;
 				return Ok(());
 			}
 			let width = match element {

@@ -202,9 +202,9 @@ impl Reader<'_> {
 			};
 			if let Some(target) = target.filter(|c| (col..self.layout.style.end).contains(c)) {
 				self.layout.space = false;
-				for _ in col..target {
+				(col..target).for_each(|_| {
 					self.layout.push(' ');
-				}
+				});
 			} else {
 				self.layout.text(" ");
 			}

@@ -102,10 +102,10 @@ fn parse_frontmatter(content: &str) -> (Frontmatter, String) {
 		return (frontmatter, normalized.trim().to_owned());
 	};
 	let mut key: Option<String> = None;
-	for line in metadata.lines() {
+	metadata.lines().for_each(|line| {
 		let line = line.trim();
 		if line.is_empty() || line.starts_with('#') {
-			continue;
+			return;
 		}
 		if let Some(item) = line.strip_prefix("- ") {
 			let item = item.trim();
@@ -113,15 +113,15 @@ fn parse_frontmatter(content: &str) -> (Frontmatter, String) {
 				Some("permissions") => &mut frontmatter.permissions,
 				Some("conditions") => &mut frontmatter.conditions,
 				Some("limitations") => &mut frontmatter.limitations,
-				_ => continue,
+				_ => return,
 			};
 			if !item.is_empty() {
 				list.push(item.to_owned());
 			}
-			continue;
+			return;
 		}
 		let Some((name, value)) = line.split_once(':') else {
-			continue;
+			return;
 		};
 		let name = name.trim();
 		let value = value.trim().trim_matches(|c| c == '"' || c == '\'');
@@ -135,7 +135,7 @@ fn parse_frontmatter(content: &str) -> (Frontmatter, String) {
 			"limitations" => frontmatter.limitations = split_list(value),
 			_ => {},
 		}
-	}
+	});
 	(frontmatter, body)
 }
 
@@ -161,7 +161,7 @@ fn split_list(value: &str) -> Vec<String> {
 fn format_label(value: &str) -> String {
 	let mut cleaned = String::with_capacity(value.len());
 	let mut spaced = false;
-	for ch in value.chars() {
+	value.chars().for_each(|ch| {
 		if ch == '-' || ch == '_' || ch.is_whitespace() {
 			if !spaced {
 				cleaned.push(' ');
@@ -171,7 +171,7 @@ fn format_label(value: &str) -> String {
 			cleaned.push(ch);
 			spaced = false;
 		}
-	}
+	});
 	let cleaned = cleaned.trim();
 	if cleaned.is_empty() {
 		return value.to_owned();
@@ -187,9 +187,9 @@ fn section(out: &mut String, title: &str, items: &[String]) {
 		out.push_str("- None listed\n\n");
 		return;
 	}
-	for item in items {
+	IntoIterator::into_iter(items).for_each(|item| {
 		let _ = writeln!(out, "- {}", format_label(item));
-	}
+	});
 	out.push('\n');
 }
 

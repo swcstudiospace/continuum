@@ -48,14 +48,12 @@ fn ends_with_separator(path: &Path) -> bool {
 
 fn remaining_path(parts: &VecDeque<Part>) -> PathBuf {
 	let mut out = PathBuf::new();
-	for part in parts {
-		match part {
-			Part::Root(root) => out.push(root),
-			Part::Cur => out.push("."),
-			Part::Parent => out.push(".."),
-			Part::Normal(name) => out.push(name),
-		}
-	}
+	IntoIterator::into_iter(parts).for_each(|part| match part {
+		Part::Root(root) => out.push(root),
+		Part::Cur => out.push("."),
+		Part::Parent => out.push(".."),
+		Part::Normal(name) => out.push(name),
+	});
 	out
 }
 
@@ -80,53 +78,64 @@ pub(crate) async fn canonicalize<R: Resolver>(
 		original
 	};
 
-	let mut pending: VecDeque<Part> = parts(path).into();
-	let mut result = PathBuilder::default();
-	let mut followed = 0u32;
-	let mut visited: HashSet<(PathBuf, PathBuf)> = HashSet::new();
-
-	while let Some(part) = pending.pop_front() {
-		match part {
-			Part::Root(root) => {
-				result.set_root(root);
-				continue;
-			},
-			Part::Cur => continue,
-			Part::Parent => {
-				result.pop();
-				continue;
-			},
-			Part::Normal(name) => result.push(name),
-		}
-		if options.resolve == ResolveMode::None {
-			continue;
-		}
-		let current = result.to_path();
-		match resolver.symlink_target(&current).await {
-			Ok(Some(target)) => {
-				for part in parts(&target).into_iter().rev() {
-					pending.push_front(part);
-				}
-				if followed < SYMLINKS_BEFORE_LOOP_CHECK {
-					followed += 1;
-				} else {
-					let dir = parent_path(&current).map_or_default(Path::to_path_buf);
-					if !visited.insert((dir, remaining_path(&pending))) {
-						return Err(symlink_loop());
+	let state = (
+		VecDeque::<Part>::from(parts(path)),
+		PathBuilder::default(),
+		0u32,
+		HashSet::<(PathBuf, PathBuf)>::new(),
+	);
+	let result = omp_continuum::drive(
+		state,
+		|(mut pending, mut result, mut followed, mut visited)| async move {
+			let Some(part) = pending.pop_front() else {
+				return std::ops::ControlFlow::Break(Ok::<_, io::Error>(result));
+			};
+			match part {
+				Part::Root(root) => {
+					result.set_root(root);
+					return std::ops::ControlFlow::Continue((pending, result, followed, visited));
+				},
+				Part::Cur => {
+					return std::ops::ControlFlow::Continue((pending, result, followed, visited));
+				},
+				Part::Parent => {
+					result.pop();
+					return std::ops::ControlFlow::Continue((pending, result, followed, visited));
+				},
+				Part::Normal(name) => result.push(name),
+			}
+			if options.resolve == ResolveMode::None {
+				return std::ops::ControlFlow::Continue((pending, result, followed, visited));
+			}
+			let current = result.to_path();
+			match resolver.symlink_target(&current).await {
+				Ok(Some(target)) => {
+					parts(&target).into_iter().rev().for_each(|part| {
+						pending.push_front(part);
+					});
+					if followed < SYMLINKS_BEFORE_LOOP_CHECK {
+						followed += 1;
+					} else {
+						let dir = parent_path(&current).map_or_default(Path::to_path_buf);
+						if !visited.insert((dir, remaining_path(&pending))) {
+							return std::ops::ControlFlow::Break(Err(symlink_loop()));
+						}
 					}
-				}
-				result.pop();
-			},
-			Ok(None) => {},
-			Err(err) => {
-				if options.missing == MissingHandling::Existing
-					|| (options.missing == MissingHandling::Normal && !pending.is_empty())
-				{
-					return Err(err);
-				}
-			},
-		}
-	}
+					result.pop();
+				},
+				Ok(None) => {},
+				Err(err) => {
+					if options.missing == MissingHandling::Existing
+						|| (options.missing == MissingHandling::Normal && !pending.is_empty())
+					{
+						return std::ops::ControlFlow::Break(Err(err));
+					}
+				},
+			}
+			std::ops::ControlFlow::Continue((pending, result, followed, visited))
+		},
+	)
+	.await?;
 
 	let result = result.to_path();
 	match options.missing {

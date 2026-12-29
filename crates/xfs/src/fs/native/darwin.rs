@@ -96,36 +96,39 @@ fn list_dirents(
 	out: &mut Listing,
 ) -> io::Result<()> {
 	let mut base: libc::off_t = 0;
-	loop {
+	return omp_continuum::unfold(|| {
 		// SAFETY: `buf` is writable for its whole length and `base` is a valid
 		// out-pointer.
 		let n = unsafe { __getdirentries64(dir, buf.as_mut_ptr().cast(), buf.len(), &raw mut base) };
 		if n < 0 {
 			let err = io::Error::last_os_error();
 			if err.kind() == io::ErrorKind::Interrupted {
-				continue;
+				return None;
 			}
-			return Err(err);
+			return Some(Err(err));
 		}
 		let n = n as usize;
 		if n == 0 {
-			return Ok(());
+			return Some(Ok(()));
 		}
 		let mut off = 0;
-		while off + DIRENT_NAME <= n {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if !(off + DIRENT_NAME <= n) {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			let rec = &buf[off..n];
 			let reclen = le16(rec, DIRENT_RECLEN) as usize;
 			if reclen < DIRENT_NAME || reclen > rec.len() {
-				return Err(eio());
+				return Some(std::ops::ControlFlow::Break(Err(eio())));
 			}
 			off += reclen;
 			let namlen = le16(rec, DIRENT_NAMLEN) as usize;
 			if DIRENT_NAME + namlen > reclen || le64(rec, DIRENT_INO) == 0 {
-				continue;
+				return None;
 			}
 			let name = &rec[DIRENT_NAME..DIRENT_NAME + namlen];
 			if is_dot_or_dot_dot(name) {
-				continue;
+				return None;
 			}
 			let dt = rec[DIRENT_TYPE];
 			let file_type = match type_of_dt(dt) {
@@ -136,15 +139,19 @@ fn list_dirents(
 				{
 					file_type
 				},
-				None => continue,
+				None => return None,
 			};
 			out.push(name, file_type, None, None, 0);
+			None
+		}) {
+			return Some(value);
 		}
 		let flags = u32::from_le_bytes(*buf.last_chunk().expect("listing buffer holds the EOF flag"));
 		if flags & GETDIRENTRIES64_EOF != 0 {
-			return Ok(());
+			return Some(Ok(()));
 		}
-	}
+		None
+	});
 }
 
 fn list_bulk(buf: &mut [u8], dir: RawFd, count: u32, out: &mut Listing) -> io::Result<()> {
@@ -158,7 +165,7 @@ fn list_bulk(buf: &mut [u8], dir: RawFd, count: u32, out: &mut Listing) -> io::R
 		forkattr:    0,
 	};
 	let mut seen = 0u32;
-	loop {
+	return omp_continuum::unfold(|| {
 		// SAFETY: `attrs` and `buf` are valid for the call; the kernel writes at
 		// most `buf.len()` bytes.
 		let n = unsafe {
@@ -173,27 +180,27 @@ fn list_bulk(buf: &mut [u8], dir: RawFd, count: u32, out: &mut Listing) -> io::R
 		if n < 0 {
 			let err = io::Error::last_os_error();
 			if err.kind() == io::ErrorKind::Interrupted {
-				continue;
+				return None;
 			}
-			return Err(err);
+			return Some(Err(err));
 		}
 		if n == 0 {
-			return Ok(());
+			return Some(Ok(()));
 		}
 		let mut off = 0;
-		for _ in 0..n {
+		if let std::ops::ControlFlow::Break(value) = (0..n).try_for_each(|_| {
 			if off + BULK_MIN_LEN > buf.len() {
-				return Err(eio());
+				return std::ops::ControlFlow::Break(Err(eio()));
 			}
 			let rec = &buf[off..];
 			let reclen = le32(rec, 0) as usize;
 			if reclen < BULK_MIN_LEN || reclen > rec.len() {
-				return Err(eio());
+				return std::ops::ControlFlow::Break(Err(eio()));
 			}
 			let rec = &rec[..reclen];
 			off += reclen;
 			if le32(rec, BULK_RETURNED_COMMON) & WANT_COMMON != WANT_COMMON {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
 			let name_ref = le32(rec, BULK_NAME_REF).cast_signed() as isize;
 			let name_len = le32(rec, BULK_NAME_REF + 4) as usize;
@@ -201,20 +208,20 @@ fn list_bulk(buf: &mut [u8], dir: RawFd, count: u32, out: &mut Listing) -> io::R
 				.checked_add_signed(name_ref)
 				.filter(|&off| off >= BULK_MIN_LEN && name_len > 0 && off + name_len <= reclen)
 			else {
-				return Err(eio());
+				return std::ops::ControlFlow::Break(Err(eio()));
 			};
 			let mut name = &rec[name_off..name_off + name_len];
 			if let [rest @ .., 0] = name {
 				name = rest;
 			}
 			if name.is_empty() || is_dot_or_dot_dot(name) {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
 			let file_type = match le32(rec, BULK_OBJ_TYPE) {
 				VREG => FileType::File,
 				VDIR => FileType::Dir,
 				VLNK => FileType::Symlink,
-				_ => continue,
+				_ => return std::ops::ControlFlow::Continue(()),
 			};
 			let mtime = nanos(le64(rec, BULK_MOD_TIME) as i64, le64(rec, BULK_MOD_TIME + 8) as i64);
 			let mut size = None;
@@ -232,12 +239,16 @@ fn list_bulk(buf: &mut [u8], dir: RawFd, count: u32, out: &mut Listing) -> io::R
 				size = Some(le64(rec, cursor));
 			}
 			out.push(name, file_type, size, Some(mtime), children);
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return Some(value);
 		}
 		seen = seen.saturating_add(n as u32);
 		if count > 0 && seen >= count {
-			return Ok(());
+			return Some(Ok(()));
 		}
-	}
+		None
+	});
 }
 
 /// Resolves an entry whose listing reported `DT_UNKNOWN`.
@@ -260,17 +271,18 @@ fn stat_type(dir: RawFd, cname: &mut Vec<u8>, name: &[u8]) -> Option<FileType> {
 pub(super) fn stat_path(path: *const c_char, follow: bool) -> io::Result<FileInfo> {
 	let flags = if follow { 0 } else { libc::AT_SYMLINK_NOFOLLOW };
 	let mut st = MaybeUninit::<libc::stat>::uninit();
-	loop {
+	return omp_continuum::unfold(|| {
 		// SAFETY: `path` is NUL-terminated and `st` is a valid out-pointer.
 		if unsafe { libc::fstatat(libc::AT_FDCWD, path, st.as_mut_ptr(), flags) } == 0 {
 			// SAFETY: `fstatat` succeeded and filled `st`.
-			return Ok(info_of(unsafe { st.assume_init_ref() }));
+			return Some(Ok(info_of(unsafe { st.assume_init_ref() })));
 		}
 		let err = io::Error::last_os_error();
 		if err.kind() != io::ErrorKind::Interrupted {
-			return Err(err);
+			return Some(Err(err));
 		}
-	}
+		None
+	});
 }
 
 pub(super) fn stat_fd(fd: RawFd) -> io::Result<FileInfo> {

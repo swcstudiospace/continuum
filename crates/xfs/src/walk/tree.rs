@@ -338,9 +338,9 @@ async fn list(
 	let mut names = Names::default();
 	let mut ignores = DirIgnores::default();
 	if let Some(sources) = spec.ignores {
-		for record in listing.records() {
+		IntoIterator::into_iter(listing.records()).for_each(|record| {
 			names.record(listing.name(record), record.file_type, sources.custom);
-		}
+		});
 		if !names.is_empty() {
 			ignores = DirIgnores::load(session, &dir, abs, names, sources, false).await;
 		}
@@ -479,23 +479,24 @@ impl Drop for Crew {
 			roster.closed = true;
 			std::mem::take(&mut roster.idle)
 		};
-		for worker in idle {
+		IntoIterator::into_iter(idle).for_each(|worker| {
 			worker
 				.hand
 				.send(None)
 				.expect("an idle worker waits for its listing");
-		}
+		});
 	}
 }
 
 /// One [`Crew`] worker: lists `job`, then each listing handed to it while
 /// idle, until none comes for [`LINGER`] or the crew closes.
-fn serve(roster: &Mutex<Roster>, runtime: &Handle, mut job: Job) {
+fn serve(roster: &Mutex<Roster>, runtime: &Handle, job: Job) {
 	let fs = Fs::native();
 	let mut session = take_session(&fs);
 	let id = thread::current().id();
 	let (hand, jobs) = mpsc::sync_channel(1);
-	loop {
+	// Each round consumes its job and continues with the one handed over next.
+	let _ = std::iter::repeat(()).try_fold(job, |job, ()| {
 		let outcome = job.run(&mut session, runtime);
 		// Idle before the traversal learns the outcome, so the listing it
 		// starts next finds this worker.
@@ -511,7 +512,7 @@ fn serve(roster: &Mutex<Roster>, runtime: &Handle, mut job: Job) {
 			let _ = done.send(listed);
 		}
 		if closed {
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
 		let next = match jobs.recv_timeout(LINGER) {
 			Ok(next) => next,
@@ -519,7 +520,7 @@ fn serve(roster: &Mutex<Roster>, runtime: &Handle, mut job: Job) {
 				let mut roster = roster.lock();
 				if let Some(at) = roster.idle.iter().position(|idle| idle.id == id) {
 					roster.idle.remove(at);
-					break;
+					return std::ops::ControlFlow::Break(());
 				}
 				drop(roster);
 				// Taken off the roster meanwhile: its message is on the way.
@@ -528,10 +529,10 @@ fn serve(roster: &Mutex<Roster>, runtime: &Handle, mut job: Job) {
 			Err(RecvTimeoutError::Disconnected) => unreachable!("the worker holds a sender"),
 		};
 		match next {
-			Some(next) => job = next,
-			None => break,
+			Some(next) => std::ops::ControlFlow::Continue(next),
+			None => std::ops::ControlFlow::Break(()),
 		}
-	}
+	});
 	give_session(&fs, session);
 }
 
@@ -575,7 +576,12 @@ struct Stack(Vec<Frame>);
 
 impl Drop for Stack {
 	fn drop(&mut self) {
-		while self.0.pop().is_some() {}
+		omp_continuum::unfold(|| {
+			if self.0.pop().is_none() {
+				return Some(());
+			}
+			None
+		});
 	}
 }
 
@@ -761,25 +767,25 @@ impl Tree {
 
 	/// Runs the traversal to the next report.
 	async fn advance(&mut self) -> Option<Emit> {
-		loop {
-			match std::mem::replace(&mut self.cx.after, After::Nothing) {
+		omp_continuum::drive(self, |this| async move {
+			match std::mem::replace(&mut this.cx.after, After::Nothing) {
 				After::Nothing | After::Root => {},
-				After::Restore((rel, abs)) => self.cx.restore(rel, abs),
+				After::Restore((rel, abs)) => this.cx.restore(rel, abs),
 				After::Post { post, restore } => {
-					self.cx.after = After::Restore(restore);
-					return Some(Emit::Entry(post));
+					this.cx.after = After::Restore(restore);
+					return std::ops::ControlFlow::Break(Some(Emit::Entry(post)));
 				},
 				After::Descend(descent) => {
-					let parent = self
+					let parent = this
 						.stack
 						.0
 						.last_mut()
 						.expect("a reported directory has a parent");
-					let ahead = self.cx.take_ahead(parent, descent.index);
+					let ahead = this.cx.take_ahead(parent, descent.index);
 					let parent = &*parent;
 					let record = parent.listing.records()[descent.index];
 					let name = parent.listing.name(&record);
-					let listed = self
+					let listed = this
 						.cx
 						.list_child(
 							parent,
@@ -794,53 +800,61 @@ impl Tree {
 						)
 						.await;
 					match listed {
-						Ok(Some(frame)) => self.stack.0.push(frame),
-						Ok(None) => self.cx.restore(descent.saved.0, descent.saved.1),
-						Err(error) => return Some(self.cx.error(error, None, descent.saved)),
+						Ok(Some(frame)) => this.stack.0.push(frame),
+						Ok(None) => this.cx.restore(descent.saved.0, descent.saved.1),
+						Err(error) => {
+							return std::ops::ControlFlow::Break(Some(this.cx.error(
+								error,
+								None,
+								descent.saved,
+							)));
+						},
 					}
 				},
 			}
-			match self.phase {
-				Phase::Done => return None,
+			match this.phase {
+				Phase::Done => return std::ops::ControlFlow::Break(None),
 				Phase::Root => {
-					self.phase = Phase::Init;
-					if self.cx.opts.emit_root
-						&& self.cx.opts.min_depth == 0
-						&& !self.cx.opts.contents_first
+					this.phase = Phase::Init;
+					if this.cx.opts.emit_root
+						&& this.cx.opts.min_depth == 0
+						&& !this.cx.opts.contents_first
 					{
-						self.cx.after = After::Root;
-						return Some(Emit::Entry(self.root));
+						this.cx.after = After::Root;
+						return std::ops::ControlFlow::Break(Some(Emit::Entry(this.root)));
 					}
 				},
 				Phase::Init => {
-					self.phase = Phase::Tail;
-					if self.root.file_type == FileType::Dir && self.cx.opts.max_depth != Some(0) {
-						match self.cx.open_root().await {
+					this.phase = Phase::Tail;
+					if this.root.file_type == FileType::Dir && this.cx.opts.max_depth != Some(0) {
+						match this.cx.open_root().await {
 							Ok(frame) => {
-								self.stack.0.push(frame);
-								self.phase = Phase::Walk;
+								this.stack.0.push(frame);
+								this.phase = Phase::Walk;
 							},
 							Err(error) => {
-								let saved = (0, self.cx.abs.len());
-								return Some(self.cx.error(error, None, saved));
+								let saved = (0, this.cx.abs.len());
+								return std::ops::ControlFlow::Break(Some(
+									this.cx.error(error, None, saved),
+								));
 							},
 						}
 					}
 				},
 				Phase::Walk => {
-					if !self.cx.exhausted && self.cx.room() {
-						self.cx.read_ahead(&mut self.stack.0);
+					if !this.cx.exhausted && this.cx.room() {
+						this.cx.read_ahead(&mut this.stack.0);
 					}
-					let Some(frame) = self.stack.0.last_mut() else {
-						self.phase = Phase::Tail;
-						continue;
+					let Some(frame) = this.stack.0.last_mut() else {
+						this.phase = Phase::Tail;
+						return std::ops::ControlFlow::Continue(this);
 					};
 					if frame.next == frame.listing.len() {
-						let frame = self.stack.0.pop().expect("the loop holds a frame");
-						if let Some(emit) = self.cx.close(frame) {
-							return Some(emit);
+						let frame = this.stack.0.pop().expect("the loop holds a frame");
+						if let Some(emit) = this.cx.close(frame) {
+							return std::ops::ControlFlow::Break(Some(emit));
 						}
-						continue;
+						return std::ops::ControlFlow::Continue(this);
 					}
 					let index = frame.next;
 					frame.next += 1;
@@ -848,24 +862,26 @@ impl Tree {
 					// so a racing cancellation (`select!`, timeout, abort) and
 					// other tasks still get the worker.
 					consume_budget().await;
-					let parent = self.stack.0.last_mut().expect("the loop holds a frame");
-					match self.cx.enter(parent, index).await {
+					let parent = this.stack.0.last_mut().expect("the loop holds a frame");
+					match this.cx.enter(parent, index).await {
 						Entered::Next => {},
-						Entered::Emit(emit) => return Some(emit),
-						Entered::Push(frame) => self.stack.0.push(frame),
+						Entered::Emit(emit) => return std::ops::ControlFlow::Break(Some(emit)),
+						Entered::Push(frame) => this.stack.0.push(frame),
 					}
 				},
 				Phase::Tail => {
-					self.phase = Phase::Done;
-					if self.cx.opts.emit_root
-						&& self.cx.opts.min_depth == 0
-						&& self.cx.opts.contents_first
+					this.phase = Phase::Done;
+					if this.cx.opts.emit_root
+						&& this.cx.opts.min_depth == 0
+						&& this.cx.opts.contents_first
 					{
-						return Some(Emit::Entry(self.root));
+						return std::ops::ControlFlow::Break(Some(Emit::Entry(this.root)));
 					}
 				},
 			}
-		}
+			std::ops::ControlFlow::Continue(this)
+		})
+		.await
 	}
 }
 
@@ -1025,13 +1041,17 @@ impl Cx {
 	fn take_ahead(&mut self, parent: &mut Frame, index: usize) -> Option<Ahead> {
 		let mut released = 0;
 		let mut taken = None;
-		while let Some(ahead) = parent.ahead.pop_front_if(|ahead| ahead.index <= index) {
-			released += 1;
-			if ahead.index == index {
-				taken = Some(ahead);
-				break;
-			}
-		}
+		omp_continuum::unfold(|| match parent.ahead.pop_front_if(|ahead| ahead.index <= index) {
+			Some(ahead) => {
+				released += 1;
+				if ahead.index == index {
+					taken = Some(ahead);
+					return Some(());
+				}
+				None
+			},
+			_ => Some(()),
+		});
 		self.release(released);
 		taken
 	}
@@ -1040,30 +1060,39 @@ impl Cx {
 	/// next while there is [`Cx::room`]: the deepest directory's first, each
 	/// directory's in record order.
 	fn read_ahead(&mut self, stack: &mut [Frame]) {
-		for frame in stack.iter_mut().rev() {
+		if let std::ops::ControlFlow::Break(value) = stack.iter_mut().rev().try_for_each(|frame| {
 			let depth = frame.depth + 1;
 			let mut index = if self.opts.max_depth.is_some_and(|max| depth >= max) {
 				frame.listing.len()
 			} else {
 				frame.scan.max(frame.next)
 			};
-			while index < frame.listing.len() {
+			if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+				if index >= frame.listing.len() {
+					return Some(std::ops::ControlFlow::Continue(()));
+				}
 				if !self.room() {
 					frame.scan = index;
-					return;
+					return Some(std::ops::ControlFlow::Break(()));
 				}
 				let record = frame.listing.records()[index];
 				index += 1;
 				let name = frame.listing.name(&record);
 				if record.file_type != FileType::Dir || !self.descends(frame, name) {
-					continue;
+					return None;
 				}
 				let listed =
 					self.list_ahead(frame.dir.clone(), frame.own_abs, name, depth, record.children);
 				frame.ahead.push_back(Ahead { index: index - 1, listed });
 				self.held += 1;
+				None
+			}) {
+				return std::ops::ControlFlow::Break(value);
 			}
 			frame.scan = index;
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		self.exhausted = true;
 	}

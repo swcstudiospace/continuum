@@ -255,26 +255,28 @@ impl<'a> Writer<'a> {
 	// ── Lines and blocks ──────────────────────────────────────────────────
 
 	fn write_prefix(&mut self, depth: usize, blank: bool) {
-		for entry in &mut self.prefix[..depth] {
-			match entry {
-				Prefix::Quote => self.out.push_str("> "),
-				Prefix::Item { width, marker, .. } => {
-					let start = self.out.len();
-					if !blank && let Some(marker) = marker.take() {
-						match marker {
-							Marker::Bullet => self.out.push_str("- "),
-							Marker::Colon => self.out.push_str(": "),
-							Marker::Number(n) => {
-								let _ = write!(self.out, "{n}. ");
-							},
-						}
+		IntoIterator::into_iter(&mut self.prefix[..depth]).for_each(|entry| match entry {
+			Prefix::Quote => self.out.push_str("> "),
+			Prefix::Item { width, marker, .. } => {
+				let start = self.out.len();
+				if !blank && let Some(marker) = marker.take() {
+					match marker {
+						Marker::Bullet => self.out.push_str("- "),
+						Marker::Colon => self.out.push_str(": "),
+						Marker::Number(n) => {
+							let _ = write!(self.out, "{n}. ");
+						},
 					}
-					while self.out.len() - start < *width {
-						self.out.push(' ');
+				}
+				omp_continuum::unfold(|| {
+					if self.out.len() - start >= *width {
+						return Some(());
 					}
-				},
-			}
-		}
+					self.out.push(' ');
+					None
+				});
+			},
+		});
 	}
 
 	fn trim_spaces(&mut self) {
@@ -290,9 +292,9 @@ impl<'a> Writer<'a> {
 			self.out.push('\n');
 		}
 		self.write_prefix(self.prefix.len(), false);
-		for part in parts {
+		IntoIterator::into_iter(parts).for_each(|part| {
 			self.out.push_str(part);
-		}
+		});
 		if parts.iter().all(|part| part.is_empty()) {
 			self.trim_spaces();
 		}
@@ -344,14 +346,14 @@ impl<'a> Writer<'a> {
 					linked.push_str("](");
 					push_destination(&mut linked, &target);
 					linked.push(')');
-					for line in linked.split('\n') {
+					linked.split('\n').for_each(|line| {
 						self.paragraph_line(line);
-					}
+					});
 				},
 				None => {
-					for line in text.split('\n') {
+					text.split('\n').for_each(|line| {
 						self.paragraph_line(line);
-					}
+					});
 				},
 			}
 		}
@@ -460,13 +462,18 @@ impl<'a> Writer<'a> {
 	}
 
 	fn text(&mut self, mut text: &str) {
-		while !self.plain
-			&& let Some((start, tex, end, display)) = math::delimited(text)
-		{
-			self.prose(&text[..start]);
-			self.formula(tex, display);
-			text = &text[end..];
-		}
+		omp_continuum::unfold(|| {
+			if !self.plain
+				&& let Some((start, tex, end, display)) = math::delimited(text)
+			{
+				self.prose(&text[..start]);
+				self.formula(tex, display);
+				text = &text[end..];
+				None
+			} else {
+				Some(())
+			}
+		});
 		self.prose(text);
 	}
 
@@ -476,21 +483,21 @@ impl<'a> Writer<'a> {
 			self.flush();
 			self.gap();
 			self.line(&["$$"]);
-			for line in tex.lines() {
+			tex.lines().for_each(|line| {
 				self.line(&[line]);
-			}
+			});
 			self.line(&["$$"]);
 			self.gap();
 		} else {
 			self.before_content();
 			let delimiter = if display { "$$" } else { "$" };
 			self.inline.push_str(delimiter);
-			for (index, line) in tex.lines().enumerate() {
+			tex.lines().enumerate().for_each(|(index, line)| {
 				if index != 0 {
 					self.inline.push(' ');
 				}
 				self.inline.push_str(line.trim());
-			}
+			});
 			self.inline.push_str(delimiter);
 			self.last_char = Some('$');
 			self.after_image = false;
@@ -499,54 +506,58 @@ impl<'a> Writer<'a> {
 
 	fn prose(&mut self, text: &str) {
 		let mut chars = text.char_indices().peekable();
-		while let Some((at, ch)) = chars.next() {
-			if is_ws(ch) {
-				self.space();
-				continue;
-			}
-			if is_invisible(ch) {
-				continue;
-			}
-			if ch == ZWJ
-				&& (self.pending_space
-					|| self.last_char.is_none()
-					|| chars.peek().is_none_or(|&(_, next)| is_ws(next)))
-			{
-				// A joiner that joins nothing (at a heading's edge).
-				continue;
-			}
-			self.before_content();
-			if let Some(close) = self.pending_close.take()
-				&& self.inline.len() == close.end
-				&& ch.is_alphanumeric()
-			{
-				self.unwrap_markers(close);
-			}
-			if !self.plain {
-				let escape = match ch {
-					'\\' | '`' | '*' | '[' | ']' | '<' | '~' => true,
-					// Intraword underscores cannot open emphasis.
-					'_' => {
-						!(self
-							.inline
-							.chars()
-							.next_back()
-							.is_some_and(char::is_alphanumeric)
-							&& chars
-								.peek()
-								.is_some_and(|&(_, next)| next.is_alphanumeric()))
-					},
-					'&' => entity_like(&text[at + 1..]),
-					_ => false,
-				};
-				if escape {
-					self.inline.push('\\');
+		omp_continuum::unfold(|| match chars.next() {
+			Some((at, ch)) => {
+				if is_ws(ch) {
+					self.space();
+					return None;
 				}
-			}
-			self.inline.push(ch);
-			self.last_char = Some(ch);
-			self.after_image = false;
-		}
+				if is_invisible(ch) {
+					return None;
+				}
+				if ch == ZWJ
+					&& (self.pending_space
+						|| self.last_char.is_none()
+						|| chars.peek().is_none_or(|&(_, next)| is_ws(next)))
+				{
+					// A joiner that joins nothing (at a heading's edge).
+					return None;
+				}
+				self.before_content();
+				if let Some(close) = self.pending_close.take()
+					&& self.inline.len() == close.end
+					&& ch.is_alphanumeric()
+				{
+					self.unwrap_markers(close);
+				}
+				if !self.plain {
+					let escape = match ch {
+						'\\' | '`' | '*' | '[' | ']' | '<' | '~' => true,
+						// Intraword underscores cannot open emphasis.
+						'_' => {
+							!(self
+								.inline
+								.chars()
+								.next_back()
+								.is_some_and(char::is_alphanumeric)
+								&& chars
+									.peek()
+									.is_some_and(|&(_, next)| next.is_alphanumeric()))
+						},
+						'&' => entity_like(&text[at + 1..]),
+						_ => false,
+					};
+					if escape {
+						self.inline.push('\\');
+					}
+				}
+				self.inline.push(ch);
+				self.last_char = Some(ch);
+				self.after_image = false;
+				None
+			},
+			_ => Some(()),
+		});
 	}
 
 	fn br(&mut self) {
@@ -576,60 +587,64 @@ impl<'a> Writer<'a> {
 	fn children_in(&mut self, range: Range<usize>, layout: bool) {
 		let mut siblings = self.siblings(range);
 		let mut previous: Option<&'a Node> = None;
-		while let Some(node) = siblings.next() {
-			if let Node::Tag(el) = node
-				&& (is_skipped(el) || self.skip == Some(el.index()))
-			{
-				continue;
-			}
-			if let Some(previous) = previous
-				&& !self.pending_space
-				&& !self.pending_break
-				&& word_boundary(self.nodes, self.dropped, previous, node, layout, self.last_char)
-			{
-				self.space();
-			}
-			previous = Some(node);
-			let el = match node {
-				Node::Text(text) => {
-					self.text(text);
-					continue;
-				},
-				Node::Tag(el) => el,
-			};
-			// MathJax 2 keeps its inert source script after the visual output.
-			// Only suppress frames whose matching source is still in this
-			// selection.
-			if let Some(id) = mathjax_frame(self.nodes, el)
-				&& siblings.clone().find_map(|node| match node {
-					Node::Text(text) if text.chars().all(is_ws) => None,
-					Node::Tag(script) => {
-						Some(script.math_script().is_some() && script.attr("id") == Some(id))
-					},
-					_ => Some(false),
-				}) == Some(true)
-			{
-				continue;
-			}
-			if self.inline_only == 0
-				&& next_is_pre(siblings.clone())
-				&& let Some(label) = chrome_label(self.nodes, self.dropped, el)
-			{
-				// A code-block toolbar: its label names the language, or (a
-				// file name) stays as a caption; its buttons never show.
-				if is_lang(&label) {
-					self.chrome_lang = Some(label.to_ascii_lowercase());
-				} else if !label.is_empty() {
-					self.flush();
-					self.gap();
-					self.text(&label);
-					self.flush();
-					self.gap();
+		omp_continuum::unfold(|| match siblings.next() {
+			Some(node) => {
+				if let Node::Tag(el) = node
+					&& (is_skipped(el) || self.skip == Some(el.index()))
+				{
+					return None;
 				}
-				continue;
-			}
-			self.element(el);
-		}
+				if let Some(previous) = previous
+					&& !self.pending_space
+					&& !self.pending_break
+					&& word_boundary(self.nodes, self.dropped, previous, node, layout, self.last_char)
+				{
+					self.space();
+				}
+				previous = Some(node);
+				let el = match node {
+					Node::Text(text) => {
+						self.text(text);
+						return None;
+					},
+					Node::Tag(el) => el,
+				};
+				// MathJax 2 keeps its inert source script after the visual output.
+				// Only suppress frames whose matching source is still in this
+				// selection.
+				if let Some(id) = mathjax_frame(self.nodes, el)
+					&& siblings.clone().find_map(|node| match node {
+						Node::Text(text) if text.chars().all(is_ws) => None,
+						Node::Tag(script) => {
+							Some(script.math_script().is_some() && script.attr("id") == Some(id))
+						},
+						_ => Some(false),
+					}) == Some(true)
+				{
+					return None;
+				}
+				if self.inline_only == 0
+					&& next_is_pre(siblings.clone())
+					&& let Some(label) = chrome_label(self.nodes, self.dropped, el)
+				{
+					// A code-block toolbar: its label names the language, or (a
+					// file name) stays as a caption; its buttons never show.
+					if is_lang(&label) {
+						self.chrome_lang = Some(label.to_ascii_lowercase());
+					} else if !label.is_empty() {
+						self.flush();
+						self.gap();
+						self.text(&label);
+						self.flush();
+						self.gap();
+					}
+					return None;
+				}
+				self.element(el);
+				None
+			},
+			_ => Some(()),
+		});
 	}
 
 	fn node(&mut self, node: &'a Node) {
@@ -897,13 +912,13 @@ impl<'a> Writer<'a> {
 	}
 
 	fn write_notes(&mut self) {
-		for note in mem::take(&mut self.notes) {
+		IntoIterator::into_iter(mem::take(&mut self.notes)).for_each(|note| {
 			self.flush();
 			self.gap();
 			self.sidenote(note);
 			self.flush();
 			self.gap();
-		}
+		});
 	}
 
 	fn link(&mut self, el: &'a Element) {
@@ -1055,7 +1070,10 @@ impl<'a> Writer<'a> {
 	fn stands_alone(&self, el: &Element) -> bool {
 		let mut index = el.children.end;
 		let mut steps = 0;
-		while index < self.root_end.min(self.nodes.len()) && steps < LOOKAHEAD_NODES {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if !(index < self.root_end.min(self.nodes.len()) && steps < LOOKAHEAD_NODES) {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			steps += 1;
 			let node = &self.nodes[index];
 			if self.dropped.get(index).copied().unwrap_or(false) {
@@ -1063,15 +1081,20 @@ impl<'a> Writer<'a> {
 					Node::Text(_) => index + 1,
 					Node::Tag(tag) => tag.children.end.max(index + 1),
 				};
-				continue;
+				return None;
 			}
 			match node {
 				Node::Text(text) if text.chars().all(|ch| is_ws(ch) || is_invisible(ch)) => index += 1,
-				Node::Text(_) => return false,
-				Node::Tag(tag) if is_block(tag.name()) || tag.name() == "br" => return true,
+				Node::Text(_) => return Some(std::ops::ControlFlow::Break(false)),
+				Node::Tag(tag) if is_block(tag.name()) || tag.name() == "br" => {
+					return Some(std::ops::ControlFlow::Break(true));
+				},
 				Node::Tag(tag) if is_skipped(tag) => index = tag.children.end.max(index + 1),
 				Node::Tag(_) => index += 1,
 			}
+			None
+		}) {
+			return value;
 		}
 		true
 	}
@@ -1113,7 +1136,7 @@ impl<'a> Writer<'a> {
 		self.collect_text(el.children.clone(), &mut raw, false);
 		let mut code = String::with_capacity(raw.len());
 		let mut space = false;
-		for ch in raw.chars() {
+		raw.chars().for_each(|ch| {
 			if is_ws(ch) {
 				space = true;
 			} else {
@@ -1123,7 +1146,7 @@ impl<'a> Writer<'a> {
 				space = false;
 				code.push(ch);
 			}
-		}
+		});
 		if raw.starts_with(is_ws) {
 			self.space();
 		}
@@ -1164,48 +1187,44 @@ impl<'a> Writer<'a> {
 	/// newlines (`pre`) or spaces.
 	fn collect_text(&self, range: Range<usize>, out: &mut String, pre: bool) {
 		let separator = if pre { '\n' } else { ' ' };
-		for node in self.siblings(range) {
-			match node {
-				Node::Text(text) => push_visible(out, text),
-				Node::Tag(el) if is_skipped(el) => {},
-				Node::Tag(el) if el.name() == "br" => out.push(separator),
-				Node::Tag(el) if is_block(el.name()) => {
-					if !out.is_empty() && !out.ends_with(separator) {
-						out.push(separator);
-					}
-					self.collect_text(el.children.clone(), out, pre);
-					if !out.is_empty() && !out.ends_with(separator) {
-						out.push(separator);
-					}
-				},
-				Node::Tag(el) => self.collect_text(el.children.clone(), out, pre),
-			}
-		}
+		IntoIterator::into_iter(self.siblings(range)).for_each(|node| match node {
+			Node::Text(text) => push_visible(out, text),
+			Node::Tag(el) if is_skipped(el) => {},
+			Node::Tag(el) if el.name() == "br" => out.push(separator),
+			Node::Tag(el) if is_block(el.name()) => {
+				if !out.is_empty() && !out.ends_with(separator) {
+					out.push(separator);
+				}
+				self.collect_text(el.children.clone(), out, pre);
+				if !out.is_empty() && !out.ends_with(separator) {
+					out.push(separator);
+				}
+			},
+			Node::Tag(el) => self.collect_text(el.children.clone(), out, pre),
+		});
 	}
 
 	/// Text of a code block: toolbars, copy buttons, hidden decorations and
 	/// line-number gutters are left out, and once the block holds a `code`
 	/// element, only content leading to code counts.
 	fn code_text(&self, range: Range<usize>, out: &mut String, code_only: bool) {
-		for node in self.siblings(range) {
-			match node {
-				Node::Text(text) => push_visible(out, text),
-				Node::Tag(el) if is_skipped(el) || is_code_decoration(el) => {},
-				Node::Tag(el) if el.name() == "br" => out.push('\n'),
-				Node::Tag(el) if el.name() == "code" => self.code_text(el.children.clone(), out, false),
-				Node::Tag(el) if code_only && !contains_code(self.nodes, self.dropped, el) => {},
-				Node::Tag(el) if is_block(el.name()) => {
-					if !out.is_empty() && !out.ends_with('\n') {
-						out.push('\n');
-					}
-					self.code_text(el.children.clone(), out, code_only);
-					if !out.is_empty() && !out.ends_with('\n') {
-						out.push('\n');
-					}
-				},
-				Node::Tag(el) => self.code_text(el.children.clone(), out, code_only),
-			}
-		}
+		IntoIterator::into_iter(self.siblings(range)).for_each(|node| match node {
+			Node::Text(text) => push_visible(out, text),
+			Node::Tag(el) if is_skipped(el) || is_code_decoration(el) => {},
+			Node::Tag(el) if el.name() == "br" => out.push('\n'),
+			Node::Tag(el) if el.name() == "code" => self.code_text(el.children.clone(), out, false),
+			Node::Tag(el) if code_only && !contains_code(self.nodes, self.dropped, el) => {},
+			Node::Tag(el) if is_block(el.name()) => {
+				if !out.is_empty() && !out.ends_with('\n') {
+					out.push('\n');
+				}
+				self.code_text(el.children.clone(), out, code_only);
+				if !out.is_empty() && !out.ends_with('\n') {
+					out.push('\n');
+				}
+			},
+			Node::Tag(el) => self.code_text(el.children.clone(), out, code_only),
+		});
 	}
 
 	/// A language-labelled ARIA table with one code cell per row represents
@@ -1221,7 +1240,7 @@ impl<'a> Writer<'a> {
 			lang = language
 				.or_else(|| code_lang(el, true))
 				.or_else(|| self.lang.clone());
-			for (index, cell) in rows.iter().enumerate() {
+			rows.iter().enumerate().for_each(|(index, cell)| {
 				if index != 0 {
 					code.push('\n');
 				}
@@ -1230,7 +1249,7 @@ impl<'a> Writer<'a> {
 				if code[start..].ends_with('\n') {
 					code.pop();
 				}
-			}
+			});
 		} else {
 			if !role_is(el, "table") {
 				return false;
@@ -1266,15 +1285,17 @@ impl<'a> Writer<'a> {
 	) -> Option<Option<String>> {
 		let first = cells.len();
 		let mut lang = None;
-		for node in self.siblings(range) {
+		self.siblings(range).try_for_each(|node| -> Option<()> {
 			let row = match node {
-				Node::Text(text) if text.chars().all(is_ws) => continue,
+				Node::Text(text) if text.chars().all(is_ws) => return Some(()),
 				Node::Tag(row) => row,
 				_ => return None,
 			};
 			if matches!(row.name(), "thead" | "tbody" | "tfoot") {
-				lang = self.source_cells(row.children.clone(), cells)?.or(lang);
-				continue;
+				lang = self
+					.source_cells(row.children.clone(), cells)?
+					.or_else(|| lang.take());
+				return Some(());
 			}
 			if row.name() != "tr" {
 				return None;
@@ -1282,119 +1303,139 @@ impl<'a> Writer<'a> {
 			let mut code = None;
 			let mut gutter = false;
 			let mut needs_gutter = false;
-			for node in self.siblings(row.children.clone()) {
-				match node {
-					Node::Text(text) if text.chars().all(is_ws) => {},
-					Node::Tag(cell) if cell.name() == "td" && is_gutter(cell) => gutter = true,
-					Node::Tag(cell)
-						if cell.name() == "td"
-							&& code.is_none()
-							&& ["blob-code", "code", "rouge-code", "lines"]
-								.iter()
-								.any(|name| has_class(cell, name)) =>
-					{
-						let pre = self
-							.descendants(cell.children.clone())
-							.find_map(|node| match node {
-								Node::Tag(child) if child.name() == "pre" => Some(child),
-								_ => None,
-							});
-						needs_gutter =
-							has_class(cell, "lines") || (has_class(cell, "code") && pre.is_none());
-						code = Some(pre.unwrap_or(cell));
-						lang = lang
-							.or_else(|| pre.and_then(|pre| code_lang(pre, true)))
-							.or_else(|| code_lang(cell, false));
-					},
-					Node::Tag(cell)
-						if cell.name() == "td"
-							&& self
-								.descendants(cell.children.clone())
-								.all(|node| match node {
-									Node::Text(text) => text.chars().all(is_ws),
-									Node::Tag(tag) => tag.name() == "pre",
-								}) => {},
-					_ => return None,
-				}
-			}
+			self
+				.siblings(row.children.clone())
+				.try_for_each(|node| -> Option<()> {
+					match node {
+						Node::Text(text) if text.chars().all(is_ws) => {},
+						Node::Tag(cell) if cell.name() == "td" && is_gutter(cell) => gutter = true,
+						Node::Tag(cell)
+							if cell.name() == "td"
+								&& code.is_none()
+								&& ["blob-code", "code", "rouge-code", "lines"]
+									.iter()
+									.any(|name| has_class(cell, name)) =>
+						{
+							let pre =
+								self
+									.descendants(cell.children.clone())
+									.find_map(|node| match node {
+										Node::Tag(child) if child.name() == "pre" => Some(child),
+										_ => None,
+									});
+							needs_gutter =
+								has_class(cell, "lines") || (has_class(cell, "code") && pre.is_none());
+							code = Some(pre.unwrap_or(cell));
+							lang = lang
+								.take()
+								.or_else(|| pre.and_then(|pre| code_lang(pre, true)))
+								.or_else(|| code_lang(cell, false));
+						},
+						Node::Tag(cell)
+							if cell.name() == "td"
+								&& self
+									.descendants(cell.children.clone())
+									.all(|node| match node {
+										Node::Text(text) => text.chars().all(is_ws),
+										Node::Tag(tag) => tag.name() == "pre",
+									}) => {},
+						_ => return None,
+					}
+					Some(())
+				})?;
 			if needs_gutter && !gutter {
 				return None;
 			}
 			cells.push(code?);
-		}
+			Some(())
+		})?;
 		(cells.len() > first).then_some(lang)
 	}
 
 	/// Row groups may be wrapped in unlabelled structural divs, including
 	/// nested groups used to keep source lines together.
 	fn source_rows(&self, range: Range<usize>, code: &mut String, rows: &mut usize) -> bool {
-		for node in self.siblings(range) {
-			let row = match node {
-				Node::Text(text) if text.chars().all(is_ws) => continue,
-				Node::Tag(row) => row,
-				_ => return false,
-			};
-			let role = row.attr("role").map(str::trim);
-			if !role.is_some_and(|role| role.eq_ignore_ascii_case("row")) {
-				if row.name() == "div"
-					&& role.is_none_or(|role| role.eq_ignore_ascii_case("rowgroup"))
-					&& self.source_rows(row.children.clone(), code, rows)
-				{
-					continue;
+		if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(self.siblings(range))
+			.try_for_each(|node| {
+				let row = match node {
+					Node::Text(text) if text.chars().all(is_ws) => {
+						return std::ops::ControlFlow::Continue(());
+					},
+					Node::Tag(row) => row,
+					_ => return std::ops::ControlFlow::Break(false),
+				};
+				let role = row.attr("role").map(str::trim);
+				if !role.is_some_and(|role| role.eq_ignore_ascii_case("row")) {
+					if row.name() == "div"
+						&& role.is_none_or(|role| role.eq_ignore_ascii_case("rowgroup"))
+						&& self.source_rows(row.children.clone(), code, rows)
+					{
+						return std::ops::ControlFlow::Continue(());
+					}
+					return std::ops::ControlFlow::Break(false);
 				}
-				return false;
-			}
-			let mut cell = None;
-			for node in self.siblings(row.children.clone()) {
-				if let Node::Tag(tag) = node
-					&& tag.name() == "code"
-					&& tag
-						.attr("role")
-						.is_some_and(|role| role.trim().eq_ignore_ascii_case("cell"))
-					&& cell.replace(tag).is_some()
-				{
-					return false;
-				}
-			}
-			let Some(cell) = cell else {
-				// Selection can drop an individual code cell while retaining
-				// its row. Respect that omission without rejecting all the
-				// other source lines.
-				let mut index = row.children.start;
-				let mut dropped_cell = false;
-				while index < row.children.end {
-					let node = &self.nodes[index];
-					if let Node::Tag(tag) = node {
-						if tag.name() == "code"
+				let mut cell = None;
+				if let std::ops::ControlFlow::Break(value) =
+					IntoIterator::into_iter(self.siblings(row.children.clone())).try_for_each(|node| {
+						if let Node::Tag(tag) = node
+							&& tag.name() == "code"
 							&& tag
 								.attr("role")
 								.is_some_and(|role| role.trim().eq_ignore_ascii_case("cell"))
-							&& self.dropped.get(index).copied().unwrap_or(false)
+							&& cell.replace(tag).is_some()
 						{
-							dropped_cell = true;
+							return std::ops::ControlFlow::Break(false);
 						}
-						index = tag.children.end.max(index + 1);
-					} else {
-						index += 1;
+						std::ops::ControlFlow::Continue(())
+					}) {
+					return std::ops::ControlFlow::Break(value);
+				}
+				let Some(cell) = cell else {
+					// Selection can drop an individual code cell while retaining
+					// its row. Respect that omission without rejecting all the
+					// other source lines.
+					let mut index = row.children.start;
+					let mut dropped_cell = false;
+					omp_continuum::unfold(|| {
+						if index >= row.children.end {
+							return Some(());
+						}
+						let node = &self.nodes[index];
+						if let Node::Tag(tag) = node {
+							if tag.name() == "code"
+								&& tag
+									.attr("role")
+									.is_some_and(|role| role.trim().eq_ignore_ascii_case("cell"))
+								&& self.dropped.get(index).copied().unwrap_or(false)
+							{
+								dropped_cell = true;
+							}
+							index = tag.children.end.max(index + 1);
+						} else {
+							index += 1;
+						}
+						None
+					});
+					if dropped_cell {
+						return std::ops::ControlFlow::Continue(());
+					}
+					return std::ops::ControlFlow::Break(false);
+				};
+				let start = code.len();
+				self.code_text(cell.children.clone(), code, false);
+				// The HTML source may include a newline before the closing code
+				// tag; the row boundary already supplies that line break.
+				if code[start..].ends_with('\n') {
+					code.pop();
+					if code[start..].ends_with('\r') {
+						code.pop();
 					}
 				}
-				if dropped_cell {
-					continue;
-				}
-				return false;
-			};
-			let start = code.len();
-			self.code_text(cell.children.clone(), code, false);
-			// The HTML source may include a newline before the closing code
-			// tag; the row boundary already supplies that line break.
-			if code[start..].ends_with('\n') {
-				code.pop();
-				if code[start..].ends_with('\r') {
-					code.pop();
-				}
-			}
-			code.push('\n');
-			*rows += 1;
+				code.push('\n');
+				*rows += 1;
+				std::ops::ControlFlow::Continue(())
+			}) {
+			return value;
 		}
 		true
 	}
@@ -1439,9 +1480,9 @@ impl<'a> Writer<'a> {
 		self.flush();
 		self.gap();
 		self.line(&[&fence, lang]);
-		for line in body.split('\n') {
+		body.split('\n').for_each(|line| {
 			self.line(&[line]);
-		}
+		});
 		self.line(&[&fence]);
 		self.gap();
 	}
@@ -1449,20 +1490,24 @@ impl<'a> Writer<'a> {
 	/// Whether a `pre` links somewhere and holds no code markup.
 	fn is_linked_document(&self, el: &'a Element) -> bool {
 		let mut linked = false;
-		for node in self.descendants(el.children.clone()) {
-			if let Node::Tag(tag) = node {
-				match tag.name() {
-					"code" | "kbd" | "samp" | "var" => return false,
-					"a" if tag
-						.attr("href")
-						.and_then(|href| self.target(href))
-						.is_some() =>
-					{
-						linked = true;
-					},
-					_ => {},
+		if let std::ops::ControlFlow::Break(value) =
+			IntoIterator::into_iter(self.descendants(el.children.clone())).try_for_each(|node| {
+				if let Node::Tag(tag) = node {
+					match tag.name() {
+						"code" | "kbd" | "samp" | "var" => return std::ops::ControlFlow::Break(false),
+						"a" if tag
+							.attr("href")
+							.and_then(|href| self.target(href))
+							.is_some() =>
+						{
+							linked = true;
+						},
+						_ => {},
+					}
 				}
-			}
+				std::ops::ControlFlow::Continue(())
+			}) {
+			return value;
 		}
 		linked
 	}
@@ -1477,16 +1522,16 @@ impl<'a> Writer<'a> {
 	fn html_block(&mut self, html: &str) {
 		self.flush();
 		self.gap();
-		for line in html.lines() {
+		html.lines().for_each(|line| {
 			self.line(&[line]);
-		}
+		});
 		self.gap();
 	}
 
 	/// Preserve structures not representable in Markdown with inert HTML.
 	/// Copy only reader content, never arbitrary attributes or raw markup.
 	fn html_content(&self, range: Range<usize>, out: &mut String, pre: bool, pre_block: bool) {
-		for node in self.siblings(range) {
+		IntoIterator::into_iter(self.siblings(range)).for_each(|node| {
 			let tag = match node {
 				Node::Text(text) => {
 					if pre {
@@ -1494,14 +1539,14 @@ impl<'a> Writer<'a> {
 					} else {
 						push_html_prose(out, text);
 					}
-					continue;
+					return;
 				},
-				Node::Tag(tag) if is_skipped(tag) || is_gutter(tag) => continue,
+				Node::Tag(tag) if is_skipped(tag) || is_gutter(tag) => return,
 				Node::Tag(tag) => tag,
 			};
 			if !pre && let Some(formula) = math::source(self.nodes, tag) {
 				push_html_formula(out, &formula.tex, formula.display);
-				continue;
+				return;
 			}
 			let name = tag.name();
 			match name {
@@ -1548,11 +1593,11 @@ impl<'a> Writer<'a> {
 				{
 					let _ = write!(out, "<{name}");
 					if matches!(name, "td" | "th") {
-						for key in ["colspan", "rowspan"] {
+						IntoIterator::into_iter(["colspan", "rowspan"]).for_each(|key| {
 							if let Some(value) = cell_span(tag, key) {
 								let _ = write!(out, " {key}=\"{value}\"");
 							}
-						}
+						});
 						if let Some(scope @ ("row" | "col" | "rowgroup" | "colgroup")) = tag.attr("scope")
 						{
 							let _ = write!(out, " scope=\"{scope}\"");
@@ -1573,7 +1618,7 @@ impl<'a> Writer<'a> {
 				},
 				_ => self.html_content(tag.children.clone(), out, pre, pre_block),
 			}
-		}
+		});
 	}
 
 	fn heading(&mut self, el: &'a Element, level: usize) {
@@ -1621,17 +1666,18 @@ impl<'a> Writer<'a> {
 	fn select(&mut self, el: &'a Element) {
 		let mut first = None;
 		let mut chosen = None;
-		for node in self.descendants(el.children.clone()) {
+		let _ = IntoIterator::into_iter(self.descendants(el.children.clone())).try_for_each(|node| {
 			if let Node::Tag(option) = node
 				&& option.name() == "option"
 			{
 				first.get_or_insert(option);
 				if option.has_attr("selected") {
 					chosen = Some(option);
-					break;
+					return std::ops::ControlFlow::Break(());
 				}
 			}
-		}
+			std::ops::ControlFlow::Continue(())
+		});
 		if let Some(option) = chosen.or(first) {
 			self.space();
 			self.content(option);
@@ -1667,13 +1713,11 @@ impl<'a> Writer<'a> {
 			self.flush();
 			self.gap();
 		}
-		for node in self.siblings(el.children.clone()) {
-			match node {
-				Node::Tag(tag) if title.is_some_and(|title| std::ptr::eq(title, tag)) => {},
-				Node::Tag(tag) if class_contains(tag, &["close"]) => {},
-				_ => self.node(node),
-			}
-		}
+		IntoIterator::into_iter(self.siblings(el.children.clone())).for_each(|node| match node {
+			Node::Tag(tag) if title.is_some_and(|title| std::ptr::eq(title, tag)) => {},
+			Node::Tag(tag) if class_contains(tag, &["close"]) => {},
+			_ => self.node(node),
+		});
 		self.flush();
 		self.prefix.pop();
 		self.gap();
@@ -1709,7 +1753,7 @@ impl<'a> Writer<'a> {
 		}
 		let begin = self.out.len();
 		let mut width = 0;
-		for node in self.siblings(el.children.clone()) {
+		IntoIterator::into_iter(self.siblings(el.children.clone())).for_each(|node| {
 			match node {
 				Node::Tag(li) if li.name() == "li" => {
 					if ordered
@@ -1742,7 +1786,7 @@ impl<'a> Writer<'a> {
 				},
 				_ => self.node(node),
 			}
-		}
+		});
 		self.flush();
 		self.gap();
 	}
@@ -1786,7 +1830,7 @@ impl<'a> Writer<'a> {
 	}
 
 	fn entries(&mut self, range: Range<usize>, begin: usize) {
-		for node in self.siblings(range) {
+		IntoIterator::into_iter(self.siblings(range)).for_each(|node| {
 			match node {
 				Node::Tag(dd) if dd.name() == "dd" => {
 					self.item(dd, Marker::Colon, self.out.len() > begin);
@@ -1795,7 +1839,7 @@ impl<'a> Writer<'a> {
 				Node::Tag(div) if div.name() == "div" => self.entries(div.children.clone(), begin),
 				_ => self.node(node),
 			}
-		}
+		});
 	}
 
 	fn term(&mut self, el: &'a Element) {
@@ -1886,14 +1930,14 @@ impl<'a> Writer<'a> {
 			if let Some(caption) = shape.caption {
 				self.block(caption);
 			}
-			for cell in rows[..start].iter().flatten() {
+			IntoIterator::into_iter(rows[..start].iter().flatten()).for_each(|cell| {
 				self.block(cell);
-			}
+			});
 			self.pipe_table(body, columns);
 			self.gap();
-			for cell in rows[end..].iter().flatten() {
+			IntoIterator::into_iter(rows[end..].iter().flatten()).for_each(|cell| {
 				self.block(cell);
-			}
+			});
 		} else {
 			let mut html = String::from("<table>");
 			self.html_content(el.children.clone(), &mut html, false, false);
@@ -1903,61 +1947,61 @@ impl<'a> Writer<'a> {
 	}
 
 	fn scan_table(&self, range: Range<usize>, shape: &mut Shape<'a>) {
-		for node in self.siblings(range) {
-			match node {
-				Node::Text(text) => shape.layout |= !text.chars().all(is_ws),
-				Node::Tag(el) if is_skipped(el) => {},
-				Node::Tag(el) => match el.name() {
-					"tr" => {
-						let mut row = Vec::new();
-						self.scan_row(el.children.clone(), &mut row, shape);
-						shape.rows.push(row);
-					},
-					"caption" if shape.caption.is_none() => shape.caption = Some(el),
-					"colgroup" | "col" => {},
-					"td" | "th" | "table" | "caption" => shape.layout = true,
-					_ => self.scan_table(el.children.clone(), shape),
+		IntoIterator::into_iter(self.siblings(range)).for_each(|node| match node {
+			Node::Text(text) => shape.layout |= !text.chars().all(is_ws),
+			Node::Tag(el) if is_skipped(el) => {},
+			Node::Tag(el) => match el.name() {
+				"tr" => {
+					let mut row = Vec::new();
+					self.scan_row(el.children.clone(), &mut row, shape);
+					shape.rows.push(row);
 				},
-			}
-		}
+				"caption" if shape.caption.is_none() => shape.caption = Some(el),
+				"colgroup" | "col" => {},
+				"td" | "th" | "table" | "caption" => shape.layout = true,
+				_ => self.scan_table(el.children.clone(), shape),
+			},
+		});
 	}
 
 	fn scan_row(&self, range: Range<usize>, row: &mut Vec<&'a Element>, shape: &mut Shape<'a>) {
-		for node in self.siblings(range) {
-			match node {
-				Node::Text(text) => shape.layout |= !text.chars().all(is_ws),
-				Node::Tag(el) if is_skipped(el) => {},
-				Node::Tag(el) => match el.name() {
-					"td" | "th" => {
-						shape.header |= el.name() == "th";
-						shape.complex |= self.block_content(el);
-						row.push(el);
-					},
-					"tr" | "table" | "caption" => shape.layout = true,
-					_ => self.scan_row(el.children.clone(), row, shape),
+		IntoIterator::into_iter(self.siblings(range)).for_each(|node| match node {
+			Node::Text(text) => shape.layout |= !text.chars().all(is_ws),
+			Node::Tag(el) if is_skipped(el) => {},
+			Node::Tag(el) => match el.name() {
+				"td" | "th" => {
+					shape.header |= el.name() == "th";
+					shape.complex |= self.block_content(el);
+					row.push(el);
 				},
-			}
-		}
+				"tr" | "table" | "caption" => shape.layout = true,
+				_ => self.scan_row(el.children.clone(), row, shape),
+			},
+		});
 	}
 
 	/// Whether a cell holds more than one paragraph of inline content.
 	fn block_content(&self, cell: &Element) -> bool {
 		let mut paragraphs = 0;
-		for node in self.descendants(cell.children.clone()) {
-			if let Node::Tag(el) = node {
-				match el.name() {
-					"p" => {
-						paragraphs += 1;
-						if paragraphs > 1 {
-							return true;
-						}
-					},
-					"table" | "ul" | "ol" | "dl" | "menu" | "dir" | "li" | "dt" | "dd" | "pre"
-					| "xmp" | "listing" | "plaintext" | "blockquote" | "h1" | "h2" | "h3" | "h4"
-					| "h5" | "h6" | "hr" | "details" | "figure" => return true,
-					_ => {},
+		if let std::ops::ControlFlow::Break(value) =
+			IntoIterator::into_iter(self.descendants(cell.children.clone())).try_for_each(|node| {
+				if let Node::Tag(el) = node {
+					match el.name() {
+						"p" => {
+							paragraphs += 1;
+							if paragraphs > 1 {
+								return std::ops::ControlFlow::Break(true);
+							}
+						},
+						"table" | "ul" | "ol" | "dl" | "menu" | "dir" | "li" | "dt" | "dd" | "pre"
+						| "xmp" | "listing" | "plaintext" | "blockquote" | "h1" | "h2" | "h3" | "h4"
+						| "h5" | "h6" | "hr" | "details" | "figure" => return std::ops::ControlFlow::Break(true),
+						_ => {},
+					}
 				}
-			}
+				std::ops::ControlFlow::Continue(())
+			}) {
+			return value;
 		}
 		false
 	}
@@ -1982,29 +2026,29 @@ impl<'a> Writer<'a> {
 	/// Write a rectangular table with a single semantic header row.
 	fn pipe_table(&mut self, rows: &[Vec<&'a Element>], columns: usize) {
 		let mut line = String::new();
-		for (index, row) in rows.iter().enumerate() {
+		rows.iter().enumerate().for_each(|(index, row)| {
 			line.clear();
-			for cell in row {
+			IntoIterator::into_iter(row).for_each(|cell| {
 				line.push_str("| ");
-				for ch in self.cell(cell).chars() {
+				self.cell(cell).chars().for_each(|ch| {
 					if ch == '|' {
 						line.push('\\');
 					}
 					line.push(ch);
-				}
+				});
 				line.push(' ');
-			}
+			});
 			line.push('|');
 			self.line(&[line.as_str()]);
 			if index == 0 {
 				line.clear();
-				for _ in 0..columns {
+				(0..columns).for_each(|_| {
 					line.push_str("| --- ");
-				}
+				});
 				line.push('|');
 				self.line(&[line.as_str()]);
 			}
-		}
+		});
 	}
 }
 
@@ -2052,7 +2096,11 @@ fn repeats_next_text(
 	let mut seen = String::new();
 	let mut index = el.children.end;
 	let mut steps = 0;
-	while index < root_end.min(nodes.len()) && seen.len() <= want.len() && steps < LOOKAHEAD_NODES {
+	omp_continuum::unfold(|| {
+		if !(index < root_end.min(nodes.len()) && seen.len() <= want.len() && steps < LOOKAHEAD_NODES)
+		{
+			return Some(());
+		}
 		steps += 1;
 		let node = &nodes[index];
 		let skip = dropped.get(index).copied().unwrap_or(false)
@@ -2068,7 +2116,7 @@ fn repeats_next_text(
 				index + 1
 			},
 			Node::Tag(tag) if skip => tag.children.end.max(index + 1),
-			Node::Tag(tag) if tag.name() == "img" => break,
+			Node::Tag(tag) if tag.name() == "img" => return Some(()),
 			Node::Tag(_) => {
 				if !seen.ends_with(' ') && !seen.is_empty() {
 					seen.push(' ');
@@ -2076,7 +2124,8 @@ fn repeats_next_text(
 				index + 1
 			},
 		};
-	}
+		None
+	});
 	let seen = seen.trim_start();
 	!want.is_empty()
 		&& seen.starts_with(want.as_str())
@@ -2119,19 +2168,17 @@ fn chrome_text(
 	out: &mut String,
 	button: &mut bool,
 ) {
-	for node in siblings(nodes, dropped, range) {
-		match node {
-			Node::Text(text) => push_visible(out, text),
-			Node::Tag(tag) if tag.name() == "button" => *button = true,
-			Node::Tag(tag)
-				if is_skipped(tag) || has_class(tag, "sr-only") || is_code_decoration(tag) => {},
-			Node::Tag(tag) => {
-				out.push(' ');
-				chrome_text(nodes, dropped, tag.children.clone(), out, button);
-				out.push(' ');
-			},
-		}
-	}
+	IntoIterator::into_iter(siblings(nodes, dropped, range)).for_each(|node| match node {
+		Node::Text(text) => push_visible(out, text),
+		Node::Tag(tag) if tag.name() == "button" => *button = true,
+		Node::Tag(tag) if is_skipped(tag) || has_class(tag, "sr-only") || is_code_decoration(tag) => {
+		},
+		Node::Tag(tag) => {
+			out.push(' ');
+			chrome_text(nodes, dropped, tag.children.clone(), out, button);
+			out.push(' ');
+		},
+	});
 }
 
 /// Whether the first element after `range.start` among the siblings up to
@@ -2240,11 +2287,11 @@ pub(super) fn own_number(
 		return None;
 	}
 	let mut text = String::new();
-	for node in descendants(nodes, dropped, tag.children.clone()) {
+	IntoIterator::into_iter(descendants(nodes, dropped, tag.children.clone())).for_each(|node| {
 		if let Node::Text(part) = node {
 			push_visible(&mut text, part);
 		}
-	}
+	});
 	let text = text.trim_matches(is_ws);
 	let digits = text.strip_suffix(['.', ')']).unwrap_or(text);
 	(!digits.is_empty() && digits.parse::<i64>().ok() == Some(number)).then(|| tag.index())
@@ -2281,11 +2328,11 @@ pub(super) fn admonition_title<'n>(
 	}
 	let opens = matches!(first, Some(Node::Tag(tag)) if std::ptr::eq(tag, title));
 	let mut text = String::new();
-	for node in descendants(nodes, dropped, title.children.clone()) {
+	IntoIterator::into_iter(descendants(nodes, dropped, title.children.clone())).for_each(|node| {
 		if let Node::Text(part) = node {
 			push_visible(&mut text, part);
 		}
-	}
+	});
 	let words = text.split_whitespace().count();
 	(opens && matches!(title.name(), "span" | "strong" | "b") && (1..=3).contains(&words))
 		.then_some(title)
@@ -2379,7 +2426,10 @@ impl<'a> Iterator for Siblings<'a> {
 	type Item = &'a Node;
 
 	fn next(&mut self) -> Option<&'a Node> {
-		while self.next < self.end {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if self.next >= self.end {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			let index = self.next;
 			let node = &self.nodes[index];
 			self.next = match node {
@@ -2387,8 +2437,11 @@ impl<'a> Iterator for Siblings<'a> {
 				Node::Tag(el) => el.children.end.max(index + 1),
 			};
 			if !self.dropped.get(index).copied().unwrap_or(false) {
-				return Some(node);
+				return Some(std::ops::ControlFlow::Break(Some(node)));
 			}
+			None
+		}) {
+			return value;
 		}
 		None
 	}
@@ -2406,7 +2459,10 @@ impl<'a> Iterator for Descendants<'a> {
 	type Item = &'a Node;
 
 	fn next(&mut self) -> Option<&'a Node> {
-		while self.next < self.end {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if self.next >= self.end {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			let index = self.next;
 			let node = &self.nodes[index];
 			if self.dropped.get(index).copied().unwrap_or(false) {
@@ -2414,10 +2470,12 @@ impl<'a> Iterator for Descendants<'a> {
 					Node::Text(_) => index + 1,
 					Node::Tag(el) => el.children.end.max(index + 1),
 				};
-				continue;
+				return None;
 			}
 			self.next = index + 1;
-			return Some(node);
+			Some(std::ops::ControlFlow::Break(Some(node)))
+		}) {
+			return value;
 		}
 		None
 	}
@@ -2449,17 +2507,20 @@ fn push_visible(out: &mut String, text: &str) {
 /// Lowercase text with whitespace runs collapsed to single spaces.
 fn collapse_lower(text: &str) -> String {
 	let mut out = String::with_capacity(text.len());
-	for word in text.split(is_ws).filter(|word| !word.is_empty()) {
-		if !out.is_empty() {
-			out.push(' ');
-		}
-		out.extend(
-			word
-				.chars()
-				.filter(|&ch| !is_invisible(ch))
-				.flat_map(char::to_lowercase),
-		);
-	}
+	text
+		.split(is_ws)
+		.filter(|word| !word.is_empty())
+		.for_each(|word| {
+			if !out.is_empty() {
+				out.push(' ');
+			}
+			out.extend(
+				word
+					.chars()
+					.filter(|&ch| !is_invisible(ch))
+					.flat_map(char::to_lowercase),
+			);
+		});
 	if text.ends_with(is_ws) && !out.is_empty() {
 		out.push(' ');
 	}
@@ -2469,33 +2530,39 @@ fn collapse_lower(text: &str) -> String {
 /// Whether a paragraph is only a separator glyph or a detached quote mark.
 fn is_separator(text: &str) -> bool {
 	let mut count = 0;
-	for ch in text.chars().filter(|&ch| ch != '\\' && !is_ws(ch)) {
-		count += 1;
-		if count > 3
-			|| !matches!(
-				ch,
-				'|' | '·'
-					| '•'
-					| '‧'
-					| '∙'
-					| '/'
-					| '“'
-					| '”'
-					| '„'
-					| '"'
-					| '\''
-					| '‘'
-					| '’'
-					| '«'
-					| '»'
-					| '–'
-					| '—'
-					| '-'
-					| '‐'
-					| ':'
-			) {
-			return false;
-		}
+	if let std::ops::ControlFlow::Break(value) = text
+		.chars()
+		.filter(|&ch| ch != '\\' && !is_ws(ch))
+		.try_for_each(|ch| {
+			count += 1;
+			if count > 3
+				|| !matches!(
+					ch,
+					'|' | '·'
+						| '•'
+						| '‧'
+						| '∙'
+						| '/'
+						| '“'
+						| '”'
+						| '„'
+						| '"'
+						| '\''
+						| '‘'
+						| '’'
+						| '«'
+						| '»'
+						| '–'
+						| '—'
+						| '-'
+						| '‐'
+						| ':'
+				) {
+				return std::ops::ControlFlow::Break(false);
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	count > 0
 }
@@ -2591,12 +2658,20 @@ fn is_code_like(el: &Element, nodes: &[Node]) -> bool {
 		return false;
 	}
 	let mut index = el.children.start;
-	while index < el.children.end {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if index >= el.children.end {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		match &nodes[index] {
-			Node::Text(text) if text.contains('\n') => return true,
+			Node::Text(text) if text.contains('\n') => {
+				return Some(std::ops::ControlFlow::Break(true));
+			},
 			Node::Text(_) => index += 1,
 			Node::Tag(tag) => index = tag.children.end.max(index + 1),
 		}
+		None
+	}) {
+		return value;
 	}
 	false
 }
@@ -2657,12 +2732,15 @@ fn looks_like_code(text: &str) -> bool {
 	}
 	let mut lines = 0;
 	let mut marked = 0;
-	for line in text.lines().filter(|line| !line.trim().is_empty()) {
-		lines += 1;
-		if line.starts_with(['+', '-', '>', '@']) {
-			marked += 1;
-		}
-	}
+	text
+		.lines()
+		.filter(|line| !line.trim().is_empty())
+		.for_each(|line| {
+			lines += 1;
+			if line.starts_with(['+', '-', '>', '@']) {
+				marked += 1;
+			}
+		});
 	marked >= 3 && marked * 10 >= lines
 }
 
@@ -2954,11 +3032,15 @@ fn has_scheme(href: &str, scheme: &str) -> bool {
 }
 
 fn push_html_prose(out: &mut String, mut text: &str) {
-	while let Some((start, tex, end, display)) = math::delimited(text) {
-		push_html(out, &text[..start], false, false);
-		push_html_formula(out, tex, display);
-		text = &text[end..];
-	}
+	omp_continuum::unfold(|| match math::delimited(text) {
+		Some((start, tex, end, display)) => {
+			push_html(out, &text[..start], false, false);
+			push_html_formula(out, tex, display);
+			text = &text[end..];
+			None
+		},
+		_ => Some(()),
+	});
 	push_html(out, text, false, false);
 }
 
@@ -2971,23 +3053,21 @@ fn push_html_formula(out: &mut String, tex: &str, display: bool) {
 
 /// Escape text or an attribute in a preserved HTML block.
 fn push_html(out: &mut String, text: &str, pre: bool, pre_block: bool) {
-	for ch in text.chars() {
-		match ch {
-			'&' => out.push_str("&amp;"),
-			'<' => out.push_str("&lt;"),
-			'>' => out.push_str("&gt;"),
-			'"' => out.push_str("&quot;"),
-			'\n' if pre_block => out.push('\n'),
-			'\n' if pre => out.push_str("&#10;"),
-			'\n' | '\r' | '\t' if !pre => {
-				if !out.ends_with(' ') {
-					out.push(' ');
-				}
-			},
-			ch if !is_invisible(ch) => out.push(ch),
-			_ => {},
-		}
-	}
+	text.chars().for_each(|ch| match ch {
+		'&' => out.push_str("&amp;"),
+		'<' => out.push_str("&lt;"),
+		'>' => out.push_str("&gt;"),
+		'"' => out.push_str("&quot;"),
+		'\n' if pre_block => out.push('\n'),
+		'\n' if pre => out.push_str("&#10;"),
+		'\n' | '\r' | '\t' if !pre => {
+			if !out.ends_with(' ') {
+				out.push(' ');
+			}
+		},
+		ch if !is_invisible(ch) => out.push(ch),
+		_ => {},
+	});
 }
 
 /// Whether `rest`, following an `&`, would read as a character reference.
@@ -3000,16 +3080,14 @@ fn entity_like(rest: &str) -> bool {
 fn push_destination(out: &mut String, target: &str) {
 	let mut depth = 0i32;
 	let mut balanced = true;
-	for ch in target.chars() {
-		match ch {
-			'(' => depth += 1,
-			')' => {
-				depth -= 1;
-				balanced &= depth >= 0;
-			},
-			_ => {},
-		}
-	}
+	target.chars().for_each(|ch| match ch {
+		'(' => depth += 1,
+		')' => {
+			depth -= 1;
+			balanced &= depth >= 0;
+		},
+		_ => {},
+	});
 	if balanced
 		&& depth == 0
 		&& !target.contains(|ch: char| ch == ' ' || ch == '<' || ch == '>' || ch.is_control())
@@ -3018,28 +3096,26 @@ fn push_destination(out: &mut String, target: &str) {
 		return;
 	}
 	out.push('<');
-	for ch in target.chars() {
-		match ch {
-			'<' => out.push_str("%3C"),
-			'>' => out.push_str("%3E"),
-			ch if ch.is_control() => {},
-			ch => out.push(ch),
-		}
-	}
+	target.chars().for_each(|ch| match ch {
+		'<' => out.push_str("%3C"),
+		'>' => out.push_str("%3E"),
+		ch if ch.is_control() => {},
+		ch => out.push(ch),
+	});
 	out.push('>');
 }
 
 fn longest_run(text: &str, target: char) -> usize {
 	let mut longest = 0;
 	let mut run = 0;
-	for ch in text.chars() {
+	text.chars().for_each(|ch| {
 		if ch == target {
 			run += 1;
 			longest = longest.max(run);
 		} else {
 			run = 0;
 		}
-	}
+	});
 	longest
 }
 

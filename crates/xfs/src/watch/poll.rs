@@ -118,73 +118,84 @@ impl Scanner {
 	/// A root that does not exist, unless missing roots are awaited.
 	fn scan(&mut self, report: bool) -> io::Result<()> {
 		self.scan = self.scan.wrapping_add(1);
-		for index in 0..self.roots.len() {
+		if let std::ops::ControlFlow::Break(value) = (0..self.roots.len()).try_for_each(|index| {
 			let root = &self.roots[index];
 			let recursive = root.recursive;
 			if let Err(error) = fs::metadata(&root.path)
 				&& !self.await_missing
 			{
-				return Err(missing_root(&root.path, &error));
+				return std::ops::ControlFlow::Break(Err(missing_root(&root.path, &error)));
 			}
 			self.stack.push((root.path.clone(), 0));
-			while let Some((path, depth)) = self.stack.pop() {
-				// A root is what it points at; below it, links are followed
-				// only on request.
-				let metadata = if depth == 0 || self.follow_links {
-					fs::metadata(&path).or_else(|_| fs::symlink_metadata(&path))
-				} else {
-					fs::symlink_metadata(&path)
-				};
-				let Ok(metadata) = metadata else {
-					continue;
-				};
-				let bytes = path.as_os_str().as_encoded_bytes();
-				let stamp = Stamp::of(&metadata);
-				if let Some(known) = self.known.get_mut(bytes) {
-					// Seen already in this scan: reached again through a second
-					// root; its entries were listed then.
-					if known.scan == self.scan {
-						continue;
-					}
-					if report {
-						if known.stamp.kind == stamp.kind {
-							let flags = known.stamp.changes_to(&stamp);
-							if !flags.is_empty() {
+			omp_continuum::unfold(|| match self.stack.pop() {
+				Some((path, depth)) => {
+					// A root is what it points at; below it, links are followed
+					// only on request.
+					let metadata = if depth == 0 || self.follow_links {
+						fs::metadata(&path).or_else(|_| fs::symlink_metadata(&path))
+					} else {
+						fs::symlink_metadata(&path)
+					};
+					let Ok(metadata) = metadata else {
+						return None;
+					};
+					let bytes = path.as_os_str().as_encoded_bytes();
+					let stamp = Stamp::of(&metadata);
+					if let Some(known) = self.known.get_mut(bytes) {
+						// Seen already in this scan: reached again through a second
+						// root; its entries were listed then.
+						if known.scan == self.scan {
+							return None;
+						}
+						if report {
+							if known.stamp.kind == stamp.kind {
+								let flags = known.stamp.changes_to(&stamp);
+								if !flags.is_empty() {
+									self
+										.emitter
+										.push(index as u32, bytes, flags | stamp.kind, 0, 0);
+								}
+							} else {
+								self.emitter.push(
+									known.root,
+									bytes,
+									Flags::REMOVED | known.stamp.kind,
+									0,
+									0,
+								);
 								self
 									.emitter
-									.push(index as u32, bytes, flags | stamp.kind, 0, 0);
+									.push(index as u32, bytes, Flags::CREATED | stamp.kind, 0, 0);
 							}
-						} else {
-							self
-								.emitter
-								.push(known.root, bytes, Flags::REMOVED | known.stamp.kind, 0, 0);
+						}
+						*known = Known { stamp, root: index as u32, scan: self.scan };
+					} else {
+						if report {
 							self
 								.emitter
 								.push(index as u32, bytes, Flags::CREATED | stamp.kind, 0, 0);
 						}
+						self.known.insert(bytes.into(), Known {
+							stamp,
+							root: index as u32,
+							scan: self.scan,
+						});
 					}
-					*known = Known { stamp, root: index as u32, scan: self.scan };
-				} else {
-					if report {
+					if metadata.is_dir()
+						&& (depth == 0 || recursive)
+						&& let Ok(entries) = fs::read_dir(&path)
+					{
 						self
-							.emitter
-							.push(index as u32, bytes, Flags::CREATED | stamp.kind, 0, 0);
+							.stack
+							.extend(entries.flatten().map(|entry| (entry.path(), depth + 1)));
 					}
-					self.known.insert(bytes.into(), Known {
-						stamp,
-						root: index as u32,
-						scan: self.scan,
-					});
-				}
-				if metadata.is_dir()
-					&& (depth == 0 || recursive)
-					&& let Ok(entries) = fs::read_dir(&path)
-				{
-					self
-						.stack
-						.extend(entries.flatten().map(|entry| (entry.path(), depth + 1)));
-				}
-			}
+					None
+				},
+				_ => Some(()),
+			});
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		if report {
 			let (scan, emitter) = (self.scan, &mut self.emitter);
@@ -229,15 +240,20 @@ impl Poll {
 			.name("omp-watch".into())
 			.spawn(move || {
 				// Anything but a timeout is the stop, or the watch being dropped.
-				while matches!(stopped.recv_timeout(interval), Err(mpsc::RecvTimeoutError::Timeout)) {
+				let _ = omp_continuum::unfold(|| {
+					if !(matches!(stopped.recv_timeout(interval), Err(mpsc::RecvTimeoutError::Timeout)))
+					{
+						return Some(std::ops::ControlFlow::Continue(()));
+					}
 					match scanner.scan(true) {
 						Ok(()) => scanner.emitter.flush(),
 						Err(error) => {
 							scanner.emitter.fail(error);
-							return;
+							return Some(std::ops::ControlFlow::Break(()));
 						},
 					}
-				}
+					None
+				});
 			})?;
 		Ok(Self { stop, thread: Some(thread) })
 	}

@@ -74,19 +74,30 @@ impl JjWorkspace {
 					return Ok(Some(wc_bookmarks.join(" ")));
 				}
 
-				let mut candidates = BTreeSet::new();
-				for (_, target) in repo.view().local_bookmarks() {
-					for id in target.adds().flatten() {
-						if repo
-							.index()
-							.is_ancestor(id, &wc_id)
-							.await
-							.map_err(|err| Error::backend("jj log", err))?
-						{
-							candidates.insert(id.clone());
+				let ids = repo
+					.view()
+					.local_bookmarks()
+					.flat_map(|(_, target)| target.adds().flatten());
+				let (index, wc) = (repo.index(), &wc_id);
+				let candidates = omp_continuum::drive(
+					(ids, BTreeSet::new()),
+					|(mut ids, mut candidates)| async move {
+						let Some(id) = ids.next() else {
+							return std::ops::ControlFlow::Break(Ok::<_, Error>(candidates));
+						};
+						match index.is_ancestor(id, wc).await {
+							Ok(true) => {
+								candidates.insert(id.clone());
+							},
+							Ok(false) => {},
+							Err(err) => {
+								return std::ops::ControlFlow::Break(Err(Error::backend("jj log", err)));
+							},
 						}
-					}
-				}
+						std::ops::ControlFlow::Continue((ids, candidates))
+					},
+				)
+				.await?;
 				let mut candidate_iter = candidates.iter();
 				let heads = repo
 					.index()
@@ -136,13 +147,13 @@ impl JjWorkspace {
 				};
 				let changes = collect_changes(&before, &after, &copies, &[], "jj status").await?;
 				let mut summary = StatusSummary::default();
-				for change in changes {
+				IntoIterator::into_iter(changes).for_each(|change| {
 					if change.before.is_absent() {
 						summary.untracked = summary.untracked.saturating_add(1);
 					} else {
 						summary.unstaged = summary.unstaged.saturating_add(1);
 					}
-				}
+				});
 				Ok(summary)
 			})
 		})
@@ -235,18 +246,30 @@ impl JjWorkspace {
 		self.with_current_repo("jj log", |workspace, repo| {
 			Box::pin(async move {
 				let commits = walk_commits(workspace, repo.as_ref(), count, "jj log").await?;
-				let mut lines = Vec::with_capacity(commits.len());
-				for commit in commits {
-					let prefix_len = repo
-						.shortest_unique_change_id_prefix_len(commit.change_id())
-						.await
-						.map_err(|err| Error::backend("jj log", err))?
-						.max(8);
-					let change_id = commit.change_id().reverse_hex();
-					let prefix = &change_id[..prefix_len.min(change_id.len())];
-					lines.push(format!("{prefix} {}", commit_subject(&commit)));
-				}
-				Ok(lines)
+				let lines = Vec::with_capacity(commits.len());
+				let repo = &repo;
+				omp_continuum::drive(
+					(commits.into_iter(), lines),
+					|(mut commits, mut lines)| async move {
+						let Some(commit) = commits.next() else {
+							return std::ops::ControlFlow::Break(Ok(lines));
+						};
+						let prefix_len = match repo
+							.shortest_unique_change_id_prefix_len(commit.change_id())
+							.await
+						{
+							Ok(len) => len.max(8),
+							Err(err) => {
+								return std::ops::ControlFlow::Break(Err(Error::backend("jj log", err)));
+							},
+						};
+						let change_id = commit.change_id().reverse_hex();
+						let prefix = &change_id[..prefix_len.min(change_id.len())];
+						lines.push(format!("{prefix} {}", commit_subject(&commit)));
+						std::ops::ControlFlow::Continue((commits, lines))
+					},
+				)
+				.await
 			})
 		})
 	}
@@ -391,21 +414,30 @@ async fn walk_commits(
 	let mut queued = BTreeSet::from([wc_id]);
 	let mut heap = BinaryHeap::from([(wc_commit.committer().timestamp, wc_commit)]);
 	let mut commits = Vec::with_capacity(count);
-	while let Some((_, commit)) = heap.pop() {
-		for parent in commit
-			.parents()
-			.await
-			.map_err(|err| Error::backend(context, err))?
-		{
-			if parent.id() != root_id && queued.insert(parent.id().clone()) {
-				heap.push((parent.committer().timestamp, parent));
-			}
+	omp_continuum::unfold_async(async || -> Result<std::ops::ControlFlow<_>> {
+		match heap.pop() {
+			Some((_, commit)) => {
+				IntoIterator::into_iter(
+					commit
+						.parents()
+						.await
+						.map_err(|err| Error::backend(context, err))?,
+				)
+				.for_each(|parent| {
+					if parent.id() != root_id && queued.insert(parent.id().clone()) {
+						heap.push((parent.committer().timestamp, parent));
+					}
+				});
+				commits.push(commit);
+				if commits.len() == count {
+					return Ok(std::ops::ControlFlow::Break(()));
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+			_ => Ok(std::ops::ControlFlow::Break(())),
 		}
-		commits.push(commit);
-		if commits.len() == count {
-			break;
-		}
-	}
+	})
+	.await?;
 	Ok(commits)
 }
 
@@ -461,13 +493,13 @@ async fn resolve_commit_id(
 
 fn user_settings() -> std::result::Result<UserSettings, jj_lib::config::ConfigGetError> {
 	let mut config = StackedConfig::with_defaults();
-	for path in user_config_paths() {
+	IntoIterator::into_iter(user_config_paths()).for_each(|path| {
 		if path.is_dir() {
 			let _ = config.load_dir(ConfigSource::User, &path);
 		} else if path.is_file() {
 			let _ = config.load_file(ConfigSource::User, &path);
 		}
-	}
+	});
 	UserSettings::from_config_and_home_dir(config, std::env::home_dir())
 }
 
@@ -622,16 +654,21 @@ async fn working_copy_trees(
 	// entries alone carry no copy information because snapshots never assign
 	// copy ids.
 	let mut copies = CopyRecords::default();
-	for parent_id in commit.parent_ids() {
-		let records = repo
-			.store()
-			.get_copy_records(None, parent_id, commit.id())
-			.map_err(|err| Error::backend(context, err))?
-			.try_collect::<Vec<_>>()
-			.await
-			.map_err(|err| Error::backend(context, err))?;
-		copies.add_records(records);
-	}
+	let _ = omp_continuum::each_async(
+		commit.parent_ids(),
+		async |parent_id| -> Result<std::ops::ControlFlow<()>> {
+			let records = repo
+				.store()
+				.get_copy_records(None, parent_id, commit.id())
+				.map_err(|err| Error::backend(context, err))?
+				.try_collect::<Vec<_>>()
+				.await
+				.map_err(|err| Error::backend(context, err))?;
+			copies.add_records(records);
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)
+	.await?;
 	Ok(Some((parent_tree, commit.tree(), copies)))
 }
 
@@ -675,7 +712,7 @@ async fn collect_changes(
 		.cloned()
 		.collect();
 
-	for (path, after_value) in &after {
+	IntoIterator::into_iter(&after).for_each(|(path, after_value)| {
 		if let Some(before_value) = before.get(path) {
 			if before_value != after_value && path_selected(path, path, files) {
 				changes.push(TreeChange {
@@ -686,7 +723,7 @@ async fn collect_changes(
 					copy_operation: None,
 				});
 			}
-			continue;
+			return;
 		}
 
 		let source = copies
@@ -717,9 +754,9 @@ async fn collect_changes(
 				copy_operation: None,
 			});
 		}
-	}
+	});
 
-	for path in removed {
+	IntoIterator::into_iter(removed).for_each(|path| {
 		if path_selected(&path, &path, files) {
 			changes.push(TreeChange {
 				before_path:    path.clone(),
@@ -729,13 +766,13 @@ async fn collect_changes(
 				copy_operation: None,
 			});
 		}
-	}
+	});
 	changes.sort_by(|left, right| left.after_path.cmp(&right.after_path));
 	Ok(changes)
 }
 fn render_status_porcelain(changes: &[TreeChange], nul_terminated: bool) -> String {
 	let mut output = String::new();
-	for change in changes {
+	IntoIterator::into_iter(changes).for_each(|change| {
 		output.push_str(status_code(change));
 		output.push(' ');
 		let before_path = change.before_path.as_internal_file_string();
@@ -755,7 +792,7 @@ fn render_status_porcelain(changes: &[TreeChange], nul_terminated: bool) -> Stri
 			output.push_str(after_path);
 			output.push('\n');
 		}
-	}
+	});
 	output
 }
 
@@ -800,36 +837,41 @@ async fn render_numstat(
 ) -> Result<Vec<NumstatEntry>> {
 	let options = conflict_materialize_options(repo);
 	let mut entries = Vec::with_capacity(changes.len());
-	for change in changes {
-		let (before_part, after_part) =
-			materialize_diff_parts(repo, before_tree, after_tree, &change, &options).await?;
-		let (added, removed) = if before_part.content.is_binary || after_part.content.is_binary {
-			(None, None)
-		} else {
-			let mut added = 0u32;
-			let mut removed = 0u32;
-			for hunk in unified_diff_hunks(
-				Diff::new(before_part.content.contents.as_ref(), after_part.content.contents.as_ref()),
-				0,
-				LineCompareMode::Exact,
-			) {
-				for (line_type, _) in hunk.lines {
-					match line_type {
+	let _ =
+		omp_continuum::each_async(changes, async |change| -> Result<std::ops::ControlFlow<()>> {
+			let (before_part, after_part) =
+				materialize_diff_parts(repo, before_tree, after_tree, &change, &options).await?;
+			let (added, removed) = if before_part.content.is_binary || after_part.content.is_binary {
+				(None, None)
+			} else {
+				let mut added = 0u32;
+				let mut removed = 0u32;
+				IntoIterator::into_iter(unified_diff_hunks(
+					Diff::new(
+						before_part.content.contents.as_ref(),
+						after_part.content.contents.as_ref(),
+					),
+					0,
+					LineCompareMode::Exact,
+				))
+				.for_each(|hunk| {
+					IntoIterator::into_iter(hunk.lines).for_each(|(line_type, _)| match line_type {
 						DiffLineType::Context => {},
 						DiffLineType::Removed => removed = removed.saturating_add(1),
 						DiffLineType::Added => added = added.saturating_add(1),
-					}
-				}
-			}
-			(Some(added), Some(removed))
-		};
-		entries.push(NumstatEntry {
-			path: change.after_path.as_internal_file_string().to_owned(),
-			added,
-			removed,
-			skipped: false,
-		});
-	}
+					});
+				});
+				(Some(added), Some(removed))
+			};
+			entries.push(NumstatEntry {
+				path: change.after_path.as_internal_file_string().to_owned(),
+				added,
+				removed,
+				skipped: false,
+			});
+			Ok(std::ops::ControlFlow::Continue(()))
+		})
+		.await?;
 	Ok(entries)
 }
 
@@ -889,103 +931,108 @@ async fn render_git_diff(
 ) -> Result<String> {
 	let materialize_options = conflict_materialize_options(repo);
 	let mut output = Vec::new();
-	for change in changes {
-		let (before_part, after_part) =
-			materialize_diff_parts(repo, before_tree, after_tree, &change, &materialize_options)
-				.await?;
-		let before_path = change.before_path.as_internal_file_string();
-		let after_path = change.after_path.as_internal_file_string();
-		output.extend_from_slice(format!("diff --git a/{before_path} b/{after_path}\n").as_bytes());
-		match (before_part.mode, after_part.mode) {
-			(None, Some(after_mode)) => {
-				output.extend_from_slice(format!("new file mode {after_mode}\n").as_bytes());
-				output.extend_from_slice(
-					format!("index {}..{}\n", before_part.hash, after_part.hash).as_bytes(),
-				);
-			},
-			(Some(before_mode), None) => {
-				output.extend_from_slice(format!("deleted file mode {before_mode}\n").as_bytes());
-				output.extend_from_slice(
-					format!("index {}..{}\n", before_part.hash, after_part.hash).as_bytes(),
-				);
-			},
-			(Some(before_mode), Some(after_mode)) => {
-				if let Some(operation) = change.copy_operation {
-					output.extend_from_slice(format!("{operation} from {before_path}\n").as_bytes());
-					output.extend_from_slice(format!("{operation} to {after_path}\n").as_bytes());
-				}
-				if before_mode != after_mode {
-					output.extend_from_slice(format!("old mode {before_mode}\n").as_bytes());
-					output.extend_from_slice(format!("new mode {after_mode}\n").as_bytes());
-					if before_part.hash != after_part.hash {
+	let _ =
+		omp_continuum::each_async(changes, async |change| -> Result<std::ops::ControlFlow<()>> {
+			let (before_part, after_part) =
+				materialize_diff_parts(repo, before_tree, after_tree, &change, &materialize_options)
+					.await?;
+			let before_path = change.before_path.as_internal_file_string();
+			let after_path = change.after_path.as_internal_file_string();
+			output
+				.extend_from_slice(format!("diff --git a/{before_path} b/{after_path}\n").as_bytes());
+			match (before_part.mode, after_part.mode) {
+				(None, Some(after_mode)) => {
+					output.extend_from_slice(format!("new file mode {after_mode}\n").as_bytes());
+					output.extend_from_slice(
+						format!("index {}..{}\n", before_part.hash, after_part.hash).as_bytes(),
+					);
+				},
+				(Some(before_mode), None) => {
+					output.extend_from_slice(format!("deleted file mode {before_mode}\n").as_bytes());
+					output.extend_from_slice(
+						format!("index {}..{}\n", before_part.hash, after_part.hash).as_bytes(),
+					);
+				},
+				(Some(before_mode), Some(after_mode)) => {
+					if let Some(operation) = change.copy_operation {
+						output.extend_from_slice(format!("{operation} from {before_path}\n").as_bytes());
+						output.extend_from_slice(format!("{operation} to {after_path}\n").as_bytes());
+					}
+					if before_mode != after_mode {
+						output.extend_from_slice(format!("old mode {before_mode}\n").as_bytes());
+						output.extend_from_slice(format!("new mode {after_mode}\n").as_bytes());
+						if before_part.hash != after_part.hash {
+							output.extend_from_slice(
+								format!("index {}..{}\n", before_part.hash, after_part.hash).as_bytes(),
+							);
+						}
+					} else if before_part.hash != after_part.hash {
 						output.extend_from_slice(
-							format!("index {}..{}\n", before_part.hash, after_part.hash).as_bytes(),
+							format!("index {}..{} {before_mode}\n", before_part.hash, after_part.hash)
+								.as_bytes(),
 						);
 					}
-				} else if before_part.hash != after_part.hash {
-					output.extend_from_slice(
-						format!("index {}..{} {before_mode}\n", before_part.hash, after_part.hash)
-							.as_bytes(),
-					);
-				}
-			},
-			(None, None) => continue,
-		}
-		if before_part.content.contents == after_part.content.contents {
-			continue;
-		}
-		let before_header = if before_part.mode.is_some() {
-			format!("a/{before_path}")
-		} else {
-			"/dev/null".to_owned()
-		};
-		let after_header = if after_part.mode.is_some() {
-			format!("b/{after_path}")
-		} else {
-			"/dev/null".to_owned()
-		};
-		if before_part.content.is_binary || after_part.content.is_binary {
-			output.extend_from_slice(
-				format!("Binary files {before_header} and {after_header} differ\n").as_bytes(),
-			);
-			continue;
-		}
-		output.extend_from_slice(format!("--- {before_header}\n+++ {after_header}\n").as_bytes());
-		for hunk in unified_diff_hunks(
-			Diff::new(before_part.content.contents.as_ref(), after_part.content.contents.as_ref()),
-			DIFF_CONTEXT,
-			LineCompareMode::Exact,
-		) {
-			let before_start = line_number(&hunk.left_line_range);
-			let after_start = line_number(&hunk.right_line_range);
-			output.extend_from_slice(
-				format!(
-					"@@ -{},{} +{},{} @@\n",
-					before_start,
-					hunk.left_line_range.len(),
-					after_start,
-					hunk.right_line_range.len()
-				)
-				.as_bytes(),
-			);
-			for (line_type, tokens) in hunk.lines {
-				output.push(match line_type {
-					DiffLineType::Context => b' ',
-					DiffLineType::Removed => b'-',
-					DiffLineType::Added => b'+',
-				});
-				for (_, content) in &tokens {
-					output.extend_from_slice(content);
-				}
-				if tokens
-					.last()
-					.is_some_and(|(_, content)| !content.ends_with(b"\n"))
-				{
-					output.extend_from_slice(b"\n\\ No newline at end of file\n");
-				}
+				},
+				(None, None) => return Ok(std::ops::ControlFlow::Continue(())),
 			}
-		}
-	}
+			if before_part.content.contents == after_part.content.contents {
+				return Ok(std::ops::ControlFlow::Continue(()));
+			}
+			let before_header = if before_part.mode.is_some() {
+				format!("a/{before_path}")
+			} else {
+				"/dev/null".to_owned()
+			};
+			let after_header = if after_part.mode.is_some() {
+				format!("b/{after_path}")
+			} else {
+				"/dev/null".to_owned()
+			};
+			if before_part.content.is_binary || after_part.content.is_binary {
+				output.extend_from_slice(
+					format!("Binary files {before_header} and {after_header} differ\n").as_bytes(),
+				);
+				return Ok(std::ops::ControlFlow::Continue(()));
+			}
+			output.extend_from_slice(format!("--- {before_header}\n+++ {after_header}\n").as_bytes());
+			IntoIterator::into_iter(unified_diff_hunks(
+				Diff::new(before_part.content.contents.as_ref(), after_part.content.contents.as_ref()),
+				DIFF_CONTEXT,
+				LineCompareMode::Exact,
+			))
+			.for_each(|hunk| {
+				let before_start = line_number(&hunk.left_line_range);
+				let after_start = line_number(&hunk.right_line_range);
+				output.extend_from_slice(
+					format!(
+						"@@ -{},{} +{},{} @@\n",
+						before_start,
+						hunk.left_line_range.len(),
+						after_start,
+						hunk.right_line_range.len()
+					)
+					.as_bytes(),
+				);
+				IntoIterator::into_iter(hunk.lines).for_each(|(line_type, tokens)| {
+					output.push(match line_type {
+						DiffLineType::Context => b' ',
+						DiffLineType::Removed => b'-',
+						DiffLineType::Added => b'+',
+					});
+					IntoIterator::into_iter(&tokens).for_each(|(_, content)| {
+						output.extend_from_slice(content);
+					});
+					if tokens
+						.last()
+						.is_some_and(|(_, content)| !content.ends_with(b"\n"))
+					{
+						output.extend_from_slice(b"\n\\ No newline at end of file\n");
+					}
+				});
+			});
+			Ok(std::ops::ControlFlow::Continue(()))
+		})
+		.await?;
 	Ok(String::from_utf8_lossy_owned(output))
 }
 

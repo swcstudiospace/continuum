@@ -56,7 +56,7 @@ fn format_artists(artists: &[Value]) -> String {
 		return "Unknown Artist".to_owned();
 	}
 	let mut out = String::new();
-	for artist in artists {
+	IntoIterator::into_iter(artists).for_each(|artist| {
 		out.push_str(
 			str_of(artist, "anv")
 				.or_else(|| str_of(artist, "name"))
@@ -65,7 +65,7 @@ fn format_artists(artists: &[Value]) -> String {
 		if let Some(join) = str_of(artist, "join") {
 			let _ = write!(out, " {join} ");
 		}
-	}
+	});
 	let mut text = out.trim_end().to_owned();
 	if text.ends_with(',') || text.ends_with('&') {
 		text.pop();
@@ -92,7 +92,7 @@ fn format_track(track: &Value) -> String {
 /// Credits grouped by role, in first-seen role order.
 fn format_credits(extraartists: &[Value]) -> String {
 	let mut roles: Vec<(&str, Vec<&str>)> = Vec::new();
-	for artist in extraartists {
+	IntoIterator::into_iter(extraartists).for_each(|artist| {
 		let role = str_of(artist, "role").unwrap_or("Other");
 		let name = str_of(artist, "anv")
 			.or_else(|| str_of(artist, "name"))
@@ -101,7 +101,7 @@ fn format_credits(extraartists: &[Value]) -> String {
 			Some((_, names)) => names.push(name),
 			None => roles.push((role, vec![name])),
 		}
-	}
+	});
 	roles
 		.iter()
 		.map(|(role, names)| format!("- **{role}**: {}", names.join(", ")))

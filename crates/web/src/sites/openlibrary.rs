@@ -50,9 +50,13 @@ fn identifier(path: &str, prefix: &str, tail: char) -> Option<String> {
 		return None;
 	}
 	let mut end = 2;
-	while bytes.get(end).is_some_and(u8::is_ascii_digit) {
+	omp_continuum::unfold(|| {
+		if !(bytes.get(end).is_some_and(u8::is_ascii_digit)) {
+			return Some(());
+		}
 		end += 1;
-	}
+		None
+	});
 	if end == 2
 		|| !bytes
 			.get(end)

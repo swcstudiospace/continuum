@@ -65,38 +65,38 @@ fn sections(html: &str) -> String {
 		return String::new();
 	};
 	let mut out = String::new();
-	for index in 0..nodes.len() {
+	(0..nodes.len()).for_each(|index| {
 		let Node::Tag(section) = &nodes[index] else {
-			continue;
+			return;
 		};
 		if section.name() != "section" {
-			continue;
+			return;
 		}
 		let range = section.children.clone();
 		if let Some((name, heading_range)) = heading(&nodes, range.clone()) {
 			let text = text_content(&nodes, heading_range);
 			let text = text.trim();
 			if SKIPPED.contains(&text) {
-				continue;
+				return;
 			}
 			if !text.is_empty() {
 				let level = if name == "h2" { "##" } else { "###" };
 				let _ = write!(out, "{level} {text}\n\n");
 			}
 		}
-		for paragraph in &nodes[range] {
+		IntoIterator::into_iter(&nodes[range]).for_each(|paragraph| {
 			let Node::Tag(tag) = paragraph else {
-				continue;
+				return;
 			};
 			if tag.name() != "p" {
-				continue;
+				return;
 			}
 			let text = text_content(&nodes, tag.children.clone());
 			if text.trim().chars().count() > MIN_PARAGRAPH {
 				let _ = write!(out, "{}\n\n", text.trim());
 			}
-		}
-	}
+		});
+	});
 	out
 }
 
@@ -113,11 +113,11 @@ fn heading(nodes: &[Node], range: Range<usize>) -> Option<(&str, Range<usize>)> 
 /// The concatenated text of the nodes in `range`.
 fn text_content(nodes: &[Node], range: Range<usize>) -> String {
 	let mut text = String::new();
-	for node in &nodes[range] {
+	IntoIterator::into_iter(&nodes[range]).for_each(|node| {
 		if let Node::Text(chunk) = node {
 			text.push_str(chunk);
 		}
-	}
+	});
 	text
 }
 

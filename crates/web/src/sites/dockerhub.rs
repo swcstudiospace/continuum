@@ -92,7 +92,7 @@ fn markdown(full_name: &str, repo: &Value, tags: &[Value]) -> String {
 			"## Recent Tags\n\n| Tag | Size | Architectures | Updated \
 			 |\n|-----|------|---------------|--------|\n",
 		);
-		for tag in tags {
+		IntoIterator::into_iter(tags).for_each(|tag| {
 			let size = u64_of(tag, "full_size")
 				.filter(|size| *size > 0)
 				.map_or_else(|| "-".to_owned(), format_bytes);
@@ -114,7 +114,7 @@ fn markdown(full_name: &str, repo: &Value, tags: &[Value]) -> String {
 				"| `{}` | {size} | {archs} | {updated} |",
 				str_of(tag, "name").unwrap_or_default()
 			);
-		}
+		});
 		md.push('\n');
 	}
 	md

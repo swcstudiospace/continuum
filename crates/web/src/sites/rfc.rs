@@ -110,17 +110,18 @@ fn document(number: &str, metadata: Option<&Value>, text: &str) -> Done {
 		if let Some(pages) = u64_of(metadata, "page_count").filter(|pages| *pages > 0) {
 			let _ = writeln!(md, "**Pages:** {pages}");
 		}
-		for (key, label) in [
+		IntoIterator::into_iter([
 			("obsoletes", "Obsoletes"),
 			("obsoleted_by", "Obsoleted by"),
 			("updates", "Updates"),
 			("updated_by", "Updated by"),
-		] {
+		])
+		.for_each(|(key, label)| {
 			let values = strs_of(metadata, key);
 			if !values.is_empty() {
 				let _ = writeln!(md, "**{label}:** {}", values.join(", "));
 			}
-		}
+		});
 		let keywords = strs_of(metadata, "keywords");
 		if !keywords.is_empty() {
 			let _ = writeln!(md, "**Keywords:** {}", keywords.join(", "));
@@ -152,20 +153,20 @@ fn document(number: &str, metadata: Option<&Value>, text: &str) -> Done {
 fn clean_rfc_text(text: &str) -> String {
 	let mut cleaned: Vec<&str> = Vec::new();
 	let mut skip = 0;
-	for line in text.split('\n') {
+	text.split('\n').for_each(|line| {
 		if skip > 0 {
 			skip -= 1;
-			continue;
+			return;
 		}
 		if line.contains('\u{c}') {
 			skip = 3;
-			continue;
+			return;
 		}
 		if is_page_footer(line) {
-			continue;
+			return;
 		}
 		cleaned.push(line);
-	}
+	});
 	collapse_newlines(&cleaned.join("\n"), 3)
 }
 
@@ -183,7 +184,7 @@ fn is_page_footer(line: &str) -> bool {
 fn collapse_newlines(text: &str, max: usize) -> String {
 	let mut out = String::with_capacity(text.len());
 	let mut run = 0;
-	for character in text.chars() {
+	text.chars().for_each(|character| {
 		if character == '\n' {
 			run += 1;
 			if run <= max {
@@ -193,7 +194,7 @@ fn collapse_newlines(text: &str, max: usize) -> String {
 			run = 0;
 			out.push(character);
 		}
-	}
+	});
 	out
 }
 

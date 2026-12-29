@@ -125,38 +125,41 @@ pub(crate) fn mismatch(
 		// rows that now hold the old numbers.
 		Some(previous) => {
 			let relocated = relocate_lines(&previous.text, normalized, &authored_anchors);
-			for (&old, relocation) in authored_anchors.iter().zip(relocated) {
-				match relocation {
-					Relocation::Exact(new) => {
-						anchor_lines.push(new);
-						if new != old {
-							moved_anchors.push((old, new));
+			authored_anchors
+				.iter()
+				.zip(relocated)
+				.for_each(|(&old, relocation)| {
+					match relocation {
+						Relocation::Exact(new) => {
+							anchor_lines.push(new);
+							if new != old {
+								moved_anchors.push((old, new));
+								withheld.insert(old);
+							}
+						},
+						// Rewritten: the rows nearest to where the line was are
+						// shown. When that is the old number itself (a rewrite in
+						// place), the reply prints the rewrite in full, so it counts
+						// as seen like any printed row.
+						Relocation::Changed(near) => {
+							changed_anchors.push((old, near));
+							if near != old {
+								withheld.insert(old);
+							}
+						},
+						// Removed: even when a neighbour slid into the old number,
+						// that row is an unrelated line.
+						Relocation::Removed(near) => {
+							removed_anchors.push((old, near));
 							withheld.insert(old);
-						}
-					},
-					// Rewritten: the rows nearest to where the line was are
-					// shown. When that is the old number itself (a rewrite in
-					// place), the reply prints the rewrite in full, so it counts
-					// as seen like any printed row.
-					Relocation::Changed(near) => {
-						changed_anchors.push((old, near));
-						if near != old {
-							withheld.insert(old);
-						}
-					},
-					// Removed: even when a neighbour slid into the old number,
-					// that row is an unrelated line.
-					Relocation::Removed(near) => {
-						removed_anchors.push((old, near));
-						withheld.insert(old);
-					},
-				}
-			}
+						},
+					}
+				});
 			anchor_lines.sort_unstable();
 			anchor_lines.dedup();
-			for line in &anchor_lines {
+			IntoIterator::into_iter(&anchor_lines).for_each(|line| {
 				withheld.remove(line);
-			}
+			});
 		},
 		None => anchor_lines = authored_anchors,
 	}
@@ -254,24 +257,36 @@ fn replace_groups(section: &PatchSection) -> Result<Vec<ReplaceGroup>, EditError
 	let edits = section.edits()?;
 	let mut groups = Vec::new();
 	let mut cursor = 0;
-	while cursor < edits.len() {
+	omp_continuum::unfold(|| {
+		if cursor >= edits.len() {
+			return Some(());
+		}
 		let mut body = Vec::new();
-		while let Some(Edit::Insert { text, replacement: true, .. }) = edits.get(cursor) {
-			body.push(text.clone());
-			cursor += 1;
-		}
+		omp_continuum::unfold(|| match edits.get(cursor) {
+			Some(Edit::Insert { text, replacement: true, .. }) => {
+				body.push(text.clone());
+				cursor += 1;
+				None
+			},
+			_ => Some(()),
+		});
 		let mut anchors = Vec::new();
-		while let Some(Edit::Delete { anchor, .. }) = edits.get(cursor) {
-			anchors.push(anchor.line);
-			cursor += 1;
-		}
+		omp_continuum::unfold(|| match edits.get(cursor) {
+			Some(Edit::Delete { anchor, .. }) => {
+				anchors.push(anchor.line);
+				cursor += 1;
+				None
+			},
+			_ => Some(()),
+		});
 		if !body.is_empty() && !anchors.is_empty() {
 			anchors.sort_unstable();
 			groups.push(ReplaceGroup { anchors, body });
 		} else if body.is_empty() && anchors.is_empty() {
 			cursor += 1;
 		}
-	}
+		None
+	});
 	Ok(groups)
 }
 
@@ -284,26 +299,28 @@ fn shifted_images(old_text: &str, new_text: &str) -> Vec<Option<u32>> {
 	let new_lines: Vec<&str> = new_text.split('\n').collect();
 	let mut image = vec![None; new_lines.len()];
 	let (mut old_line, mut current) = (1_u32, 1_u32);
-	for run in stencil_diff::diff_line_tokens(&old_lines, &new_lines) {
-		if run.added {
-			current += run.count;
-			continue;
-		}
-		if run.removed {
-			old_line += run.count;
-			continue;
-		}
-		let (mut new_line, mut old) = (current, old_line);
-		for _ in 0..run.count {
-			if let Some(slot) = image.get_mut(new_line as usize - 1) {
-				*slot = Some(old);
+	IntoIterator::into_iter(stencil_diff::diff_line_tokens(&old_lines, &new_lines)).for_each(
+		|run| {
+			if run.added {
+				current += run.count;
+				return;
 			}
-			new_line += 1;
-			old += 1;
-		}
-		old_line = old;
-		current = new_line;
-	}
+			if run.removed {
+				old_line += run.count;
+				return;
+			}
+			let (mut new_line, mut old) = (current, old_line);
+			(0..run.count).for_each(|_| {
+				if let Some(slot) = image.get_mut(new_line as usize - 1) {
+					*slot = Some(old);
+				}
+				new_line += 1;
+				old += 1;
+			});
+			old_line = old;
+			current = new_line;
+		},
+	);
 	image
 }
 
@@ -454,7 +471,7 @@ fn rescue_shifted_anchors(
 	let current_lines: Vec<&str> = current_text.split('\n').collect();
 	let maps = version_maps(&store.versions(canonical), current_text);
 	let mut rescued = Vec::new();
-	for group in replace_groups(section)? {
+	IntoIterator::into_iter(replace_groups(section)?).for_each(|group| {
 		let group_unseen: Vec<u32> = group
 			.anchors
 			.iter()
@@ -464,14 +481,14 @@ fn rescue_shifted_anchors(
 		let (Some(&first), Some(&last), Some(&end)) =
 			(group_unseen.first(), group_unseen.last(), group.anchors.last())
 		else {
-			continue;
+			return;
 		};
 		if body_targets(&group.body, &current_lines, first, last, end)
 			&& group_unseen.iter().all(|line| images_seen(&maps, *line))
 		{
 			rescued.extend(group_unseen);
 		}
-	}
+	});
 	Ok(rescued)
 }
 
@@ -483,11 +500,11 @@ fn guarded_lines(
 	blocks: &[BlockResolution],
 ) -> Result<Vec<u32>, EditError> {
 	let mut lines: BTreeSet<u32> = section.collect_anchor_lines()?.into_iter().collect();
-	for block in blocks {
+	IntoIterator::into_iter(blocks).for_each(|block| {
 		if matches!(block.op, BlockOpKind::Replace | BlockOpKind::Cut) {
 			lines.extend(block.start..=block.end);
 		}
-	}
+	});
 	Ok(lines.into_iter().collect())
 }
 
@@ -504,15 +521,23 @@ fn possibly_cut_anchors(
 	}
 	let mut anchors = guarded_lines(section, blocks)?.into_iter().peekable();
 	let mut wide = Vec::new();
-	for (number, line) in (1u32..).zip(text.split('\n')) {
-		while anchors.next_if(|&anchor| anchor < number).is_some() {}
-		if anchors.peek().is_none() {
-			break;
-		}
-		if anchors.next_if_eq(&number).is_some() && line.len() > max_columns {
-			wide.push(number);
-		}
-	}
+	let _ = (1u32..)
+		.zip(text.split('\n'))
+		.try_for_each(|(number, line)| {
+			omp_continuum::unfold(|| {
+				if anchors.next_if(|&anchor| anchor < number).is_none() {
+					return Some(());
+				}
+				None
+			});
+			if anchors.peek().is_none() {
+				return std::ops::ControlFlow::Break(());
+			}
+			if anchors.next_if_eq(&number).is_some() && line.len() > max_columns {
+				wide.push(number);
+			}
+			std::ops::ControlFlow::Continue(())
+		});
 	Ok(wide)
 }
 
@@ -585,23 +610,27 @@ fn assert_seen_lines(
 	// cuts it again, so the reply asks for `:raw`.
 	let mut cut = false;
 	let mut truncated = unseen.len() > SEEN_LINE_REVEAL_CAP;
-	for &line in &unseen {
-		let Some(value) = line_text(line) else {
-			truncated = true;
-			continue;
-		};
-		cut |= max_columns != 0 && value.len() > max_columns;
-		if value.chars().count() > SEEN_LINE_REVEAL_MAX_COLUMNS {
-			if let Some(current) = current {
-				return Err(stale_unseen_rejection(
-					section, &unseen, &guarded, expected, canonical, store, text, current, true,
-				));
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(&unseen).try_for_each(|&line| {
+			let Some(value) = line_text(line) else {
+				truncated = true;
+				return std::ops::ControlFlow::Continue(());
+			};
+			cut |= max_columns != 0 && value.len() > max_columns;
+			if value.chars().count() > SEEN_LINE_REVEAL_MAX_COLUMNS {
+				if let Some(current) = current {
+					return std::ops::ControlFlow::Break(Err(stale_unseen_rejection(
+						section, &unseen, &guarded, expected, canonical, store, text, current, true,
+					)));
+				}
+				return std::ops::ControlFlow::Break(Err(EditError::rejected(
+					Rejection::UnseenLines,
+					wide_unseen_lines_message(section.path.as_str(), &unseen),
+				)));
 			}
-			return Err(EditError::rejected(
-				Rejection::UnseenLines,
-				wide_unseen_lines_message(section.path.as_str(), &unseen),
-			));
-		}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	if truncated && let Some(current) = current {
 		return Err(stale_unseen_rejection(
@@ -956,27 +985,31 @@ pub fn stage_patch(
 	let mut staged = Vec::with_capacity(patch.sections.len());
 	let mut canonical_paths = HashMap::<Location, String>::new();
 	let mut replies = Vec::new();
-	for original in &patch.sections {
-		match stage_section(
-			original,
-			seen_line_guard,
-			files,
-			store,
-			&mut clipboard,
-			&mut canonical_paths,
-		) {
-			Ok(item) => staged.push(item),
-			Err(EditError::Rejected { reason: Rejection::UnseenLines, message }) => {
-				replies.push(message);
-			},
-			Err(err) if replies.is_empty() => return Err(err),
-			// Unseen-line replies name their file; `InFile` would repeat its
-			// atomicity trailer once per file.
-			Err(err @ EditError::Rejected { .. }) => {
-				replies.push(format!("[{}]: {err}", original.path));
-			},
-			Err(_) => {},
-		}
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(&patch.sections)
+		.try_for_each(|original| {
+			match stage_section(
+				original,
+				seen_line_guard,
+				files,
+				store,
+				&mut clipboard,
+				&mut canonical_paths,
+			) {
+				Ok(item) => staged.push(item),
+				Err(EditError::Rejected { reason: Rejection::UnseenLines, message }) => {
+					replies.push(message);
+				},
+				Err(err) if replies.is_empty() => return std::ops::ControlFlow::Break(Err(err)),
+				// Unseen-line replies name their file; `InFile` would repeat its
+				// atomicity trailer once per file.
+				Err(err @ EditError::Rejected { .. }) => {
+					replies.push(format!("[{}]: {err}", original.path));
+				},
+				Err(_) => {},
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	if !replies.is_empty() {
 		return Err(EditError::rejected(Rejection::UnseenLines, replies.join("\n\n")));

@@ -133,9 +133,9 @@ fn latest_version(versions: Option<&serde_json::Map<String, Value>>) -> (String,
 		return (String::new(), None);
 	};
 	let mut latest: Option<(&String, &Value)> = None;
-	for (key, version) in versions {
+	IntoIterator::into_iter(versions).for_each(|(key, version)| {
 		if is_dev(key) {
-			continue;
+			return;
 		}
 		let newer =
 			match (str_of(version, "time"), latest.and_then(|(_, latest)| str_of(latest, "time"))) {
@@ -145,14 +145,21 @@ fn latest_version(versions: Option<&serde_json::Map<String, Value>>) -> (String,
 		if newer {
 			latest = Some((key, version));
 		}
-	}
+	});
 	if let Some((key, version)) = latest {
 		return (key.clone(), Some(version));
 	}
-	for key in DEV_BRANCHES {
-		if let Some(version) = versions.get(key) {
-			return (str_of(version, "version").unwrap_or_default().to_owned(), Some(version));
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(DEV_BRANCHES).try_for_each(|key| {
+			if let Some(version) = versions.get(key) {
+				return std::ops::ControlFlow::Break((
+					str_of(version, "version").unwrap_or_default().to_owned(),
+					Some(version),
+				));
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	match versions.iter().next() {
 		Some((_, version)) => {
@@ -194,9 +201,9 @@ fn requirements(md: &mut String, version: &Value, key: &str, heading: &str) {
 		return;
 	};
 	md.push_str(heading);
-	for (dependency, constraint) in require {
+	IntoIterator::into_iter(require).for_each(|(dependency, constraint)| {
 		let _ = writeln!(md, "- {dependency}: {}", scalar(constraint));
-	}
+	});
 }
 
 /// The string value of a constraint, or its JSON text for non-strings.

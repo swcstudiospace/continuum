@@ -91,32 +91,33 @@ fn markdown(package: &Value) -> String {
 	let dependencies = strs_of(package, "Depends");
 	if !dependencies.is_empty() {
 		let _ = write!(md, "\n## Dependencies ({})\n\n", dependencies.len());
-		for dependency in dependencies {
+		IntoIterator::into_iter(dependencies).for_each(|dependency| {
 			let _ = writeln!(md, "- {dependency}");
-		}
+		});
 	}
 	let make = strs_of(package, "MakeDepends");
 	if !make.is_empty() {
 		let _ = write!(md, "\n## Make Dependencies ({})\n\n", make.len());
-		for dependency in make {
+		IntoIterator::into_iter(make).for_each(|dependency| {
 			let _ = writeln!(md, "- {dependency}");
-		}
+		});
 	}
-	for (key, heading) in [
+	IntoIterator::into_iter([
 		("OptDepends", "Optional Dependencies"),
 		("CheckDepends", "Check Dependencies"),
 		("Provides", "Provides"),
 		("Conflicts", "Conflicts"),
 		("Replaces", "Replaces"),
-	] {
+	])
+	.for_each(|(key, heading)| {
 		let items = strs_of(package, key);
 		if !items.is_empty() {
 			let _ = write!(md, "\n## {heading}\n\n");
-			for item in items {
+			IntoIterator::into_iter(items).for_each(|item| {
 				let _ = writeln!(md, "- {item}");
-			}
+			});
 		}
-	}
+	});
 
 	let base = str_of(package, "PackageBase").unwrap_or(name);
 	md.push_str("\n---\n\n## Installation\n\n```bash\n");

@@ -67,9 +67,9 @@ fn open(url: &Url, _: &Context) -> Option<Action> {
 		if results.is_empty() {
 			md.push_str("_No results found._\n");
 		} else {
-			for result in results.iter().take(MAX_RESULTS) {
+			results.iter().take(MAX_RESULTS).for_each(|result| {
 				write_result(&mut md, result);
-			}
+			});
 			if results.len() > MAX_RESULTS {
 				let _ = writeln!(md, "\n_Only showing first {MAX_RESULTS} results._");
 			}
@@ -97,16 +97,17 @@ fn snippet(id: &str) -> Option<Action> {
 		let mut md = format!(
 			"# {filename}\n\n## Description\n\nCode snippet from searchcode.com.\n\n## Metadata\n\n"
 		);
-		for (label, value) in [
+		IntoIterator::into_iter([
 			("Repository", str_of(&data, "repo")),
 			("Language", str_of(&data, "language")),
 			("File", str_of(&data, "filename")),
 			("Location", str_of(&data, "location")),
-		] {
+		])
+		.for_each(|(label, value)| {
 			if let Some(value) = value {
 				let _ = writeln!(md, "**{label}:** {value}");
 			}
-		}
+		});
 		if let Some(formatted) = format_lines(&lines) {
 			let _ = writeln!(md, "**Lines:** {formatted}");
 		}
@@ -136,16 +137,17 @@ fn write_result(md: &mut String, result: &Value) {
 			.map(|id| format!("https://searchcode.com/codesearch/view/{id}"))
 	});
 	let _ = writeln!(md, "### {filename}\n");
-	for (label, value) in [
+	IntoIterator::into_iter([
 		("Repository", str_of(result, "repo")),
 		("Language", str_of(result, "language")),
 		("File", str_of(result, "filename")),
 		("Location", str_of(result, "location")),
-	] {
+	])
+	.for_each(|(label, value)| {
 		if let Some(value) = value {
 			let _ = writeln!(md, "**{label}:** {value}");
 		}
-	}
+	});
 	if let Some(formatted) = format_lines(&lines) {
 		let _ = writeln!(md, "**Lines:** {formatted}");
 	}

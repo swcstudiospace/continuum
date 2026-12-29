@@ -56,14 +56,20 @@ fn paper(path: &str) -> Option<(&str, &str)> {
 	{
 		return None;
 	}
-	for (index, _) in path.match_indices('/') {
-		let rest = path.get(index + 1..)?;
-		let Some((year, number)) = rest.split_once('/') else {
-			continue;
-		};
-		if year.len() == 4 && year.bytes().all(|byte| byte.is_ascii_digit()) && is_number(number) {
-			return Some((year, number));
-		}
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		IntoIterator::into_iter(path.match_indices('/')),
+		|(index, _)| -> Option<std::ops::ControlFlow<_>> {
+			let rest = path.get(index + 1..)?;
+			let Some((year, number)) = rest.split_once('/') else {
+				return Some(std::ops::ControlFlow::Continue(()));
+			};
+			if year.len() == 4 && year.bytes().all(|byte| byte.is_ascii_digit()) && is_number(number) {
+				return Some(std::ops::ControlFlow::Break(Some((year, number))));
+			}
+			Some(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	None
 }
@@ -163,11 +169,11 @@ fn has_class(element: &Element, class: &str) -> bool {
 /// Text of `range`, the `textContent` of the element owning it.
 fn text_of(nodes: &[Node], range: Range<usize>) -> String {
 	let mut out = String::new();
-	for node in &nodes[range] {
+	IntoIterator::into_iter(&nodes[range]).for_each(|node| {
 		if let Node::Text(text) = node {
 			out.push_str(text);
 		}
-	}
+	});
 	out
 }
 

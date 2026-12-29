@@ -183,64 +183,73 @@ impl State {
 	fn add_tree(&mut self, dir: PathBuf, root: u32, top: bool, announce: bool) -> io::Result<()> {
 		let recursive = self.roots[root as usize].recursive;
 		let mut stack = vec![(dir, top)];
-		while let Some((dir, top)) = stack.pop() {
-			let links = if top || self.follow_links {
-				0
-			} else {
-				libc::IN_DONT_FOLLOW
-			};
-			let wd = match self.add_watch(&dir, libc::IN_ONLYDIR | links) {
-				Ok(wd) => wd,
-				Err(error) if top || is_limit(&error) => return Err(error),
-				Err(_) => continue,
-			};
-			let bytes = dir.as_os_str().as_bytes();
-			match self.watches.entry(wd) {
-				Entry::Occupied(mut slot) => {
-					let watch = slot.get_mut();
-					// Reached again under another name (a symlink cycle): the
-					// first name stays, and its tree is not walked twice.
-					if watch.tree.is_some() && *watch.path != *bytes && !top {
-						continue;
-					}
-					watch.path = bytes.into();
-					watch.tree = Some(root);
-				},
-				Entry::Vacant(slot) => {
-					slot.insert(Watch { path: bytes.into(), tree: Some(root), files: Vec::new() });
-				},
-			}
-			if !recursive && !announce {
-				continue;
-			}
-			let Ok(entries) = fs::read_dir(&dir) else {
-				continue;
-			};
-			for entry in entries.flatten() {
-				let Ok(kind) = entry.file_type() else {
-					continue;
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match stack.pop() {
+			Some((dir, top)) => {
+				let links = if top || self.follow_links {
+					0
+				} else {
+					libc::IN_DONT_FOLLOW
 				};
-				let path = entry.path();
-				let is_dir = kind.is_dir()
-					|| (kind.is_symlink()
-						&& self.follow_links
-						&& fs::metadata(&path).is_ok_and(|target| target.is_dir()));
-				if announce {
-					let kind = if kind.is_symlink() {
-						Flags::IS_SYMLINK
-					} else if is_dir {
-						Flags::IS_DIR
-					} else {
-						Flags::IS_FILE
+				let wd = match self.add_watch(&dir, libc::IN_ONLYDIR | links) {
+					Ok(wd) => wd,
+					Err(error) if top || is_limit(&error) => {
+						return Some(std::ops::ControlFlow::Break(Err(error)));
+					},
+					Err(_) => return None,
+				};
+				let bytes = dir.as_os_str().as_bytes();
+				match self.watches.entry(wd) {
+					Entry::Occupied(mut slot) => {
+						let watch = slot.get_mut();
+						// Reached again under another name (a symlink cycle): the
+						// first name stays, and its tree is not walked twice.
+						if watch.tree.is_some() && *watch.path != *bytes && !top {
+							return None;
+						}
+						watch.path = bytes.into();
+						watch.tree = Some(root);
+					},
+					Entry::Vacant(slot) => {
+						slot.insert(Watch { path: bytes.into(), tree: Some(root), files: Vec::new() });
+					},
+				}
+				if !recursive && !announce {
+					return None;
+				}
+				let Ok(entries) = fs::read_dir(&dir) else {
+					return None;
+				};
+				IntoIterator::into_iter(entries.flatten()).for_each(|entry| {
+					let Ok(kind) = entry.file_type() else {
+						return;
 					};
-					self
-						.emitter
-						.push(root, path.as_os_str().as_bytes(), Flags::CREATED | kind, 0, 0);
-				}
-				if recursive && is_dir && self.descend.as_mut().is_none_or(|descend| descend(&path)) {
-					stack.push((path, false));
-				}
-			}
+					let path = entry.path();
+					let is_dir = kind.is_dir()
+						|| (kind.is_symlink()
+							&& self.follow_links
+							&& fs::metadata(&path).is_ok_and(|target| target.is_dir()));
+					if announce {
+						let kind = if kind.is_symlink() {
+							Flags::IS_SYMLINK
+						} else if is_dir {
+							Flags::IS_DIR
+						} else {
+							Flags::IS_FILE
+						};
+						self
+							.emitter
+							.push(root, path.as_os_str().as_bytes(), Flags::CREATED | kind, 0, 0);
+					}
+					if recursive && is_dir && self.descend.as_mut().is_none_or(|descend| descend(&path))
+					{
+						stack.push((path, false));
+					}
+				});
+				None
+			},
+			_ => Some(std::ops::ControlFlow::Continue(())),
+		}) {
+			return value;
 		}
 		Ok(())
 	}
@@ -282,30 +291,34 @@ impl State {
 
 	/// Watches the missing roots that exist again and reports them created.
 	fn restore(&mut self) -> io::Result<()> {
-		for root in 0..self.roots.len() as u32 {
-			if !self.roots[root as usize].missing {
-				continue;
-			}
-			match self.watch_root(root, true) {
-				Ok(exists) => {
-					let state = &mut self.roots[root as usize];
-					state.missing = false;
-					self.missing -= 1;
-					// A root still absent is now watched through its directory,
-					// which reports its creation.
-					if exists {
-						let kind = if state.path.is_dir() {
-							Flags::IS_DIR
-						} else {
-							Flags::IS_FILE
-						};
-						let path = state.path.as_os_str().as_bytes();
-						self.emitter.push(root, path, Flags::CREATED | kind, 0, 0);
-					}
-				},
-				Err(error) if is_limit(&error) => return Err(error),
-				Err(_) => {},
-			}
+		if let std::ops::ControlFlow::Break(value) =
+			(0..self.roots.len() as u32).try_for_each(|root| {
+				if !self.roots[root as usize].missing {
+					return std::ops::ControlFlow::Continue(());
+				}
+				match self.watch_root(root, true) {
+					Ok(exists) => {
+						let state = &mut self.roots[root as usize];
+						state.missing = false;
+						self.missing -= 1;
+						// A root still absent is now watched through its directory,
+						// which reports its creation.
+						if exists {
+							let kind = if state.path.is_dir() {
+								Flags::IS_DIR
+							} else {
+								Flags::IS_FILE
+							};
+							let path = state.path.as_os_str().as_bytes();
+							self.emitter.push(root, path, Flags::CREATED | kind, 0, 0);
+						}
+					},
+					Err(error) if is_limit(&error) => return std::ops::ControlFlow::Break(Err(error)),
+					Err(_) => {},
+				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+			return value;
 		}
 		Ok(())
 	}
@@ -313,20 +326,28 @@ impl State {
 	/// The kernel dropped events: say so for every root, and walk each again
 	/// for the directories whose creation went unreported.
 	fn rescan(&mut self) -> io::Result<()> {
-		for root in 0..self.roots.len() as u32 {
-			let state = &self.roots[root as usize];
-			let path = state.path.as_os_str().as_bytes();
-			self
-				.emitter
-				.push(root, path, Flags::OVERFLOW, libc::IN_Q_OVERFLOW, 0);
-			if state.missing {
-				continue;
-			}
-			match self.watch_root(root, false) {
-				Ok(_) => {},
-				Err(error) if is_limit(&error) => return Err(error),
-				Err(_) => self.lose(root)?,
-			}
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+			0..self.roots.len() as u32,
+			|root| -> io::Result<std::ops::ControlFlow<_>> {
+				let state = &self.roots[root as usize];
+				let path = state.path.as_os_str().as_bytes();
+				self
+					.emitter
+					.push(root, path, Flags::OVERFLOW, libc::IN_Q_OVERFLOW, 0);
+				if state.missing {
+					return Ok(std::ops::ControlFlow::Continue(()));
+				}
+				match self.watch_root(root, false) {
+					Ok(_) => {},
+					Err(error) if is_limit(&error) => {
+						return Ok(std::ops::ControlFlow::Break(Err(error)));
+					},
+					Err(_) => self.lose(root)?,
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			return value;
 		}
 		Ok(())
 	}
@@ -347,9 +368,10 @@ impl State {
 			if let Some(root) = root {
 				self.lose(root)?;
 			}
-			for (_, root) in watch.files {
+			IntoIterator::into_iter(watch.files).try_for_each(|(_, root)| -> io::Result<()> {
 				self.lose(root)?;
-			}
+				Ok(())
+			})?;
 			return Ok(());
 		}
 		let moved = mask & libc::IN_MOVE_SELF != 0;
@@ -398,7 +420,7 @@ impl State {
 		let id = u64::from(cookie);
 		// A file root that turns out to be, or comes back as, a directory.
 		let mut grown = None;
-		for (file, root) in &watch.files {
+		IntoIterator::into_iter(&watch.files).for_each(|(file, root)| {
 			if **file == *name {
 				let path = self.roots[*root as usize].path.as_os_str().as_bytes();
 				self.emitter.push(*root, path, flags, mask, id);
@@ -406,7 +428,7 @@ impl State {
 					grown = Some(*root);
 				}
 			}
-		}
+		});
 		let tree = watch.tree;
 		if let Some(root) = grown {
 			let path = self.roots[root as usize].path.clone();
@@ -453,23 +475,26 @@ impl State {
 	fn drain(&mut self, buffer: &mut [u32]) -> io::Result<()> {
 		let bytes = mem::size_of_val(buffer);
 		let base = buffer.as_mut_ptr().cast::<u8>();
-		loop {
+		omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 			// SAFETY: `base` is writable for `bytes` bytes.
 			let read = unsafe { libc::read(self.inotify.as_raw_fd(), base.cast(), bytes) };
 			if read < 0 {
 				let error = io::Error::last_os_error();
 				match error.kind() {
-					io::ErrorKind::WouldBlock => return Ok(()),
-					io::ErrorKind::Interrupted => continue,
-					_ => return Err(error),
+					io::ErrorKind::WouldBlock => return Ok(std::ops::ControlFlow::Break(Ok(()))),
+					io::ErrorKind::Interrupted => return Ok(std::ops::ControlFlow::Continue(())),
+					_ => return Ok(std::ops::ControlFlow::Break(Err(error))),
 				}
 			}
 			let read = read as usize;
 			if read == 0 {
-				return Ok(());
+				return Ok(std::ops::ControlFlow::Break(Ok(())));
 			}
 			let mut offset = 0;
-			while offset + HEADER_BYTES <= read {
+			omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
+				if offset + HEADER_BYTES > read {
+					return Ok(std::ops::ControlFlow::Break(()));
+				}
 				// SAFETY: the kernel wrote whole records into the first `read`
 				// bytes; the header lies within them (checked above).
 				let header =
@@ -477,7 +502,7 @@ impl State {
 				let name_len = header.len as usize;
 				let name_start = offset + HEADER_BYTES;
 				if name_start + name_len > read {
-					break;
+					return Ok(std::ops::ControlFlow::Break(()));
 				}
 				// SAFETY: the name's bytes follow the header within `read`
 				// (checked above), and nothing writes the buffer meanwhile.
@@ -485,8 +510,10 @@ impl State {
 				let name = name.split(|&byte| byte == 0).next().unwrap_or_default();
 				self.handle(header.wd, header.mask, header.cookie, name)?;
 				offset = name_start + name_len;
-			}
-		}
+				Ok(std::ops::ControlFlow::Continue(()))
+			})?;
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?
 	}
 
 	/// Sleeps until there are events (when `events`), the stop signal, or
@@ -499,23 +526,23 @@ impl State {
 		let count = if events { 2 } else { 1 };
 		let timeout = timeout
 			.map_or(-1, |timeout| i32::try_from(timeout.as_millis().max(1)).unwrap_or(i32::MAX));
-		loop {
+		omp_continuum::unfold(|| {
 			// SAFETY: `fds` holds `count` initialized entries.
 			let ready = unsafe { libc::poll(fds.as_mut_ptr(), count, timeout) };
 			if ready < 0 {
 				if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
-					continue;
+					return None;
 				}
-				return Wake::Stop;
+				return Some(Wake::Stop);
 			}
-			return if fds[0].revents != 0 {
+			Some(if fds[0].revents != 0 {
 				Wake::Stop
 			} else if ready > 0 {
 				Wake::Events
 			} else {
 				Wake::Timeout
-			};
-		}
+			})
+		})
 	}
 
 	/// Waits out the latency; `true` when the watch was stopped meanwhile.
@@ -527,33 +554,34 @@ impl State {
 	fn run(mut self) {
 		let bytes = self.timing.buffer_bytes.unwrap_or(BUFFER_BYTES).max(4096);
 		let mut buffer = vec![0u32; bytes / 4];
-		loop {
+		omp_continuum::unfold(|| {
 			let recheck = (self.missing > 0).then_some(MISSING_ROOT_RECHECK);
 			match self.wait(true, recheck) {
-				Wake::Stop => return,
+				Wake::Stop => return Some(()),
 				Wake::Timeout => {},
 				Wake::Events => {
 					if !self.timing.no_defer && self.pause() {
-						return;
+						return Some(());
 					}
 					if let Err(error) = self.drain(&mut buffer) {
 						self.emitter.fail(error);
-						return;
+						return Some(());
 					}
 					self.emitter.flush();
 					if self.timing.no_defer && self.pause() {
-						return;
+						return Some(());
 					}
 				},
 			}
 			if self.missing > 0 {
 				if let Err(error) = self.restore() {
 					self.emitter.fail(error);
-					return;
+					return Some(());
 				}
 				self.emitter.flush();
 			}
-		}
+			None
+		});
 	}
 }
 
@@ -606,16 +634,29 @@ impl Inotify {
 			emitter,
 			scratch: Vec::new(),
 		};
-		for root in 0..state.roots.len() as u32 {
-			match state.watch_root(root, false) {
-				Ok(_) => {},
-				Err(error) if is_limit(&error) => return Err(error),
-				// Not even its directory exists yet.
-				Err(error) if error.kind() == io::ErrorKind::NotFound && timing.await_missing => {
-					state.lose(root)?;
-				},
-				Err(error) => return Err(missing_root(&state.roots[root as usize].path, &error)),
-			}
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+			0..state.roots.len() as u32,
+			|root| -> io::Result<std::ops::ControlFlow<_>> {
+				match state.watch_root(root, false) {
+					Ok(_) => {},
+					Err(error) if is_limit(&error) => {
+						return Ok(std::ops::ControlFlow::Break(Err(error)));
+					},
+					// Not even its directory exists yet.
+					Err(error) if error.kind() == io::ErrorKind::NotFound && timing.await_missing => {
+						state.lose(root)?;
+					},
+					Err(error) => {
+						return Ok(std::ops::ControlFlow::Break(Err(missing_root(
+							&state.roots[root as usize].path,
+							&error,
+						))));
+					},
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			return value;
 		}
 		let thread = thread::Builder::new()
 			.name("omp-watch".into())

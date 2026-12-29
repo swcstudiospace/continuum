@@ -114,8 +114,8 @@ fn render(vuln: &Value) -> Option<String> {
 	}
 
 	let mut weaknesses = Vec::new();
-	for weakness in arr_of(vuln, "weaknesses") {
-		for entry in arr_of(weakness, "description") {
+	IntoIterator::into_iter(arr_of(vuln, "weaknesses")).for_each(|weakness| {
+		IntoIterator::into_iter(arr_of(weakness, "description")).for_each(|entry| {
 			if str_of(entry, "lang") == Some("en")
 				&& let Some(value) = str_of(entry, "value")
 				&& value != "NVD-CWE-Other"
@@ -123,22 +123,22 @@ fn render(vuln: &Value) -> Option<String> {
 			{
 				weaknesses.push(value);
 			}
-		}
-	}
+		});
+	});
 	if !weaknesses.is_empty() {
 		md.push_str("## Weaknesses\n\n");
-		for weakness in &weaknesses {
+		IntoIterator::into_iter(&weaknesses).for_each(|weakness| {
 			let _ = writeln!(md, "- {weakness}");
-		}
+		});
 		md.push('\n');
 	}
 
 	let cpes = extract_cpes(arr_of(vuln, "configurations"));
 	if !cpes.is_empty() {
 		md.push_str("## Affected Products\n\n");
-		for cpe in cpes.iter().take(MAX_CPES) {
+		cpes.iter().take(MAX_CPES).for_each(|cpe| {
 			let _ = writeln!(md, "- `{cpe}`");
-		}
+		});
 		if cpes.len() > MAX_CPES {
 			let _ = write!(md, "\n[…{} CPEs elided…]\n", cpes.len() - MAX_CPES);
 		}
@@ -148,14 +148,17 @@ fn render(vuln: &Value) -> Option<String> {
 	let references = arr_of(vuln, "references");
 	if !references.is_empty() {
 		md.push_str("## References\n\n");
-		for reference in references.iter().take(MAX_REFERENCES) {
-			let _ = write!(md, "- {}", str_of(reference, "url").unwrap_or_default());
-			let tags = strs_of(reference, "tags");
-			if !tags.is_empty() {
-				let _ = write!(md, " ({})", tags.join(", "));
-			}
-			md.push('\n');
-		}
+		references
+			.iter()
+			.take(MAX_REFERENCES)
+			.for_each(|reference| {
+				let _ = write!(md, "- {}", str_of(reference, "url").unwrap_or_default());
+				let tags = strs_of(reference, "tags");
+				if !tags.is_empty() {
+					let _ = write!(md, " ({})", tags.join(", "));
+				}
+				md.push('\n');
+			});
 		if references.len() > MAX_REFERENCES {
 			let _ = write!(md, "\n[…{} references elided…]\n", references.len() - MAX_REFERENCES);
 		}
@@ -170,18 +173,18 @@ fn number(data: &Value, key: &str) -> String {
 
 fn extract_cpes(configurations: &[Value]) -> Vec<String> {
 	let mut cpes: Vec<String> = Vec::new();
-	for configuration in configurations {
-		for node in arr_of(configuration, "nodes") {
-			for matched in arr_of(node, "cpeMatch") {
+	IntoIterator::into_iter(configurations).for_each(|configuration| {
+		IntoIterator::into_iter(arr_of(configuration, "nodes")).for_each(|node| {
+			IntoIterator::into_iter(arr_of(node, "cpeMatch")).for_each(|matched| {
 				if matched.get("vulnerable").and_then(Value::as_bool) == Some(true)
 					&& let Some(criteria) = str_of(matched, "criteria")
 					&& !cpes.iter().any(|cpe| cpe == criteria)
 				{
 					cpes.push(criteria.to_owned());
 				}
-			}
-		}
-	}
+			});
+		});
+	});
 	cpes
 }
 

@@ -33,10 +33,10 @@ impl Vocab {
 			index:    vec![NO_ID; 16],
 			shift:    60,
 		};
-		for word in sorted {
+		IntoIterator::into_iter(sorted).for_each(|word| {
 			debug_assert!(vocab.ends.is_empty() || vocab.word(vocab.ends.len() as u32 - 1) < word);
 			vocab.push(word);
-		}
+		});
 		vocab.base = vocab.ends.len();
 		vocab
 	}
@@ -57,10 +57,10 @@ impl Vocab {
 	fn rehash(&mut self, slots: usize) {
 		self.index = vec![NO_ID; slots];
 		self.shift = 64 - slots.trailing_zeros();
-		for id in 0..self.ends.len() as u32 {
+		(0..self.ends.len() as u32).for_each(|id| {
 			let slot = self.slot(self.word(id));
 			self.index[slot] = id;
-		}
+		});
 	}
 
 	/// Slot holding `word`, or the empty slot where it would go.
@@ -68,13 +68,14 @@ impl Vocab {
 	fn slot(&self, word: &str) -> usize {
 		let mask = self.index.len() - 1;
 		let mut at = (hash_str(word) >> self.shift) as usize;
-		loop {
+		omp_continuum::unfold(|| {
 			let id = self.index[at];
 			if id == NO_ID || self.word(id) == word {
-				return at;
+				return Some(at);
 			}
 			at = (at + 1) & mask;
-		}
+			None
+		})
 	}
 
 	/// Number of words.
@@ -128,23 +129,31 @@ impl Vocab {
 	/// Base id range `[lo, hi)` of the words starting with `prefix`.
 	pub fn base_range(&self, prefix: &str) -> (usize, usize) {
 		let (mut lo, mut hi) = (0, self.base);
-		while lo < hi {
+		omp_continuum::unfold(|| {
+			if lo >= hi {
+				return Some(());
+			}
 			let mid = usize::midpoint(lo, hi);
 			if self.word(mid as u32) < prefix {
 				lo = mid + 1;
 			} else {
 				hi = mid;
 			}
-		}
+			None
+		});
 		let (mut a, mut b) = (lo, self.base);
-		while a < b {
+		omp_continuum::unfold(|| {
+			if a >= b {
+				return Some(());
+			}
 			let mid = usize::midpoint(a, b);
 			if self.word(mid as u32).starts_with(prefix) {
 				a = mid + 1;
 			} else {
 				b = mid;
 			}
-		}
+			None
+		});
 		(lo, a)
 	}
 
@@ -163,7 +172,10 @@ impl Vocab {
 		next.text.reserve(self.text.len());
 		next.ends.reserve(self.len());
 		let (mut a, mut b) = (0usize, 0usize);
-		while a < self.base || b < self.overflow.len() {
+		omp_continuum::unfold(|| {
+			if !(a < self.base || b < self.overflow.len()) {
+				return Some(());
+			}
 			let take_base = b == self.overflow.len()
 				|| (a < self.base && self.word(a as u32) < self.word(self.overflow[b]));
 			let old = if take_base {
@@ -176,7 +188,8 @@ impl Vocab {
 			remap[old as usize] = next.ends.len() as u32;
 			next.text.push_str(self.word(old));
 			next.ends.push(next.text.len() as u32);
-		}
+			None
+		});
 		next.base = next.ends.len();
 		next.rehash((next.len() * 4 / 3 + 1).next_power_of_two().max(16));
 		(next, remap)

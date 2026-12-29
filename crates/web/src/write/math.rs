@@ -16,58 +16,70 @@ pub(super) fn delimited(text: &str) -> Option<(usize, &str, usize, bool)> {
 	let bytes = text.as_bytes();
 	let mut offset = 0;
 	let mut unfinished = 0_u8;
-	while let Some(at) = memchr::memchr2(b'\\', b'$', &bytes[offset..]) {
-		let start = offset + at;
-		let (opener, closer, display, kind) = match bytes.get(start..start + 2) {
-			Some(b"\\(") => (2, "\\)", false, 1),
-			Some(b"\\[") => (2, "\\]", true, 2),
-			Some(b"$$") => (2, "$$", true, 4),
-			_ if bytes[start] == b'$' => (1, "$", false, 8),
-			_ => {
-				// A backslash escapes the next delimiter, not the next UTF-8 byte.
-				offset = start + 1 + usize::from(matches!(bytes.get(start + 1), Some(b'\\' | b'$')));
-				continue;
+	if let std::ops::ControlFlow::Break(value) =
+		omp_continuum::unfold(|| match memchr::memchr2(b'\\', b'$', &bytes[offset..]) {
+			Some(at) => {
+				let start = offset + at;
+				let (opener, closer, display, kind) = match bytes.get(start..start + 2) {
+					Some(b"\\(") => (2, "\\)", false, 1),
+					Some(b"\\[") => (2, "\\]", true, 2),
+					Some(b"$$") => (2, "$$", true, 4),
+					_ if bytes[start] == b'$' => (1, "$", false, 8),
+					_ => {
+						// A backslash escapes the next delimiter, not the next UTF-8
+						// byte.
+						offset =
+							start + 1 + usize::from(matches!(bytes.get(start + 1), Some(b'\\' | b'$')));
+						return None;
+					},
+				};
+				let body = start + opener;
+				offset = body;
+				if unfinished & kind != 0
+					|| (opener == 1 && text[body..].starts_with(char::is_whitespace))
+				{
+					return None;
+				}
+				let mut closed = false;
+				// `Some(None)` rejects this opener; `Some(Some(_))` is the pair.
+				let found = text[body..].match_indices(closer).find_map(|(i, _)| {
+					let end = body + i;
+					let after = end + closer.len();
+					if bytes[body..end]
+						.iter()
+						.rev()
+						.take_while(|&&byte| byte == b'\\')
+						.count()
+						% 2
+						== 1
+					{
+						return None;
+					}
+					closed = true;
+					let tex = text[body..end].trim();
+					if opener == 1
+						&& (text[body..end].ends_with(char::is_whitespace)
+							|| bytes.get(after).is_some_and(u8::is_ascii_digit)
+							|| tex.bytes().next().is_some_and(|byte| byte.is_ascii_digit())
+								&& !tex.contains(['\\', '^', '_', '=', '{', '+', '*', '/', '<', '>']))
+					{
+						return Some(None);
+					}
+					Some((!tex.is_empty()).then_some((start, tex, after, display)))
+				});
+				if let Some(Some(pair)) = found {
+					return Some(std::ops::ControlFlow::Break(Some(pair)));
+				}
+				if !closed {
+					// No unescaped closer remains for this kind. Other openers may
+					// still pair, but never rescan the whole suffix for this one.
+					unfinished |= kind;
+				}
+				None
 			},
-		};
-		let body = start + opener;
-		offset = body;
-		if unfinished & kind != 0 || (opener == 1 && text[body..].starts_with(char::is_whitespace)) {
-			continue;
-		}
-		let mut closed = false;
-		for (i, _) in text[body..].match_indices(closer) {
-			let end = body + i;
-			let after = end + closer.len();
-			if bytes[body..end]
-				.iter()
-				.rev()
-				.take_while(|&&byte| byte == b'\\')
-				.count()
-				% 2
-				== 1
-			{
-				continue;
-			}
-			closed = true;
-			let tex = text[body..end].trim();
-			if opener == 1
-				&& (text[body..end].ends_with(char::is_whitespace)
-					|| bytes.get(after).is_some_and(u8::is_ascii_digit)
-					|| tex.bytes().next().is_some_and(|byte| byte.is_ascii_digit())
-						&& !tex.contains(['\\', '^', '_', '=', '{', '+', '*', '/', '<', '>']))
-			{
-				break;
-			}
-			if !tex.is_empty() {
-				return Some((start, tex, after, display));
-			}
-			break;
-		}
-		if !closed {
-			// No unescaped closer remains for this kind. Other openers may
-			// still pair, but never rescan the whole suffix for this one.
-			unfinished |= kind;
-		}
+			_ => Some(std::ops::ControlFlow::Continue(())),
+		}) {
+		return value;
 	}
 	None
 }
@@ -131,18 +143,22 @@ pub(super) fn source<'a>(nodes: &'a [Node], el: &'a Element) -> Option<Formula<'
 			})?
 	};
 	let display = display() || math.attr("display") == Some("block");
-	for node in &nodes[math.children.clone()] {
-		if let Node::Tag(annotation) = node
-			&& local_name(annotation) == "annotation"
-			&& annotation.attr("encoding").is_some_and(|encoding| {
-				["application/x-tex", "application/x-latex", "text/latex"]
-					.iter()
-					.any(|mime| encoding.trim().eq_ignore_ascii_case(mime))
-			})
-			&& let Some(tex) = formula(text(nodes, annotation), display)
-		{
-			return Some(tex);
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(&nodes[math.children.clone()]).try_for_each(|node| {
+			if let Node::Tag(annotation) = node
+				&& local_name(annotation) == "annotation"
+				&& annotation.attr("encoding").is_some_and(|encoding| {
+					["application/x-tex", "application/x-latex", "text/latex"]
+						.iter()
+						.any(|mime| encoding.trim().eq_ignore_ascii_case(mime))
+				})
+				&& let Some(tex) = formula(text(nodes, annotation), display)
+			{
+				return std::ops::ControlFlow::Break(Some(tex));
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	if let Some(tex) = math
 		.attr("alttext")
@@ -208,18 +224,22 @@ fn decode_query(query: &str) -> Option<Cow<'_, str>> {
 	let hex = |byte: u8| char::from(byte).to_digit(16).map(|digit| digit as u8);
 	let mut decoded = Vec::with_capacity(query.len());
 	let mut rest = query.as_bytes();
-	while let Some((&ch, tail)) = rest.split_first() {
-		rest = tail;
-		if ch == b'%'
-			&& let [a, b, after @ ..] = tail
-			&& let (Some(a), Some(b)) = (hex(*a), hex(*b))
-		{
-			decoded.push(a << 4 | b);
-			rest = after;
-		} else {
-			decoded.push(ch);
-		}
-	}
+	omp_continuum::unfold(|| match rest.split_first() {
+		Some((&ch, tail)) => {
+			rest = tail;
+			if ch == b'%'
+				&& let [a, b, after @ ..] = tail
+				&& let (Some(a), Some(b)) = (hex(*a), hex(*b))
+			{
+				decoded.push(a << 4 | b);
+				rest = after;
+			} else {
+				decoded.push(ch);
+			}
+			None
+		},
+		_ => Some(()),
+	});
 	String::from_utf8(decoded).ok().map(Cow::Owned)
 }
 
@@ -239,9 +259,9 @@ fn children(nodes: &[Node], range: Range<usize>) -> impl Iterator<Item = &Node> 
 }
 
 fn mathml_children(nodes: &[Node], range: Range<usize>, out: &mut String) {
-	for node in children(nodes, range) {
+	IntoIterator::into_iter(children(nodes, range)).for_each(|node| {
 		mathml(nodes, node, out);
-	}
+	});
 }
 
 #[expect(
@@ -251,16 +271,14 @@ fn mathml_children(nodes: &[Node], range: Range<usize>, out: &mut String) {
 fn mathml(nodes: &[Node], node: &Node, out: &mut String) {
 	let Node::Tag(el) = node else {
 		if let Node::Text(text) = node {
-			for ch in text.trim().chars() {
-				match ch {
-					'\u{2061}' | '\u{2062}' | '\u{2063}' => {},
-					'−' => out.push('-'),
-					ch => match symbol(ch) {
-						Some(tex) => out.push_str(tex),
-						None => out.push(ch),
-					},
-				}
-			}
+			text.trim().chars().for_each(|ch| match ch {
+				'\u{2061}' | '\u{2062}' | '\u{2063}' => {},
+				'−' => out.push('-'),
+				ch => match symbol(ch) {
+					Some(tex) => out.push_str(tex),
+					None => out.push(ch),
+				},
+			});
 		}
 		return;
 	};
@@ -315,16 +333,16 @@ fn mathml(nodes: &[Node], node: &Node, out: &mut String) {
 				.chars()
 				.filter(|ch| !ch.is_whitespace());
 			let mut last = None;
-			for (index, node) in children(nodes, range)
+			children(nodes, range)
 				.filter(|node| matches!(node, Node::Tag(_)))
 				.enumerate()
-			{
-				if index != 0 {
-					last = separator.next().or(last);
-					out.extend(last);
-				}
-				mathml(nodes, node, out);
-			}
+				.for_each(|(index, node)| {
+					if index != 0 {
+						last = separator.next().or(last);
+						out.extend(last);
+					}
+					mathml(nodes, node, out);
+				});
 			out.push_str(el.attr("close").unwrap_or(")"));
 		},
 		"mtable" | "mtr" | "mlabeledtr" => {
@@ -333,33 +351,33 @@ fn mathml(nodes: &[Node], node: &Node, out: &mut String) {
 				out.push_str("\\begin{matrix}");
 			}
 			let sep = if matrix { " \\\\ " } else { " & " };
-			for (index, node) in children(nodes, range)
-				.filter(|node| matches!(node, Node::Tag(_)))
-				.enumerate()
-			{
+			IntoIterator::into_iter(
+				children(nodes, range)
+					.filter(|node| matches!(node, Node::Tag(_)))
+					.enumerate(),
+			)
+			.for_each(|(index, node)| {
 				if index != 0 {
 					out.push_str(sep);
 				}
 				mathml(nodes, node, out);
-			}
+			});
 			if matrix {
 				out.push_str("\\end{matrix}");
 			}
 		},
 		"mtext" | "ms" => {
 			out.push_str("\\text{");
-			for ch in text(nodes, el).chars() {
-				match ch {
-					'\\' => out.push_str("\\textbackslash{}"),
-					'^' => out.push_str("\\textasciicircum{}"),
-					'~' => out.push_str("\\textasciitilde{}"),
-					'{' | '}' | '_' | '#' | '%' | '&' | '$' => {
-						out.push('\\');
-						out.push(ch);
-					},
-					_ => out.push(ch),
-				}
-			}
+			text(nodes, el).chars().for_each(|ch| match ch {
+				'\\' => out.push_str("\\textbackslash{}"),
+				'^' => out.push_str("\\textasciicircum{}"),
+				'~' => out.push_str("\\textasciitilde{}"),
+				'{' | '}' | '_' | '#' | '%' | '&' | '$' => {
+					out.push('\\');
+					out.push(ch);
+				},
+				_ => out.push(ch),
+			});
 			out.push('}');
 		},
 		_ => mathml_children(nodes, range, out),

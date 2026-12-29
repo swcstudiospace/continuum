@@ -113,7 +113,10 @@ fn random_name(len: usize) -> String {
 	let state = RandomState::new();
 	let mut out = String::with_capacity(len);
 	let (mut word, mut left) = (0u64, 0u32);
-	while out.len() < len {
+	omp_continuum::unfold(|| {
+		if out.len() >= len {
+			return Some(());
+		}
 		if left == 0 {
 			let mut hasher = state.build_hasher();
 			hasher.write_u64(COUNTER.fetch_add(1, Ordering::Relaxed));
@@ -129,7 +132,8 @@ fn random_name(len: usize) -> String {
 		out.push(ALPHABET[(word % 62) as usize] as char);
 		word /= 62;
 		left -= 1;
-	}
+		None
+	});
 	out
 }
 
@@ -467,19 +471,25 @@ impl FifoOpening {
 	/// Waits for the open on this thread, in poll slices, checking `token`.
 	fn wait(mut self, token: &CancellationToken) -> io::Result<File> {
 		use std::sync::mpsc::RecvTimeoutError;
-		loop {
+		// `None` once the token cancels the wait.
+		let opened = omp_continuum::unfold(|| {
 			match self.opened.recv_timeout(POLL_SLICE) {
 				Ok(result) => {
 					self.settled = true;
-					return result;
+					return Some(Some(result));
 				},
 				Err(RecvTimeoutError::Disconnected) => {
 					self.settled = true;
-					return Err(helper_exited());
+					return Some(Some(Err(helper_exited())));
 				},
-				Err(RecvTimeoutError::Timeout) if token.is_cancelled() => return self.cancel(),
+				Err(RecvTimeoutError::Timeout) if token.is_cancelled() => return Some(None),
 				Err(RecvTimeoutError::Timeout) => {},
 			}
+			None
+		});
+		match opened {
+			Some(result) => result,
+			None => self.cancel(),
 		}
 	}
 
@@ -553,11 +563,12 @@ fn release_fifo_open(
 	end: FifoEnd,
 	opened: &std::sync::mpsc::Receiver<io::Result<File>>,
 ) {
-	for _ in 0..FIFO_RELEASE_ATTEMPTS {
+	let _ = (0..FIFO_RELEASE_ATTEMPTS).try_for_each(|_| {
 		if release_attempt(path, end, opened) {
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 }
 
 /// One attempt to release a helper's open of one end of the FIFO at `path`:
@@ -1078,16 +1089,22 @@ impl Fs {
 		} else {
 			TEMP_ATTEMPTS
 		};
-		for _ in 0..attempts {
+		let open = &open;
+		omp_continuum::drive(0..attempts, |mut tries| async move {
+			if tries.next().is_none() {
+				return std::ops::ControlFlow::Break(Err(too_many_temps()));
+			}
 			let path =
 				join_path(dir, Path::new(&options.name(&random_name(options.get_random_len()))));
-			match self.open_with(&path, &open).await {
-				Ok(file) => return Ok((path, file)),
-				Err(err) if err.kind() == io::ErrorKind::AlreadyExists && attempts > 1 => {},
-				Err(err) => return Err(err),
+			match self.open_with(&path, open).await {
+				Ok(file) => std::ops::ControlFlow::Break(Ok((path, file))),
+				Err(err) if err.kind() == io::ErrorKind::AlreadyExists && attempts > 1 => {
+					std::ops::ControlFlow::Continue(tries)
+				},
+				Err(err) => std::ops::ControlFlow::Break(Err(err)),
 			}
-		}
-		Err(too_many_temps())
+		})
+		.await
 	}
 
 	/// Creates a uniquely named directory in `dir`.
@@ -1103,16 +1120,22 @@ impl Fs {
 		} else {
 			TEMP_ATTEMPTS
 		};
-		for _ in 0..attempts {
+		let create = &create;
+		omp_continuum::drive(0..attempts, |mut tries| async move {
+			if tries.next().is_none() {
+				return std::ops::ControlFlow::Break(Err(too_many_temps()));
+			}
 			let path =
 				join_path(dir, Path::new(&options.name(&random_name(options.get_random_len()))));
-			match self.create_dir_with(&path, &create).await {
-				Ok(()) => return Ok(path),
-				Err(err) if err.kind() == io::ErrorKind::AlreadyExists && attempts > 1 => {},
-				Err(err) => return Err(err),
+			match self.create_dir_with(&path, create).await {
+				Ok(()) => std::ops::ControlFlow::Break(Ok(path)),
+				Err(err) if err.kind() == io::ErrorKind::AlreadyExists && attempts > 1 => {
+					std::ops::ControlFlow::Continue(tries)
+				},
+				Err(err) => std::ops::ControlFlow::Break(Err(err)),
 			}
-		}
-		Err(too_many_temps())
+		})
+		.await
 	}
 
 	pub async fn read(&self, path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
@@ -1338,16 +1361,22 @@ impl Fs {
 			(Route::Mounted(_), _) | (_, Route::Mounted(_)) => {
 				let source = self.open(from).await?;
 				let target = self.create(to).await?;
-				let mut chunk = vec![0; COPY_CHUNK];
-				let mut copied = 0u64;
-				loop {
-					let n = source.read_async(&mut chunk).await?;
+				let (reader, writer) = (&source, &target);
+				let state = (vec![0; COPY_CHUNK], 0u64);
+				let copied = omp_continuum::drive(state, |(mut chunk, copied)| async move {
+					let n = match reader.read_async(&mut chunk).await {
+						Ok(n) => n,
+						Err(err) => return std::ops::ControlFlow::Break(Err(err)),
+					};
 					if n == 0 {
-						break;
+						return std::ops::ControlFlow::Break(Ok::<_, io::Error>(copied));
 					}
-					target.write_all_async(&chunk[..n]).await?;
-					copied += n as u64;
-				}
+					if let Err(err) = writer.write_all_async(&chunk[..n]).await {
+						return std::ops::ControlFlow::Break(Err(err));
+					}
+					std::ops::ControlFlow::Continue((chunk, copied + n as u64))
+				})
+				.await?;
 				target.close_async().await?;
 				Ok(copied)
 			},
@@ -1770,14 +1799,17 @@ impl BlockingFs {
 		} else {
 			TEMP_ATTEMPTS
 		};
-		for _ in 0..attempts {
+		if let std::ops::ControlFlow::Break(value) = (0..attempts).try_for_each(|_| {
 			let path =
 				join_path(dir, Path::new(&options.name(&random_name(options.get_random_len()))));
 			match self.open_with(&path, &open) {
-				Ok(file) => return Ok((path, file)),
+				Ok(file) => return std::ops::ControlFlow::Break(Ok((path, file))),
 				Err(err) if err.kind() == io::ErrorKind::AlreadyExists && attempts > 1 => {},
-				Err(err) => return Err(err),
+				Err(err) => return std::ops::ControlFlow::Break(Err(err)),
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		Err(too_many_temps())
 	}
@@ -1795,14 +1827,17 @@ impl BlockingFs {
 		} else {
 			TEMP_ATTEMPTS
 		};
-		for _ in 0..attempts {
+		if let std::ops::ControlFlow::Break(value) = (0..attempts).try_for_each(|_| {
 			let path =
 				join_path(dir, Path::new(&options.name(&random_name(options.get_random_len()))));
 			match self.create_dir_with(&path, &create) {
-				Ok(()) => return Ok(path),
+				Ok(()) => return std::ops::ControlFlow::Break(Ok(path)),
 				Err(err) if err.kind() == io::ErrorKind::AlreadyExists && attempts > 1 => {},
-				Err(err) => return Err(err),
+				Err(err) => return std::ops::ControlFlow::Break(Err(err)),
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		Err(too_many_temps())
 	}

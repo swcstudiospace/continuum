@@ -213,23 +213,27 @@ fn walk_up(mut current: PathBuf, git_dirs: bool) -> Result<Option<GitRepoInfo>> 
 			is_reftable,
 		}
 	};
-	loop {
+	omp_continuum::unfold(|| -> Option<Result<Option<GitRepoInfo>>> {
 		let git_entry_path = current.join(".git");
 		// Historically a marker (or its HEAD) that cannot be inspected is
 		// skipped. Only errors *reading a gitfile* affect the whole walk.
 		match git_dir_at(&git_entry_path, |p| Ok(std::fs::metadata(p).ok())) {
-			Ok(Some(git_dir)) => return Ok(Some(info(current, git_entry_path, git_dir))),
+			Ok(Some(git_dir)) => {
+				return Some(Ok(Some(info(std::mem::take(&mut current), git_entry_path, git_dir))));
+			},
 			Ok(None) => {},
-			Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => return Ok(None),
-			Err(err) => return Err(err.into()),
+			Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => return Some(Ok(None)),
+			Err(err) => return Some(Err(err.into())),
 		}
 		if git_dirs && is_git_directory(&current) {
-			return Ok(Some(info(current.clone(), current.clone(), current)));
+			let root = std::mem::take(&mut current);
+			return Some(Ok(Some(info(root.clone(), root.clone(), root))));
 		}
 		if !current.pop() {
-			return Ok(None);
+			return Some(Ok(None));
 		}
-	}
+		None
+	})
 }
 
 /// Probe just `dir` for a worktree root, without climbing its ancestors,
@@ -320,17 +324,15 @@ fn read_optional(path: &Path) -> Option<String> {
 /// relative `gitdir`/`commondir` pointers resolve the same way git does.
 pub(crate) fn normalize_path(path: &Path) -> PathBuf {
 	let mut out = PathBuf::new();
-	for component in path.components() {
-		match component {
-			std::path::Component::CurDir => {},
-			std::path::Component::ParentDir => {
-				if !out.pop() {
-					out.push(component);
-				}
-			},
-			other => out.push(other),
-		}
-	}
+	IntoIterator::into_iter(path.components()).for_each(|component| match component {
+		std::path::Component::CurDir => {},
+		std::path::Component::ParentDir => {
+			if !out.pop() {
+				out.push(component);
+			}
+		},
+		other => out.push(other),
+	});
 	out
 }
 /// Return `dir` relative to `root` with a trailing slash.
@@ -355,21 +357,21 @@ pub(crate) fn relative_prefix(root: &Path, dir: &Path) -> Option<String> {
 /// available for them by construction).
 fn config_has_reftable(content: &str) -> bool {
 	let mut in_extensions = false;
-	for line in content.lines() {
+	if let std::ops::ControlFlow::Break(value) = content.lines().try_for_each(|line| {
 		let line = strip_config_comment(line);
 		let line = line.trim();
 		if let Some(section) = line.strip_circumfix('[', ']') {
 			in_extensions = section.trim().eq_ignore_ascii_case("extensions");
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		if !in_extensions {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		let Some((key, value)) = line.split_once('=') else {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		};
 		if !key.trim().eq_ignore_ascii_case("refstorage") {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		let mut value = value.trim();
 		if let Some(inner) = value.strip_circumfix('"', '"') {
@@ -377,8 +379,11 @@ fn config_has_reftable(content: &str) -> bool {
 		}
 		let value = value.to_ascii_lowercase();
 		if value == "reftable" || value.starts_with("reftable:") {
-			return true;
+			return std::ops::ControlFlow::Break(true);
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	false
 }
@@ -386,12 +391,15 @@ fn config_has_reftable(content: &str) -> bool {
 /// Truncate a config line at the first `;`/`#` outside double quotes.
 fn strip_config_comment(line: &str) -> &str {
 	let mut in_quotes = false;
-	for (index, ch) in line.char_indices() {
+	if let std::ops::ControlFlow::Break(value) = line.char_indices().try_for_each(|(index, ch)| {
 		match ch {
 			'"' => in_quotes = !in_quotes,
-			';' | '#' if !in_quotes => return &line[..index],
+			';' | '#' if !in_quotes => return std::ops::ControlFlow::Break(&line[..index]),
 			_ => {},
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	line
 }

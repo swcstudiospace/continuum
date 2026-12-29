@@ -260,9 +260,9 @@ impl Drop for Halt {
 		self.0.cancelled.store(true, Ordering::Relaxed);
 		self.0.halt();
 		let tasks = std::mem::take(&mut *self.0.tasks.lock());
-		for task in tasks {
+		IntoIterator::into_iter(tasks).for_each(|task| {
 			task.abort();
-		}
+		});
 	}
 }
 
@@ -363,20 +363,24 @@ fn flatten(root: &Slot, out: &mut Vec<Stored>) {
 	if let Some(items) = root.get() {
 		stack.push(items.iter());
 	}
-	while let Some(top) = stack.last_mut() {
-		let Some(item) = top.next() else {
-			stack.pop();
-			continue;
-		};
-		match &item.kind {
-			ItemKind::Entry(entry) => out.push(*entry),
-			ItemKind::Dir(slot) => {
-				if let Some(items) = slot.get() {
-					stack.push(items.iter());
-				}
-			},
-		}
-	}
+	omp_continuum::unfold(|| match stack.last_mut() {
+		Some(top) => {
+			let Some(item) = top.next() else {
+				stack.pop();
+				return None;
+			};
+			match &item.kind {
+				ItemKind::Entry(entry) => out.push(*entry),
+				ItemKind::Dir(slot) => {
+					if let Some(items) = slot.get() {
+						stack.push(items.iter());
+					}
+				},
+			}
+			None
+		},
+		_ => Some(()),
+	});
 }
 
 /// A directory handle shared by the jobs of its subdirectories; closed when
@@ -491,9 +495,9 @@ struct Ctx<K: Sink> {
 
 impl<K: Sink> Drop for Ctx<K> {
 	fn drop(&mut self) {
-		for scratch in self.scratches.get_mut().drain(..) {
+		self.scratches.get_mut().drain(..).for_each(|scratch| {
 			give_session(&self.fs, scratch.session);
-		}
+		});
 	}
 }
 
@@ -660,7 +664,7 @@ pub(super) async fn start<K: Sink>(
 		let (done_tx, done) = flume::unbounded();
 		if first.is_some() || listed.is_some() {
 			let mut seed = Some((st, first, listed));
-			for _ in 0..workers {
+			(0..workers).for_each(|_| {
 				let (scratch, first, listed) = match seed.take() {
 					Some(seed) => seed,
 					None => (Scratch::new(&ctx.fs, ctx.sink.state()), None, None),
@@ -672,7 +676,7 @@ pub(super) async fn start<K: Sink>(
 				#[cfg(test)]
 				let worker = seam::hold_first(&ctx.root, worker);
 				ctx.shared.adopt(tokio::spawn(worker).abort_handle());
-			}
+			});
 		} else {
 			ctx.scratches.lock().push(st);
 		}
@@ -722,13 +726,13 @@ impl<K: Sink> Started<K> {
 		let scratches = std::mem::take(&mut *ctx.scratches.lock());
 		let mut entries = Vec::with_capacity(ctx.total.load(Ordering::Relaxed));
 		let mut arenas = Vec::with_capacity(scratches.len());
-		for Scratch { session, arena, out, .. } in scratches {
+		IntoIterator::into_iter(scratches).for_each(|Scratch { session, arena, out, .. }| {
 			give_session(&ctx.fs, session);
 			arenas.push(arena);
 			if self.root_slot.is_none() {
 				entries.extend(out);
 			}
-		}
+		});
 		if let Some(slot) = &self.root_slot {
 			flatten(slot, &mut entries);
 		}
@@ -780,21 +784,23 @@ impl<K: Sink> Ctx<K> {
 				return;
 			}
 		}
-		let mut next = first;
-		loop {
+		let state = (first, &mut scratch, &*self, &queue);
+		omp_continuum::drive(state, |(mut next, scratch, this, queue)| async move {
 			let job = match next.take() {
 				Some(job) => job,
 				None => match queue.recv_async().await {
 					Ok(job) => job,
-					Err(_) => break,
+					Err(_) => return std::ops::ControlFlow::Break(()),
 				},
 			};
-			self.chain(&mut scratch, job).await;
-			if self.pending.fetch_sub(1, Ordering::AcqRel) == 1 {
-				self.stop();
-				break;
+			this.chain(scratch, job).await;
+			if this.pending.fetch_sub(1, Ordering::AcqRel) == 1 {
+				this.stop();
+				return std::ops::ControlFlow::Break(());
 			}
-		}
+			std::ops::ControlFlow::Continue((next, scratch, this, queue))
+		})
+		.await;
 	}
 
 	/// Records a directory below the root that could not be read.
@@ -808,24 +814,25 @@ impl<K: Sink> Ctx<K> {
 	/// Lists and visits `job`, then keeps going with the first subdirectory
 	/// it found (the others are queued); nothing happens once the walk is
 	/// halted. Unreadable directories are reported.
-	async fn chain(&self, st: &mut Scratch<K::State>, mut job: Job) {
-		loop {
+	async fn chain(&self, st: &mut Scratch<K::State>, job: Job) {
+		omp_continuum::drive((st, job), |(st, job)| async move {
 			// Native listings never suspend, and the queue hands over jobs
 			// without waiting: spend the task's coop budget so the walk's
 			// consumer, an abort and other tasks still get the worker.
 			tokio::task::consume_budget().await;
 			if self.shared.halted() {
-				break;
+				return std::ops::ControlFlow::Break(());
 			}
 			let rel = job.rel;
 			if let Err(error) = self.visit_dir(st, job, None).await {
 				self.report(rel, error);
 			}
-			let Some(next) = st.carry.take() else {
-				break;
-			};
-			job = next;
-		}
+			match st.carry.take() {
+				Some(next) => std::ops::ControlFlow::Continue((st, next)),
+				None => std::ops::ControlFlow::Break(()),
+			}
+		})
+		.await;
 	}
 
 	/// Lists and visits one directory, then settles and sends its output.
@@ -943,9 +950,9 @@ impl<K: Sink> Ctx<K> {
 		}
 		let mut names = Names::default();
 		if self.ignorer.is_some() || stamp.is_some() {
-			for record in listing.records() {
+			IntoIterator::into_iter(listing.records()).for_each(|record| {
 				names.record(listing.name(record), record.file_type, self.opts.ignore_file);
-			}
+			});
 		}
 		let ignores = match &self.ignorer {
 			None => None,
@@ -1011,101 +1018,155 @@ impl<K: Sink> Ctx<K> {
 		}
 		let stem = volatile.len();
 		let mut held: Option<Arc<Held>> = None;
-		for record in listing.records() {
+		let ordered = job.out.is_some();
+		let state = (
+			IntoIterator::into_iter(listing.records()),
+			session,
+			abs,
+			volatile,
+			ign,
+			arena,
+			unordered,
+			carry,
+			&mut items,
+			&mut batch,
+			&mut collected,
+			&mut held,
+		);
+		omp_continuum::drive(state, |state| async move {
+			let (
+				mut records,
+				session,
+				abs,
+				volatile,
+				ign,
+				arena,
+				unordered,
+				carry,
+				items,
+				batch,
+				collected,
+				held,
+			) = state;
 			if self.shared.halted() {
-				break;
+				return std::ops::ControlFlow::Break(());
 			}
-			let name = listing.name(record);
-			if pruned(name, opts.hidden, opts.skip_git, opts.skip_node_modules) {
-				continue;
-			}
-			let (mut file_type, mut size, mut mtime) = (record.file_type, record.size, record.mtime);
-			if file_type == FileType::Symlink && opts.follow_links {
-				let Some((target, info)) = follow(session, abs, &self.fs, &self.root, rel, name).await
-				else {
-					continue;
-				};
-				file_type = target;
-				size = (target == FileType::File).then_some(info.size);
-				mtime = Some(info.stamp.mtime);
-			}
-			let is_dir = file_type == FileType::Dir;
-			volatile.truncate(stem);
-			volatile.extend_from_slice(name);
-			let path = volatile.as_slice();
-			if let Some(ignorer) = &self.ignorer
-				&& ignorer.ignored(frame.map(|frame| &**frame), path, is_dir, ign)
-			{
-				continue;
-			}
-			let mut kept = None;
-			let mut entry = Entry { path, file_type, depth, size, mtime };
-			let mut worker = Worker { fs: &self.fs, root: &self.root, abs: &mut *abs };
-			let action = self.sink.visit(&mut worker, &mut entry, &mut batch);
-			match action {
-				Action::Stop => {
-					self.shared.halt();
-					break;
-				},
-				Action::SkipDir => continue,
-				Action::Skip => {},
-				Action::Continue | Action::Prune => {
-					if K::COLLECTS {
-						let bytes = arena.push(&[path]);
-						kept = Some(bytes);
-						let stored = Stored {
-							path: bytes,
-							file_type: entry.file_type,
-							depth,
-							size: entry.size,
-							mtime: entry.mtime,
-						};
-						if job.out.is_some() {
-							items
-								.push(Item { name: bytes.tail(name.len()), kind: ItemKind::Entry(stored) });
-						} else {
-							unordered.push(stored);
+			let Some(record) = records.next() else {
+				return std::ops::ControlFlow::Break(());
+			};
+			// `Break` stops the listing; `Continue` moves to the next record.
+			let flow = async {
+				let name = listing.name(record);
+				if pruned(name, opts.hidden, opts.skip_git, opts.skip_node_modules) {
+					return std::ops::ControlFlow::Continue(());
+				}
+				let (mut file_type, mut size, mut mtime) =
+					(record.file_type, record.size, record.mtime);
+				if file_type == FileType::Symlink && opts.follow_links {
+					let Some((target, info)) =
+						follow(session, abs, &self.fs, &self.root, rel, name).await
+					else {
+						return std::ops::ControlFlow::Continue(());
+					};
+					file_type = target;
+					size = (target == FileType::File).then_some(info.size);
+					mtime = Some(info.stamp.mtime);
+				}
+				let is_dir = file_type == FileType::Dir;
+				volatile.truncate(stem);
+				volatile.extend_from_slice(name);
+				let path = volatile.as_slice();
+				if let Some(ignorer) = &self.ignorer
+					&& ignorer.ignored(frame.map(|frame| &**frame), path, is_dir, ign)
+				{
+					return std::ops::ControlFlow::Continue(());
+				}
+				let mut kept = None;
+				let mut entry = Entry { path, file_type, depth, size, mtime };
+				let mut worker = Worker { fs: &self.fs, root: &self.root, abs: &mut *abs };
+				let action = self.sink.visit(&mut worker, &mut entry, batch);
+				match action {
+					Action::Stop => {
+						self.shared.halt();
+						return std::ops::ControlFlow::Break(());
+					},
+					Action::SkipDir => return std::ops::ControlFlow::Continue(()),
+					Action::Skip => {},
+					Action::Continue | Action::Prune => {
+						if K::COLLECTS {
+							let bytes = arena.push(&[path]);
+							kept = Some(bytes);
+							let stored = Stored {
+								path: bytes,
+								file_type: entry.file_type,
+								depth,
+								size: entry.size,
+								mtime: entry.mtime,
+							};
+							if ordered {
+								items.push(Item {
+									name: bytes.tail(name.len()),
+									kind: ItemKind::Entry(stored),
+								});
+							} else {
+								unordered.push(stored);
+							}
+							*collected += 1;
 						}
-						collected += 1;
-					}
-				},
-			}
-			if action == Action::Prune || !is_dir || !descend || self.fences.contains(path) {
-				continue;
-			}
-			let bytes = kept.unwrap_or_else(|| arena.push(&[path]));
-			// A linked directory opens by path: `open_child` refuses symlinks.
-			let parent = match dir {
-				Some(dir) if record.file_type != FileType::Symlink => {
-					let held = held.get_or_insert_with(|| {
-						self.retained.fetch_add(1, Ordering::Relaxed);
-						Arc::new(Held { dir: Arc::clone(dir), retained: Arc::clone(&self.retained) })
+					},
+				}
+				if action == Action::Prune || !is_dir || !descend || self.fences.contains(path) {
+					return std::ops::ControlFlow::Continue(());
+				}
+				let bytes = kept.unwrap_or_else(|| arena.push(&[path]));
+				// A linked directory opens by path: `open_child` refuses symlinks.
+				let parent = match dir {
+					Some(dir) if record.file_type != FileType::Symlink => {
+						let held = held.get_or_insert_with(|| {
+							self.retained.fetch_add(1, Ordering::Relaxed);
+							Arc::new(Held {
+								dir:      Arc::clone(dir),
+								retained: Arc::clone(&self.retained),
+							})
+						});
+						Some(Arc::clone(held))
+					},
+					_ => None,
+				};
+				let slot = ordered.then(|| {
+					let slot = Arc::new(Slot::default());
+					items.push(Item {
+						name: bytes.tail(name.len()),
+						kind: ItemKind::Dir(Arc::clone(&slot)),
 					});
-					Some(Arc::clone(held))
-				},
-				_ => None,
-			};
-			let slot = job.out.as_ref().map(|_| {
-				let slot = Arc::new(Slot::default());
-				items
-					.push(Item { name: bytes.tail(name.len()), kind: ItemKind::Dir(Arc::clone(&slot)) });
-				Out(slot)
-			});
-			let child = Job {
-				parent,
-				rel: bytes,
-				name_len: name.len(),
-				depth,
-				count: record.children,
-				frame: frame.cloned(),
-				out: slot,
-			};
-			if carry.is_none() {
-				*carry = Some(child);
-			} else {
-				self.enqueue(child);
+					Out(slot)
+				});
+				let child = Job {
+					parent,
+					rel: bytes,
+					name_len: name.len(),
+					depth,
+					count: record.children,
+					frame: frame.cloned(),
+					out: slot,
+				};
+				if carry.is_none() {
+					*carry = Some(child);
+				} else {
+					self.enqueue(child);
+				}
+				std::ops::ControlFlow::Continue(())
 			}
-		}
+			.await;
+			match flow {
+				std::ops::ControlFlow::Break(()) => std::ops::ControlFlow::Break(()),
+				std::ops::ControlFlow::Continue(()) => std::ops::ControlFlow::Continue((
+					records, session, abs, volatile, ign, arena, unordered, carry, items, batch,
+					collected, held,
+				)),
+			}
+		})
+		.await;
 		if collected > 0 {
 			self.total.fetch_add(collected, Ordering::Relaxed);
 		}
@@ -1144,44 +1205,50 @@ impl<K: Sink> InOrder<K> {
 	/// waiting: `true` when it (or the end) is reached, `false` when it waits
 	/// for a directory still being listed.
 	fn ready(&mut self) -> bool {
-		loop {
+		omp_continuum::unfold(|| {
 			let Some((slot, index)) = self.stack.last_mut() else {
-				return true;
+				return Some(true);
 			};
 			let Some(items) = slot.get() else {
 				if !self.ended {
-					return false;
+					return Some(false);
 				}
 				self.stack.pop();
-				continue;
+				return None;
 			};
 			match items.get(*index).map(|item| &item.kind) {
 				None => {
 					self.stack.pop();
 				},
-				Some(ItemKind::Entry(_)) => return true,
+				Some(ItemKind::Entry(_)) => return Some(true),
 				Some(ItemKind::Dir(child)) => {
 					*index += 1;
 					let child = Arc::clone(child);
 					self.stack.push((child, 0));
 				},
 			}
-		}
+			None
+		})
 	}
 
 	/// Waits until the next entry (or the end) can be delivered.
 	/// Cancel-safe.
 	pub(super) async fn wait(&mut self) {
-		while !self.ready() {
-			let Some((slot, _)) = self.stack.last() else {
-				return;
+		omp_continuum::drive(self, |this| async move {
+			if this.ready() {
+				return std::ops::ControlFlow::Break(());
+			}
+			let Some((slot, _)) = this.stack.last() else {
+				return std::ops::ControlFlow::Break(());
 			};
 			let slot = Arc::clone(slot);
-			self.ended = self.started.until_filled(&slot).await;
-			if self.ended {
-				self.started.ctx.shared.check_panic();
+			this.ended = this.started.until_filled(&slot).await;
+			if this.ended {
+				this.started.ctx.shared.check_panic();
 			}
-		}
+			std::ops::ControlFlow::Continue(this)
+		})
+		.await;
 	}
 
 	/// The next entry, its path in an arena the walk keeps; `None` once
@@ -1232,21 +1299,24 @@ async fn follow(
 			let target = session.identify(abs.as_path()).await.ok()?;
 			// Cycles are rare and shallow: identify the enclosing directories
 			// only when a linked directory needs checking.
-			let mut up = dir;
-			loop {
+			let target = &target;
+			let cycle = omp_continuum::drive((dir, session, abs), |(up, session, abs)| async move {
 				join_into(fs, root, up, abs);
 				if session
 					.identify(abs.as_path())
 					.await
-					.is_ok_and(|id| id == target)
+					.is_ok_and(|id| id == *target)
 				{
-					return None;
+					return std::ops::ControlFlow::Break(true);
 				}
 				if up.is_empty() {
-					return Some((FileType::Dir, info));
+					return std::ops::ControlFlow::Break(false);
 				}
-				up = &up[..memchr::memrchr(b'/', up).unwrap_or(0)];
-			}
+				let up = &up[..memchr::memrchr(b'/', up).unwrap_or(0)];
+				std::ops::ControlFlow::Continue((up, session, abs))
+			})
+			.await;
+			(!cycle).then_some((FileType::Dir, info))
 		},
 		FileType::Symlink => None,
 	}

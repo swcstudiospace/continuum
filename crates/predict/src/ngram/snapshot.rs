@@ -159,31 +159,31 @@ impl<'a> Reader<'a> {
 pub fn encode(model: &Model) -> anyhow::Result<Vec<u8>> {
 	let n = model.vocab.len();
 	let mut keep = vec![false; n];
-	for (id, kept) in keep.iter_mut().enumerate() {
+	keep.iter_mut().enumerate().for_each(|(id, kept)| {
 		*kept = model.count[id] > 0.0 || model.raw[id] > 0 || model.ctx_slot[id] != NONE;
-	}
-	for list in &model.followers {
-		for &id in &list.ids {
+	});
+	IntoIterator::into_iter(&model.followers).for_each(|list| {
+		IntoIterator::into_iter(&list.ids).for_each(|&id| {
 			keep[id as usize] = true;
-		}
-	}
+		});
+	});
 	let mut pair_keys = vec![0u64; model.pair_total.len()];
-	for (key, pair) in model.pairs.iter() {
+	model.pairs.iter().for_each(|(key, pair)| {
 		pair_keys[pair as usize] = key;
 		keep[(key >> 32) as usize] = true;
 		keep[(key & 0xffff_ffff) as usize] = true;
-	}
-	for (key, _) in model.tri.iter() {
+	});
+	model.tri.iter().for_each(|(key, _)| {
 		keep[(key & 0xffff_ffff) as usize] = true;
-	}
-	for &id in model.tails.keys() {
+	});
+	model.tails.keys().for_each(|&id| {
 		keep[id as usize] = true;
-	}
-	for prompt in &model.session.prompts {
-		for &id in prompt {
+	});
+	IntoIterator::into_iter(&model.session.prompts).for_each(|prompt| {
+		IntoIterator::into_iter(prompt).for_each(|&id| {
 			keep[id as usize] = true;
-		}
-	}
+		});
+	});
 	let mut index = vec![NONE; n];
 	let mut out = MAGIC.to_vec();
 	out.extend_from_slice(&VERSION.to_le_bytes());
@@ -193,7 +193,7 @@ pub fn encode(model: &Model) -> anyhow::Result<Vec<u8>> {
 	w.f64(model.total);
 	w.len(keep.iter().filter(|&&k| k).count());
 	let mut next = 0u32;
-	for id in 0..n {
+	(0..n).for_each(|id| {
 		if keep[id] {
 			index[id] = next;
 			next += 1;
@@ -201,49 +201,53 @@ pub fn encode(model: &Model) -> anyhow::Result<Vec<u8>> {
 			w.f32(model.count[id]);
 			w.u32(model.raw[id]);
 		}
-	}
+	});
 	let contexts: Vec<(usize, &Followers)> = (0..n)
 		.filter(|&id| model.ctx_slot[id] != NONE)
 		.map(|id| (id, &model.followers[model.ctx_slot[id] as usize]))
 		.collect();
 	w.len(contexts.len());
-	for (id, list) in contexts {
+	IntoIterator::into_iter(contexts).for_each(|(id, list)| {
 		w.u32(index[id]);
 		w.len(list.ids.len());
-		for (&follower, &count) in list.ids.iter().zip(&list.counts) {
-			w.u32(index[follower as usize]);
-			w.f32(count);
-		}
-	}
+		list
+			.ids
+			.iter()
+			.zip(&list.counts)
+			.for_each(|(&follower, &count)| {
+				w.u32(index[follower as usize]);
+				w.f32(count);
+			});
+	});
 	w.len(pair_keys.len());
-	for (pair, &key) in pair_keys.iter().enumerate() {
+	pair_keys.iter().enumerate().for_each(|(pair, &key)| {
 		w.u32(index[(key >> 32) as usize]);
 		w.u32(index[(key & 0xffff_ffff) as usize]);
 		w.f32(model.pair_total[pair]);
 		w.u32(model.pair_types[pair]);
-	}
+	});
 	w.len(model.tri.len());
-	for (key, count) in model.tri.iter() {
+	model.tri.iter().for_each(|(key, count)| {
 		w.u32((key >> 32) as u32);
 		w.u32(index[(key & 0xffff_ffff) as usize]);
 		w.f32(count);
-	}
+	});
 	w.len(model.tails.len());
-	for (&id, forms) in &model.tails {
+	IntoIterator::into_iter(&model.tails).for_each(|(&id, forms)| {
 		w.u32(index[id as usize]);
 		w.len(forms.len());
-		for (form, count) in forms {
+		IntoIterator::into_iter(forms).for_each(|(form, count)| {
 			w.text(form);
 			w.f32(*count);
-		}
-	}
+		});
+	});
 	w.len(model.session.prompts.len());
-	for prompt in &model.session.prompts {
+	IntoIterator::into_iter(&model.session.prompts).for_each(|prompt| {
 		w.len(prompt.len());
-		for &id in prompt {
+		IntoIterator::into_iter(prompt).for_each(|&id| {
 			w.u32(index[id as usize]);
-		}
-	}
+		});
+	});
 	w.finish()
 }
 
@@ -263,13 +267,14 @@ pub fn decode(bytes: &[u8], params: Params, web: &'static WebPrior) -> anyhow::R
 	let total = r.f64()?;
 	let n_words = r.len(10)?;
 	let mut words = Vec::with_capacity(n_words);
-	for _ in 0..n_words {
+	(0..n_words).try_for_each(|_| -> anyhow::Result<()> {
 		words.push((r.text()?, r.f32()?, r.u32()?));
-	}
+		Ok(())
+	})?;
 	let mut model = Model::with_words(params, web, words.iter().map(|&(word, ..)| word).collect());
 	model.total = total;
 	let mut map = Vec::with_capacity(n_words);
-	for &(word, count, raw) in &words {
+	IntoIterator::into_iter(&words).try_for_each(|&(word, count, raw)| -> anyhow::Result<()> {
 		let id = model
 			.vocab
 			.find(word)
@@ -277,58 +282,68 @@ pub fn decode(bytes: &[u8], params: Params, web: &'static WebPrior) -> anyhow::R
 		model.count[id as usize] = count;
 		model.raw[id as usize] = raw;
 		map.push(id);
-	}
+		Ok(())
+	})?;
 	let mut order = Vec::new();
-	for _ in 0..r.len(8)? {
+	(0..r.len(8)?).try_for_each(|_| -> anyhow::Result<()> {
 		let ctx = r.word(&map)?;
 		order.clear();
-		for _ in 0..r.len(8)? {
+		(0..r.len(8)?).try_for_each(|_| -> anyhow::Result<()> {
 			order.push((r.word(&map)?, r.f32()?));
-		}
+			Ok(())
+		})?;
 		order.sort_unstable_by_key(|&(id, _)| id);
 		let mut list = Followers::default();
-		for &(id, count) in &order {
+		IntoIterator::into_iter(&order).try_for_each(|&(id, count)| -> anyhow::Result<()> {
 			ensure!(list.ids.last() != Some(&id), "duplicate snapshot follower");
 			list.total += f64::from(count);
 			list.ids.push(id);
 			list.counts.push(count);
-		}
+			Ok(())
+		})?;
 		ensure!(model.ctx_slot[ctx as usize] == NONE, "duplicate snapshot context");
 		model.ctx_slot[ctx as usize] = model.followers.len() as u32;
 		model.followers.push(list);
-	}
+		Ok(())
+	})?;
 	let n_pairs = r.len(16)?;
-	for pair in 0..n_pairs {
+	(0..n_pairs).try_for_each(|pair| -> anyhow::Result<()> {
 		let (u, v) = (r.word(&map)?, r.word(&map)?);
 		let (slot, fresh) = model.pairs.entry(u64::from(u) << 32 | u64::from(v));
 		ensure!(fresh, "duplicate snapshot pair");
 		*slot = pair as u32;
 		model.pair_total.push(r.f32()?);
 		model.pair_types.push(r.u32()?);
-	}
-	for _ in 0..r.len(12)? {
+		Ok(())
+	})?;
+	(0..r.len(12)?).try_for_each(|_| -> anyhow::Result<()> {
 		let pair = r.u32()?;
 		ensure!((pair as usize) < n_pairs, "snapshot trigram pair out of range");
 		let w = r.word(&map)?;
 		*model.tri.entry(u64::from(pair) << 32 | u64::from(w)).0 = r.f32()?;
-	}
-	for _ in 0..r.len(8)? {
+		Ok(())
+	})?;
+	(0..r.len(8)?).try_for_each(|_| -> anyhow::Result<()> {
 		let id = r.word(&map)?;
 		let mut forms = Vec::new();
-		for _ in 0..r.len(6)? {
+		(0..r.len(6)?).try_for_each(|_| -> anyhow::Result<()> {
 			let form = r.text()?;
 			forms.push((form.into(), r.f32()?));
-		}
+			Ok(())
+		})?;
 		model.tails.insert(id, forms);
-	}
+		Ok(())
+	})?;
 	let mut prompts = Vec::new();
-	for _ in 0..r.len(4)? {
+	(0..r.len(4)?).try_for_each(|_| -> anyhow::Result<()> {
 		let mut prompt = Vec::new();
-		for _ in 0..r.len(4)? {
+		(0..r.len(4)?).try_for_each(|_| -> anyhow::Result<()> {
 			prompt.push(r.word(&map)?);
-		}
+			Ok(())
+		})?;
 		prompts.push(prompt);
-	}
+		Ok(())
+	})?;
 	ensure!(r.at == payload.len(), "trailing bytes in n-gram snapshot");
 	model.restore_session(prompts);
 	model.rebuild_ranges();

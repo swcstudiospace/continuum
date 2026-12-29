@@ -50,9 +50,9 @@ fn open(url: &Url, _: &Context) -> Option<Action> {
 		let references = cross_references(&license);
 		if !references.is_empty() {
 			md.push_str("\n## Cross References\n\n");
-			for reference in &references {
+			IntoIterator::into_iter(&references).for_each(|reference| {
 				let _ = writeln!(md, "- {reference}");
-			}
+			});
 		}
 		let text = str_of(&license, "licenseText")
 			.map(str::to_owned)
@@ -98,11 +98,11 @@ fn cross_references(license: &Value) -> Vec<String> {
 		.collect();
 	ordered.sort_by_key(|(order, _)| *order);
 	let mut references: Vec<String> = ordered.into_iter().map(|(_, url)| url.to_owned()).collect();
-	for url in strs_of(license, "seeAlso") {
+	IntoIterator::into_iter(strs_of(license, "seeAlso")).for_each(|url| {
 		if !references.iter().any(|seen| seen == url) {
 			references.push(url.to_owned());
 		}
-	}
+	});
 	references
 }
 

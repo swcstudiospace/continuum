@@ -258,12 +258,21 @@ pub(super) fn capture(c: &mut Capture<'_>) -> VoiceResult<()> {
 		{
 			return Err(s.error());
 		}
-		while c.active()? {
-			match (api.pa_context_get_state)(s.ctx) {
-				4 => break,
-				0..=3 => s.pump(c)?,
-				_ => return Err(s.error()),
-			}
+		if omp_continuum::try_unfold(
+			|| -> VoiceResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+				if !(c.active()?) {
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+				}
+				match (api.pa_context_get_state)(s.ctx) {
+					4 => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
+					0..=3 => s.pump(c)?,
+					_ => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(()))),
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? == std::ops::ControlFlow::Break(())
+		{
+			return Err(s.error());
 		}
 		if !c.active()? {
 			return Ok(());
@@ -287,12 +296,21 @@ pub(super) fn capture(c: &mut Capture<'_>) -> VoiceResult<()> {
 		{
 			return Err(s.error());
 		}
-		while c.active()? {
-			match (api.pa_stream_get_state)(s.stream) {
-				2 => break,
-				0..=1 => s.pump(c)?,
-				_ => return Err(s.error()),
-			}
+		if omp_continuum::try_unfold(
+			|| -> VoiceResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+				if !(c.active()?) {
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+				}
+				match (api.pa_stream_get_state)(s.stream) {
+					2 => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
+					0..=1 => s.pump(c)?,
+					_ => return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(()))),
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? == std::ops::ControlFlow::Break(())
+		{
+			return Err(s.error());
 		}
 		if !c.active()? {
 			return Ok(());
@@ -310,11 +328,19 @@ pub(super) fn capture(c: &mut Capture<'_>) -> VoiceResult<()> {
 		}
 		{
 			let _query = Operation(api, query);
-			while (api.pa_operation_get_state)(query) == 0 {
-				if !c.active()? {
-					return Ok(());
-				}
-				s.pump(c)?;
+			if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+				|| -> VoiceResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+					if (api.pa_operation_get_state)(query) != 0 {
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+					}
+					if !c.active()? {
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(()))));
+					}
+					s.pump(c)?;
+					Ok(std::ops::ControlFlow::Continue(()))
+				},
+			)? {
+				return value;
 			}
 		}
 		if !monitor {
@@ -328,36 +354,52 @@ pub(super) fn capture(c: &mut Capture<'_>) -> VoiceResult<()> {
 			return Err(s.error());
 		}
 		(api.pa_operation_unref)(uncork);
-		while c.active()? {
-			s.pump(c)?;
-			if (api.pa_stream_get_state)(s.stream) != 2
-				|| (api.pa_stream_get_device_index)(s.stream) != idx
-			{
-				return Err("PulseAudio monitor disconnected or moved; audio discarded".into());
-			}
-			let readable = (api.pa_stream_readable_size)(s.stream);
-			if readable == usize::MAX {
-				return Err(s.error());
-			}
-			if readable == 0 {
-				continue;
-			}
-			let mut data = ptr::null();
-			let mut bytes = 0;
-			if (api.pa_stream_peek)(s.stream, &mut data, &mut bytes) < 0 {
-				return Err(s.error());
-			}
-			if bytes == 0 {
-				continue;
-			}
-			if data.is_null() {
-				c.silence(bytes);
-			} else {
-				c.push(slice::from_raw_parts(data.cast(), bytes));
-			}
-			if (api.pa_stream_drop)(s.stream) < 0 {
-				return Err(s.error());
-			}
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+			|| -> VoiceResult<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+				if !(c.active()?) {
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+				}
+				s.pump(c)?;
+				if (api.pa_stream_get_state)(s.stream) != 2
+					|| (api.pa_stream_get_device_index)(s.stream) != idx
+				{
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(
+						"PulseAudio monitor disconnected or moved; audio discarded".into(),
+					))));
+				}
+				let readable = (api.pa_stream_readable_size)(s.stream);
+				if readable == usize::MAX {
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(
+						s.error(),
+					))));
+				}
+				if readable == 0 {
+					return Ok(std::ops::ControlFlow::Continue(()));
+				}
+				let mut data = ptr::null();
+				let mut bytes = 0;
+				if (api.pa_stream_peek)(s.stream, &mut data, &mut bytes) < 0 {
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(
+						s.error(),
+					))));
+				}
+				if bytes == 0 {
+					return Ok(std::ops::ControlFlow::Continue(()));
+				}
+				if data.is_null() {
+					c.silence(bytes);
+				} else {
+					c.push(slice::from_raw_parts(data.cast(), bytes));
+				}
+				if (api.pa_stream_drop)(s.stream) < 0 {
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Err(
+						s.error(),
+					))));
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			return value;
 		}
 	}
 	Ok(())

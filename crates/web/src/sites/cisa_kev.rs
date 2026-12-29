@@ -45,28 +45,44 @@ fn open(url: &Url, _: &Context) -> Option<Action> {
 fn find_cve(text: &str) -> Option<String> {
 	let bytes = text.as_bytes();
 	let mut index = 0;
-	while index + 4 <= bytes.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if index + 4 > bytes.len() {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		if bytes[index..index + 4].eq_ignore_ascii_case(b"CVE-") {
 			let mut cursor = index + 4;
 			let year_start = cursor;
-			while cursor < bytes.len() && bytes[cursor].is_ascii_digit() {
+			omp_continuum::unfold(|| {
+				if !(cursor < bytes.len() && bytes[cursor].is_ascii_digit()) {
+					return Some(());
+				}
 				cursor += 1;
-			}
+				None
+			});
 			if cursor - year_start == 4 && bytes.get(cursor) == Some(&b'-') {
 				let sequence_start = cursor + 1;
 				cursor = sequence_start;
-				while cursor < bytes.len()
-					&& bytes[cursor].is_ascii_digit()
-					&& cursor - sequence_start < 7
-				{
+				omp_continuum::unfold(|| {
+					if !(cursor < bytes.len()
+						&& bytes[cursor].is_ascii_digit()
+						&& cursor - sequence_start < 7)
+					{
+						return Some(());
+					}
 					cursor += 1;
-				}
+					None
+				});
 				if (4..=7).contains(&(cursor - sequence_start)) {
-					return Some(text[index..cursor].to_ascii_uppercase());
+					return Some(std::ops::ControlFlow::Break(Some(
+						text[index..cursor].to_ascii_uppercase(),
+					)));
 				}
 			}
 		}
 		index += 1;
+		None
+	}) {
+		return value;
 	}
 	None
 }
@@ -77,16 +93,17 @@ fn markdown(entry: &Value) -> String {
 		let _ = write!(md, "{name}\n\n");
 	}
 	md.push_str("## Metadata\n\n");
-	for (label, key) in [
+	IntoIterator::into_iter([
 		("Vendor", "vendorProject"),
 		("Product", "product"),
 		("Date Added", "dateAdded"),
 		("Due Date", "dueDate"),
-	] {
+	])
+	.for_each(|(label, key)| {
 		if let Some(value) = str_of(entry, key) {
 			let _ = writeln!(md, "**{label}:** {value}");
 		}
-	}
+	});
 	md.push('\n');
 	if let Some(description) = str_of(entry, "shortDescription") {
 		let _ = write!(md, "## Description\n\n{description}\n\n");

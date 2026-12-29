@@ -72,7 +72,7 @@ impl Comments {
 				.as_ref()
 				.and_then(Value::as_array)
 				.map_or(&[][..], Vec::as_slice);
-			for comment in comments {
+			IntoIterator::into_iter(comments).for_each(|comment| {
 				let _ = write!(
 					self.md,
 					"### @{} · {}\n\n{}\n\n---\n\n",
@@ -80,7 +80,7 @@ impl Comments {
 					str_of(comment, "created_at").unwrap_or_default(),
 					comment["body"].as_str().unwrap_or_default(),
 				);
-			}
+			});
 			self.rendered += comments.len() as u64;
 			if comments.len() >= PER_PAGE && self.rendered < self.expected {
 				self.page += 1;
@@ -106,10 +106,10 @@ fn write_labels(md: &mut String, data: &Value, prefix: &str, suffix: &str) {
 	if let Some(first) = labels.next() {
 		md.push_str(prefix);
 		md.push_str(first);
-		for label in labels {
+		IntoIterator::into_iter(labels).for_each(|label| {
 			md.push_str(", ");
 			md.push_str(label);
-		}
+		});
 		md.push_str(suffix);
 	}
 }
@@ -117,16 +117,17 @@ fn write_labels(md: &mut String, data: &Value, prefix: &str, suffix: &str) {
 pub(super) fn list(context: &Context, repo: Repo<'_>, url: &Url, pull: bool) -> Option<Action> {
 	let mut raw = None;
 	let mut page = None;
-	for (key, value) in url.query_pairs() {
+	let _ = IntoIterator::into_iter(url.query_pairs()).try_for_each(|(key, value)| {
 		match key.as_ref() {
 			"q" if raw.is_none() => raw = Some(value),
 			"page" if page.is_none() => page = Some(value),
 			_ => {},
 		}
 		if raw.is_some() && page.is_some() {
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 	let raw = raw
 		.as_deref()
 		.map(str::trim)
@@ -153,7 +154,7 @@ pub(super) fn list(context: &Context, repo: Repo<'_>, url: &Url, pull: bool) -> 
 			let plural = if total == 1 { "" } else { "s" };
 			let _ = write!(md, "{total} result{plural}; page {page}\n\n");
 		}
-		for item in items {
+		items.iter().try_for_each(|item| -> Option<()> {
 			let number = u64_of(item, "number")?;
 			let title = str_of(item, "title")?;
 			let state = str_of(item, "state")?;
@@ -166,7 +167,8 @@ pub(super) fn list(context: &Context, repo: Repo<'_>, url: &Url, pull: bool) -> 
 				u64_of(item, "comments").unwrap_or(0),
 				str_of(item, "created_at").unwrap_or_default(),
 			);
-		}
+			Some(())
+		})?;
 		api_done(md, "github-issues").finish()
 	})
 }
@@ -187,7 +189,7 @@ fn search<'a>(
 	let mut filtered = String::new();
 	let mut offset = 0;
 	let mut consumed = 0;
-	for part in raw.split_inclusive(char::is_whitespace) {
+	raw.split_inclusive(char::is_whitespace).for_each(|part| {
 		let word = part.trim_end();
 		if let Some(qualifier) = sort_qualifier(word) {
 			sort = Some(qualifier);
@@ -195,7 +197,7 @@ fn search<'a>(
 			consumed = offset + word.len();
 		}
 		offset += part.len();
-	}
+	});
 	let filter = if sort.is_some() {
 		filtered.push_str(&raw[consumed..]);
 		filtered.trim()
@@ -204,14 +206,14 @@ fn search<'a>(
 	};
 	let mut has_repo = false;
 	let mut has_kind = false;
-	for word in filter.split_whitespace() {
+	filter.split_whitespace().for_each(|word| {
 		has_repo |= strip_prefix(word, "repo:").is_some();
 		has_kind |= strip_prefix(word, "is:").is_some_and(|kind| {
 			["issue", "pr", "pull-request"]
 				.iter()
 				.any(|qualifier| kind.eq_ignore_ascii_case(qualifier))
 		});
-	}
+	});
 	let mut query = String::new();
 	if !has_repo {
 		let _ = write!(query, "repo:{}/{} ", repo.owner, repo.name);

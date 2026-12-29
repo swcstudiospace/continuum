@@ -70,31 +70,39 @@ impl Watch {
 		// Dropped on an early return, which stops the readers already started.
 		let this = Self { stop: event()? };
 		let emitter = Arc::new(Mutex::new(emitter));
-		for (index, root) in roots.iter().enumerate() {
-			let target = Target::new(index as u32, root);
-			let stop = this.stop.try_clone()?;
-			let emitter = Arc::clone(&emitter);
-			let (ready_tx, ready_rx) = mpsc::sync_channel(1);
-			let thread = thread::Builder::new()
-				.name("omp-dir-watch".into())
-				.spawn(move || {
-					// Opened here: the reads are cancelled by the thread that
-					// issued them.
-					Reader { target, streams: None, stop, timing, emitter }.run(&ready_tx);
-				})?;
-			// The first reads register the watch with the kernel; changes from
-			// then on are queued even while no read is pending.
-			match ready_rx.recv() {
-				Ok(Ok(())) => {},
-				Ok(Err(error)) => {
-					let _ = thread.join();
-					return Err(error);
-				},
-				Err(_) => {
-					let _ = thread.join();
-					return Err(io::Error::other("watcher thread exited before starting"));
-				},
-			}
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+			roots.iter().enumerate(),
+			|(index, root)| -> io::Result<std::ops::ControlFlow<_>> {
+				let target = Target::new(index as u32, root);
+				let stop = this.stop.try_clone()?;
+				let emitter = Arc::clone(&emitter);
+				let (ready_tx, ready_rx) = mpsc::sync_channel(1);
+				let thread = thread::Builder::new()
+					.name("omp-dir-watch".into())
+					.spawn(move || {
+						// Opened here: the reads are cancelled by the thread that
+						// issued them.
+						Reader { target, streams: None, stop, timing, emitter }.run(&ready_tx);
+					})?;
+				// The first reads register the watch with the kernel; changes from
+				// then on are queued even while no read is pending.
+				match ready_rx.recv() {
+					Ok(Ok(())) => {},
+					Ok(Err(error)) => {
+						let _ = thread.join();
+						return Ok(std::ops::ControlFlow::Break(Err(error)));
+					},
+					Err(_) => {
+						let _ = thread.join();
+						return Ok(std::ops::ControlFlow::Break(Err(io::Error::other(
+							"watcher thread exited before starting",
+						))));
+					},
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			return value;
 		}
 		Ok(this)
 	}
@@ -243,7 +251,7 @@ impl Stream {
 	/// Issue a read, falling back to the network buffer size when the
 	/// volume rejects the larger one.
 	fn arm(&mut self, recursive: bool) -> io::Result<()> {
-		loop {
+		return omp_continuum::unfold(|| {
 			// SAFETY: as in `open`.
 			*self.overlapped = unsafe { mem::zeroed() };
 			self.overlapped.hEvent = self.io();
@@ -264,16 +272,16 @@ impl Stream {
 			};
 			if issued != 0 {
 				self.pending = true;
-				return Ok(());
+				return Some(Ok(()));
 			}
 			// SAFETY: no intervening calls since the failure.
 			if unsafe { GetLastError() } == ERROR_INVALID_PARAMETER && self.len > NETWORK_BUFFER_BYTES
 			{
 				self.len = NETWORK_BUFFER_BYTES;
-				continue;
+				return None;
 			}
-			return Err(last_error("ReadDirectoryChangesW"));
-		}
+			return Some(Err(last_error("ReadDirectoryChangesW")));
+		});
 	}
 
 	/// Collect the read whose event fired.
@@ -352,32 +360,37 @@ impl Reader {
 			},
 		};
 		let _ = ready.send(Ok(()));
-		loop {
+		return omp_continuum::unfold(|| {
 			if present {
 				let Err(error) = self.read() else {
-					return;
+					return Some(());
 				};
 				let gone = !self.target.dir.exists();
 				if !(gone && self.timing.await_missing) {
 					// Cancels the reads and closes the handles.
 					self.streams = None;
 					self.emit(|emitter| emitter.fail(error));
-					return;
+					return Some(());
 				}
 				self.report_root(Flags::REMOVED);
 			}
-			loop {
+			match omp_continuum::unfold(|| {
 				self.streams = None;
 				if self.stopped(MISSING_ROOT_RECHECK) {
-					return;
+					return Some(std::ops::ControlFlow::Break(()));
 				}
 				if self.open().is_ok() {
-					break;
+					return Some(std::ops::ControlFlow::Continue(()));
 				}
-			}
+				None
+			}) {
+				std::ops::ControlFlow::Continue(value) => value,
+				std::ops::ControlFlow::Break(value) => return Some(value),
+			};
 			self.report_root(Flags::CREATED);
 			present = true;
-		}
+			None
+		});
 	}
 
 	/// Opens both streams and issues their first reads.
@@ -389,9 +402,10 @@ impl Reader {
 			Stream::open(dir, FILE_FILTER, files, false)?,
 			Stream::open(dir, DIR_FILTER, NETWORK_BUFFER_BYTES, true)?,
 		]);
-		for stream in streams {
+		IntoIterator::into_iter(streams).try_for_each(|stream| -> io::Result<()> {
 			stream.arm(self.target.recursive)?;
-		}
+			Ok(())
+		})?;
 		Ok(())
 	}
 
@@ -426,9 +440,9 @@ impl Reader {
 		let Timing { latency, no_defer, .. } = self.timing;
 		let recursive = self.target.recursive;
 		let stop = self.stop.as_raw_handle() as HANDLE;
-		loop {
+		return omp_continuum::try_unfold(|| -> io::Result<std::ops::ControlFlow<_>> {
 			let Some(streams) = &mut self.streams else {
-				return Ok(());
+				return Ok(std::ops::ControlFlow::Break(Ok(())));
 			};
 			let handles = [streams[0].io(), streams[1].io(), stop];
 			// SAFETY: all three are live events.
@@ -437,57 +451,61 @@ impl Reader {
 			// The stop event, or a failed wait: the streams cancel their reads
 			// on drop.
 			if index >= 2 {
-				return Ok(());
+				return Ok(std::ops::ControlFlow::Break(Ok(())));
 			}
 			if !no_defer && !latency.is_zero() && self.stopped(latency) {
-				return Ok(());
+				return Ok(std::ops::ControlFlow::Break(Ok(())));
 			}
 			let Some(streams) = &mut self.streams else {
-				return Ok(());
+				return Ok(std::ops::ControlFlow::Break(Ok(())));
 			};
 			let stream = &mut streams[index];
 			let mut emitter = self.emitter.lock().unwrap_or_else(PoisonError::into_inner);
 			let mut armed = false;
-			for _ in 0..DRAIN_ROUNDS {
-				match stream.complete(recursive) {
-					Ok(Read::Changes(bytes)) => {
-						parse(&stream.buffer, bytes, stream.directories, &self.target, &mut emitter);
-					},
-					Ok(Read::Overflow) => {
-						emitter.push(self.target.root, &self.target.prefix, Flags::OVERFLOW, 0, 0);
-					},
-					Ok(Read::Rearmed) => {
-						armed = true;
-						break;
-					},
-					Err(error) => {
-						emitter.flush();
-						return Err(error);
-					},
-				}
-				// Without a gathering window, the kernel gathers while no read
-				// is pending: deliver, pause, then read again.
-				if no_defer {
-					break;
-				}
-				// What queued up during the window comes with the next reads.
-				stream.arm(recursive)?;
-				armed = true;
-				if !stream.completed() {
-					break;
-				}
-				armed = false;
+			if let std::ops::ControlFlow::Break(Some(value)) =
+				omp_continuum::try_each(0..DRAIN_ROUNDS, |_| -> io::Result<std::ops::ControlFlow<_>> {
+					match stream.complete(recursive) {
+						Ok(Read::Changes(bytes)) => {
+							parse(&stream.buffer, bytes, stream.directories, &self.target, &mut emitter);
+						},
+						Ok(Read::Overflow) => {
+							emitter.push(self.target.root, &self.target.prefix, Flags::OVERFLOW, 0, 0);
+						},
+						Ok(Read::Rearmed) => {
+							armed = true;
+							return Ok(std::ops::ControlFlow::Break(None));
+						},
+						Err(error) => {
+							emitter.flush();
+							return Ok(std::ops::ControlFlow::Break(Some(Err(error))));
+						},
+					}
+					// Without a gathering window, the kernel gathers while no read
+					// is pending: deliver, pause, then read again.
+					if no_defer {
+						return Ok(std::ops::ControlFlow::Break(None));
+					}
+					// What queued up during the window comes with the next reads.
+					stream.arm(recursive)?;
+					armed = true;
+					if !stream.completed() {
+						return Ok(std::ops::ControlFlow::Break(None));
+					}
+					armed = false;
+					Ok(std::ops::ControlFlow::Continue(()))
+				})? {
+				return Ok(std::ops::ControlFlow::Break(value));
 			}
 			emitter.flush();
 			drop(emitter);
 			if armed {
-				continue;
+				return Ok(std::ops::ControlFlow::Continue(()));
 			}
 			if no_defer && !latency.is_zero() && self.stopped(latency) {
-				return Ok(());
+				return Ok(std::ops::ControlFlow::Break(Ok(())));
 			}
 			let Some(streams) = &mut self.streams else {
-				return Ok(());
+				return Ok(std::ops::ControlFlow::Break(Ok(())));
 			};
 			let stream = &mut streams[index];
 			// A read left completed by the last drain round is collected by
@@ -495,7 +513,8 @@ impl Reader {
 			if !stream.pending {
 				stream.arm(recursive)?;
 			}
-		}
+			Ok(std::ops::ControlFlow::Continue(()))
+		})?;
 	}
 }
 
@@ -505,14 +524,17 @@ fn parse(buffer: &[u64], bytes: usize, directories: bool, target: &Target, emitt
 	let base = buffer.as_ptr().cast::<u8>();
 	let name_offset = mem::offset_of!(FILE_NOTIFY_INFORMATION, FileName);
 	let mut offset = 0usize;
-	while offset + name_offset <= bytes {
+	omp_continuum::unfold(|| {
+		if !(offset + name_offset <= bytes) {
+			return Some(());
+		}
 		// SAFETY: the kernel wrote well-formed, DWORD-aligned records into the
 		// first `bytes` of the buffer; the header lies within them (checked
 		// above).
 		let record = unsafe { &*base.add(offset).cast::<FILE_NOTIFY_INFORMATION>() };
 		let name_len = record.FileNameLength as usize / 2;
 		if offset + name_offset + name_len * 2 > bytes {
-			break;
+			return Some(());
 		}
 		// SAFETY: the name's UTF-16 units follow the header within `bytes`
 		// (checked above).
@@ -545,10 +567,11 @@ fn parse(buffer: &[u64], bytes: usize, directories: bool, target: &Target, emitt
 			}
 		}
 		if record.NextEntryOffset == 0 {
-			break;
+			return Some(());
 		}
 		offset += record.NextEntryOffset as usize;
-	}
+		None
+	});
 }
 
 /// A manual-reset, initially unsignalled event.

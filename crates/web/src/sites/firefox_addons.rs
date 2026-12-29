@@ -118,9 +118,9 @@ fn open(url: &Url, _: &Context) -> Option<Action> {
 			if !permissions.is_empty() {
 				let preview = permissions.len().min(PERMISSION_PREVIEW);
 				let _ = write!(md, "\n## Permissions ({})\n\n", permissions.len());
-				for permission in &permissions[..preview] {
+				IntoIterator::into_iter(&permissions[..preview]).for_each(|permission| {
 					let _ = writeln!(md, "- {permission}");
-				}
+				});
 				if permissions.len() > preview {
 					let _ = write!(md, "\n[…{} permissions elided…]\n", permissions.len() - preview);
 				}
@@ -180,15 +180,17 @@ fn categories(value: Option<&Value>) -> Vec<String> {
 			.collect(),
 		Some(Value::Object(lists)) => {
 			let mut out: Vec<String> = Vec::new();
-			for list in lists.values() {
-				for item in list.as_array().map_or(&[][..], Vec::as_slice) {
-					if let Some(item) = item.as_str().filter(|item| !item.is_empty())
-						&& !out.iter().any(|existing| existing == item)
-					{
-						out.push(item.to_owned());
-					}
-				}
-			}
+			lists.values().for_each(|list| {
+				IntoIterator::into_iter(list.as_array().map_or(&[][..], Vec::as_slice)).for_each(
+					|item| {
+						if let Some(item) = item.as_str().filter(|item| !item.is_empty())
+							&& !out.iter().any(|existing| existing == item)
+						{
+							out.push(item.to_owned());
+						}
+					},
+				);
+			});
 			out
 		},
 		_ => Vec::new(),
@@ -201,19 +203,23 @@ fn permissions(file: Option<&Value>) -> Vec<String> {
 		return Vec::new();
 	};
 	let mut out: Vec<String> = Vec::new();
-	for key in
-		["permissions", "host_permissions", "optional_permissions", "optional_host_permissions"]
-	{
-		for permission in arr_of(file, key)
+	IntoIterator::into_iter([
+		"permissions",
+		"host_permissions",
+		"optional_permissions",
+		"optional_host_permissions",
+	])
+	.for_each(|key| {
+		arr_of(file, key)
 			.iter()
 			.filter_map(Value::as_str)
 			.filter(|permission| !permission.is_empty())
-		{
-			if !out.iter().any(|existing| existing == permission) {
-				out.push(permission.to_owned());
-			}
-		}
-	}
+			.for_each(|permission| {
+				if !out.iter().any(|existing| existing == permission) {
+					out.push(permission.to_owned());
+				}
+			});
+	});
 	out
 }
 

@@ -155,19 +155,23 @@ pub fn syntax_error_spans(path: Option<&str>, text: &str) -> Vec<(u32, u32)> {
 	};
 	let mut spans = Vec::new();
 	let mut stack = vec![tree.root_node()];
-	while let Some(node) = stack.pop() {
-		if node.is_error() || node.is_missing() {
-			spans.push((node.start_position().row as u32 + 1, node.end_position().row as u32 + 1));
-			continue;
-		}
-		if !node.has_error() {
-			continue;
-		}
-		let mut cursor = node.walk();
-		let start = stack.len();
-		stack.extend(node.children(&mut cursor));
-		stack[start..].reverse();
-	}
+	omp_continuum::unfold(|| match stack.pop() {
+		Some(node) => {
+			if node.is_error() || node.is_missing() {
+				spans.push((node.start_position().row as u32 + 1, node.end_position().row as u32 + 1));
+				return None;
+			}
+			if !node.has_error() {
+				return None;
+			}
+			let mut cursor = node.walk();
+			let start = stack.len();
+			stack.extend(node.children(&mut cursor));
+			stack[start..].reverse();
+			None
+		},
+		_ => Some(()),
+	});
 	spans
 }
 

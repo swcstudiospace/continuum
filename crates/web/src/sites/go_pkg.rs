@@ -89,11 +89,8 @@ fn page_action(
 				info.get("Time").and_then(Value::as_str).unwrap_or_default()
 			));
 		}
-		let mut done = Done::new(markdown, METHOD).title(title);
-		for note in notes {
-			done = done.note(note);
-		}
-		done.finish()
+		let done = Done::new(markdown, METHOD).title(title);
+		notes.into_iter().fold(done, Done::note).finish()
 	})
 }
 
@@ -235,16 +232,16 @@ fn documentation(nodes: &[Node], sections: &mut Vec<String>) {
 		return;
 	};
 	let mut parts = Vec::new();
-	for (_, paragraph) in find_all(nodes, content.children.clone(), |element| element.name() == "p")
+	find_all(nodes, content.children.clone(), |element| element.name() == "p")
 		.into_iter()
 		.take(PARAGRAPHS)
-	{
-		let text = html_to_markdown(&inner_html(nodes, paragraph.children.clone()), None);
-		let text = text.trim();
-		if !text.is_empty() {
-			parts.push(text.to_owned());
-		}
-	}
+		.for_each(|(_, paragraph)| {
+			let text = html_to_markdown(&inner_html(nodes, paragraph.children.clone()), None);
+			let text = text.trim();
+			if !text.is_empty() {
+				parts.push(text.to_owned());
+			}
+		});
 	if !parts.is_empty() {
 		sections.push(parts.join("\n\n"));
 		sections.push(String::new());
@@ -266,17 +263,20 @@ fn index(nodes: &[Node], sections: &mut Vec<String>, notes: &mut Vec<String>) {
 	sections.push(String::new());
 
 	let mut exports = Vec::new();
-	for (_, item) in find_all(nodes, list.children.clone(), |element| element.name() == "li") {
+	IntoIterator::into_iter(find_all(nodes, list.children.clone(), |element| {
+		element.name() == "li"
+	}))
+	.for_each(|(_, item)| {
 		let Some((_, link)) = find_tag(nodes, item.children.clone(), |element| element.name() == "a")
 		else {
-			continue;
+			return;
 		};
 		let name = text_of(nodes, link.children.clone());
 		let name = name.trim();
 		if !name.is_empty() {
 			exports.push(format!("- {name}"));
 		}
-	}
+	});
 	if exports.is_empty() {
 		return;
 	}
@@ -311,13 +311,14 @@ fn imports(nodes: &[Node], sections: &mut Vec<String>, notes: &mut Vec<String>) 
 	sections.push(String::new());
 
 	let mut imports = Vec::new();
-	for (_, link) in find_all(nodes, list.children.clone(), |element| element.name() == "a") {
-		let name = text_of(nodes, link.children.clone());
-		let name = name.trim();
-		if !name.is_empty() {
-			imports.push(format!("- {name}"));
-		}
-	}
+	IntoIterator::into_iter(find_all(nodes, list.children.clone(), |element| element.name() == "a"))
+		.for_each(|(_, link)| {
+			let name = text_of(nodes, link.children.clone());
+			let name = name.trim();
+			if !name.is_empty() {
+				imports.push(format!("- {name}"));
+			}
+		});
 	if imports.is_empty() {
 		return;
 	}
@@ -375,11 +376,11 @@ fn has_class(element: &Element, class: &str) -> bool {
 /// Text of `range`, the `textContent` of the element owning it.
 fn text_of(nodes: &[Node], range: Range<usize>) -> String {
 	let mut out = String::new();
-	for node in &nodes[range] {
+	IntoIterator::into_iter(&nodes[range]).for_each(|node| {
 		if let Node::Text(text) = node {
 			out.push_str(text);
 		}
-	}
+	});
 	out
 }
 
@@ -388,36 +389,32 @@ fn text_of(nodes: &[Node], range: Range<usize>) -> String {
 /// the attributes Markdown rendering needs.
 fn inner_html(nodes: &[Node], range: Range<usize>) -> String {
 	let mut out = String::new();
-	for node in &nodes[range] {
+	IntoIterator::into_iter(&nodes[range]).for_each(|node| {
 		write_node(nodes, node, &mut out);
-	}
+	});
 	out
 }
 
 /// Appends `text` with the characters HTML text needs escaped: `&`, `<`, `>`.
 fn encode_text_to_string(text: &str, out: &mut String) {
-	for character in text.chars() {
-		match character {
-			'&' => out.push_str("&amp;"),
-			'<' => out.push_str("&lt;"),
-			'>' => out.push_str("&gt;"),
-			_ => out.push(character),
-		}
-	}
+	text.chars().for_each(|character| match character {
+		'&' => out.push_str("&amp;"),
+		'<' => out.push_str("&lt;"),
+		'>' => out.push_str("&gt;"),
+		_ => out.push(character),
+	});
 }
 
 /// Appends `value` with the characters a double-quoted attribute needs
 /// escaped: `&`, `<`, `>`, `"`.
 fn encode_double_quoted_attribute_to_string(value: &str, out: &mut String) {
-	for character in value.chars() {
-		match character {
-			'&' => out.push_str("&amp;"),
-			'<' => out.push_str("&lt;"),
-			'>' => out.push_str("&gt;"),
-			'"' => out.push_str("&quot;"),
-			_ => out.push(character),
-		}
-	}
+	value.chars().for_each(|character| match character {
+		'&' => out.push_str("&amp;"),
+		'<' => out.push_str("&lt;"),
+		'>' => out.push_str("&gt;"),
+		'"' => out.push_str("&quot;"),
+		_ => out.push(character),
+	});
 }
 
 fn write_node(nodes: &[Node], node: &Node, out: &mut String) {
@@ -437,9 +434,9 @@ fn write_node(nodes: &[Node], node: &Node, out: &mut String) {
 				_ => {},
 			}
 			out.push('>');
-			for child in &nodes[element.children.clone()] {
+			IntoIterator::into_iter(&nodes[element.children.clone()]).for_each(|child| {
 				write_node(nodes, child, out);
-			}
+			});
 			let _ = write!(out, "</{}>", element.name());
 		},
 	}

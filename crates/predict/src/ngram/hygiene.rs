@@ -24,12 +24,12 @@ pub fn for_each_neighbour(
 	let n = chars.len();
 	let emit = |buf: &mut String, parts: &[&[char]], visit: &mut dyn FnMut(&str)| {
 		buf.clear();
-		for part in parts {
+		IntoIterator::into_iter(parts).for_each(|part| {
 			buf.extend(part.iter());
-		}
+		});
 		visit(buf);
 	};
-	for i in 0..n.saturating_sub(1) {
+	(0..n.saturating_sub(1)).for_each(|i| {
 		let (c, next) = (chars[i], chars[i + 1]);
 		if i > 0 && c != '\'' {
 			emit(buf, &[&chars[..i], &chars[i + 1..]], &mut visit);
@@ -37,22 +37,22 @@ pub fn for_each_neighbour(
 		if c != next && c != '\'' && next != '\'' {
 			emit(buf, &[&chars[..i], &[next, c], &chars[i + 2..]], &mut visit);
 		}
-	}
-	for i in 1..n.saturating_sub(1) {
+	});
+	(1..n.saturating_sub(1)).for_each(|i| {
 		if chars[i] == '\'' {
-			continue;
+			return;
 		}
-		for letter in ALPHABET {
+		IntoIterator::into_iter(ALPHABET).for_each(|letter| {
 			if letter != chars[i] {
 				emit(buf, &[&chars[..i], &[letter], &chars[i + 1..]], &mut visit);
 			}
-		}
-	}
-	for i in 1..n {
-		for letter in ALPHABET {
+		});
+	});
+	(1..n).for_each(|i| {
+		IntoIterator::into_iter(ALPHABET).for_each(|letter| {
 			emit(buf, &[&chars[..i], &[letter], &chars[i..]], &mut visit);
-		}
-	}
+		});
+	});
 }
 
 /// Visit the unmistakable slips among [`for_each_neighbour`]'s edits:
@@ -72,12 +72,12 @@ pub fn for_each_slip(
 	let n = chars.len();
 	let mut emit = |parts: &[&[char]]| {
 		buf.clear();
-		for part in parts {
+		IntoIterator::into_iter(parts).for_each(|part| {
 			buf.extend(part.iter());
-		}
+		});
 		visit(buf);
 	};
-	for i in 0..n.saturating_sub(1) {
+	(0..n.saturating_sub(1)).for_each(|i| {
 		let (c, next) = (chars[i], chars[i + 1]);
 		if c != next && c != '\'' && next != '\'' {
 			emit(&[&chars[..i], &[next, c], &chars[i + 2..]]);
@@ -86,11 +86,11 @@ pub fn for_each_slip(
 		if c == next && i > 0 && i + 2 < n {
 			emit(&[&chars[..i], &chars[i + 1..]]);
 		}
-	}
+	});
 	// Double a letter that is neither the first nor the last.
-	for i in 1..n.saturating_sub(1) {
+	(1..n.saturating_sub(1)).for_each(|i| {
 		if chars[i] != '\'' {
 			emit(&[&chars[..=i], &chars[i..]]);
 		}
-	}
+	});
 }

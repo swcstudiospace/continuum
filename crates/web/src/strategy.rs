@@ -59,12 +59,16 @@ pub fn is_html_mime(mime: &str) -> bool {
 /// (documentation alternates open with a JSON comment).
 fn without_leading_comments(text: &str, trim_start: fn(&str) -> &str) -> &str {
 	let mut rest = trim_start(text);
-	while let Some(comment) = rest.strip_prefix("<!--") {
-		let Some(end) = comment.find("-->") else {
-			break;
-		};
-		rest = trim_start(&comment[end + 3..]);
-	}
+	omp_continuum::unfold(|| match rest.strip_prefix("<!--") {
+		Some(comment) => {
+			let Some(end) = comment.find("-->") else {
+				return Some(());
+			};
+			rest = trim_start(&comment[end + 3..]);
+			None
+		},
+		_ => Some(()),
+	});
 	rest
 }
 
@@ -105,12 +109,16 @@ fn wrapper_tag_end(line: &str, start: usize) -> Option<usize> {
 	if !bytes.get(i).is_some_and(u8::is_ascii_alphabetic) {
 		return None;
 	}
-	while bytes
-		.get(i)
-		.is_some_and(|&b| b.is_ascii_alphanumeric() || b == b'-')
-	{
+	omp_continuum::unfold(|| {
+		if !(bytes
+			.get(i)
+			.is_some_and(|&b| b.is_ascii_alphanumeric() || b == b'-'))
+		{
+			return Some(());
+		}
 		i += 1;
-	}
+		None
+	});
 	let name = &line[name_start..i];
 	// `<https://…>` autolinks and `<T>` placeholders are not tags.
 	if !bytes
@@ -127,14 +135,20 @@ fn wrapper_tag_end(line: &str, start: usize) -> Option<usize> {
 		return None;
 	}
 	let mut quote = None;
-	while let Some(&b) = bytes.get(i) {
-		match (quote, b) {
-			(None, b'"' | b'\'') => quote = Some(b),
-			(Some(q), _) if b == q => quote = None,
-			(None, b'>') => return Some(i + 1),
-			_ => {},
-		}
-		i += 1;
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| match bytes.get(i) {
+		Some(&b) => {
+			match (quote, b) {
+				(None, b'"' | b'\'') => quote = Some(b),
+				(Some(q), _) if b == q => quote = None,
+				(None, b'>') => return Some(std::ops::ControlFlow::Break(Some(i + 1))),
+				_ => {},
+			}
+			i += 1;
+			None
+		},
+		_ => Some(std::ops::ControlFlow::Continue(())),
+	}) {
+		return value;
 	}
 	None
 }
@@ -157,7 +171,10 @@ fn strip_wrapper_tags(text: &str) -> Option<String> {
 		let bytes = line.as_bytes();
 		let mut kept = String::with_capacity(line.len());
 		let (mut from, mut i, mut tags) = (0, 0, false);
-		while i < bytes.len() {
+		omp_continuum::unfold(|| {
+			if i >= bytes.len() {
+				return Some(());
+			}
 			match bytes[i] {
 				b'`' => {
 					let run = bytes[i..].iter().take_while(|&&b| b == b'`').count();
@@ -177,7 +194,8 @@ fn strip_wrapper_tags(text: &str) -> Option<String> {
 				},
 				_ => i += 1,
 			}
-		}
+			None
+		});
 		if !tags {
 			out.push_str(line);
 			return;
@@ -198,7 +216,7 @@ fn strip_wrapper_tags(text: &str) -> Option<String> {
 fn for_each_line(text: &str, mut each: impl FnMut(&str, bool)) {
 	let mut fence: Option<(u8, usize)> = None;
 	let mut pre = false;
-	for line in text.split_inclusive('\n') {
+	text.split_inclusive('\n').for_each(|line| {
 		let trimmed = line.trim_start();
 		let bytes = trimmed.as_bytes();
 		if pre
@@ -214,7 +232,7 @@ fn for_each_line(text: &str, mut each: impl FnMut(&str, bool)) {
 				.windows(6)
 				.any(|tag| tag.eq_ignore_ascii_case(b"</pre>"));
 			each(line, true);
-			continue;
+			return;
 		}
 		let marker = trimmed
 			.as_bytes()
@@ -236,7 +254,7 @@ fn for_each_line(text: &str, mut each: impl FnMut(&str, bool)) {
 			(Some(_), _) => each(line, true),
 			(None, _) => each(line, false),
 		}
-	}
+	});
 }
 
 /// Byte offset of the next Markdoc tag (`{% name … %}`, `{% /name %}`, `{%
@@ -245,7 +263,10 @@ fn for_each_line(text: &str, mut each: impl FnMut(&str, bool)) {
 fn next_markdoc_tag(line: &str, from: usize) -> Option<(usize, usize)> {
 	let bytes = line.as_bytes();
 	let mut i = from;
-	while i < bytes.len() {
+	omp_continuum::try_unfold(|| -> Option<std::ops::ControlFlow<(usize, usize)>> {
+		if i >= bytes.len() {
+			return None;
+		}
 		match bytes[i] {
 			b'`' => {
 				let run = bytes[i..].iter().take_while(|&&b| b == b'`').count();
@@ -261,14 +282,14 @@ fn next_markdoc_tag(line: &str, from: usize) -> Option<(usize, usize)> {
 				// Liquid and Jinja tags in prose read the same; the document-level
 				// closing-tag check keeps them apart.
 				if first.is_some_and(|c| c.is_ascii_alphabetic() || matches!(c, '#' | '.')) {
-					return Some((i, end));
+					return Some(std::ops::ControlFlow::Break((i, end)));
 				}
 				i = end;
 			},
 			_ => i += 1,
 		}
-	}
-	None
+		Some(std::ops::ControlFlow::Continue(()))
+	})
 }
 
 /// True when Markdown outside code uses Markdoc tags with a `{% /name %}`
@@ -284,14 +305,18 @@ fn is_markdoc(text: &str) -> bool {
 			return;
 		}
 		let mut from = 0;
-		while let Some((start, end)) = next_markdoc_tag(line, from) {
-			let inner = line[start + 2..end - 2].trim();
-			if inner.starts_with('/') || inner.ends_with('/') {
-				found = true;
-				return;
-			}
-			from = end;
-		}
+		let _ = omp_continuum::unfold(|| match next_markdoc_tag(line, from) {
+			Some((start, end)) => {
+				let inner = line[start + 2..end - 2].trim();
+				if inner.starts_with('/') || inner.ends_with('/') {
+					found = true;
+					return Some(std::ops::ControlFlow::Break(()));
+				}
+				from = end;
+				None
+			},
+			_ => Some(std::ops::ControlFlow::Continue(())),
+		});
 	});
 	found
 }
@@ -308,11 +333,15 @@ fn strip_markdoc(text: &str) -> String {
 		let mut kept = String::with_capacity(line.len());
 		let mut from = 0;
 		let mut tags = false;
-		while let Some((start, end)) = next_markdoc_tag(line, from) {
-			kept.push_str(&line[from..start]);
-			from = end;
-			tags = true;
-		}
+		omp_continuum::unfold(|| match next_markdoc_tag(line, from) {
+			Some((start, end)) => {
+				kept.push_str(&line[from..start]);
+				from = end;
+				tags = true;
+				None
+			},
+			_ => Some(()),
+		});
 		if !tags {
 			out.push_str(line);
 			return;
@@ -465,14 +494,15 @@ pub fn is_soft_404(markdown: &str) -> bool {
 		&& first == "---"
 	{
 		lines.next();
-		for line in lines.by_ref() {
+		let _ = IntoIterator::into_iter(lines.by_ref()).try_for_each(|line| {
 			if line == "---" {
-				break;
+				return std::ops::ControlFlow::Break(());
 			}
 			if let Some(value) = line.strip_prefix("title:") {
 				title = Some(value.trim().trim_matches(['"', '\'']));
 			}
-		}
+			std::ops::ControlFlow::Continue(())
+		});
 	}
 	let heading = lines
 		.find(|l| l.starts_with('#'))

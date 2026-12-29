@@ -35,7 +35,7 @@ impl Kind {
 		if ty.is_empty() && el.name() == "button" {
 			return Self::Submit;
 		}
-		for (name, kind) in [
+		if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter([
 			("password", Self::Password),
 			("file", Self::File),
 			("checkbox", Self::Checkbox),
@@ -48,10 +48,14 @@ impl Kind {
 			("range", Self::Range),
 			("keygen", Self::Keygen),
 			("textarea", Self::Textarea),
-		] {
+		])
+		.try_for_each(|(name, kind)| {
 			if ty.eq_ignore_ascii_case(name) {
-				return kind;
+				return std::ops::ControlFlow::Break(kind);
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		Self::Text
 	}
@@ -103,53 +107,57 @@ impl Forms {
 		let mut select_end = 0;
 		let mut fields = 0usize;
 		let mut candidate = None;
-		for (i, node) in selected_nodes(nodes, &selection.dropped, selection.root.clone()) {
-			if i >= end
-				&& fields == 1
-				&& let Some(field) = candidate.take()
-			{
-				result.submits.push(field);
-			}
-			let Node::Tag(el) = node else { continue };
-			match el.name() {
-				"form" => {
-					form = i + 1;
-					end = el.children.end;
-					fields = 0;
-					candidate = None;
-				},
-				"input" | "button" => {
-					let kind = Kind::of(el);
-					if kind == Kind::Radio {
-						// Form number advances at <form>, not at </form>. Out-of-form
-						// radios after it can thus change that form's selected field.
-						let slot = radios.entry((form, attr(el, "name"))).or_insert(i + 1);
-						if el.name() == "input" && flag(el, "checked") {
-							*slot = i + 1;
+		IntoIterator::into_iter(selected_nodes(nodes, &selection.dropped, selection.root.clone()))
+			.for_each(|(i, node)| {
+				if i >= end
+					&& fields == 1
+					&& let Some(field) = candidate.take()
+				{
+					result.submits.push(field);
+				}
+				let Node::Tag(el) = node else { return };
+				match el.name() {
+					"form" => {
+						form = i + 1;
+						end = el.children.end;
+						fields = 0;
+						candidate = None;
+					},
+					"input" | "button" => {
+						let kind = Kind::of(el);
+						if kind == Kind::Radio {
+							// Form number advances at <form>, not at </form>.
+							// Out-of-form radios after it can thus change that form's
+							// selected field.
+							let slot = radios.entry((form, attr(el, "name"))).or_insert(i + 1);
+							if el.name() == "input" && flag(el, "checked") {
+								*slot = i + 1;
+							}
 						}
-					}
-					if i < end && kind != Kind::Hidden && !(kind == Kind::Range && el.name() == "input")
+						if i < end
+							&& kind != Kind::Hidden
+							&& !(kind == Kind::Range && el.name() == "input")
+						{
+							fields += 1;
+							if matches!(kind, Kind::Text | Kind::File | Kind::Password) {
+								candidate = Some(i + 1);
+							}
+						}
+					},
+					"select" => select_end = el.children.end,
+					"option" if i < end && i < select_end => fields += 1,
+					"textarea"
+						if i < end
+							&& (dimension(el, "rows", 4, MAX_ROWS) != 0
+								|| selected_nodes(nodes, &selection.dropped, el.children.clone()).any(
+									|(_, n)| matches!(n, Node::Text(s) if !s.trim_matches('\n').is_empty()),
+								)) =>
 					{
 						fields += 1;
-						if matches!(kind, Kind::Text | Kind::File | Kind::Password) {
-							candidate = Some(i + 1);
-						}
-					}
-				},
-				"select" => select_end = el.children.end,
-				"option" if i < end && i < select_end => fields += 1,
-				"textarea"
-					if i < end
-						&& (dimension(el, "rows", 4, MAX_ROWS) != 0
-							|| selected_nodes(nodes, &selection.dropped, el.children.clone()).any(
-								|(_, n)| matches!(n, Node::Text(s) if !s.trim_matches('\n').is_empty()),
-							)) =>
-				{
-					fields += 1;
-				},
-				_ => {},
-			}
-		}
+					},
+					_ => {},
+				}
+			});
 		if fields == 1
 			&& let Some(field) = candidate
 		{
@@ -169,12 +177,12 @@ fn reduce_blanks(s: &str) -> Cow<'_, str> {
 		return Cow::Borrowed(s);
 	}
 	let mut result = String::with_capacity(s.len());
-	for word in s.split_ascii_whitespace() {
+	s.split_ascii_whitespace().for_each(|word| {
 		if !result.is_empty() {
 			result.push(' ');
 		}
 		result.push_str(word);
-	}
+	});
 	Cow::Owned(result)
 }
 
@@ -201,16 +209,17 @@ fn put(layout: &mut Layout, c: char) {
 fn field(layout: &mut Layout, value: &str, size: usize, fill: char) {
 	layout.flush_space();
 	let mut count = 0;
-	for (byte, c) in value.char_indices() {
+	let _ = value.char_indices().try_for_each(|(byte, c)| {
 		if byte >= size {
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
 		put(layout, c);
 		count += 1;
-	}
-	for _ in count..size {
+		std::ops::ControlFlow::Continue(())
+	});
+	(count..size).for_each(|_| {
 		put(layout, fill);
-	}
+	});
 }
 
 impl Reader<'_> {
@@ -255,9 +264,9 @@ impl Reader<'_> {
 			Kind::Radio | Kind::Checkbox => {
 				let label = self.checked(tag, kind);
 				self.layout.flush_space();
-				for c in label.chars() {
+				label.chars().for_each(|c| {
 					self.layout.push(c);
-				}
+				});
 				self.layout.space = !self.pre;
 			},
 			Kind::Image | Kind::Submit | Kind::Reset => {
@@ -268,9 +277,13 @@ impl Reader<'_> {
 				self.layout.flush_space();
 				if kind == Kind::Image && !use_alt && raw.is_empty() && !src.is_empty() {
 					self.layout.push('[');
-					for c in src.rsplit('/').next().unwrap_or_default().chars() {
-						put(&mut self.layout, c);
-					}
+					src.rsplit('/')
+						.next()
+						.unwrap_or_default()
+						.chars()
+						.for_each(|c| {
+							put(&mut self.layout, c);
+						});
 					self.layout.text("]-Submit");
 				} else {
 					let label: &str = if value.is_empty() {
@@ -282,17 +295,17 @@ impl Reader<'_> {
 					} else {
 						&value
 					};
-					for c in label.chars() {
+					label.chars().for_each(|c| {
 						put(&mut self.layout, c);
-					}
+					});
 				}
 			},
 			Kind::Button => {
 				self.layout.text("[BUTTON Input] (not implemented)");
 				let n = if raw.is_empty() { 5 } else { raw.len() };
-				for _ in 0..n.min(self.layout.columns.saturating_sub(9)) {
+				(0..n.min(self.layout.columns.saturating_sub(9))).for_each(|_| {
 					self.layout.push('_');
-				}
+				});
 			},
 			_ => {
 				let size = input_size(
@@ -334,18 +347,20 @@ impl Reader<'_> {
 			Kind::Image if value.is_empty() => "[IMAGE]-Submit",
 			_ => &value,
 		};
-		for c in label.chars() {
+		label.chars().for_each(|c| {
 			put(&mut self.layout, c);
-		}
+		});
 		if matches!(kind, Kind::Checkbox | Kind::Radio) && value.len() > 3 {
-			for c in String::from_utf8_lossy(&value.as_bytes()[3..]).chars() {
-				put(&mut self.layout, c);
-			}
+			String::from_utf8_lossy(&value.as_bytes()[3..])
+				.chars()
+				.for_each(|c| {
+					put(&mut self.layout, c);
+				});
 		}
 		if !self.pre && kind == Kind::Button && value.is_empty() {
-			for _ in 0..5 {
+			(0..5).for_each(|_| {
 				self.layout.field_space();
-			}
+			});
 		}
 		let fill = match kind {
 			Kind::Text | Kind::Password | Kind::Textarea
@@ -363,9 +378,9 @@ impl Reader<'_> {
 		if !self.pre
 			&& let Some(fill) = fill
 		{
-			for _ in label.len()..20 {
+			(label.len()..20).for_each(|_| {
 				put(&mut self.layout, fill);
-			}
+			});
 		}
 		self.layout.push(')');
 		self.layout.space = !self.pre;
@@ -379,84 +394,94 @@ impl Reader<'_> {
 		let mut first = true;
 		let mut title = String::new();
 		let mut nodes = selected_nodes(self.dom, self.dropped, tag.children.clone()).peekable();
-		while let Some((_, node)) = nodes.next() {
-			let Node::Tag(option) = node else { continue };
-			if option.name() != "option" {
-				continue;
-			}
-			title.clear();
-			// Lynx collects character data until the next OPTION or /SELECT, not
-			// /OPTION.
-			while let Some((_, node)) =
-				nodes.next_if(|(_, node)| !matches!(node, Node::Tag(el) if el.name() == "option"))
-			{
-				if let Node::Text(s) = node {
-					title.push_str(s);
+		omp_continuum::unfold(|| match nodes.next() {
+			Some((_, node)) => {
+				let Node::Tag(option) = node else { return None };
+				if option.name() != "option" {
+					return None;
 				}
-			}
-			if multiple {
-				self.layout.boundary(0);
-				self.layout.text(if flag(option, "selected") {
-					"[X]"
-				} else {
-					"[ ]"
+				title.clear();
+				// Lynx collects character data until the next OPTION or /SELECT,
+				// not /OPTION.
+				omp_continuum::unfold(|| {
+					match nodes
+						.next_if(|(_, node)| !matches!(node, Node::Tag(el) if el.name() == "option"))
+					{
+						Some((_, node)) => {
+							if let Node::Text(s) = node {
+								title.push_str(s);
+							}
+							None
+						},
+						_ => Some(()),
+					}
 				});
-				let title = title.trim_matches(|c: char| c.is_ascii_whitespace());
-				if !title.is_empty() {
-					self.layout.push(' ');
-				}
-				for c in title.chars() {
-					match c {
+				if multiple {
+					self.layout.boundary(0);
+					self.layout.text(if flag(option, "selected") {
+						"[X]"
+					} else {
+						"[ ]"
+					});
+					let title = title.trim_matches(|c: char| c.is_ascii_whitespace());
+					if !title.is_empty() {
+						self.layout.push(' ');
+					}
+					title.chars().for_each(|c| match c {
 						'\n' | '\r' => self.layout.literal_newline(),
 						'\t' => {
-							for _ in 0..8 - (self.layout.style.left + self.layout.length) % 8 {
+							(0..8 - (self.layout.style.left + self.layout.length) % 8).for_each(|_| {
 								self.layout.push(' ');
-							}
+							});
 						},
 						'\u{a0}' => self.layout.push(' '),
 						c => self.layout.push(c),
-					}
-				}
-			} else {
-				let folded = reduce_blanks(&title);
-				let select = first || flag(option, "selected");
-				if select {
-					chosen.clear();
-				}
-				let mut width = 0;
-				for c in folded.chars().filter(|&c| c != '\u{ad}') {
-					let c = if c == '\u{a0}' { ' ' } else { c };
-					width += c.len_utf8();
+					});
+				} else {
+					let folded = reduce_blanks(&title);
+					let select = first || flag(option, "selected");
 					if select {
-						chosen.push(c);
+						chosen.clear();
 					}
+					let mut width = 0;
+					folded.chars().filter(|&c| c != '\u{ad}').for_each(|c| {
+						let c = if c == '\u{a0}' { ' ' } else { c };
+						width += c.len_utf8();
+						if select {
+							chosen.push(c);
+						}
+					});
+					widest = widest.max(width);
 				}
-				widest = widest.max(width);
-			}
-			first = false;
-		}
+				first = false;
+				None
+			},
+			_ => Some(()),
+		});
 		if multiple {
 			self.layout.boundary(0);
 		} else if !first {
 			self.layout.text("[");
-			for c in chosen.chars() {
+			chosen.chars().for_each(|c| {
 				put(&mut self.layout, c);
-			}
+			});
 			let padding = widest - chosen.len();
-			for _ in 0..padding {
+			(0..padding).for_each(|_| {
 				self.layout.push('_');
-			}
+			});
 			// The popup backing label is UTF-8 followed by dots. The byte-oriented
 			// dump consumes just one backing byte per decoded value/filler cell.
 			let used = chosen.chars().count() + padding;
 			if used < chosen.len() {
-				for c in String::from_utf8_lossy(&chosen.as_bytes()[used..]).chars() {
-					put(&mut self.layout, c);
-				}
+				String::from_utf8_lossy(&chosen.as_bytes()[used..])
+					.chars()
+					.for_each(|c| {
+						put(&mut self.layout, c);
+					});
 			}
-			for _ in used.max(chosen.len())..widest {
+			(used.max(chosen.len())..widest).for_each(|_| {
 				self.layout.push('.');
-			}
+			});
 			self.layout.push(']');
 		}
 	}
@@ -485,19 +510,19 @@ impl Reader<'_> {
 				Some(std::mem::take(&mut rest))
 			}
 		});
-		for _ in 0..rows {
+		(0..rows).for_each(|_| {
 			field(&mut self.layout, lines.next().unwrap_or_default(), size, '_');
 			self.layout.boundary(0);
-		}
+		});
 		// Pre-filled lines beyond ROWS get their own fields, including blank
 		// lines.
-		for line in lines {
+		IntoIterator::into_iter(lines).for_each(|line| {
 			field(&mut self.layout, line, size.min(cols), '_');
-			for _ in size..cols {
+			(size..cols).for_each(|_| {
 				self.layout.push('_');
-			}
+			});
 			self.layout.boundary(0);
-		}
+		});
 	}
 }
 

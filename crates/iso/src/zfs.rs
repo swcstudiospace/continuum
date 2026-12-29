@@ -187,18 +187,23 @@ mod imp {
 		let wanted = normalize_path(path);
 		let output = run_zfs_output(["list", "-H", "-o", "name,mountpoint", "-t", "filesystem"])?;
 		let stdout = String::from_utf8_lossy(&output.stdout);
-		for line in stdout.lines() {
+		if let std::ops::ControlFlow::Break(value) = stdout.lines().try_for_each(|line| {
 			let mut fields = line.splitn(2, '\t');
-			let Some(name) = fields.next() else { continue };
+			let Some(name) = fields.next() else {
+				return std::ops::ControlFlow::Continue(());
+			};
 			let Some(mountpoint) = fields.next() else {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			};
 			if mountpoint == "-" || mountpoint == "none" || mountpoint == "legacy" {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
 			if normalize_path(Path::new(mountpoint)) == wanted {
-				return Ok(Some(name.to_owned()));
+				return std::ops::ControlFlow::Break(Ok(Some(name.to_owned())));
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 		Ok(None)
 	}
@@ -313,10 +318,10 @@ mod imp {
 
 	fn fnv1a64(bytes: &[u8], seed: u64) -> u64 {
 		let mut hash = seed;
-		for byte in bytes {
+		IntoIterator::into_iter(bytes).for_each(|byte| {
 			hash ^= u64::from(*byte);
 			hash = hash.wrapping_mul(0x100000001b3);
-		}
+		});
 		hash
 	}
 

@@ -115,7 +115,10 @@ fn strip_path_noise(value: &str) -> String {
 fn header_parts(input: &str) -> Vec<(String, usize, usize)> {
 	let mut headers = Vec::new();
 	let mut search = input;
-	while !search.is_empty() {
+	omp_continuum::unfold(|| {
+		if search.is_empty() {
+			return Some(());
+		}
 		let row = search.trim_start();
 		let (line, next) = row.split_once('\n').unwrap_or((row, ""));
 		let Some((inner, _)) = line
@@ -126,7 +129,7 @@ fn header_parts(input: &str) -> Vec<(String, usize, usize)> {
 			})
 		else {
 			search = next;
-			continue;
+			return None;
 		};
 		let start = input.len() - search.len();
 		let tail = &row[line.len()..];
@@ -152,7 +155,8 @@ fn header_parts(input: &str) -> Vec<(String, usize, usize)> {
 		} else {
 			&input[end + 1..]
 		};
-	}
+		None
+	});
 	headers
 }
 
@@ -160,24 +164,27 @@ fn inspect_input(input: &str) -> Inspection {
 	let headers = header_parts(input);
 	let paths = headers.iter().map(|(path, ..)| path.clone()).collect();
 	let mut entries = Vec::<(String, String)>::new();
-	for (index, (path, _, body_start)) in headers.iter().enumerate() {
-		let body_end = headers
-			.get(index + 1)
-			.map_or(input.len(), |(_, start, _)| *start);
-		let digest = super::added_lines(input[*body_start..body_end].lines()).unwrap_or_default();
-		if digest.is_empty() {
-			continue;
-		}
-		if let Some((_, existing)) = entries.iter_mut().find(|(candidate, _)| candidate == path) {
-			existing.push('\n');
-			existing.push_str(&digest);
-		} else {
-			entries.push((path.clone(), digest));
-		}
-	}
+	headers
+		.iter()
+		.enumerate()
+		.for_each(|(index, (path, _, body_start))| {
+			let body_end = headers
+				.get(index + 1)
+				.map_or(input.len(), |(_, start, _)| *start);
+			let digest = super::added_lines(input[*body_start..body_end].lines()).unwrap_or_default();
+			if digest.is_empty() {
+				return;
+			}
+			if let Some((_, existing)) = entries.iter_mut().find(|(candidate, _)| candidate == path) {
+				existing.push('\n');
+				existing.push_str(&digest);
+			} else {
+				entries.push((path.clone(), digest));
+			}
+		});
 	let mut file_ops = Vec::new();
 	if let Ok(patch) = Patch::parse(input, &SplitOptions { cwd: None, path: None }) {
-		for section in patch.sections {
+		IntoIterator::into_iter(patch.sections).for_each(|section| {
 			if let Ok(Some(op)) = section.file_op() {
 				match op {
 					FileOp::Rem => file_ops.push(FileOpIntent::Delete { path: section.path.clone() }),
@@ -185,7 +192,7 @@ fn inspect_input(input: &str) -> Inspection {
 						.push(FileOpIntent::Move { from: section.path.clone(), to: dest.clone() }),
 				}
 			}
-		}
+		});
 	}
 	Inspection { paths, entries, file_ops }
 }

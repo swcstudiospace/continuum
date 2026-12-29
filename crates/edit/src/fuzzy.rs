@@ -140,16 +140,16 @@ fn collect_indexed_matches(
 	if start > end_inclusive {
 		return matches;
 	}
-	for index in start..=end_inclusive {
+	(start..=end_inclusive).for_each(|index| {
 		if !predicate(index) {
-			continue;
+			return;
 		}
 		matches.first_match.get_or_insert(index);
 		matches.match_count += 1;
 		if matches.match_indices.len() < MAX_RECORDED_MATCHES {
 			matches.match_indices.push(index);
 		}
-	}
+	});
 	matches
 }
 
@@ -209,15 +209,23 @@ fn levenshtein_slices<T: PartialEq>(a: &[T], b: &[T]) -> usize {
 	}
 	let mut start = 0;
 	let shared_limit = a.len().min(b.len());
-	while start < shared_limit && a[start] == b[start] {
+	omp_continuum::unfold(|| {
+		if !(start < shared_limit && a[start] == b[start]) {
+			return Some(());
+		}
 		start += 1;
-	}
+		None
+	});
 	let mut a_end = a.len();
 	let mut b_end = b.len();
-	while a_end > start && b_end > start && a[a_end - 1] == b[b_end - 1] {
+	omp_continuum::unfold(|| {
+		if !(a_end > start && b_end > start && a[a_end - 1] == b[b_end - 1]) {
+			return Some(());
+		}
 		a_end -= 1;
 		b_end -= 1;
-	}
+		None
+	});
 	let mut longer = &a[start..a_end];
 	let mut shorter = &b[start..b_end];
 	if longer.is_empty() {
@@ -231,10 +239,10 @@ fn levenshtein_slices<T: PartialEq>(a: &[T], b: &[T]) -> usize {
 	}
 
 	let mut row: Vec<usize> = (0..=shorter.len()).collect();
-	for (line, a_elem) in longer.iter().enumerate() {
+	longer.iter().enumerate().for_each(|(line, a_elem)| {
 		let mut diagonal = row[0];
 		row[0] = line + 1;
-		for (column, b_elem) in shorter.iter().enumerate() {
+		shorter.iter().enumerate().for_each(|(column, b_elem)| {
 			let cell = column + 1;
 			let above = row[cell];
 			row[cell] = if a_elem == b_elem {
@@ -243,8 +251,8 @@ fn levenshtein_slices<T: PartialEq>(a: &[T], b: &[T]) -> usize {
 				(above + 1).min(row[cell - 1] + 1).min(diagonal + 1)
 			};
 			diagonal = above;
-		}
-	}
+		});
+	});
 	row[shorter.len()]
 }
 
@@ -310,7 +318,7 @@ pub fn levenshtein_within(a: &[char], b: &[char], max: usize) -> Option<usize> {
 	let over = max + 1;
 	let mut previous: Vec<usize> = (0..=columns).map(|column| column.min(over)).collect();
 	let mut current = vec![over; columns + 1];
-	for row in 1..=rows {
+	if let std::ops::ControlFlow::Break(value) = (1..=rows).try_for_each(|row| {
 		let low = row.saturating_sub(max).max(1);
 		let high = (row + max).min(columns);
 		current[0] = row.min(over);
@@ -319,7 +327,7 @@ pub fn levenshtein_within(a: &[char], b: &[char], max: usize) -> Option<usize> {
 		}
 		let mut row_min = current[0];
 		let character = longer[row - 1];
-		for column in low..=high {
+		(low..=high).for_each(|column| {
 			let substitute = previous[column - 1] + usize::from(character != shorter[column - 1]);
 			let value = substitute
 				.min(previous[column] + 1)
@@ -327,14 +335,17 @@ pub fn levenshtein_within(a: &[char], b: &[char], max: usize) -> Option<usize> {
 				.min(over);
 			current[column] = value;
 			row_min = row_min.min(value);
-		}
+		});
 		if high < columns {
 			current[high + 1] = over;
 		}
 		if row_min > max {
-			return None;
+			return std::ops::ControlFlow::Break(None);
 		}
 		std::mem::swap(&mut previous, &mut current);
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	let distance = previous[columns];
 	(distance <= max).then_some(distance)
@@ -362,14 +373,14 @@ impl PatternDistance {
 		let words = len.div_ceil(64).max(1);
 		let mut ascii = vec![0; 128 * words];
 		let mut other: HashMap<char, Vec<u64>> = HashMap::new();
-		for (row, &character) in pattern.iter().enumerate() {
+		pattern.iter().enumerate().for_each(|(row, &character)| {
 			let (word, bit) = (row / 64, 1u64 << (row % 64));
 			if character.is_ascii() {
 				ascii[character as usize * words + word] |= bit;
 			} else {
 				other.entry(character).or_insert_with(|| vec![0; words])[word] |= bit;
 			}
-		}
+		});
 		let last_bit = 1u64 << (len.saturating_sub(1) % 64);
 		Self { len, words, ascii, other, zeros: vec![0; words], last_bit }
 	}
@@ -384,7 +395,7 @@ impl PatternDistance {
 		let mut positive = vec![!0u64; words];
 		let mut negative = vec![0u64; words];
 		let mut score = self.len;
-		for &character in text {
+		IntoIterator::into_iter(text).for_each(|&character| {
 			let masks = if character.is_ascii() {
 				&self.ascii[character as usize * words..][..words]
 			} else {
@@ -395,7 +406,7 @@ impl PatternDistance {
 			};
 			// Global distance: the top row grows by one per text character.
 			let (mut carry_positive, mut carry_negative) = (true, false);
-			for word in 0..words {
+			(0..words).for_each(|word| {
 				let (vertical_positive, vertical_negative) = (positive[word], negative[word]);
 				let mut equal = masks[word];
 				let vertical = equal | vertical_negative;
@@ -419,13 +430,13 @@ impl PatternDistance {
 				positive[word] = horizontal_negative | !(vertical | horizontal_positive);
 				negative[word] = horizontal_positive & vertical;
 				(carry_positive, carry_negative) = (out_positive, out_negative);
-			}
+			});
 			if carry_positive {
 				score += 1;
 			} else if carry_negative {
 				score -= 1;
 			}
-		}
+		});
 		score
 	}
 }
@@ -499,13 +510,14 @@ fn find_exact_match_outcome(
 			}
 		};
 		if content.len() < 64 {
-			for (index, _) in content.match_indices(target) {
+			IntoIterator::into_iter(content.match_indices(target)).for_each(|(index, _)| {
 				record(index);
-			}
+			});
 		} else {
-			for index in xutf::find_iter::<Utf8>(content.as_bytes(), target.as_bytes()) {
-				record(index);
-			}
+			IntoIterator::into_iter(xutf::find_iter::<Utf8>(content.as_bytes(), target.as_bytes()))
+				.for_each(|index| {
+					record(index);
+				});
 		}
 	}
 	let first_index = first_index?;
@@ -513,11 +525,11 @@ fn find_exact_match_outcome(
 		let content_lines: Vec<&str> = content.split('\n').collect();
 		let mut occurrence_lines = Vec::with_capacity(recorded_indices.len());
 		let mut occurrence_previews = Vec::with_capacity(recorded_indices.len());
-		for index in recorded_indices {
+		IntoIterator::into_iter(recorded_indices).for_each(|index| {
 			let line_number = UnitSet::new(b"\n").count::<Utf8>(&content.as_bytes()[..index]) + 1;
 			occurrence_lines.push(line_number as u32);
 			occurrence_previews.push(format_preview_window(&content_lines, line_number - 1));
-		}
+		});
 		return Some(MatchOutcome {
 			occurrences: Some(occurrences),
 			occurrence_lines: Some(occurrence_lines),
@@ -590,10 +602,10 @@ fn normalize_lines(lines: &[&str], include_depth: bool) -> Vec<String> {
 fn line_offsets(lines: &[&str]) -> Vec<usize> {
 	let mut offsets = Vec::with_capacity(lines.len());
 	let mut offset = 0;
-	for (index, line) in lines.iter().enumerate() {
+	lines.iter().enumerate().for_each(|(index, line)| {
 		offsets.push(offset);
 		offset += line.len() + usize::from(index + 1 < lines.len());
-	}
+	});
 	offsets
 }
 
@@ -617,12 +629,12 @@ fn best_fuzzy_match_core(
 	let mut best_score = -1.0;
 	let mut second_best_score = -1.0;
 	let mut above_threshold_count = 0;
-	for start in 0..=content_lines.len() - target_lines.len() {
+	(0..=content_lines.len() - target_lines.len()).for_each(|start| {
 		let start_index = offsets[start];
 		let end_line = start + target_lines.len() - 1;
 		let end_index = (offsets[end_line] + content_lines[end_line].len()).max(start_index + 1);
 		if overlaps_excluded(start_index, end_index, excluded_ranges) {
-			continue;
+			return;
 		}
 		let window = &content_lines[start..start + target_lines.len()];
 		let window_normalized = normalize_lines(window, include_depth);
@@ -647,7 +659,7 @@ fn best_fuzzy_match_core(
 		} else if score > second_best_score {
 			second_best_score = score;
 		}
-	}
+	});
 	BestFuzzyMatch { best, above_threshold_count, second_best_score }
 }
 
@@ -757,30 +769,34 @@ fn matches_at<T>(
 fn fuzzy_score_at(lines: &[String], pattern: &[String], index: usize, min_score: f64) -> f64 {
 	let count = pattern.len();
 	let mut total = 0.0;
-	for (offset, pat) in pattern.iter().enumerate() {
-		let line = &lines[index + offset];
-		if line == pat {
-			total += 1.0;
-			continue;
-		}
-		let remaining = count - offset - 1;
-		let line_len = line.chars().count();
-		let pat_len = pat.chars().count();
-		let max_len = line_len.max(pat_len);
-		let upper_bound = if max_len == 0 {
-			1.0
-		} else {
-			1.0 - line_len.abs_diff(pat_len) as f64 / max_len as f64
-		};
-		if (total + upper_bound + remaining as f64) / (count as f64) < min_score {
-			return total / count as f64;
-		}
-		if upper_bound > 0.0 {
-			total += similarity(line, pat);
-		}
-		if (total + remaining as f64) / (count as f64) < min_score {
-			return total / count as f64;
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		pattern.iter().enumerate().try_for_each(|(offset, pat)| {
+			let line = &lines[index + offset];
+			if line == pat {
+				total += 1.0;
+				return std::ops::ControlFlow::Continue(());
+			}
+			let remaining = count - offset - 1;
+			let line_len = line.chars().count();
+			let pat_len = pat.chars().count();
+			let max_len = line_len.max(pat_len);
+			let upper_bound = if max_len == 0 {
+				1.0
+			} else {
+				1.0 - line_len.abs_diff(pat_len) as f64 / max_len as f64
+			};
+			if (total + upper_bound + remaining as f64) / (count as f64) < min_score {
+				return std::ops::ControlFlow::Break(total / count as f64);
+			}
+			if upper_bound > 0.0 {
+				total += similarity(line, pat);
+			}
+			if (total + remaining as f64) / (count as f64) < min_score {
+				return std::ops::ControlFlow::Break(total / count as f64);
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	total / count as f64
 }
@@ -947,7 +963,7 @@ pub fn seek_sequence(
 		if from > to {
 			return;
 		}
-		for index in from..=to {
+		(from..=to).for_each(|index| {
 			let score = fuzzy_score_at(&lines_normalized, &pattern_normalized, index, fuzzy_bail);
 			if score >= SEQUENCE_FUZZY_THRESHOLD {
 				fuzzy_matches.first_match.get_or_insert(index);
@@ -963,7 +979,7 @@ pub fn seek_sequence(
 			} else if score > second_best_score {
 				second_best_score = score;
 			}
-		}
+		});
 	};
 	score_range(search_start, max_start);
 	if eof && search_start > start {
@@ -1038,22 +1054,22 @@ pub fn find_closest_sequence_match(
 	let mut best_index = None;
 	let mut best_score = 0.0;
 	if search_start <= max_start {
-		for index in search_start..=max_start {
+		(search_start..=max_start).for_each(|index| {
 			let score = fuzzy_score_at(&lines_normalized, &pattern_normalized, index, best_score);
 			if score > best_score {
 				best_score = score;
 				best_index = Some(index);
 			}
-		}
+		});
 	}
 	if eof && search_start > start {
-		for index in start..search_start {
+		(start..search_start).for_each(|index| {
 			let score = fuzzy_score_at(&lines_normalized, &pattern_normalized, index, best_score);
 			if score > best_score {
 				best_score = score;
 				best_index = Some(index);
 			}
-		}
+		});
 	}
 	(best_index, best_score, SequenceMatchStrategy::Fuzzy)
 }
@@ -1150,20 +1166,24 @@ pub fn find_context_line(
 	let mut best_index = None;
 	let mut best_score = 0.0;
 	let mut fuzzy_matches = IndexedMatches::default();
-	for (index, &line) in lines.iter().enumerate().skip(start_from) {
-		let score = similarity(&normalize_for_fuzzy(line), &context_normalized);
-		if score >= CONTEXT_FUZZY_THRESHOLD {
-			fuzzy_matches.first_match.get_or_insert(index);
-			fuzzy_matches.match_count += 1;
-			if fuzzy_matches.match_indices.len() < MAX_RECORDED_MATCHES {
-				fuzzy_matches.match_indices.push(index);
+	lines
+		.iter()
+		.enumerate()
+		.skip(start_from)
+		.for_each(|(index, &line)| {
+			let score = similarity(&normalize_for_fuzzy(line), &context_normalized);
+			if score >= CONTEXT_FUZZY_THRESHOLD {
+				fuzzy_matches.first_match.get_or_insert(index);
+				fuzzy_matches.match_count += 1;
+				if fuzzy_matches.match_indices.len() < MAX_RECORDED_MATCHES {
+					fuzzy_matches.match_indices.push(index);
+				}
 			}
-		}
-		if score > best_score {
-			best_score = score;
-			best_index = Some(index);
-		}
-	}
+			if score > best_score {
+				best_score = score;
+				best_index = Some(index);
+			}
+		});
 	if let Some(index) = best_index.filter(|_| best_score >= CONTEXT_FUZZY_THRESHOLD) {
 		return ContextLineResult {
 			index:         Some(index),
@@ -1188,12 +1208,16 @@ pub fn find_context_line(
 }
 
 fn first_different_line<'a>(old_lines: &'a [&str], new_lines: &'a [&str]) -> (&'a str, &'a str) {
-	for index in 0..old_lines.len().max(new_lines.len()) {
-		let old = old_lines.get(index).copied().unwrap_or("");
-		let new = new_lines.get(index).copied().unwrap_or("");
-		if old != new {
-			return (old, new);
-		}
+	if let std::ops::ControlFlow::Break(value) = (0..old_lines.len().max(new_lines.len()))
+		.try_for_each(|index| {
+			let old = old_lines.get(index).copied().unwrap_or("");
+			let new = new_lines.get(index).copied().unwrap_or("");
+			if old != new {
+				return std::ops::ControlFlow::Break((old, new));
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	(old_lines.first().copied().unwrap_or(""), new_lines.first().copied().unwrap_or(""))
 }
@@ -1318,7 +1342,7 @@ pub fn replace_text(
 			}));
 		}
 		let mut replacements: Vec<Replacement> = Vec::new();
-		loop {
+		match omp_continuum::unfold(|| {
 			let excluded: Vec<ExcludedRange> = replacements
 				.iter()
 				.map(|replacement| ExcludedRange {
@@ -1351,30 +1375,34 @@ pub fn replace_text(
 			});
 			let (Some(matched), Some(adjusted)) = (matched, adjusted) else {
 				if replacements.is_empty() {
-					return Ok(ReplaceOutcome::Missed(outcome));
+					return Some(std::ops::ControlFlow::Break(Ok(ReplaceOutcome::Missed(outcome))));
 				}
-				break;
+				return Some(std::ops::ControlFlow::Continue(()));
 			};
 			if adjusted == matched.actual_text {
 				if replacements.is_empty() {
-					return Ok(ReplaceOutcome::Missed(outcome));
+					return Some(std::ops::ControlFlow::Break(Ok(ReplaceOutcome::Missed(outcome))));
 				}
-				break;
+				return Some(std::ops::ControlFlow::Continue(()));
 			}
 			replacements.push(Replacement {
 				start: matched.start_index,
 				end:   matched.start_index + matched.actual_text.len().max(1),
 				text:  adjusted,
 			});
+			None
+		}) {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return value,
 		}
 		replacements.sort_by_key(|replacement| replacement.start);
 		let mut output = String::with_capacity(normalized_content.len());
 		let mut source_index = 0;
-		for replacement in &replacements {
+		IntoIterator::into_iter(&replacements).for_each(|replacement| {
 			output.push_str(&normalized_content[source_index..replacement.start]);
 			output.push_str(&replacement.text);
 			source_index = replacement.end;
-		}
+		});
 		// Like JavaScript's substring, clamp the synthetic EOF byte only when
 		// copying text, not when excluding the match.
 		output.push_str(&normalized_content[source_index.min(normalized_content.len())..]);

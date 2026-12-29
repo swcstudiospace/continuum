@@ -287,13 +287,13 @@ impl Session {
 		});
 		let policy = &self.config.policy;
 		let mut targets: Vec<String> = Vec::new();
-		for authored in inspection.paths.iter().chain(moves) {
+		inspection.paths.iter().chain(moves).for_each(|authored| {
 			if let Some(url) = policy.url_target(authored)
 				&& !targets.iter().any(|known| *known == url)
 			{
 				targets.push(url.into_owned());
 			}
-		}
+		});
 		targets
 	}
 
@@ -315,11 +315,11 @@ impl Session {
 			.engine
 			.preview(&snapshot, streaming, &mut self.files, &self.store);
 		if streaming {
-			for file in &mut files {
+			IntoIterator::into_iter(&mut files).for_each(|file| {
 				if let Some(diff) = file.diff.take() {
 					file.diff = Some(strip_trailing_unbalanced_removal(&diff).into_owned());
 				}
-			}
+			});
 		} else {
 			self.final_pass_done = true;
 		}
@@ -352,22 +352,28 @@ impl Session {
 			return Err(EditError::parse("Edit arguments were incomplete"));
 		}
 		let staged = self.engine.stage(&snapshot, &mut self.files, &self.store)?;
-		for file in &staged {
+		IntoIterator::into_iter(&staged).try_for_each(|file| -> EditResult<()> {
 			self.files.enforce_write(
 				&file.display,
 				file.op,
 				file.move_to.as_ref().map(|m| m.display.as_str()),
 			)?;
-		}
+			Ok(())
+		})?;
 
 		let last_write = staged.iter().rposition(|file| file.op != FileOp::Noop);
-		let mut files = Vec::with_capacity(staged.len());
-		for (index, mut file) in staged.into_iter().enumerate() {
+		let capacity = staged.len();
+		let request = &request;
+		let state = (staged.into_iter().enumerate(), &mut self.store, Vec::with_capacity(capacity));
+		let files = omp_continuum::drive(state, |(mut pending, store, mut files)| async move {
+			let Some((index, mut file)) = pending.next() else {
+				return std::ops::ControlFlow::Break(Ok::<_, EditError>(files));
+			};
 			let canonical = file.location.canonical_key();
 			let response = if file.op == FileOp::Noop {
 				WriteResponse::default()
 			} else {
-				writer
+				let written = writer
 					.write(WriteRequest {
 						absolute:     file.location.writer_path(),
 						display:      file.display.clone(),
@@ -377,7 +383,11 @@ impl Session {
 						flush_lsp:    request.lsp_flush && last_write == Some(index),
 						lsp_batch_id: request.lsp_batch_id.clone(),
 					})
-					.await?
+					.await;
+				match written {
+					Ok(response) => response,
+					Err(error) => return std::ops::ControlFlow::Break(Err(error)),
+				}
 			};
 
 			let mut tag: Option<String> = None;
@@ -385,10 +395,10 @@ impl Session {
 			// (the store carries still-valid prior provenance): the store key.
 			let mut provenance: Option<Location> = None;
 			match file.op {
-				FileOp::Delete => self.store.invalidate(&canonical),
+				FileOp::Delete => store.invalidate(&canonical),
 				FileOp::Noop => {
 					if file.record_snapshot {
-						tag = Some(self.store.record(&canonical, &file.after, None));
+						tag = Some(store.record(&canonical, &file.after, None));
 					}
 				},
 				FileOp::Create | FileOp::Update => {
@@ -397,7 +407,7 @@ impl Session {
 						&& file.op == FileOp::Update
 						&& file.header == HeaderKind::HashlineTag;
 					if let Some(dest) = &dest_canonical {
-						self.store.relocate(&canonical, dest);
+						store.relocate(&canonical, dest);
 					}
 					if file.record_snapshot {
 						let recorded = recorded_view(&file, &response.written);
@@ -421,19 +431,19 @@ impl Session {
 						}
 						let key = dest_canonical.unwrap_or_else(|| canonical.clone());
 						tag = Some(if track_provenance {
-							self.store.record_edit(&key, &file.before, &file.after)
+							store.record_edit(&key, &file.before, &file.after)
 						} else {
-							self.store.record(&key, &file.after, None)
+							store.record(&key, &file.after, None)
 						});
 						if track_provenance {
 							provenance = Some(key);
 						}
 					}
-					self.store.reset_noop(&canonical);
+					store.reset_noop(&canonical);
 				},
 			}
 			if let Some(clipboard) = file.clipboard_after.take() {
-				self.store.commit_clipboard(&clipboard);
+				store.commit_clipboard(&clipboard);
 			}
 
 			let header_path = file
@@ -451,9 +461,7 @@ impl Session {
 			if let Some(key) = provenance {
 				let seen_lines = seen_lines_from_body(&text);
 				if !seen_lines.is_empty() {
-					self
-						.store
-						.record_seen_lines_for_content(&key, &file.after, seen_lines);
+					store.record_seen_lines_for_content(&key, &file.after, seen_lines);
 				}
 			}
 			let parse_regressed = file.op != FileOp::Delete
@@ -490,7 +498,9 @@ impl Session {
 				parse_regressed,
 				rejection: file.rejection.clone(),
 			});
-		}
+			std::ops::ControlFlow::Continue((pending, store, files))
+		})
+		.await?;
 
 		let text = files
 			.iter()

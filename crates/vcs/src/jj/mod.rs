@@ -24,15 +24,16 @@ impl JjWorkspace {
 	pub fn discover(dir: &Path) -> Result<Option<Self>> {
 		let start = std::path::absolute(dir)?;
 		let mut current = start.as_path();
-		loop {
+		omp_continuum::unfold(|| {
 			if let Some(repo_dir) = resolve_repo_dir(current) {
-				return Ok(Some(Self { root: current.to_owned(), repo_dir }));
+				return Some(Ok(Some(Self { root: current.to_owned(), repo_dir })));
 			}
 			match current.parent() {
 				Some(parent) => current = parent,
-				None => return Ok(None),
+				None => return Some(Ok(None)),
 			}
-		}
+			None
+		})
 	}
 
 	/// Like [`JjWorkspace::discover`], but errors with [`Error::NotARepository`]

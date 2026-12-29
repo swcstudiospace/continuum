@@ -157,28 +157,28 @@ fn render(entry: &Value, latest: &[Value], downloads: Option<u64>) -> String {
 		.any(|group| !arr_of(group, "dependencies").is_empty())
 	{
 		md.push_str("\n## Dependencies\n\n");
-		for group in groups {
+		IntoIterator::into_iter(groups).for_each(|group| {
 			let dependencies = arr_of(group, "dependencies");
 			if dependencies.is_empty() {
-				continue;
+				return;
 			}
 			let _ =
 				write!(md, "### {}\n\n", str_of(group, "targetFramework").unwrap_or("All Frameworks"));
-			for dependency in dependencies {
+			IntoIterator::into_iter(dependencies).for_each(|dependency| {
 				let _ = writeln!(
 					md,
 					"- {} ({})",
 					str_of(dependency, "id").unwrap_or_default(),
 					str_of(dependency, "range").unwrap_or_default()
 				);
-			}
+			});
 			md.push('\n');
-		}
+		});
 	}
 
 	if latest.len() > 1 {
 		md.push_str("## Recent Versions\n\n");
-		for item in latest.iter().rev().take(5) {
+		latest.iter().rev().take(5).for_each(|item| {
 			let entry = item.get("catalogEntry");
 			let version = entry
 				.and_then(|entry| str_of(entry, "version"))
@@ -188,7 +188,7 @@ fn render(entry: &Value, latest: &[Value], downloads: Option<u64>) -> String {
 				.and_then(iso_date)
 				.unwrap_or("unknown");
 			let _ = writeln!(md, "- **{version}** ({published})");
-		}
+		});
 	}
 	md
 }

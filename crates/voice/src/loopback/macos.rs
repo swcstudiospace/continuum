@@ -45,25 +45,25 @@ pub(super) fn capture(path: &Path, c: &mut Capture<'_>) -> VoiceResult<()> {
 	let mut stdin = helper.0.stdin.take();
 	let mut drain_by = None;
 	let mut buffer = [0u8; 8192];
-	loop {
+	return omp_continuum::try_unfold(|| -> VoiceResult<std::ops::ControlFlow<_>> {
 		let live = c.active()?;
 		if !live {
 			if c.wav.len() >= c.limit {
-				return Ok(());
+				return Ok(std::ops::ControlFlow::Break(Ok(())));
 			}
 			let by = *drain_by.get_or_insert_with(|| {
 				drop(stdin.take());
 				Instant::now() + DRAIN
 			});
 			if Instant::now() >= by {
-				return Ok(());
+				return Ok(std::ops::ControlFlow::Break(Ok(())));
 			}
 		}
 		match reader.read(&mut buffer) {
 			Ok(0) => {
 				let status = helper.0.wait().map_err(|e| e.to_string())?;
 				if status.success() {
-					return Ok(());
+					return Ok(std::ops::ControlFlow::Break(Ok(())));
 				}
 				let reason = match status.code() {
 					Some(77) => "Screen Recording permission is missing; system output was not captured",
@@ -71,13 +71,18 @@ pub(super) fn capture(path: &Path, c: &mut Capture<'_>) -> VoiceResult<()> {
 					Some(65) => "ScreenCaptureKit returned an unsupported audio format",
 					_ => "ScreenCaptureKit audio stream failed or was interrupted",
 				};
-				return Err(reason.into());
+				return Ok(std::ops::ControlFlow::Break(Err(reason.into())));
 			},
 			Ok(n) => c.push(&buffer[..n]),
 			Err(e) if e.kind() == ErrorKind::WouldBlock && live => c.pause(),
 			Err(e) if e.kind() == ErrorKind::WouldBlock => std::thread::sleep(POLL),
 			Err(e) if e.kind() == ErrorKind::Interrupted => {},
-			Err(e) => return Err(format!("ScreenCaptureKit audio pipe failed: {e}")),
+			Err(e) => {
+				return Ok(std::ops::ControlFlow::Break(Err(format!(
+					"ScreenCaptureKit audio pipe failed: {e}"
+				))));
+			},
 		}
-	}
+		Ok(std::ops::ControlFlow::Continue(()))
+	})?;
 }

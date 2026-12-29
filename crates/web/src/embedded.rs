@@ -129,20 +129,20 @@ fn state_content<'a>(value: &'a Value, parent_title: Option<&'a str>) -> Option<
 fn open_graph(nodes: &[Node], accept: impl Fn(&str) -> bool) -> Option<Content<'_>> {
 	let mut title = None;
 	let mut body = None;
-	for node in nodes {
-		let Node::Tag(tag) = node else { continue };
+	IntoIterator::into_iter(nodes).for_each(|node| {
+		let Node::Tag(tag) = node else { return };
 		if tag.name() != "meta" {
-			continue;
+			return;
 		}
 		let Some(content) = tag.attr("content").map(str::trim).filter(|s| !s.is_empty()) else {
-			continue;
+			return;
 		};
 		match tag.attr("property").or_else(|| tag.attr("name")) {
 			Some("og:title") if title.is_none() => title = Some(content),
 			Some("og:description") if body.is_none() && accept(content) => body = Some(content),
 			_ => {},
 		}
-	}
+	});
 	Some(Content { title, body: body? })
 }
 
@@ -211,9 +211,9 @@ pub fn faq(facts: &Facts) -> Vec<(String, String)> {
 			return;
 		}
 		if let Some(values) = value.as_array() {
-			for value in values {
+			IntoIterator::into_iter(values).for_each(|value| {
 				walk(value, depth - 1, seen, out);
-			}
+			});
 			return;
 		}
 		if is_type(value, "FAQPage") {
@@ -221,9 +221,9 @@ pub fn faq(facts: &Facts) -> Vec<(String, String)> {
 			let questions = questions
 				.and_then(Value::as_array)
 				.map_or_else(|| questions.into_iter().collect::<Vec<_>>(), |all| all.iter().collect());
-			for question in questions {
+			IntoIterator::into_iter(questions).for_each(|question| {
 				let Some(name) = text(question, "name").map(plain_text) else {
-					continue;
+					return;
 				};
 				let answer = question.get("acceptedAnswer").map(|answer| {
 					answer
@@ -235,12 +235,12 @@ pub fn faq(facts: &Facts) -> Vec<(String, String)> {
 					.and_then(|answer| text(answer, "text"))
 					.map(plain_text)
 				else {
-					continue;
+					return;
 				};
 				if !name.is_empty() && !answer.is_empty() && seen.insert(name.clone()) {
 					out.push((name, answer));
 				}
-			}
+			});
 			return;
 		}
 		if let Some(graph) = value.get("@graph") {
@@ -249,16 +249,16 @@ pub fn faq(facts: &Facts) -> Vec<(String, String)> {
 	}
 	let mut seen = HashSet::new();
 	let mut out = Vec::new();
-	for value in &facts.json_ld {
+	IntoIterator::into_iter(&facts.json_ld).for_each(|value| {
 		walk(value, 4, &mut seen, &mut out);
-	}
+	});
 	out
 }
 
 /// Markdown for FAQ entries, questions as headings at `level`.
 pub fn faq_markdown(entries: &[(String, String)], level: usize) -> String {
 	let mut out = String::new();
-	for (question, answer) in entries {
+	IntoIterator::into_iter(entries).for_each(|(question, answer)| {
 		if !out.is_empty() {
 			out.push_str("\n\n");
 		}
@@ -267,7 +267,7 @@ pub fn faq_markdown(entries: &[(String, String)], level: usize) -> String {
 		out.push_str(question);
 		out.push_str("\n\n");
 		out.push_str(answer);
-	}
+	});
 	out
 }
 
@@ -275,22 +275,22 @@ pub fn faq_markdown(entries: &[(String, String)], level: usize) -> String {
 fn plain_text(value: &str) -> String {
 	let mut out = String::new();
 	let mut push = |text: &str| {
-		for word in text.split_whitespace() {
+		text.split_whitespace().for_each(|word| {
 			if !out.is_empty() {
 				out.push(' ');
 			}
 			out.push_str(word);
-		}
+		});
 	};
 	if !value.contains('<') {
 		push(value);
 		return out;
 	}
-	for node in dom::parse(value).unwrap_or_default() {
+	IntoIterator::into_iter(dom::parse(value).unwrap_or_default()).for_each(|node| {
 		if let Node::Text(text) = node {
 			push(&text);
 		}
-	}
+	});
 	out
 }
 

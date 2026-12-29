@@ -48,11 +48,14 @@ fn extract_cik(url: &Url) -> Option<String> {
 	}
 	let path = url.path();
 	let lower = path.to_lowercase();
-	for rest in lower.split("/cik/").skip(1) {
+	if let std::ops::ControlFlow::Break(value) = lower.split("/cik/").skip(1).try_for_each(|rest| {
 		let digits = leading_digits(rest);
 		if !digits.is_empty() {
-			return Some(normalize_cik(digits));
+			return std::ops::ControlFlow::Break(Some(normalize_cik(digits)));
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	if let Some(rest) = lower.split("/submissions/cik").nth(1) {
 		let digits = leading_digits(rest);
@@ -192,7 +195,7 @@ fn filing_table(
 	}
 	let mut md =
 		format!("## {title}\n\n| Date | Form | Description |\n|------|------|-------------|\n");
-	for filing in &filings {
+	IntoIterator::into_iter(&filings).for_each(|filing| {
 		let description = if filing.description.is_empty() {
 			filing.form
 		} else {
@@ -200,7 +203,7 @@ fn filing_table(
 		};
 		let url = filing_url(cik, filing.accession, filing.document);
 		let _ = writeln!(md, "| {} | [{}]({url}) | {description} |", filing.date, filing.form);
-	}
+	});
 	md.push('\n');
 	Some(md)
 }
@@ -219,13 +222,15 @@ fn recent_filings<'a>(company: &'a Value, forms: &[&str], limit: usize) -> Vec<F
 	let documents = arr_of(recent, "primaryDocument");
 	let descriptions = arr_of(recent, "primaryDocDescription");
 	let mut filings = Vec::new();
-	for (index, form) in entries.iter().enumerate() {
-		let Some(form) = form.as_str() else { continue };
+	let _ = entries.iter().enumerate().try_for_each(|(index, form)| {
+		let Some(form) = form.as_str() else {
+			return std::ops::ControlFlow::Continue(());
+		};
 		if !forms.is_empty() && !forms.contains(&form) {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		if filings.len() >= limit {
-			break;
+			return std::ops::ControlFlow::Break(());
 		}
 		filings.push(Filing {
 			date: text_at(dates, index),
@@ -234,7 +239,8 @@ fn recent_filings<'a>(company: &'a Value, forms: &[&str], limit: usize) -> Vec<F
 			document: text_at(documents, index),
 			description: text_at(descriptions, index),
 		});
-	}
+		std::ops::ControlFlow::Continue(())
+	});
 	filings
 }
 

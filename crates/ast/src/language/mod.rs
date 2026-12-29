@@ -95,17 +95,17 @@ macro_rules! impl_lang {
 fn pre_process_pattern(expando: char, query: &str) -> Cow<'_, str> {
 	let mut ret = Vec::with_capacity(query.len());
 	let mut dollar_count = 0;
-	for c in query.chars() {
+	query.chars().for_each(|c| {
 		if c == '$' {
 			dollar_count += 1;
-			continue;
+			return;
 		}
 		let need_replace = matches!(c, 'A'..='Z' | '_') || dollar_count == 3;
 		let sigil = if need_replace { expando } else { '$' };
 		ret.extend(std::iter::repeat_n(sigil, dollar_count));
 		dollar_count = 0;
 		ret.push(c);
-	}
+	});
 	let sigil = if dollar_count == 3 { expando } else { '$' };
 	ret.extend(std::iter::repeat_n(sigil, dollar_count));
 	Cow::Owned(ret.into_iter().collect())
@@ -280,21 +280,21 @@ impl LanguageExt for Html {
 		let lang = root.lang();
 		let mut injections = Vec::new();
 		let matcher = KindMatcher::new("script_element", lang.clone());
-		for script in root.find_all(matcher) {
+		IntoIterator::into_iter(root.find_all(matcher)).for_each(|script| {
 			let injected = find_html_lang(&script).unwrap_or_else(|| "js".into());
 			let content = script.children().find(|c| c.kind() == "raw_text");
 			if let Some(content) = content {
 				injections.push((injected, vec![node_to_range(&content)]));
 			}
-		}
+		});
 		let matcher = KindMatcher::new("style_element", lang.clone());
-		for style in root.find_all(matcher) {
+		IntoIterator::into_iter(root.find_all(matcher)).for_each(|style| {
 			let injected = find_html_lang(&style).unwrap_or_else(|| "css".into());
 			let content = style.children().find(|c| c.kind() == "raw_text");
 			if let Some(content) = content {
 				injections.push((injected, vec![node_to_range(&content)]));
 			}
-		}
+		});
 		injections
 	}
 }

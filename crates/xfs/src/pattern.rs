@@ -100,10 +100,10 @@ impl Glob {
 	/// One glob matching whatever any of `globs` matches.
 	pub fn union(globs: impl IntoIterator<Item = Self>) -> Self {
 		let mut out = Self { alts: Vec::new(), all: false };
-		for glob in globs {
+		IntoIterator::into_iter(globs).for_each(|glob| {
 			out.all |= glob.all;
 			out.alts.extend(glob.alts);
-		}
+		});
 		if out.all {
 			out.alts.clear();
 		}
@@ -156,9 +156,10 @@ impl Glob {
 			return None;
 		}
 		let mut depth = 0;
-		for alt in &self.alts {
+		IntoIterator::into_iter(&self.alts).try_for_each(|alt| -> Option<()> {
 			depth = depth.max(alt.max_depth()?);
-		}
+			Some(())
+		})?;
 		Some(depth)
 	}
 }
@@ -177,9 +178,9 @@ impl ByteSet {
 	}
 
 	fn add_range(&mut self, lo: u8, hi: u8) {
-		for c in lo..=hi {
+		(lo..=hi).for_each(|c| {
 			self.add(c);
-		}
+		});
 	}
 }
 
@@ -238,31 +239,37 @@ impl<'a> Parser<'a> {
 			unclosed_class: false,
 		};
 		let err = |reason| PatternError::new(s, reason);
-		while let Some(c) = p.bump() {
-			match c {
-				'?' => p.push(Tok::Any),
-				'*' => p.parse_star(),
-				'[' if !p.unclosed_class => p.parse_class().map_err(err)?,
-				'{' => {
-					p.alt_stack.push(p.branches.len());
-					p.branches.push(Vec::new());
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<_>, PatternError> {
+			match p.bump() {
+				Some(c) => {
+					match c {
+						'?' => p.push(Tok::Any),
+						'*' => p.parse_star(),
+						'[' if !p.unclosed_class => p.parse_class().map_err(err)?,
+						'{' => {
+							p.alt_stack.push(p.branches.len());
+							p.branches.push(Vec::new());
+						},
+						'}' => {
+							let start = p
+								.alt_stack
+								.pop()
+								.ok_or_else(|| err("unopened alternation"))?;
+							let alts = p.branches.split_off(start);
+							p.push(Tok::Alt(alts));
+						},
+						',' if !p.alt_stack.is_empty() => p.branches.push(Vec::new()),
+						'\\' => {
+							let c = p.bump().ok_or_else(|| err("dangling escape"))?;
+							p.push_lit(c);
+						},
+						c => p.push_lit(c),
+					}
+					Ok(std::ops::ControlFlow::Continue(()))
 				},
-				'}' => {
-					let start = p
-						.alt_stack
-						.pop()
-						.ok_or_else(|| err("unopened alternation"))?;
-					let alts = p.branches.split_off(start);
-					p.push(Tok::Alt(alts));
-				},
-				',' if !p.alt_stack.is_empty() => p.branches.push(Vec::new()),
-				'\\' => {
-					let c = p.bump().ok_or_else(|| err("dangling escape"))?;
-					p.push_lit(c);
-				},
-				c => p.push_lit(c),
+				_ => Ok(std::ops::ControlFlow::Break(())),
 			}
-		}
+		})?;
 		if p.branches.len() != 1 {
 			return Err(err("unclosed alternation"));
 		}
@@ -389,15 +396,15 @@ impl<'a> Parser<'a> {
 		};
 		let mut first = true;
 		let mut in_range = false;
-		loop {
+		omp_continuum::unfold(|| {
 			let Some(c) = self.bump() else {
 				if !self.dialect.allow_unclosed_class {
-					return Err("unclosed character class");
+					return Some(Err("unclosed character class"));
 				}
 				(self.pos, self.prev, self.cur) = saved;
 				self.unclosed_class = true;
 				self.push_lit('[');
-				return Ok(());
+				return Some(Ok(()));
 			};
 			match c {
 				']' if !first => {
@@ -405,18 +412,18 @@ impl<'a> Parser<'a> {
 						ranges.push(('-', '-'));
 					}
 					let mut set = ByteSet::default();
-					for &(lo, hi) in &ranges {
+					IntoIterator::into_iter(&ranges).for_each(|&(lo, hi)| {
 						add_class_span(&mut set, lo, hi);
-					}
+					});
 					self.push(Tok::Class { neg, set });
-					return Ok(());
+					return Some(Ok(()));
 				},
 				'-' if first => ranges.push(('-', '-')),
 				_ if in_range => {
 					let last = ranges.last_mut().expect("a range has a start");
 					last.1 = c;
 					if last.1 < last.0 {
-						return Err("invalid character range");
+						return Some(Err("invalid character range"));
 					}
 					in_range = false;
 				},
@@ -424,7 +431,8 @@ impl<'a> Parser<'a> {
 				_ => ranges.push((c, c)),
 			}
 			first = false;
-		}
+			None
+		})
 	}
 }
 
@@ -435,22 +443,22 @@ fn add_class_span(set: &mut ByteSet, lo: char, hi: char) {
 	let (mut a, mut b) = ([0; char::MAX_LEN_UTF8], [0; char::MAX_LEN_UTF8]);
 	let a = lo.encode_utf8(&mut a).as_bytes();
 	if lo == hi {
-		for &c in a {
+		IntoIterator::into_iter(a).for_each(|&c| {
 			set.add(c);
-		}
+		});
 		return;
 	}
 	let b = hi.encode_utf8(&mut b).as_bytes();
 	let (a_last, a_head) = a.split_last().expect("utf-8 is never empty");
-	for &c in a_head {
+	IntoIterator::into_iter(a_head).for_each(|&c| {
 		set.add(c);
-	}
+	});
 	if *a_last <= b[0] {
 		set.add_range(*a_last, b[0]);
 	}
-	for &c in &b[1..] {
+	IntoIterator::into_iter(&b[1..]).for_each(|&c| {
 		set.add(c);
-	}
+	});
 }
 
 /// Flattens alternates into plain token sequences, merging adjacent
@@ -462,46 +470,53 @@ fn expand_alts(toks: Vec<Tok>, limit: usize, drop_empty: bool) -> Option<Vec<Vec
 		return Some(vec![toks]);
 	}
 	let mut seqs: Vec<Vec<Tok>> = vec![Vec::new()];
-	for t in toks {
-		let alts = match t {
-			Tok::Alt(alts) => alts,
-			t => {
-				if let Some((last, rest)) = seqs.split_last_mut() {
-					for seq in rest {
-						append_tok(seq, t.clone());
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		IntoIterator::into_iter(toks),
+		|t| -> Option<std::ops::ControlFlow<_>> {
+			let alts = match t {
+				Tok::Alt(alts) => alts,
+				t => {
+					if let Some((last, rest)) = seqs.split_last_mut() {
+						IntoIterator::into_iter(rest).for_each(|seq| {
+							append_tok(seq, t.clone());
+						});
+						append_tok(last, t);
 					}
-					append_tok(last, t);
+					return Some(std::ops::ControlFlow::Continue(()));
+				},
+			};
+			let mut branches = Vec::new();
+			let mut has_empty = false;
+			IntoIterator::into_iter(alts).try_for_each(|alt| -> Option<()> {
+				if !alt.is_empty() {
+					branches.extend(expand_alts(alt, limit, drop_empty)?);
+				} else if !drop_empty && !has_empty {
+					has_empty = true;
+					branches.push(Vec::new());
 				}
-				continue;
-			},
-		};
-		let mut branches = Vec::new();
-		let mut has_empty = false;
-		for alt in alts {
-			if !alt.is_empty() {
-				branches.extend(expand_alts(alt, limit, drop_empty)?);
-			} else if !drop_empty && !has_empty {
-				has_empty = true;
-				branches.push(Vec::new());
+				Some(())
+			})?;
+			if branches.is_empty() {
+				return Some(std::ops::ControlFlow::Continue(()));
 			}
-		}
-		if branches.is_empty() {
-			continue;
-		}
-		if seqs.len() * branches.len() > limit {
-			return None;
-		}
-		let mut next = Vec::with_capacity(seqs.len() * branches.len());
-		for seq in &seqs {
-			for branch in &branches {
-				let mut out = seq.clone();
-				for bt in branch {
-					append_tok(&mut out, bt.clone());
-				}
-				next.push(out);
+			if seqs.len() * branches.len() > limit {
+				return Some(std::ops::ControlFlow::Break(None));
 			}
-		}
-		seqs = next;
+			let mut next = Vec::with_capacity(seqs.len() * branches.len());
+			IntoIterator::into_iter(&seqs).for_each(|seq| {
+				IntoIterator::into_iter(&branches).for_each(|branch| {
+					let mut out = seq.clone();
+					IntoIterator::into_iter(branch).for_each(|bt| {
+						append_tok(&mut out, bt.clone());
+					});
+					next.push(out);
+				});
+			});
+			seqs = next;
+			Some(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	Some(seqs)
 }
@@ -579,12 +594,18 @@ impl Alt {
 			Kind::PathLit => Some(memchr::memchr_iter(b'/', &self.lit).count() + 1),
 			Kind::PathGlob => {
 				let mut depth = 1;
-				for t in &self.toks {
-					match t {
-						Tok::Lit(lit) => depth += memchr::memchr_iter(b'/', lit).count(),
-						Tok::RecPrefix | Tok::RecSuffix | Tok::RecMiddle => return None,
-						_ => {},
-					}
+				if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(&self.toks)
+					.try_for_each(|t| {
+						match t {
+							Tok::Lit(lit) => depth += memchr::memchr_iter(b'/', lit).count(),
+							Tok::RecPrefix | Tok::RecSuffix | Tok::RecMiddle => {
+								return std::ops::ControlFlow::Break(None);
+							},
+							_ => {},
+						}
+						std::ops::ControlFlow::Continue(())
+					}) {
+					return value;
 				}
 				Some(depth)
 			},
@@ -674,81 +695,98 @@ impl Matcher<'_> {
 	fn step(&mut self, mut ti: usize, mut si: usize) -> bool {
 		let s = self.s;
 		let toks = self.toks;
-		while ti < toks.len() {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if ti >= toks.len() {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			if self.prefix && si == s.len() {
-				return true;
+				return Some(std::ops::ControlFlow::Break(true));
 			}
 			match &toks[ti] {
 				Tok::Lit(lit) => {
 					let rest = &s[si..];
 					if self.prefix && rest.len() < lit.len() {
-						return lit.starts_with(rest);
+						return Some(std::ops::ControlFlow::Break(lit.starts_with(rest)));
 					}
 					if !rest.starts_with(lit) {
-						return false;
+						return Some(std::ops::ControlFlow::Break(false));
 					}
 					si += lit.len();
 				},
 				Tok::Any => {
 					if si == s.len() || s[si] == b'/' {
-						return false;
+						return Some(std::ops::ControlFlow::Break(false));
 					}
 					si += 1;
 				},
 				Tok::Class { neg, set } => {
 					if si == s.len() || !class_matches(*neg, set, s[si]) {
-						return false;
+						return Some(std::ops::ControlFlow::Break(false));
 					}
 					si += 1;
 				},
 				Tok::Star => {
 					if ti + 1 == toks.len() && !self.prefix {
-						return !s[si..].contains(&b'/');
+						return Some(std::ops::ControlFlow::Break(!s[si..].contains(&b'/')));
 					}
-					loop {
+					return Some(std::ops::ControlFlow::Break(omp_continuum::unfold(|| {
 						if self.at(ti + 1, si) {
-							return true;
+							return Some(true);
 						}
 						if si == s.len() || s[si] == b'/' {
-							return false;
+							return Some(false);
 						}
 						si += 1;
-					}
+						None
+					})));
 				},
 				Tok::RecPrefix => {
 					if self.at(ti + 1, si) {
-						return true;
+						return Some(std::ops::ControlFlow::Break(true));
 					}
-					for (i, &b) in s.iter().enumerate().skip(si) {
-						if b == b'/' && self.at(ti + 1, i + 1) {
-							return true;
-						}
+					if let std::ops::ControlFlow::Break(value) =
+						s.iter().enumerate().skip(si).try_for_each(|(i, &b)| {
+							if b == b'/' && self.at(ti + 1, i + 1) {
+								return std::ops::ControlFlow::Break(true);
+							}
+							std::ops::ControlFlow::Continue(())
+						}) {
+						return Some(std::ops::ControlFlow::Break(value));
 					}
-					return self.prefix;
+					return Some(std::ops::ControlFlow::Break(self.prefix));
 				},
 				Tok::RecSuffix => {
 					if si == s.len() || s[si] != b'/' {
-						return false;
+						return Some(std::ops::ControlFlow::Break(false));
 					}
-					return (si + 1..=s.len()).any(|i| self.at(ti + 1, i));
+					return Some(std::ops::ControlFlow::Break(
+						(si + 1..=s.len()).any(|i| self.at(ti + 1, i)),
+					));
 				},
 				Tok::RecMiddle => {
 					if si == s.len() || s[si] != b'/' {
-						return false;
+						return Some(std::ops::ControlFlow::Break(false));
 					}
 					if self.prefix {
-						return true;
+						return Some(std::ops::ControlFlow::Break(true));
 					}
-					for (i, &b) in s.iter().enumerate().skip(si) {
-						if b == b'/' && self.at(ti + 1, i + 1) {
-							return true;
-						}
+					if let std::ops::ControlFlow::Break(value) =
+						s.iter().enumerate().skip(si).try_for_each(|(i, &b)| {
+							if b == b'/' && self.at(ti + 1, i + 1) {
+								return std::ops::ControlFlow::Break(true);
+							}
+							std::ops::ControlFlow::Continue(())
+						}) {
+						return Some(std::ops::ControlFlow::Break(value));
 					}
-					return false;
+					return Some(std::ops::ControlFlow::Break(false));
 				},
 				Tok::Alt(_) => unreachable!("alternates are expanded before matching"),
 			}
 			ti += 1;
+			None
+		}) {
+			return value;
 		}
 		si == s.len()
 	}

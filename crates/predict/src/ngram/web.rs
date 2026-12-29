@@ -35,12 +35,12 @@ impl SortedWords {
 		let text = std::str::from_utf8(blob).context("web prior: words are not UTF-8")?;
 		let mut ends = Vec::with_capacity(count);
 		let mut joined = String::with_capacity(text.len());
-		for line in xutf::lines_str(text, xutf::LineEnds::Lf) {
+		IntoIterator::into_iter(xutf::lines_str(text, xutf::LineEnds::Lf)).for_each(|line| {
 			let full = line.with_end();
 			let word = full.strip_suffix('\n').unwrap_or(full);
 			joined.push_str(word);
 			ends.push(joined.len() as u32);
-		}
+		});
 		ensure!(ends.len() == count, "web prior: expected {count} words, found {}", ends.len());
 		Ok(Self { text: joined, ends })
 	}
@@ -62,14 +62,18 @@ impl SortedWords {
 		let lo = self.lower_bound(prefix);
 		// Words starting with `prefix` are contiguous from `lo`.
 		let (mut a, mut b) = (lo, self.len());
-		while a < b {
+		omp_continuum::unfold(|| {
+			if a >= b {
+				return Some(());
+			}
 			let mid = usize::midpoint(a, b);
 			if self.get(mid).starts_with(prefix) {
 				a = mid + 1;
 			} else {
 				b = mid;
 			}
-		}
+			None
+		});
 		(lo, a)
 	}
 
@@ -77,14 +81,18 @@ impl SortedWords {
 	#[inline]
 	pub fn lower_bound(&self, key: &str) -> usize {
 		let (mut lo, mut hi) = (0, self.len());
-		while lo < hi {
+		omp_continuum::unfold(|| {
+			if lo >= hi {
+				return Some(());
+			}
 			let mid = usize::midpoint(lo, hi);
 			if self.get(mid) < key {
 				lo = mid + 1;
 			} else {
 				hi = mid;
 			}
-		}
+			None
+		});
 		lo
 	}
 
@@ -179,15 +187,16 @@ impl<'a> Reader<'a> {
 		let rest = &self.bytes[self.at..];
 		let mut seen = 0;
 		let mut len = 0;
-		for (i, &b) in rest.iter().enumerate() {
+		let _ = rest.iter().enumerate().try_for_each(|(i, &b)| {
 			if seen == count {
-				break;
+				return std::ops::ControlFlow::Break(());
 			}
 			if b == b'\n' {
 				seen += 1;
 				len = i + 1;
 			}
-		}
+			std::ops::ControlFlow::Continue(())
+		});
 		ensure!(seen == count, "web prior: word list truncated");
 		self.take(len)
 	}
@@ -222,18 +231,18 @@ impl WebPrior {
 		let mut p0_cum = Vec::with_capacity(n + 1);
 		let mut acc = 0.0f64;
 		p0_cum.push(0.0);
-		for &p in &p0 {
+		IntoIterator::into_iter(&p0).for_each(|&p| {
 			acc += f64::from(p);
 			p0_cum.push(acc);
-		}
+		});
 		let mut in_dict = vec![0u64; n.div_ceil(64)];
-		for (i, word) in in_dict.iter_mut().enumerate() {
-			for byte in 0..8 {
+		in_dict.iter_mut().enumerate().for_each(|(i, word)| {
+			(0..8).for_each(|byte| {
 				if let Some(&b) = dict_bits.get(i * 8 + byte) {
 					*word |= u64::from(b) << (byte * 8);
 				}
-			}
-		}
+			});
+		});
 
 		let mut slot = vec![NO_SLOT; n + 1];
 		let mut start = Vec::with_capacity(n_ctx + 1);
@@ -241,32 +250,36 @@ impl WebPrior {
 		let mut prob = Vec::with_capacity(n_rows);
 		let mut covered = Vec::with_capacity(n_ctx);
 		let mut row = 0usize;
-		for (s, (&ctx, &len)) in contexts.iter().zip(&lengths).enumerate() {
-			let ctx = ctx as usize;
-			ensure!(ctx <= n, "web prior: context id out of range");
-			slot[ctx] = s as u32;
-			start.push(row as u32);
-			let denominator = if ctx == n {
-				sentence_total / SENTENCE_COVERAGE
-			} else {
-				f64::from(count[ctx])
-			};
-			let mut id = 0u32;
-			let mut mass = 0.0f64;
-			for i in 0..len as usize {
-				let delta = *deltas
-					.get(row + i)
-					.context("web prior: bigram rows truncated")?;
-				id = if i == 0 { delta } else { id + delta };
-				ensure!((id as usize) < n, "web prior: follower id out of range");
-				let p = f64::from(counts[row + i]) / denominator;
-				follower.push(id);
-				prob.push(p as f32);
-				mass += p;
-			}
-			covered.push(mass.min(1.0) as f32);
-			row += len as usize;
-		}
+		contexts.iter().zip(&lengths).enumerate().try_for_each(
+			|(s, (&ctx, &len))| -> anyhow::Result<()> {
+				let ctx = ctx as usize;
+				ensure!(ctx <= n, "web prior: context id out of range");
+				slot[ctx] = s as u32;
+				start.push(row as u32);
+				let denominator = if ctx == n {
+					sentence_total / SENTENCE_COVERAGE
+				} else {
+					f64::from(count[ctx])
+				};
+				let mut id = 0u32;
+				let mut mass = 0.0f64;
+				(0..len as usize).try_for_each(|i| -> anyhow::Result<()> {
+					let delta = *deltas
+						.get(row + i)
+						.context("web prior: bigram rows truncated")?;
+					id = if i == 0 { delta } else { id + delta };
+					ensure!((id as usize) < n, "web prior: follower id out of range");
+					let p = f64::from(counts[row + i]) / denominator;
+					follower.push(id);
+					prob.push(p as f32);
+					mass += p;
+					Ok(())
+				})?;
+				covered.push(mass.min(1.0) as f32);
+				row += len as usize;
+				Ok(())
+			},
+		)?;
 		ensure!(row == n_rows, "web prior: bigram row count mismatch");
 		start.push(row as u32);
 		Ok(Self {

@@ -55,7 +55,7 @@ fn open(url: &Url, _: &Context) -> Option<Action> {
 					.map_or_default(Vec::as_slice);
 				if !progressive.is_empty() {
 					md.push_str("\n**Available Qualities:**\n");
-					for quality in progressive.iter().take(QUALITIES) {
+					progressive.iter().take(QUALITIES).for_each(|quality| {
 						let _ = writeln!(
 							md,
 							"- {}: {}x{} @ {}fps",
@@ -64,7 +64,7 @@ fn open(url: &Url, _: &Context) -> Option<Action> {
 							u64_of(quality, "height").unwrap_or(0),
 							u64_of(quality, "fps").unwrap_or(0)
 						);
-					}
+					});
 				}
 			}
 			Done::new(md, METHOD)

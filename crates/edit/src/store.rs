@@ -94,7 +94,7 @@ pub fn file_hash(text: &str) -> String {
 	let mut hasher = Xxh32::new(0);
 	let mut run_start = 0;
 	let mut line_start = 0;
-	for segment in text.split_inclusive('\n') {
+	text.split_inclusive('\n').for_each(|segment| {
 		let line = segment.strip_suffix('\n').unwrap_or(segment);
 		let kept = line.trim_end_matches([' ', '\t', '\r']).len();
 		if kept < line.len() {
@@ -102,7 +102,7 @@ pub fn file_hash(text: &str) -> String {
 			run_start = line_start + line.len();
 		}
 		line_start += segment.len();
-	}
+	});
 	hasher.update(&bytes[run_start..]);
 	format!("{:04X}", hasher.digest() & 0xffff)
 }
@@ -115,14 +115,14 @@ pub fn payload_hash(text: &str) -> u64 {
 /// Parse displayed boundary line numbers from a hashline-formatted body.
 pub fn seen_lines_from_body(body: &str) -> Vec<u32> {
 	let mut seen = Vec::new();
-	for row in body.split('\n') {
+	body.split('\n').for_each(|row| {
 		let row = row.strip_prefix([' ', '*']).unwrap_or(row);
 		let Some((first, rest)) = scan::digits(row) else {
-			continue;
+			return;
 		};
 		let (last, rest) = if let Some(tail) = rest.strip_prefix('-') {
 			let Some((last, rest)) = scan::digits(tail) else {
-				continue;
+				return;
 			};
 			(Some(last), rest)
 		} else {
@@ -132,7 +132,7 @@ pub fn seen_lines_from_body(body: &str) -> Vec<u32> {
 			seen.extend(first.parse::<u32>().ok());
 			seen.extend(last.and_then(|value| value.parse::<u32>().ok()));
 		}
-	}
+	});
 	seen
 }
 
@@ -189,13 +189,13 @@ impl PathHistory {
 	}
 
 	fn note_issued(&mut self, tags: impl IntoIterator<Item = u16>) {
-		for tag in tags {
+		IntoIterator::into_iter(tags).for_each(|tag| {
 			self.issued.retain(|&issued| issued != tag);
 			if self.issued.len() >= MAX_ISSUED_TAGS_PER_PATH {
 				self.issued.remove(0);
 			}
 			self.issued.push(tag);
-		}
+		});
 	}
 }
 
@@ -598,9 +598,9 @@ impl EditStore {
 			return;
 		};
 		state.retained_bytes -= source.retained_bytes(source_path.capacity());
-		for version in &mut source.versions {
+		IntoIterator::into_iter(&mut source.versions).for_each(|version| {
 			version.snapshot.path.clone_from(to);
-		}
+		});
 		let mut merged = source.versions;
 		let issued = if let Some((destination_path, destination)) = state.histories.remove_entry(to) {
 			state.retained_bytes -= destination.retained_bytes(destination_path.capacity());
@@ -739,7 +739,7 @@ fn carried_seen_lines(parent: &str, child: &str, seen: Option<&BTreeSet<u32>>) -
 	let mut unshifted = Vec::new();
 	if let Some(runs) = stencil_diff::myers_diff_bounded(&old_ids, &new_ids, CARRY_MAX_EDITS) {
 		let (mut old_line, mut new_line) = (1_u32, 1_u32);
-		for run in runs {
+		IntoIterator::into_iter(runs).for_each(|run| {
 			if run.added {
 				new_line += run.count;
 			} else if run.removed {
@@ -751,7 +751,7 @@ fn carried_seen_lines(parent: &str, child: &str, seen: Option<&BTreeSet<u32>>) -
 				old_line += run.count;
 				new_line += run.count;
 			}
-		}
+		});
 	} else {
 		let prefix = old_ids
 			.iter()
@@ -771,12 +771,10 @@ fn carried_seen_lines(parent: &str, child: &str, seen: Option<&BTreeSet<u32>>) -
 		}
 	}
 	let mut carried = Vec::new();
-	for range in unshifted {
-		match seen {
-			Some(seen) => carried.extend(seen.range(range)),
-			None => carried.extend(range),
-		}
-	}
+	IntoIterator::into_iter(unshifted).for_each(|range| match seen {
+		Some(seen) => carried.extend(seen.range(range)),
+		None => carried.extend(range),
+	});
 	carried
 }
 
@@ -792,42 +790,45 @@ fn touch(state: &mut StoreState, path: &Location) {
 }
 
 fn evict(state: &mut StoreState) {
-	while state.histories.len() > state.max_paths || state.retained_bytes > state.max_total_bytes {
+	omp_continuum::unfold(|| {
+		if !(state.histories.len() > state.max_paths || state.retained_bytes > state.max_total_bytes)
+		{
+			return Some(());
+		}
 		let Some(oldest) = state
 			.histories
 			.iter()
 			.min_by_key(|(_, history)| history.touched)
 			.map(|(path, _)| path.clone())
 		else {
-			break;
+			return Some(());
 		};
 		if let Some((path, history)) = state.histories.remove_entry(&oldest) {
 			state.retained_bytes -= history.retained_bytes(path.capacity());
 			retire(state, &path, &history);
 		}
-	}
+		None
+	});
 }
 
 /// Keep what the session displayed of each version of an evicted history.
 fn retire(state: &mut StoreState, path: &Location, history: &PathHistory) {
-	for version in &history.versions {
+	IntoIterator::into_iter(&history.versions).for_each(|version| {
 		let Some(seen) = version
 			.snapshot
 			.seen_lines
 			.as_ref()
 			.filter(|seen| !seen.is_empty())
 		else {
-			continue;
+			return;
 		};
 		let mut ranges: Vec<(u32, u32)> = Vec::new();
-		for &line in seen.iter() {
-			match ranges.last_mut() {
-				Some((_, end)) if *end + 1 == line => *end = line,
-				_ => ranges.push((line, line)),
-			}
-		}
+		seen.iter().for_each(|&line| match ranges.last_mut() {
+			Some((_, end)) if *end + 1 == line => *end = line,
+			_ => ranges.push((line, line)),
+		});
 		if ranges.len() > MAX_RETIRED_RANGES {
-			continue;
+			return;
 		}
 		state.retired_ranges += ranges.len();
 		state.retired.push_back(RetiredProvenance {
@@ -835,13 +836,17 @@ fn retire(state: &mut StoreState, path: &Location, history: &PathHistory) {
 			text_hash: xxh64(version.snapshot.text.as_bytes(), 0),
 			seen:      ranges,
 		});
-	}
-	while state.retired_ranges > MAX_RETIRED_RANGES {
+	});
+	omp_continuum::unfold(|| {
+		if state.retired_ranges <= MAX_RETIRED_RANGES {
+			return Some(());
+		}
 		let Some(oldest) = state.retired.pop_front() else {
-			break;
+			return Some(());
 		};
 		state.retired_ranges -= oldest.seen.len();
-	}
+		None
+	});
 }
 
 /// Displayed lines an evicted version of exactly `text` at `path` kept, taken

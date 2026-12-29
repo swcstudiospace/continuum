@@ -120,13 +120,13 @@ impl Default for QueryState {
 /// lowercase form has a different UTF-8 length are kept as typed.
 fn lowercase_aligned(text: &str, out: &mut String) {
 	out.clear();
-	for c in text.chars() {
+	text.chars().for_each(|c| {
 		let mut lower = c.to_lowercase();
 		match (lower.next(), lower.next()) {
 			(Some(l), None) if l.len_utf8() == c.len_utf8() => out.push(l),
 			_ => out.push(c),
 		}
-	}
+	});
 }
 
 #[inline]
@@ -312,7 +312,10 @@ impl QueryState {
 				model.web.lower_row(ctx.web_slot, whi as u32),
 			)
 		};
-		while a < a_end || b < b_end {
+		omp_continuum::unfold(|| {
+			if !(a < a_end || b < b_end) {
+				return Some(());
+			}
 			let ida = if a < a_end {
 				ctx.followers.map_or(u32::MAX, |f| f.ids[a])
 			} else {
@@ -341,34 +344,35 @@ impl QueryState {
 			disc2 += (f64::from(c2) - p.d2).max(0.0);
 			sum_pw += f64::from(pw);
 			disc3 += (f64::from(cand.c3) - p.d3).max(0.0);
-		}
+			None
+		});
 		// Overflow followers are not in lexicographic id order: filter by text.
 		if let Some(f) = ctx.followers {
 			let base = model.vocab.base_len() as u32;
-			for at in f.lower_bound(base)..f.ids.len() {
+			(f.lower_bound(base)..f.ids.len()).for_each(|at| {
 				let id = f.ids[at];
 				if !model.vocab.word(id).starts_with(key) {
-					continue;
+					return;
 				}
 				let c2 = f.counts[at];
 				let slot = self.candidate(model, &ctx, id, Some(c2), Some(0.0));
 				disc2 += (f64::from(c2) - p.d2).max(0.0);
 				disc3 += (f64::from(self.cands[slot].c3) - p.d3).max(0.0);
-			}
+			});
 		}
 		// Unigram candidates: range top-k over base ids plus every overflow
 		// match.
 		self.top.clear();
 		model.top_k(lo, hi, p.top_k, &mut self.heap, &mut self.top);
-		for at in 0..self.top.len() {
+		(0..self.top.len()).for_each(|at| {
 			let id = self.top[at];
 			self.candidate(model, &ctx, id, None, None);
-		}
+		});
 		let mut sum_c1 = model.count_sum(lo, hi);
-		for &id in model.vocab.overflow_range(key) {
+		IntoIterator::into_iter(model.vocab.overflow_range(key)).for_each(|&id| {
 			sum_c1 += f64::from(model.count[id as usize]);
 			self.candidate(model, &ctx, id, None, None);
-		}
+		});
 		let sum_p0 = model.web.p0_cum[whi] - model.web.p0_cum[wlo];
 		let mass = interp(model, &ctx, sum_c1, sum_p0, sum_pw, disc2, disc3);
 
@@ -380,14 +384,16 @@ impl QueryState {
 		};
 		let mut session_mass = 0.0f64;
 		if p.session_weight > 0.0 {
-			for &(id, count) in model.session.range(key, &model.vocab) {
-				session_mass += f64::from(count);
-				let known = self.stamp[id as usize] == self.epoch;
-				if known || (model.eligible(id) && model.vocab.word(id) != key) {
-					let at = self.candidate(model, &ctx, id, None, None);
-					self.cands[at].session = f64::from(count);
-				}
-			}
+			IntoIterator::into_iter(model.session.range(key, &model.vocab)).for_each(
+				|&(id, count)| {
+					session_mass += f64::from(count);
+					let known = self.stamp[id as usize] == self.epoch;
+					if known || (model.eligible(id) && model.vocab.word(id) != key) {
+						let at = self.candidate(model, &ctx, id, None, None);
+						self.cands[at].session = f64::from(count);
+					}
+				},
+			);
 		}
 
 		// Score with the case channel; adjust the mass for it.
@@ -400,20 +406,20 @@ impl QueryState {
 		};
 		let mut case_mass = prior * mass;
 		let mut score_sum = 0.0f64;
-		for cand in &mut self.cands {
+		IntoIterator::into_iter(&mut self.cands).for_each(|cand| {
 			if cand.id == NONE {
-				continue;
+				return;
 			}
 			let raw = chain_score(model, &ctx, cand);
 			let case_p = model.case_prob(cand.id, &self.tail, plain, prior);
 			case_mass += raw * (case_p - prior);
 			cand.score = raw * case_p;
 			score_sum += cand.score;
-		}
+		});
 		let case_mass = case_mass.max(score_sum);
 		let norm = 1.0 + p.cache_weight * cache_mass + p.session_weight * session_mass;
 		let mut best: Option<(&Candidate, f64)> = None;
-		for cand in &self.cands {
+		IntoIterator::into_iter(&self.cands).for_each(|cand| {
 			let post = if case_mass > 0.0 {
 				cand.score / case_mass
 			} else {
@@ -425,17 +431,17 @@ impl QueryState {
 				id => model.vocab.word(id),
 			};
 			if word.len() == key.len() {
-				continue;
+				return;
 			}
 			// Hygiene: misspellings and one-off junk are never offered unless
 			// they were typed earlier in this prompt.
 			if cand.id != NONE && cand.cache == 0.0 && !model.eligible(cand.id) {
-				continue;
+				return;
 			}
 			if value > best.map_or(0.0, |(_, v)| v) {
 				best = Some((cand, value));
 			}
-		}
+		});
 		let (cand, value) = best?;
 		let pick = if cand.id == NONE {
 			Pick::Local(cand.span.0, cand.span.1)
@@ -454,59 +460,67 @@ impl QueryState {
 		let n = window.len();
 		let mut mass = 0.0f64;
 		let mut limit = n;
-		while let Some(idx) = window[..limit].rfind(key) {
-			let boundary = window[..idx]
-				.chars()
-				.next_back()
-				.is_none_or(|c| !is_word_code(c));
-			if boundary {
-				let rest = &window[idx + key.len()..];
-				let (mut end, next) = rest
-					.char_indices()
-					.find(|&(_, c)| !is_word_code(c))
-					.map_or((n, ' '), |(at, c)| (idx + key.len() + at, c));
-				// Skip identifiers (`foo_bar`, `v2`).
-				let identifier = next == '_' || next.is_ascii_digit();
-				while end > idx + key.len() && window.as_bytes()[end - 1] == b'\'' {
-					end -= 1;
-				}
-				if !identifier {
-					let mut weight = (-((n - idx) as f64) / p.cache_decay).exp();
-					if p.cache_context_boost > 0.0 && self.context.v != Slot::None {
-						let seen = context_before(&window, idx, &mut self.cu, &mut self.cv);
-						let same =
-							seen.v == self.context.v && (seen.v != Slot::Word || self.cv == self.v);
-						if same {
-							weight *= 1.0 + p.cache_context_boost;
+		omp_continuum::unfold(|| match window[..limit].rfind(key) {
+			Some(idx) => {
+				let boundary = window[..idx]
+					.chars()
+					.next_back()
+					.is_none_or(|c| !is_word_code(c));
+				if boundary {
+					let rest = &window[idx + key.len()..];
+					let (mut end, next) = rest
+						.char_indices()
+						.find(|&(_, c)| !is_word_code(c))
+						.map_or((n, ' '), |(at, c)| (idx + key.len() + at, c));
+					// Skip identifiers (`foo_bar`, `v2`).
+					let identifier = next == '_' || next.is_ascii_digit();
+					omp_continuum::unfold(|| {
+						if !(end > idx + key.len() && window.as_bytes()[end - 1] == b'\'') {
+							return Some(());
+						}
+						end -= 1;
+						None
+					});
+					if !identifier {
+						let mut weight = (-((n - idx) as f64) / p.cache_decay).exp();
+						if p.cache_context_boost > 0.0 && self.context.v != Slot::None {
+							let seen = context_before(&window, idx, &mut self.cu, &mut self.cv);
+							let same =
+								seen.v == self.context.v && (seen.v != Slot::Word || self.cv == self.v);
+							if same {
+								weight *= 1.0 + p.cache_context_boost;
+							}
+						}
+						mass += weight;
+						let word = &window[idx..end];
+						if word.len() > key.len() {
+							if let Some(id) = model.vocab.find(word) {
+								let at = self.candidate(model, ctx, id, None, None);
+								self.cands[at].cache += weight;
+							} else if let Some(cand) = self.cands.iter_mut().find(|c| {
+								c.id == NONE && &window[c.span.0 as usize..c.span.1 as usize] == word
+							}) {
+								cand.cache += weight;
+							} else {
+								let span = (idx as u32, end as u32);
+								self.cands.push(Candidate {
+									id: NONE,
+									span,
+									cache: weight,
+									..Candidate::default()
+								});
+							}
 						}
 					}
-					mass += weight;
-					let word = &window[idx..end];
-					if word.len() > key.len() {
-						if let Some(id) = model.vocab.find(word) {
-							let at = self.candidate(model, ctx, id, None, None);
-							self.cands[at].cache += weight;
-						} else if let Some(cand) = self.cands.iter_mut().find(|c| {
-							c.id == NONE && &window[c.span.0 as usize..c.span.1 as usize] == word
-						}) {
-							cand.cache += weight;
-						} else {
-							let span = (idx as u32, end as u32);
-							self.cands.push(Candidate {
-								id: NONE,
-								span,
-								cache: weight,
-								..Candidate::default()
-							});
-						}
-					}
 				}
-			}
-			if idx == 0 {
-				break;
-			}
-			limit = window.floor_char_boundary(idx + key.len() - 1);
-		}
+				if idx == 0 {
+					return Some(());
+				}
+				limit = window.floor_char_boundary(idx + key.len() - 1);
+				None
+			},
+			_ => Some(()),
+		});
 		self.window = window;
 		mass
 	}

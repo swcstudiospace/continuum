@@ -21,12 +21,12 @@ fn meta_charset(bytes: &[u8]) -> Option<&'static Encoding> {
 	}
 	let prefix = String::from_utf8_lossy(prefix);
 	let dom = dom::parse(&prefix).ok()?;
-	for node in &dom {
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(&dom).try_for_each(|node| {
 		let dom::Node::Tag(tag) = node else {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		};
 		if tag.name() != "meta" {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		let encoding = tag
 			.attr("charset")
@@ -40,12 +40,17 @@ fn meta_charset(bytes: &[u8]) -> Option<&'static Encoding> {
 		if let Some(enc) = encoding {
 			// A UTF-16 declaration in an ASCII-encoded meta element is interpreted
 			// as UTF-8.
-			return Some(if enc == encoding_rs::UTF_16LE || enc == encoding_rs::UTF_16BE {
-				UTF_8
-			} else {
-				enc
-			});
+			return std::ops::ControlFlow::Break(Some(
+				if enc == encoding_rs::UTF_16LE || enc == encoding_rs::UTF_16BE {
+					UTF_8
+				} else {
+					enc
+				},
+			));
 		}
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	None
 }

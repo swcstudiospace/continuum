@@ -155,77 +155,84 @@ pub fn resolve_clipboard_edits<'e>(
 	}
 	let mut resolved = Vec::new();
 	let mut synth_index = 0;
-	for edit in edits {
-		match edit {
-			Edit::Cut { .. } => write_register(edit, file_lines, clipboard)?,
-			Edit::Paste { at, register, line_num, block_start, .. } => {
-				let Some(lines) = read_register(
-					register.as_deref(),
-					matches!(at, PasteTarget::Span { .. }),
-					clipboard,
-					*line_num,
-					on_empty_paste,
-					on_warning,
-				)?
-				else {
-					continue;
-				};
-				match at {
-					PasteTarget::Gap { cursor } => {
-						for text in lines {
-							resolved.push(Edit::Insert {
-								cursor: *cursor,
-								text,
-								line_num: *line_num,
-								index: synth_index,
-								replacement: false,
-								block_start: *block_start,
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		IntoIterator::into_iter(edits),
+		|edit| -> Result<std::ops::ControlFlow<_>, EditError> {
+			match edit {
+				Edit::Cut { .. } => write_register(edit, file_lines, clipboard)?,
+				Edit::Paste { at, register, line_num, block_start, .. } => {
+					let Some(lines) = read_register(
+						register.as_deref(),
+						matches!(at, PasteTarget::Span { .. }),
+						clipboard,
+						*line_num,
+						on_empty_paste,
+						on_warning,
+					)?
+					else {
+						return Ok(std::ops::ControlFlow::Continue(()));
+					};
+					match at {
+						PasteTarget::Gap { cursor } => {
+							IntoIterator::into_iter(lines).for_each(|text| {
+								resolved.push(Edit::Insert {
+									cursor: *cursor,
+									text,
+									line_num: *line_num,
+									index: synth_index,
+									replacement: false,
+									block_start: *block_start,
+								});
+								synth_index += 1;
 							});
-							synth_index += 1;
-						}
-					},
-					PasteTarget::Span { range } => {
-						if range.start.line == 0 || range.end.line as usize > file_lines.len() {
-							let register = register
-								.as_ref()
-								.map_or_default(|value| format!(" @{value}"));
-							return Err(EditError::rejected(
-								Rejection::OutOfRange,
-								format!(
-									"line {line_num}: `PUT {}.={}{}` is out of range (file has {} lines).",
-									range.start.line,
-									range.end.line,
-									register,
-									file_lines.len()
-								),
-							));
-						}
-						let cursor = Cursor::BeforeAnchor(Anchor { line: range.start.line });
-						for text in lines {
-							resolved.push(Edit::Insert {
-								cursor,
-								text,
-								line_num: *line_num,
-								index: synth_index,
-								replacement: true,
-								block_start: None,
+						},
+						PasteTarget::Span { range } => {
+							if range.start.line == 0 || range.end.line as usize > file_lines.len() {
+								let register = register
+									.as_ref()
+									.map_or_default(|value| format!(" @{value}"));
+								return Ok(std::ops::ControlFlow::Break(Err(EditError::rejected(
+									Rejection::OutOfRange,
+									format!(
+										"line {line_num}: `PUT {}.={}{}` is out of range (file has {} \
+										 lines).",
+										range.start.line,
+										range.end.line,
+										register,
+										file_lines.len()
+									),
+								))));
+							}
+							let cursor = Cursor::BeforeAnchor(Anchor { line: range.start.line });
+							IntoIterator::into_iter(lines).for_each(|text| {
+								resolved.push(Edit::Insert {
+									cursor,
+									text,
+									line_num: *line_num,
+									index: synth_index,
+									replacement: true,
+									block_start: None,
+								});
+								synth_index += 1;
 							});
-							synth_index += 1;
-						}
-						for line in range.start.line..=range.end.line {
-							resolved.push(Edit::Delete {
-								anchor:        Anchor { line },
-								line_num:      *line_num,
-								index:         synth_index,
-								old_assertion: None,
+							(range.start.line..=range.end.line).for_each(|line| {
+								resolved.push(Edit::Delete {
+									anchor:        Anchor { line },
+									line_num:      *line_num,
+									index:         synth_index,
+									old_assertion: None,
+								});
+								synth_index += 1;
 							});
-							synth_index += 1;
-						}
-					},
-				}
-			},
-			_ => resolved.push(edit.clone()),
-		}
+						},
+					}
+				},
+				_ => resolved.push(edit.clone()),
+			}
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	Ok(Cow::Owned(resolved))
 }
@@ -234,7 +241,7 @@ pub fn resolve_clipboard_edits<'e>(
 /// clipboard.
 pub fn validate_clipboard_sequence(edits: &[Edit], clipboard: &Clipboard) -> Result<(), EditError> {
 	let mut fork = clipboard.fork();
-	for edit in edits {
+	IntoIterator::into_iter(edits).try_for_each(|edit| -> Result<(), EditError> {
 		match edit {
 			Edit::Cut { register, .. } => {
 				if let Some(register) = register {
@@ -262,6 +269,7 @@ pub fn validate_clipboard_sequence(edits: &[Edit], clipboard: &Clipboard) -> Res
 			},
 			_ => {},
 		}
-	}
+		Ok(())
+	})?;
 	Ok(())
 }

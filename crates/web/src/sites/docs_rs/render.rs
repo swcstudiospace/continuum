@@ -23,12 +23,12 @@ pub(super) fn module(
 	path: &[String],
 ) -> String {
 	let mut out = String::from("# ");
-	for (i, name) in path.iter().enumerate() {
+	path.iter().enumerate().for_each(|(i, name)| {
 		if i != 0 {
 			out.push_str("::");
 		}
 		out.push_str(name);
-	}
+	});
 	out.push_str("\n\n");
 	write_docs(&mut out, module);
 
@@ -36,47 +36,52 @@ pub(super) fn module(
 		return out;
 	};
 	let mut groups = [const { Vec::new() }; GROUPS.len()];
-	for mut item in ids.iter().filter_map(|id| lookup(index, id)) {
-		let name = if let Some(reexport) = item["inner"].get("use") {
-			let Some(resolved) = lookup(index, &reexport["id"]) else {
-				continue;
-			};
-			item = resolved;
-			text(reexport, "name")
-		} else {
-			text(item, "name")
-		};
-		let Some(name) = name else { continue };
-		let visibility = &item["visibility"];
-		if visibility.as_str() == Some("crate") || visibility.get("restricted").is_some() {
-			continue;
-		}
-		let Some((kind, data)) = variant(&item["inner"]) else {
-			continue;
-		};
-		if let Some(i) = GROUPS.iter().position(|(group, _)| *group == kind) {
-			groups[i].push((name, item, data));
-		}
-	}
-
-	for ((kind, title), entries) in GROUPS.into_iter().zip(groups) {
-		section(&mut out, title, entries.into_iter(), |out, (name, item, data)| {
-			if kind == "function" {
-				out.push_str("- `");
-				write_function(out, item["name"].as_str().unwrap_or("?"), data);
-				out.push('`');
+	ids.iter()
+		.filter_map(|id| lookup(index, id))
+		.for_each(|mut item| {
+			let name = if let Some(reexport) = item["inner"].get("use") {
+				let Some(resolved) = lookup(index, &reexport["id"]) else {
+					return;
+				};
+				item = resolved;
+				text(reexport, "name")
 			} else {
-				let _ = write!(out, "- **{name}**");
+				text(item, "name")
+			};
+			let Some(name) = name else { return };
+			let visibility = &item["visibility"];
+			if visibility.as_str() == Some("crate") || visibility.get("restricted").is_some() {
+				return;
 			}
-			if let Some(docs) = item["docs"].as_str() {
-				let summary = first_line(docs);
-				if !summary.is_empty() {
-					write_summary(out, summary);
-				}
+			let Some((kind, data)) = variant(&item["inner"]) else {
+				return;
+			};
+			if let Some(i) = GROUPS.iter().position(|(group, _)| *group == kind) {
+				groups[i].push((name, item, data));
 			}
-			out.push('\n');
 		});
-	}
+
+	GROUPS
+		.into_iter()
+		.zip(groups)
+		.for_each(|((kind, title), entries)| {
+			section(&mut out, title, entries.into_iter(), |out, (name, item, data)| {
+				if kind == "function" {
+					out.push_str("- `");
+					write_function(out, item["name"].as_str().unwrap_or("?"), data);
+					out.push('`');
+				} else {
+					let _ = write!(out, "- **{name}**");
+				}
+				if let Some(docs) = item["docs"].as_str() {
+					let summary = first_line(docs);
+					if !summary.is_empty() {
+						write_summary(out, summary);
+					}
+				}
+				out.push('\n');
+			});
+		});
 	write_version(&mut out, version);
 	out
 }
@@ -154,15 +159,18 @@ fn write_summary(out: &mut String, line: &str) {
 		// The TypeScript scraper's 200-character limit counts UTF-16 code units.
 		let mut units = 0;
 		let mut end = 0;
-		for (i, ch) in line.char_indices() {
+		if let std::ops::ControlFlow::Break(value) = line.char_indices().try_for_each(|(i, ch)| {
 			units += ch.len_utf16();
 			if units <= 197 {
 				end = i + ch.len_utf8();
 			} else if units > 200 {
 				out.push_str(&line[..end]);
 				out.push_str("...");
-				return;
+				return std::ops::ControlFlow::Break(());
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
 	}
 	out.push_str(line);
@@ -183,9 +191,9 @@ fn section<T>(
 	if let Some(first) = entries.next() {
 		let _ = write!(out, "## {title}\n\n");
 		write_entry(out, first);
-		for entry in entries {
+		IntoIterator::into_iter(entries).for_each(|entry| {
 			write_entry(out, entry);
-		}
+		});
 		out.push('\n');
 	}
 }
@@ -232,18 +240,20 @@ fn write_impls(out: &mut String, index: &Index, ids: &[Value]) {
 
 	let mut seen = HashSet::new();
 	let mut name = String::new();
-	for trait_path in impls.filter_map(|data| present(data, "trait")) {
-		write_path(&mut name, trait_path, 0);
-		if seen.contains(&name) {
-			name.clear();
-			continue;
-		}
-		if seen.is_empty() {
-			out.push_str("## Trait Implementations\n\n");
-		}
-		let _ = writeln!(out, "- {name}");
-		seen.insert(std::mem::take(&mut name));
-	}
+	IntoIterator::into_iter(impls.filter_map(|data| present(data, "trait"))).for_each(
+		|trait_path| {
+			write_path(&mut name, trait_path, 0);
+			if seen.contains(&name) {
+				name.clear();
+				return;
+			}
+			if seen.is_empty() {
+				out.push_str("## Trait Implementations\n\n");
+			}
+			let _ = writeln!(out, "- {name}");
+			seen.insert(std::mem::take(&mut name));
+		},
+	);
 	if !seen.is_empty() {
 		out.push('\n');
 	}
@@ -298,26 +308,33 @@ fn write_declaration(out: &mut String, kind: &str, name: Option<&str>, data: &Va
 }
 
 fn write_function(out: &mut String, name: &str, data: &Value) {
-	for (field, prefix) in [("is_const", "const "), ("is_async", "async "), ("is_unsafe", "unsafe ")]
-	{
+	IntoIterator::into_iter([
+		("is_const", "const "),
+		("is_async", "async "),
+		("is_unsafe", "unsafe "),
+	])
+	.for_each(|(field, prefix)| {
 		if flag(data, field) {
 			out.push_str(prefix);
 		}
-	}
+	});
 	let _ = write!(out, "fn {name}");
 	write_generics(out, &data["generics"]);
 	out.push('(');
 	let sig = &data["sig"];
-	for (i, arg) in arr_of(sig, "inputs").iter().enumerate() {
-		if i != 0 {
-			out.push_str(", ");
-		}
-		let name = arg[0].as_str().unwrap_or("_");
-		if name != "self" {
-			let _ = write!(out, "{name}: ");
-		}
-		write_type(out, &arg[1], 0);
-	}
+	arr_of(sig, "inputs")
+		.iter()
+		.enumerate()
+		.for_each(|(i, arg)| {
+			if i != 0 {
+				out.push_str(", ");
+			}
+			let name = arg[0].as_str().unwrap_or("_");
+			if name != "self" {
+				let _ = write!(out, "{name}: ");
+			}
+			write_type(out, &arg[1], 0);
+		});
 	out.push(')');
 	if let Some(output) = present(sig, "output") {
 		out.push_str(" -> ");
@@ -336,12 +353,12 @@ fn write_generics(out: &mut String, generics: &Value) {
 	let mut params = params.peekable();
 	if params.peek().is_some() {
 		out.push('<');
-		for (i, param) in params.enumerate() {
+		IntoIterator::into_iter(params.enumerate()).for_each(|(i, param)| {
 			if i != 0 {
 				out.push_str(", ");
 			}
 			out.push_str(param);
-		}
+		});
 		out.push('>');
 	}
 }
@@ -372,12 +389,12 @@ fn write_type(out: &mut String, ty: &Value, depth: usize) {
 		Some(("tuple", data)) => {
 			out.push('(');
 			if let Some(types) = data.as_array() {
-				for (i, ty) in types.iter().enumerate() {
+				types.iter().enumerate().for_each(|(i, ty)| {
 					if i != 0 {
 						out.push_str(", ");
 					}
 					write_type(out, ty, next);
-				}
+				});
 			}
 			out.push(')');
 		},
@@ -415,7 +432,7 @@ fn write_type(out: &mut String, ty: &Value, depth: usize) {
 		Some(("impl_trait", data)) => {
 			out.push_str("impl ");
 			if let Some(bounds) = data.as_array() {
-				for (i, bound) in bounds.iter().enumerate() {
+				bounds.iter().enumerate().for_each(|(i, bound)| {
 					if i != 0 {
 						out.push_str(" + ");
 					}
@@ -424,17 +441,20 @@ fn write_type(out: &mut String, ty: &Value, depth: usize) {
 					} else {
 						out.push('?');
 					}
-				}
+				});
 			}
 		},
 		Some(("dyn_trait", data)) => {
 			out.push_str("dyn ");
-			for (i, bound) in arr_of(data, "traits").iter().enumerate() {
-				if i != 0 {
-					out.push_str(" + ");
-				}
-				write_type(out, &bound["trait"], next);
-			}
+			arr_of(data, "traits")
+				.iter()
+				.enumerate()
+				.for_each(|(i, bound)| {
+					if i != 0 {
+						out.push_str(" + ");
+					}
+					write_type(out, &bound["trait"], next);
+				});
 			if let Some(lifetime) = text(data, "lifetime") {
 				let _ = write!(out, " + '{lifetime}");
 			}
@@ -449,7 +469,7 @@ fn write_path(out: &mut String, data: &Value, depth: usize) {
 	let args = arr_of(&data["args"]["angle_bracketed"], "args");
 	if !args.is_empty() {
 		out.push('<');
-		for (i, arg) in args.iter().enumerate() {
+		args.iter().enumerate().for_each(|(i, arg)| {
 			if i != 0 {
 				out.push_str(", ");
 			}
@@ -460,7 +480,7 @@ fn write_path(out: &mut String, data: &Value, depth: usize) {
 			} else {
 				out.push('_');
 			}
-		}
+		});
 		out.push('>');
 	}
 }

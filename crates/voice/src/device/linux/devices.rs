@@ -190,16 +190,20 @@ impl PulseSession {
 		if status < 0 {
 			return Err("no PulseAudio server is reachable".to_owned());
 		}
-		loop {
+		omp_continuum::try_unfold(|| -> Result<std::ops::ControlFlow<()>, String> {
 			// SAFETY: `context` is live.
 			match unsafe { (api.context_get_state)(context) } {
-				PA_CONTEXT_READY => return Ok(session),
+				PA_CONTEXT_READY => Ok(std::ops::ControlFlow::Break(())),
 				PA_CONTEXT_FAILED | PA_CONTEXT_TERMINATED => {
-					return Err("the PulseAudio connection failed".to_owned());
+					Err("the PulseAudio connection failed".to_owned())
 				},
-				_ => session.iterate("connecting to PulseAudio")?,
+				_ => {
+					session.iterate("connecting to PulseAudio")?;
+					Ok(std::ops::ControlFlow::Continue(()))
+				},
 			}
-		}
+		})?;
+		Ok(session)
 	}
 
 	/// Run one non-blocking main-loop pass, failing past the deadline.
@@ -220,15 +224,16 @@ impl PulseSession {
 		if operation.is_null() {
 			return Err(format!("PulseAudio refused {what}"));
 		}
-		let result = loop {
+		let result = omp_continuum::unfold(|| {
 			// SAFETY: `operation` is live until unref below.
 			if unsafe { (self.api.operation_get_state)(operation) } != PA_OPERATION_RUNNING {
-				break Ok(());
+				return Some(Ok(()));
 			}
 			if let Err(error) = self.iterate(what) {
-				break Err(error);
+				return Some(Err(error));
 			}
-		};
+			None
+		});
 		// SAFETY: releases the reference the request returned.
 		unsafe { (self.api.operation_unref)(operation) };
 		result
@@ -375,28 +380,32 @@ fn alsa_devices(kind: DeviceKind) -> Result<Vec<AudioDevice>, String> {
 	};
 	let mut devices = Vec::new();
 	let mut cursor = hints;
-	// SAFETY: the array is NULL-terminated and stays live until freed.
-	while let Some(hint) = unsafe { cursor.as_ref() }
-		.copied()
-		.filter(|hint| !hint.is_null())
-	{
-		// SAFETY: still inside the NULL-terminated array.
-		cursor = unsafe { cursor.add(1) };
-		let Some(name) = take(hint, c"NAME") else {
-			continue;
-		};
-		// A missing IOID means the PCM works both ways.
-		if name == "null" || take(hint, c"IOID").is_some_and(|direction| direction != wanted) {
-			continue;
+	omp_continuum::unfold(|| {
+		// SAFETY: the array is NULL-terminated and stays live until freed.
+		match unsafe { cursor.as_ref() }
+			.copied()
+			.filter(|hint| !hint.is_null())
+		{
+			Some(hint) => {
+				// SAFETY: still inside the NULL-terminated array.
+				cursor = unsafe { cursor.add(1) };
+				let name = take(hint, c"NAME")?;
+				// A missing IOID means the PCM works both ways.
+				if name == "null" || take(hint, c"IOID").is_some_and(|direction| direction != wanted) {
+					return None;
+				}
+				let description =
+					take(hint, c"DESC").map_or_else(|| name.clone(), |text| text.replace('\n', " — "));
+				devices.push(AudioDevice {
+					is_default: name == "default",
+					id:         format!("{ALSA_ID_PREFIX}{name}"),
+					name:       description,
+				});
+				None
+			},
+			_ => Some(()),
 		}
-		let description =
-			take(hint, c"DESC").map_or_else(|| name.clone(), |text| text.replace('\n', " — "));
-		devices.push(AudioDevice {
-			is_default: name == "default",
-			id:         format!("{ALSA_ID_PREFIX}{name}"),
-			name:       description,
-		});
-	}
+	});
 	// SAFETY: frees the array `hints` returned, once.
 	unsafe { (api.free_hints)(hints) };
 	Ok(devices)

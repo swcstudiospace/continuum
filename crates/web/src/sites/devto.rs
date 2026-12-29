@@ -110,7 +110,7 @@ fn read_time(article: &Value) -> Option<u64> {
 /// reaction line's leading separator the TS handler trimmed for profiles.
 fn listing(title: &str, articles: &[Value], profile: bool) -> String {
 	let mut md = format!("# {title}\n\n## Recent Articles ({})\n\n", articles.len());
-	for article in articles {
+	IntoIterator::into_iter(articles).for_each(|article| {
 		let _ = writeln!(md, "### {}", str_of(article, "title").unwrap_or("(untitled)"));
 		md.push('\n');
 		if profile {
@@ -151,7 +151,7 @@ fn listing(title: &str, articles: &[Value], profile: bool) -> String {
 			let _ = write!(md, "\n{description}\n");
 		}
 		md.push_str("\n---\n\n");
-	}
+	});
 	md
 }
 

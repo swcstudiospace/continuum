@@ -212,9 +212,12 @@ impl Executor {
 
 	fn consume_comments(&mut self) -> Result<(), ParseFailure> {
 		let comments = std::mem::take(&mut self.skippable_comments);
-		for (line_num, text) in comments {
-			self.handle_raw(&text, line_num)?;
-		}
+		IntoIterator::into_iter(comments).try_for_each(
+			|(line_num, text)| -> Result<(), ParseFailure> {
+				self.handle_raw(&text, line_num)?;
+				Ok(())
+			},
+		)?;
 		Ok(())
 	}
 
@@ -473,9 +476,9 @@ impl Executor {
 					self.push_delete_range(range, line);
 					self.warn_once(EMPTY_PUT_AUTO_CUT_WARNING);
 				} else {
-					for row in pending.payloads {
+					IntoIterator::into_iter(pending.payloads).for_each(|row| {
 						self.push_insert(Cursor::BeforeAnchor(range.start), row.text, line, true);
-					}
+					});
 					self.push_delete_range(range, line);
 				}
 			},
@@ -530,9 +533,9 @@ impl Executor {
 				} else if pending.payloads.is_empty() {
 					return fail_at(line, EMPTY_INSERT);
 				} else {
-					for row in pending.payloads {
+					IntoIterator::into_iter(pending.payloads).for_each(|row| {
 						self.push_insert(cursor, row.text, line, false);
-					}
+					});
 				}
 			},
 		}
@@ -586,9 +589,9 @@ impl Executor {
 	}
 
 	fn push_delete_range(&mut self, range: ParsedRange, line_num: u32) {
-		for line in range.start.line..=range.end.line {
+		(range.start.line..=range.end.line).for_each(|line| {
 			self.push_delete(Anchor { line }, line_num);
-		}
+		});
 	}
 
 	fn push_cut(&mut self, range: ParsedRange, register: Option<String>, line_num: u32) {
@@ -627,74 +630,75 @@ impl Executor {
 			clipboard: bool,
 		}
 		let mut hunks: BTreeMap<u32, Hunk> = BTreeMap::new();
-		for edit in &self.edits {
-			match edit {
-				Edit::Cut { line_num, .. } => hunks.entry(*line_num).or_default().clipboard = true,
-				Edit::Paste { at: PasteTarget::Span { range }, line_num, .. } => {
-					let hunk = hunks.entry(*line_num).or_default();
-					hunk.clipboard = true;
-					hunk.lines.extend(range.start.line..=range.end.line);
-				},
-				Edit::Delete { anchor, line_num, .. } => {
-					hunks
-						.entry(*line_num)
-						.or_default()
-						.lines
-						.insert(anchor.line);
-				},
-				_ => {},
-			}
-		}
+		IntoIterator::into_iter(&self.edits).for_each(|edit| match edit {
+			Edit::Cut { line_num, .. } => hunks.entry(*line_num).or_default().clipboard = true,
+			Edit::Paste { at: PasteTarget::Span { range }, line_num, .. } => {
+				let hunk = hunks.entry(*line_num).or_default();
+				hunk.clipboard = true;
+				hunk.lines.extend(range.start.line..=range.end.line);
+			},
+			Edit::Delete { anchor, line_num, .. } => {
+				hunks
+					.entry(*line_num)
+					.or_default()
+					.lines
+					.insert(anchor.line);
+			},
+			_ => {},
+		});
 		let mut owner: HashMap<u32, u32> = HashMap::new();
 		let mut dropped = HashSet::new();
-		for (&line_num, hunk) in &hunks {
-			if hunk.lines.is_empty() {
-				continue;
-			}
-			let overlaps: BTreeSet<u32> = hunk
-				.lines
-				.iter()
-				.filter_map(|line| owner.get(line).copied())
-				.collect();
-			if overlaps.is_empty() {
-				for line in &hunk.lines {
-					owner.insert(*line, line_num);
+		if let std::ops::ControlFlow::Break(value) =
+			IntoIterator::into_iter(&hunks).try_for_each(|(&line_num, hunk)| {
+				if hunk.lines.is_empty() {
+					return std::ops::ControlFlow::Continue(());
 				}
-				continue;
-			}
-			let previous = (overlaps.len() == 1).then(|| *overlaps.first().expect("one"));
-			let exact = previous
-				.and_then(|prev| {
-					hunks
-						.get(&prev)
-						.map(|old| !old.clipboard && old.lines == hunk.lines)
-				})
-				.unwrap_or(false);
-			if exact {
-				let prev = previous.expect("exact");
-				dropped.insert(prev);
-				owner.retain(|_, value| *value != prev);
-				for line in &hunk.lines {
-					owner.insert(*line, line_num);
+				let overlaps: BTreeSet<u32> = hunk
+					.lines
+					.iter()
+					.filter_map(|line| owner.get(line).copied())
+					.collect();
+				if overlaps.is_empty() {
+					IntoIterator::into_iter(&hunk.lines).for_each(|line| {
+						owner.insert(*line, line_num);
+					});
+					return std::ops::ControlFlow::Continue(());
 				}
-				self.warn_once(REPLACE_PAIR_COALESCED_WARNING);
-				continue;
-			}
-			let first = hunk
-				.lines
-				.iter()
-				.find(|line| owner.contains_key(line))
-				.copied()
-				.unwrap_or(0);
-			let prior = previous.map_or_else(|| "an earlier line".into(), |line| line.to_string());
-			return fail_at(
-				line_num,
-				&format!(
-					"anchor line {first} is already targeted by another hunk on line {prior}. Issue \
-					 ONE hunk per range; payload is only the final desired content, never a \
-					 before/after pair."
-				),
-			);
+				let previous = (overlaps.len() == 1).then(|| *overlaps.first().expect("one"));
+				let exact = previous
+					.and_then(|prev| {
+						hunks
+							.get(&prev)
+							.map(|old| !old.clipboard && old.lines == hunk.lines)
+					})
+					.unwrap_or(false);
+				if exact {
+					let prev = previous.expect("exact");
+					dropped.insert(prev);
+					owner.retain(|_, value| *value != prev);
+					IntoIterator::into_iter(&hunk.lines).for_each(|line| {
+						owner.insert(*line, line_num);
+					});
+					self.warn_once(REPLACE_PAIR_COALESCED_WARNING);
+					return std::ops::ControlFlow::Continue(());
+				}
+				let first = hunk
+					.lines
+					.iter()
+					.find(|line| owner.contains_key(line))
+					.copied()
+					.unwrap_or(0);
+				let prior = previous.map_or_else(|| "an earlier line".into(), |line| line.to_string());
+				std::ops::ControlFlow::Break(fail_at(
+					line_num,
+					&format!(
+						"anchor line {first} is already targeted by another hunk on line {prior}. Issue \
+						 ONE hunk per range; payload is only the final desired content, never a \
+						 before/after pair."
+					),
+				))
+			}) {
+			return value;
 		}
 		if !dropped.is_empty() {
 			self
@@ -868,26 +872,29 @@ fn contamination_message(text: &str) -> Option<String> {
 fn strip_uniform_bare_prefixes(rows: &mut [PayloadRow]) {
 	let mut saw = false;
 	let mut all_literal = true;
-	for row in rows
+	if let std::ops::ControlFlow::Break(value) = rows
 		.iter()
 		.filter(|row| row.bare && !row.text.trim().is_empty())
-	{
-		saw = true;
-		let stripped = strip_one_leading_hashline_prefix(&row.text);
-		if stripped == row.text {
-			return;
-		}
-		all_literal &= literal_value(&stripped);
+		.try_for_each(|row| {
+			saw = true;
+			let stripped = strip_one_leading_hashline_prefix(&row.text);
+			if stripped == row.text {
+				return std::ops::ControlFlow::Break(());
+			}
+			all_literal &= literal_value(&stripped);
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	if !saw || all_literal {
 		return;
 	}
-	for row in rows
+	rows
 		.iter_mut()
 		.filter(|row| row.bare && !row.text.trim().is_empty())
-	{
-		row.text = strip_one_leading_hashline_prefix(&row.text);
-	}
+		.for_each(|row| {
+			row.text = strip_one_leading_hashline_prefix(&row.text);
+		});
 }
 fn literal_value(text: &str) -> bool {
 	let value = text.trim().trim_end_matches(',').trim();
@@ -930,7 +937,7 @@ pub fn parse_section_body(
 		}
 	}
 	let mut boundaries = boundaries.iter().peekable();
-	for token in tokens {
+	IntoIterator::into_iter(tokens).try_for_each(|token| -> Result<(), ParseFailure> {
 		if boundaries
 			.next_if(|&&line| line <= token.line_num())
 			.is_some()
@@ -938,6 +945,7 @@ pub fn parse_section_body(
 			executor.close_section()?;
 		}
 		executor.feed(token)?;
-	}
+		Ok(())
+	})?;
 	executor.finish(streaming)
 }

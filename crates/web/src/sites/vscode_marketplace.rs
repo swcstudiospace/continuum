@@ -150,9 +150,13 @@ fn format_rating(average: Option<f64>, count: Option<f64>) -> Option<String> {
 	let average = average.map(|average| {
 		let mut formatted = format!("{average:.2}");
 		if formatted.contains('.') {
-			while formatted.ends_with('0') {
+			omp_continuum::unfold(|| {
+				if !(formatted.ends_with('0')) {
+					return Some(());
+				}
 				formatted.pop();
-			}
+				None
+			});
 			if formatted.ends_with('.') {
 				formatted.pop();
 			}
@@ -177,17 +181,25 @@ fn repo_link(props: &[Value]) -> Option<&str> {
 			(!key.is_empty() && value.starts_with("http")).then_some((key, value))
 		})
 		.collect::<Vec<_>>();
-	for (key, value) in pairs.iter().copied() {
-		let lower = key.to_lowercase();
-		if lower.contains("links.source") || lower.contains("repository") {
-			return Some(value);
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		pairs.iter().copied().try_for_each(|(key, value)| {
+			let lower = key.to_lowercase();
+			if lower.contains("links.source") || lower.contains("repository") {
+				return std::ops::ControlFlow::Break(Some(value));
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
-	for (key, value) in pairs.iter().copied() {
-		let lower = key.to_lowercase();
-		if lower == "source" || lower.ends_with(".source") {
-			return Some(value);
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		pairs.iter().copied().try_for_each(|(key, value)| {
+			let lower = key.to_lowercase();
+			if lower == "source" || lower.ends_with(".source") {
+				return std::ops::ControlFlow::Break(Some(value));
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	None
 }

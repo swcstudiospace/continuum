@@ -100,7 +100,7 @@ impl Table {
 
 	fn advance(&mut self, edge: usize, to: usize, from_width: bool) {
 		let mut by = to.saturating_sub(self.cols[edge].start);
-		for i in edge..self.cols.len() {
+		let _ = (edge..self.cols.len()).try_for_each(|i| {
 			if from_width && self.cols[i].span_start.is_some_and(|start| start < edge) {
 				let previous = &self.cols[i - 1];
 				by = to
@@ -108,10 +108,11 @@ impl Table {
 					.saturating_sub(self.cols[i].start);
 			}
 			if by == 0 {
-				break;
+				return std::ops::ControlFlow::Break(());
 			}
 			self.cols[i].start += by;
-		}
+			std::ops::ControlFlow::Continue(())
+		});
 	}
 
 	fn record(
@@ -124,13 +125,17 @@ impl Table {
 		width: usize,
 	) {
 		let mut col = cursor.column;
-		while self
-			.cols
-			.get(col)
-			.is_some_and(|c| c.free_row > self.row_number)
-		{
+		omp_continuum::unfold(|| {
+			if self
+				.cols
+				.get(col)
+				.is_none_or(|c| c.free_row <= self.row_number)
+			{
+				return Some(());
+			}
 			col += 1;
-		}
+			None
+		});
 		let count = match span(tag, "colspan") {
 			0 => self
 				.groups
@@ -159,9 +164,9 @@ impl Table {
 			1 => self.row_number,
 			n => self.row_number.saturating_add(n),
 		};
-		for c in &mut self.cols[col..end] {
+		IntoIterator::into_iter(&mut self.cols[col..end]).for_each(|c| {
 			c.free_row = until;
-		}
+		});
 		if count > 1 {
 			self.cols[end].span_start = Some(self.cols[end].span_start.unwrap_or(col).min(col));
 		}
@@ -197,10 +202,10 @@ impl Table {
 		if cursor.first_cell == self.cells.len() {
 			return;
 		}
-		for cell in &mut self.cells[cursor.first_cell..] {
+		IntoIterator::into_iter(&mut self.cells[cursor.first_cell..]).for_each(|cell| {
 			cell.bytes.start += indent;
 			cell.bytes.end += indent;
-		}
+		});
 		let prefix = if cursor.prefix == 0 {
 			0
 		} else {
@@ -253,7 +258,7 @@ impl Table {
 		let start = self.rows[0].bytes.start;
 		let original = layout.output.split_off(start);
 		let mut previous = start;
-		for row in &self.rows {
+		IntoIterator::into_iter(&self.rows).for_each(|row| {
 			let gap_seg = &original[previous - start..row.bytes.start - start];
 
 			layout.output.push_str(gap_seg);
@@ -268,9 +273,9 @@ impl Table {
 				layout.output.push_str(prefix);
 				offset + prefix.chars().count()
 			};
-			for cell in &self.cells[row.cells.clone()] {
+			IntoIterator::into_iter(&self.cells[row.cells.clone()]).for_each(|cell| {
 				if cell.bytes.start >= contents.len() || cell.width == 0 {
-					continue;
+					return;
 				}
 				let cell_end = cell.bytes.end.min(contents.len());
 				let cell_str = &contents[cell.bytes.start..cell_end];
@@ -282,9 +287,9 @@ impl Table {
 
 				layout.output.push_str(cell_str);
 				column = actual_pos + cell.width;
-			}
+			});
 			previous = row.bytes.end;
-		}
+		});
 		let tail = &original[previous - start..];
 
 		layout.output.push_str(tail);
@@ -329,18 +334,21 @@ impl Reader<'_> {
 
 	fn literal_table(&mut self, range: Range<usize>) {
 		let mut i = range.start;
-		while i < range.end {
+		omp_continuum::unfold(|| {
+			if i >= range.end {
+				return Some(());
+			}
 			if self.is_skipped(i) {
 				i = match &self.dom[i] {
 					Node::Text(_) => i + 1,
 					Node::Tag(tag) => tag.children.end,
 				};
-				continue;
+				return None;
 			}
 			let Node::Tag(tag) = &self.dom[i] else {
 				self.nodes(i..i + 1);
 				i += 1;
-				continue;
+				return None;
 			};
 			match tag.name() {
 				"tr" => {
@@ -362,18 +370,22 @@ impl Reader<'_> {
 				_ => self.element(tag),
 			}
 			i = tag.children.end;
-		}
+			None
+		});
 	}
 
 	fn table_parts(&mut self, range: Range<usize>, table: &mut Table) {
 		let mut i = range.start;
-		while i < range.end {
+		omp_continuum::unfold(|| {
+			if i >= range.end {
+				return Some(());
+			}
 			if self.is_skipped(i) {
 				i = match &self.dom[i] {
 					Node::Text(_) => i + 1,
 					Node::Tag(tag) => tag.children.end,
 				};
-				continue;
+				return None;
 			}
 			let Node::Tag(tag) = &self.dom[i] else {
 				if self.layout.output.is_empty()
@@ -388,27 +400,31 @@ impl Reader<'_> {
 				}
 				self.nodes(i..i + 1);
 				i += 1;
-				continue;
+				return None;
 			};
 			match tag.name() {
 				"tr" => self.table_row(tag, table),
 				"thead" | "tbody" | "tfoot" => {
-					for c in &mut table.cols {
+					IntoIterator::into_iter(&mut table.cols).for_each(|c| {
 						c.free_row = 0;
-					}
+					});
 					table.group_align = alignment(tag);
 					self.table_parts(tag.children.clone(), table);
 				},
 				"colgroup" => {
 					let start = table.col_align.len();
-					for (_, child) in super::selected_nodes(self.dom, self.dropped, tag.children.clone())
-					{
+					IntoIterator::into_iter(super::selected_nodes(
+						self.dom,
+						self.dropped,
+						tag.children.clone(),
+					))
+					.for_each(|(_, child)| {
 						if let Node::Tag(col) = child
 							&& col.name() == "col"
 						{
 							table.add_columns(col, alignment(tag));
 						}
-					}
+					});
 					if table.col_align.len() == start {
 						table.add_columns(tag, None);
 					}
@@ -432,7 +448,8 @@ impl Reader<'_> {
 				_ => self.element(tag),
 			}
 			i = tag.children.end;
-		}
+			None
+		});
 	}
 
 	fn table_row(&mut self, row: &Element, table: &mut Table) {
@@ -451,13 +468,16 @@ impl Reader<'_> {
 		self.layout.next_left = body.left;
 		let mut cursor = Cursor { first_cell: table.cells.len(), ..Default::default() };
 		let mut i = row.children.start;
-		while i < row.children.end {
+		omp_continuum::unfold(|| {
+			if i >= row.children.end {
+				return Some(());
+			}
 			if self.is_skipped(i) {
 				i = match &self.dom[i] {
 					Node::Text(_) => i + 1,
 					Node::Tag(tag) => tag.children.end,
 				};
-				continue;
+				return None;
 			}
 			let Node::Tag(tag) = &self.dom[i] else {
 				if let Node::Text(t) = &self.dom[i] {
@@ -469,7 +489,7 @@ impl Reader<'_> {
 				}
 				self.nodes(i..i + 1);
 				i += 1;
-				continue;
+				return None;
 			};
 			if matches!(tag.name(), "td" | "th") {
 				self.table_cell(tag, table, &mut cursor, inherited);
@@ -478,7 +498,8 @@ impl Reader<'_> {
 				self.element(tag);
 			}
 			i = tag.children.end;
-		}
+			None
+		});
 		let begin = self.layout.output.len() + self.layout.gap;
 		let indent = self.layout.style.left
 			+ padding(

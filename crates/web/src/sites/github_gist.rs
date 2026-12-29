@@ -59,7 +59,7 @@ fn summary(gist: &Value) -> Option<(String, String)> {
 		text(gist, "updated_at")
 	);
 	let _ = writeln!(md, "**Files:** {}\n", files.len());
-	for file in files.values() {
+	files.values().for_each(|file| {
 		let language = text(file, "language").to_lowercase();
 		let _ = write!(
 			md,
@@ -67,7 +67,7 @@ fn summary(gist: &Value) -> Option<(String, String)> {
 			text(file, "filename"),
 			text(file, "content")
 		);
-	}
+	});
 	Some((title, md))
 }
 

@@ -128,22 +128,34 @@ impl<M: Matcher> Blocks<'_, M> {
 
 	fn next_candidate(&mut self) -> Result<Option<(usize, usize)>, M::Error> {
 		let buf = self.buf;
-		while self.from < buf.len() {
-			let from = self.from;
-			let (kind, at) = match self.matcher.find_candidate_line(&buf[from..])? {
-				None => break,
-				Some(LineMatchKind::Confirmed(i)) => (true, from + i),
-				Some(LineMatchKind::Candidate(i)) => (false, from + i),
-			};
-			let ls = line_start(buf, at);
-			if ls == buf.len() {
-				break;
-			}
-			let le = line_end(buf, at);
-			self.from = le + 1;
-			if kind || self.matcher.is_match(&buf[ls..le])? {
-				return Ok(Some((ls, le)));
-			}
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+			|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, M::Error> {
+				if self.from >= buf.len() {
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+				}
+				let from = self.from;
+				let (kind, at) = match self.matcher.find_candidate_line(&buf[from..])? {
+					None => {
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+					},
+					Some(LineMatchKind::Confirmed(i)) => (true, from + i),
+					Some(LineMatchKind::Candidate(i)) => (false, from + i),
+				};
+				let ls = line_start(buf, at);
+				if ls == buf.len() {
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+				}
+				let le = line_end(buf, at);
+				self.from = le + 1;
+				if kind || self.matcher.is_match(&buf[ls..le])? {
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(Some((
+						ls, le,
+					))))));
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			return value;
 		}
 		self.from = buf.len();
 		Ok(None)
@@ -151,20 +163,30 @@ impl<M: Matcher> Blocks<'_, M> {
 
 	fn next_confirmed(&mut self) -> Result<Option<(usize, usize)>, M::Error> {
 		let buf = self.buf;
-		while self.from < buf.len() {
-			let Some(found) = self.matcher.find_at(buf, self.from)? else {
-				break;
-			};
-			let ls = line_start(buf, found.start());
-			if ls == buf.len() {
-				break;
-			}
-			let le = line_end(buf, found.start());
-			self.from = le + 1;
-			// Look-around may have read past the line; judge it alone.
-			if self.matcher.is_match(&buf[ls..le])? {
-				return Ok(Some((ls, le)));
-			}
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+			|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, M::Error> {
+				if self.from >= buf.len() {
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+				}
+				let Some(found) = self.matcher.find_at(buf, self.from)? else {
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+				};
+				let ls = line_start(buf, found.start());
+				if ls == buf.len() {
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+				}
+				let le = line_end(buf, found.start());
+				self.from = le + 1;
+				// Look-around may have read past the line; judge it alone.
+				if self.matcher.is_match(&buf[ls..le])? {
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(Some((
+						ls, le,
+					))))));
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			return value;
 		}
 		self.from = buf.len();
 		Ok(None)
@@ -172,27 +194,37 @@ impl<M: Matcher> Blocks<'_, M> {
 
 	fn next_multi(&mut self) -> Result<Option<(usize, usize)>, M::Error> {
 		let buf = self.buf;
-		while !self.done && self.from < buf.len() {
-			let Some(found) = self.matcher.find_at(buf, self.from)? else {
-				self.done = true;
-				break;
-			};
-			let (s, e) = (found.start(), found.end());
-			self.from = if s == e { e + 1 } else { e };
-			let ls = line_start(buf, s);
-			let le = if e > ls && buf[e - 1] == b'\n' {
-				e
-			} else {
-				memchr::memchr(b'\n', &buf[e..]).map_or(buf.len(), |i| e + i + 1)
-			};
-			match self.pending {
-				Some((ps, pe)) if pe >= ls => self.pending = Some((ps, le)),
-				Some(out) => {
-					self.pending = Some((ls, le));
-					return Ok(self.emit(out));
-				},
-				None => self.pending = Some((ls, le)),
-			}
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+			|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, M::Error> {
+				if self.done || self.from >= buf.len() {
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+				}
+				let Some(found) = self.matcher.find_at(buf, self.from)? else {
+					self.done = true;
+					return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(())));
+				};
+				let (s, e) = (found.start(), found.end());
+				self.from = if s == e { e + 1 } else { e };
+				let ls = line_start(buf, s);
+				let le = if e > ls && buf[e - 1] == b'\n' {
+					e
+				} else {
+					memchr::memchr(b'\n', &buf[e..]).map_or(buf.len(), |i| e + i + 1)
+				};
+				match self.pending {
+					Some((ps, pe)) if pe >= ls => self.pending = Some((ps, le)),
+					Some(out) => {
+						self.pending = Some((ls, le));
+						return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(
+							self.emit(out)
+						))));
+					},
+					None => self.pending = Some((ls, le)),
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			return value;
 		}
 		Ok(self.pending.take().and_then(|out| self.emit(out)))
 	}
@@ -276,10 +308,13 @@ impl Scanner {
 		// false means a NUL ended the scan.
 		let flush_after =
 			|pending: &mut After, floor: &mut usize, out: &mut Vec<Match>, limit: usize| {
-				while pending.left > 0 && pending.pos < limit && pending.pos < buf.len() {
+				if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+					if !(pending.left > 0 && pending.pos < limit && pending.pos < buf.len()) {
+						return Some(std::ops::ControlFlow::Continue(()));
+					}
 					let e = line_end(buf, pending.pos);
 					if nul(pending.pos, e) {
-						return false;
+						return Some(std::ops::ControlFlow::Break(false));
 					}
 					if let Some(owner) = pending.owner {
 						let text = truncate_line(trimmed(&buf[pending.pos..e]), p.max_columns);
@@ -291,107 +326,140 @@ impl Scanner {
 					pending.line += 1;
 					pending.left -= 1;
 					*floor = pending.pos;
+					None
+				}) {
+					return value;
 				}
 				true
 			};
 
-		while let Some((bs, be)) = blocks.next()? {
-			// Up to `before` unreported line starts preceding `bs`, nearest
-			// first.
-			self.starts.clear();
-			if p.content {
-				if !flush_after(&mut pending, &mut floor, &mut *out, bs) {
-					res.binary_match = true;
-					return Ok(res);
-				}
-				let mut pos = bs;
-				while self.starts.len() < before && pos > floor {
-					pos = line_start(buf, pos - 1);
-					self.starts.push(pos);
-				}
-			}
-			if res.limit_reached {
-				// The probe: grep-searcher reports a match's context before
-				// the match, so a NUL in either keeps it from counting.
-				if self.starts.iter().any(|&s| nul(s, line_end(buf, s))) || nul(bs, be) {
-					res.binary_match = true;
-					return Ok(res);
-				}
-				res.count += 1;
-				return Ok(res);
-			}
-			if !p.content {
-				if nul(bs, be) {
-					res.binary_match = true;
-					return Ok(res);
-				}
-				res.count += 1;
-				if skipped < p.offset {
-					skipped += 1;
-					continue;
-				}
-				res.collected += 1;
-				if p.cap.is_some_and(|cap| res.collected >= cap) {
-					res.limit_reached = true;
-					if !p.probe {
-						return Ok(res);
-					}
-				}
-				continue;
-			}
+		if omp_continuum::try_unfold(
+			|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>, M::Error> {
+				match blocks.next()? {
+					Some((bs, be)) => {
+						// Up to `before` unreported line starts preceding `bs`,
+						// nearest first.
+						self.starts.clear();
+						if p.content {
+							if !flush_after(&mut pending, &mut floor, &mut *out, bs) {
+								res.binary_match = true;
+								return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(())));
+							}
+							let mut pos = bs;
+							omp_continuum::unfold(|| {
+								if !(self.starts.len() < before && pos > floor) {
+									return Some(());
+								}
+								pos = line_start(buf, pos - 1);
+								self.starts.push(pos);
+								None
+							});
+						}
+						if res.limit_reached {
+							// The probe: grep-searcher reports a match's context
+							// before the match, so a NUL in either keeps it from
+							// counting.
+							if self.starts.iter().any(|&s| nul(s, line_end(buf, s))) || nul(bs, be) {
+								res.binary_match = true;
+								return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(())));
+							}
+							res.count += 1;
+							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(())));
+						}
+						if !p.content {
+							if nul(bs, be) {
+								res.binary_match = true;
+								return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(())));
+							}
+							res.count += 1;
+							if skipped < p.offset {
+								skipped += 1;
+								return Ok(std::ops::ControlFlow::Continue(()));
+							}
+							res.collected += 1;
+							if p.cap.is_some_and(|cap| res.collected >= cap) {
+								res.limit_reached = true;
+								if !p.probe {
+									return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(
+										(),
+									)));
+								}
+							}
+							return Ok(std::ops::ControlFlow::Continue(()));
+						}
 
-			cur_line += newlines(&buf[cur..bs]);
-			cur = bs;
-			let n = self.starts.len() as u64;
-			let mut context = Vec::new();
-			for (i, &s) in self.starts.iter().rev().enumerate() {
-				let e = line_end(buf, s);
-				if nul(s, e) {
-					res.binary_match = true;
-					return Ok(res);
+						cur_line += newlines(&buf[cur..bs]);
+						cur = bs;
+						let n = self.starts.len() as u64;
+						let mut context = Vec::new();
+						if self
+							.starts
+							.iter()
+							.rev()
+							.enumerate()
+							.try_for_each(|(i, &s)| {
+								let e = line_end(buf, s);
+								if nul(s, e) {
+									res.binary_match = true;
+									return std::ops::ControlFlow::Break(());
+								}
+								if skipped >= p.offset {
+									let text = truncate_line(trimmed(&buf[s..e]), p.max_columns);
+									context.push(ContextLine { line: cur_line - n + i as u64, text });
+								}
+								std::ops::ControlFlow::Continue(())
+							})
+							== std::ops::ControlFlow::Break(())
+						{
+							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(())));
+						}
+						if nul(bs, be) {
+							res.binary_match = true;
+							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(())));
+						}
+						res.count += 1;
+						let after_line = cur_line + 1 + if multi { newlines(&buf[bs..be]) } else { 0 };
+						pending = After { pos: be + 1, line: after_line, left: after, owner: None };
+						floor = be + 1;
+						if skipped < p.offset {
+							skipped += 1;
+							return Ok(std::ops::ControlFlow::Continue(()));
+						}
+						let end = if be < buf.len() { be + 1 } else { be };
+						let (text, truncated, column) =
+							matched_text(matcher, buf, (bs, end), multi, p.max_columns);
+						pending.owner = Some(out.len());
+						out.push(Match {
+							path: String::new(),
+							line: cur_line,
+							text,
+							before: context,
+							after: if after > 0 {
+								Vec::with_capacity(after)
+							} else {
+								Vec::new()
+							},
+							truncated,
+							column,
+							count: None,
+						});
+						res.collected += 1;
+						if p.cap.is_some_and(|cap| res.collected >= cap) {
+							res.limit_reached = true;
+							if !p.probe {
+								return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(
+									(),
+								)));
+							}
+						}
+						Ok(std::ops::ControlFlow::Continue(()))
+					},
+					_ => Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
 				}
-				if skipped >= p.offset {
-					let text = truncate_line(trimmed(&buf[s..e]), p.max_columns);
-					context.push(ContextLine { line: cur_line - n + i as u64, text });
-				}
-			}
-			if nul(bs, be) {
-				res.binary_match = true;
-				return Ok(res);
-			}
-			res.count += 1;
-			let after_line = cur_line + 1 + if multi { newlines(&buf[bs..be]) } else { 0 };
-			pending = After { pos: be + 1, line: after_line, left: after, owner: None };
-			floor = be + 1;
-			if skipped < p.offset {
-				skipped += 1;
-				continue;
-			}
-			let end = if be < buf.len() { be + 1 } else { be };
-			let (text, truncated, column) =
-				matched_text(matcher, buf, (bs, end), multi, p.max_columns);
-			pending.owner = Some(out.len());
-			out.push(Match {
-				path: String::new(),
-				line: cur_line,
-				text,
-				before: context,
-				after: if after > 0 {
-					Vec::with_capacity(after)
-				} else {
-					Vec::new()
-				},
-				truncated,
-				column,
-				count: None,
-			});
-			res.collected += 1;
-			if p.cap.is_some_and(|cap| res.collected >= cap) {
-				res.limit_reached = true;
-				if !p.probe {
-					break;
-				}
-			}
+			},
+		)? == std::ops::ControlFlow::Break(())
+		{
+			return Ok(res);
 		}
 		if p.content {
 			// No match follows: a NUL here only cuts trailing context.

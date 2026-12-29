@@ -122,23 +122,27 @@ fn format_date(date: &Value) -> Option<String> {
 fn jats_to_p(html: &str) -> String {
 	let mut out = String::with_capacity(html.len());
 	let mut i = 0;
-	while let Some(pos) = html[i..].find("jats:p") {
-		let at = i + pos;
-		let before = &html[..at];
-		let closing = before.ends_with("</");
-		if !closing && !before.ends_with('<') {
+	omp_continuum::unfold(|| match html[i..].find("jats:p") {
+		Some(pos) => {
+			let at = i + pos;
+			let before = &html[..at];
+			let closing = before.ends_with("</");
+			if !closing && !before.ends_with('<') {
+				out.push_str(&html[i..at]);
+				out.push_str("jats:p");
+				i = at + "jats:p".len();
+				return None;
+			}
+			let Some(end) = html[at..].find('>') else {
+				return Some(());
+			};
 			out.push_str(&html[i..at]);
-			out.push_str("jats:p");
-			i = at + "jats:p".len();
-			continue;
-		}
-		let Some(end) = html[at..].find('>') else {
-			break;
-		};
-		out.push_str(&html[i..at]);
-		out.push_str(if closing { "</p>" } else { "<p>" });
-		i = at + end + 1;
-	}
+			out.push_str(if closing { "</p>" } else { "<p>" });
+			i = at + end + 1;
+			None
+		},
+		_ => Some(()),
+	});
 	out.push_str(&html[i..]);
 	out
 }

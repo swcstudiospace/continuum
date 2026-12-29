@@ -124,9 +124,9 @@ fn integer(input: &str) -> i32 {
 	let input = input.trim_ascii_start();
 	let digits = input.strip_prefix(['-', '+']).unwrap_or(input);
 	let mut value = 0i64;
-	for b in digits.bytes().take_while(u8::is_ascii_digit) {
+	IntoIterator::into_iter(digits.bytes().take_while(u8::is_ascii_digit)).for_each(|b| {
 		value = value.saturating_mul(10).saturating_sub(i64::from(b - b'0'));
-	}
+	});
 	(if input.starts_with('-') {
 		value
 	} else {
@@ -159,16 +159,20 @@ impl Number {
 		match self.kind {
 			b'a' | b'A' => {
 				let mut n = self.value.clamp(1, 18_278);
-				while n != 0 {
+				omp_continuum::unfold(|| {
+					if n == 0 {
+						return Some(());
+					}
 					n -= 1;
 					bytes.push(self.kind + (n % 26) as u8);
 					n /= 26;
-				}
+					None
+				});
 				bytes.reverse();
 			},
 			b'i' | b'I' => {
 				let mut n = self.value.min(3000);
-				for (value, digits) in [
+				IntoIterator::into_iter([
 					(1000, "M"),
 					(900, "CM"),
 					(500, "D"),
@@ -182,12 +186,17 @@ impl Number {
 					(5, "V"),
 					(4, "IV"),
 					(1, "I"),
-				] {
-					while n >= value {
+				])
+				.for_each(|(value, digits)| {
+					omp_continuum::unfold(|| {
+						if n < value {
+							return Some(());
+						}
 						bytes.extend_from_slice(digits.as_bytes());
 						n -= value;
-					}
-				}
+						None
+					});
+				});
 				if self.kind == b'i' {
 					bytes.make_ascii_lowercase();
 				}
@@ -200,9 +209,9 @@ impl Number {
 		// two columns.
 		layout.style.left = (layout.style.left + 2usize.saturating_sub(bytes.len()))
 			.min(layout.columns.saturating_sub(2));
-		for b in bytes {
+		IntoIterator::into_iter(bytes).for_each(|b| {
 			layout.push(char::from(b));
-		}
+		});
 		layout.push('.');
 		layout.marker_space();
 	}

@@ -168,8 +168,10 @@ fn render_search(data: &Value, query: &str) -> Option<Action> {
 		md.push_str("_No results._\n");
 	} else {
 		md.push_str("## Results\n\n");
-		for result in results.iter().take(MAX_RESULTS) {
-			match result["__typename"].as_str() {
+		results
+			.iter()
+			.take(MAX_RESULTS)
+			.for_each(|result| match result["__typename"].as_str() {
 				Some("FileMatch") => write_file_match(&mut md, result),
 				Some("Repository") => {
 					let title = result["name"].as_str().unwrap_or("unknown");
@@ -180,8 +182,7 @@ fn render_search(data: &Value, query: &str) -> Option<Action> {
 					md.push('\n');
 				},
 				_ => {},
-			}
-		}
+			});
 		if results.len() > MAX_RESULTS {
 			let _ = writeln!(md, "[…{} results elided…]", results.len() - MAX_RESULTS);
 		}
@@ -209,17 +210,17 @@ fn write_file_match(md: &mut String, result: &Value) {
 		return;
 	}
 	md.push_str("\n```text\n");
-	for line in lines.iter().take(MAX_LINES) {
+	lines.iter().take(MAX_LINES).for_each(|line| {
 		let number = line["lineNumber"].as_i64().unwrap_or(0);
 		let _ = write!(md, "L{number}: ");
 		let mut parts = line["preview"].as_str().unwrap_or_default().trim().lines();
 		md.push_str(parts.next().unwrap_or_default());
-		for part in parts {
+		IntoIterator::into_iter(parts).for_each(|part| {
 			md.push(' ');
 			md.push_str(part);
-		}
+		});
 		md.push('\n');
-	}
+	});
 	md.push_str("```\n\n");
 }
 

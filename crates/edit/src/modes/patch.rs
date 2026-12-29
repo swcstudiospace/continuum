@@ -154,12 +154,12 @@ fn adjust_lines_indentation(
 		return new_lines.to_vec();
 	}
 	let mut adjusted = adapt_indentation(pattern, actual, new_lines);
-	for &(old, new) in context_rows {
+	IntoIterator::into_iter(context_rows).for_each(|&(old, new)| {
 		// The JSON matcher can leave the end of the hunk unmatched.
 		if let (Some(matched), Some(line)) = (actual.get(old), adjusted.get_mut(new)) {
 			line.clone_from(matched);
 		}
-	}
+	});
 	adjusted
 }
 
@@ -195,26 +195,27 @@ fn adapt_indentation(pattern: &[String], actual: &[String], new_lines: &[String]
 	if !pattern_mixed && !actual_mixed && pattern_tab_only && actual_space_only {
 		let mut ratio = None;
 		let mut consistent = true;
-		for (old, found) in pattern.iter().zip(actual) {
+		let _ = pattern.iter().zip(actual).try_for_each(|(old, found)| {
 			if is_blank_line(old) || is_blank_line(found) {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
 			let old_indent = count_leading_whitespace(old);
 			let found_indent = count_leading_whitespace(found);
 			if old_indent == 0 {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
 			if !found_indent.is_multiple_of(old_indent) {
 				consistent = false;
-				break;
+				return std::ops::ControlFlow::Break(());
 			}
 			let next = found_indent / old_indent;
 			if ratio.is_some_and(|value| value != next) {
 				consistent = false;
-				break;
+				return std::ops::ControlFlow::Break(());
 			}
 			ratio = Some(next);
-		}
+			std::ops::ControlFlow::Continue(())
+		});
 		if consistent && ratio.is_some_and(|value| value > 0) {
 			let ratio = ratio.unwrap();
 			let valid = pattern.iter().zip(actual).all(|(old, found)| {
@@ -235,23 +236,24 @@ fn adapt_indentation(pattern: &[String], actual: &[String], new_lines: &[String]
 	if !pattern_mixed && !actual_mixed && pattern_space_only && actual_tab_only {
 		let mut samples = std::collections::BTreeMap::<usize, usize>::new();
 		let mut consistent = true;
-		for (old, found) in pattern.iter().zip(actual) {
+		let _ = pattern.iter().zip(actual).try_for_each(|(old, found)| {
 			if is_blank_line(old) || is_blank_line(found) {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
 			let spaces = count_leading_whitespace(old);
 			let tabs = count_leading_whitespace(found);
 			if tabs == 0 {
-				continue;
+				return std::ops::ControlFlow::Continue(());
 			}
 			if samples
 				.insert(tabs, spaces)
 				.is_some_and(|prior| prior != spaces)
 			{
 				consistent = false;
-				break;
+				return std::ops::ControlFlow::Break(());
 			}
-		}
+			std::ops::ControlFlow::Continue(())
+		});
 		if consistent && !samples.is_empty() {
 			let (width, offset) = if samples.len() == 1 {
 				let (&tabs, &spaces) = samples.first_key_value().unwrap();
@@ -318,12 +320,15 @@ fn adapt_indentation(pattern: &[String], actual: &[String], new_lines: &[String]
 		.min()
 		.unwrap_or(0);
 	let mut by_content = std::collections::HashMap::<String, Vec<&String>>::new();
-	for line in actual.iter().filter(|line| !is_blank_line(line)) {
-		by_content
-			.entry(js_trim(line).to_owned())
-			.or_default()
-			.push(line);
-	}
+	actual
+		.iter()
+		.filter(|line| !is_blank_line(line))
+		.for_each(|line| {
+			by_content
+				.entry(js_trim(line).to_owned())
+				.or_default()
+				.push(line);
+		});
 	let mut used = std::collections::HashMap::<String, usize>::new();
 	let indent = indent_char(actual);
 	new_lines
@@ -378,13 +383,21 @@ fn trim_common_context(hunk: &DiffHunk) -> Option<HunkVariant> {
 	let mut start = 0;
 	let mut old_end = old.len();
 	let mut new_end = new.len();
-	while start < old_end && start < new_end && old[start] == new[start] {
+	omp_continuum::unfold(|| {
+		if !(start < old_end && start < new_end && old[start] == new[start]) {
+			return Some(());
+		}
 		start += 1;
-	}
-	while old_end > start && new_end > start && old[old_end - 1] == new[new_end - 1] {
+		None
+	});
+	omp_continuum::unfold(|| {
+		if !(old_end > start && new_end > start && old[old_end - 1] == new[new_end - 1]) {
+			return Some(());
+		}
 		old_end -= 1;
 		new_end -= 1;
-	}
+		None
+	});
 	if start == 0 && old_end == old.len() && new_end == new.len() {
 		return None;
 	}
@@ -436,10 +449,13 @@ fn collapse_repeated_blocks(old: &[String], new: &[String]) -> Option<HunkVarian
 		let mut output = lines.to_vec();
 		let mut changed = false;
 		let mut index = 0;
-		while index < output.len() {
+		omp_continuum::unfold(|| {
+			if index >= output.len() {
+				return Some(());
+			}
 			let mut collapsed = false;
 			if shared.contains(&output[index]) {
-				for size in (2..=(output.len() - index) / 2).rev() {
+				let _ = (2..=(output.len() - index) / 2).rev().try_for_each(|size| {
 					if (0..size).all(|offset| {
 						output[index + offset] == output[index + size + offset]
 							&& shared.contains(&output[index + offset])
@@ -447,14 +463,16 @@ fn collapse_repeated_blocks(old: &[String], new: &[String]) -> Option<HunkVarian
 						output.drain(index + size..index + size * 2);
 						changed = true;
 						collapsed = true;
-						break;
+						return std::ops::ControlFlow::Break(());
 					}
-				}
+					std::ops::ControlFlow::Continue(())
+				});
 			}
 			if !collapsed {
 				index += 1;
 			}
-		}
+			None
+		});
 		(changed, output)
 	};
 	let (old_changed, old_lines) = collapse(old);
@@ -666,21 +684,27 @@ fn attempt_sequence_fallback(
 		}
 		return Some(found);
 	}
-	for variant in variants.get_or_init(|| fallback_variants(hunk, aggressive)) {
-		if variant.old_lines.is_empty() {
-			continue;
-		}
-		let pattern = variant
-			.old_lines
-			.iter()
-			.map(String::as_str)
-			.collect::<Vec<_>>();
-		let result = find_sequence_with_hint(lines, &pattern, current, hint, false, allow_fuzzy);
-		if result.match_count.unwrap_or(1) <= 1
-			&& let Some(found) = result.index
-		{
-			return Some(found);
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(variants.get_or_init(|| fallback_variants(hunk, aggressive)))
+			.try_for_each(|variant| {
+				if variant.old_lines.is_empty() {
+					return std::ops::ControlFlow::Continue(());
+				}
+				let pattern = variant
+					.old_lines
+					.iter()
+					.map(String::as_str)
+					.collect::<Vec<_>>();
+				let result =
+					find_sequence_with_hint(lines, &pattern, current, hint, false, allow_fuzzy);
+				if result.match_count.unwrap_or(1) <= 1
+					&& let Some(found) = result.index
+				{
+					return std::ops::ControlFlow::Break(Some(found));
+				}
+				std::ops::ControlFlow::Continue(())
+			}) {
+		return value;
 	}
 	None
 }
@@ -740,34 +764,38 @@ fn find_hierarchical_context(
 		.collect::<Vec<_>>();
 	if parts.len() > 1 {
 		let mut current = start;
-		for (index, part) in parts.iter().enumerate() {
-			let last = index + 1 == parts.len();
-			let result = find_context_line(lines, part, current, allow_fuzzy, false);
-			if last
-				&& (result.index.is_none() || result.match_count.is_some_and(|count| count > 1))
-				&& let Some(hint_start) = hint
-					.map(|value| value.saturating_sub(1))
-					.filter(|value| *value >= current)
-			{
-				let hinted = find_context_line(lines, part, hint_start, allow_fuzzy, false);
-				if hinted.index.is_some() {
-					return ContextLineResult {
-						match_count: Some(1),
-						match_indices: hinted.index.map(|i| vec![i]),
-						..hinted
-					};
+		if let std::ops::ControlFlow::Break(value) =
+			parts.iter().enumerate().try_for_each(|(index, part)| {
+				let last = index + 1 == parts.len();
+				let result = find_context_line(lines, part, current, allow_fuzzy, false);
+				if last
+					&& (result.index.is_none() || result.match_count.is_some_and(|count| count > 1))
+					&& let Some(hint_start) = hint
+						.map(|value| value.saturating_sub(1))
+						.filter(|value| *value >= current)
+				{
+					let hinted = find_context_line(lines, part, hint_start, allow_fuzzy, false);
+					if hinted.index.is_some() {
+						return std::ops::ControlFlow::Break(ContextLineResult {
+							match_count: Some(1),
+							match_indices: hinted.index.map(|i| vec![i]),
+							..hinted
+						});
+					}
 				}
-			}
-			let Some(found) = result.index else {
-				return result;
-			};
-			if result.match_count.is_some_and(|count| count > 1) {
-				return ContextLineResult { index: None, ..result };
-			}
-			if last {
-				return result;
-			}
-			current = found + 1;
+				let Some(found) = result.index else {
+					return std::ops::ControlFlow::Break(result);
+				};
+				if result.match_count.is_some_and(|count| count > 1) {
+					return std::ops::ControlFlow::Break(ContextLineResult { index: None, ..result });
+				}
+				if last {
+					return std::ops::ControlFlow::Break(result);
+				}
+				current = found + 1;
+				std::ops::ControlFlow::Continue(())
+			}) {
+			return value;
 		}
 	}
 
@@ -935,27 +963,40 @@ fn assert_partial_match(
 		.map(|line| normalize_for_fuzzy(line))
 		.collect::<Vec<_>>()
 		.join("\n");
-	for (offset, (expected, actual)) in pattern.iter().zip(matched).enumerate() {
-		let actual = normalize_for_fuzzy(actual);
-		let expected = normalize_for_fuzzy(expected);
-		if actual == expected {
-			continue;
-		}
-		let Some(at) = actual.find(&expected) else {
-			continue;
-		};
-		for discarded in [&actual[..at], &actual[at + expected.len()..]] {
-			let discarded = discarded.trim();
-			if !discarded.is_empty() && !new_normalized.contains(discarded) {
-				return Err(EditError::apply(format!(
-					"Refusing partial-line match in {path} at line {}: the file line also contains \
-					 {:?}, which the replacement would silently drop. Provide the complete line in the \
-					 hunk.",
-					start + offset + 1,
-					discarded
-				)));
+	if let std::ops::ControlFlow::Break(value) = pattern
+		.iter()
+		.zip(matched)
+		.enumerate()
+		.try_for_each(|(offset, (expected, actual))| {
+			let actual = normalize_for_fuzzy(actual);
+			let expected = normalize_for_fuzzy(expected);
+			if actual == expected {
+				return std::ops::ControlFlow::Continue(());
 			}
-		}
+			let Some(at) = actual.find(&expected) else {
+				return std::ops::ControlFlow::Continue(());
+			};
+			if let std::ops::ControlFlow::Break(value) =
+				IntoIterator::into_iter([&actual[..at], &actual[at + expected.len()..]]).try_for_each(
+					|discarded| {
+						let discarded = discarded.trim();
+						if !discarded.is_empty() && !new_normalized.contains(discarded) {
+							return std::ops::ControlFlow::Break(Err(EditError::apply(format!(
+								"Refusing partial-line match in {path} at line {}: the file line also \
+								 contains {:?}, which the replacement would silently drop. Provide the \
+								 complete line in the hunk.",
+								start + offset + 1,
+								discarded
+							))));
+						}
+						std::ops::ControlFlow::Continue(())
+					},
+				) {
+				return std::ops::ControlFlow::Break(value);
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	Ok(())
 }
@@ -969,134 +1010,127 @@ fn compute_replacements(
 	let mut replacements = Vec::new();
 	let mut warnings = Vec::new();
 	let mut line_index = 0;
-	for hunk in hunks {
-		if hunk.old_start_line == Some(0) {
-			return Err(EditError::apply(format!(
-				"Line hint 0 is out of range for {path} (line numbers start at 1)"
-			)));
-		}
-		if hunk.new_start_line == Some(0) {
-			return Err(EditError::apply(format!(
-				"Line hint 0 is out of range for {path} (line numbers start at 1)"
-			)));
-		}
-		let line_hint = hunk.old_start_line;
-		let aggressive = hunk.change_context.is_some() || line_hint.is_some() || hunk.is_end_of_file;
-		// Only consulted after the primary search misses, so built on demand.
-		let variants = OnceCell::new();
-		let lazy_variants = || variants.get_or_init(|| fallback_variants(hunk, aggressive));
-		if let Some(hint) = line_hint
-			&& hunk.change_context.is_none()
-			&& !hunk.has_context_lines
-		{
-			line_index = (hint.saturating_sub(1) as usize).min(lines.len().saturating_sub(1));
-		}
-		let mut context_index = None;
-		if let Some(context) = &hunk.change_context {
-			let result = find_hierarchical_context(
-				lines,
-				context,
-				line_index,
-				line_hint.map(|value| value as usize),
-				allow_fuzzy,
-			);
-			context_index = result.index;
-			if let Some(found) = result.index
-				&& result.match_count.is_none_or(|count| count <= 1)
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		IntoIterator::into_iter(hunks),
+		|hunk| -> Result<std::ops::ControlFlow<_>, EditError> {
+			if hunk.old_start_line == Some(0) {
+				return Ok(std::ops::ControlFlow::Break(Err(EditError::apply(format!(
+					"Line hint 0 is out of range for {path} (line numbers start at 1)"
+				)))));
+			}
+			if hunk.new_start_line == Some(0) {
+				return Ok(std::ops::ControlFlow::Break(Err(EditError::apply(format!(
+					"Line hint 0 is out of range for {path} (line numbers start at 1)"
+				)))));
+			}
+			let line_hint = hunk.old_start_line;
+			let aggressive =
+				hunk.change_context.is_some() || line_hint.is_some() || hunk.is_end_of_file;
+			// Only consulted after the primary search misses, so built on demand.
+			let variants = OnceCell::new();
+			let lazy_variants = || variants.get_or_init(|| fallback_variants(hunk, aggressive));
+			if let Some(hint) = line_hint
+				&& hunk.change_context.is_none()
+				&& !hunk.has_context_lines
 			{
-				let first = hunk.old_lines.first().map(|line| js_trim(line));
-				let final_context = context.split('\n').next_back().map(js_trim);
-				let hierarchical = context.contains('\n') || context.split_whitespace().count() > 2;
-				line_index = if first == final_context || hierarchical {
-					found
-				} else {
-					found + 1
-				};
-			} else {
-				let fallback = attempt_sequence_fallback(
+				line_index = (hint.saturating_sub(1) as usize).min(lines.len().saturating_sub(1));
+			}
+			let mut context_index = None;
+			if let Some(context) = &hunk.change_context {
+				let result = find_hierarchical_context(
 					lines,
-					hunk,
+					context,
 					line_index,
-					line_hint.map(|value| value.saturating_sub(1) as usize),
+					line_hint.map(|value| value as usize),
 					allow_fuzzy,
-					aggressive,
-					&variants,
 				);
-				if let Some(found) = fallback {
-					line_index = found;
-				} else if let Some(count) = result.match_count
-					&& count > 1
+				context_index = result.index;
+				if let Some(found) = result.index
+					&& result.match_count.is_none_or(|count| count <= 1)
 				{
-					let display = context.split('\n').next_back().unwrap_or(context);
-					let strategy = result
-						.strategy
-						.map(context_strategy_label)
-						.map_or_default(|value| format!(" Matching strategy: {value}."));
-					let preview =
-						sequence_previews(lines, result.match_indices.as_deref(), result.match_count)
-							.map_or_default(|value| format!("\n\n{value}"));
-					return Err(EditError::apply(format!(
-						"Found {count} matches for context '{display}' in \
-						 {path}.{strategy}{preview}\n\nAdd more surrounding context or additional @@ \
-						 anchors to make it unique."
-					)));
+					let first = hunk.old_lines.first().map(|line| js_trim(line));
+					let final_context = context.split('\n').next_back().map(js_trim);
+					let hierarchical = context.contains('\n') || context.split_whitespace().count() > 2;
+					line_index = if first == final_context || hierarchical {
+						found
+					} else {
+						found + 1
+					};
 				} else {
-					return Err(EditError::apply(format!(
-						"Failed to find context '{}' in {path}",
-						context.replace('\n', " > ")
-					)));
+					let fallback = attempt_sequence_fallback(
+						lines,
+						hunk,
+						line_index,
+						line_hint.map(|value| value.saturating_sub(1) as usize),
+						allow_fuzzy,
+						aggressive,
+						&variants,
+					);
+					if let Some(found) = fallback {
+						line_index = found;
+					} else if let Some(count) = result.match_count
+						&& count > 1
+					{
+						let display = context.split('\n').next_back().unwrap_or(context);
+						let strategy = result
+							.strategy
+							.map(context_strategy_label)
+							.map_or_default(|value| format!(" Matching strategy: {value}."));
+						let preview =
+							sequence_previews(lines, result.match_indices.as_deref(), result.match_count)
+								.map_or_default(|value| format!("\n\n{value}"));
+						return Ok(std::ops::ControlFlow::Break(Err(EditError::apply(format!(
+							"Found {count} matches for context '{display}' in \
+							 {path}.{strategy}{preview}\n\nAdd more surrounding context or additional @@ \
+							 anchors to make it unique."
+						)))));
+					} else {
+						return Ok(std::ops::ControlFlow::Break(Err(EditError::apply(format!(
+							"Failed to find context '{}' in {path}",
+							context.replace('\n', " > ")
+						)))));
+					}
 				}
 			}
-		}
 
-		if hunk.old_lines.is_empty() {
-			let insertion = if hunk.change_context.is_some() {
-				line_index
-			} else if let Some(hint) = hunk.old_start_line.or(hunk.new_start_line) {
-				if hint < 1 {
-					return Err(EditError::apply(format!(
-						"Line hint {hint} is out of range for insertion in {path} (line numbers start \
-						 at 1)"
-					)));
-				}
-				if hint as usize > lines.len() + 1 {
-					return Err(EditError::apply(format!(
-						"Line hint {hint} is out of range for insertion in {path} (file has {} lines)",
-						lines.len()
-					)));
-				}
-				hint.saturating_sub(1) as usize
-			} else if lines.last() == Some(&"") {
-				lines.len() - 1
-			} else {
-				lines.len()
-			};
-			replacements.push(Replacement {
-				start_index: insertion,
-				old_len:     0,
-				new_lines:   hunk.new_lines.clone(),
-			});
-			continue;
-		}
+			if hunk.old_lines.is_empty() {
+				let insertion = if hunk.change_context.is_some() {
+					line_index
+				} else if let Some(hint) = hunk.old_start_line.or(hunk.new_start_line) {
+					if hint < 1 {
+						return Ok(std::ops::ControlFlow::Break(Err(EditError::apply(format!(
+							"Line hint {hint} is out of range for insertion in {path} (line numbers \
+							 start at 1)"
+						)))));
+					}
+					if hint as usize > lines.len() + 1 {
+						return Ok(std::ops::ControlFlow::Break(Err(EditError::apply(format!(
+							"Line hint {hint} is out of range for insertion in {path} (file has {} lines)",
+							lines.len()
+						)))));
+					}
+					hint.saturating_sub(1) as usize
+				} else if lines.last() == Some(&"") {
+					lines.len() - 1
+				} else {
+					lines.len()
+				};
+				replacements.push(Replacement {
+					start_index: insertion,
+					old_len:     0,
+					new_lines:   hunk.new_lines.clone(),
+				});
+				return Ok(std::ops::ControlFlow::Continue(()));
+			}
 
-		let mut pattern = hunk.old_lines.clone();
-		let mut new_lines = hunk.new_lines.clone();
-		let mut context_rows = &hunk.context_rows;
-		let match_hint = hunk
-			.old_start_line
-			.map(|value| value.saturating_sub(1) as usize)
-			.filter(|value| *value >= line_index);
-		let mut result = find_sequence_with_hint(
-			lines,
-			&pattern.iter().map(String::as_str).collect::<Vec<_>>(),
-			line_index,
-			match_hint,
-			hunk.is_end_of_file,
-			allow_fuzzy,
-		);
-		if result.index.is_none() && pattern.pop_if(|line| line.is_empty()).is_some() {
-			new_lines.pop_if(|line| line.is_empty());
-			result = find_sequence_with_hint(
+			let mut pattern = hunk.old_lines.clone();
+			let mut new_lines = hunk.new_lines.clone();
+			let mut context_rows = &hunk.context_rows;
+			let match_hint = hunk
+				.old_start_line
+				.map(|value| value.saturating_sub(1) as usize)
+				.filter(|value| *value >= line_index);
+			let mut result = find_sequence_with_hint(
 				lines,
 				&pattern.iter().map(String::as_str).collect::<Vec<_>>(),
 				line_index,
@@ -1104,224 +1138,247 @@ fn compute_replacements(
 				hunk.is_end_of_file,
 				allow_fuzzy,
 			);
-		}
-		if result.index.is_none() || result.match_count.is_some_and(|count| count > 1) {
-			for variant in lazy_variants() {
-				if variant.old_lines.is_empty() {
-					continue;
-				}
-				let candidate = find_sequence_with_hint(
+			if result.index.is_none() && pattern.pop_if(|line| line.is_empty()).is_some() {
+				new_lines.pop_if(|line| line.is_empty());
+				result = find_sequence_with_hint(
 					lines,
-					&variant
-						.old_lines
-						.iter()
-						.map(String::as_str)
-						.collect::<Vec<_>>(),
+					&pattern.iter().map(String::as_str).collect::<Vec<_>>(),
 					line_index,
 					match_hint,
 					hunk.is_end_of_file,
 					allow_fuzzy,
 				);
-				if candidate.index.is_some() && candidate.match_count.unwrap_or(1) <= 1 {
-					pattern.clone_from(&variant.old_lines);
-					new_lines.clone_from(&variant.new_lines);
-					context_rows = &variant.context_rows;
-					result = candidate;
-					break;
-				}
 			}
-		}
-		if result.index.is_none()
-			&& let Some(context) = context_index
-		{
-			for variant in lazy_variants()
-				.iter()
-				.filter(|variant| variant.old_lines.len() == 1 && variant.new_lines.len() == 1)
+			if result.index.is_none() || result.match_count.is_some_and(|count| count > 1) {
+				let _ = IntoIterator::into_iter(lazy_variants()).try_for_each(|variant| {
+					if variant.old_lines.is_empty() {
+						return std::ops::ControlFlow::Continue(());
+					}
+					let candidate = find_sequence_with_hint(
+						lines,
+						&variant
+							.old_lines
+							.iter()
+							.map(String::as_str)
+							.collect::<Vec<_>>(),
+						line_index,
+						match_hint,
+						hunk.is_end_of_file,
+						allow_fuzzy,
+					);
+					if candidate.index.is_some() && candidate.match_count.unwrap_or(1) <= 1 {
+						pattern.clone_from(&variant.old_lines);
+						new_lines.clone_from(&variant.new_lines);
+						context_rows = &variant.context_rows;
+						result = candidate;
+						return std::ops::ControlFlow::Break(());
+					}
+					std::ops::ControlFlow::Continue(())
+				});
+			}
+			if result.index.is_none()
+				&& let Some(context) = context_index
 			{
-				if let Some(found) = find_context_relative(
-					lines,
-					&variant.old_lines[0],
-					context,
-					hunk
+				let _ = lazy_variants()
+					.iter()
+					.filter(|variant| variant.old_lines.len() == 1 && variant.new_lines.len() == 1)
+					.try_for_each(|variant| {
+						if let Some(found) = find_context_relative(
+							lines,
+							&variant.old_lines[0],
+							context,
+							hunk
+								.new_lines
+								.iter()
+								.any(|line| js_trim(line) == js_trim(&variant.old_lines[0])),
+						) {
+							pattern.clone_from(&variant.old_lines);
+							new_lines.clone_from(&variant.new_lines);
+							context_rows = &variant.context_rows;
+							result.index = Some(found);
+							result.confidence = 0.95;
+							return std::ops::ControlFlow::Break(());
+						}
+						std::ops::ControlFlow::Continue(())
+					});
+			}
+			if result.index.is_some()
+				&& let Some(context) = context_index
+				&& pattern.len() == 1
+			{
+				let duplicate_count = lines
+					.iter()
+					.filter(|line| js_trim(line) == js_trim(&pattern[0]))
+					.count();
+				if duplicate_count > 1 {
+					let prefer_second = hunk
 						.new_lines
 						.iter()
-						.any(|line| js_trim(line) == js_trim(&variant.old_lines[0])),
-				) {
-					pattern.clone_from(&variant.old_lines);
-					new_lines.clone_from(&variant.new_lines);
-					context_rows = &variant.context_rows;
-					result.index = Some(found);
-					result.confidence = 0.95;
-					break;
+						.any(|line| js_trim(line) == js_trim(&pattern[0]));
+					if let Some(found) =
+						find_context_relative(lines, &pattern[0], context, prefer_second)
+					{
+						result.index = Some(found);
+					}
 				}
 			}
-		}
-		if result.index.is_some()
-			&& let Some(context) = context_index
-			&& pattern.len() == 1
-		{
-			let duplicate_count = lines
-				.iter()
-				.filter(|line| js_trim(line) == js_trim(&pattern[0]))
-				.count();
-			if duplicate_count > 1 {
-				let prefer_second = hunk
-					.new_lines
-					.iter()
-					.any(|line| js_trim(line) == js_trim(&pattern[0]));
-				if let Some(found) = find_context_relative(lines, &pattern[0], context, prefer_second) {
-					result.index = Some(found);
-				}
-			}
-		}
-		if result.match_count.is_some_and(|count| count > 1) {
-			let hint = match_hint.or_else(|| line_hint.map(|value| value.saturating_sub(1) as usize));
-			if let Some(hint) = hint {
-				let candidates = result
-					.match_indices
-					.as_deref()
-					.unwrap_or_default()
-					.iter()
-					.copied()
-					.filter(|value| value.abs_diff(hint) <= AMBIGUITY_HINT_WINDOW)
-					.collect::<Vec<_>>();
-				if candidates.len() == 1 {
-					result.index = Some(candidates[0]);
-					result.match_count = Some(1);
-				}
-			}
-		}
-		let Some(found) = result.index else {
 			if result.match_count.is_some_and(|count| count > 1) {
-				let count = result.match_count.unwrap();
-				let strategy = result
-					.strategy
-					.map(sequence_strategy_label)
-					.map_or_default(|value| format!(" Matching strategy: {value}."));
-				let preview =
-					sequence_previews(lines, result.match_indices.as_deref(), result.match_count)
-						.map_or_default(|value| format!("\n\n{value}"));
-				return Err(EditError::apply(format!(
-					"Found {count} matches for the text in {path}.{strategy}{preview}\n\nAdd more \
-					 surrounding context or additional @@ anchors to make it unique."
-				)));
+				let hint =
+					match_hint.or_else(|| line_hint.map(|value| value.saturating_sub(1) as usize));
+				if let Some(hint) = hint {
+					let candidates = result
+						.match_indices
+						.as_deref()
+						.unwrap_or_default()
+						.iter()
+						.copied()
+						.filter(|value| value.abs_diff(hint) <= AMBIGUITY_HINT_WINDOW)
+						.collect::<Vec<_>>();
+					if candidates.len() == 1 {
+						result.index = Some(candidates[0]);
+						result.match_count = Some(1);
+					}
+				}
 			}
-			let refs = pattern.iter().map(String::as_str).collect::<Vec<_>>();
-			let (closest, confidence, _) =
-				find_closest_sequence_match(lines, &refs, Some(line_index), hunk.is_end_of_file);
-			if let Some(closest) = closest.filter(|_| confidence > 0.0) {
-				return Err(EditError::apply(format!(
-					"Failed to find expected lines in {path}:\n{}\n\nClosest match ({:.0}% similar) \
-					 near line {}:\n{}",
-					hunk.old_lines.join("\n"),
-					confidence * 100.0,
-					closest + 1,
-					sequence_preview(lines, closest)
-				)));
+			let Some(found) = result.index else {
+				if result.match_count.is_some_and(|count| count > 1) {
+					let count = result.match_count.unwrap();
+					let strategy = result
+						.strategy
+						.map(sequence_strategy_label)
+						.map_or_default(|value| format!(" Matching strategy: {value}."));
+					let preview =
+						sequence_previews(lines, result.match_indices.as_deref(), result.match_count)
+							.map_or_default(|value| format!("\n\n{value}"));
+					return Ok(std::ops::ControlFlow::Break(Err(EditError::apply(format!(
+						"Found {count} matches for the text in {path}.{strategy}{preview}\n\nAdd more \
+						 surrounding context or additional @@ anchors to make it unique."
+					)))));
+				}
+				let refs = pattern.iter().map(String::as_str).collect::<Vec<_>>();
+				let (closest, confidence, _) =
+					find_closest_sequence_match(lines, &refs, Some(line_index), hunk.is_end_of_file);
+				if let Some(closest) = closest.filter(|_| confidence > 0.0) {
+					return Ok(std::ops::ControlFlow::Break(Err(EditError::apply(format!(
+						"Failed to find expected lines in {path}:\n{}\n\nClosest match ({:.0}% similar) \
+						 near line {}:\n{}",
+						hunk.old_lines.join("\n"),
+						confidence * 100.0,
+						closest + 1,
+						sequence_preview(lines, closest)
+					)))));
+				}
+				return Ok(std::ops::ControlFlow::Break(Err(EditError::apply(format!(
+					"Failed to find expected lines in {path}:\n{}",
+					hunk.old_lines.join("\n")
+				)))));
+			};
+			if let Some(strategy) = result.strategy {
+				if strategy == SequenceMatchStrategy::FuzzyDominant {
+					warnings.push(format!(
+						"Dominant fuzzy match selected in {path} near line {} ({:.0}% similar).",
+						found + 1,
+						result.confidence * 100.0
+					));
+				} else if matches!(
+					strategy,
+					SequenceMatchStrategy::CommentPrefix
+						| SequenceMatchStrategy::Prefix
+						| SequenceMatchStrategy::Substring
+						| SequenceMatchStrategy::Fuzzy
+						| SequenceMatchStrategy::Character
+				) {
+					warnings.push(format!(
+						"Inexact match in {path} near line {}: matched via {} strategy ({:.0}% \
+						 similar). Re-read the file if the result is not what you intended.",
+						found + 1,
+						sequence_strategy_label(strategy),
+						result.confidence * 100.0
+					));
+				}
 			}
-			return Err(EditError::apply(format!(
-				"Failed to find expected lines in {path}:\n{}",
-				hunk.old_lines.join("\n")
-			)));
-		};
-		if let Some(strategy) = result.strategy {
-			if strategy == SequenceMatchStrategy::FuzzyDominant {
-				warnings.push(format!(
-					"Dominant fuzzy match selected in {path} near line {} ({:.0}% similar).",
-					found + 1,
-					result.confidence * 100.0
-				));
-			} else if matches!(
-				strategy,
-				SequenceMatchStrategy::CommentPrefix
-					| SequenceMatchStrategy::Prefix
-					| SequenceMatchStrategy::Substring
-					| SequenceMatchStrategy::Fuzzy
-					| SequenceMatchStrategy::Character
+			if hunk.change_context.is_none()
+				&& !hunk.has_context_lines
+				&& !hunk.is_end_of_file
+				&& line_hint.is_none()
+			{
+				let refs = pattern.iter().map(String::as_str).collect::<Vec<_>>();
+				// The fuzzy pass returns the best-scoring candidate, not the first,
+				// so the forward-only search below would miss earlier candidates.
+				if let Some(count) = result.match_count.filter(|count| *count > 1) {
+					let preview =
+						sequence_previews(lines, result.match_indices.as_deref(), result.match_count)
+							.map_or_default(|value| format!(":\n\n{value}"));
+					return Ok(std::ops::ControlFlow::Break(Err(EditError::apply(format!(
+						"Found {count} occurrences in {path}{preview}\n\nAdd more context lines to \
+						 disambiguate."
+					)))));
+				}
+				let second = seek_sequence(lines, &refs, found + 1, false, allow_fuzzy);
+				if let Some(second) = second.index {
+					return Ok(std::ops::ControlFlow::Break(Err(EditError::apply(format!(
+						"Found 2 occurrences in {path}:\n\n{}\n\n{}\n\nAdd more context lines to \
+						 disambiguate.",
+						sequence_preview(lines, found),
+						sequence_preview(lines, second)
+					)))));
+				}
+			}
+			if pattern == new_lines {
+				line_index = found + pattern.len();
+				return Ok(std::ops::ControlFlow::Continue(()));
+			}
+			let matched = &lines[found..(found + pattern.len()).min(lines.len())];
+			if matches!(
+				result.strategy,
+				Some(SequenceMatchStrategy::Prefix | SequenceMatchStrategy::Substring)
 			) {
-				warnings.push(format!(
-					"Inexact match in {path} near line {}: matched via {} strategy ({:.0}% similar). \
-					 Re-read the file if the result is not what you intended.",
-					found + 1,
-					sequence_strategy_label(strategy),
-					result.confidence * 100.0
-				));
+				assert_partial_match(path, &pattern, matched, &new_lines, found)?;
 			}
-		}
-		if hunk.change_context.is_none()
-			&& !hunk.has_context_lines
-			&& !hunk.is_end_of_file
-			&& line_hint.is_none()
-		{
-			let refs = pattern.iter().map(String::as_str).collect::<Vec<_>>();
-			// The fuzzy pass returns the best-scoring candidate, not the first,
-			// so the forward-only search below would miss earlier candidates.
-			if let Some(count) = result.match_count.filter(|count| *count > 1) {
-				let preview =
-					sequence_previews(lines, result.match_indices.as_deref(), result.match_count)
-						.map_or_default(|value| format!(":\n\n{value}"));
-				return Err(EditError::apply(format!(
-					"Found {count} occurrences in {path}{preview}\n\nAdd more context lines to \
-					 disambiguate."
-				)));
-			}
-			let second = seek_sequence(lines, &refs, found + 1, false, allow_fuzzy);
-			if let Some(second) = second.index {
-				return Err(EditError::apply(format!(
-					"Found 2 occurrences in {path}:\n\n{}\n\n{}\n\nAdd more context lines to \
-					 disambiguate.",
-					sequence_preview(lines, found),
-					sequence_preview(lines, second)
-				)));
-			}
-		}
-		if pattern == new_lines {
+			replacements.push(Replacement {
+				start_index: found,
+				old_len:     pattern.len(),
+				new_lines:   adjust_lines_indentation(
+					&pattern,
+					&matched
+						.iter()
+						.map(|line| (*line).to_owned())
+						.collect::<Vec<_>>(),
+					&new_lines,
+					context_rows,
+				),
+			});
 			line_index = found + pattern.len();
-			continue;
-		}
-		let matched = &lines[found..(found + pattern.len()).min(lines.len())];
-		if matches!(
-			result.strategy,
-			Some(SequenceMatchStrategy::Prefix | SequenceMatchStrategy::Substring)
-		) {
-			assert_partial_match(path, &pattern, matched, &new_lines, found)?;
-		}
-		replacements.push(Replacement {
-			start_index: found,
-			old_len:     pattern.len(),
-			new_lines:   adjust_lines_indentation(
-				&pattern,
-				&matched
-					.iter()
-					.map(|line| (*line).to_owned())
-					.collect::<Vec<_>>(),
-				&new_lines,
-				context_rows,
-			),
-		});
-		line_index = found + pattern.len();
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	replacements.sort_by_key(|a| a.start_index);
-	for [left, right] in replacements.array_windows() {
-		if right.start_index < left.start_index + left.old_len {
-			let range = |replacement: &Replacement| {
-				if replacement.old_len == 0 {
-					format!("{} (insertion)", replacement.start_index + 1)
-				} else {
-					format!(
-						"{}-{}",
-						replacement.start_index + 1,
-						replacement.start_index + replacement.old_len
-					)
-				}
-			};
-			return Err(EditError::apply(format!(
-				"Overlapping hunks detected in {path} at lines {} and {}. Split hunks or add more \
-				 context to avoid overlap.",
-				range(left),
-				range(right)
-			)));
-		}
+	if let std::ops::ControlFlow::Break(value) =
+		IntoIterator::into_iter(replacements.array_windows()).try_for_each(|[left, right]| {
+			if right.start_index < left.start_index + left.old_len {
+				let range = |replacement: &Replacement| {
+					if replacement.old_len == 0 {
+						format!("{} (insertion)", replacement.start_index + 1)
+					} else {
+						format!(
+							"{}-{}",
+							replacement.start_index + 1,
+							replacement.start_index + replacement.old_len
+						)
+					}
+				};
+				return std::ops::ControlFlow::Break(Err(EditError::apply(format!(
+					"Overlapping hunks detected in {path} at lines {} and {}. Split hunks or add more \
+					 context to avoid overlap.",
+					range(left),
+					range(right)
+				))));
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	Ok((replacements, warnings))
 }
@@ -1345,20 +1402,28 @@ fn seek_apply_patch_sequence(
 		|a, b| normalize_unicode(a) == normalize_unicode(b),
 	];
 	let preferred = if eof { end } else { start };
-	for from in [preferred, start] {
-		for compare in comparisons {
-			if let Some(found) = (from..=end).find(|&index| {
-				lines[index..index + pattern.len()]
-					.iter()
-					.zip(pattern)
-					.all(|(actual, expected)| compare(actual, expected.as_ref()))
-			}) {
-				return Some(found);
+	if let std::ops::ControlFlow::Break(Some(value)) = IntoIterator::into_iter([preferred, start])
+		.try_for_each(|from| {
+			if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(comparisons)
+				.try_for_each(|compare| {
+					if let Some(found) = (from..=end).find(|&index| {
+						lines[index..index + pattern.len()]
+							.iter()
+							.zip(pattern)
+							.all(|(actual, expected)| compare(actual, expected.as_ref()))
+					}) {
+						return std::ops::ControlFlow::Break(Some(found));
+					}
+					std::ops::ControlFlow::Continue(())
+				}) {
+				return std::ops::ControlFlow::Break(Some(value));
 			}
-		}
-		if preferred == start {
-			break;
-		}
+			if preferred == start {
+				return std::ops::ControlFlow::Break(None);
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	None
 }
@@ -1444,20 +1509,23 @@ fn apply_patch_mismatch(
 		differing.len(),
 		expected.len()
 	);
-	for &(row, (want, have)) in differing.iter().take(MAX_ROWS) {
-		let column = want
-			.chars()
-			.zip(have.chars())
-			.take_while(|(a, b)| a == b)
-			.count();
-		let _ = write!(
-			message,
-			"\n  line {}:\n    expected: {}\n    actual:   {}",
-			closest + row + 1,
-			mismatch_window(want, column),
-			mismatch_window(have, column)
-		);
-	}
+	differing
+		.iter()
+		.take(MAX_ROWS)
+		.for_each(|&(row, (want, have))| {
+			let column = want
+				.chars()
+				.zip(have.chars())
+				.take_while(|(a, b)| a == b)
+				.count();
+			let _ = write!(
+				message,
+				"\n  line {}:\n    expected: {}\n    actual:   {}",
+				closest + row + 1,
+				mismatch_window(want, column),
+				mismatch_window(have, column)
+			);
+		});
 	if differing.len() > MAX_ROWS {
 		let _ = write!(
 			message,
@@ -1477,48 +1545,61 @@ fn compute_apply_patch_replacements(
 ) -> Result<Vec<Replacement>, EditError> {
 	let mut replacements = Vec::with_capacity(hunks.len());
 	let mut cursor = 0;
-	for (index, hunk) in hunks.iter().enumerate() {
-		if let Some(hint) = hunk.old_start_line.or(hunk.new_start_line) {
-			if hint < 1 || hint as usize > lines.len() + 1 {
-				return Err(EditError::apply(format!("Line hint {hint} is out of range for {path}")));
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+		hunks.iter().enumerate(),
+		|(index, hunk)| -> Result<std::ops::ControlFlow<_>, EditError> {
+			if let Some(hint) = hunk.old_start_line.or(hunk.new_start_line) {
+				if hint < 1 || hint as usize > lines.len() + 1 {
+					return Ok(std::ops::ControlFlow::Break(Err(EditError::apply(format!(
+						"Line hint {hint} is out of range for {path}"
+					)))));
+				}
+				cursor = cursor.max(hint.saturating_sub(1) as usize);
 			}
-			cursor = cursor.max(hint.saturating_sub(1) as usize);
-		}
-		if let Some(context) = &hunk.change_context {
-			for anchor in context.split('\n') {
-				let pattern = [anchor];
-				let found =
-					seek_apply_patch_sequence(lines, &pattern, cursor, false).ok_or_else(|| {
-						EditError::apply(format!("Failed to find context '{anchor}' in {path}"))
+			if let Some(context) = &hunk.change_context {
+				context
+					.split('\n')
+					.try_for_each(|anchor| -> Result<(), EditError> {
+						let pattern = [anchor];
+						let found = seek_apply_patch_sequence(lines, &pattern, cursor, false)
+							.ok_or_else(|| {
+								EditError::apply(format!("Failed to find context '{anchor}' in {path}"))
+							})?;
+						cursor = found + 1;
+						Ok(())
 					})?;
-				cursor = found + 1;
 			}
-		}
-		let found = if hunk.old_lines.is_empty() {
-			if hunk.change_context.is_some() || hunk.old_start_line.or(hunk.new_start_line).is_some() {
-				cursor
+			let found = if hunk.old_lines.is_empty() {
+				if hunk.change_context.is_some()
+					|| hunk.old_start_line.or(hunk.new_start_line).is_some()
+				{
+					cursor
+				} else {
+					lines.len()
+				}
 			} else {
-				lines.len()
-			}
-		} else {
-			seek_apply_patch_sequence(lines, &hunk.old_lines, cursor, hunk.is_end_of_file)
-				.ok_or_else(|| apply_patch_mismatch(lines, path, hunks, index, cursor))?
-		};
-		let matched = &lines[found..found + hunk.old_lines.len()];
-		replacements.push(Replacement {
-			start_index: found,
-			old_len:     hunk.old_lines.len(),
-			new_lines:   adjust_lines_indentation(
-				&hunk.old_lines,
-				&matched
-					.iter()
-					.map(|line| (*line).to_owned())
-					.collect::<Vec<_>>(),
-				&hunk.new_lines,
-				&hunk.context_rows,
-			),
-		});
-		cursor = found + hunk.old_lines.len();
+				seek_apply_patch_sequence(lines, &hunk.old_lines, cursor, hunk.is_end_of_file)
+					.ok_or_else(|| apply_patch_mismatch(lines, path, hunks, index, cursor))?
+			};
+			let matched = &lines[found..found + hunk.old_lines.len()];
+			replacements.push(Replacement {
+				start_index: found,
+				old_len:     hunk.old_lines.len(),
+				new_lines:   adjust_lines_indentation(
+					&hunk.old_lines,
+					&matched
+						.iter()
+						.map(|line| (*line).to_owned())
+						.collect::<Vec<_>>(),
+					&hunk.new_lines,
+					&hunk.context_rows,
+				),
+			});
+			cursor = found + hunk.old_lines.len();
+			Ok(std::ops::ControlFlow::Continue(()))
+		},
+	)? {
+		return value;
 	}
 	Ok(replacements)
 }
@@ -1562,11 +1643,11 @@ fn apply_hunks(
 	// Replacements are sorted and disjoint: copy forward over borrowed lines.
 	let mut result: Vec<&str> = Vec::with_capacity(lines.len() + 1);
 	let mut copied = 0;
-	for replacement in &replacements {
+	IntoIterator::into_iter(&replacements).for_each(|replacement| {
 		result.extend_from_slice(&lines[copied..replacement.start_index]);
 		result.extend(replacement.new_lines.iter().map(String::as_str));
 		copied = replacement.start_index + replacement.old_len;
-	}
+	});
 	result.extend_from_slice(&lines[copied..]);
 	if first_match && result.is_empty() {
 		return Ok((String::new(), warnings));
@@ -2012,76 +2093,86 @@ impl ModeEngine for PatchEngine {
 		let mut warnings = Vec::new();
 		let mut move_to = None;
 		let mut use_new_encoding = false;
-		for (index, entry) in entries.into_iter().enumerate() {
-			let input = entry_input(path, entry, self.first_match)?;
-			// Check diff presence before resolving rename (see apply_entry).
-			let required_diff = require_diff(&input, Some(index + 1))?;
-			if let Some(rename) = input.rename {
-				let destination = files.resolve(rename, false)?;
-				if destination.location == initial_resolved.location {
-					return Err(EditError::apply("rename path is the same as source path"));
-				}
-				if files.exists(&destination.location) {
-					return Err(EditError::apply(format!(
-						"Cannot rename {path} to {rename}: destination already exists."
-					)));
-				}
-				if input.op == Operation::Update {
-					move_to = Some(destination);
-				}
-			}
-			match input.op {
-				Operation::Create => {
-					let diff = required_diff.expect("presence checked by require_diff above");
-					let normalized = normalize_create_content(diff);
-					current = if normalized.ends_with('\n') {
-						normalized
-					} else {
-						format!("{normalized}\n")
-					};
-					exists = true;
-					final_op = FileOp::Create;
-					use_new_encoding = true;
-				},
-				Operation::Delete => {
-					if !exists {
-						return Err(EditError::rejected(
-							Rejection::FileNotFound,
-							format!("File not found: {path}"),
-						));
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+			entries.into_iter().enumerate(),
+			|(index, entry)| -> Result<std::ops::ControlFlow<_>, EditError> {
+				let input = entry_input(path, entry, self.first_match)?;
+				// Check diff presence before resolving rename (see apply_entry).
+				let required_diff = require_diff(&input, Some(index + 1))?;
+				if let Some(rename) = input.rename {
+					let destination = files.resolve(rename, false)?;
+					if destination.location == initial_resolved.location {
+						return Ok(std::ops::ControlFlow::Break(Err(EditError::apply(
+							"rename path is the same as source path",
+						))));
 					}
-					exists = false;
-					final_op = FileOp::Delete;
-				},
-				Operation::Update => {
-					if !exists {
-						return Err(EditError::rejected(
-							Rejection::FileNotFound,
-							format!("File not found: {path}"),
-						));
+					if files.exists(&destination.location) {
+						return Ok(std::ops::ControlFlow::Break(Err(EditError::apply(format!(
+							"Cannot rename {path} to {rename}: destination already exists."
+						)))));
 					}
-					let diff = required_diff.expect("presence checked by require_diff above");
-					let hunks = if self.first_match {
-						parse_apply_patch_hunks(diff, path)?
-					} else {
-						parse_diff_hunks(diff)?
-					};
-					if hunks.is_empty() {
-						return Err(EditError::apply("Diff contains no hunks"));
+					if input.op == Operation::Update {
+						move_to = Some(destination);
 					}
-					let (next, mut next_warnings) = apply_hunks(
-						&current,
-						path,
-						&hunks,
-						self.fuzzy_threshold,
-						self.allow_fuzzy,
-						self.first_match,
-					)?;
-					current = next;
-					warnings.append(&mut next_warnings);
-					final_op = FileOp::Update;
-				},
-			}
+				}
+				match input.op {
+					Operation::Create => {
+						let diff = required_diff.expect("presence checked by require_diff above");
+						let normalized = normalize_create_content(diff);
+						current = if normalized.ends_with('\n') {
+							normalized
+						} else {
+							format!("{normalized}\n")
+						};
+						exists = true;
+						final_op = FileOp::Create;
+						use_new_encoding = true;
+					},
+					Operation::Delete => {
+						if !exists {
+							return Ok(std::ops::ControlFlow::Break(Err(EditError::rejected(
+								Rejection::FileNotFound,
+								format!("File not found: {path}"),
+							))));
+						}
+						exists = false;
+						final_op = FileOp::Delete;
+					},
+					Operation::Update => {
+						if !exists {
+							return Ok(std::ops::ControlFlow::Break(Err(EditError::rejected(
+								Rejection::FileNotFound,
+								format!("File not found: {path}"),
+							))));
+						}
+						let diff = required_diff.expect("presence checked by require_diff above");
+						let hunks = if self.first_match {
+							parse_apply_patch_hunks(diff, path)?
+						} else {
+							parse_diff_hunks(diff)?
+						};
+						if hunks.is_empty() {
+							return Ok(std::ops::ControlFlow::Break(Err(EditError::apply(
+								"Diff contains no hunks",
+							))));
+						}
+						let (next, mut next_warnings) = apply_hunks(
+							&current,
+							path,
+							&hunks,
+							self.fuzzy_threshold,
+							self.allow_fuzzy,
+							self.first_match,
+						)?;
+						current = next;
+						warnings.append(&mut next_warnings);
+						final_op = FileOp::Update;
+					},
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			return value;
 		}
 		let synthetic = PatchInput {
 			path,
@@ -2120,7 +2211,7 @@ impl ModeEngine for PatchEngine {
 		};
 		let mut digest = None::<String>;
 		let mut file_ops = Vec::new();
-		for entry in &args.edits {
+		IntoIterator::into_iter(&args.edits).for_each(|entry| {
 			if let Some(diff) = &entry.diff {
 				// Create bodies may omit `+` prefixes; their digest is then the
 				// whole text. The digest describes the lines the file will hold,
@@ -2150,7 +2241,7 @@ impl ModeEngine for PatchEngine {
 			{
 				file_ops.push(FileOpIntent::Move { from: path.clone(), to: rename.clone() });
 			}
-		}
+		});
 		Inspection {
 			paths: vec![path.clone()],
 			entries: digest.map_or_default(|value| vec![(path.clone(), value)]),

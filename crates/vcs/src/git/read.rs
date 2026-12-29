@@ -69,18 +69,24 @@ impl GitRepo {
 
 	/// Return the default branch advertised by origin or upstream.
 	pub fn default_branch(&self) -> Result<Option<String>> {
-		for remote in ["origin", "upstream"] {
-			let name = format!("refs/remotes/{remote}/HEAD");
-			let Some(value) = self.read_ref(&name)? else {
-				continue;
-			};
-			let Some(target) = value.strip_prefix("ref:").map(str::trim) else {
-				continue;
-			};
-			let prefix = format!("refs/remotes/{remote}/");
-			if let Some(branch) = target.strip_prefix(&prefix).filter(|v| !v.is_empty()) {
-				return Ok(Some(branch.to_owned()));
-			}
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_each(
+			IntoIterator::into_iter(["origin", "upstream"]),
+			|remote| -> Result<std::ops::ControlFlow<_>> {
+				let name = format!("refs/remotes/{remote}/HEAD");
+				let Some(value) = self.read_ref(&name)? else {
+					return Ok(std::ops::ControlFlow::Continue(()));
+				};
+				let Some(target) = value.strip_prefix("ref:").map(str::trim) else {
+					return Ok(std::ops::ControlFlow::Continue(()));
+				};
+				let prefix = format!("refs/remotes/{remote}/");
+				if let Some(branch) = target.strip_prefix(&prefix).filter(|v| !v.is_empty()) {
+					return Ok(std::ops::ControlFlow::Break(Ok(Some(branch.to_owned()))));
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			return value;
 		}
 		Ok(None)
 	}
@@ -149,7 +155,7 @@ impl GitRepo {
 			.map_err(|err| Error::backend("git tags", err))?;
 		let iter = refs.tags().map_err(|err| Error::backend("git tags", err))?;
 		let mut tags = Vec::new();
-		for reference in iter {
+		IntoIterator::into_iter(iter).try_for_each(|reference| -> Result<()> {
 			let mut reference = reference.map_err(|err| Error::backend("git tags", err))?;
 			let id = reference
 				.peel_to_id()
@@ -164,7 +170,8 @@ impl GitRepo {
 			{
 				tags.push(name.to_owned());
 			}
-		}
+			Ok(())
+		})?;
 		version_sort_desc(&mut tags);
 		Ok(tags)
 	}
@@ -187,7 +194,7 @@ impl GitRepo {
 			.all()
 			.map_err(|err| Error::backend("git branch", err))?;
 		let mut out = Vec::new();
-		for reference in iter {
+		IntoIterator::into_iter(iter).try_for_each(|reference| -> Result<()> {
 			let reference = reference.map_err(|err| Error::backend("git branch", err))?;
 			let name = reference
 				.name()
@@ -199,7 +206,8 @@ impl GitRepo {
 			} else if all && let Some(short) = name.strip_prefix("refs/remotes/") {
 				out.push(format!("remotes/{short}"));
 			}
-		}
+			Ok(())
+		})?;
 		out.sort();
 		Ok(out)
 	}
@@ -251,26 +259,34 @@ impl GitRepo {
 				"rebase"
 			}));
 		}
-		for (marker, kind) in
-			[("MERGE_HEAD", "merge"), ("CHERRY_PICK_HEAD", "cherry-pick"), ("REVERT_HEAD", "revert")]
-		{
+		if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter([
+			("MERGE_HEAD", "merge"),
+			("CHERRY_PICK_HEAD", "cherry-pick"),
+			("REVERT_HEAD", "revert"),
+		])
+		.try_for_each(|(marker, kind)| {
 			if git_dir.join(marker).exists() {
-				return Ok(Some(kind));
+				return std::ops::ControlFlow::Break(Ok(Some(kind)));
 			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+			return value;
 		}
-		if let Ok(todo) = std::fs::read_to_string(git_dir.join("sequencer/todo")) {
-			for line in todo.lines().map(str::trim) {
-				if line.is_empty() || line.starts_with('#') {
-					continue;
-				}
-				if line.starts_with("revert ") {
-					return Ok(Some("revert"));
-				}
-				if line.starts_with("pick ") {
-					return Ok(Some("cherry-pick"));
-				}
-				break;
-			}
+		if let Ok(todo) = std::fs::read_to_string(git_dir.join("sequencer/todo"))
+			&& let std::ops::ControlFlow::Break(Some(value)) =
+				todo.lines().map(str::trim).try_for_each(|line| {
+					if line.is_empty() || line.starts_with('#') {
+						return std::ops::ControlFlow::Continue(());
+					}
+					if line.starts_with("revert ") {
+						return std::ops::ControlFlow::Break(Some(Ok(Some("revert"))));
+					}
+					if line.starts_with("pick ") {
+						return std::ops::ControlFlow::Break(Some(Ok(Some("cherry-pick"))));
+					}
+					std::ops::ControlFlow::Break(None)
+				}) {
+			return value;
 		}
 		if self.is_reftable() {
 			return Ok((!cli_text(self.root(), &["ls-files", "--unmerged"])?.is_empty())
@@ -360,7 +376,7 @@ impl GitRepo {
 		// sorted by path — not one merged sort.
 		let mut untracked_paths: std::collections::BTreeSet<String> =
 			std::collections::BTreeSet::new();
-		for item in iter {
+		IntoIterator::into_iter(iter).try_for_each(|item| -> Result<()> {
 			let item = item.map_err(|err| Error::backend("git status", err))?;
 			use gix::status::{Item, index_worktree};
 			match item {
@@ -399,7 +415,7 @@ impl GitRepo {
 							// git reports `git add -N` entries as worktree-side
 							// additions (` A`); the index side stays clean.
 							EntryStatus::IntentToAdd => 'A',
-							EntryStatus::NeedsUpdate(_) => continue,
+							EntryStatus::NeedsUpdate(_) => return Ok(()),
 						};
 						set_worktree(&mut states, rela_path.as_bstr(), code);
 					},
@@ -414,7 +430,7 @@ impl GitRepo {
 							// least one file exists beneath it; a tree of
 							// empty directories is invisible to status.
 							if !dir_contains_file(&self.info().repo_root.join(&path)) {
-								continue;
+								return Ok(());
 							}
 							path.push('/');
 						}
@@ -436,33 +452,37 @@ impl GitRepo {
 					_ => {},
 				},
 			}
-		}
+			Ok(())
+		})?;
 		let separator = if options.nul_terminated { '\0' } else { '\n' };
 		let mut out = String::new();
-		for (path, (x, y, old)) in states.into_iter().chain(
-			untracked_paths
-				.into_iter()
-				.map(|path| (path, ('?', '?', None))),
-		) {
-			out.push(x);
-			out.push(y);
-			out.push(' ');
-			if options.nul_terminated {
-				out.push_str(&path);
-				out.push(separator);
-				if let Some(old) = old {
-					out.push_str(&old);
+		states
+			.into_iter()
+			.chain(
+				untracked_paths
+					.into_iter()
+					.map(|path| (path, ('?', '?', None))),
+			)
+			.for_each(|(path, (x, y, old))| {
+				out.push(x);
+				out.push(y);
+				out.push(' ');
+				if options.nul_terminated {
+					out.push_str(&path);
+					out.push(separator);
+					if let Some(old) = old {
+						out.push_str(&old);
+						out.push(separator);
+					}
+				} else {
+					if let Some(old) = old {
+						out.push_str(&quote_path(&old));
+						out.push_str(" -> ");
+					}
+					out.push_str(&quote_path(&path));
 					out.push(separator);
 				}
-			} else {
-				if let Some(old) = old {
-					out.push_str(&quote_path(&old));
-					out.push_str(" -> ");
-				}
-				out.push_str(&quote_path(&path));
-				out.push(separator);
-			}
-		}
+			});
 		Ok(out)
 	}
 
@@ -473,19 +493,22 @@ impl GitRepo {
 			..Default::default()
 		})?;
 		let mut summary = StatusSummary::default();
-		for line in text.lines().filter(|line| line.len() >= 2) {
-			let bytes = line.as_bytes();
-			if bytes[0] == b'?' && bytes[1] == b'?' {
-				summary.untracked += 1;
-			} else {
-				if bytes[0] != b' ' {
-					summary.staged += 1;
+		text
+			.lines()
+			.filter(|line| line.len() >= 2)
+			.for_each(|line| {
+				let bytes = line.as_bytes();
+				if bytes[0] == b'?' && bytes[1] == b'?' {
+					summary.untracked += 1;
+				} else {
+					if bytes[0] != b' ' {
+						summary.staged += 1;
+					}
+					if bytes[1] != b' ' {
+						summary.unstaged += 1;
+					}
 				}
-				if bytes[1] != b' ' {
-					summary.unstaged += 1;
-				}
-			}
-		}
+			});
 		Ok(summary)
 	}
 
@@ -551,12 +574,14 @@ impl GitRepo {
 		}
 		let repo = self.gix_fresh()?;
 		let mut names = BTreeSet::new();
-		for section in repo
-			.config_snapshot()
-			.sections_by_name("remote")
-			.into_iter()
-			.flatten()
-		{
+		IntoIterator::into_iter(
+			repo
+				.config_snapshot()
+				.sections_by_name("remote")
+				.into_iter()
+				.flatten(),
+		)
+		.for_each(|section| {
 			if let Some(name) = section
 				.header()
 				.subsection_name()
@@ -564,7 +589,7 @@ impl GitRepo {
 			{
 				names.insert(name.to_owned());
 			}
-		}
+		});
 		Ok(names.into_iter().collect())
 	}
 
@@ -614,18 +639,19 @@ impl GitRepo {
 		};
 		let mut admins: Vec<_> = admins.filter_map(std::result::Result::ok).collect();
 		admins.sort_by_key(std::fs::DirEntry::file_name);
-		for admin in admins {
+		IntoIterator::into_iter(admins).try_for_each(|admin| -> Result<()> {
 			let dir = admin.path();
 			let Ok(pointer) = std::fs::read_to_string(dir.join("gitdir")) else {
-				continue;
+				return Ok(());
 			};
 			let dotgit = PathBuf::from(pointer.trim());
 			let Some(root) = dotgit.parent().map(Path::to_owned) else {
-				continue;
+				return Ok(());
 			};
 			let head = parse_head_with_refs(&dir.join("HEAD"), &self.info().common_dir)?;
 			out.push(entry_from_head(root, &head));
-		}
+			Ok(())
+		})?;
 		Ok(out)
 	}
 
@@ -636,12 +662,15 @@ impl GitRepo {
 		}
 		let repo = self.gix()?;
 		let mut out = Vec::new();
-		for id in self.walk_commit_ids("HEAD", count)? {
-			let commit = repo
-				.find_commit(id)
-				.map_err(|err| Error::backend("git log", err))?;
-			out.push(commit_subject(&commit).map_err(|err| Error::backend("git log", err))?);
-		}
+		IntoIterator::into_iter(self.walk_commit_ids("HEAD", count)?).try_for_each(
+			|id| -> Result<()> {
+				let commit = repo
+					.find_commit(id)
+					.map_err(|err| Error::backend("git log", err))?;
+				out.push(commit_subject(&commit).map_err(|err| Error::backend("git log", err))?);
+				Ok(())
+			},
+		)?;
 		Ok(out)
 	}
 
@@ -669,19 +698,22 @@ impl GitRepo {
 		}
 		let mut out = Vec::new();
 		let repo = self.gix()?;
-		for id in self.walk_commit_ids("HEAD", count)? {
-			let commit = repo
-				.find_commit(id)
-				.map_err(|err| Error::backend("git log", err))?;
-			let short = commit
-				.short_id()
-				.map_err(|err| Error::backend("git log", err))?;
-			out.push(format!(
-				"{} {}",
-				short,
-				commit_subject(&commit).map_err(|err| Error::backend("git log", err))?
-			));
-		}
+		IntoIterator::into_iter(self.walk_commit_ids("HEAD", count)?).try_for_each(
+			|id| -> Result<()> {
+				let commit = repo
+					.find_commit(id)
+					.map_err(|err| Error::backend("git log", err))?;
+				let short = commit
+					.short_id()
+					.map_err(|err| Error::backend("git log", err))?;
+				out.push(format!(
+					"{} {}",
+					short,
+					commit_subject(&commit).map_err(|err| Error::backend("git log", err))?
+				));
+				Ok(())
+			},
+		)?;
 		Ok(out)
 	}
 
@@ -738,26 +770,34 @@ impl GitRepo {
 				}
 				let mut out = Vec::new();
 				let mut fields = raw.split('\0');
-				while let Some(sha) = fields.next() {
-					if sha.is_empty() {
-						continue;
-					}
-					let Some(short_sha) = fields.next() else {
-						break;
-					};
-					let Some(author_name) = fields.next() else {
-						break;
-					};
-					let Some(date) = fields.next() else { break };
-					let Some(subject) = fields.next() else { break };
-					out.push(LogEntry {
-						sha:         sha.to_owned(),
-						short_sha:   short_sha.to_owned(),
-						author_name: author_name.to_owned(),
-						date:        date.to_owned(),
-						subject:     subject.trim_end_matches(['\r', '\n']).to_owned(),
-					});
-				}
+				omp_continuum::unfold(|| match fields.next() {
+					Some(sha) => {
+						if sha.is_empty() {
+							return None;
+						}
+						let Some(short_sha) = fields.next() else {
+							return Some(());
+						};
+						let Some(author_name) = fields.next() else {
+							return Some(());
+						};
+						let Some(date) = fields.next() else {
+							return Some(());
+						};
+						let Some(subject) = fields.next() else {
+							return Some(());
+						};
+						out.push(LogEntry {
+							sha:         sha.to_owned(),
+							short_sha:   short_sha.to_owned(),
+							author_name: author_name.to_owned(),
+							date:        date.to_owned(),
+							subject:     subject.trim_end_matches(['\r', '\n']).to_owned(),
+						});
+						None
+					},
+					_ => Some(()),
+				});
 				return Ok(out);
 			},
 			Err(err) if !self.is_reftable() && super::cli::prefers_in_process(&err) => {},
@@ -808,76 +848,86 @@ impl GitRepo {
 			.map(|p| p.trim_matches('/'))
 			.filter(|p| !p.is_empty());
 		let mut out = Vec::new();
-		for item in walk {
-			if cancel.is_cancelled() {
-				return Err(Error::Canceled);
-			}
-			let info = item.map_err(|err| Error::backend("git log", err))?;
-			let commit = repo
-				.find_commit(info.id)
-				.map_err(|err| Error::backend("git log", err))?;
-			if let Some(needle) = &needle {
-				let message = commit
-					.message_raw()
-					.map_err(|err| Error::backend("git log", err))?
-					.to_str_lossy()
-					.to_lowercase();
-				if !message.contains(needle) {
-					continue;
+		if let std::ops::ControlFlow::Break(Some(value)) = omp_continuum::try_each(
+			IntoIterator::into_iter(walk),
+			|item| -> Result<std::ops::ControlFlow<_>> {
+				if cancel.is_cancelled() {
+					return Ok(std::ops::ControlFlow::Break(Some(Err(Error::Canceled))));
 				}
-			}
-			if let Some(path) = path_filter {
-				let current = tree_entry_id_and_mode(
-					&commit
-						.tree()
-						.map_err(|err| Error::backend("git log", err))?,
-					path,
-				)?;
-				let mut parents = commit.parent_ids();
-				if let Some(first_parent) = parents.next() {
-					let mut treesame = false;
-					for parent_id in std::iter::once(first_parent).chain(parents) {
-						let Ok(parent_commit) = repo.find_commit(parent_id) else {
-							continue;
-						};
-						let Ok(parent_tree) = parent_commit.tree() else {
-							continue;
-						};
-						if tree_entry_id_and_mode(&parent_tree, path)? == current {
-							treesame = true;
-							break;
+				let info = item.map_err(|err| Error::backend("git log", err))?;
+				let commit = repo
+					.find_commit(info.id)
+					.map_err(|err| Error::backend("git log", err))?;
+				if let Some(needle) = &needle {
+					let message = commit
+						.message_raw()
+						.map_err(|err| Error::backend("git log", err))?
+						.to_str_lossy()
+						.to_lowercase();
+					if !message.contains(needle) {
+						return Ok(std::ops::ControlFlow::Continue(()));
+					}
+				}
+				if let Some(path) = path_filter {
+					let current = tree_entry_id_and_mode(
+						&commit
+							.tree()
+							.map_err(|err| Error::backend("git log", err))?,
+						path,
+					)?;
+					let mut parents = commit.parent_ids();
+					if let Some(first_parent) = parents.next() {
+						let mut treesame = false;
+						let _ = omp_continuum::try_each(
+							IntoIterator::into_iter(std::iter::once(first_parent).chain(parents)),
+							|parent_id| -> Result<std::ops::ControlFlow<_>> {
+								let Ok(parent_commit) = repo.find_commit(parent_id) else {
+									return Ok(std::ops::ControlFlow::Continue(()));
+								};
+								let Ok(parent_tree) = parent_commit.tree() else {
+									return Ok(std::ops::ControlFlow::Continue(()));
+								};
+								if tree_entry_id_and_mode(&parent_tree, path)? == current {
+									treesame = true;
+									return Ok(std::ops::ControlFlow::Break(()));
+								}
+								Ok(std::ops::ControlFlow::Continue(()))
+							},
+						)?;
+						if treesame {
+							return Ok(std::ops::ControlFlow::Continue(()));
 						}
+					} else if current.is_none() {
+						return Ok(std::ops::ControlFlow::Continue(()));
 					}
-					if treesame {
-						continue;
-					}
-				} else if current.is_none() {
-					continue;
 				}
-			}
-			let short_sha = commit
-				.short_id()
-				.map_err(|err| Error::backend("git log", err))?
-				.to_string();
-			let author = commit
-				.author()
-				.map_err(|err| Error::backend("git log", err))?;
-			let date = author
-				.time()
-				.map_err(|err| Error::backend("git log", err))?
-				.format(gix::date::time::format::ISO8601_STRICT)
-				.map_err(|err| Error::backend("git log", err))?;
-			let subject = commit_subject(&commit).map_err(|err| Error::backend("git log", err))?;
-			out.push(LogEntry {
-				sha: commit.id.to_string(),
-				short_sha,
-				author_name: author.name.to_str_lossy().into_owned(),
-				date,
-				subject,
-			});
-			if out.len() >= options.limit {
-				break;
-			}
+				let short_sha = commit
+					.short_id()
+					.map_err(|err| Error::backend("git log", err))?
+					.to_string();
+				let author = commit
+					.author()
+					.map_err(|err| Error::backend("git log", err))?;
+				let date = author
+					.time()
+					.map_err(|err| Error::backend("git log", err))?
+					.format(gix::date::time::format::ISO8601_STRICT)
+					.map_err(|err| Error::backend("git log", err))?;
+				let subject = commit_subject(&commit).map_err(|err| Error::backend("git log", err))?;
+				out.push(LogEntry {
+					sha: commit.id.to_string(),
+					short_sha,
+					author_name: author.name.to_str_lossy().into_owned(),
+					date,
+					subject,
+				});
+				if out.len() >= options.limit {
+					return Ok(std::ops::ControlFlow::Break(None));
+				}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)? {
+			return value;
 		}
 		Ok(out)
 	}
@@ -965,34 +1015,38 @@ impl GitRepo {
 		}
 		let mut out = Vec::new();
 		let repo = self.gix()?;
-		for id in self.walk_commit_ids(rev, usize::MAX)? {
-			let commit = repo
-				.find_commit(id)
-				.map_err(|err| Error::backend("git rev-list", err))?;
-			let current = tree_entry_id(
-				&commit
-					.tree()
-					.map_err(|e| Error::backend("git rev-list", e))?,
-				file,
-			)?;
-			let parent = match commit.parent_ids().next() {
-				Some(id) => tree_entry_id(
-					&id.object()
-						.map_err(|e| Error::backend("git rev-list", e))?
-						.into_commit()
+		let _ = omp_continuum::try_each(
+			IntoIterator::into_iter(self.walk_commit_ids(rev, usize::MAX)?),
+			|id| -> Result<std::ops::ControlFlow<_>> {
+				let commit = repo
+					.find_commit(id)
+					.map_err(|err| Error::backend("git rev-list", err))?;
+				let current = tree_entry_id(
+					&commit
 						.tree()
 						.map_err(|e| Error::backend("git rev-list", e))?,
 					file,
-				)?,
-				None => None,
-			};
-			if current != parent {
-				out.push(id.to_string());
-				if out.len() == limit {
-					break;
+				)?;
+				let parent = match commit.parent_ids().next() {
+					Some(id) => tree_entry_id(
+						&id.object()
+							.map_err(|e| Error::backend("git rev-list", e))?
+							.into_commit()
+							.tree()
+							.map_err(|e| Error::backend("git rev-list", e))?,
+						file,
+					)?,
+					None => None,
+				};
+				if current != parent {
+					out.push(id.to_string());
+					if out.len() == limit {
+						return Ok(std::ops::ControlFlow::Break(()));
+					}
 				}
-			}
-		}
+				Ok(std::ops::ControlFlow::Continue(()))
+			},
+		)?;
 		Ok(out)
 	}
 
@@ -1144,7 +1198,7 @@ impl GitRepo {
 			)
 			.map_err(|e| Error::backend("git ls-files", e))?;
 		let mut out = Vec::new();
-		for item in iter {
+		IntoIterator::into_iter(iter).try_for_each(|item| -> Result<()> {
 			if let gix::status::index_worktree::Item::DirectoryContents { entry, .. } =
 				item.map_err(|e| Error::backend("git ls-files", e))?
 			{
@@ -1155,7 +1209,8 @@ impl GitRepo {
 					out.push(bytes_to_path(entry.rela_path.as_bstr()));
 				}
 			}
-		}
+			Ok(())
+		})?;
 		out.sort();
 		Ok(out)
 	}
@@ -1212,21 +1267,25 @@ impl GitRepo {
 	pub fn submodule_paths(&self) -> Result<Vec<String>> {
 		let mut out = Vec::new();
 		let mut queue = VecDeque::from([(self.root().to_owned(), String::new())]);
-		while let Some((root, prefix)) = queue.pop_front() {
-			for path in parse_gitmodules(&root.join(".gitmodules")) {
-				let full = root.join(&path);
-				if !full.join(".git").exists() {
-					continue;
-				}
-				let joined = if prefix.is_empty() {
-					path
-				} else {
-					format!("{prefix}/{path}")
-				};
-				out.push(joined.clone());
-				queue.push_back((full, joined));
-			}
-		}
+		omp_continuum::unfold(|| match queue.pop_front() {
+			Some((root, prefix)) => {
+				IntoIterator::into_iter(parse_gitmodules(&root.join(".gitmodules"))).for_each(|path| {
+					let full = root.join(&path);
+					if !full.join(".git").exists() {
+						return;
+					}
+					let joined = if prefix.is_empty() {
+						path
+					} else {
+						format!("{prefix}/{path}")
+					};
+					out.push(joined.clone());
+					queue.push_back((full, joined));
+				});
+				None
+			},
+			_ => Some(()),
+		});
 		Ok(out)
 	}
 
@@ -1286,23 +1345,39 @@ impl GitRepo {
 	) -> Result<Option<gix::objs::tree::Entry>> {
 		let mut tree = root;
 		let mut segments = rel.split('/').filter(|seg| !seg.is_empty()).peekable();
-		while let Some(seg) = segments.next() {
-			let Some(entry) = tree.find_entry(seg) else {
-				return Ok(None);
-			};
-			if segments.peek().is_none() {
-				return Ok(Some(gix::objs::tree::Entry {
-					mode:     entry.mode(),
-					filename: entry.filename().to_owned(),
-					oid:      entry.oid().to_owned(),
-				}));
-			}
-			if !entry.mode().is_tree() {
-				return Ok(None);
-			}
-			tree = repo
-				.find_tree(entry.oid())
-				.map_err(|err| Error::backend("git tree", err))?;
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+			|| -> Result<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+				match segments.next() {
+					Some(seg) => {
+						let Some(entry) = tree.find_entry(seg) else {
+							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(
+								None,
+							))));
+						};
+						if segments.peek().is_none() {
+							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(
+								Some(gix::objs::tree::Entry {
+									mode:     entry.mode(),
+									filename: entry.filename().to_owned(),
+									oid:      entry.oid().to_owned(),
+								}),
+							))));
+						}
+						if !entry.mode().is_tree() {
+							return Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Ok(
+								None,
+							))));
+						}
+						tree = repo
+							.find_tree(entry.oid())
+							.map_err(|err| Error::backend("git tree", err))?;
+						Ok(std::ops::ControlFlow::Continue(()))
+					},
+					_ => Ok(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
+				}
+			},
+		)? {
+			return value;
 		}
 		Ok(None)
 	}
@@ -1354,13 +1429,14 @@ impl GitRepo {
 				.map_err(|err| Error::backend("git tree", err))?
 		};
 		let mut entries = Vec::new();
-		for item in target_tree.iter() {
+		target_tree.iter().try_for_each(|item| -> Result<()> {
 			let item = item.map_err(|err| Error::backend("git tree", err))?;
 			entries.push(TreeDirEntry {
 				name: item.filename().to_str_lossy().into_owned(),
 				kind: entry_kind(item.mode()),
 			});
-		}
+			Ok(())
+		})?;
 		entries.sort_by(|a, b| a.name.cmp(&b.name));
 		Ok(entries)
 	}
@@ -1531,28 +1607,43 @@ impl GitRepo {
 			}
 			return cli_try(self.root(), &["rev-parse", "--verify", name]);
 		}
-		for dir in [&self.info().git_dir, &self.info().common_dir] {
-			if let Ok(value) = std::fs::read_to_string(dir.join(name))
-				&& let Some(value) = nonempty(value.trim())
-			{
-				return Ok(Some(value));
-			}
+		if let std::ops::ControlFlow::Break(value) =
+			IntoIterator::into_iter([&self.info().git_dir, &self.info().common_dir]).try_for_each(
+				|dir| {
+					if let Ok(value) = std::fs::read_to_string(dir.join(name))
+						&& let Some(value) = nonempty(value.trim())
+					{
+						return std::ops::ControlFlow::Break(Ok(Some(value)));
+					}
+					std::ops::ControlFlow::Continue(())
+				},
+			) {
+			return value;
 		}
-		for dir in [&self.info().git_dir, &self.info().common_dir] {
-			let Ok(content) = std::fs::read_to_string(dir.join("packed-refs")) else {
-				continue;
-			};
-			for line in content
-				.lines()
-				.map(str::trim)
-				.filter(|line| !line.is_empty() && !line.starts_with(['#', '^']))
-			{
-				if let Some((sha, ref_name)) = line.split_once(' ')
-					&& ref_name == name
-				{
-					return Ok(Some(sha.to_owned()));
-				}
-			}
+		if let std::ops::ControlFlow::Break(value) =
+			IntoIterator::into_iter([&self.info().git_dir, &self.info().common_dir]).try_for_each(
+				|dir| {
+					let Ok(content) = std::fs::read_to_string(dir.join("packed-refs")) else {
+						return std::ops::ControlFlow::Continue(());
+					};
+					if let std::ops::ControlFlow::Break(value) = content
+						.lines()
+						.map(str::trim)
+						.filter(|line| !line.is_empty() && !line.starts_with(['#', '^']))
+						.try_for_each(|line| {
+							if let Some((sha, ref_name)) = line.split_once(' ')
+								&& ref_name == name
+							{
+								return std::ops::ControlFlow::Break(Ok(Some(sha.to_owned())));
+							}
+							std::ops::ControlFlow::Continue(())
+						}) {
+						return std::ops::ControlFlow::Break(value);
+					}
+					std::ops::ControlFlow::Continue(())
+				},
+			) {
+			return value;
 		}
 		Ok(None)
 	}
@@ -1560,16 +1651,24 @@ impl GitRepo {
 	fn peel_symbolic(&self, value: Option<String>) -> Result<Option<String>> {
 		let mut value = value;
 		let mut seen = HashSet::new();
-		while let Some(current) = value {
+		omp_continuum::unfold(|| {
+			let Some(current) = value.take() else {
+				return Some(Ok(None));
+			};
 			let Some(target) = current.strip_prefix("ref:").map(str::trim) else {
-				return Ok(Some(current));
+				return Some(Ok(Some(current)));
 			};
 			if !seen.insert(target.to_owned()) {
-				return Ok(None);
+				return Some(Ok(None));
 			}
-			value = self.read_ref(target)?;
-		}
-		Ok(None)
+			match self.read_ref(target) {
+				Ok(next) => {
+					value = next;
+					None
+				},
+				Err(error) => Some(Err(error)),
+			}
+		})
 	}
 
 	/// The first `limit` commits reachable from `rev`, newest first. Like
@@ -1640,16 +1739,20 @@ fn dir_contains_file(dir: &Path) -> bool {
 	let Ok(entries) = std::fs::read_dir(dir) else {
 		return false;
 	};
-	for entry in entries.flatten() {
-		match entry.file_type() {
-			Ok(kind) if kind.is_dir() => {
-				if dir_contains_file(&entry.path()) {
-					return true;
-				}
-			},
-			Ok(_) => return true,
-			Err(_) => {},
-		}
+	if let std::ops::ControlFlow::Break(value) = IntoIterator::into_iter(entries.flatten())
+		.try_for_each(|entry| {
+			match entry.file_type() {
+				Ok(kind) if kind.is_dir() => {
+					if dir_contains_file(&entry.path()) {
+						return std::ops::ControlFlow::Break(true);
+					}
+				},
+				Ok(_) => return std::ops::ControlFlow::Break(true),
+				Err(_) => {},
+			}
+			std::ops::ControlFlow::Continue(())
+		}) {
+		return value;
 	}
 	false
 }
@@ -1739,20 +1842,18 @@ fn quote_path(path: &str) -> String {
 		return path.to_owned();
 	}
 	let mut out = String::from("\"");
-	for byte in path.bytes() {
-		match byte {
-			b'\\' => out.push_str("\\\\"),
-			b'"' => out.push_str("\\\""),
-			b'\n' => out.push_str("\\n"),
-			b'\r' => out.push_str("\\r"),
-			b'\t' => out.push_str("\\t"),
-			0x20..=0x7e => out.push(char::from(byte)),
-			_ => {
-				use std::fmt::Write as _;
-				let _ = write!(out, "\\{byte:03o}");
-			},
-		}
-	}
+	path.bytes().for_each(|byte| match byte {
+		b'\\' => out.push_str("\\\\"),
+		b'"' => out.push_str("\\\""),
+		b'\n' => out.push_str("\\n"),
+		b'\r' => out.push_str("\\r"),
+		b'\t' => out.push_str("\\t"),
+		0x20..=0x7e => out.push(char::from(byte)),
+		_ => {
+			use std::fmt::Write as _;
+			let _ = write!(out, "\\{byte:03o}");
+		},
+	});
 	out.push('"');
 	out
 }
@@ -1812,12 +1913,12 @@ fn parse_head_with_refs(head_path: &Path, common_dir: &Path) -> Result<HeadState
 }
 fn parse_worktree_cli(raw: &str) -> Vec<WorktreeEntry> {
 	let mut out = Vec::new();
-	for record in raw.split("\n\n") {
+	raw.split("\n\n").for_each(|record| {
 		let mut path = None;
 		let mut head = None;
 		let mut branch = None;
 		let mut detached = false;
-		for line in record.lines() {
+		record.lines().for_each(|line| {
 			if let Some(v) = line.strip_prefix("worktree ") {
 				path = Some(PathBuf::from(v));
 			} else if let Some(v) = line.strip_prefix("HEAD ") {
@@ -1827,11 +1928,11 @@ fn parse_worktree_cli(raw: &str) -> Vec<WorktreeEntry> {
 			} else if line == "detached" {
 				detached = true;
 			}
-		}
+		});
 		if let Some(path) = path {
 			out.push(WorktreeEntry { path, head, branch, detached });
 		}
-	}
+	});
 	out
 }
 fn commit_subject(commit: &gix::Commit<'_>) -> gix::Result<String> {
@@ -1881,14 +1982,17 @@ pub(crate) fn literal_pathspec(path: &str) -> String {
 }
 fn normalize_tree_path(path: &str) -> Option<String> {
 	let mut parts = Vec::new();
-	for segment in path.split('/') {
+	if let std::ops::ControlFlow::Break(value) = path.split('/').try_for_each(|segment| {
 		if segment.is_empty() || segment == "." {
-			continue;
+			return std::ops::ControlFlow::Continue(());
 		}
 		if segment == ".." {
-			return None;
+			return std::ops::ControlFlow::Break(None);
 		}
 		parts.push(segment);
+		std::ops::ControlFlow::Continue(())
+	}) {
+		return value;
 	}
 	Some(parts.join("/"))
 }

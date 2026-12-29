@@ -237,7 +237,7 @@ pub(crate) fn list(
 ) -> io::Result<()> {
 	let buf = aligned_buf(&mut s.buf, LIST_BUF);
 	let mut restart = true;
-	loop {
+	return omp_continuum::unfold(|| {
 		let mut iosb = IO_STATUS_BLOCK::default();
 		// SAFETY: `buf` is 8-aligned and writable for the length passed.
 		let status = unsafe {
@@ -257,27 +257,27 @@ pub(crate) fn list(
 		};
 		restart = false;
 		match status {
-			STATUS_NO_MORE_FILES | STATUS_NO_SUCH_FILE => return Ok(()),
-			..0 => return Err(nt_error(status)),
+			STATUS_NO_MORE_FILES | STATUS_NO_SUCH_FILE => return Some(Ok(())),
+			..0 => return Some(Err(nt_error(status))),
 			_ => {},
 		}
 		let n = iosb.Information;
 		if n == 0 {
-			return Ok(());
+			return Some(Ok(()));
 		}
 		if n > buf.len() {
-			return Err(win_error(ERROR_INVALID_DATA));
+			return Some(Err(win_error(ERROR_INVALID_DATA)));
 		}
 		let mut off = 0;
-		loop {
+		match omp_continuum::unfold(|| {
 			if off + FDI_FILE_NAME > n {
-				return Err(win_error(ERROR_INVALID_DATA));
+				return Some(std::ops::ControlFlow::Break(Err(win_error(ERROR_INVALID_DATA))));
 			}
 			let rec = &buf[off..n];
 			let next = le32(rec, FDI_NEXT_ENTRY_OFFSET) as usize;
 			let name_len = le32(rec, FDI_FILE_NAME_LENGTH) as usize;
 			if !name_len.is_multiple_of(2) || FDI_FILE_NAME + name_len > rec.len() {
-				return Err(win_error(ERROR_INVALID_DATA));
+				return Some(std::ops::ControlFlow::Break(Err(win_error(ERROR_INVALID_DATA))));
 			}
 			let wname = &rec[FDI_FILE_NAME..FDI_FILE_NAME + name_len];
 			if name_len > 0 && !is_dot_or_dot_dot_utf16(wname) {
@@ -308,14 +308,19 @@ pub(crate) fn list(
 				);
 			}
 			if next == 0 {
-				break;
+				return Some(std::ops::ControlFlow::Continue(()));
 			}
 			if next < FDI_FILE_NAME || off + next > n {
-				return Err(win_error(ERROR_INVALID_DATA));
+				return Some(std::ops::ControlFlow::Break(Err(win_error(ERROR_INVALID_DATA))));
 			}
 			off += next;
-		}
-	}
+			None
+		}) {
+			std::ops::ControlFlow::Continue(value) => value,
+			std::ops::ControlFlow::Break(value) => return Some(value),
+		};
+		None
+	});
 }
 
 fn regular(h: Handle) -> io::Result<(Handle, FileInfo)> {

@@ -29,6 +29,18 @@ const fn end(nodes: &[Node], index: usize) -> usize {
 	}
 }
 
+/// The indices of the sibling nodes spanning `range`, subtrees skipped.
+fn child_indices(nodes: &[Node], range: Range<usize>) -> impl Iterator<Item = usize> + '_ {
+	let mut next = range.start;
+	std::iter::from_fn(move || {
+		(next < range.end).then(|| {
+			let index = next;
+			next = end(nodes, index);
+			index
+		})
+	})
+}
+
 fn walk<'a>(
 	nodes: &'a [Node],
 	dropped: &'a [bool],
@@ -36,14 +48,20 @@ fn walk<'a>(
 ) -> impl Iterator<Item = (usize, &'a Node)> {
 	let mut index = range.start;
 	std::iter::from_fn(move || {
-		while index < range.end {
+		if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+			if index >= range.end {
+				return Some(std::ops::ControlFlow::Continue(()));
+			}
 			let current = index;
 			if dropped[current] {
 				index = end(nodes, current);
 			} else {
 				index += 1;
-				return Some((current, &nodes[current]));
+				return Some(std::ops::ControlFlow::Break(Some((current, &nodes[current]))));
 			}
+			None
+		}) {
+			return value;
 		}
 		None
 	})
@@ -106,17 +124,21 @@ impl<'a> Tree<'a> {
 	fn new(nodes: &'a [Node]) -> Self {
 		let mut stack: Vec<&Element> = Vec::new();
 		let mut parents = Vec::with_capacity(nodes.len());
-		for (index, node) in nodes.iter().enumerate() {
-			while stack.last().is_some_and(|tag| tag.children.end <= index) {
+		nodes.iter().enumerate().for_each(|(index, node)| {
+			omp_continuum::unfold(|| {
+				if stack.last().is_none_or(|tag| tag.children.end > index) {
+					return Some(());
+				}
 				stack.pop();
-			}
+				None
+			});
 			parents.push(stack.last().map_or(NO_PARENT, |tag| tag.index()));
 			if let Node::Tag(tag) = node
 				&& !tag.children.is_empty()
 			{
 				stack.push(tag);
 			}
-		}
+		});
 		Self { nodes, parents }
 	}
 
@@ -140,27 +162,31 @@ impl<'a> Tree<'a> {
 	/// anything else: every hidden ancestor reopens with only the path to
 	/// `index`.
 	fn restore(&self, dropped: &mut [bool], source: &[bool], index: usize) {
-		for i in self.range(index) {
+		IntoIterator::into_iter(self.range(index)).for_each(|i| {
 			dropped[i] = source[i];
-		}
+		});
 		let mut path = vec![index];
 		let mut topmost = None;
 		let mut child = index;
-		while let Some(parent) = self.parent(child) {
-			path.push(parent);
-			if dropped[parent] {
-				topmost = Some(path.len() - 1);
-			}
-			child = parent;
-		}
+		omp_continuum::unfold(|| match self.parent(child) {
+			Some(parent) => {
+				path.push(parent);
+				if dropped[parent] {
+					topmost = Some(path.len() - 1);
+				}
+				child = parent;
+				None
+			},
+			_ => Some(()),
+		});
 		let Some(topmost) = topmost else { return };
-		for step in (1..=topmost).rev() {
+		(1..=topmost).rev().for_each(|step| {
 			let parent = path[step];
 			dropped[parent] = false;
 			if let Some(tag) = self.tag(parent) {
 				drop_siblings(self.nodes, dropped, tag.children.clone(), path[step - 1]);
 			}
-		}
+		});
 	}
 }
 
@@ -176,14 +202,10 @@ fn raw_len(nodes: &[Node], dropped: &[bool], range: Range<usize>) -> usize {
 }
 
 /// Drop every direct child of `range` except `keep`.
-const fn drop_siblings(nodes: &[Node], dropped: &mut [bool], range: Range<usize>, keep: usize) {
-	let mut index = range.start;
-	while index < range.end {
-		if index != keep {
-			dropped[index] = true;
-		}
-		index = end(nodes, index);
-	}
+fn drop_siblings(nodes: &[Node], dropped: &mut [bool], range: Range<usize>, keep: usize) {
+	child_indices(nodes, range)
+		.filter(|&index| index != keep)
+		.for_each(|index| dropped[index] = true);
 }
 
 /// Apply a discard pass (outermost matches only); keep it only if strictly
@@ -208,7 +230,10 @@ fn outermost(
 ) -> Vec<usize> {
 	let mut index = range.start;
 	let mut found = Vec::new();
-	while index < range.end {
+	omp_continuum::unfold(|| {
+		if index >= range.end {
+			return Some(());
+		}
 		if dropped[index] {
 			index = end(nodes, index);
 		} else if let Node::Tag(tag) = &nodes[index]
@@ -219,7 +244,8 @@ fn outermost(
 		} else {
 			index += 1;
 		}
-	}
+		None
+	});
 	found
 }
 
@@ -237,9 +263,9 @@ fn backup_allows(nodes: &[Node], dropped: &[bool], range: Range<usize>, removed:
 /// Drop `removed` (disjoint subtrees) if [`backup_allows`] it.
 fn apply_with_backup(nodes: &[Node], dropped: &mut [bool], range: Range<usize>, removed: &[usize]) {
 	if !removed.is_empty() && backup_allows(nodes, dropped, range, removed) {
-		for &index in removed {
+		IntoIterator::into_iter(removed).for_each(|&index| {
 			dropped[index] = true;
-		}
+		});
 	}
 }
 

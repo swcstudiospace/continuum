@@ -171,13 +171,16 @@ fn dependency_section(release: &Value) -> String {
 		return String::new();
 	}
 	let mut md = String::from("\n## Dependencies\n\n");
-	for dependency in dependencies.iter().take(DEPENDENCIES) {
-		let _ = write!(md, "- **{}**", str_of(dependency, "module").unwrap_or_default());
-		if let Some(version) = str_of(dependency, "version").filter(|version| *version != "0") {
-			let _ = write!(md, " >= {version}");
-		}
-		md.push('\n');
-	}
+	dependencies
+		.iter()
+		.take(DEPENDENCIES)
+		.for_each(|dependency| {
+			let _ = write!(md, "- **{}**", str_of(dependency, "module").unwrap_or_default());
+			if let Some(version) = str_of(dependency, "version").filter(|version| *version != "0") {
+				let _ = write!(md, " >= {version}");
+			}
+			md.push('\n');
+		});
 	if dependencies.len() > DEPENDENCIES {
 		let _ = write!(md, "\n[…{} dependencies elided…]\n", dependencies.len() - DEPENDENCIES);
 	}

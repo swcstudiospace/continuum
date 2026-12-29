@@ -34,15 +34,27 @@ pub(crate) fn find_ignore_ascii_case(haystack: &str, needle: &str) -> Option<usi
 	};
 	let (lower, upper) = (first.to_ascii_lowercase(), first.to_ascii_uppercase());
 	let mut from = 0;
-	while let Some(found) = memchr::memchr2(lower, upper, &haystack[from..]) {
-		let start = from + found;
-		if haystack
-			.get(start + 1..start + 1 + rest.len())?
-			.eq_ignore_ascii_case(rest)
-		{
-			return Some(start);
-		}
-		from = start + 1;
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::try_unfold(
+		|| -> Option<std::ops::ControlFlow<std::ops::ControlFlow<_, _>>> {
+			match memchr::memchr2(lower, upper, &haystack[from..]) {
+				Some(found) => {
+					let start = from + found;
+					if haystack
+						.get(start + 1..start + 1 + rest.len())?
+						.eq_ignore_ascii_case(rest)
+					{
+						return Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Break(Some(
+							start,
+						))));
+					}
+					from = start + 1;
+					Some(std::ops::ControlFlow::Continue(()))
+				},
+				_ => Some(std::ops::ControlFlow::Break(std::ops::ControlFlow::Continue(()))),
+			}
+		},
+	)? {
+		return value;
 	}
 	None
 }

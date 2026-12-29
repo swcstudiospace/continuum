@@ -98,10 +98,17 @@ pub fn collect(nodes: &[Node], page_url: &Url) -> Facts {
 	// End indices of open `<a>` elements.
 	let mut links: Vec<usize> = Vec::new();
 	let mut i = 0;
-	while i < nodes.len() {
-		while links.last().is_some_and(|&end| end <= i) {
-			links.pop();
+	omp_continuum::unfold(|| {
+		if i >= nodes.len() {
+			return Some(());
 		}
+		omp_continuum::unfold(|| {
+			if links.last().is_none_or(|&end| end > i) {
+				return Some(());
+			}
+			links.pop();
+			None
+		});
 		let tag = match &nodes[i] {
 			Node::Text(text) => {
 				let visible = text.chars().filter(|c| !c.is_whitespace()).count();
@@ -110,7 +117,7 @@ pub fn collect(nodes: &[Node], page_url: &Url) -> Facts {
 					facts.link_chars += visible;
 				}
 				i += 1;
-				continue;
+				return None;
 			},
 			Node::Tag(tag) => tag,
 		};
@@ -120,18 +127,18 @@ pub fn collect(nodes: &[Node], page_url: &Url) -> Facts {
 				facts.script_bytes += body.len();
 				script(&mut facts, tag, &body);
 				i = tag.children.end;
-				continue;
+				return None;
 			},
 			"title" => {
 				if facts.title.is_none() {
 					facts.title = collapse(&text_of(nodes, tag));
 				}
 				i = tag.children.end;
-				continue;
+				return None;
 			},
 			"style" | "template" | "noscript" | "svg" => {
 				i = tag.children.end;
-				continue;
+				return None;
 			},
 			"base" => {
 				if pending.base.is_none() {
@@ -151,7 +158,8 @@ pub fn collect(nodes: &[Node], page_url: &Url) -> Facts {
 			_ => {},
 		}
 		i += 1;
-	}
+		None
+	});
 	resolve(&mut facts, pending, page_url);
 	facts
 }
@@ -197,11 +205,11 @@ pub fn parse_refresh(value: &str, base: &Url) -> Option<Refresh> {
 
 fn text_of(nodes: &[Node], tag: &Element) -> String {
 	let mut out = String::new();
-	for node in &nodes[tag.children.clone()] {
+	IntoIterator::into_iter(&nodes[tag.children.clone()]).for_each(|node| {
 		if let Node::Text(text) = node {
 			out.push_str(text);
 		}
-	}
+	});
 	out
 }
 
@@ -219,7 +227,7 @@ fn link<'a>(pending: &mut Pending<'a>, tag: &'a Element) {
 		return;
 	};
 	let rel = tag.attr("rel").unwrap_or_default();
-	for token in rel.split_ascii_whitespace() {
+	rel.split_ascii_whitespace().for_each(|token| {
 		if token.eq_ignore_ascii_case("canonical") && pending.canonical.is_none() {
 			pending.canonical = Some(href);
 		} else if token.eq_ignore_ascii_case("alternate") {
@@ -227,7 +235,7 @@ fn link<'a>(pending: &mut Pending<'a>, tag: &'a Element) {
 				.alternates
 				.push((href, tag.attr("type").unwrap_or_default().to_ascii_lowercase()));
 		}
-	}
+	});
 }
 
 fn meta<'a>(facts: &mut Facts, pending: &mut Pending<'a>, tag: &'a Element) {
@@ -329,11 +337,12 @@ fn is_state_name(name: &str) -> bool {
 /// older pages put around inline data.
 fn parse_json(body: &str) -> Option<Value> {
 	let mut text = body.trim();
-	for (open, close) in [("<!--", "-->"), ("//<![CDATA[", "//]]>"), ("<![CDATA[", "]]>")] {
-		if let Some(inner) = text.strip_prefix(open) {
-			text = inner.strip_suffix(close).unwrap_or(inner).trim();
-		}
-	}
+	IntoIterator::into_iter([("<!--", "-->"), ("//<![CDATA[", "//]]>"), ("<![CDATA[", "]]>")])
+		.for_each(|(open, close)| {
+			if let Some(inner) = text.strip_prefix(open) {
+				text = inner.strip_suffix(close).unwrap_or(inner).trim();
+			}
+		});
 	serde_json::from_str(text).ok()
 }
 
@@ -362,12 +371,12 @@ fn resolve(facts: &mut Facts, pending: Pending<'_>, page_url: &Url) {
 		.path()
 		.strip_suffix('/')
 		.unwrap_or_else(|| page_url.path());
-	for (href, kind) in pending.alternates {
+	IntoIterator::into_iter(pending.alternates).for_each(|(href, kind)| {
 		if is_site_wide_feed(href) {
-			continue;
+			return;
 		}
 		let Ok(target) = base.join(href) else {
-			continue;
+			return;
 		};
 		let path = target.path();
 		let page_specific = path == page_path
@@ -376,7 +385,7 @@ fn resolve(facts: &mut Facts, pending: Pending<'_>, page_url: &Url) {
 					.strip_prefix(page_path)
 					.is_some_and(|rest| rest.starts_with('/') || rest.starts_with('.')));
 		if !page_specific {
-			continue;
+			return;
 		}
 		let kind = if kind.contains("markdown") {
 			AlternateKind::Markdown
@@ -385,10 +394,10 @@ fn resolve(facts: &mut Facts, pending: Pending<'_>, page_url: &Url) {
 		{
 			AlternateKind::Feed
 		} else {
-			continue;
+			return;
 		};
 		facts.alternates.push(Alternate { kind, href: target });
-	}
+	});
 
 	facts.first_document = pending
 		.documents
@@ -396,17 +405,21 @@ fn resolve(facts: &mut Facts, pending: Pending<'_>, page_url: &Url) {
 		.find_map(|href| base.join(href).ok());
 
 	if facts.author.is_none() || facts.published.is_none() {
-		for object in facts.json_ld.iter().flat_map(ld_objects) {
-			if facts.author.is_none() {
-				facts.author = ld_author(object);
-			}
-			if facts.published.is_none() {
-				facts.published = object
-					.get("datePublished")
-					.and_then(Value::as_str)
-					.and_then(collapse);
-			}
-		}
+		facts
+			.json_ld
+			.iter()
+			.flat_map(ld_objects)
+			.for_each(|object| {
+				if facts.author.is_none() {
+					facts.author = ld_author(object);
+				}
+				if facts.published.is_none() {
+					facts.published = object
+						.get("datePublished")
+						.and_then(Value::as_str)
+						.and_then(collapse);
+				}
+			});
 	}
 }
 
@@ -427,14 +440,14 @@ fn ld_objects(value: &Value) -> Vec<&Value> {
 		other => vec![other],
 	};
 	let mut out = Vec::new();
-	for root in roots {
+	IntoIterator::into_iter(roots).for_each(|root| {
 		if root.is_object() {
 			out.push(root);
 		}
 		if let Some(Value::Array(graph)) = root.get("@graph") {
 			out.extend(graph.iter().filter(|item| item.is_object()));
 		}
-	}
+	});
 	out
 }
 

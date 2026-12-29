@@ -176,7 +176,7 @@ fn release_markdown(release: &Value) -> String {
 	if !media.is_empty() {
 		md.push_str("## Tracks\n\n");
 		let include_position = media.len() > 1;
-		for medium in media {
+		IntoIterator::into_iter(media).for_each(|medium| {
 			if let Some(label) = medium_label(medium, include_position) {
 				let _ = write!(md, "### {label}\n\n");
 			}
@@ -192,7 +192,7 @@ fn release_markdown(release: &Value) -> String {
 					let _ = write!(md, "_Showing first {MAX_TRACKS} of {} tracks._\n\n", tracks.len());
 				}
 			}
-		}
+		});
 	}
 	md
 }

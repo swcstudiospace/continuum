@@ -187,24 +187,30 @@ pub fn page(nodes: &[Node], facts: &Facts, rendered: &str) -> Verdict {
 /// attributes is text in the arena, so it never counts.
 fn has_challenge_form(nodes: &[Node]) -> bool {
 	let mut i = 0;
-	while i < nodes.len() {
+	if let std::ops::ControlFlow::Break(value) = omp_continuum::unfold(|| {
+		if i >= nodes.len() {
+			return Some(std::ops::ControlFlow::Continue(()));
+		}
 		if let Node::Tag(tag) = &nodes[i] {
 			match tag.name() {
 				"template" => {
 					i = tag.children.end;
-					continue;
+					return None;
 				},
 				"input"
 					if tag
 						.attr("name")
 						.is_some_and(|name| name.trim() == "js_challenge") =>
 				{
-					return true;
+					return Some(std::ops::ControlFlow::Break(true));
 				},
 				_ => {},
 			}
 		}
 		i += 1;
+		None
+	}) {
+		return value;
 	}
 	false
 }

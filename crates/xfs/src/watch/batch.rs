@@ -196,13 +196,13 @@ impl Emitter {
 		if !name.is_empty() {
 			self.separate(dir);
 			let mut utf8 = [0u8; 4];
-			for unit in char::decode_utf16(name.iter().copied()) {
+			IntoIterator::into_iter(char::decode_utf16(name.iter().copied())).for_each(|unit| {
 				let c = unit.unwrap_or(char::REPLACEMENT_CHARACTER);
 				self
 					.batch
 					.bytes
 					.extend_from_slice(c.encode_utf8(&mut utf8).as_bytes());
-			}
+			});
 		}
 		self.commit(root, start, flags, native, id);
 	}
