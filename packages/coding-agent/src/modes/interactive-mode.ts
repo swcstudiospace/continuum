@@ -160,13 +160,6 @@ import { formatQueuedRichText, stripDraftPrefix } from "./view-model/prompt/queu
 import { type SessionContext } from "../session/session-context";
 import type { SessionManager } from "../session/session-manager";
 import { loadPinnedSessionIds } from "../session/session-pins";
-import {
-	canAutoCreateWorktree,
-	planWorktreeExit,
-	removeExitWorktrees,
-	type WorktreeExitPlan,
-} from "../session/session-worktree";
-import type { SessionWorktree } from "../worktree/backend";
 import { BUILTIN_SLASH_COMMAND_RESERVED_NAMES, buildTuiBuiltinSlashCommands } from "../slash-commands/builtin-registry";
 import { buildStaticInlineHint } from "../slash-commands/builtin-completions";
 import { type DictationTarget, MicCursor, type SttCallbacks, STTController, type SttState } from "../stt";
@@ -411,7 +404,7 @@ import {
 	cfgReadToolResultPreview,
 	cfgTasksTodoClearDelay,
 } from "../tools/settings";
-import { cfgTaskShowResolvedModelBadge, cfgWorktreeOnExit, cfgWorktreeOnStart } from "../task/settings";
+import { cfgTaskShowResolvedModelBadge } from "../task/settings";
 import { cfgMcpRenderMarkdownResults } from "../mcp/settings";
 import {
 	cfgDefaultThinkingLevel,
@@ -1425,10 +1418,6 @@ export class InteractiveMode implements InteractiveModeContext {
 	get teardownFailed(): boolean {
 		return this.#teardownFailed;
 	}
-	/** Worktrees this launch created (auto-start or `/wt`), considered on exit per `worktree.onExit`. */
-	#ownedWorktrees: SessionWorktree[] = [];
-	/** Owned worktrees whose `post-checkout` hook is still running: an exit keeps them. */
-	#worktreesInHook = new Set<SessionWorktree>();
 	get isShuttingDown(): boolean {
 		return this.#isShuttingDown;
 	}
@@ -6682,16 +6671,12 @@ export class InteractiveMode implements InteractiveModeContext {
 		}
 		// A signal teardown or stop() took over while extensions were asked.
 		if (this.session.isDisposed || this.#dialogLifetime.signal.aborted) return;
-		const worktreePlan = await this.#planOwnedWorktreeExit(signal);
 		try {
 			await this.#teardown({ clearResume: true });
 		} catch (error) {
 			this.#handleTeardownError("close", error);
 			return;
 		}
-		each(await removeExitWorktrees(worktreePlan), message => {
-			process.stderr.write(`${chalk.yellow(message)}\n`);
-		});
 
 		const sessionId = this.#resumableSessionId();
 		if (sessionId) {
@@ -6711,34 +6696,6 @@ export class InteractiveMode implements InteractiveModeContext {
 			this.#teardownFailed
 				? `Could not ${action} session: ${detail}\nPress ${actionKey("app.clear", this.keybindings)} again to exit without saving the session log.`
 				: `Could not ${action} session: ${detail}`,
-		);
-	}
-
-	/** Apply `worktree.onExit` to this launch's worktrees (after stopping writers); returns those to remove. */
-	async #planOwnedWorktreeExit(signal: AbortSignal): Promise<WorktreeExitPlan[]> {
-		const policy = cfgWorktreeOnExit.get(this.settings);
-		if (policy === "keep") return [];
-		const owned: SessionWorktree[] = [];
-		each(this.#ownedWorktrees, worktree => {
-			if (this.#worktreesInHook.has(worktree)) {
-				this.showWarning(`Kept worktree ${shortenPath(worktree.path)}: its post-checkout hook is still running.`);
-			} else {
-				owned.push(worktree);
-			}
-		});
-		if (owned.length === 0) return [];
-		this.cancelGoalContinuation();
-		try {
-			await this.session.abort();
-			await this.#liveCommandController.stop();
-		} catch (err) {
-			this.showWarning(errorMessage(err));
-		}
-		return planWorktreeExit(
-			owned,
-			policy,
-			(title, message) => this.showHookConfirm(title, message, { signal }),
-			message => this.showWarning(message),
 		);
 	}
 
@@ -7663,45 +7620,6 @@ export class InteractiveMode implements InteractiveModeContext {
 	async handleMoveCommand(targetPath?: string): Promise<void> {
 		if (this.#vibeSessionTransitionBlocked()) return;
 		await this.#commandController.handleMoveCommand(targetPath);
-	}
-
-	async handleWorktreeCommand(branch?: string, options?: { keepChanges?: boolean }): Promise<void> {
-		if (this.#vibeSessionTransitionBlocked()) return;
-		const worktree = await this.#commandController.handleWorktreeCommand(branch, options);
-		if (!worktree) return;
-		this.#ownedWorktrees.push(worktree);
-		this.#worktreesInHook.add(worktree);
-		try {
-			await this.#commandController.runWorktreeHook(worktree);
-		} finally {
-			this.#worktreesInHook.delete(worktree);
-		}
-	}
-
-	/** Whether {@link maybeAutoCreateWorktree} may ask the user (before the git check, so possibly yes needlessly). */
-	mayAskForStartupWorktree(): boolean {
-		return cfgWorktreeOnStart.get(this.settings) === "ask";
-	}
-
-	/** Apply `worktree.onStart` to a fresh launch (no-op outside git; failures only warn). */
-	async maybeAutoCreateWorktree(): Promise<void> {
-		try {
-			if (
-				cfgWorktreeOnStart.get(this.settings) === "off" ||
-				!(await canAutoCreateWorktree(this.sessionManager.getCwd(), this.settings))
-			)
-				return;
-			if (
-				!this.mayAskForStartupWorktree() ||
-				(await this.showHookConfirm(
-					"Create a worktree for this session?",
-					"Work happens on a new wt/* branch; this checkout stays untouched.",
-				))
-			)
-				await this.handleWorktreeCommand(undefined, { keepChanges: false });
-		} catch (err) {
-			this.showWarning(`Worktree not created: ${errorMessage(err)}`);
-		}
 	}
 
 	withBtwSessionMove(operation: () => Promise<boolean>): Promise<boolean> {

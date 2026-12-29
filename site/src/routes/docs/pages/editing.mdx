@@ -97,7 +97,7 @@ Continuum does not snapshot your files, and it has no undo command for edits. Re
 | Back out the last change | Ask: "Revert the change you just made to `src/config.ts`." Continuum reverses its own edit. |
 | Throw away part of the working tree | Run `/git`, select the hunk or lines, and press `x` twice. Press `Delete` twice to discard a whole file. |
 | Go back to the last commit | Use git, for example `git restore <path>`. |
-| Keep risky work away from your checkout | Run `/wt` first to move the session into a new worktree. See [Commits & git](/docs/commit). |
+| Keep risky work away from your checkout | Allow isolated subagents, which edit a copy and hand back a patch. See [Subagents](/docs/subagents). |
 | Have a restore point | Commit before a large change. `/commit` commits only what Continuum wrote. |
 
 > **Note:** The optional `checkpoint` and `rewind` tools (`checkpoint.enabled`) let Continuum collapse an investigation in its own context. They do not restore files.

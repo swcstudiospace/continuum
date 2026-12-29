@@ -51,12 +51,6 @@ export function SplashView(props: {
 						wrap="none"
 						spans={[{ s: "strong", t: "continuum" }]}
 					/>
-					<text
-						key="continuum.welcome.version"
-						role="continuum.welcome.version"
-						wrap="none"
-						spans={[{ s: "dim mono", t: `v${props.version}` }]}
-					/>
 				</col>
 			</row>
 			<spacer key="bottom" grow={1} />

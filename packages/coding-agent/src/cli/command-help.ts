@@ -46,7 +46,7 @@ export const collabHelp = {
 } satisfies CommandMetadata;
 
 export const clipHelp = {
-	description: "Upload a /record recording to live.omp.sh as a public clip and print its URL",
+	description: "Upload a /record recording as a public clip and print its URL",
 } satisfies CommandMetadata;
 
 export const commitHelp = { description: "Generate a commit message and update changelogs" } satisfies CommandMetadata;
@@ -198,7 +198,7 @@ export function nativeShellHelp(name: keyof typeof NATIVE_SHELL_DESCRIPTIONS) {
 }
 
 export const skillHelp = {
-	description: "Install, search, publish, and manage skills on the Skillshare registry (skills.omp.sh)",
+	description: "Install, search, publish, and manage skills on the Skillshare registry",
 } satisfies CommandMetadata;
 export const spotHelp = {
 	description:
@@ -233,8 +233,4 @@ export const updateHelp = { description: "Check for and install updates" } satis
 
 export const usageHelp = {
 	description: "Show provider usage limits for every authenticated account",
-} satisfies CommandMetadata;
-
-export const worktreeHelp = {
-	description: "List or clear managed Git and ovnfs worktrees, or add a linked Git worktree at a path",
 } satisfies CommandMetadata;

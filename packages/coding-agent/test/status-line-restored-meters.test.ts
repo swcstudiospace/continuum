@@ -111,7 +111,7 @@ describe("active time per session", () => {
 	it("carries an open window over the file change only while the session's run goes on", () => {
 		vi.useFakeTimers();
 		setSystemTime(2_000_000);
-		// `/fork` or `/wt` while the run waits on background work: same session, new file, run still open.
+		// `/fork` or `/move` while the run waits on background work: same session, new file, run still open.
 		const forked = statusSession({ sessionFile: "/s/main.jsonl", runStartedAt: 2_000_000 });
 		const forkedLine = statusLine(forked, BARE);
 		forkedLine.markActivityStart();

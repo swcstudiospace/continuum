@@ -62,7 +62,7 @@ rm -f "$(bun pm -g bin)/continuum"
 
 On Windows, delete any `continuum` file left in the directory `bun pm -g bin` prints.
 
-State lives in `~/.continuum` (`$HOME/$CONTINUUM_CONFIG_DIR` when that is set, plus `$XDG_*_HOME/continuum` if you ran `continuum config init-xdg`): sessions, settings, credentials, caches, and the git worktrees Continuum created. Removing the command keeps it; delete those directories only if you no longer want that data. Shell completion files and `PATH` lines you added yourself also stay in place.
+State lives in `~/.continuum` (`$HOME/$CONTINUUM_CONFIG_DIR` when that is set, plus `$XDG_*_HOME/continuum` if you ran `continuum config init-xdg`): sessions, settings, credentials, caches, and the copies isolated subagents work in. Removing the command keeps it; delete those directories only if you no longer want that data. Shell completion files and `PATH` lines you added yourself also stay in place.
 
 ### Shell completions
 
@@ -133,7 +133,7 @@ _[Watch the capture ↗](https://cdn.stencil.so/omp/clips/ttsr.mp4)_
 
 ### 05 · First-class subagents
 
-Split a job across workers and get typed results back. task fans out into isolated worktrees, each worker runs its own tool surface, and the final yield is a schema-validated object the parent reads directly. No prose to parse, no merge conflicts between siblings, no orphaned edits.
+Split a job across workers and get typed results back. task fans out into isolated copies, each worker runs its own tool surface, and the final yield is a schema-validated object the parent reads directly. No prose to parse, no merge conflicts between siblings, no orphaned edits.
 
 ![Continuum TUI showing `task` spawning two subagents `ComponentsExports` and `RoutesExports`, the constraints block requiring an IRC DM between peers, the per-subagent status cards with cost and duration, and a final Findings section listing both exports plus an honest 'IRC coordination note' about a one-sided handshake.](https://cdn.stencil.so/omp/clips/irc-poster.webp)
 

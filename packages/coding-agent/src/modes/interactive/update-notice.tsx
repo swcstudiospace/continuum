@@ -14,7 +14,7 @@ import { Notice } from "../../ui/transcript/messages/notices";
 const UPDATE_COMMAND = `${CLI_NAME} update`;
 
 export function UpdateNotice(props: { readonly version: string }): JSXNode {
-	const prefix = `New version ${props.version} is available. Run: `;
+	const prefix = `A new version is available. Run: `;
 	const theme = currentTheme();
 	const title = bold(theme.fg("warning", "Update Available"));
 	const rule = (): JSXNode => (
@@ -26,7 +26,7 @@ export function UpdateNotice(props: { readonly version: string }): JSXNode {
 			icon="download"
 			message={[
 				{ t: "Update available", s: "strong" },
-				{ t: ` · New version ${props.version} is available. Run ` },
+				{ t: ` · A new version is available. Run ` },
 				{ t: UPDATE_COMMAND, s: "code" },
 			]}
 			terminal={

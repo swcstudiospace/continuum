@@ -787,7 +787,6 @@ async function runInteractiveMode(
 			await setupWizard.markSetupWizardComplete(settings);
 		}
 		const playStartupSplash = showStartupSplash && setupScenes.length === 0;
-		const offersStartupWorktree = !resuming && joinLink === undefined;
 		const foreignConfigTools = await pendingForeignConfigMigration([
 			settings.getGlobalSettings(),
 			settings.getProjectSettings(),
@@ -816,12 +815,11 @@ async function runInteractiveMode(
 				clearInitialTerminalHistory: true,
 				autoStartCollab: joinLink === undefined,
 				startupBackgroundWork: startDeferredStartupWork && (() => startDeferredStartupWork(mode)),
-				// Setup scenes, the startup worktree question and the foreign-config offer wait on
+				// Setup scenes and the foreign-config offer wait on
 				// the user before any prompt runs, so they keep the boot `idle`.
 				startupRun:
 					setupScenes.length === 0 &&
 					foreignConfigTools.length === 0 &&
-					!(offersStartupWorktree && mode.mayAskForStartupWorktree()) &&
 					(startupGoal !== undefined || initialMessage !== undefined || initialMessages.length > 0),
 			}),
 		);
@@ -877,8 +875,6 @@ async function runInteractiveMode(
 		});
 
 		mode.watchLoginExpiry();
-
-		if (offersStartupWorktree) await mode.maybeAutoCreateWorktree();
 
 		if (foreignConfigTools.length > 0) {
 			try {

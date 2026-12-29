@@ -18,8 +18,8 @@
  * ({@link callOvnfs}).
  *
  * Each workspace keeps a record of its checkout ({@link OVNFS_CHECKOUT_FILE}) in the
- * run's task-isolation dir, beside the owner marker, so `continuum worktree clear`
- * removes the checkouts of runs that crashed ({@link releaseOvnfsCheckout}).
+ * run's task-isolation dir, beside the owner marker, so the next run in that slot
+ * removes the checkout of one that crashed ({@link releaseOvnfsCheckout}).
  * The record stays until removal is confirmed: a failed removal keeps it, and
  * reusing the slot moves it aside instead of deleting it.
  *
@@ -64,13 +64,13 @@ function checkoutName(agentId: string): string {
 /**
  * Remove every checkout `dir` records (`checkout` when it records none), then
  * delete `dir`. A removal that cannot be confirmed keeps `dir` and the checkout
- * record in it, so `continuum worktree clear` can retry.
+ * record in it, which names the checkout for `ovnfs rm`.
  */
 async function releaseCheckoutRecord(dir: string, command: string, checkout: string): Promise<void> {
 	try {
 		if (!(await releaseOvnfsCheckout(dir))) await removeCheckout(command, checkout);
 	} catch (err) {
-		logger.warn("ovnfs checkout removal failed; `continuum worktree clear` retries it", {
+		logger.warn("ovnfs checkout removal failed; remove it with `ovnfs rm`", {
 			dir,
 			checkout,
 			error: err instanceof Error ? err.message : String(err),
@@ -143,7 +143,7 @@ class OvnfsWorkspace implements IsolationWorkspace {
 				await removeCheckout(this.command, start);
 				await Bun.write(recordPath, JSON.stringify(record));
 			} catch (err) {
-				logger.warn("ovnfs start checkout removal failed; `continuum worktree clear` retries it", {
+				logger.warn("ovnfs start checkout removal failed; remove it with `ovnfs rm`", {
 					checkout: start,
 					error: err instanceof Error ? err.message : String(err),
 				});
@@ -157,7 +157,7 @@ class OvnfsWorkspace implements IsolationWorkspace {
 		return { dir: this.dir, sidecarOk: true };
 	}
 
-	/** Remove the checkouts, then their record; a checkout that cannot be removed keeps the record for `continuum worktree clear`. */
+	/** Remove the checkouts, then their record; a checkout that cannot be removed keeps the record. */
 	async cleanup(): Promise<void> {
 		await releaseCheckoutRecord(this.baseDir, this.command, this.checkout);
 	}
@@ -224,7 +224,7 @@ export function ovnfsWorkspace(command: string, session?: string): OpenWorkspace
 						error: message,
 					});
 					throw new Error(
-						`ovnfs isolation failed: could not release the previous checkout (${message}); its record was kept for \`continuum worktree clear\` (set isolation.backend to a native backend to bypass ovnfs)`,
+						`ovnfs isolation failed: could not release the previous checkout (${message}); its record was kept in ${baseDir}; remove the checkout with \`ovnfs rm\`, then delete that folder (set isolation.backend to a native backend to bypass ovnfs)`,
 					);
 				}
 				logger.warn("moved a stale ovnfs checkout record aside after removal failed", {

@@ -1,4 +1,5 @@
-import { expect, it } from "bun:test";
+import { countElements } from "./helpers/count-elements";
+import { expect, it } from "@rstest/core";
 import type { KeyboardEvent } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Composer, type ComposerProps, shouldSubmitOnEnter } from "../src/components/shell/Composer";
@@ -73,15 +74,7 @@ it("preserves a whitespace-only host editor draft and keeps submit enabled", () 
 	expect(html).toContain("Other");
 	expect(html).toContain(">   </textarea>");
 	expect(html).toContain("Submit");
-	let enabled = false;
-	new HTMLRewriter()
-		.on('button[title="submit response"]:not([disabled])', {
-			element() {
-				enabled = true;
-			},
-		})
-		.transform(html);
-	expect(enabled).toBe(true);
+	expect(countElements(html, 'button[title="submit response"]:not([disabled])')).toBe(1);
 });
 
 it.each([

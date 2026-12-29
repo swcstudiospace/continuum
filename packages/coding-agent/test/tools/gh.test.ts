@@ -33,7 +33,7 @@ import { github } from "@swcstudio/continuum-coding-agent/utils/github";
 import { withRepoLock } from "@swcstudio/continuum-coding-agent/utils/repo-lock";
 import type { VcsGitRepo } from "@swcstudio/continuum-natives";
 import * as vcs from "@swcstudio/continuum-natives/vcs";
-import { hashPath, normalizePathForComparison, removeWithRetries, spillFileName } from "@swcstudio/continuum-utils";
+import { removeWithRetries, spillFileName } from "@swcstudio/continuum-utils";
 import { mockSchedulerWaitWithClock } from "../helpers/mock-scheduler-clock";
 
 const TINY_PNG_BASE64 =
@@ -192,7 +192,6 @@ async function buildPrFixtureTemplate(): Promise<PrFixture> {
 }
 
 interface PrCheckoutFixture extends PrFixture {
-	worktreesDir: string;
 	cleanup: () => Promise<void>;
 }
 
@@ -209,10 +208,7 @@ async function createPrFixture(): Promise<PrCheckoutFixture> {
 	runGit(repoRoot, ["remote", "set-url", "origin", originBare]);
 	runGit(repoRoot, ["remote", "set-url", "forksrc", forkBare]);
 
-	const worktreesDir = path.join(baseDir, "worktrees");
-	const previousWorktreesDir = process.env.CONTINUUM_WORKTREE_DIR;
 	const previousCacheDb = process.env.CONTINUUM_GITHUB_CACHE_DB;
-	process.env.CONTINUUM_WORKTREE_DIR = worktreesDir;
 	process.env.CONTINUUM_GITHUB_CACHE_DB = path.join(baseDir, "github-cache.db");
 	resetGithubCache();
 
@@ -222,12 +218,9 @@ async function createPrFixture(): Promise<PrCheckoutFixture> {
 		repoRoot,
 		originBare,
 		forkBare,
-		worktreesDir,
 		cleanup: async () => {
 			// A real pr_push opens the cache singleton; close its SQLite handle before removal on Windows.
 			resetGithubCache();
-			if (previousWorktreesDir === undefined) delete process.env.CONTINUUM_WORKTREE_DIR;
-			else process.env.CONTINUUM_WORKTREE_DIR = previousWorktreesDir;
 			if (previousCacheDb === undefined) delete process.env.CONTINUUM_GITHUB_CACHE_DB;
 			else process.env.CONTINUUM_GITHUB_CACHE_DB = previousCacheDb;
 			await removeWithRetries(baseDir);
@@ -235,10 +228,25 @@ async function createPrFixture(): Promise<PrCheckoutFixture> {
 	};
 }
 
-/** The worktree path pr_checkout derives for `prNumber`, symlinks resolved as the tool result renders it. */
-function expectedWorktreePath(fixture: PrCheckoutFixture, prNumber: number): Promise<string> {
-	const primaryRoot = vcs.requireGit(fixture.repoRoot).primaryRoot() ?? fixture.repoRoot;
-	return fs.realpath(path.join(fixture.worktreesDir, `${prNumber}-${hashPath(primaryRoot)}`));
+/** `gh pr view` data of a PR from a branch of the same repository. */
+function sameRepoPr(number: number, headRefName: string, headRefOid: string) {
+	return {
+		number,
+		title: `Same-repo PR ${number}`,
+		url: `https://github.com/owner/repo/pull/${number}`,
+		baseRefName: "main",
+		headRefName,
+		headRefOid,
+		isCrossRepository: false,
+		maintainerCanModify: true,
+	};
+}
+
+/** Folders Git knows as checkouts of the repository at `repoRoot`. */
+function listedCheckouts(repoRoot: string): string[] {
+	return runGit(repoRoot, ["worktree", "list", "--porcelain"])
+		.split("\n")
+		.filter(line => line.startsWith("worktree "));
 }
 
 describe("sanitizeRemoteName", () => {
@@ -938,7 +946,7 @@ describe("github tool", () => {
 			await fixture.cleanup();
 		});
 
-		it("checks out a pull request into a worktree and configures contributor push metadata", async () => {
+		it("switches the current folder to the pull request and configures contributor push metadata", async () => {
 			const githubSpy = vi
 				.spyOn(github, "json")
 				.mockResolvedValueOnce({
@@ -958,19 +966,16 @@ describe("github tool", () => {
 			const text = textOf(await ghTool(fixture.repoRoot).execute("pr-checkout", { op: "pr_checkout", pr: "123" }));
 
 			expect(argsOf(githubSpy, 1)).toContain("ghe.example.com/contrib/repo");
-			const worktreePath = await expectedWorktreePath(fixture, 123);
 			expect(text).toContain("Checked Out Pull Request #123");
-			expect(text).toContain(`Worktree: ${worktreePath}`);
+			expect(text).toContain(`Folder: ${await fs.realpath(fixture.repoRoot)}`);
+			expect(text).toContain("Previous branch: main");
 			// `--get-regexp` echoes variable names in git's canonical lowercase.
 			const cfg = runGit(fixture.repoRoot, ["config", "--get-regexp", "^branch\\.pr-123\\."]);
 			expect(cfg).toContain("branch.pr-123.pushremote forksrc");
 			expect(cfg).toContain(`branch.pr-123.merge refs/heads/${fixture.headRefName}`);
-			const listedWorktrees = runGit(fixture.repoRoot, ["worktree", "list", "--porcelain"])
-				.split("\n")
-				.filter(line => line.startsWith("worktree "))
-				.map(line => normalizePathForComparison(line.slice("worktree ".length)));
-			expect(listedWorktrees).toContain(normalizePathForComparison(worktreePath));
-			expect(runGit(worktreePath, ["branch", "--show-current"])).toBe("pr-123");
+			expect(runGit(fixture.repoRoot, ["branch", "--show-current"])).toBe("pr-123");
+			expect(await Bun.file(path.join(fixture.repoRoot, "README.md")).text()).toBe("base\nfeature\n");
+			expect(listedCheckouts(fixture.repoRoot)).toHaveLength(1);
 		});
 
 		it("treats git.remote.add as a no-op for the same URL and rejects a different one, keeping the URL", async () => {
@@ -1047,8 +1052,8 @@ process.stdout.write(JSON.stringify(await github.run(process.cwd(), ["--version"
 		}
 	});
 
-	describe("pr_checkout arrays and pr_push metadata", () => {
-		// One mutable fixture covers disjoint branches and worktrees for both contracts.
+	describe("pr_checkout safety and pr_push metadata", () => {
+		// One mutable fixture covers disjoint branches for both contracts.
 		let fixture: PrCheckoutFixture;
 		beforeAll(async () => {
 			fixture = await createPrFixture();
@@ -1057,40 +1062,89 @@ process.stdout.write(JSON.stringify(await github.run(process.cwd(), ["--version"
 			await fixture.cleanup();
 		});
 
-		it("checks out multiple pull requests in a single call when pr is an array", async () => {
-			const samePr = (number: number, headRefName: string, headRefOid: string) => ({
-				number,
-				title: `Same-repo PR ${number}`,
-				url: `https://github.com/owner/repo/pull/${number}`,
-				baseRefName: "main",
-				headRefName,
-				headRefOid,
-				isCrossRepository: false,
-				maintainerCanModify: true,
-			});
-			vi.spyOn(github, "json")
-				.mockResolvedValueOnce(samePr(100, fixture.headRefName, fixture.headRefOid))
-				.mockResolvedValueOnce(samePr(200, fixture.otherRefName, fixture.otherRefOid));
+		const checkout = (pr: string | string[], force?: boolean) =>
+			ghTool(fixture.repoRoot).execute("pr-checkout", { op: "pr_checkout", pr, force });
+		const branch = () => runGit(fixture.repoRoot, ["branch", "--show-current"]);
 
-			const result = await ghTool(fixture.repoRoot).execute("pr-checkout", {
-				op: "pr_checkout",
-				pr: ["100", "200"],
-			});
+		it("refuses several pull requests, since one folder holds one", async () => {
+			const json = vi.spyOn(github, "json");
+			await expect(checkout(["100", "200"])).rejects.toThrow("pass a single PR");
+			expect(json).not.toHaveBeenCalled();
+			expect(branch()).toBe("main");
+		});
 
-			const text = textOf(result);
-			expect(text).toContain("# 2 Pull Request Worktrees");
-			const prUrls = runGit(fixture.repoRoot, ["config", "--get-regexp", "^branch\\.pr-.*\\.continuumprurl$"]);
-			for (const number of [100, 200]) {
-				const worktree = await expectedWorktreePath(fixture, number);
-				expect(text).toContain(`Checked Out Pull Request #${number}`);
-				expect(text).toContain(`Worktree: ${worktree}`);
-				expect(runGit(worktree, ["branch", "--show-current"])).toBe(`pr-${number}`);
-				expect(prUrls).toContain(`branch.pr-${number}.continuumprurl https://github.com/owner/repo/pull/${number}`);
+		it.each([
+			["an uncommitted edit", "README.md", "base\nmine\n"],
+			["an untracked file", "scratch.txt", "mine\n"],
+		])("refuses to switch while the folder holds %s, leaving everything as it was", async (_label, file, content) => {
+			vi.spyOn(github, "json").mockResolvedValueOnce(sameRepoPr(100, fixture.headRefName, fixture.headRefOid));
+			const target = path.join(fixture.repoRoot, file);
+			await Bun.write(target, content);
+			const refs = runGit(fixture.repoRoot, ["for-each-ref"]);
+			try {
+				await expect(checkout("100", true)).rejects.toThrow("uncommitted changes or untracked files");
+				expect(branch()).toBe("main");
+				expect(await Bun.file(target).text()).toBe(content);
+				expect(runGit(fixture.repoRoot, ["for-each-ref"])).toBe(refs);
+			} finally {
+				if (file === "README.md") runGit(fixture.repoRoot, ["checkout", "--", file]);
+				else await fs.rm(target);
 			}
-			expect(result.details?.checkouts?.map(s => [s.prNumber, s.reused])).toEqual([
-				[100, false],
-				[200, false],
-			]);
+		});
+
+		it("refuses to overwrite an ignored file the pull request tracks", async () => {
+			vi.spyOn(github, "json").mockResolvedValueOnce(sameRepoPr(300, fixture.otherRefName, fixture.otherRefOid));
+			await fs.appendFile(path.join(fixture.repoRoot, ".git/info/exclude"), "OTHER.md\n");
+			const ignored = path.join(fixture.repoRoot, "OTHER.md");
+			await Bun.write(ignored, "mine\n");
+			const refs = runGit(fixture.repoRoot, ["for-each-ref", "refs/heads"]);
+			await expect(checkout("300")).rejects.toThrow("Could not switch");
+			expect(branch()).toBe("main");
+			// The branch made for the refused switch is gone again.
+			expect(runGit(fixture.repoRoot, ["for-each-ref", "refs/heads"])).toBe(refs);
+			expect(await Bun.file(ignored).text()).toBe("mine\n");
+			await fs.rm(ignored);
+		});
+
+		it("names the folder that already holds the branch instead of moving it", async () => {
+			vi.spyOn(github, "json").mockResolvedValueOnce(sameRepoPr(400, fixture.headRefName, fixture.headRefOid));
+			const other = path.join(fixture.baseDir, "older-worktree");
+			runGit(fixture.repoRoot, ["worktree", "add", "-q", "-b", "pr-400", other, "main"]);
+			await expect(checkout("400", true)).rejects.toThrow(/already checked out in .*older-worktree/);
+			expect(branch()).toBe("main");
+			expect(runGit(other, ["branch", "--show-current"])).toBe("pr-400");
+			runGit(fixture.repoRoot, ["worktree", "remove", other]);
+		});
+
+		it("switches between pull requests and keeps local commits unless forced", async () => {
+			vi.spyOn(github, "json").mockImplementation((async (_cwd: string, args: string[]) =>
+				args.includes("200")
+					? sameRepoPr(200, fixture.otherRefName, fixture.otherRefOid)
+					: sameRepoPr(100, fixture.headRefName, fixture.headRefOid)) as typeof github.json);
+
+			expect(textOf(await checkout("200"))).toContain("Previous branch: main");
+			const first = await checkout("100");
+			expect(textOf(first)).toContain("Previous branch: pr-200");
+			expect(first.details?.checkouts).toMatchObject([{ prNumber: 100, reused: false, previousBranch: "pr-200" }]);
+			expect(runGit(fixture.repoRoot, ["config", "branch.pr-100.continuumprurl"])).toBe(
+				"https://github.com/owner/repo/pull/100",
+			);
+			expect(await Bun.file(path.join(fixture.repoRoot, "OTHER.md")).exists()).toBe(false);
+
+			await Bun.write(path.join(fixture.repoRoot, "mine.txt"), "mine\n");
+			runGit(fixture.repoRoot, ["add", "mine.txt"]);
+			runGit(fixture.repoRoot, ["commit", "-m", "local work"]);
+			const local = runGit(fixture.repoRoot, ["rev-parse", "HEAD"]);
+			const again = await checkout("100");
+			expect(textOf(again)).toContain("pass force=true to reset it");
+			expect(again.details?.checkouts).toMatchObject([{ reused: true }]);
+			expect(runGit(fixture.repoRoot, ["rev-parse", "HEAD"])).toBe(local);
+
+			await checkout("100", true);
+			expect(branch()).toBe("pr-100");
+			expect(runGit(fixture.repoRoot, ["rev-parse", "HEAD"])).toBe(fixture.headRefOid);
+			expect(runGit(fixture.repoRoot, ["status", "--porcelain"])).toBe("");
+			expect(listedCheckouts(fixture.repoRoot)).toHaveLength(1);
 		}, 30_000);
 
 		describe("pr_push without checkout metadata", () => {

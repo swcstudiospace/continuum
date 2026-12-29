@@ -6198,7 +6198,7 @@ export class SessionManager {
 	/**
 	 * Whether `session` is filed under `cwd` (its cwd-derived session directory,
 	 * or a worktree sibling's) while the directory it recorded no longer exists:
-	 * a `/wt` worktree removed since, or the project folder moved or renamed.
+	 * a worktree removed since, or the project folder moved or renamed.
 	 * Such a session belongs to `cwd`; resume it through {@link openRelocated},
 	 * its own directory cannot be entered. A custom `--session-dir` is shared
 	 * across projects, so filing there proves nothing.
@@ -6484,7 +6484,7 @@ export class SessionManager {
 	 * Arrives in two passes: cached, title-indexed, or freshly scanned recent
 	 * rows first, the full listing in `complete` (see {@link listSessionsForPicker}).
 	 * By default includes the same folder in the repository's Git and ovnfs worktrees,
-	 * so a session `/wt` moved stays reachable from the checkout it left.
+	 * so a session an earlier release moved into a worktree stays reachable from the checkout it left.
 	 * The directory scope limits the picker to its own session bucket.
 	 */
 	static async listForPicker(

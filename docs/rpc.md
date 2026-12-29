@@ -1209,7 +1209,7 @@ disposed, and the command returns an error response with the write failure.
 way Agent Hub chat does: a mid-turn subagent is steered at its next step
 boundary, and one between turns starts its next turn. The message is recorded
 in the subagent's own transcript; it is not attributed to the parent agent,
-and the parent sees only the subagent's eventual result. Isolated (worktree)
+and the parent sees only the subagent's eventual result. Isolated
 subagents run in-process and are steered the same way.
 
 ```json

@@ -1,4 +1,5 @@
-import { expect, it } from "bun:test";
+import { countElements } from "./helpers/count-elements";
+import { expect, it } from "@rstest/core";
 import { renderToStaticMarkup } from "react-dom/server";
 import { IDLE_COMPACTION_MARKER_MESSAGE_TYPE } from "../../coding-agent/src/session/compaction/labels";
 import { SHAKE_DELTA_TYPE } from "../../coding-agent/src/session/compaction/types";
@@ -11,18 +12,6 @@ function render(props: Partial<React.ComponentProps<typeof Transcript>> = {}): s
 	return renderToStaticMarkup(
 		<Transcript entries={[]} stream={null} streamDone activeTools={new Map()} working={false} {...props} />,
 	);
-}
-
-function countElements(html: string, selector: string): number {
-	let count = 0;
-	new HTMLRewriter()
-		.on(selector, {
-			element() {
-				count++;
-			},
-		})
-		.transform(html);
-	return count;
 }
 
 it("uses active args for a single running card, replacing the working shimmer", () => {

@@ -18,7 +18,7 @@ Toggle it with the `/vibe` slash command:
 - An inline prompt (`/vibe <prompt>`) enters the mode and submits that prompt as the first directive.
 - Exiting aborts any running director turn, suppresses queued-message replay during teardown, restores the prior toolset, cancels in-flight worker turns, and persists terminal lifecycle records for every worker in the scope.
 - Vibe mode is mutually exclusive with both active **and paused** plan/goal modes; exit those modes first.
-- Starting, deleting, forking, moving (including `/wt`), or handing off the session is rejected while vibe mode is active.
+- Starting, deleting, forking, moving, or handing off the session is rejected while vibe mode is active.
 - The status line shows a `Vibe` indicator while the mode is on; its token-rate display aggregates generating workers even while the director is idle.
 
 `/vibe` is an interactive-TUI command. The mode and worker lifecycle events are persisted with the parent session. Resuming a session whose current mode is `vibe` rehydrates completed workers as idle/parked sessions with their child transcripts; a turn interrupted by process restart is not resumed automatically. Explicitly killed or mode-exit workers stay terminal.
