@@ -4,6 +4,7 @@ import * as logger from "@oh-my-pi/pi-utils/logger";
 import { AbortError } from "../error/abort";
 import { StreamTimeoutError, ValidationError } from "../error/validation";
 import type { FetchImpl } from "../types";
+import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Host:port of a proxy URL for logging. Proxy URLs can carry basic-auth
@@ -77,43 +78,46 @@ export function shouldBypassProxy(urlObj: URL): boolean {
 	const targetHost = urlObj.hostname.toLowerCase();
 	const targetPort = urlObj.port || (urlObj.protocol === "https:" || urlObj.protocol === "wss:" ? "443" : "80");
 
-	for (const rule of rules) {
-		if (rule === "*") {
-			return true;
-		}
-
-		let ruleHost = rule.toLowerCase();
-		let rulePort: string | undefined;
-
-		if (ruleHost.includes("]:")) {
-			const lastColon = ruleHost.lastIndexOf(":");
-			rulePort = ruleHost.slice(lastColon + 1);
-			ruleHost = ruleHost.slice(0, lastColon);
-		} else if (!ruleHost.includes("]") && ruleHost.includes(":")) {
-			const lastColon = ruleHost.lastIndexOf(":");
-			rulePort = ruleHost.slice(lastColon + 1);
-			ruleHost = ruleHost.slice(0, lastColon);
-		}
-
-		// Strip IPv6 brackets
-		ruleHost = ruleHost.replace(/^\[|\]$/g, "");
-
-		if (rulePort && rulePort !== targetPort) {
-			continue;
-		}
-
-		// Match host part
-		if (ruleHost.startsWith(".")) {
-			const suffix = ruleHost;
-			const cleanRule = ruleHost.slice(1);
-			if (targetHost === cleanRule || targetHost.endsWith(suffix)) {
-				return true;
+	{
+		const walked = first(rules, (rule): Returned<boolean> | undefined => {
+			if (rule === "*") {
+				return returning(true);
 			}
-		} else {
-			if (targetHost === ruleHost || targetHost.endsWith(`.${ruleHost}`)) {
-				return true;
+
+			let ruleHost = rule.toLowerCase();
+			let rulePort: string | undefined;
+
+			if (ruleHost.includes("]:")) {
+				const lastColon = ruleHost.lastIndexOf(":");
+				rulePort = ruleHost.slice(lastColon + 1);
+				ruleHost = ruleHost.slice(0, lastColon);
+			} else if (!ruleHost.includes("]") && ruleHost.includes(":")) {
+				const lastColon = ruleHost.lastIndexOf(":");
+				rulePort = ruleHost.slice(lastColon + 1);
+				ruleHost = ruleHost.slice(0, lastColon);
 			}
-		}
+
+			// Strip IPv6 brackets
+			ruleHost = ruleHost.replace(/^\[|\]$/g, "");
+
+			if (rulePort && rulePort !== targetPort) {
+				return;
+			}
+
+			// Match host part
+			if (ruleHost.startsWith(".")) {
+				const suffix = ruleHost;
+				const cleanRule = ruleHost.slice(1);
+				if (targetHost === cleanRule || targetHost.endsWith(suffix)) {
+					return returning(true);
+				}
+			} else {
+				if (targetHost === ruleHost || targetHost.endsWith(`.${ruleHost}`)) {
+					return returning(true);
+				}
+			}
+		});
+		if (walked) return walked.value;
 	}
 
 	return false;

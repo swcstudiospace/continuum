@@ -1,5 +1,6 @@
 import { toolWireSchema } from "../utils/schema";
 import type { InbandScanEvent, InbandTool } from "./types";
+import { type Break, type Returned, BREAK, each, forInKeys, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface ToolArgShape {
 	stringArgs: Set<string>;
@@ -9,19 +10,19 @@ export interface ToolArgShape {
 
 export function buildArgShapes(tools: readonly InbandTool[] = []): Map<string, ToolArgShape> {
 	const shapes = new Map<string, ToolArgShape>();
-	for (const tool of tools) {
+	each(tools, tool => {
 		const schema = resolveToolSchema(tool);
 		const props = schema.properties;
 		const properties =
 			props && typeof props === "object" && !Array.isArray(props) ? (props as Record<string, unknown>) : {};
 		const stringArgs = new Set<string>();
 		const parameterOrder: string[] = [];
-		for (const key in properties) {
+		each(forInKeys(properties), key => {
 			parameterOrder.push(key);
 			if (isStringOnlySchema(properties[key])) stringArgs.add(key);
-		}
+		});
 		shapes.set(tool.name, { stringArgs, properties, parameterOrder });
-	}
+	});
 	return shapes;
 }
 
@@ -51,15 +52,23 @@ export function collectSchemaTypes(schema: unknown, out: Set<string> = new Set()
 	const node = schema as Record<string, unknown>;
 	const type = node.type;
 	if (typeof type === "string") out.add(type);
-	else if (Array.isArray(type)) for (const t of type) if (typeof t === "string") out.add(t);
+	else if (Array.isArray(type))
+		each(type, t => {
+			if (typeof t === "string") out.add(t);
+		});
 	if (type === undefined && Array.isArray(node.enum)) {
-		for (const value of node.enum) out.add(jsonTypeOf(value));
+		each(node.enum, value => {
+			out.add(jsonTypeOf(value));
+		});
 	}
 	if (type === undefined && "const" in node) out.add(jsonTypeOf(node.const));
-	for (const key of ["anyOf", "oneOf", "allOf"] as const) {
+	each(["anyOf", "oneOf", "allOf"] as const, key => {
 		const branch = node[key];
-		if (Array.isArray(branch)) for (const sub of branch) collectSchemaTypes(sub, out, depth + 1);
-	}
+		if (Array.isArray(branch))
+			each(branch, sub => {
+				collectSchemaTypes(sub, out, depth + 1);
+			});
+	});
 	return out;
 }
 
@@ -113,15 +122,31 @@ export function mintToolCallId(): string {
 
 export function partialSuffixOverlap(text: string, tag: string): number {
 	const max = Math.min(text.length, tag.length - 1);
-	for (let k = max; k > 0; k--) {
-		if (text.endsWith(tag.slice(0, k))) return k;
+	{
+		let cursor = max;
+		const spin = (k: number, budget: number): Returned<number> | Break | undefined => {
+			if (!(k > 0)) return BREAK;
+			if (text.endsWith(tag.slice(0, k))) return returning(k);
+
+			if (budget === 0) {
+				cursor = k - 1;
+				return;
+			}
+			return spin(k - 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return 0;
 }
 
 export function partialSuffixOverlapAny(text: string, tags: readonly string[]): number {
 	let best = 0;
-	for (const tag of tags) best = Math.max(best, partialSuffixOverlap(text, tag));
+	each(tags, tag => {
+		best = Math.max(best, partialSuffixOverlap(text, tag));
+	});
 	return best;
 }
 
@@ -155,13 +180,13 @@ export function scanToOpener(
 ): { rest: string; opener: string | undefined } {
 	let index = -1;
 	let opener: string | undefined;
-	for (const tag of openers) {
+	each(openers, tag => {
 		const at = buffer.indexOf(tag);
 		if (at !== -1 && (index === -1 || at < index)) {
 			index = at;
 			opener = tag;
 		}
-	}
+	});
 	if (opener === undefined) return { rest: emitTextHolding(buffer, hold, final, events), opener };
 	if (index > 0) events.push({ type: "text", text: buffer.slice(0, index) });
 	return { rest: buffer.slice(index + opener.length), opener };

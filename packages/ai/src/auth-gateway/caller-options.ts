@@ -9,6 +9,7 @@
  */
 import type { SimpleStreamOptions } from "../types";
 import { captureRequestHeaders } from "./http";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 type OptionTier = "client" | "gateway" | "server";
 
@@ -146,7 +147,9 @@ const GATEWAY_ONLY_KEYS: readonly (keyof SimpleStreamOptions)[] = TIERED_KEYS.fi
  */
 export function applyCallerTrust(opts: SimpleStreamOptions, req: Request, scoped: boolean): void {
 	if (scoped) {
-		for (const key of GATEWAY_ONLY_KEYS) delete opts[key];
+		each(GATEWAY_ONLY_KEYS, key => {
+			delete opts[key];
+		});
 		return;
 	}
 	opts.headers = { ...captureRequestHeaders(req.headers), ...opts.headers };

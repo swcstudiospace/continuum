@@ -23,6 +23,7 @@ import { isRecord } from "@oh-my-pi/pi-utils";
 import * as AIError from "../error";
 import { type Answer, idMap, type Question, tokenUsage } from "./types";
 import { finiteNumber, type JudgmentWire, questionKey } from "./wire";
+import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 function encodeQuestion(id: string, question: Question): Record<string, unknown> {
 	switch (question.type) {
@@ -41,7 +42,9 @@ function encodeQuestion(id: string, question: Question): Record<string, unknown>
 		}
 		case "choice": {
 			const criteria: Record<string, string> = {};
-			for (const option in question.criteria) criteria[option] = question.criteria[option] ?? "";
+			each(forInKeys(question.criteria), option => {
+				criteria[option] = question.criteria[option] ?? "";
+			});
 			return { type: "choice", instructions: question.instructions, criteria };
 		}
 		case "score":
@@ -55,10 +58,13 @@ function encodeQuestion(id: string, question: Question): Record<string, unknown>
 function probabilityMap(value: unknown): Record<string, number> | undefined {
 	if (!isRecord(value)) return undefined;
 	const map: Record<string, number> = {};
-	for (const key in value) {
-		const probability = value[key];
-		if (typeof probability !== "number") return undefined;
-		map[key] = probability;
+	{
+		const walked = first(forInKeys(value), (key): Returned<Record<string, number> | undefined> | undefined => {
+			const probability = value[key];
+			if (typeof probability !== "number") return returning(undefined);
+			map[key] = probability;
+		});
+		if (walked) return walked.value;
 	}
 	return map;
 }
@@ -110,7 +116,9 @@ export const googleDecisionsWire: JudgmentWire = {
 		const state = typeof request.state === "string" ? request.state : JSON.stringify(request.state);
 		const questions: Record<string, unknown> = {};
 		let index = 0;
-		for (const id in request.questions) questions[questionKey(index++)] = encodeQuestion(id, request.questions[id]);
+		each(forInKeys(request.questions), id => {
+			questions[questionKey(index++)] = encodeQuestion(id, request.questions[id]);
+		});
 		return {
 			model,
 			input: request.images?.length
@@ -125,12 +133,13 @@ export const googleDecisionsWire: JudgmentWire = {
 	decode(payload, request) {
 		if (!isRecord(payload) || !isRecord(payload.answers)) return undefined;
 		const answers: Record<string, Answer> = idMap();
+		const encoded = payload.answers;
 		let index = 0;
-		for (const id in request.questions) {
-			const entry = payload.answers[questionKey(index++)];
+		each(forInKeys(request.questions), id => {
+			const entry = encoded[questionKey(index++)];
 			const answer = isRecord(entry) ? decodeAnswer(entry) : undefined;
 			if (answer) answers[id] = answer;
-		}
+		});
 		const usage = isRecord(payload.usage) ? payload.usage : {};
 		return {
 			model: undefined,

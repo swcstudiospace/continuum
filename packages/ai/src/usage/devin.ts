@@ -38,6 +38,7 @@ import type {
 	UsageWindow,
 } from "../usage";
 import { buildUsageAmount, DAY_MS, parsePositiveTimestamp, usageStatus, WEEK_MS } from "./shared";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const PROVIDER = "devin";
 // Seat management lives on the Cascade backend, never on the `api.devin.ai`
@@ -288,10 +289,10 @@ function buildDevinReport(response: GetUserStatusResponse): UsageReport | null {
 				available: planStatus.availableFlexCredits,
 			},
 		];
-		for (const bucket of buckets) {
+		each(buckets, bucket => {
 			const limit = devinCreditLimit(bucket, planWindow, scope);
 			if (limit) limits.push(limit);
-		}
+		});
 		const acuLimit = devinPlanSpendLimit(
 			{
 				id: "devin:acu",
@@ -340,9 +341,9 @@ function buildDevinReport(response: GetUserStatusResponse): UsageReport | null {
 				hidden: plan?.hideWeeklyQuota === true,
 			},
 		];
-		for (const quota of quotas) {
+		each(quotas, quota => {
 			if (devinQuotaApplies(quota, plan)) limits.push(devinQuotaLimit(quota, scope, overageFunded));
-		}
+		});
 	}
 
 	const planEnd = planStatus?.planEnd ? timestampMs(planStatus.planEnd) : undefined;

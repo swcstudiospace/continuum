@@ -9,6 +9,7 @@ import type {
 } from "../usage";
 import { isRecord } from "../utils";
 import { HOUR_MS, parsePositiveTimestamp, usageStatus, WEEK_MS } from "./shared";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const PROVIDER = "commandcode";
 const DEFAULT_ORIGIN = "https://api.commandcode.ai";
@@ -163,10 +164,10 @@ async function fetchCommandCodeUsage(params: UsageFetchParams, ctx: UsageFetchCo
 
 	const limits: UsageLimit[] = [];
 	const windowLimits = isRecord(creditsBody.windowLimits) ? creditsBody.windowLimits : undefined;
-	for (const spec of WINDOWS) {
+	each(WINDOWS, spec => {
 		const limit = buildWindowLimit(spec, windowLimits?.[spec.key], userId, orgId);
 		if (limit) limits.push(limit);
-	}
+	});
 	limits.push({
 		id: `${PROVIDER}:balance`,
 		label: "Credit balance",

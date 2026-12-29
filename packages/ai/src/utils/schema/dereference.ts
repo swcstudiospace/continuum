@@ -11,6 +11,7 @@
  */
 import { parseLocalRefPointer } from "@oh-my-pi/omptype";
 import { isJsonObject, type JsonObject } from "./types";
+import { BREAK, each, first, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 // Only schema-valued keywords may contain references; literal JSON is opaque.
 const SCHEMA_MAP_KEYS: Record<string, true> = {
@@ -39,7 +40,9 @@ const SCHEMA_VALUE_KEYS: Record<string, true> = {
 function dereferenceKeyword(key: string, value: unknown, root: JsonObject, visiting: Set<string>): unknown {
 	if (Object.hasOwn(SCHEMA_MAP_KEYS, key) && isJsonObject(value)) {
 		const result: JsonObject = {};
-		for (const name in value) result[name] = dereferenceNode(value[name], root, visiting);
+		each(forInKeys(value), name => {
+			result[name] = dereferenceNode(value[name], root, visiting);
+		});
 		return result;
 	}
 	if ((Object.hasOwn(SCHEMA_ARRAY_KEYS, key) || key === "items") && Array.isArray(value)) {
@@ -84,29 +87,29 @@ function dereferenceNode(node: unknown, root: JsonObject, visiting: Set<string>)
 		// Merge sibling keywords (e.g. description, default) from the
 		// referencing node. In draft 2020-12 these are valid alongside $ref.
 		let hasSiblings = false;
-		for (const k in node) {
+		first(forInKeys(node), k => {
 			if (k !== "$ref" && k !== "$defs" && k !== "definitions") {
 				hasSiblings = true;
-				break;
+				return BREAK;
 			}
-		}
+		});
 		if (!hasSiblings || !isJsonObject(inlined)) return inlined;
 		const merged: JsonObject = { ...inlined };
-		for (const key in node) {
-			if (key === "$ref" || key === "$defs" || key === "definitions") continue;
+		each(forInKeys(node), key => {
+			if (key === "$ref" || key === "$defs" || key === "definitions") return;
 			merged[key] = dereferenceKeyword(key, node[key], root, visiting);
-		}
+		});
 		return merged;
 	}
 
 	const result: JsonObject = {};
-	for (const key in node) {
+	each(forInKeys(node), key => {
 		const value = node[key];
 		// Skip $defs/definitions — they get inlined into consumers
-		if (key === "$defs" || key === "definitions") continue;
+		if (key === "$defs" || key === "definitions") return;
 
 		result[key] = dereferenceKeyword(key, value, root, visiting);
-	}
+	});
 	return result;
 }
 

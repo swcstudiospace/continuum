@@ -19,6 +19,7 @@ import type {
 	InbandScanner,
 	InbandScannerOptions,
 } from "./types";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const MAX_PARTIAL_TAG_LENGTH = 256;
 const MAX_PARAMETER_VALUE_LENGTH = 1_000_000;
@@ -121,26 +122,32 @@ export class AnthropicInbandScanner implements InbandScanner {
 
 	#consume(final: boolean): InbandScanEvent[] {
 		const events: InbandScanEvent[] = [];
-		while (this.#buffer.length > 0) {
-			let progressed: boolean;
-			switch (this.#state) {
-				case "outside":
-					progressed = this.#consumeOutside(final, events);
-					break;
-				case "section":
-					progressed = this.#consumeSection(final, events);
-					break;
-				case "invoke":
-					progressed = this.#consumeInvoke(final, events);
-					break;
-				case "parameter":
-					progressed = this.#consumeParameter(final, events);
-					break;
-				case "thinking":
-					progressed = this.#consumeThinking(final, events);
-					break;
-			}
-			if (!progressed) break;
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(this.#buffer.length > 0)) return BREAK;
+				let progressed: boolean;
+				switch (this.#state) {
+					case "outside":
+						progressed = this.#consumeOutside(final, events);
+						break;
+					case "section":
+						progressed = this.#consumeSection(final, events);
+						break;
+					case "invoke":
+						progressed = this.#consumeInvoke(final, events);
+						break;
+					case "parameter":
+						progressed = this.#consumeParameter(final, events);
+						break;
+					case "thinking":
+						progressed = this.#consumeThinking(final, events);
+						break;
+				}
+				if (!progressed) return BREAK;
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 		if (final) this.#flushFinal(events);
 		return events;
@@ -508,13 +515,13 @@ function parseTag(raw: string): ParsedTag | undefined {
 function parseAttributes(text: string): ReadonlyMap<string, string> {
 	const attrs = new Map<string, string>();
 	const pattern = /([A-Za-z_:][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>/=]+))/g;
-	for (const match of text.matchAll(pattern)) {
+	each(text.matchAll(pattern), match => {
 		const rawName = match[1];
-		if (!rawName) continue;
+		if (!rawName) return;
 		const colon = rawName.lastIndexOf(":");
 		const name = (colon === -1 ? rawName : rawName.slice(colon + 1)).toLowerCase();
 		attrs.set(name, match[2] ?? match[3] ?? match[4] ?? "");
-	}
+	});
 	return attrs;
 }
 
@@ -534,8 +541,11 @@ function closePrefixes(localName: string, prefix: string): readonly string[] {
 
 function couldBeTagPrefix(buffer: string, prefixes: readonly string[]): boolean {
 	if (!buffer.startsWith("<")) return false;
-	for (const prefix of prefixes) {
-		if (prefix.startsWith(buffer) || buffer.startsWith(prefix)) return true;
+	{
+		const walked = first(prefixes, (prefix): Returned<boolean> | undefined => {
+			if (prefix.startsWith(buffer) || buffer.startsWith(prefix)) return returning(true);
+		});
+		if (walked) return walked.value;
 	}
 	return false;
 }

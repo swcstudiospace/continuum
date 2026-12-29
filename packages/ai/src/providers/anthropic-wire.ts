@@ -13,6 +13,7 @@
  */
 import type { ProviderInputTransformation, TokenTaskBudget } from "../types";
 import { isRecord } from "../utils";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 // ─── Cache control ──────────────────────────────────────────────────────────
 
@@ -460,10 +461,10 @@ export type InputTransformation = {
 export function parseAnthropicInputTransformations(value: unknown): ProviderInputTransformation[] {
 	if (!Array.isArray(value)) return [];
 	const transformations: ProviderInputTransformation[] = [];
-	for (const entry of value) {
-		if (!isRecord(entry) || typeof entry.type !== "string") continue;
+	each(value, entry => {
+		if (!isRecord(entry) || typeof entry.type !== "string") return;
 		transformations.push({ ...entry, type: entry.type });
-	}
+	});
 	return transformations;
 }
 

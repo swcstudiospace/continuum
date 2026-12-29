@@ -1,4 +1,6 @@
 /** Base64 payload and media type decoded from a data URI. */
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 export interface DecodedDataUri {
 	data: string;
 	mimeType: string;
@@ -16,19 +18,25 @@ function decodePercentEncodedBytes(payload: string): Buffer {
 	const output = Buffer.allocUnsafe(Buffer.byteLength(payload, "utf8"));
 	let sourceOffset = 0;
 	let outputOffset = 0;
-	while (sourceOffset < payload.length) {
-		if (payload.charCodeAt(sourceOffset) !== 0x25) {
-			const nextEscape = payload.indexOf("%", sourceOffset);
-			const end = nextEscape < 0 ? payload.length : nextEscape;
-			outputOffset += output.write(payload.slice(sourceOffset, end), outputOffset, "utf8");
-			sourceOffset = end;
-			continue;
-		}
-		const high = hexValue(payload.charCodeAt(sourceOffset + 1));
-		const low = hexValue(payload.charCodeAt(sourceOffset + 2));
-		if (high < 0 || low < 0) throw new URIError("URI malformed");
-		output[outputOffset++] = (high << 4) | low;
-		sourceOffset += 3;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(sourceOffset < payload.length)) return BREAK;
+			if (payload.charCodeAt(sourceOffset) !== 0x25) {
+				const nextEscape = payload.indexOf("%", sourceOffset);
+				const end = nextEscape < 0 ? payload.length : nextEscape;
+				outputOffset += output.write(payload.slice(sourceOffset, end), outputOffset, "utf8");
+				sourceOffset = end;
+				return budget === 0 ? undefined : spin(budget - 1);
+			}
+			const high = hexValue(payload.charCodeAt(sourceOffset + 1));
+			const low = hexValue(payload.charCodeAt(sourceOffset + 2));
+			if (high < 0 || low < 0) throw new URIError("URI malformed");
+			output[outputOffset++] = (high << 4) | low;
+			sourceOffset += 3;
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return output.subarray(0, outputOffset);
 }

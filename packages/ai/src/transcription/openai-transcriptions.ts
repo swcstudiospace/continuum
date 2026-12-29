@@ -5,6 +5,7 @@ import { type ApiKey, withAuth } from "../auth-retry";
 import * as AIError from "../error";
 import { readOpenAIErrorEnvelope } from "../utils/openai-http";
 import type { TranscriptionRequest, TranscriptionResult, TranscriptionSegment, TranscriptionWord } from "./types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface TranscriptionOptions {
 	apiKey: ApiKey;
@@ -88,9 +89,9 @@ export async function transcribeOpenAI(
 	if (request.language !== undefined) form.append("language", request.language);
 	if (request.prompt !== undefined) form.append("prompt", request.prompt);
 	if (request.temperature !== undefined) form.append("temperature", String(request.temperature));
-	for (const granularity of request.timestampGranularities ?? []) {
+	each(request.timestampGranularities ?? [], granularity => {
 		form.append("timestamp_granularities[]", granularity);
-	}
+	});
 
 	const fetchImpl = options.fetch ?? fetch;
 	const response = await withAuth(

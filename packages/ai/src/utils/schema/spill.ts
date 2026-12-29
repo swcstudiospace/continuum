@@ -1,4 +1,5 @@
 import type { JsonObject } from "./types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export type DescriptionSpillFormat = "spill" | "paren";
 
@@ -21,19 +22,19 @@ export function spillToDescription(
 	format: DescriptionSpillFormat = "spill",
 ): void {
 	let spilled: Array<readonly [string, unknown]> | undefined;
-	for (const entry of entries) {
-		if (entry[1] === undefined) continue;
+	each(entries, entry => {
+		if (entry[1] === undefined) return;
 		if (spilled === undefined) spilled = [];
 		spilled.push(entry);
-	}
+	});
 	if (spilled === undefined || spilled.length === 0) return;
 
 	const existing = typeof node.description === "string" ? node.description : "";
 	if (format === "paren") {
 		let suffix = "";
-		for (const [key, value] of spilled) {
+		each(spilled, ([key, value]) => {
 			suffix += ` (${key}: ${formatParenValue(value)})`;
-		}
+		});
 		node.description = `${existing}${suffix}`;
 		return;
 	}

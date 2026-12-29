@@ -3,6 +3,7 @@ import type { CapturedHttpErrorResponse } from "../utils/http-inspector";
 import { AbortError } from "./abort";
 import { isHtmlErrorBody, summarizeHtmlErrorBody } from "./html-body";
 import { networkFailureMessage } from "./network-cause";
+import { BREAK, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Prefix on errors raised when an Anthropic SSE stream envelope is malformed. */
 export const STREAM_ENVELOPE_ERROR_PREFIX = "Anthropic stream envelope error:";
@@ -137,27 +138,28 @@ export class AnthropicApiError extends ProviderHttpError {
 		try {
 			const decoder = new TextDecoder();
 			let cleanEof = false;
-			while (!aborted && !timedOut) {
+			await unfoldAsync(async () => {
+				if (!(!aborted && !timedOut)) return BREAK;
 				if (performance.now() >= deadline) {
 					timedOut = true;
 					cancelReader();
-					break;
+					return BREAK;
 				}
 
 				let result: { readonly done: boolean; readonly value?: Uint8Array };
 				try {
 					result = await reader.read();
 				} catch {
-					break;
+					return BREAK;
 				}
-				if (aborted || timedOut) break;
+				if (aborted || timedOut) return BREAK;
 				if (result.done) {
 					cleanEof = true;
-					break;
+					return BREAK;
 				}
 
 				const chunk = result.value;
-				if (!chunk) break;
+				if (!chunk) return BREAK;
 				const bytesToCapture = Math.min(MAX_ANTHROPIC_ERROR_BODY_BYTES - capturedBytes, chunk.byteLength);
 				if (bytesToCapture > 0) {
 					bodyChunks.push(decoder.decode(chunk.subarray(0, bytesToCapture), { stream: true }));
@@ -166,9 +168,9 @@ export class AnthropicApiError extends ProviderHttpError {
 				if (bytesToCapture < chunk.byteLength) {
 					truncated = true;
 					cancelReader();
-					break;
+					return BREAK;
 				}
-			}
+			});
 			if (aborted || signal?.aborted) throw new AbortError("Request was aborted.");
 			if (cleanEof) bodyChunks.push(decoder.decode());
 			if (truncated) bodyChunks.push(ANTHROPIC_ERROR_BODY_TRUNCATION_MARKER);

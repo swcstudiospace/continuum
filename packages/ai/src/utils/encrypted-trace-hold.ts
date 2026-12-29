@@ -1,4 +1,5 @@
 import type { ReasoningField } from "./reasoning-source";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** What a hold releases, in arrival order. */
 export type HeldReasoningRelease =
@@ -23,7 +24,12 @@ export class EncryptedTraceHold {
 	#runs = new Map<ReasoningField, TraceRun>();
 
 	get holding(): boolean {
-		for (const run of this.#runs.values()) if (run.held) return true;
+		{
+			const walked = first(this.#runs.values(), (run): Returned<boolean> | undefined => {
+				if (run.held) return returning(true);
+			});
+			if (walked) return walked.value;
+		}
 		return false;
 	}
 
@@ -43,16 +49,16 @@ export class EncryptedTraceHold {
 		const held = [...this.#runs].flatMap(([field, run]) => (run.held ? [{ field, run }] : []));
 		this.#runs.clear();
 		const released: HeldReasoningRelease[] = [];
-		for (const [index, { field, run }] of held.entries()) {
+		each(held.entries(), ([index, { field, run }]) => {
 			const mirrored = held.some(
 				(other, otherIndex) =>
 					other.run.complete &&
 					other.run.held.startsWith(run.held) &&
 					(other.run.held.length > run.held.length || otherIndex < index),
 			);
-			if (mirrored) continue;
+			if (mirrored) return;
 			released.push(run.complete ? { type: "trace", data: run.held } : { type: "thinking", field, text: run.held });
-		}
+		});
 		return released;
 	}
 }
@@ -88,14 +94,24 @@ class TraceRun {
 	/** Advances the match over `text`; false once the run can no longer be a trace. */
 	#extend(text: string): boolean {
 		let index = 0;
-		for (; index < text.length && this.#body < 0; index++) {
-			const character = text[index];
-			if (this.#fixed < 4) {
-				if (character !== "rt1."[this.#fixed]) return false;
-				this.#fixed++;
-			} else if (character >= "0" && character <= "9") this.#digits++;
-			else if (character === "." && this.#digits > 0) this.#body = 0;
-			else return false;
+		{
+			const spin = (budget: number): Returned<boolean> | Break | undefined => {
+				if (!(index < text.length && this.#body < 0)) return BREAK;
+				const character = text[index];
+				if (this.#fixed < 4) {
+					if (character !== "rt1."[this.#fixed]) return returning(false);
+					this.#fixed++;
+				} else if (character >= "0" && character <= "9") this.#digits++;
+				else if (character === "." && this.#digits > 0) this.#body = 0;
+				else return returning(false);
+
+				index++;
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			{
+				const walked1 = unfold(() => spin(64));
+				if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+			}
 		}
 		if (this.#body < 0) return true;
 		const body = index === 0 ? text : text.slice(index);

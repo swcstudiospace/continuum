@@ -14,6 +14,7 @@ import type {
 	InbandScanner,
 	InbandScannerOptions,
 } from "./types";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const TOOL_OPEN = "<tool_call>";
 const TOOL_CLOSE = "</tool_call>";
@@ -68,45 +69,51 @@ export class HermesInbandScanner implements InbandScanner {
 
 	#consume(final: boolean): InbandScanEvent[] {
 		const events: InbandScanEvent[] = [];
-		while (this.#buffer.length > 0) {
-			if (this.#thinking.open) {
-				this.#buffer = this.#thinking.consumeUntil(this.#buffer, THINK_CLOSE, final, events);
-				if (this.#thinking.open) break;
-				continue;
-			}
-
-			if (!this.#inside) {
-				const { rest, opener } = scanToOpener(
-					this.#buffer,
-					this.#parseThinking ? OPEN_TAGS_THINK : OPEN_TAGS,
-					final,
-					events,
-					this.#holdTags,
-				);
-				this.#buffer = rest;
-				if (opener === undefined) break;
-				if (opener === THINK_OPEN) {
-					this.#thinking.start(events);
-					continue;
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(this.#buffer.length > 0)) return BREAK;
+				if (this.#thinking.open) {
+					this.#buffer = this.#thinking.consumeUntil(this.#buffer, THINK_CLOSE, final, events);
+					if (this.#thinking.open) return BREAK;
+					return budget === 0 ? undefined : spin(budget - 1);
 				}
-				this.#inside = true;
-				this.#id = mintToolCallId();
-				this.#name = "";
-				this.#started = false;
-				continue;
-			}
 
-			const close = this.#buffer.indexOf(TOOL_CLOSE);
-			const body = close === -1 ? this.#buffer : this.#buffer.slice(0, close);
-			if (!this.#started) this.#tryStart(body, events);
-			if (close === -1) {
-				if (final) this.#reset();
-				break;
-			}
+				if (!this.#inside) {
+					const { rest, opener } = scanToOpener(
+						this.#buffer,
+						this.#parseThinking ? OPEN_TAGS_THINK : OPEN_TAGS,
+						final,
+						events,
+						this.#holdTags,
+					);
+					this.#buffer = rest;
+					if (opener === undefined) return BREAK;
+					if (opener === THINK_OPEN) {
+						this.#thinking.start(events);
+						return budget === 0 ? undefined : spin(budget - 1);
+					}
+					this.#inside = true;
+					this.#id = mintToolCallId();
+					this.#name = "";
+					this.#started = false;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
 
-			emitHermesToolCall(body, this.#id, this.#started, events);
-			this.#buffer = this.#buffer.slice(close + TOOL_CLOSE.length);
-			this.#reset();
+				const close = this.#buffer.indexOf(TOOL_CLOSE);
+				const body = close === -1 ? this.#buffer : this.#buffer.slice(0, close);
+				if (!this.#started) this.#tryStart(body, events);
+				if (close === -1) {
+					if (final) this.#reset();
+					return BREAK;
+				}
+
+				emitHermesToolCall(body, this.#id, this.#started, events);
+				this.#buffer = this.#buffer.slice(close + TOOL_CLOSE.length);
+				this.#reset();
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 		if (final && this.#closeThinkingOnEmptyFlush && this.#thinking.open) {
 			this.#thinking.end(events);

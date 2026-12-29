@@ -19,6 +19,7 @@ import { $envpos, isEnoent, logger } from "@oh-my-pi/pi-utils";
 import * as AIError from "../error";
 import type { FetchImpl } from "../types";
 import { raceWithSignal } from "../utils/abort";
+import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const OAUTH_TOKEN_URL = "https://oauth2.googleapis.com/token";
 const METADATA_TOKEN_URL = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token";
@@ -342,10 +343,13 @@ export async function getVertexAccessToken(options?: { signal?: AbortSignal; fet
 
 	// Best-effort cache key probe: we don't know the source until we resolve, but cached entries
 	// are keyed by their resolved source. Try every cached source first.
-	for (const [source, cached] of tokenCache) {
-		if (cached.expiresAtMs - skew > now) return cached.token;
-		// expired entry — drop and re-resolve
-		tokenCache.delete(source);
+	{
+		const walked = first(tokenCache, ([source, cached]): Returned<string> | undefined => {
+			if (cached.expiresAtMs - skew > now) return returning(cached.token);
+			// expired entry — drop and re-resolve
+			tokenCache.delete(source);
+		});
+		if (walked) return walked.value;
 	}
 
 	const cacheKey = "vertex-adc";

@@ -10,6 +10,7 @@ import { completeSimple } from "../stream";
 import type { Api, AssistantMessage, Model, SimpleStreamOptions, Tool } from "../types";
 import type { TextBackend, TextCompletion, TextPrompt } from "./text";
 import type { JudgeOptions } from "./types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Output budget for keyword replies. Sized against two independent constraints:
@@ -96,13 +97,13 @@ export function chatTextBackend(model: Model<Api>, options: ChatTextBackendOptio
 				});
 			}
 			let text = "";
-			for (const block of response.content) {
+			each(response.content, block => {
 				if (block.type === "text") text += (text ? " " : "") + block.text;
 				if (prompt.retry && block.type === "toolCall" && block.name === SUBMIT_JUDGMENT.name) {
 					const answer = block.arguments.answer;
 					if (typeof answer === "string") text += (text ? " " : "") + answer;
 				}
-			}
+			});
 			return { text: text.trim(), usage: response.usage };
 		},
 	};

@@ -128,6 +128,18 @@ import {
 import type { ToolEffect } from "../tool-effects";
 import { CursorExecOrder } from "./cursor/exec-order";
 import { handleInteractionQuery, protoUnknownFields } from "./cursor/interaction-query";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	forAwait,
+	forInKeys,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 export const CURSOR_API_URL = CURSOR_DEFAULT_BASE_URL;
 export { CURSOR_CLIENT_VERSION };
@@ -159,10 +171,10 @@ const CURSOR_DROPPED_CALLER_HEADERS = new Set([
 /** Reduce caller-supplied headers to what this HTTP/2 request can legally carry, lower-cased. */
 function sanitizeCursorCallerHeaders(headers: Record<string, string> | undefined): Record<string, string> {
 	const sanitized: Record<string, string> = {};
-	for (const [name, value] of Object.entries(headers ?? {})) {
+	each(Object.entries(headers ?? {}), ([name, value]) => {
 		const field = name.toLowerCase();
 		if (!field.startsWith(":") && !CURSOR_DROPPED_CALLER_HEADERS.has(field)) sanitized[field] = value;
-	}
+	});
 	return sanitized;
 }
 
@@ -235,12 +247,14 @@ export function buildCursorAllowedToolsHeader(
 	if (tools === undefined) return undefined;
 	if (tools.length === 0) return "";
 	const allowed = new Set<string>();
-	for (const tool of tools) {
+	each(tools, tool => {
 		const mapped = getCursorBridgedTool(tool.name)?.nativeTools;
 		if (mapped) {
-			for (const name of mapped) allowed.add(name);
+			each(mapped, name => {
+				allowed.add(name);
+			});
 		}
-	}
+	});
 	if (mcpTools.length > 0) {
 		allowed.add("mcp_tool_call");
 		allowed.add("get_mcp_tools_tool_call");
@@ -486,27 +500,33 @@ const CURSOR_RETRYABLE_ERROR_CODES = new Set([13, 25, 55, 56, 57, 59, 63]);
 /** Classify the first decodable `aiserver.v1.ErrorDetails` entry of a Connect error. */
 function classifyCursorStructuredError(error: Record<string, unknown>): Error | undefined {
 	if (!Array.isArray(error.details)) return undefined;
-	for (const entry of error.details) {
-		if (!isRecord(entry)) continue;
-		if (entry.type !== "aiserver.v1.ErrorDetails" && entry.type !== "type.googleapis.com/aiserver.v1.ErrorDetails") {
-			continue;
-		}
-		const encoded = entry.value;
-		if (typeof encoded !== "string" || encoded.length === 0) continue;
-		let detail: proto.ErrorDetails;
-		try {
-			detail = fromBinary(proto.ErrorDetailsSchema, Uint8Array.from(Buffer.from(encoded, "base64")));
-		} catch {
-			continue;
-		}
-		const code = detail.error;
-		const name = proto.CursorError[code]?.slice("ERROR_".length) ?? `ERROR_${code}`;
-		const parts = [detail.details?.title.trim(), detail.details?.detail.trim()].filter(Boolean);
-		const fullMessage = `Cursor ${name}: ${parts.join(": ") || name}`;
-		if (code === 21) return new AIError.AbortError(fullMessage);
-		const retryable = detail.details?.isRetryable ?? CURSOR_RETRYABLE_ERROR_CODES.has(code);
-		const status = CURSOR_ERROR_STATUS.get(code) ?? (retryable ? 503 : 400);
-		return new AIError.ProviderHttpError(fullMessage, status, { code: name });
+	{
+		const walked = firstKernel(error.details, (entry): Returned<Error | undefined> | undefined => {
+			if (!isRecord(entry)) return;
+			if (
+				entry.type !== "aiserver.v1.ErrorDetails" &&
+				entry.type !== "type.googleapis.com/aiserver.v1.ErrorDetails"
+			) {
+				return;
+			}
+			const encoded = entry.value;
+			if (typeof encoded !== "string" || encoded.length === 0) return;
+			let detail: proto.ErrorDetails;
+			try {
+				detail = fromBinary(proto.ErrorDetailsSchema, Uint8Array.from(Buffer.from(encoded, "base64")));
+			} catch {
+				return;
+			}
+			const code = detail.error;
+			const name = proto.CursorError[code]?.slice("ERROR_".length) ?? `ERROR_${code}`;
+			const parts = [detail.details?.title.trim(), detail.details?.detail.trim()].filter(Boolean);
+			const fullMessage = `Cursor ${name}: ${parts.join(": ") || name}`;
+			if (code === 21) return returning(new AIError.AbortError(fullMessage));
+			const retryable = detail.details?.isRetryable ?? CURSOR_RETRYABLE_ERROR_CODES.has(code);
+			const status = CURSOR_ERROR_STATUS.get(code) ?? (retryable ? 503 : 400);
+			return returning(new AIError.ProviderHttpError(fullMessage, status, { code: name }));
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -658,16 +678,20 @@ function createHttp1RunTransport(options: CursorHttp1RunTransportOptions): Curso
 	};
 
 	const pumpAppends = (): void => {
-		while (!closed && activeAppends < CURSOR_HTTP1_APPEND_CONCURRENCY) {
-			const append = pendingAppends.shift();
-			if (!append) return;
-			activeAppends++;
-			void sendAppend(append)
-				.catch(fail)
-				.finally(() => {
-					activeAppends--;
-					pumpAppends();
-				});
+		{
+			const walked1 = unfold(() => {
+				if (!(!closed && activeAppends < CURSOR_HTTP1_APPEND_CONCURRENCY)) return BREAK;
+				const append = pendingAppends.shift();
+				if (!append) return returning(undefined);
+				activeAppends++;
+				void sendAppend(append)
+					.catch(fail)
+					.finally(() => {
+						activeAppends--;
+						pumpAppends();
+					});
+			});
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
 	};
 
@@ -692,9 +716,12 @@ function createHttp1RunTransport(options: CursorHttp1RunTransportOptions): Curso
 					kind: "incomplete-stream",
 				});
 			}
-			for await (const chunk of response.body) {
-				if (closed) return;
-				events?.data(Buffer.from(chunk));
+			{
+				const walked2 = await forAwait(response.body, async chunk => {
+					if (closed) return returning(undefined);
+					events?.data(Buffer.from(chunk));
+				});
+				if (walked2) return walked2.value;
 			}
 			if (closed) return;
 			closed = true;
@@ -795,8 +822,8 @@ function decodeLogData(value: unknown, context?: "mcpCallArgs" | "mcpArgMap"): u
 	const typeName = record.$typeName;
 	const stripTypeName = !context && typeof typeName === "string" && typeName.startsWith("agent.v1.");
 	const decoded: Record<string, unknown> = {};
-	for (const [key, entry] of Object.entries(record)) {
-		if (key === "$typeName" && stripTypeName) continue;
+	each(Object.entries(record), ([key, entry]) => {
+		if (key === "$typeName" && stripTypeName) return;
 		if (key === "args" && typeName === "agent.v1.McpToolCall") decoded[key] = decodeLogData(entry, "mcpCallArgs");
 		else if (key === "args" && (context === "mcpCallArgs" || typeName === "agent.v1.McpArgs"))
 			decoded[key] = decodeLogData(entry, "mcpArgMap");
@@ -804,7 +831,7 @@ function decodeLogData(value: unknown, context?: "mcpCallArgs" | "mcpArgMap"): u
 			const bytes = context === "mcpArgMap" ? extractLogBytes(entry) : null;
 			decoded[key] = bytes ? decodeMcpArgValue(bytes) : decodeLogData(entry);
 		}
-	}
+	});
 	return decoded;
 }
 
@@ -862,7 +889,10 @@ function streamCursorWithWireMode(
 		const drainInFlightDispatches = async (): Promise<void> => {
 			const signal = options?.signal;
 			if (!signal) {
-				while (inFlightDispatches.size > 0) await Promise.all(inFlightDispatches);
+				await unfoldAsync(async () => {
+					if (!(inFlightDispatches.size > 0)) return BREAK;
+					await Promise.all(inFlightDispatches);
+				});
 				return;
 			}
 			if (inFlightDispatches.size === 0 || signal.aborted) return;
@@ -870,9 +900,10 @@ function streamCursorWithWireMode(
 			const onAbort = (): void => resolve();
 			signal.addEventListener("abort", onAbort, { once: true });
 			try {
-				while (inFlightDispatches.size > 0 && !signal.aborted) {
+				await unfoldAsync(async () => {
+					if (!(inFlightDispatches.size > 0 && !signal.aborted)) return BREAK;
 					await Promise.race([Promise.all(inFlightDispatches), aborted]);
-				}
+				});
 			} finally {
 				// The request signal outlives this stream (it spans the agent's tool loop); a lingering listener would pin
 				// this request's whole scope.
@@ -1319,7 +1350,7 @@ function streamCursorWithWireMode(
 				},
 				data: chunk => {
 					void debugResponseLogPromise?.then(log => log?.write(chunk));
-					for (const { flags, payload } of frameDecoder.decode(chunk)) {
+					each(frameDecoder.decode(chunk), ({ flags, payload }) => {
 						if (flags & CONNECT_END_STREAM_FLAG) {
 							// The end frame is the server's last message.
 							const endError = parseConnectEndStream(payload);
@@ -1329,14 +1360,14 @@ function streamCursorWithWireMode(
 							} else {
 								runTransport?.end();
 							}
-							continue;
+							return;
 						}
 						try {
 							handleFrame(payload);
 						} catch (e) {
 							log("error", "parseServerMessage", { error: String(e) });
 						}
-					}
+					});
 				},
 				trailers: trailers => {
 					const status = trailers["grpc-status"];
@@ -1390,7 +1421,9 @@ function streamCursorWithWireMode(
 					endTextBlocks(output, stream, state);
 					// The held calls went out whole as their exec frames were held (`streamUnheldExternalCall`), and go out
 					// only once: a late announcement must not reopen one in a later response.
-					for (const callId of relay.held.keys()) handedOffToolCallIds.add(callId);
+					each(relay.held.keys(), callId => {
+						handedOffToolCallIds.add(callId);
+					});
 					const carried = [...new Set([...state.openToolCalls.values(), state.currentToolCall])].filter(
 						(call): call is ToolCallState => call !== null && output.content.includes(call),
 					);
@@ -1483,14 +1516,14 @@ function streamCursorWithWireMode(
 					firstTokenTime = undefined;
 					stream.push({ type: "start", partial: output });
 					// The streamed calls left open at the handoff carry on in this response.
-					for (const call of carried) {
+					each(carried, call => {
 						call[kStreamingBlockIndex] = output.content.length;
 						output.content.push(call);
 						stream.push({ type: "toolcall_start", contentIndex: call[kStreamingBlockIndex], partial: output });
-					}
+					});
 					if (options.signal?.aborted) abortTransport();
 					else options.signal?.addEventListener("abort", abortTransport, { once: true });
-					for (const [callId, { execMsg, mcpCall }] of relay.held) {
+					each(relay.held, ([callId, { execMsg, mcpCall }]) => {
 						const result = resumption.results.get(callId)!;
 						sendExecClientMessage(
 							resultWriter,
@@ -1498,7 +1531,7 @@ function streamCursorWithWireMode(
 							"mcpResult",
 							buildMcpResultFromToolResult(mcpCall, result),
 						);
-					}
+					});
 					log("relay", "resumed", { calls: [...relay.held.keys()], backlog: relay.backlog.length });
 					const stepListed =
 						relay.listed !== undefined && relay.held.size + relay.served + relay.answered >= relay.listed;
@@ -1511,13 +1544,20 @@ function streamCursorWithWireMode(
 					relay.handedOff = Promise.withResolvers();
 					const backlog = relay.backlog;
 					relay.backlog = undefined;
-					for (const message of backlog) dispatchServerMessage(message);
+					each(backlog, message => {
+						dispatchServerMessage(message);
+					});
 					return true;
 				};
-				while ((await Promise.race([transportSettled, relay.handedOff.promise])) === "handedOff") {
-					clearTimeout(relay.quietTimer);
-					relay.quietTimer = undefined;
-					if (!(await parkUntilResumed())) return;
+				{
+					const walked3 = await unfoldAsync(async () => {
+						if (!((await Promise.race([transportSettled, relay.handedOff.promise])) === "handedOff"))
+							return BREAK;
+						clearTimeout(relay.quietTimer);
+						relay.quietTimer = undefined;
+						if (!(await parkUntilResumed())) return returning(undefined);
+					});
+					if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
 				}
 				clearTimeout(relay.quietTimer);
 			}
@@ -1563,9 +1603,9 @@ function streamCursorWithWireMode(
 				hashCursorUserMessage(userMessage) === turnRecords.userHash &&
 				!turnRecords.mixedRoutes &&
 				!turnRecords.relayed;
-			for (const [callId, stored] of turnRecords.stored) {
+			each(turnRecords.stored, ([callId, stored]) => {
 				if (hashCursorToolResult(stored) !== turnRecords.given.get(callId)) keptAsSent = false;
-			}
+			});
 			output.providerPayload =
 				checkpointCoversTurn && latestCheckpoint && keptAsSent
 					? captureCursorHistoryPayload(latestCheckpoint, blobStore, turnRequestIds, {
@@ -1621,11 +1661,11 @@ function streamCursorWithWireMode(
 			const continueWith = async (next: AssistantMessageEventStream, onDone?: () => void): Promise<void> => {
 				stream.forwardLocalWorkFrom(next);
 				try {
-					for await (const event of next) {
-						if (event.type === "start") continue;
+					await forAwait(next, async event => {
+						if (event.type === "start") return;
 						if (event.type === "done") onDone?.();
 						stream.push(event);
-					}
+					});
 					const result = await next.result();
 					if (!stream.resultSettled) stream.end(result);
 				} finally {
@@ -1791,12 +1831,12 @@ function streamCursorWithWireMode(
 			if (onTransportAbort) options?.signal?.removeEventListener("abort", onTransportAbort);
 			if (ephemeralConversation && baseConversationId !== undefined) {
 				const rotated = rotatedConversationIds.get(baseConversationId);
-				for (const id of [baseConversationId, rotated]) {
-					if (id === undefined) continue;
+				each([baseConversationId, rotated], id => {
+					if (id === undefined) return;
 					cursorConversations.delete(id);
 					successfulRotatedConversationIds.delete(id);
 					freshRotatedConversationIds.delete(id);
-				}
+				});
 				rotatedConversationIds.delete(baseConversationId);
 			}
 		}
@@ -1817,26 +1857,41 @@ function hashCursorRelayPrefix(
 	tools: readonly Tool[] | undefined,
 ): number | bigint {
 	let hash: number | bigint = endIndex;
-	for (const prompt of normalizeSystemPrompts(systemPrompt)) hash = Bun.hash(prompt, hash);
+	each(normalizeSystemPrompts(systemPrompt), prompt => {
+		hash = Bun.hash(prompt, hash);
+	});
 	hash = Bun.hash("tools", hash);
-	for (const tool of tools ?? []) hash = Bun.hash(tool.name, hash);
-	for (let i = 0; i < endIndex; i++) {
-		const msg = messages[i];
-		hash = Bun.hash(msg.role, hash);
-		if (msg.role === "user" || msg.role === "developer") {
-			hash = hashCursorParts(msg.content, hash);
-		} else if (msg.role === "assistant") {
-			for (const block of msg.content) {
-				hash = Bun.hash(block.type, hash);
-				if (block.type === "text") hash = Bun.hash(block.text, hash);
-				else if (block.type === "thinking") hash = Bun.hash(block.thinking, hash);
-				else if (block.type === "toolCall") {
-					hash = Bun.hash(JSON.stringify(block.arguments), Bun.hash(block.name, Bun.hash(block.id, hash)));
-				}
+	each(tools ?? [], tool => {
+		hash = Bun.hash(tool.name, hash);
+	});
+	{
+		let cursor2 = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < endIndex)) return BREAK;
+			const msg = messages[i];
+			hash = Bun.hash(msg.role, hash);
+			if (msg.role === "user" || msg.role === "developer") {
+				hash = hashCursorParts(msg.content, hash);
+			} else if (msg.role === "assistant") {
+				each(msg.content, block => {
+					hash = Bun.hash(block.type, hash);
+					if (block.type === "text") hash = Bun.hash(block.text, hash);
+					else if (block.type === "thinking") hash = Bun.hash(block.thinking, hash);
+					else if (block.type === "toolCall") {
+						hash = Bun.hash(JSON.stringify(block.arguments), Bun.hash(block.name, Bun.hash(block.id, hash)));
+					}
+				});
+			} else if (msg.role === "toolResult") {
+				hash = hashCursorToolResult(msg, Bun.hash(msg.toolName, Bun.hash(msg.toolCallId, hash)));
 			}
-		} else if (msg.role === "toolResult") {
-			hash = hashCursorToolResult(msg, Bun.hash(msg.toolName, Bun.hash(msg.toolCallId, hash)));
-		}
+
+			if (budget === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor2, 64));
 	}
 	return hash;
 }
@@ -1851,11 +1906,26 @@ function collectRelayedResults(
 ): { results: Map<string, ToolResultMessage>; assistantIndex: number } | undefined {
 	const results = new Map<string, ToolResultMessage>();
 	let index = messages.length - 1;
-	for (; index >= 0; index--) {
-		const message = messages[index];
-		if (message.role !== "toolResult") break;
-		if (!held.has(message.toolCallId) || results.has(message.toolCallId)) return undefined;
-		results.set(message.toolCallId, message);
+	{
+		const spin2 = (
+			budget2: number,
+		):
+			| Returned<{ results: Map<string, ToolResultMessage>; assistantIndex: number } | undefined>
+			| Break
+			| undefined => {
+			if (!(index >= 0)) return BREAK;
+			const message = messages[index];
+			if (message.role !== "toolResult") return BREAK;
+			if (!held.has(message.toolCallId) || results.has(message.toolCallId)) return returning(undefined);
+			results.set(message.toolCallId, message);
+
+			index--;
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		{
+			const walked4 = unfold(() => spin2(64));
+			if (walked4 !== undefined && walked4 !== BREAK) return walked4.value;
+		}
 	}
 	if (results.size !== held.size || messages[index]?.role !== "assistant") return undefined;
 	return { results, assistantIndex: index };
@@ -3179,8 +3249,14 @@ function toolResultWasTruncated(toolResult: ToolResultMessage): boolean {
 /** The file's own line count: `details.totalLines`, else `details.meta.truncation.totalLines` (never the window's). */
 function readTotalLinesFromDetails(toolResult: ToolResultMessage): number | undefined {
 	const details = asRecord(toolResult.details);
-	for (const totalLines of [details?.totalLines, asRecord(asRecord(details?.meta)?.truncation)?.totalLines]) {
-		if (typeof totalLines === "number" && Number.isFinite(totalLines)) return totalLines;
+	{
+		const walked5 = firstKernel(
+			[details?.totalLines, asRecord(asRecord(details?.meta)?.truncation)?.totalLines],
+			(totalLines): Returned<number | undefined> | undefined => {
+				if (typeof totalLines === "number" && Number.isFinite(totalLines)) return returning(totalLines);
+			},
+		);
+		if (walked5) return walked5.value;
 	}
 	return undefined;
 }
@@ -3204,11 +3280,12 @@ async function readEditMaterialization(filePath: string): Promise<string | null>
 		if (size > EDIT_MATERIALIZATION_MAX_BYTES) return null;
 		const buffer = Buffer.allocUnsafe(size + 1);
 		let length = 0;
-		while (length < buffer.length) {
+		await unfoldAsync(async () => {
+			if (!(length < buffer.length)) return BREAK;
 			const { bytesRead } = await handle.read(buffer, length, buffer.length - length, length);
-			if (bytesRead === 0) break;
+			if (bytesRead === 0) return BREAK;
 			length += bytesRead;
-		}
+		});
 		if (length > size) {
 			if (size === EDIT_MATERIALIZATION_MAX_BYTES) return null;
 			throw new Error(`File changed while reading: ${filePath}`);
@@ -3359,18 +3436,18 @@ function buildLsResultFromToolResult(path: string, toolResult: ToolResultMessage
 	const rootPath = path || ".";
 	const childrenDirs: proto.LsDirectoryTreeNode[] = [];
 	const childrenFiles: proto.LsDirectoryTreeNode_File[] = [];
-	for (const line of text.split("\n")) {
+	each(text.split("\n"), line => {
 		const entry = line.trim();
-		if (entry.length === 0 || entry.startsWith("[")) continue;
+		if (entry.length === 0 || entry.startsWith("[")) return;
 		const name = entry.split(" (")[0];
 		if (!name.endsWith("/")) {
 			childrenFiles.push(create(proto.LsDirectoryTreeNode_FileSchema, { name }));
-			continue;
+			return;
 		}
 		childrenDirs.push(
 			create(proto.LsDirectoryTreeNodeSchema, { absPath: `${rootPath.replace(/\/$/, "")}/${name.slice(0, -1)}` }),
 		);
-	}
+	});
 	const root = create(proto.LsDirectoryTreeNodeSchema, {
 		absPath: rootPath,
 		childrenDirs,
@@ -3401,14 +3478,14 @@ function parseGrepContentMatches(text: string, files: string[]) {
 	let totalMatchedLines = 0;
 	const directories = new Map<number, string>();
 	let currentFile = files.length === 1 ? files[0] : undefined;
-	for (const line of text.split("\n")) {
+	each(text.split("\n"), line => {
 		const header = /^(#+) (.+)$/.exec(line);
 		if (header) {
 			const depth = header[1]!.length;
 			const name = header[2]!;
-			for (const level of directories.keys()) {
+			each(directories.keys(), level => {
 				if (level >= depth) directories.delete(level);
-			}
+			});
 			const parent = directories.get(depth - 1);
 			const candidate = parent ? `${parent}/${name}` : name;
 			if (name.endsWith("/")) {
@@ -3417,15 +3494,15 @@ function parseGrepContentMatches(text: string, files: string[]) {
 			} else {
 				currentFile = files.includes(candidate) ? candidate : candidate.replace(/#[0-9a-f]{4,}$/i, "");
 			}
-			continue;
+			return;
 		}
 		const singleHeader = /^\[(.+)#[0-9a-f]{4,}\]$/i.exec(line);
 		if (singleHeader) {
 			currentFile = files[0] ?? singleHeader[1]!;
-			continue;
+			return;
 		}
 		const match = /^([* ])(\d+)[:|](.*)$/.exec(line);
-		if (!match || !currentFile) continue;
+		if (!match || !currentFile) return;
 		const [, marker, lineNumber, content] = match;
 		const isContextLine = marker === " ";
 		const list = matchMap.get(currentFile) ?? [];
@@ -3439,7 +3516,7 @@ function parseGrepContentMatches(text: string, files: string[]) {
 		);
 		matchMap.set(currentFile, list);
 		if (!isContextLine) totalMatchedLines++;
-	}
+	});
 	const matches = Array.from(matchMap, ([file, fileMatches]) =>
 		create(proto.GrepFileMatchSchema, { file, matches: fileMatches }),
 	);
@@ -3572,7 +3649,9 @@ function decodeMcpArgValue(value: Uint8Array): unknown {
 
 function decodeMcpArgsMap(args: Record<string, Uint8Array> | undefined): Record<string, unknown> {
 	const decoded: Record<string, unknown> = {};
-	for (const [key, value] of Object.entries(args ?? {})) decoded[key] = decodeMcpArgValue(value);
+	each(Object.entries(args ?? {}), ([key, value]) => {
+		decoded[key] = decodeMcpArgValue(value);
+	});
 	return decoded;
 }
 
@@ -3817,7 +3896,7 @@ export function flushOpenToolCalls(
 ): void {
 	const openBlocks = new Set<ToolCallState>(state.openToolCalls.values());
 	if (state.currentToolCall) openBlocks.add(state.currentToolCall);
-	for (const block of openBlocks) {
+	each(openBlocks, block => {
 		// A call a relayed run kept back goes out first, as it streamed.
 		if (state.unheldExternalCalls?.has(block.id)) streamUnheldExternalCall(output, stream, state, block);
 		const idx = streamedBlockIndex(output, block);
@@ -3835,7 +3914,7 @@ export function flushOpenToolCalls(
 			if (kind === "cursor-edit") settleEdit(state, result);
 		}
 		stream.push({ type: "toolcall_end", contentIndex: idx, toolCall: block, partial: output });
-	}
+	});
 	state.openToolCalls.clear();
 	state.setToolCall(null);
 }
@@ -3918,9 +3997,12 @@ function hostedFetchUnknown(toolCall: CursorToolCallCarrier | undefined): boolea
 }
 
 function extractHttpUrlFromUnknown(message: object): string | undefined {
-	for (const field of protoUnknownFields(message)) {
-		const match = new TextDecoder().decode(field.data).match(/https?:\/\/[^\x00-\x1f]+/);
-		if (match) return match[0];
+	{
+		const walked6 = firstKernel(protoUnknownFields(message), (field): Returned<string | undefined> | undefined => {
+			const match = new TextDecoder().decode(field.data).match(/https?:\/\/[^\x00-\x1f]+/);
+			if (match) return returning(match[0]);
+		});
+		if (walked6) return walked6.value;
 	}
 	const nested = (message as { tool?: object }).tool;
 	return nested ? extractHttpUrlFromUnknown(nested) : undefined;
@@ -3953,10 +4035,10 @@ function extractTodoSnapshot(toolCall: CursorToolCallCarrier): CursorTodoSnapsho
 	if (contents.has("") || contents.size !== mapped.length) return null;
 	// The local model has no ids to store a dependency edge; only edges onto finished rows impose nothing.
 	const finished = new Set<string>();
-	for (const todo of todos) {
+	each(todos, todo => {
 		const status = mapTodoStatusValue(todo.status);
 		if (todo.id && (status === "completed" || status === "abandoned")) finished.add(todo.id);
-	}
+	});
 	if (todos.some(todo => todo.dependencies?.some(dependency => !finished.has(dependency)))) return null;
 	// `merged` is presentation-only: the snapshot is already the settled full list.
 	return { todos: mapped, merged: result?.value?.wasMerge === true };
@@ -4036,11 +4118,11 @@ export function mergeCursorMcpToolCallArgs(
 	completion: Record<string, unknown> | undefined,
 ): Record<string, unknown> {
 	const merged: Record<string, unknown> = { ...streamed };
-	for (const [key, completionValue] of Object.entries(completion ?? {})) {
+	each(Object.entries(completion ?? {}), ([key, completionValue]) => {
 		const streamedValue = merged[key];
-		if (typeof completionValue === "string" && streamedValue !== null && typeof streamedValue === "object") continue;
+		if (typeof completionValue === "string" && streamedValue !== null && typeof streamedValue === "object") return;
 		merged[key] = completionValue;
-	}
+	});
 	return merged;
 }
 
@@ -4473,13 +4555,13 @@ interface CursorTurnBinding {
 function hashCursorParts(parts: string | readonly UserContentBlock[], seed: number | bigint): number | bigint {
 	if (typeof parts === "string") return Bun.hash(parts, seed);
 	let hash = seed;
-	for (const item of parts) {
+	each(parts, item => {
 		hash = Bun.hash(item.type, hash);
 		if (item.type === "text") hash = Bun.hash(item.text, hash);
 		else if (item.type === "image" || item.type === "audio")
 			hash = Bun.hash(item.data, Bun.hash(item.mimeType, hash));
 		else hash = Bun.hash(item.videoId, Bun.hash(item.sourcePath, Bun.hash(item.mimeType, hash)));
-	}
+	});
 	return hash;
 }
 
@@ -4510,7 +4592,9 @@ function cursorWireRoute(
 /** Hash of a blob-id list's bytes in order; taken before `onPayload`, it survives the hook mutating the ids. */
 function hashCursorBlobIds(ids: readonly Uint8Array[]): number | bigint {
 	let hash: number | bigint = ids.length;
-	for (const id of ids) hash = Bun.hash(id, hash);
+	each(ids, id => {
+		hash = Bun.hash(id, hash);
+	});
 	return hash;
 }
 
@@ -4520,7 +4604,7 @@ function hashCursorBlobIds(ids: readonly Uint8Array[]): number | bigint {
  */
 function cursorTurnDigest({ userMessage, content, toolResults }: Omit<CursorTurnBinding, "wireRoute">): string {
 	let digest = hashCursorUserMessage(userMessage);
-	for (const block of content) {
+	each(content, block => {
 		digest = Bun.hash(block.type, digest);
 		if (block.type === "text") digest = Bun.hash(block.text, digest);
 		else if (block.type === "thinking") digest = Bun.hash(block.thinking, digest);
@@ -4529,7 +4613,7 @@ function cursorTurnDigest({ userMessage, content, toolResults }: Omit<CursorTurn
 			const result = toolResults.get(block.id);
 			digest = result === undefined ? Bun.hash("unpaired", digest) : hashCursorToolResult(result, digest);
 		}
-	}
+	});
 	return digest.toString(36);
 }
 
@@ -4545,22 +4629,39 @@ function captureCursorHistoryPayload(
 ): CursorHistoryPayload | undefined {
 	const stamps = requestIds.map(id => `"requestId":"${id}"`);
 	const records: string[] = [];
-	for (let index = checkpoint.rootPromptMessagesJson.length - 1; index >= 0; index--) {
-		const bytes = blobStore.get(Buffer.from(checkpoint.rootPromptMessagesJson[index]).toString("hex"));
-		if (!bytes) return undefined;
-		const record = cursorRecordDecoder.decode(bytes);
-		if (record.startsWith(CURSOR_USER_RECORD_PREFIX) && stamps.some(stamp => record.includes(stamp))) {
-			if (records.length === 0) return undefined;
-			log("info", "capturedServerRecords", { count: records.length });
-			return {
-				type: "cursorHistory",
-				wireRoute: binding.wireRoute,
-				digest: cursorTurnDigest(binding),
-				records: records.reverse(),
-			};
+	{
+		let cursor3 = checkpoint.rootPromptMessagesJson.length - 1;
+		const spin3 = (
+			index: number,
+			budget3: number,
+		): Returned<CursorHistoryPayload | undefined> | Break | undefined => {
+			if (!(index >= 0)) return BREAK;
+			const bytes = blobStore.get(Buffer.from(checkpoint.rootPromptMessagesJson[index]).toString("hex"));
+			if (!bytes) return returning(undefined);
+			const record = cursorRecordDecoder.decode(bytes);
+			if (record.startsWith(CURSOR_USER_RECORD_PREFIX) && stamps.some(stamp => record.includes(stamp))) {
+				if (records.length === 0) return returning(undefined);
+				log("info", "capturedServerRecords", { count: records.length });
+				return returning({
+					type: "cursorHistory",
+					wireRoute: binding.wireRoute,
+					digest: cursorTurnDigest(binding),
+					records: records.reverse(),
+				});
+			}
+			if (!Buffer.from(record).equals(bytes)) return returning(undefined);
+			records.push(record);
+
+			if (budget3 === 0) {
+				cursor3 = index - 1;
+				return;
+			}
+			return spin3(index - 1, budget3 - 1);
+		};
+		{
+			const walked7 = unfold(() => spin3(cursor3, 64));
+			if (walked7 !== undefined && walked7 !== BREAK) return walked7.value;
 		}
-		if (!Buffer.from(record).equals(bytes)) return undefined;
-		records.push(record);
 	}
 	return undefined;
 }
@@ -4589,28 +4690,63 @@ function resolveCursorRecordReplays(
 	// context sent beside it.
 	let userMessage: Message | undefined;
 	let promptInBlock = false;
-	for (let index = 0; index < historyEnd; index++) {
-		const msg = messages[index];
-		if (msg.role === "user") {
-			userMessage = msg;
-			promptInBlock = true;
-		} else if (msg.role === "developer") {
-			if (!promptInBlock) userMessage = msg;
-		} else {
-			promptInBlock = false;
-		}
-		if (msg.role !== "assistant" || msg.providerPayload?.type !== "cursorHistory") continue;
-		if (msg.api !== "cursor-agent" || msg.provider !== provider || msg.model !== modelId) continue;
-		if (msg.providerPayload.wireRoute !== wireRoute) continue;
-		if (cursorTurnDigest({ userMessage, content: msg.content, toolResults }) !== msg.providerPayload.digest) {
-			continue;
-		}
-		replays.set(index, {
-			records: msg.providerPayload.records.map(record => new TextEncoder().encode(record)),
-			toolCallIds: msg.content.flatMap(block =>
-				block.type === "toolCall" && toolResults.has(block.id) ? [block.id] : [],
-			),
-		});
+	{
+		let cursor4 = 0;
+		const spin4 = (index: number, budget4: number): Break | undefined => {
+			if (!(index < historyEnd)) return BREAK;
+			const msg = messages[index];
+			if (msg.role === "user") {
+				userMessage = msg;
+				promptInBlock = true;
+			} else if (msg.role === "developer") {
+				if (!promptInBlock) userMessage = msg;
+			} else {
+				promptInBlock = false;
+			}
+			if (msg.role !== "assistant" || msg.providerPayload?.type !== "cursorHistory") {
+				if (budget4 === 0) {
+					cursor4 = index + 1;
+					return;
+				}
+				return spin4(index + 1, budget4 - 1);
+			}
+			if (msg.api !== "cursor-agent" || msg.provider !== provider || msg.model !== modelId) {
+				if (budget4 === 0) {
+					cursor4 = index + 1;
+					return;
+				}
+				return spin4(index + 1, budget4 - 1);
+			}
+			if (msg.providerPayload.wireRoute !== wireRoute) {
+				if (budget4 === 0) {
+					cursor4 = index + 1;
+					return;
+				}
+				return spin4(index + 1, budget4 - 1);
+			}
+			if (cursorTurnDigest({ userMessage, content: msg.content, toolResults }) !== msg.providerPayload.digest) {
+				{
+					if (budget4 === 0) {
+						cursor4 = index + 1;
+						return;
+					}
+					return spin4(index + 1, budget4 - 1);
+				}
+			}
+			replays.set(index, {
+				records: msg.providerPayload.records.map(record => new TextEncoder().encode(record)),
+				toolCallIds: msg.content.flatMap(block =>
+					block.type === "toolCall" && toolResults.has(block.id) ? [block.id] : [],
+				),
+			});
+
+			if (budget4 === 0) {
+				cursor4 = index + 1;
+				return;
+			}
+			return spin4(index + 1, budget4 - 1);
+		};
+		unfold(() => spin4(cursor4, 64));
 	}
 	return replays;
 }
@@ -4670,8 +4806,11 @@ function isJsonValue(value: unknown): value is JsonValue {
 	if (typeof value === "number") return Number.isFinite(value);
 	if (Array.isArray(value)) return value.every(isJsonValue);
 	if (!isRecord(value)) return false;
-	for (const key in value) {
-		if (!isJsonValue(value[key])) return false;
+	{
+		const walked8 = firstKernel(forInKeys(value), (key): Returned<boolean> | undefined => {
+			if (!isJsonValue(value[key])) return returning(false);
+		});
+		if (walked8) return walked8.value;
 	}
 	return true;
 }
@@ -4744,7 +4883,7 @@ function buildCursorRootPromptContent(content: CursorUserContent): CursorRootPro
 	const parts: CursorRootPromptContentPart[] = [];
 	const normalized =
 		typeof content === "string" ? [{ type: "text" as const, text: content }] : flattenFallbackMediaBlocks(content);
-	for (const item of normalized) {
+	each(normalized, item => {
 		if (item.type === "text") {
 			const text = item.text.trim();
 			if (text) parts.push({ type: "text", text });
@@ -4753,14 +4892,14 @@ function buildCursorRootPromptContent(content: CursorUserContent): CursorRootPro
 		} else {
 			parts.push({ type: "image", image: `data:${item.mimeType};base64,${item.data}`, mediaType: item.mimeType });
 		}
-	}
+	});
 	return parts;
 }
 
 function cursorUserContentKey(content: CursorUserContent): string {
 	if (typeof content === "string") return content.trim();
 	const hash = new Bun.SHA256();
-	for (const item of content) {
+	each(content, item => {
 		hash.update(item.type);
 		if (item.type === "text") {
 			hash.update(item.text);
@@ -4772,7 +4911,7 @@ function cursorUserContentKey(content: CursorUserContent): string {
 			hash.update(item.videoId);
 			hash.update(item.sourcePath);
 		}
-	}
+	});
 	return hash.digest("hex");
 }
 
@@ -4825,9 +4964,9 @@ function buildCursorAssistantSteps(msg: AssistantMessage, target: CursorReplayTa
 	let step: CursorAssistantStep = { content: [], callIds: [] };
 	const replayThinking = canReplayCursorThinking(msg, target);
 	const issuedCallIds = new Set<string>();
-	for (const item of msg.content) {
+	each(msg.content, item => {
 		if (item.type === "toolCall") {
-			if (issuedCallIds.has(item.id)) continue;
+			if (issuedCallIds.has(item.id)) return;
 			issuedCallIds.add(item.id);
 		} else if (step.callIds.length > 0) {
 			steps.push(step);
@@ -4870,7 +5009,7 @@ function buildCursorAssistantSteps(msg: AssistantMessage, target: CursorReplayTa
 			);
 			step.callIds.push(item.id);
 		}
-	}
+	});
 	steps.push(step);
 	return steps.filter(({ content }) => content.length > 0);
 }
@@ -4885,24 +5024,55 @@ function assertCursorKimiK3HistoryReplayable(
 	const missingThinkingTurns: number[] = [];
 	const newlyWarnedKeys: string[] = [];
 	let assistantTurn = 0;
-	for (let i = 0; i < historyEnd; i++) {
-		const msg = messages[i];
-		if (msg.role !== "assistant") continue;
-		assistantTurn++;
-		// Another model's turns carry no K3-signed reasoning to reconstruct.
-		if (!isSameCursorModel(msg, targetModelId)) {
-			throw new AIError.ValidationError(
-				`Cursor ${targetModelId} cannot continue history from a different model (${msg.provider}/${msg.model}); start a new session.`,
-			);
-		}
-		if (replays.has(i) || msg.content.some(item => item.type === "thinking" && item.thinking.length > 0)) continue;
-		const warningKey = `${msg.api}\0${msg.provider}\0${msg.model}\0${msg.timestamp}`;
-		if (warnedCursorKimiK3ReplayMessages.has(warningKey)) continue;
-		missingThinkingTurns.push(assistantTurn);
-		newlyWarnedKeys.push(warningKey);
+	{
+		let cursor5 = 0;
+		const spin5 = (i: number, budget5: number): Break | undefined => {
+			if (!(i < historyEnd)) return BREAK;
+			const msg = messages[i];
+			if (msg.role !== "assistant") {
+				if (budget5 === 0) {
+					cursor5 = i + 1;
+					return;
+				}
+				return spin5(i + 1, budget5 - 1);
+			}
+			assistantTurn++;
+			// Another model's turns carry no K3-signed reasoning to reconstruct.
+			if (!isSameCursorModel(msg, targetModelId)) {
+				throw new AIError.ValidationError(
+					`Cursor ${targetModelId} cannot continue history from a different model (${msg.provider}/${msg.model}); start a new session.`,
+				);
+			}
+			if (replays.has(i) || msg.content.some(item => item.type === "thinking" && item.thinking.length > 0)) {
+				if (budget5 === 0) {
+					cursor5 = i + 1;
+					return;
+				}
+				return spin5(i + 1, budget5 - 1);
+			}
+			const warningKey = `${msg.api}\0${msg.provider}\0${msg.model}\0${msg.timestamp}`;
+			if (warnedCursorKimiK3ReplayMessages.has(warningKey)) {
+				if (budget5 === 0) {
+					cursor5 = i + 1;
+					return;
+				}
+				return spin5(i + 1, budget5 - 1);
+			}
+			missingThinkingTurns.push(assistantTurn);
+			newlyWarnedKeys.push(warningKey);
+
+			if (budget5 === 0) {
+				cursor5 = i + 1;
+				return;
+			}
+			return spin5(i + 1, budget5 - 1);
+		};
+		unfold(() => spin5(cursor5, 64));
 	}
 	if (missingThinkingTurns.length === 0) return;
-	for (const key of newlyWarnedKeys) warnedCursorKimiK3ReplayMessages.add(key);
+	each(newlyWarnedKeys, key => {
+		warnedCursorKimiK3ReplayMessages.add(key);
+	});
 	logger.warn(
 		`Cursor kimi-k3 history contains same-model assistant turn(s) ${missingThinkingTurns.join(", ")} without thinking blocks; replaying those spans without reasoning may make generation less stable`,
 		{ model: targetModelId, assistantTurns: missingThinkingTurns },
@@ -4921,7 +5091,14 @@ function findLastUserMessageIndex(messages: Message[]): number {
 function withPromptLast(context: Context): Context {
 	const { messages } = context;
 	let index = messages.length - 1;
-	while (index >= 0 && messages[index].role === "developer") index--;
+	{
+		const spin6 = (budget6: number): Break | undefined => {
+			if (!(index >= 0 && messages[index].role === "developer")) return BREAK;
+			index--;
+			return budget6 === 0 ? undefined : spin6(budget6 - 1);
+		};
+		unfold(() => spin6(64));
+	}
 	if (index === messages.length - 1 || messages[index]?.role !== "user") return context;
 	return { ...context, messages: [...messages.slice(0, index), ...messages.slice(index + 1), messages[index]] };
 }
@@ -4945,15 +5122,26 @@ interface CursorToolHistory {
 function collectCursorToolHistory(messages: Message[], historyEnd: number): CursorToolHistory {
 	const toolResults = new Map<string, ToolResultMessage>();
 	const pairedToolCallIds = new Set<string>();
-	for (let index = 0; index < historyEnd; index++) {
-		const message = messages[index];
-		if (message.role === "toolResult") {
-			toolResults.set(message.toolCallId, message);
-		} else if (message.role === "assistant") {
-			for (const item of message.content) {
-				if (item.type === "toolCall") pairedToolCallIds.add(item.id);
+	{
+		let cursor6 = 0;
+		const spin7 = (index: number, budget7: number): Break | undefined => {
+			if (!(index < historyEnd)) return BREAK;
+			const message = messages[index];
+			if (message.role === "toolResult") {
+				toolResults.set(message.toolCallId, message);
+			} else if (message.role === "assistant") {
+				each(message.content, item => {
+					if (item.type === "toolCall") pairedToolCallIds.add(item.id);
+				});
 			}
-		}
+
+			if (budget7 === 0) {
+				cursor6 = index + 1;
+				return;
+			}
+			return spin7(index + 1, budget7 - 1);
+		};
+		unfold(() => spin7(cursor6, 64));
 	}
 	return { toolResults, pairedToolCallIds };
 }
@@ -5005,46 +5193,107 @@ function buildRootPromptMessagesJson(history: CursorHistory, systemPromptIds: Ui
 		emittedResults.add(result.toolCallId);
 	};
 
-	for (let i = 0; i < historyEnd; i++) {
-		const msg = messages[i];
-		if (msg.role === "user" || msg.role === "developer") {
-			const content = buildCursorRootPromptContent(msg.content);
-			if (content.length > 0) pushJson({ role: "user", content });
-		} else if (msg.role === "assistant") {
-			const replay = replays.get(i);
-			if (replay) {
-				for (const record of replay.records) entries.push(storeCursorBlob(blobStore, record));
-				for (const toolCallId of replay.toolCallIds) emittedResults.add(toolCallId);
-				continue;
-			}
-			const steps = buildCursorAssistantSteps(msg, history);
-			for (const [stepIndex, step] of steps.entries()) {
-				pushJson({ role: "assistant", content: step.content });
-				// The final step's results stay in message order below: the following turn responds to them.
-				if (stepIndex === steps.length - 1) continue;
-				// Calls issued together can finish out of call order, so results replay in arrival order.
-				const roundCallIds = new Set(step.callIds);
-				for (let j = i + 1; j < historyEnd; j++) {
-					const later = messages[j];
-					if (later.role !== "toolResult" || !roundCallIds.has(later.toolCallId)) continue;
-					if (emittedResults.has(later.toolCallId)) continue;
-					const result = toolResults.get(later.toolCallId);
-					if (result) pushToolResult(result);
+	{
+		let cursor7 = 0;
+		const spin10 = (i: number, budget8: number): Break | undefined => {
+			if (!(i < historyEnd)) return BREAK;
+			const msg = messages[i];
+			if (msg.role === "user" || msg.role === "developer") {
+				const content = buildCursorRootPromptContent(msg.content);
+				if (content.length > 0) pushJson({ role: "user", content });
+			} else if (msg.role === "assistant") {
+				const replay = replays.get(i);
+				if (replay) {
+					each(replay.records, record => {
+						entries.push(storeCursorBlob(blobStore, record));
+					});
+					each(replay.toolCallIds, toolCallId => {
+						emittedResults.add(toolCallId);
+					});
+					{
+						if (budget8 === 0) {
+							cursor7 = i + 1;
+							return;
+						}
+						return spin10(i + 1, budget8 - 1);
+					}
 				}
+				const steps = buildCursorAssistantSteps(msg, history);
+				each(steps.entries(), ([stepIndex, step]) => {
+					pushJson({ role: "assistant", content: step.content });
+					// The final step's results stay in message order below: the following turn responds to them.
+					if (stepIndex === steps.length - 1) return;
+					// Calls issued together can finish out of call order, so results replay in arrival order.
+					const roundCallIds = new Set(step.callIds);
+					{
+						let cursor8 = i + 1;
+						const spin8 = (j: number, budget9: number): Break | undefined => {
+							if (!(j < historyEnd)) return BREAK;
+							const later = messages[j];
+							if (later.role !== "toolResult" || !roundCallIds.has(later.toolCallId)) {
+								if (budget9 === 0) {
+									cursor8 = j + 1;
+									return;
+								}
+								return spin8(j + 1, budget9 - 1);
+							}
+							if (emittedResults.has(later.toolCallId)) {
+								if (budget9 === 0) {
+									cursor8 = j + 1;
+									return;
+								}
+								return spin8(j + 1, budget9 - 1);
+							}
+							const result = toolResults.get(later.toolCallId);
+							if (result) pushToolResult(result);
+
+							if (budget9 === 0) {
+								cursor8 = j + 1;
+								return;
+							}
+							return spin8(j + 1, budget9 - 1);
+						};
+						unfold(() => spin8(cursor8, 64));
+					}
+				});
+			} else if (msg.role === "toolResult" && !emittedResults.has(msg.toolCallId)) {
+				if (!pairedToolCallIds.has(msg.toolCallId)) {
+					pushJson({ role: "assistant", content: [{ type: "text", text: cursorOrphanToolResultText(msg) }] });
+					{
+						if (budget8 === 0) {
+							cursor7 = i + 1;
+							return;
+						}
+						return spin10(i + 1, budget8 - 1);
+					}
+				}
+				// A re-dispatched call recorded two results in one batch; the re-run's answer is the one the model saw.
+				let result = msg;
+				{
+					let cursor9 = i + 1;
+					const spin9 = (j: number, budget10: number): Break | undefined => {
+						if (!(j < historyEnd && messages[j].role === "toolResult")) return BREAK;
+						const later = messages[j];
+						if (later.role === "toolResult" && later.toolCallId === msg.toolCallId) result = later;
+
+						if (budget10 === 0) {
+							cursor9 = j + 1;
+							return;
+						}
+						return spin9(j + 1, budget10 - 1);
+					};
+					unfold(() => spin9(cursor9, 64));
+				}
+				pushToolResult(result);
 			}
-		} else if (msg.role === "toolResult" && !emittedResults.has(msg.toolCallId)) {
-			if (!pairedToolCallIds.has(msg.toolCallId)) {
-				pushJson({ role: "assistant", content: [{ type: "text", text: cursorOrphanToolResultText(msg) }] });
-				continue;
+
+			if (budget8 === 0) {
+				cursor7 = i + 1;
+				return;
 			}
-			// A re-dispatched call recorded two results in one batch; the re-run's answer is the one the model saw.
-			let result = msg;
-			for (let j = i + 1; j < historyEnd && messages[j].role === "toolResult"; j++) {
-				const later = messages[j];
-				if (later.role === "toolResult" && later.toolCallId === msg.toolCallId) result = later;
-			}
-			pushToolResult(result);
-		}
+			return spin10(i + 1, budget8 - 1);
+		};
+		unfold(() => spin10(cursor7, 64));
 	}
 	return entries;
 }
@@ -5065,11 +5314,11 @@ function normalizeCursorMcpArgument(value: unknown, seen: Set<object>): JsonValu
 /** JSON-safe own entries of a record: non-finite numbers become `null`, cycles and non-JSON values are dropped. */
 function normalizeCursorMcpRecord(value: Record<string, unknown>, seen: Set<object>): Record<string, JsonValue> {
 	const normalized: Record<string, JsonValue> = Object.create(null);
-	for (const key in value) {
-		if (!Object.hasOwn(value, key)) continue;
+	each(forInKeys(value), key => {
+		if (!Object.hasOwn(value, key)) return;
 		const normalizedItem = normalizeCursorMcpArgument(value[key], seen);
 		if (normalizedItem !== undefined) normalized[key] = normalizedItem;
-	}
+	});
 	return normalized;
 }
 
@@ -5081,7 +5330,9 @@ function createCursorToolCallStep(toolCall: ToolCall, result: ToolResultMessage 
 	const toolCallId = normalizeToolCallId(toolCall.id);
 	const encodedArgs: Record<string, Uint8Array> = Object.create(null);
 	const normalized = normalizeCursorMcpArguments(toolCall.arguments);
-	for (const name in normalized) encodedArgs[name] = encodeJsonValue(normalized[name]);
+	each(forInKeys(normalized), name => {
+		encodedArgs[name] = encodeJsonValue(normalized[name]);
+	});
 	const mcpResult =
 		result &&
 		create(proto.McpToolResultSchema, {
@@ -5123,61 +5374,77 @@ function buildConversationTurns(history: CursorHistory): Uint8Array[] {
 	const turns: Uint8Array[] = [];
 	const isUserTurn = (msg: Message) => msg.role === "user" || msg.role === "developer";
 	let i = 0;
-	while (i < messages.length) {
-		const msg = messages[i];
-		if (msg.role !== "user" && msg.role !== "developer") {
+	{
+		const spin12 = (budget11: number): Break | undefined => {
+			if (!(i < messages.length)) return BREAK;
+			const msg = messages[i];
+			if (msg.role !== "user" && msg.role !== "developer") {
+				i++;
+				return budget11 === 0 ? undefined : spin12(budget11 - 1);
+			}
+			if (i === historyEnd) return BREAK;
+			const userText = userContentText(msg.content).trim();
 			i++;
-			continue;
-		}
-		if (i === historyEnd) break;
-		const userText = userContentText(msg.content).trim();
-		i++;
-		if (userText.length === 0 && !hasImages(msg.content)) continue;
-		const messageId = deterministicUuid(`u:${turns.length}:${cursorUserContentKey(msg.content)}`);
-		const userMessage = createCursorUserMessage(msg.content, userText, messageId);
-		const userMessageBlobId = storeCursorBlob(blobStore, toBinary(proto.UserMessageSchema, userMessage));
-		const stepBlobIds: Uint8Array[] = [];
-		const pushStep = (step: proto.ConversationStep) =>
-			stepBlobIds.push(storeCursorBlob(blobStore, toBinary(proto.ConversationStepSchema, step)));
-		for (; i < messages.length && !isUserTurn(messages[i]); i++) {
-			const stepMsg = messages[i];
-			if (stepMsg.role === "toolResult" && !pairedToolCallIds.has(stepMsg.toolCallId)) {
-				pushStep(assistantTextStep(cursorOrphanToolResultText(stepMsg)));
+			if (userText.length === 0 && !hasImages(msg.content)) return budget11 === 0 ? undefined : spin12(budget11 - 1);
+			const messageId = deterministicUuid(`u:${turns.length}:${cursorUserContentKey(msg.content)}`);
+			const userMessage = createCursorUserMessage(msg.content, userText, messageId);
+			const userMessageBlobId = storeCursorBlob(blobStore, toBinary(proto.UserMessageSchema, userMessage));
+			const stepBlobIds: Uint8Array[] = [];
+			const pushStep = (step: proto.ConversationStep) =>
+				stepBlobIds.push(storeCursorBlob(blobStore, toBinary(proto.ConversationStepSchema, step)));
+			{
+				const spin11 = (budget12: number): Break | undefined => {
+					if (!(i < messages.length && !isUserTurn(messages[i]))) return BREAK;
+					const stepMsg = messages[i];
+					if (stepMsg.role === "toolResult" && !pairedToolCallIds.has(stepMsg.toolCallId)) {
+						pushStep(assistantTextStep(cursorOrphanToolResultText(stepMsg)));
+					}
+					if (stepMsg.role !== "assistant") {
+						i++;
+						return budget12 === 0 ? undefined : spin11(budget12 - 1);
+					}
+					// Thinking goes into turn history only where the root prompt replays it too.
+					const replayThinking = replays.has(i) || canReplayCursorThinking(stepMsg, history);
+					// Mirrors `buildCursorAssistantSteps`: a repeated call id is issued once.
+					const issuedCallIds = new Set<string>();
+					each(stepMsg.content, item => {
+						if (item.type === "text") {
+							if (item.text) pushStep(assistantTextStep(item.text));
+						} else if (item.type === "thinking") {
+							if (!item.thinking || !replayThinking) return;
+							pushStep(
+								create(proto.ConversationStepSchema, {
+									message: {
+										case: "thinkingMessage",
+										value: create(proto.ThinkingMessageSchema, { text: item.thinking }),
+									},
+								}),
+							);
+						} else if (item.type === "toolCall" && !issuedCallIds.has(item.id)) {
+							issuedCallIds.add(item.id);
+							pushStep(createCursorToolCallStep(item, toolResults.get(item.id)));
+						}
+					});
+
+					i++;
+					return budget12 === 0 ? undefined : spin11(budget12 - 1);
+				};
+				unfold(() => spin11(64));
 			}
-			if (stepMsg.role !== "assistant") continue;
-			// Thinking goes into turn history only where the root prompt replays it too.
-			const replayThinking = replays.has(i) || canReplayCursorThinking(stepMsg, history);
-			// Mirrors `buildCursorAssistantSteps`: a repeated call id is issued once.
-			const issuedCallIds = new Set<string>();
-			for (const item of stepMsg.content) {
-				if (item.type === "text") {
-					if (item.text) pushStep(assistantTextStep(item.text));
-				} else if (item.type === "thinking") {
-					if (!item.thinking || !replayThinking) continue;
-					pushStep(
-						create(proto.ConversationStepSchema, {
-							message: {
-								case: "thinkingMessage",
-								value: create(proto.ThinkingMessageSchema, { text: item.thinking }),
-							},
-						}),
-					);
-				} else if (item.type === "toolCall" && !issuedCallIds.has(item.id)) {
-					issuedCallIds.add(item.id);
-					pushStep(createCursorToolCallStep(item, toolResults.get(item.id)));
-				}
-			}
-		}
-		const turn = create(proto.ConversationTurnStructureSchema, {
-			turn: {
-				case: "agentConversationTurn",
-				value: create(proto.AgentConversationTurnStructureSchema, {
-					userMessage: userMessageBlobId,
-					steps: stepBlobIds,
-				}),
-			},
-		});
-		turns.push(storeCursorBlob(blobStore, toBinary(proto.ConversationTurnStructureSchema, turn)));
+			const turn = create(proto.ConversationTurnStructureSchema, {
+				turn: {
+					case: "agentConversationTurn",
+					value: create(proto.AgentConversationTurnStructureSchema, {
+						userMessage: userMessageBlobId,
+						steps: stepBlobIds,
+					}),
+				},
+			});
+			turns.push(storeCursorBlob(blobStore, toBinary(proto.ConversationTurnStructureSchema, turn)));
+
+			return budget11 === 0 ? undefined : spin12(budget11 - 1);
+		};
+		unfold(() => spin12(64));
 	}
 	return turns;
 }
@@ -5216,9 +5483,9 @@ export function buildCursorHistoryForTest(
 	);
 	const turnUserMessagesJson: JsonValue[] = [];
 	const turnStepMessagesJson: JsonValue[][] = [];
-	for (const turnBlobId of buildConversationTurns(history)) {
+	each(buildConversationTurns(history), turnBlobId => {
 		const turn = fromBinary(proto.ConversationTurnStructureSchema, readBlob(turnBlobId));
-		if (turn.turn.case !== "agentConversationTurn") continue;
+		if (turn.turn.case !== "agentConversationTurn") return;
 		const userMessage = fromBinary(proto.UserMessageSchema, readBlob(turn.turn.value.userMessage));
 		turnUserMessagesJson.push(toJson(proto.UserMessageSchema, userMessage));
 		turnStepMessagesJson.push(
@@ -5226,7 +5493,7 @@ export function buildCursorHistoryForTest(
 				toJson(proto.ConversationStepSchema, fromBinary(proto.ConversationStepSchema, readBlob(stepBlobId))),
 			),
 		);
-	}
+	});
 	return { rootPromptMessagesJson, turnUserMessagesJson, turnStepMessagesJson };
 }
 
@@ -5263,11 +5530,11 @@ function resolveCursorMaxMode(model: Model<"cursor-agent">, wireModelId: string)
 	}
 	let routesOwnId = routing.off === model.id;
 	let hasInferredMaxRoute = typeof routing.off === "string" && isCursorMaxModeWireId(routing.off);
-	for (const effort of STANDARD_EFFORTS) {
+	each(STANDARD_EFFORTS, effort => {
 		const target = routing[effort];
 		if (target === model.id) routesOwnId = true;
 		if (typeof target === "string" && isCursorMaxModeWireId(target)) hasInferredMaxRoute = true;
-	}
+	});
 	if (routesOwnId) return model.cursorMaxMode ?? isCursorMaxModeWireId(wireModelId);
 	if (model.cursorMaxMode === true && !hasInferredMaxRoute) return true;
 	return isCursorMaxModeWireId(wireModelId);
@@ -5475,10 +5742,12 @@ function buildCursorConversationState(
 	if (replays.size > 0) {
 		let records = 0;
 		let bytes = 0;
-		for (const replay of replays.values()) {
+		each(replays.values(), replay => {
 			records += replay.records.length;
-			for (const record of replay.records) bytes += record.byteLength;
-		}
+			each(replay.records, record => {
+				bytes += record.byteLength;
+			});
+		});
 		log("info", "replayedServerRecords", { turns: replays.size, records, bytes });
 	}
 	const dynamicToolNames = externalToolExecutor

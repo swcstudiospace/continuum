@@ -54,6 +54,16 @@ import {
 	tokenUsage,
 } from "./types";
 import { type DecodedJudgment, finiteNumber, type JudgmentImageAssets, type JudgmentWire, questionKey } from "./wire";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 function decodeSystemOne(payload: unknown): DecodedJudgment | undefined {
 	if (!isRecord(payload) || !isRecord(payload.answers)) return undefined;
@@ -69,10 +79,10 @@ function decodeSystemOne(payload: unknown): DecodedJudgment | undefined {
 /** Ids whose answer is OpenRouter's `{ type: "refusal" }`: the provider declined the question. */
 function refusedQuestions(answers: Readonly<Record<string, unknown>>): string[] {
 	const refused: string[] = [];
-	for (const id in answers) {
+	each(forInKeys(answers), id => {
 		const answer = answers[id];
 		if (isRecord(answer) && answer.type === "refusal") refused.push(id);
-	}
+	});
 	return refused;
 }
 
@@ -85,14 +95,20 @@ function stateWithImages(state: JudgmentRequest["state"], items: readonly JsonVa
 	if (!isRecord(state)) return [state, ...items];
 	const baseKey = "__omp_judgment_images";
 	let key = baseKey;
-	for (let suffix = 1; Object.hasOwn(state, key); suffix++) key = `${baseKey}_${suffix}`;
+	{
+		let cursor = 1;
+		const spin = (suffix: number, budget: number): Break | undefined => {
+			if (!Object.hasOwn(state, key)) return BREAK;
+			key = `${baseKey}_${suffix}`;
+			if (budget === 0) {
+				cursor = suffix + 1;
+				return;
+			}
+			return spin(suffix + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
+	}
 	return { ...state, [key]: items };
-}
-
-function* jsonStrings(value: unknown): Generator<string> {
-	if (typeof value === "string") yield value;
-	else if (Array.isArray(value)) for (const item of value) yield* jsonStrings(item);
-	else if (isRecord(value)) for (const key in value) yield* jsonStrings(value[key]);
 }
 
 /**
@@ -102,18 +118,22 @@ function* jsonStrings(value: unknown): Generator<string> {
  */
 export function referencedImageAssets(request: JudgmentRequest, assets: JudgmentImageAssets): JudgmentImageAssets {
 	const pending = new Set(Object.keys(assets));
-	const visit = (value: unknown): void => {
-		for (const text of jsonStrings(value)) {
-			if (pending.size === 0) return;
-			for (const reference of pending) if (text.includes(reference)) pending.delete(reference);
-		}
+	// Walks the strings of `value` in order, stopping once every asset is referenced.
+	const visit = (value: unknown): true | undefined => {
+		if (typeof value === "string") {
+			if (pending.size === 0) return true;
+			each(pending, reference => {
+				if (value.includes(reference)) pending.delete(reference);
+			});
+		} else if (Array.isArray(value)) return first(value, visit);
+		else if (isRecord(value)) return first(forInKeys(value), key => visit(value[key]));
 	};
 	visit(request.state);
-	for (const id in request.questions) {
+	each(forInKeys(request.questions), id => {
 		const question = request.questions[id];
 		visit(question.instructions);
 		if (question.type !== "box") visit(question.criteria);
-	}
+	});
 	// `fromEntries` defines own properties, so a `__proto__` reference stays an ordinary key.
 	return Object.fromEntries(Object.entries(assets).filter(([reference]) => !pending.has(reference)));
 }
@@ -143,10 +163,10 @@ type WireQuestion = Exclude<Question, BoxQuestion> | Omit<BoxQuestion, "image">;
 /** `questions` as System One takes them: a box question's `image` only names the image its edges measure locally. */
 function wireQuestions(questions: Questions): Record<string, WireQuestion> {
 	const wire: Record<string, WireQuestion> = idMap();
-	for (const id in questions) {
+	each(forInKeys(questions), id => {
 		const question = questions[id];
 		wire[id] = question.type === "box" ? { type: "box", instructions: question.instructions } : question;
-	}
+	});
 	return wire;
 }
 
@@ -179,12 +199,19 @@ export const typesafeWire: JudgmentWire = {
 			suppliedAssets.map(([reference, image]) => [reference, encodeSystemOneImage(image)]),
 		);
 		const references: string[] = [];
-		for (const image of images) {
+		each(images, image => {
 			let reference = crypto.randomUUID();
-			while (Object.hasOwn(assets, reference)) reference = crypto.randomUUID();
+			{
+				const spin2 = (budget2: number): Break | undefined => {
+					if (!Object.hasOwn(assets, reference)) return BREAK;
+					reference = crypto.randomUUID();
+					return budget2 === 0 ? undefined : spin2(budget2 - 1);
+				};
+				unfold(() => spin2(64));
+			}
 			assets[reference] = encodeSystemOneImage(image);
 			references.push(reference);
-		}
+		});
 
 		return {
 			state: references.length ? stateWithImages(request.state, references) : request.state,
@@ -200,7 +227,12 @@ const PORTABLE_QUESTION_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** Whether `questions` travel under their positions because an id of theirs is not portable. Ids never reach the model. */
 function needsQuestionKeys(questions: Questions): boolean {
-	for (const id in questions) if (!PORTABLE_QUESTION_ID.test(id)) return true;
+	{
+		const walked1 = first(forInKeys(questions), (id): Returned<boolean> | undefined => {
+			if (!PORTABLE_QUESTION_ID.test(id)) return returning(true);
+		});
+		if (walked1) return walked1.value;
+	}
 	return false;
 }
 
@@ -210,7 +242,9 @@ function portableQuestions(questions: Questions): Record<string, WireQuestion> {
 	if (!needsQuestionKeys(questions)) return wire;
 	const keyed: Record<string, WireQuestion> = {};
 	let index = 0;
-	for (const id in wire) keyed[questionKey(index++)] = wire[id];
+	each(forInKeys(wire), id => {
+		keyed[questionKey(index++)] = wire[id];
+	});
 	return keyed;
 }
 
@@ -220,10 +254,10 @@ function decodePortable(payload: unknown, request: JudgmentRequest): DecodedJudg
 	if (!decoded || !needsQuestionKeys(request.questions)) return decoded;
 	const answers: Record<string, unknown> = idMap();
 	let index = 0;
-	for (const id in request.questions) {
+	each(forInKeys(request.questions), id => {
 		const answer = decoded.answers[questionKey(index++)];
 		if (answer !== undefined) answers[id] = answer;
-	}
+	});
 	return { ...decoded, answers, refused: refusedQuestions(answers) };
 }
 

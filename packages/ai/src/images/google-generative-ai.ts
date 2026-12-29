@@ -3,6 +3,7 @@ import { withAuth } from "../auth-retry";
 import * as AIError from "../error";
 import { errorMessage, ImageApiError, imageBaseUrl, modelHeaders, usageFromWire, validateImageInput } from "./shared";
 import type { GeneratedImage, ImageGenerationOptions, ImageGenerationRequest, ImageGenerationResult } from "./types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 interface GeminiPart {
 	text?: string;
@@ -25,7 +26,9 @@ export async function generateGoogleImage(
 			: undefined;
 	const fetchImpl = options.fetch ?? fetch;
 	const inputImages = request.inputImages ?? [];
-	for (const image of inputImages) validateImageInput(image);
+	each(inputImages, image => {
+		validateImageInput(image);
+	});
 	const parts: GeminiPart[] = inputImages.map(image => ({ inlineData: image }));
 	parts.push({ text: request.prompt });
 	const body = {
@@ -75,12 +78,12 @@ export async function generateGoogleImage(
 	const responseParts = response.candidates?.flatMap(candidate => candidate.content?.parts ?? []) ?? [];
 	const images: GeneratedImage[] = [];
 	const textParts: string[] = [];
-	for (const part of responseParts) {
+	each(responseParts, part => {
 		if (part.text) textParts.push(part.text);
 		if (part.inlineData?.data && part.inlineData.mimeType) {
 			images.push({ data: part.inlineData.data, mimeType: part.inlineData.mimeType });
 		}
-	}
+	});
 	const text = textParts.join("\n").trim();
 	const wireUsage = response.usageMetadata;
 	const usage = usageFromWire(

@@ -8,6 +8,7 @@ import {
 import { LRUCache } from "@oh-my-pi/pi-utils/lru";
 import { $env, logger } from "@oh-my-pi/pi-utils";
 import type { FetchImpl, Message } from "../types";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 /**
  * Infer whether the current request to Copilot is user-initiated or agent-initiated.
  * Accepts `unknown[]` because providers may pass pre-converted message shapes.
@@ -52,8 +53,11 @@ export function resolveCopilotIntegrationIdOverride(
  */
 function explicitCopilotIntegrationId(headers: Record<string, string> | undefined): unknown {
 	if (!headers) return undefined;
-	for (const name of Object.keys(headers)) {
-		if (name.toLowerCase() === "copilot-integration-id") return headers[name];
+	{
+		const walked = first(Object.keys(headers), (name): Returned<unknown> | undefined => {
+			if (name.toLowerCase() === "copilot-integration-id") return returning(headers[name]);
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -308,13 +312,13 @@ export function getCopilotInitiatorOverride(headers: Record<string, string> | un
 	if (!headers) return undefined;
 
 	let override: CopilotInitiator | undefined;
-	for (const [key, value] of Object.entries(headers)) {
-		if (key.toLowerCase() !== "x-initiator") continue;
+	each(Object.entries(headers), ([key, value]) => {
+		if (key.toLowerCase() !== "x-initiator") return;
 		const normalized = value.trim().toLowerCase();
 		if (normalized === "user" || normalized === "agent") {
 			override = normalized;
 		}
-	}
+	});
 
 	return override;
 }

@@ -1,5 +1,6 @@
 import { pyCall } from "./rendering";
 import type { InbandTool } from "./types";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 const INTENT_PLACEHOLDER = "…";
 
@@ -63,9 +64,9 @@ export function renderToolExamplesJsdoc(tool: InbandTool): string {
 function bareStringArg(args: Record<string, unknown>): string | undefined {
 	let sole: unknown;
 	let count = 0;
-	for (const key in args) {
+	each(forInKeys(args), key => {
 		count++;
 		sole = args[key];
-	}
+	});
 	return count === 1 && typeof sole === "string" ? sole : undefined;
 }

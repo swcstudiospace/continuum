@@ -3,6 +3,7 @@ import { decodeValue } from "./coercion";
 import { emitHermesToolCall } from "./hermes";
 import { literalOpeners } from "./markup";
 import type { InbandScanEvent, InbandScanner } from "./types";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const PLURAL_OPEN = "<tool_calls>";
 const PLURAL_CLOSE = "</tool_calls>";
@@ -43,82 +44,88 @@ export class QwenXmlInbandScanner implements InbandScanner {
 
 	#drain(flush: boolean): InbandScanEvent[] {
 		const events: InbandScanEvent[] = [];
-		while (this.#buffer.length > 0) {
-			if (!this.#insideSection) {
-				const plural = this.#buffer.indexOf(PLURAL_OPEN);
-				const singular = this.#buffer.indexOf(SINGULAR_OPEN);
-				// A singular open cannot precede a plural one at the same offset
-				// (`<tool_call>` never matches inside `<tool_calls>`).
-				const open = plural >= 0 && (singular < 0 || plural <= singular) ? plural : singular;
-				if (open >= 0) {
-					if (open > 0) events.push({ type: "text", text: this.#buffer.slice(0, open) });
-					const isPlural = this.#buffer.startsWith(PLURAL_OPEN, open);
-					this.#sectionClose = isPlural ? PLURAL_CLOSE : SINGULAR_CLOSE;
-					this.#buffer = this.#buffer.slice(open + (isPlural ? PLURAL_OPEN : SINGULAR_OPEN).length);
-					this.#insideSection = true;
-					continue;
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(this.#buffer.length > 0)) return BREAK;
+				if (!this.#insideSection) {
+					const plural = this.#buffer.indexOf(PLURAL_OPEN);
+					const singular = this.#buffer.indexOf(SINGULAR_OPEN);
+					// A singular open cannot precede a plural one at the same offset
+					// (`<tool_call>` never matches inside `<tool_calls>`).
+					const open = plural >= 0 && (singular < 0 || plural <= singular) ? plural : singular;
+					if (open >= 0) {
+						if (open > 0) events.push({ type: "text", text: this.#buffer.slice(0, open) });
+						const isPlural = this.#buffer.startsWith(PLURAL_OPEN, open);
+						this.#sectionClose = isPlural ? PLURAL_CLOSE : SINGULAR_CLOSE;
+						this.#buffer = this.#buffer.slice(open + (isPlural ? PLURAL_OPEN : SINGULAR_OPEN).length);
+						this.#insideSection = true;
+						return budget === 0 ? undefined : spin(budget - 1);
+					}
+					if (flush) {
+						events.push({ type: "text", text: this.#buffer });
+						this.#buffer = "";
+						return BREAK;
+					}
+					const held = longestSuffixPrefix(this.#buffer, PLURAL_OPEN);
+					const visibleLength = this.#buffer.length - held;
+					if (visibleLength > 0) {
+						events.push({ type: "text", text: this.#buffer.slice(0, visibleLength) });
+						this.#buffer = this.#buffer.slice(visibleLength);
+					}
+					return BREAK;
 				}
-				if (flush) {
-					events.push({ type: "text", text: this.#buffer });
-					this.#buffer = "";
-					break;
-				}
-				const held = longestSuffixPrefix(this.#buffer, PLURAL_OPEN);
-				const visibleLength = this.#buffer.length - held;
-				if (visibleLength > 0) {
-					events.push({ type: "text", text: this.#buffer.slice(0, visibleLength) });
-					this.#buffer = this.#buffer.slice(visibleLength);
-				}
-				break;
-			}
 
-			const singular = this.#sectionClose === SINGULAR_CLOSE;
-			const opener = singular ? SINGULAR_OPEN : PLURAL_OPEN;
-			const close = this.#buffer.indexOf(this.#sectionClose);
-			if (close < 0) {
-				// An unterminated section is no call: what the model wrote stays visible.
-				if (flush) {
-					events.push({ type: "text", text: opener + this.#buffer });
-					this.#buffer = "";
+				const singular = this.#sectionClose === SINGULAR_CLOSE;
+				const opener = singular ? SINGULAR_OPEN : PLURAL_OPEN;
+				const close = this.#buffer.indexOf(this.#sectionClose);
+				if (close < 0) {
+					// An unterminated section is no call: what the model wrote stays visible.
+					if (flush) {
+						events.push({ type: "text", text: opener + this.#buffer });
+						this.#buffer = "";
+					}
+					return BREAK;
 				}
-				break;
-			}
-			const section = this.#buffer.slice(0, close);
-			const callsBefore = events.length;
-			// Self-closing call elements (`<read path="…" />`) are a plural-section
-			// shape only. A singular `<tool_call>` body is a function block or a
-			// hermes-JSON object; scanning it for elements would turn any `<br/>`
-			// inside a parameter value into a phantom tool call.
-			if (!singular) {
-				for (const element of section.match(/<[^<>]+\/>/gs) ?? []) {
-					const call = parseToolElement(element);
-					if (!call) continue;
+				const section = this.#buffer.slice(0, close);
+				const callsBefore = events.length;
+				// Self-closing call elements (`<read path="…" />`) are a plural-section
+				// shape only. A singular `<tool_call>` body is a function block or a
+				// hermes-JSON object; scanning it for elements would turn any `<br/>`
+				// inside a parameter value into a phantom tool call.
+				if (!singular) {
+					each(section.match(/<[^<>]+\/>/gs) ?? [], element => {
+						const call = parseToolElement(element);
+						if (!call) return;
+						const id = `call_${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`;
+						events.push({ type: "toolStart", id, name: call.name });
+						events.push({ type: "toolEnd", id, name: call.name, arguments: call.arguments, rawBlock: element });
+					});
+				}
+				let sawFunctionBlock = false;
+				each(section.matchAll(FUNCTION_BLOCK), block => {
+					sawFunctionBlock = true;
+					const call = parseFunctionBlock(block[1]!, block[2] ?? "", this.#stringArgs(block[1]!));
 					const id = `call_${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`;
 					events.push({ type: "toolStart", id, name: call.name });
-					events.push({ type: "toolEnd", id, name: call.name, arguments: call.arguments, rawBlock: element });
+					events.push({ type: "toolEnd", id, name: call.name, arguments: call.arguments, rawBlock: block[0] });
+				});
+				// A singular section without a `<function=` block is the hermes-JSON
+				// call shape most of the `qwen` class emits natively (`<tool_call>{"name":
+				// …,"arguments":…}</tool_call>`) or unterminated prose the healing pattern
+				// routes here. Reuse the hermes parser so those calls are not swallowed.
+				if (singular && !sawFunctionBlock) {
+					emitHermesToolCall(section, `call_${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`, false, events);
 				}
-			}
-			let sawFunctionBlock = false;
-			for (const block of section.matchAll(FUNCTION_BLOCK)) {
-				sawFunctionBlock = true;
-				const call = parseFunctionBlock(block[1]!, block[2] ?? "", this.#stringArgs(block[1]!));
-				const id = `call_${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`;
-				events.push({ type: "toolStart", id, name: call.name });
-				events.push({ type: "toolEnd", id, name: call.name, arguments: call.arguments, rawBlock: block[0] });
-			}
-			// A singular section without a `<function=` block is the hermes-JSON
-			// call shape most of the `qwen` class emits natively (`<tool_call>{"name":
-			// …,"arguments":…}</tool_call>`) or unterminated prose the healing pattern
-			// routes here. Reuse the hermes parser so those calls are not swallowed.
-			if (singular && !sawFunctionBlock) {
-				emitHermesToolCall(section, `call_${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`, false, events);
-			}
-			// A section no shape parses is literal text the model wrote, not a call to swallow.
-			if (events.length === callsBefore) {
-				events.push({ type: "text", text: opener + section + this.#sectionClose });
-			}
-			this.#buffer = this.#buffer.slice(close + this.#sectionClose.length);
-			this.#insideSection = false;
+				// A section no shape parses is literal text the model wrote, not a call to swallow.
+				if (events.length === callsBefore) {
+					events.push({ type: "text", text: opener + section + this.#sectionClose });
+				}
+				this.#buffer = this.#buffer.slice(close + this.#sectionClose.length);
+				this.#insideSection = false;
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 		return events;
 	}
@@ -128,9 +135,9 @@ function parseToolElement(element: string): { name: string; arguments: Record<st
 	const match = TOOL_ELEMENT.exec(element);
 	if (!match) return undefined;
 	const args: Record<string, unknown> = {};
-	for (const attribute of match[2]?.matchAll(ATTRIBUTE) ?? []) {
+	each(match[2]?.matchAll(ATTRIBUTE) ?? [], attribute => {
 		args[attribute[1]!] = attribute[3] ?? attribute[4] ?? "";
-	}
+	});
 	return { name: match[1]!, arguments: args };
 }
 
@@ -148,19 +155,33 @@ function parseFunctionBlock(
 	stringArgs: ReadonlySet<string>,
 ): { name: string; arguments: Record<string, unknown> } {
 	const args: Record<string, unknown> = {};
-	for (const [, key, raw = ""] of body.matchAll(PARAMETER_BLOCK)) {
+	each(body.matchAll(PARAMETER_BLOCK), ([, key, raw = ""]) => {
 		// The template writes the value on its own lines between the tags; strip one
 		// boundary newline from each edge so the value matches what the model meant.
 		const value = raw.replace(/^\r?\n/, "").replace(/\r?\n$/, "");
 		args[key!] = stringArgs.has(key!) ? value : decodeValue(value);
-	}
+	});
 	return { name, arguments: args };
 }
 
 function longestSuffixPrefix(text: string, target: string): number {
 	const max = Math.min(text.length, target.length - 1);
-	for (let length = max; length > 0; length--) {
-		if (text.endsWith(target.slice(0, length))) return length;
+	{
+		let cursor = max;
+		const spin2 = (length: number, budget2: number): Returned<number> | Break | undefined => {
+			if (!(length > 0)) return BREAK;
+			if (text.endsWith(target.slice(0, length))) return returning(length);
+
+			if (budget2 === 0) {
+				cursor = length - 1;
+				return;
+			}
+			return spin2(length - 1, budget2 - 1);
+		};
+		{
+			const walked = unfold(() => spin2(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return 0;
 }

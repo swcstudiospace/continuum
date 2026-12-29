@@ -2,6 +2,7 @@ import { Buffer } from "node:buffer";
 import * as fs from "node:fs/promises";
 import { redactHeaders } from "./http-inspector";
 import { decodeRequestBodyBytes } from "./request-body";
+import { type Returned, each, forInKeys, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const REQUEST_DEBUG_ENV = "PI_REQ_DEBUG";
 const textEncoder = new TextEncoder();
@@ -208,16 +209,26 @@ function copyResponseMetadata(target: Response, source: Response): void {
 }
 
 async function reserveRequestDebugFile(): Promise<ReservedRequestDebugFile> {
-	for (;;) {
-		const id = nextSessionId++;
-		const requestPath = `rr-session-${id}.json`;
-		try {
-			const handle = await fs.open(requestPath, "wx");
-			return { id, requestPath, responsePath: `rr-session-${id}.res.log`, handle, overwrite: false };
-		} catch (error) {
-			if (isFileExistsError(error)) continue;
-			throw error;
-		}
+	{
+		return (
+			await unfoldAsync(async (): Promise<Returned<ReservedRequestDebugFile> | undefined> => {
+				const id = nextSessionId++;
+				const requestPath = `rr-session-${id}.json`;
+				try {
+					const handle = await fs.open(requestPath, "wx");
+					return returning({
+						id,
+						requestPath,
+						responsePath: `rr-session-${id}.res.log`,
+						handle,
+						overwrite: false,
+					});
+				} catch (error) {
+					if (isFileExistsError(error)) return;
+					throw error;
+				}
+			})
+		).value;
 	}
 }
 
@@ -306,14 +317,16 @@ function formatResponseHeaderBlock(statusLine: string, headers?: RequestDebugHea
 	const lines = [statusLine];
 	const record = redactHeaders(headersToRecord(headers));
 	if (record) {
-		for (const name in record) {
+		each(forInKeys(record), name => {
 			const value = record[name];
 			if (Array.isArray(value)) {
-				for (const item of value) lines.push(`${name}: ${item}`);
+				each(value, item => {
+					lines.push(`${name}: ${item}`);
+				});
 			} else {
 				lines.push(`${name}: ${value}`);
 			}
-		}
+		});
 	}
 	return `${lines.join("\r\n")}\r\n\r\n`;
 }
@@ -328,12 +341,12 @@ function headersToRecord(headers: RequestDebugHeaders): Record<string, string | 
 			record[key] = value;
 		});
 	} else {
-		for (const key in headers) {
+		each(forInKeys(headers), key => {
 			const value = headers[key];
-			if (value === undefined || value === null) continue;
+			if (value === undefined || value === null) return;
 			hasHeaders = true;
 			record[key] = Array.isArray(value) ? value.map(String) : String(value);
-		}
+		});
 	}
 	return hasHeaders ? record : undefined;
 }

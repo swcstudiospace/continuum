@@ -31,6 +31,8 @@
  * `thinking`/`reasoning`, optional trailing spaces, tolerating a trailing CR
  * from a CRLF newline.
  */
+import { each } from "@oh-my-pi/pi-continuum/unfold";
+
 const OPENER_LINE = /^ {0,3}`{3,}(?:thinking|reasoning)[ \t]*\r?$/i;
 
 /** Could `line` (a partial, newline-not-yet-seen) still grow into {@link OPENER_LINE}? */
@@ -61,16 +63,16 @@ export class ThinkingFenceStripper {
 	/** Consume one thinking delta; returns the sanitized text to emit (may be empty). */
 	push(chunk: string): string {
 		let out = "";
-		for (const ch of chunk) {
+		each(chunk, ch => {
 			if (this.#passthrough) {
 				out += ch;
 				if (ch === "\n") this.#passthrough = false;
-				continue;
+				return;
 			}
 			if (ch === "\n") {
 				if (!OPENER_LINE.test(this.#carry)) out += `${this.#carry}\n`;
 				this.#carry = "";
-				continue;
+				return;
 			}
 			this.#carry += ch;
 			if (!couldBeOpenerPrefix(this.#carry)) {
@@ -78,7 +80,7 @@ export class ThinkingFenceStripper {
 				this.#carry = "";
 				this.#passthrough = true;
 			}
-		}
+		});
 		return out;
 	}
 

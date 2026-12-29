@@ -58,6 +58,7 @@ import { UsageService } from "./auth/usage";
 import { DEFAULT_USAGE_REQUEST_TIMEOUT_MS, UsageCache } from "./auth/usage-cache";
 import type { UsageLogger } from "./usage";
 import { defaultRankingStrategy, defaultUsageProvider } from "./usage/registry";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export { OAUTH_ORG_POLICY_BLOCK_SCOPE } from "./auth/blocks";
 export {
@@ -297,7 +298,9 @@ class LocalAuthStorageBackend implements AuthStorageBackend {
 	setAccountPolicies(config: AuthAccountPolicyConfig): void {
 		const pool = this.#modules.pool;
 		const stored = new Map<string, AuthCredential[]>();
-		for (const provider of pool.providers()) stored.set(provider, pool.credentials(provider));
+		each(pool.providers(), provider => {
+			stored.set(provider, pool.credentials(provider));
+		});
 		this.#policies.replace(config.accountPolicies, config.defaultReservePct, stored);
 	}
 

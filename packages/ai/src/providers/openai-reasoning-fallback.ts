@@ -1,6 +1,16 @@
 import { extractHttpStatusFromError, isRecord } from "@oh-my-pi/pi-utils";
 import type { CapturedHttpErrorResponse } from "../utils/http-inspector";
 import { isOpenAIRequestValidationError, OpenAIResponsesRequestRejection } from "./openai-request-error";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Fallback marker: the server rejected the `chat_template_kwargs.reasoning_effort`
@@ -91,9 +101,12 @@ function readTemplateKwargReasoningEffort(params: Record<string, unknown>): stri
 /** Remove `chat_template_kwargs.reasoning_effort`, dropping the kwargs object when it becomes empty. */
 function deleteTemplateKwargReasoningEffort(kwargs: Record<string, unknown>, parent: Record<string, unknown>): void {
 	delete kwargs.reasoning_effort;
-	for (const key in kwargs) {
-		void key;
-		return;
+	{
+		const walked = first(forInKeys(kwargs), key => {
+			void key;
+			return returning(undefined);
+		});
+		if (walked) return walked.value;
 	}
 	delete parent.chat_template_kwargs;
 }
@@ -101,8 +114,11 @@ function deleteTemplateKwargReasoningEffort(kwargs: Record<string, unknown>, par
 function deleteReasoningEffort(reasoning: Record<string, unknown>, parent: Record<string, unknown>): boolean {
 	if (typeof reasoning.effort !== "string") return false;
 	delete reasoning.effort;
-	for (const key in reasoning) {
-		if (key !== "effort") return true;
+	{
+		const walked1 = first(forInKeys(reasoning), (key): Returned<boolean> | undefined => {
+			if (key !== "effort") return returning(true);
+		});
+		if (walked1) return walked1.value;
 	}
 	delete parent.reasoning;
 	return true;
@@ -288,9 +304,15 @@ function parseKnownReasoningValues(text: string): Set<string> {
 	const values = new Set<string>();
 	const quotedPattern = /["'`](none|minimal|low|medium|high|xhigh|max)["'`]/gi;
 	let quotedMatch = quotedPattern.exec(text);
-	while (quotedMatch !== null) {
-		values.add(quotedMatch[1]!.toLowerCase());
-		quotedMatch = quotedPattern.exec(text);
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(quotedMatch !== null)) return BREAK;
+			values.add(quotedMatch[1]!.toLowerCase());
+			quotedMatch = quotedPattern.exec(text);
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	const allowedMatch =
 		/(?:must be|one of|allowed values?|supported values?(?: are)?|expected|(?:valid|supported|allowed) levels?(?: are)?)[^.\n]+/i.exec(
@@ -300,9 +322,15 @@ function parseKnownReasoningValues(text: string): Set<string> {
 		const allowedText = allowedMatch[0]!;
 		const barePattern = /\b(none|minimal|low|medium|high|xhigh|max)\b/gi;
 		let bareMatch = barePattern.exec(allowedText);
-		while (bareMatch !== null) {
-			values.add(bareMatch[1]!.toLowerCase());
-			bareMatch = barePattern.exec(allowedText);
+		{
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(bareMatch !== null)) return BREAK;
+				values.add(bareMatch[1]!.toLowerCase());
+				bareMatch = barePattern.exec(allowedText);
+
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
 		}
 	}
 	return values;
@@ -322,8 +350,11 @@ function orderedEnabledAllowedValues(allowed: Set<string>): string[] {
 }
 
 function lowestEnabledAllowedValue(allowed: Set<string>): string | undefined {
-	for (const value of ENABLED_REASONING_VALUES) {
-		if (allowed.has(value)) return value;
+	{
+		const walked2 = first(ENABLED_REASONING_VALUES, (value): Returned<string | undefined> | undefined => {
+			if (allowed.has(value)) return returning(value);
+		});
+		if (walked2) return walked2.value;
 	}
 	return undefined;
 }
@@ -341,17 +372,17 @@ function nearestEnabledReasoningFallback(currentEffort: string, allowed: Set<str
 	let best: string | undefined;
 	let bestDistance = Number.POSITIVE_INFINITY;
 	let bestRank = Number.NEGATIVE_INFINITY;
-	for (const candidate of allowedEnabled) {
-		if (candidate === current) continue;
+	each(allowedEnabled, candidate => {
+		if (candidate === current) return;
 		const candidateRank = REASONING_VALUE_RANK[candidate];
-		if (candidateRank === undefined) continue;
+		if (candidateRank === undefined) return;
 		const distance = Math.abs(candidateRank - currentRank);
 		if (distance < bestDistance || (distance === bestDistance && candidateRank > bestRank)) {
 			best = candidate;
 			bestDistance = distance;
 			bestRank = candidateRank;
 		}
-	}
+	});
 	return best;
 }
 

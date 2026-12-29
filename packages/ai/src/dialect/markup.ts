@@ -4,6 +4,8 @@
  */
 
 /** One piece of markup as regex sources; a defused copy has a zero-width space between `head` and `tail`. */
+import { each } from "@oh-my-pi/pi-continuum/unfold";
+
 export interface MarkupOpener {
 	readonly head: string;
 	readonly tail: string;
@@ -20,10 +22,10 @@ function escapeRegex(text: string): string {
 export function literalOpeners(tokens: Iterable<string>): MarkupOpener[] {
 	const openers: MarkupOpener[] = [];
 	const all = [...new Set(tokens)];
-	for (const token of all) {
-		if (all.some(other => other !== token && token.indexOf(other) > 0)) continue;
+	each(all, token => {
+		if (all.some(other => other !== token && token.indexOf(other) > 0)) return;
 		const [first = ""] = token;
 		openers.push({ head: escapeRegex(first), tail: escapeRegex(token.slice(first.length)) });
-	}
+	});
 	return openers;
 }

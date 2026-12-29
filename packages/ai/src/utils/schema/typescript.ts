@@ -10,6 +10,7 @@
  */
 
 import { isJsonObject } from "./types";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface JsonSchemaToTsOptions {
 	/** Indentation unit for nested object bodies. Default two spaces (none in `harmony` style). */
@@ -47,17 +48,19 @@ function literal(value: unknown): string {
 function joinUnion(parts: readonly string[]): string {
 	const seen = new Set<string>();
 	const unique: string[] = [];
-	for (const part of parts) {
-		if (seen.has(part)) continue;
+	each(parts, part => {
+		if (seen.has(part)) return;
 		seen.add(part);
 		unique.push(part);
-	}
+	});
 	return unique.length > 0 ? unique.join(" | ") : "never";
 }
 
 function emitDescription(lines: string[], description: string, ctx: Ctx, pad: string): void {
 	if (ctx.harmony) {
-		for (const line of description.split("\n")) lines.push(`${pad}// ${line}`.trimEnd());
+		each(description.split("\n"), line => {
+			lines.push(`${pad}// ${line}`.trimEnd());
+		});
 		return;
 	}
 	// `* /` keeps a stray closing token inside the description from ending the comment.
@@ -67,7 +70,9 @@ function emitDescription(lines: string[], description: string, ctx: Ctx, pad: st
 		return;
 	}
 	lines.push(`${pad}/**`);
-	for (const line of safe.split("\n")) lines.push(`${pad} * ${line}`);
+	each(safe.split("\n"), line => {
+		lines.push(`${pad} * ${line}`);
+	});
 	lines.push(`${pad} */`);
 }
 
@@ -97,7 +102,7 @@ function convertObject(node: Record<string, unknown>, ctx: Ctx, pad: string): st
 			Array.isArray(node.required) ? node.required.filter((key): key is string => typeof key === "string") : [],
 		);
 		const delimiter = ctx.harmony ? "," : ";";
-		for (const key in properties) {
+		each(forInKeys(properties), key => {
 			const value = properties[key];
 			if (
 				ctx.comments &&
@@ -110,7 +115,7 @@ function convertObject(node: Record<string, unknown>, ctx: Ctx, pad: string): st
 			const optional = required.has(key) ? "" : "?";
 			const name = SAFE_KEY.test(key) ? key : JSON.stringify(key);
 			body.push(`${childPad}${name}${optional}: ${convert(value, ctx, childPad)}${delimiter}`);
-		}
+		});
 	}
 
 	// No named properties: pure record / open / empty object.
@@ -192,13 +197,13 @@ export function jsonSchemaToTypeScript(schema: unknown, options?: JsonSchemaToTs
 	const root = isJsonObject(schema) ? schema : undefined;
 	let defs: Record<string, unknown> | undefined;
 	if (root) {
-		for (const key of ["definitions", "$defs"] as const) {
+		each(["definitions", "$defs"] as const, key => {
 			const value = root[key];
 			if (isJsonObject(value)) {
 				defs ??= {};
 				Object.assign(defs, value);
 			}
-		}
+		});
 	}
 	const harmony = options?.style === "harmony";
 	const ctx: Ctx = {

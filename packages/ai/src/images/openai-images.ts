@@ -12,6 +12,7 @@ import {
 	validateImageInput,
 } from "./shared";
 import type { ImageGenerationOptions, ImageGenerationRequest, ImageGenerationResult } from "./types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export const XAI_MAX_EDIT_IMAGES = 3;
 export const STENCIL_MAX_EDIT_IMAGES = 5;
@@ -107,21 +108,21 @@ export async function generateOpenAIImage(
 				if (!isGptImage) form.set("response_format", "b64_json");
 				if (size) form.set("size", size);
 				// Multipart carries scalars only; nested values stay on the JSON routes.
-				for (const [key, value] of Object.entries(extraBody ?? {})) {
+				each(Object.entries(extraBody ?? {}), ([key, value]) => {
 					if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
 						form.set(key, String(value));
 					}
-				}
+				});
 				// 重复的标量 `image` 字段会被判为 `duplicate_parameter`；多图须使用官方 SDK
 				// 同款的 `image[]` 数组语法。单图保留标量字段，兼容只接受 `image` 的端点。
 				const imageField = inputImages.length === 1 ? "image" : "image[]";
-				for (const image of inputImages) {
+				each(inputImages, image => {
 					validateImageInput(image);
 					form.append(
 						imageField,
 						new File([Buffer.from(image.data, "base64")], "image", { type: image.mimeType }),
 					);
-				}
+				});
 				response = await postMultipart({
 					model,
 					url: endpoint("/images/edits"),

@@ -16,6 +16,17 @@ import * as AIError from "./error";
 import prompt from "./prompts/thinking-probe.md" with { type: "text" };
 import type { Api, Context, FetchImpl, Model, OpenAIReasoningDisableMode, SimpleStreamOptions } from "./types";
 import { AssistantMessageEventStream } from "./utils/event-stream";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	forAwait,
+	iterateAsync,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const PROBE_TIMEOUT_MS = 45_000;
 const PROBE_OUTPUT_TOKENS = 1024;
@@ -246,96 +257,135 @@ async function probe<TApi extends Api>(
 	// The neutral control distinguishes unsupported thinking from a model or
 	// endpoint that cannot serve even a plain request. It shares the first batch.
 	let baseline: ThinkingProbeAttempt | undefined;
-	for (let index = 0; index < batches.length; index++) {
-		const formats = batches[index];
-		if (!formats) continue;
-		const probed = new Map<ThinkingProbeFormat, ThinkingProbeAttempt[]>();
-		const rowsOf = (format: ThinkingProbeFormat): readonly ThinkingProbeAttempt[] => probed.get(format) ?? [];
-		const jobs: {
-			format: ThinkingProbeFormat;
-			effort: Effort | undefined;
-			promise: Promise<ThinkingProbeAttempt | "server-error" | undefined>;
-		}[] = [];
-		for (const format of formats) {
-			probed.set(format, []);
-			for (const effort of TOGGLE_FORMATS[format] ? [undefined] : efforts) {
-				jobs.push({
-					format,
-					effort,
-					promise: probeAttempt(model, format, effort, effort ?? toggleEffort, options, run),
+	{
+		const walked2 = await iterateAsync(
+			0 as number,
+			index => index < batches.length,
+			index => index + 1,
+			async (index: number): Promise<Returned<ProbeSelection> | undefined> => {
+				const formats = batches[index];
+				if (!formats) return;
+				const probed = new Map<ThinkingProbeFormat, ThinkingProbeAttempt[]>();
+				const rowsOf = (format: ThinkingProbeFormat): readonly ThinkingProbeAttempt[] => probed.get(format) ?? [];
+				const jobs: {
+					format: ThinkingProbeFormat;
+					effort: Effort | undefined;
+					promise: Promise<ThinkingProbeAttempt | "server-error" | undefined>;
+				}[] = [];
+				each(formats, format => {
+					probed.set(format, []);
+					each(TOGGLE_FORMATS[format] ? [undefined] : efforts, effort => {
+						jobs.push({
+							format,
+							effort,
+							promise: probeAttempt(model, format, effort, effort ?? toggleEffort, options, run),
+						});
+					});
 				});
-			}
-		}
-		if (index === 0) {
-			jobs.push({
-				format: "none",
-				effort: undefined,
-				promise: probeAttempt(model, "none", undefined, undefined, options, run),
-			});
-		}
-		const results = await Promise.all(jobs.map(job => job.promise));
-		options.signal?.throwIfAborted();
-		const plain = index === 0 ? results.at(-1) : undefined;
-		if (plain && plain !== "server-error") {
-			baseline = plain;
-			attempts.push(plain);
-		}
-		const serverErrors: ThinkingProbeAttempt[] = [];
-		for (let jobIndex = 0; jobIndex < jobs.length; jobIndex++) {
-			const job = jobs[jobIndex];
-			const result = results[jobIndex];
-			if (!job || job.format === "none" || !result) continue;
-			if (result === "server-error") {
-				serverErrors.push({ format: job.format, effort: job.effort, accepted: false, observed: false });
-				continue;
-			}
-			attempts.push(result);
-			probed.get(job.format)?.push(result);
-		}
-		// With the plain control served, a format the host only ever answered with 500/501 fails on its
-		// own fields (a relay forwarding unknown fields as SDK kwargs crashes instead of answering 400).
-		// A 500/501 beside an accepted tier of the same format stays inconclusive.
-		if (baseline?.accepted) {
-			for (const rejected of serverErrors) {
-				if (rowsOf(rejected.format).some(attempt => attempt.accepted)) continue;
-				attempts.push(rejected);
-				probed.get(rejected.format)?.push(rejected);
-			}
-		}
-		// A quota, auth, transport, or timeout failure is not a rejection, and it
-		// belongs only to the format that failed. A winning format whose own ladder
-		// or a preferred format ahead of it did not finish is still proven for its
-		// accepted tiers; cache it as partial so later turns retry the inconclusive
-		// tiers after a short window instead of reprobing every turn.
-		let priorComplete = true;
-		for (const format of formats) {
-			const rows = rowsOf(format);
-			const complete = ladderComplete(format, rows, efforts.length);
-			const accepted = rows.filter(attempt => attempt.accepted);
-			if (accepted.length > 0) {
-				const capability = capabilityFor(format, accepted, attempts);
-				if (!priorComplete || !complete) capability.partial = true;
-				return { persist: capability, dispatch: capability };
-			}
-			if (!complete) priorComplete = false;
-		}
-		// No format in this batch was accepted yet. If a format did not finish,
-		// stop before later batches and dispatch its first unrejected hypothesis.
-		for (const format of formats) {
-			const rows = rowsOf(format);
-			if (ladderComplete(format, rows, efforts.length)) continue;
-			const rejected = new Set(
-				rows.flatMap(attempt => (!attempt.accepted && attempt.effort !== undefined ? [attempt.effort] : [])),
-			);
-			if (TOGGLE_FORMATS[format] || rejected.size === 0) {
-				return { persist: undefined, dispatch: { ...hypothesis(format), attempts } };
-			}
-			const usable = STANDARD_EFFORTS.filter(effort => !rejected.has(effort));
-			return {
-				persist: undefined,
-				dispatch: { checkedAt: Date.now(), format, efforts: usable, observed: false, attempts },
-			};
-		}
+				if (index === 0) {
+					jobs.push({
+						format: "none",
+						effort: undefined,
+						promise: probeAttempt(model, "none", undefined, undefined, options, run),
+					});
+				}
+				const results = await Promise.all(jobs.map(job => job.promise));
+				options.signal?.throwIfAborted();
+				const plain = index === 0 ? results.at(-1) : undefined;
+				if (plain && plain !== "server-error") {
+					baseline = plain;
+					attempts.push(plain);
+				}
+				const serverErrors: ThinkingProbeAttempt[] = [];
+				{
+					let cursor = 0;
+					const spin = (jobIndex: number, budget: number): Break | undefined => {
+						if (!(jobIndex < jobs.length)) return BREAK;
+						const job = jobs[jobIndex];
+						const result = results[jobIndex];
+						if (!job || job.format === "none" || !result) {
+							if (budget === 0) {
+								cursor = jobIndex + 1;
+								return;
+							}
+							return spin(jobIndex + 1, budget - 1);
+						}
+						if (result === "server-error") {
+							serverErrors.push({ format: job.format, effort: job.effort, accepted: false, observed: false });
+							{
+								if (budget === 0) {
+									cursor = jobIndex + 1;
+									return;
+								}
+								return spin(jobIndex + 1, budget - 1);
+							}
+						}
+						attempts.push(result);
+						probed.get(job.format)?.push(result);
+
+						if (budget === 0) {
+							cursor = jobIndex + 1;
+							return;
+						}
+						return spin(jobIndex + 1, budget - 1);
+					};
+					unfold(() => spin(cursor, 64));
+				}
+				// With the plain control served, a format the host only ever answered with 500/501 fails on its
+				// own fields (a relay forwarding unknown fields as SDK kwargs crashes instead of answering 400).
+				// A 500/501 beside an accepted tier of the same format stays inconclusive.
+				if (baseline?.accepted) {
+					each(serverErrors, rejected => {
+						if (rowsOf(rejected.format).some(attempt => attempt.accepted)) return;
+						attempts.push(rejected);
+						probed.get(rejected.format)?.push(rejected);
+					});
+				}
+				// A quota, auth, transport, or timeout failure is not a rejection, and it
+				// belongs only to the format that failed. A winning format whose own ladder
+				// or a preferred format ahead of it did not finish is still proven for its
+				// accepted tiers; cache it as partial so later turns retry the inconclusive
+				// tiers after a short window instead of reprobing every turn.
+				let priorComplete = true;
+				{
+					const walked = firstKernel(formats, (format): Returned<ProbeSelection> | undefined => {
+						const rows = rowsOf(format);
+						const complete = ladderComplete(format, rows, efforts.length);
+						const accepted = rows.filter(attempt => attempt.accepted);
+						if (accepted.length > 0) {
+							const capability = capabilityFor(format, accepted, attempts);
+							if (!priorComplete || !complete) capability.partial = true;
+							return returning({ persist: capability, dispatch: capability });
+						}
+						if (!complete) priorComplete = false;
+					});
+					if (walked) return walked;
+				}
+				// No format in this batch was accepted yet. If a format did not finish,
+				// stop before later batches and dispatch its first unrejected hypothesis.
+				{
+					const walked1 = firstKernel(formats, (format): Returned<ProbeSelection> | undefined => {
+						const rows = rowsOf(format);
+						if (ladderComplete(format, rows, efforts.length)) return;
+						const rejected = new Set(
+							rows.flatMap(attempt =>
+								!attempt.accepted && attempt.effort !== undefined ? [attempt.effort] : [],
+							),
+						);
+						if (TOGGLE_FORMATS[format] || rejected.size === 0) {
+							return returning({ persist: undefined, dispatch: { ...hypothesis(format), attempts } });
+						}
+						const usable = STANDARD_EFFORTS.filter(effort => !rejected.has(effort));
+						return returning({
+							persist: undefined,
+							dispatch: { checkedAt: Date.now(), format, efforts: usable, observed: false, attempts },
+						});
+					});
+					if (walked1) return walked1;
+				}
+			},
+		);
+		if (walked2) return walked2.value;
 	}
 	if (baseline?.accepted) {
 		const capability: ThinkingEnableCapability = {
@@ -388,21 +438,44 @@ async function probeDisable<TApi extends Api>(
 	let winner: OpenAIReasoningDisableMode | undefined;
 	let inconclusiveAhead = false;
 	let inconclusive = false;
-	for (let index = 0; index < modes.length; index++) {
-		const mode = modes[index];
-		const outcome = outcomes[index];
-		if (mode === undefined) continue;
-		if (!outcome || outcome === "server-error") {
-			inconclusive = true;
-			if (winner === undefined) inconclusiveAhead = true;
-			continue;
-		}
-		attempts.push({ mode, ...outcome });
-		if (winner === undefined && outcome.accepted && !outcome.observed) winner = mode;
+	{
+		let cursor2 = 0;
+		const spin2 = (index: number, budget2: number): Break | undefined => {
+			if (!(index < modes.length)) return BREAK;
+			const mode = modes[index];
+			const outcome = outcomes[index];
+			if (mode === undefined) {
+				if (budget2 === 0) {
+					cursor2 = index + 1;
+					return;
+				}
+				return spin2(index + 1, budget2 - 1);
+			}
+			if (!outcome || outcome === "server-error") {
+				inconclusive = true;
+				if (winner === undefined) inconclusiveAhead = true;
+				{
+					if (budget2 === 0) {
+						cursor2 = index + 1;
+						return;
+					}
+					return spin2(index + 1, budget2 - 1);
+				}
+			}
+			attempts.push({ mode, ...outcome });
+			if (winner === undefined && outcome.accepted && !outcome.observed) winner = mode;
+
+			if (budget2 === 0) {
+				cursor2 = index + 1;
+				return;
+			}
+			return spin2(index + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor2, 64));
 	}
 	if (attempts.length === 0) return undefined;
 	const partial = winner === undefined ? inconclusive : inconclusiveAhead;
-	return { checkedAt: Date.now(), mode: winner ?? "none", attempts, ...(partial && { partial }) };
+	return { checkedAt: Date.now(), mode: winner ?? "none", attempts, ...(partial ? { partial } : undefined) };
 }
 
 function flightKey(direction: "enable" | "disable", model: Model<Api>, dbPath: string | undefined): string {
@@ -510,9 +583,12 @@ function dispatchLearned<TApi extends Api>(
 					? options.reasoning
 					: clampThinkingLevelForModel(learned, options.reasoning),
 			});
-			for await (const event of inner) {
-				outer.push(event);
-				if (outer.done) return;
+			{
+				const walked3 = await forAwait(inner, async event => {
+					outer.push(event);
+					if (outer.done) return returning(undefined);
+				});
+				if (walked3) return walked3.value;
 			}
 			if (!outer.done) outer.end(await inner.result());
 		} catch (error) {

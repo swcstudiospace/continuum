@@ -1,5 +1,6 @@
 import { retryResetTimezoneOffsetFor } from "@oh-my-pi/pi-catalog/compat/behavior";
 import { extractRetryHint } from "@oh-my-pi/pi-utils";
+import { type Returned, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 export type HeadersLike = Headers | Record<string, string | undefined> | undefined | null;
 
@@ -85,14 +86,20 @@ const RATE_LIMIT_LIMIT_HEADER_PREFIX = "x-ratelimit-limit-";
 export function getZeroRateLimitHeader(headers: HeadersLike): string | undefined {
 	if (!headers) return undefined;
 	if (headers instanceof Headers) {
-		for (const [name, value] of headers) {
-			if (name.startsWith(RATE_LIMIT_LIMIT_HEADER_PREFIX) && value.trim() === "0") return name;
+		{
+			const walked = first(headers, ([name, value]): Returned<string | undefined> | undefined => {
+				if (name.startsWith(RATE_LIMIT_LIMIT_HEADER_PREFIX) && value.trim() === "0") return returning(name);
+			});
+			if (walked) return walked.value;
 		}
 		return undefined;
 	}
-	for (const key in headers) {
-		const name = key.toLowerCase();
-		if (name.startsWith(RATE_LIMIT_LIMIT_HEADER_PREFIX) && headers[key]?.trim() === "0") return name;
+	{
+		const walked1 = first(forInKeys(headers), (key): Returned<string | undefined> | undefined => {
+			const name = key.toLowerCase();
+			if (name.startsWith(RATE_LIMIT_LIMIT_HEADER_PREFIX) && headers[key]?.trim() === "0") return returning(name);
+		});
+		if (walked1) return walked1.value;
 	}
 	return undefined;
 }
@@ -120,10 +127,13 @@ function getHeaderValue(headers: Headers | Record<string, string | undefined>, n
 	}
 
 	const target = name.toLowerCase();
-	for (const [key, value] of Object.entries(headers)) {
-		if (key.toLowerCase() === target && typeof value === "string") {
-			return value;
-		}
+	{
+		const walked2 = first(Object.entries(headers), ([key, value]): Returned<string | undefined> | undefined => {
+			if (key.toLowerCase() === target && typeof value === "string") {
+				return returning(value);
+			}
+		});
+		if (walked2) return walked2.value;
 	}
 	return undefined;
 }

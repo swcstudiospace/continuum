@@ -27,6 +27,7 @@ import {
 	TUNNEL_TURN_HEADERS,
 } from "../providers/delta-tunnel-frame";
 import type { AuthGatewayClientScope } from "./clients";
+import { type Break, BREAK, each, first, returning, unfold, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Limits a tunnel announces in `HELLO` and enforces. */
 export interface AuthGatewayTunnelLimits {
@@ -151,7 +152,9 @@ export class AuthGatewayTunnel {
 
 	/** Tells every socket to go away: idle ones close now, busy ones after their turn. */
 	drain(): void {
-		for (const ws of this.#sockets) this.#goAway(ws, "drain", TunnelCloseCode.GoingAway);
+		each(this.#sockets, ws => {
+			this.#goAway(ws, "drain", TunnelCloseCode.GoingAway);
+		});
 	}
 
 	#send(ws: TunnelWebSocket, frame: TunnelFrame): number {
@@ -308,9 +311,12 @@ export class AuthGatewayTunnel {
 	}
 
 	#releaseDecode(): void {
-		for (const grant of this.#decodeWaiters) {
-			this.#decodeWaiters.delete(grant);
-			return grant();
+		{
+			const walked = first(this.#decodeWaiters, grant => {
+				this.#decodeWaiters.delete(grant);
+				return returning(grant());
+			});
+			if (walked) return walked.value;
 		}
 		this.#decoding--;
 	}
@@ -391,9 +397,9 @@ export class AuthGatewayTunnel {
 		const anchor: TunnelAnchor = { seq, body, resp: NO_BYTES };
 		socket.anchor = anchor;
 		const requestHeaders = { ...socket.caller.headers };
-		for (const name of TUNNEL_TURN_HEADERS) {
+		each(TUNNEL_TURN_HEADERS, name => {
 			if (Object.hasOwn(header.h, name)) requestHeaders[name] = header.h[name];
-		}
+		});
 		let sent = 0;
 		let complete = false;
 		try {
@@ -458,19 +464,28 @@ export class AuthGatewayTunnel {
 			if (pending.length === 0) return;
 			const data = pending.length === 1 ? pending[0] : Buffer.concat(pending);
 			pending = [];
-			for (let offset = 0; offset < data.length; offset += maxChunk) {
-				if (ws.readyState !== WebSocket.OPEN) return;
-				const status = this.#send(ws, {
-					type: "res_data",
-					lane: 0,
-					seq,
-					chunk: data.subarray(offset, offset + maxChunk),
-				});
-				if (status === -1) {
-					// The socket's buffer is full: wait for it to drain before reading more of the body.
-					const { promise, resolve } = Promise.withResolvers<void>();
-					socket.drained = resolve;
-					await promise;
+			{
+				let offset = 0;
+				{
+					const walked1 = await unfoldAsync(async () => {
+						if (!(offset < data.length)) return BREAK;
+						if (ws.readyState !== WebSocket.OPEN) return returning(undefined);
+						const status = this.#send(ws, {
+							type: "res_data",
+							lane: 0,
+							seq,
+							chunk: data.subarray(offset, offset + maxChunk),
+						});
+						if (status === -1) {
+							// The socket's buffer is full: wait for it to drain before reading more of the body.
+							const { promise, resolve } = Promise.withResolvers<void>();
+							socket.drained = resolve;
+							await promise;
+						}
+
+						offset += maxChunk;
+					});
+					if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 				}
 			}
 		};
@@ -495,30 +510,39 @@ export class AuthGatewayTunnel {
 		const onAbort = (): void => void reader.cancel().catch(() => {});
 		signal.addEventListener("abort", onAbort, { once: true });
 		try {
-			for (;;) {
-				const { done, value } = await reader.read();
-				if (done) break;
-				if (value.length === 0) continue;
-				bytes += value.length;
-				tail.push(value);
-				tailBytes += value.length;
-				while (tail.length > 1 && tailBytes - tail[0].length >= TUNNEL_RESPONSE_DICTIONARY_BYTES) {
-					tailBytes -= tail[0].length;
-					tail.shift();
-				}
-				compressor.write(value);
-				unflushed += value.length;
-				if (unflushed >= FLUSH_BYTES) {
-					clearTimeout(timer);
-					timer = undefined;
-					unflushed = 0;
-					await flush();
-				} else
-					timer ??= setTimeout(() => {
+			{
+				await unfoldAsync(async () => {
+					const { done, value } = await reader.read();
+					if (done) return BREAK;
+					if (value.length === 0) return;
+					bytes += value.length;
+					tail.push(value);
+					tailBytes += value.length;
+					{
+						const spin = (budget: number): Break | undefined => {
+							if (!(tail.length > 1 && tailBytes - tail[0].length >= TUNNEL_RESPONSE_DICTIONARY_BYTES))
+								return BREAK;
+							tailBytes -= tail[0].length;
+							tail.shift();
+
+							return budget === 0 ? undefined : spin(budget - 1);
+						};
+						unfold(() => spin(64));
+					}
+					compressor.write(value);
+					unflushed += value.length;
+					if (unflushed >= FLUSH_BYTES) {
+						clearTimeout(timer);
 						timer = undefined;
 						unflushed = 0;
-						void flush();
-					}, FLUSH_DELAY_MS);
+						await flush();
+					} else
+						timer ??= setTimeout(() => {
+							timer = undefined;
+							unflushed = 0;
+							void flush();
+						}, FLUSH_DELAY_MS);
+				});
 			}
 			complete = !signal.aborted;
 		} catch {
@@ -553,10 +577,10 @@ export class AuthGatewayTunnel {
 
 	/** Closes every socket and frees its anchor, cutting any turn still in flight. */
 	close(): void {
-		for (const ws of this.#sockets) {
+		each(this.#sockets, ws => {
 			this.#goAway(ws, "drain", TunnelCloseCode.GoingAway);
 			// 4000 promises the client nothing was dispatched; a cut turn must not carry it.
 			if (ws.data.turn) ws.close(1001, "shutdown");
-		}
+		});
 	}
 }

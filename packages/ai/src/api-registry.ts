@@ -15,6 +15,7 @@ import type {
 	SimpleStreamOptions,
 	StreamOptions,
 } from "./types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const BUILTIN_API_IDS = [
 	"openai-completions",
@@ -102,11 +103,11 @@ export function getCustomApi(api: string): RegisteredCustomApi | undefined {
  * Remove all custom APIs registered by a specific source (e.g., extension path).
  */
 export function unregisterCustomApis(sourceId: string): void {
-	for (const [api, entry] of customApiRegistry.entries()) {
+	each(customApiRegistry.entries(), ([api, entry]) => {
 		if (entry.sourceId === sourceId) {
 			customApiRegistry.delete(api);
 		}
-	}
+	});
 }
 
 /**

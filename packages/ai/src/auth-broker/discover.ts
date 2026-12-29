@@ -36,6 +36,7 @@ import { HybridAuthCredentialStore } from "./hybrid-store";
 import { type AuthBrokerAccountPool, type AuthBrokerProviderPool, RemoteAuthCredentialStore } from "./remote-store";
 import { readAuthBrokerSnapshotCache, scheduleAuthBrokerSnapshotCacheWrite } from "./snapshot-cache";
 import { DEFAULT_SNAPSHOT_CACHE_TTL_MS, type SnapshotResponse } from "./types";
+import { type Returned, each, first, firstAsync, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface AuthBrokerClientConfig {
 	url: string;
@@ -134,11 +135,15 @@ function authSettingsReader({ agentDir, persistedSettings }: AuthSettingsSource)
  */
 function readDottedValue(record: Record<string, unknown>, dottedKey: string): unknown {
 	let current: unknown = record;
-	for (const segment of dottedKey.split(".")) {
-		if (current === null || typeof current !== "object" || Array.isArray(current)) return record[dottedKey];
-		const currentRecord = current as Record<string, unknown>;
-		if (!Object.hasOwn(currentRecord, segment)) return record[dottedKey];
-		current = currentRecord[segment];
+	{
+		const walked = first(dottedKey.split("."), (segment): Returned<unknown> | undefined => {
+			if (current === null || typeof current !== "object" || Array.isArray(current))
+				return returning(record[dottedKey]);
+			const currentRecord = current as Record<string, unknown>;
+			if (!Object.hasOwn(currentRecord, segment)) return returning(record[dottedKey]);
+			current = currentRecord[segment];
+		});
+		if (walked) return walked.value;
 	}
 	return current;
 }
@@ -204,12 +209,12 @@ function parseAuthAccountPolicies(value: unknown): AuthAccountPolicies {
 		if (unknownAccountFields.length > 0) {
 			throw new AIError.ConfigurationError(`${accountPath} has unknown fields: ${unknownAccountFields.join(", ")}`);
 		}
-		for (const field of selectorFields) {
+		each(selectorFields, field => {
 			const fieldValue = rawAccount[field];
 			if (fieldValue !== undefined && (typeof fieldValue !== "string" || fieldValue.length === 0)) {
 				throw new AIError.ConfigurationError(`${accountPath}.${field} must be a non-empty string`);
 			}
-		}
+		});
 		if (!baseIdentityFields.some(field => rawAccount[field] !== undefined)) {
 			throw new AIError.ConfigurationError(
 				`${accountPath} must include at least one of email, accountId, or projectId`,
@@ -258,28 +263,34 @@ function parseUsageReservePct(value: unknown): number {
 }
 
 async function readConfigYaml(agentDir: string): Promise<PersistedAuthSettings> {
-	for (const filename of MAIN_CONFIG_FILENAMES) {
-		const configPath = path.join(agentDir, filename);
-		let raw: string;
-		try {
-			raw = await fs.readFile(configPath, "utf8");
-		} catch (error) {
-			if (isEnoent(error)) continue;
-			throw new AIError.ConfigurationError(`Unable to read ${configPath}: ${String(error)}`);
-		}
+	{
+		const walked1 = await firstAsync(
+			MAIN_CONFIG_FILENAMES,
+			async (filename): Promise<Returned<PersistedAuthSettings> | undefined> => {
+				const configPath = path.join(agentDir, filename);
+				let raw: string;
+				try {
+					raw = await fs.readFile(configPath, "utf8");
+				} catch (error) {
+					if (isEnoent(error)) return;
+					throw new AIError.ConfigurationError(`Unable to read ${configPath}: ${String(error)}`);
+				}
 
-		let parsed: unknown;
-		try {
-			parsed = YAML.parse(raw);
-		} catch (error) {
-			throw new AIError.ConfigurationError(`${configPath} contains invalid YAML: ${String(error)}`);
-		}
-		// An empty or comment-only file parses to null: no settings, not a malformed config.
-		if (parsed === null || parsed === undefined) return {};
-		if (typeof parsed !== "object" || Array.isArray(parsed)) {
-			throw new AIError.ConfigurationError(`${configPath} must contain a YAML object`);
-		}
-		return readPersistedAuthSettings(parsed as Record<string, unknown>);
+				let parsed: unknown;
+				try {
+					parsed = YAML.parse(raw);
+				} catch (error) {
+					throw new AIError.ConfigurationError(`${configPath} contains invalid YAML: ${String(error)}`);
+				}
+				// An empty or comment-only file parses to null: no settings, not a malformed config.
+				if (parsed === null || parsed === undefined) return returning({});
+				if (typeof parsed !== "object" || Array.isArray(parsed)) {
+					throw new AIError.ConfigurationError(`${configPath} must contain a YAML object`);
+				}
+				return returning(readPersistedAuthSettings(parsed as Record<string, unknown>));
+			},
+		);
+		if (walked1) return walked1.value;
 	}
 	return {};
 }
@@ -335,7 +346,7 @@ export async function loadAuthBrokerAccountPool(): Promise<AuthBrokerAccountPool
 	}
 
 	const accountPool = new Map<string, ReadonlySet<string> | AuthBrokerProviderPool>();
-	for (const [provider, value] of Object.entries(parsed)) {
+	each(Object.entries(parsed), ([provider, value]) => {
 		const normalizedProvider = provider.trim();
 		if (normalizedProvider.length === 0) {
 			throw new AIError.ConfigurationError("OMP_AUTH_BROKER_ACCOUNT_POOL_FILE contains an empty provider id");
@@ -346,7 +357,7 @@ export async function loadAuthBrokerAccountPool(): Promise<AuthBrokerAccountPool
 			);
 		}
 		accountPool.set(provider, parseAccountPoolEntry(provider, value));
-	}
+	});
 	return accountPool;
 }
 
@@ -365,7 +376,7 @@ function parseAccountPoolEntry(provider: string, value: unknown): ReadonlySet<st
 		);
 	}
 	const rule: { accounts?: ReadonlySet<string>; apiKeys?: boolean } = {};
-	for (const [key, field] of Object.entries(value)) {
+	each(Object.entries(value), ([key, field]) => {
 		if (key === "accounts") {
 			if (!Array.isArray(field)) {
 				throw new AIError.ConfigurationError(
@@ -385,13 +396,13 @@ function parseAccountPoolEntry(provider: string, value: unknown): ReadonlySet<st
 				`OMP_AUTH_BROKER_ACCOUNT_POOL_FILE entry for ${provider} has unknown field ${JSON.stringify(key)}`,
 			);
 		}
-	}
+	});
 	return rule;
 }
 
 function parseAccountPoolIdentities(provider: string, value: unknown[]): Set<string> {
 	const identities = new Set<string>();
-	for (const identity of value) {
+	each(value, identity => {
 		if (typeof identity !== "string" || identity.length === 0) {
 			throw new AIError.ConfigurationError(
 				`OMP_AUTH_BROKER_ACCOUNT_POOL_FILE entry for ${provider} contains an invalid identity key`,
@@ -403,7 +414,7 @@ function parseAccountPoolIdentities(provider: string, value: unknown[]): Set<str
 			);
 		}
 		identities.add(identity);
-	}
+	});
 	return identities;
 }
 
@@ -451,29 +462,33 @@ async function fetchInitialSnapshot(
 	const budget = retry ? AbortSignal.timeout(INITIAL_SNAPSHOT_RETRY_BUDGET_MS) : undefined;
 	let delayMs = INITIAL_SNAPSHOT_RETRY_INITIAL_DELAY_MS;
 	let lastError: AIError.AuthBrokerError | undefined;
-	for (;;) {
-		let result: FetchSnapshotResult;
-		try {
-			result = await client.fetchSnapshot({ signal: budget });
-		} catch (error) {
-			// The deadline cancelled this request: give up without reporting another retry.
-			const cause = budget?.aborted ? (lastError ?? error) : undefined;
-			if (cause instanceof AIError.AuthBrokerError) throw initialSnapshotRetriesSpent(cause);
-			if (!budget || !isTransientAuthBrokerError(error)) throw error;
-			lastError = error;
-			logger.warn("auth-broker initial snapshot failed; retrying", { error: error.message, delayMs });
-			onRetry?.({ url, error, delayMs, budgetMs: INITIAL_SNAPSHOT_RETRY_BUDGET_MS });
-			try {
-				await scheduler.wait(delayMs, { signal: budget });
-			} catch {
-				throw initialSnapshotRetriesSpent(lastError);
-			}
-			delayMs = Math.min(delayMs * 2, INITIAL_SNAPSHOT_RETRY_MAX_DELAY_MS);
-			continue;
-		}
-		if (result.status !== 200)
-			throw new AIError.AuthBrokerError("Auth broker returned no initial snapshot", { status: result.status });
-		return result.snapshot;
+	{
+		return (
+			await unfoldAsync(async (): Promise<Returned<SnapshotResponse> | undefined> => {
+				let result: FetchSnapshotResult;
+				try {
+					result = await client.fetchSnapshot({ signal: budget });
+				} catch (error) {
+					// The deadline cancelled this request: give up without reporting another retry.
+					const cause = budget?.aborted ? (lastError ?? error) : undefined;
+					if (cause instanceof AIError.AuthBrokerError) throw initialSnapshotRetriesSpent(cause);
+					if (!budget || !isTransientAuthBrokerError(error)) throw error;
+					lastError = error;
+					logger.warn("auth-broker initial snapshot failed; retrying", { error: error.message, delayMs });
+					onRetry?.({ url, error, delayMs, budgetMs: INITIAL_SNAPSHOT_RETRY_BUDGET_MS });
+					try {
+						await scheduler.wait(delayMs, { signal: budget });
+					} catch {
+						throw initialSnapshotRetriesSpent(lastError);
+					}
+					delayMs = Math.min(delayMs * 2, INITIAL_SNAPSHOT_RETRY_MAX_DELAY_MS);
+					return;
+				}
+				if (result.status !== 200)
+					throw new AIError.AuthBrokerError("Auth broker returned no initial snapshot", { status: result.status });
+				return returning(result.snapshot);
+			})
+		).value;
 	}
 }
 

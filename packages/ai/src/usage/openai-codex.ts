@@ -28,6 +28,7 @@ import {
 	throwOnUsageAuthFailure,
 	usageStatus,
 } from "./shared";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const CODEX_USAGE_PATH = "wham/usage";
 const CODEX_VERIFIED_ACCESS_PATH = "accounts/verified_access";
@@ -770,7 +771,7 @@ export const openaiCodexUsageProvider: UsageProvider = {
 				}),
 			);
 		}
-		for (const extra of parsed?.additional ?? []) {
+		each(parsed?.additional ?? [], extra => {
 			const slug = additionalLimitSlug({ limitName: extra.limitName, meteredFeature: extra.meteredFeature });
 			const displayName = additionalDisplayName(slug, extra.limitName);
 			meterStates[slug] = { allowed: extra.allowed, limitReached: extra.limitReached };
@@ -806,7 +807,7 @@ export const openaiCodexUsageProvider: UsageProvider = {
 					}),
 				);
 			}
-		}
+		});
 		if (parsed?.spendCap) {
 			limits.push(buildSpendCapLimit(parsed.spendCap, accountId, nowMs));
 		}

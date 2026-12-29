@@ -11,6 +11,7 @@ import {
 	claudeOAuthBaseUrls,
 	DEFAULT_CLAUDE_OAUTH_BASE_URL,
 } from "./claude-api";
+import { type Returned, first, firstAsync, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const CEDAR_PROGRAM = "cedar_ember";
 const JUNIPER_PROGRAM = "juniper_tide";
@@ -141,10 +142,13 @@ function normalizeWindowId(value: unknown): string | null {
 function normalizeWindowList(value: unknown): string[] | null {
 	if (!Array.isArray(value)) return null;
 	const normalized: string[] = [];
-	for (const item of value) {
-		const id = normalizeWindowId(item);
-		if (!id) return null;
-		if (!normalized.includes(id)) normalized.push(id);
+	{
+		const walked = first(value, (item): Returned<string[] | null> | undefined => {
+			const id = normalizeWindowId(item);
+			if (!id) return returning(null);
+			if (!normalized.includes(id)) normalized.push(id);
+		});
+		if (walked) return walked.value;
 	}
 	return normalized;
 }
@@ -153,13 +157,16 @@ function normalizeUsedFractions(value: unknown): Record<string, number> | null {
 	if (value === undefined) return {};
 	if (!isRecord(value)) return null;
 	const normalized: Record<string, number> = {};
-	for (const rawId in value) {
-		const percent = value[rawId];
-		const id = normalizeWindowId(rawId);
-		if (!id || typeof percent !== "number" || !Number.isInteger(percent) || percent < 0 || percent > 100) {
-			return null;
-		}
-		normalized[id] = percent / 100;
+	{
+		const walked1 = first(forInKeys(value), (rawId): Returned<Record<string, number> | null> | undefined => {
+			const percent = value[rawId];
+			const id = normalizeWindowId(rawId);
+			if (!id || typeof percent !== "number" || !Number.isInteger(percent) || percent < 0 || percent > 100) {
+				return returning(null);
+			}
+			normalized[id] = percent / 100;
+		});
+		if (walked1) return walked1.value;
 	}
 	return normalized;
 }
@@ -216,10 +223,13 @@ function parseCedarStatus(value: unknown): ParsedStatus<CedarStatus> {
 	if (value.exhausted !== undefined && !normalizeWindowList(value.exhausted)) return { ok: false };
 	if (value.grants !== undefined && !Array.isArray(value.grants)) return { ok: false };
 	const grants: CedarGrant[] = [];
-	for (const rawGrant of value.grants ?? []) {
-		const grant = parseCedarGrant(rawGrant);
-		if (!grant) return { ok: false };
-		grants.push(grant);
+	{
+		const walked2 = first(value.grants ?? [], (rawGrant): Returned<ParsedStatus<CedarStatus>> | undefined => {
+			const grant = parseCedarGrant(rawGrant);
+			if (!grant) return returning({ ok: false });
+			grants.push(grant);
+		});
+		if (walked2) return walked2.value;
 	}
 	const rawNextGrantId = value.next_grant_id;
 	if (
@@ -294,39 +304,44 @@ async function discoverStatus<T>(
 	parse: (value: unknown) => ParsedStatus<T>,
 ): Promise<Discovery<T>> {
 	const candidates = claudeOAuthBaseUrls(auth.baseUrl);
-	for (const baseUrl of candidates) {
-		if (auth.signal?.aborted) return { kind: "failed" };
-		let response: Response;
-		try {
-			response = await auth.fetch(`${baseUrl}/usage?${query}`, {
-				headers: buildClaudeOAuthHeaders(auth.accessToken),
-				signal: auth.signal ?? AbortSignal.timeout(5_000),
-			});
-		} catch {
-			return { kind: "failed" };
-		}
-		if (!response.ok) {
-			if (response.status === 429) auth.onRateLimited?.(extractRetryHint(response));
-			const canFallback =
-				ENDPOINT_ABSENT_STATUSES[response.status] === true && baseUrl !== DEFAULT_CLAUDE_OAUTH_BASE_URL;
-			if (canFallback) continue;
-			return { kind: "failed" };
-		}
-		let payload: unknown;
-		try {
-			payload = await response.json();
-		} catch {
-			return { kind: "failed" };
-		}
-		if (!isRecord(payload)) return { kind: "failed" };
-		const report = parseClaudeUsagePayload(payload, auth, `${baseUrl}/usage?${query}`) ?? undefined;
-		if (field in payload) {
-			const parsed = parse(payload[field]);
-			return parsed.ok ? { kind: "answered", status: parsed.status, baseUrl, report } : { kind: "failed" };
-		}
-		if (isUsageEnvelope(payload)) return { kind: "answered", status: null, baseUrl, report };
-		const canFallback = baseUrl !== DEFAULT_CLAUDE_OAUTH_BASE_URL;
-		if (!canFallback) return { kind: "failed" };
+	{
+		const walked3 = await firstAsync(candidates, async (baseUrl): Promise<Returned<Discovery<T>> | undefined> => {
+			if (auth.signal?.aborted) return returning({ kind: "failed" });
+			let response: Response;
+			try {
+				response = await auth.fetch(`${baseUrl}/usage?${query}`, {
+					headers: buildClaudeOAuthHeaders(auth.accessToken),
+					signal: auth.signal ?? AbortSignal.timeout(5_000),
+				});
+			} catch {
+				return returning({ kind: "failed" });
+			}
+			if (!response.ok) {
+				if (response.status === 429) auth.onRateLimited?.(extractRetryHint(response));
+				const canFallback =
+					ENDPOINT_ABSENT_STATUSES[response.status] === true && baseUrl !== DEFAULT_CLAUDE_OAUTH_BASE_URL;
+				if (canFallback) return;
+				return returning({ kind: "failed" });
+			}
+			let payload: unknown;
+			try {
+				payload = await response.json();
+			} catch {
+				return returning({ kind: "failed" });
+			}
+			if (!isRecord(payload)) return returning({ kind: "failed" });
+			const report = parseClaudeUsagePayload(payload, auth, `${baseUrl}/usage?${query}`) ?? undefined;
+			if (field in payload) {
+				const parsed = parse(payload[field]);
+				return returning(
+					parsed.ok ? { kind: "answered", status: parsed.status, baseUrl, report } : { kind: "failed" },
+				);
+			}
+			if (isUsageEnvelope(payload)) return returning({ kind: "answered", status: null, baseUrl, report });
+			const canFallback = baseUrl !== DEFAULT_CLAUDE_OAUTH_BASE_URL;
+			if (!canFallback) return returning({ kind: "failed" });
+		});
+		if (walked3) return walked3.value;
 	}
 	return { kind: "failed" };
 }

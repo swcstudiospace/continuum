@@ -14,6 +14,7 @@
  */
 import * as zlib from "node:zlib";
 import { STENCIL_SPEED_HEADER } from "@oh-my-pi/pi-wire";
+import { type Break, type Returned, BREAK, each, forInKeys, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** WebSocket subprotocol both ends must agree on. */
 export const TUNNEL_SUBPROTOCOL = "omp-tunnel.v1";
@@ -135,15 +136,30 @@ const UVARINT_MAX = Number.MAX_SAFE_INTEGER;
 
 function uvarintLength(value: number): number {
 	let length = 1;
-	for (let rest = Math.floor(value / 128); rest > 0; rest = Math.floor(rest / 128)) length++;
+	{
+		let rest = Math.floor(value / 128);
+		const spin = (budget: number): Break | undefined => {
+			if (!(rest > 0)) return BREAK;
+			length++;
+			rest = Math.floor(rest / 128);
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
+	}
 	return length;
 }
 
 function writeUvarint(out: Uint8Array, offset: number, value: number): number {
 	let rest = value;
-	while (rest >= 128) {
-		out[offset++] = (rest % 128) | 0x80;
-		rest = Math.floor(rest / 128);
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(rest >= 128)) return BREAK;
+			out[offset++] = (rest % 128) | 0x80;
+			rest = Math.floor(rest / 128);
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 	out[offset++] = rest;
 	return offset;
@@ -152,14 +168,28 @@ function writeUvarint(out: Uint8Array, offset: number, value: number): number {
 function readUvarint(data: Uint8Array, offset: number): { value: number; next: number } {
 	let value = 0;
 	let scale = 1;
-	for (let index = offset; index < data.length && index < offset + 8; index++) {
-		const byte = data[index];
-		value += (byte & 0x7f) * scale;
-		if (byte < 0x80) {
-			if (value > UVARINT_MAX) break;
-			return { value, next: index + 1 };
+	{
+		let cursor = offset;
+		const spin3 = (index: number, budget3: number): Returned<{ value: number; next: number }> | Break | undefined => {
+			if (!(index < data.length && index < offset + 8)) return BREAK;
+			const byte = data[index];
+			value += (byte & 0x7f) * scale;
+			if (byte < 0x80) {
+				if (value > UVARINT_MAX) return BREAK;
+				return returning({ value, next: index + 1 });
+			}
+			scale *= 128;
+
+			if (budget3 === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin3(index + 1, budget3 - 1);
+		};
+		{
+			const walked = unfold(() => spin3(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
-		scale *= 128;
 	}
 	throw new TunnelProtocolError("truncated or oversized uvarint");
 }
@@ -188,11 +218,11 @@ function parseHeaderMap(value: unknown, what: string): Record<string, string> {
 	}
 	const source = value as Record<string, unknown>;
 	const headers: Record<string, string> = {};
-	for (const name in source) {
+	each(forInKeys(source), name => {
 		const entry = source[name];
 		if (typeof entry !== "string") throw new TunnelProtocolError(`${what}.${name} is not a string`);
 		headers[name.toLowerCase()] = entry;
-	}
+	});
 	return headers;
 }
 
@@ -377,12 +407,25 @@ export function commonPrefixLength(a: Uint8Array, b: Uint8Array): number {
 	const left = Buffer.from(a.buffer, a.byteOffset, a.byteLength);
 	const right = Buffer.from(b.buffer, b.byteOffset, b.byteLength);
 	let offset = 0;
-	while (offset < limit) {
-		const end = Math.min(offset + PREFIX_BLOCK, limit);
-		if (left.compare(right, offset, end, offset, end) !== 0) break;
-		offset = end;
+	{
+		const spin4 = (budget4: number): Break | undefined => {
+			if (!(offset < limit)) return BREAK;
+			const end = Math.min(offset + PREFIX_BLOCK, limit);
+			if (left.compare(right, offset, end, offset, end) !== 0) return BREAK;
+			offset = end;
+
+			return budget4 === 0 ? undefined : spin4(budget4 - 1);
+		};
+		unfold(() => spin4(64));
 	}
-	while (offset < limit && left[offset] === right[offset]) offset++;
+	{
+		const spin5 = (budget5: number): Break | undefined => {
+			if (!(offset < limit && left[offset] === right[offset])) return BREAK;
+			offset++;
+			return budget5 === 0 ? undefined : spin5(budget5 - 1);
+		};
+		unfold(() => spin5(64));
+	}
 	return offset;
 }
 
@@ -556,8 +599,16 @@ export function tunnelRequestFrames(
 	if (firstRoom < 0 || moreRoom <= 0) throw new TunnelProtocolError(`max_frame ${maxFrame} cannot hold a request`);
 	const first = payload.subarray(0, firstRoom);
 	const frames: TunnelFrame[] = [{ type: "req", lane: 0, seq, header: full, chunk: first }];
-	for (let offset = first.length; offset < payload.length; offset += moreRoom) {
-		frames.push({ type: "req_more", lane: 0, seq, chunk: payload.subarray(offset, offset + moreRoom) });
+	{
+		let offset = first.length;
+		const spin6 = (budget6: number): Break | undefined => {
+			if (!(offset < payload.length)) return BREAK;
+			frames.push({ type: "req_more", lane: 0, seq, chunk: payload.subarray(offset, offset + moreRoom) });
+
+			offset += moreRoom;
+			return budget6 === 0 ? undefined : spin6(budget6 - 1);
+		};
+		unfold(() => spin6(64));
 	}
 	return frames;
 }

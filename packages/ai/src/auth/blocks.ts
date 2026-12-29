@@ -9,6 +9,7 @@ import type { AuthCredentialStore } from "./store";
 import { isUsageLimitReached, matchesUsageAccount } from "./usage-report";
 import type { UsageCache, UsageRequestDescriptor } from "./usage-cache";
 import type { AuthCredential, BlocksApi, StoredCredentialBlock } from "./types";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Default block when no provider reset time is known; used by selectors and rate limits. */
 export const DEFAULT_BLOCK_MS = 60_000;
@@ -354,7 +355,7 @@ export class CredentialBlocks implements BlocksApi {
 			...(typeof blockScopeOrScopes === "string" ? [blockScopeOrScopes] : (blockScopeOrScopes ?? [])),
 		].filter(scope => scope.length > 0);
 		let blockedUntil = this.#getCredentialBlockedUntilForKey(providerKey, credentialId, nowMs, persistedScopes);
-		for (const blockScope of scopes) {
+		each(scopes, blockScope => {
 			const scopedBlockedUntil = this.#getCredentialBlockedUntilForKey(
 				scopedBackoffKey(providerKey, blockScope),
 				credentialId,
@@ -364,7 +365,7 @@ export class CredentialBlocks implements BlocksApi {
 			if (scopedBlockedUntil !== undefined && (blockedUntil === undefined || scopedBlockedUntil > blockedUntil)) {
 				blockedUntil = scopedBlockedUntil;
 			}
-		}
+		});
 
 		const persistedGlobalBlockedUntil = this.#readPersistedCredentialBlock(
 			credentialId,
@@ -378,7 +379,7 @@ export class CredentialBlocks implements BlocksApi {
 		) {
 			blockedUntil = persistedGlobalBlockedUntil;
 		}
-		for (const blockScope of scopes) {
+		each(scopes, blockScope => {
 			const persistedScopedBlockedUntil = this.#readPersistedCredentialBlock(
 				credentialId,
 				providerKey,
@@ -391,7 +392,7 @@ export class CredentialBlocks implements BlocksApi {
 			) {
 				blockedUntil = persistedScopedBlockedUntil;
 			}
-		}
+		});
 		return blockedUntil;
 	}
 
@@ -422,24 +423,24 @@ export class CredentialBlocks implements BlocksApi {
 	 */
 	usageLimitBlocks(provider: string): UsageLimitBlock[] {
 		const blocks: UsageLimitBlock[] = [];
-		for (const { id, credential } of this.#deps.pool.entries(provider)) {
+		each(this.#deps.pool.entries(provider), ({ id, credential }) => {
 			const providerKey = providerTypeKey(provider, credential.type);
 			const persisted = this.#readPersistedCredentialBlockScopes(id, providerKey);
 			const scopes = new Set<string>(persisted?.keys());
 			scopes.add("");
 			const scopedPrefix = `${providerKey}\0`;
-			for (const key of this.#credentialBackoff.keys()) {
+			each(this.#credentialBackoff.keys(), key => {
 				if (key.startsWith(scopedPrefix)) scopes.add(key.slice(scopedPrefix.length));
-			}
-			for (const scope of scopes) {
+			});
+			each(scopes, scope => {
 				const modelId = scope.startsWith(MODEL_USAGE_LIMIT_BLOCK_SCOPE_PREFIX)
 					? scope.slice(MODEL_USAGE_LIMIT_BLOCK_SCOPE_PREFIX.length)
 					: undefined;
-				if (scope !== "" && modelId === undefined) continue;
+				if (scope !== "" && modelId === undefined) return;
 				const blockedUntilMs = this.#exactBlockedUntil(id, providerKey, scope, persisted);
 				if (blockedUntilMs !== undefined) blocks.push({ credentialId: id, modelId, blockedUntilMs });
-			}
-		}
+			});
+		});
 		return blocks;
 	}
 
@@ -454,29 +455,36 @@ export class CredentialBlocks implements BlocksApi {
 		const providerKey = providerTypeKey(provider, "oauth");
 		const reasons: string[] = [];
 		let hasOrgRejection = false;
-		for (const { id, credential } of this.#deps.pool.entries(provider)) {
-			if (!affinity.allows(provider, sessionId, credential)) continue;
-			const scopes = this.#readPersistedCredentialBlockScopes(id, providerKey);
-			const orgRejection = this.#exactBlockedUntil(id, providerKey, OAUTH_ORG_POLICY_BLOCK_SCOPE, scopes);
-			const until = orgRejection ?? this.#blockedUntilById(id, providerKey, requestScopes, scopes);
-			if (until === undefined) return undefined;
-			const label = sanitizeText(resolveCredentialIdentityKey(provider, credential) ?? `credential ${id}`);
-			if (orgRejection !== undefined) {
-				hasOrgRejection = true;
-				reasons.push(`${label} rejected by org policy`);
-			} else {
-				const authOrPolicyBlock =
-					this.#exactBlockedUntil(id, providerKey, AUTH_BLOCK_SCOPE, scopes) !== undefined ||
-					this.#exactBlockedUntil(id, providerKey, OAUTH_REFRESH_FAILURE_BLOCK_SCOPE, scopes) !== undefined ||
-					this.#exactBlockedUntil(id, providerKey, ACCOUNT_POLICY_BLOCK_SCOPE, scopes) !== undefined ||
-					requestScopes.some(
-						scope =>
-							scope.startsWith(MODEL_ACCOUNT_POLICY_BLOCK_SCOPE_PREFIX) &&
-							this.#exactBlockedUntil(id, providerKey, scope, scopes) !== undefined,
-					);
-				const reason = authOrPolicyBlock ? "blocked" : "usage-limited";
-				reasons.push(`${label} ${reason} until ${new Date(until).toISOString()}`);
-			}
+		{
+			const walked = first(
+				this.#deps.pool.entries(provider),
+				({ id, credential }): Returned<string | undefined> | undefined => {
+					if (!affinity.allows(provider, sessionId, credential)) return;
+					const scopes = this.#readPersistedCredentialBlockScopes(id, providerKey);
+					const orgRejection = this.#exactBlockedUntil(id, providerKey, OAUTH_ORG_POLICY_BLOCK_SCOPE, scopes);
+					const until = orgRejection ?? this.#blockedUntilById(id, providerKey, requestScopes, scopes);
+					if (until === undefined) return returning(undefined);
+					const label = sanitizeText(resolveCredentialIdentityKey(provider, credential) ?? `credential ${id}`);
+					if (orgRejection !== undefined) {
+						hasOrgRejection = true;
+						reasons.push(`${label} rejected by org policy`);
+					} else {
+						const authOrPolicyBlock =
+							this.#exactBlockedUntil(id, providerKey, AUTH_BLOCK_SCOPE, scopes) !== undefined ||
+							this.#exactBlockedUntil(id, providerKey, OAUTH_REFRESH_FAILURE_BLOCK_SCOPE, scopes) !==
+								undefined ||
+							this.#exactBlockedUntil(id, providerKey, ACCOUNT_POLICY_BLOCK_SCOPE, scopes) !== undefined ||
+							requestScopes.some(
+								scope =>
+									scope.startsWith(MODEL_ACCOUNT_POLICY_BLOCK_SCOPE_PREFIX) &&
+									this.#exactBlockedUntil(id, providerKey, scope, scopes) !== undefined,
+							);
+						const reason = authOrPolicyBlock ? "blocked" : "usage-limited";
+						reasons.push(`${label} ${reason} until ${new Date(until).toISOString()}`);
+					}
+				},
+			);
+			if (walked) return walked.value;
 		}
 		return hasOrgRejection
 			? `All accounts allowed by the session OAuth account pool for ${provider} are unusable: ${reasons.join("; ")}`
@@ -504,9 +512,15 @@ export class CredentialBlocks implements BlocksApi {
 			...PROTECTED_BLOCK_SCOPES,
 			...(typeof blockScopeOrScopes === "string" ? [blockScopeOrScopes] : (blockScopeOrScopes ?? [])),
 		].filter(scope => scope.length > 0);
-		for (const key of [providerKey, ...scopes.map(scope => scopedBackoffKey(providerKey, scope))]) {
-			const block = this.#credentialBackoff.get(key)?.get(credentialId);
-			if (block?.until === deadline && block.timed) return true;
+		{
+			const walked1 = first(
+				[providerKey, ...scopes.map(scope => scopedBackoffKey(providerKey, scope))],
+				(key): Returned<boolean> | undefined => {
+					const block = this.#credentialBackoff.get(key)?.get(credentialId);
+					if (block?.until === deadline && block.timed) return returning(true);
+				},
+			);
+			if (walked1) return walked1.value;
 		}
 		return false;
 	}
@@ -594,9 +608,9 @@ export class CredentialBlocks implements BlocksApi {
 
 		const providerKey = providerTypeKey(provider, "oauth");
 		const scopedPrefix = `${providerKey}\0`;
-		for (const key of this.#credentialBackoff.keys()) {
+		each(this.#credentialBackoff.keys(), key => {
 			if (key === providerKey || key.startsWith(scopedPrefix)) this.#deleteCredentialBackoff(key, credentialId);
-		}
+		});
 	}
 
 	/** Clear exactly one block scope, preserving unrelated account and model blocks. */
@@ -648,11 +662,11 @@ export class CredentialBlocks implements BlocksApi {
 	 */
 	clearServiceTierRefusals(provider: string, blockScope: string): void {
 		this.#unstoredKeyRefusals.delete(`${provider}\0${blockScope}`);
-		for (const entry of this.#deps.pool.entries(provider)) {
+		each(this.#deps.pool.entries(provider), entry => {
 			const providerKey = providerTypeKey(provider, entry.credential.type);
-			if (this.#exactBlockedUntil(entry.id, providerKey, blockScope) === undefined) continue;
+			if (this.#exactBlockedUntil(entry.id, providerKey, blockScope) === undefined) return;
 			this.clearScope(provider, entry.id, providerKey, blockScope);
-		}
+		});
 		this.#deps.usageCache.invalidate(provider);
 	}
 
@@ -673,10 +687,10 @@ export class CredentialBlocks implements BlocksApi {
 	clearForLogin(provider: string, credentialId: number): void {
 		const providerKey = providerTypeKey(provider, "oauth");
 		const persisted = this.#readPersistedCredentialBlockScopes(credentialId, providerKey);
-		for (const scope of PROTECTED_BLOCK_SCOPES) {
-			if (this.#exactBlockedUntil(credentialId, providerKey, scope, persisted) === undefined) continue;
+		each(PROTECTED_BLOCK_SCOPES, scope => {
+			if (this.#exactBlockedUntil(credentialId, providerKey, scope, persisted) === undefined) return;
 			this.clearScope(provider, credentialId, providerKey, scope);
-		}
+		});
 	}
 
 	/** Providers whose stale usage-limit blocks a healthy live report may clear. */
@@ -731,12 +745,11 @@ export class CredentialBlocks implements BlocksApi {
 		// last-good report for hours after `/usage` starts failing, and those
 		// healthy limits describe the account before the 429 that blocked it.
 		if (!Number.isFinite(report.fetchedAt) || Date.now() - report.fetchedAt > USAGE_REPORT_TTL_MS) return;
-		for (const { blockScope, limits, healthy, resetMatchRequired } of strategy?.healableBlockScopes?.(report) ?? []) {
-			if (healthy === false || isUsageLimitReached(limits) || (healthy === undefined && limits.length === 0))
-				continue;
+		each(strategy?.healableBlockScopes?.(report) ?? [], ({ blockScope, limits, healthy, resetMatchRequired }) => {
+			if (healthy === false || isUsageLimitReached(limits) || (healthy === undefined && limits.length === 0)) return;
 			if (resetMatchRequired) {
 				const blockedUntilMs = this.#exactBlockedUntil(credentialId, providerKey, blockScope);
-				if (blockedUntilMs === undefined) continue;
+				if (blockedUntilMs === undefined) return;
 				const resetMatchesBlock = limits.some(resetLimit => {
 					if (resetLimit.scope.shared !== true) return false;
 					const resetsAt = resetLimit.window?.resetsAt;
@@ -746,10 +759,10 @@ export class CredentialBlocks implements BlocksApi {
 						Math.abs(resetsAt - blockedUntilMs) <= BLOCK_RESET_MATCH_TOLERANCE_MS
 					);
 				});
-				if (!resetMatchesBlock) continue;
+				if (!resetMatchesBlock) return;
 			}
 			this.#clearHealedBlockScope(provider, providerKey, credentialId, blockScope, report.fetchedAt);
-		}
+		});
 	}
 
 	/**
@@ -797,24 +810,24 @@ export class CredentialBlocks implements BlocksApi {
 	#findStoredCredentialIdsForUsageReport(report: UsageReport): number[] {
 		if (!this.supportsHealing(report.provider)) return [];
 		const matches: number[] = [];
-		for (const entry of this.#deps.pool.entries(report.provider)) {
+		each(this.#deps.pool.entries(report.provider), entry => {
 			const credential = entry.credential;
-			if (credential.type !== "oauth") continue;
-			if (!matchesUsageAccount(report, credential, { allowMissingOrg: true })) continue;
+			if (credential.type !== "oauth") return;
+			if (!matchesUsageAccount(report, credential, { allowMissingOrg: true })) return;
 			matches.push(entry.id);
-		}
+		});
 		return matches;
 	}
 
 	reconcileReports(reports: UsageReport[]): void {
 		const reconciled = new Set<number>();
-		for (const report of reports) {
-			for (const credentialId of this.#findStoredCredentialIdsForUsageReport(report)) {
-				if (reconciled.has(credentialId)) continue;
+		each(reports, report => {
+			each(this.#findStoredCredentialIdsForUsageReport(report), credentialId => {
+				if (reconciled.has(credentialId)) return;
 				reconciled.add(credentialId);
 				this.reconcile(report.provider, credentialId, report);
-			}
-		}
+			});
+		});
 	}
 
 	/**

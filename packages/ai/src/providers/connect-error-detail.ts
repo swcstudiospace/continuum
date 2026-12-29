@@ -1,4 +1,5 @@
 import { isRecord, truncate } from "@oh-my-pi/pi-utils";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Connect-protocol end-stream error formatting.
@@ -38,8 +39,8 @@ function safeJson(value: unknown): string | undefined {
 export function summarizeConnectErrorDetails(details: unknown): string | undefined {
 	if (!Array.isArray(details) || details.length === 0) return undefined;
 	const parts: string[] = [];
-	for (const entry of details) {
-		if (!isRecord(entry)) continue;
+	each(details, entry => {
+		if (!isRecord(entry)) return;
 		const type = typeof entry.type === "string" && entry.type ? entry.type : undefined;
 		const debug = entry.debug !== undefined ? safeJson(entry.debug) : undefined;
 		const value = entry.value !== undefined ? safeJson(entry.value) : undefined;
@@ -47,7 +48,7 @@ export function summarizeConnectErrorDetails(details: unknown): string | undefin
 		if (type && diagnostic) parts.push(`${type}: ${diagnostic}`);
 		else if (type) parts.push(type);
 		else if (diagnostic) parts.push(diagnostic);
-	}
+	});
 	if (parts.length === 0) return undefined;
 	return truncate(parts.join("; "), MAX_EXTRA_DETAIL_CHARS);
 }
@@ -65,10 +66,13 @@ const CURSOR_ERROR_DETAILS_TYPE = "aiserver.v1.ErrorDetails";
  */
 export function hasRetryableCursorErrorDetail(details: unknown): boolean {
 	if (!Array.isArray(details)) return false;
-	for (const entry of details) {
-		if (!isRecord(entry) || entry.type !== CURSOR_ERROR_DETAILS_TYPE || !isRecord(entry.debug)) continue;
-		const inner = entry.debug.details;
-		if (isRecord(inner) && inner.isRetryable === true) return true;
+	{
+		const walked = first(details, (entry): Returned<boolean> | undefined => {
+			if (!isRecord(entry) || entry.type !== CURSOR_ERROR_DETAILS_TYPE || !isRecord(entry.debug)) return;
+			const inner = entry.debug.details;
+			if (isRecord(inner) && inner.isRetryable === true) return returning(true);
+		});
+		if (walked) return walked.value;
 	}
 	return false;
 }
@@ -89,10 +93,10 @@ export function formatConnectEndStreamError(error: unknown): string {
 	if (detail) parts.push(`[details: ${detail}]`);
 	else if (GENERIC_CONNECT_ERROR_MESSAGES.has(message.trim().toLowerCase())) {
 		const extras: Record<string, unknown> = {};
-		for (const [key, value] of Object.entries(record)) {
-			if (key === "code" || key === "message") continue;
+		each(Object.entries(record), ([key, value]) => {
+			if (key === "code" || key === "message") return;
 			extras[key] = value;
-		}
+		});
 		const raw = Object.keys(extras).length > 0 ? safeJson(extras) : undefined;
 		if (raw && raw !== "{}") parts.push(`[trailer: ${truncate(raw, MAX_EXTRA_DETAIL_CHARS)}]`);
 	}

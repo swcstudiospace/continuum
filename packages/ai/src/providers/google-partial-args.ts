@@ -15,6 +15,7 @@
  */
 import * as AIError from "../error";
 import type { PartialArg } from "./google-types";
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** A JSONPath step: an object member name or an array index. */
 type Segment = string | number;
@@ -37,18 +38,29 @@ function parseJsonPath(jsonPath: string): { segments: Segment[]; container?: "ar
 	const path = container ? jsonPath.slice(0, -2) : jsonPath;
 	const segments: Segment[] = [];
 	SEGMENT.lastIndex = 1;
-	while (SEGMENT.lastIndex < path.length) {
-		const match = SEGMENT.exec(path);
-		if (!match) return undefined;
-		const [, name, index, single, double] = match;
-		if (name !== undefined) segments.push(name);
-		else if (index !== undefined) segments.push(Number(index));
-		else {
-			segments.push(
-				(single ?? double).replace(ESCAPE, (_, hex: string | undefined, char: string) =>
-					hex ? String.fromCharCode(Number.parseInt(hex, 16)) : (ESCAPED[char] ?? char),
-				),
-			);
+	{
+		const spin = (
+			budget: number,
+		): Returned<{ segments: Segment[]; container?: "array" | "object" } | undefined> | Break | undefined => {
+			if (!(SEGMENT.lastIndex < path.length)) return BREAK;
+			const match = SEGMENT.exec(path);
+			if (!match) return returning(undefined);
+			const [, name, index, single, double] = match;
+			if (name !== undefined) segments.push(name);
+			else if (index !== undefined) segments.push(Number(index));
+			else {
+				segments.push(
+					(single ?? double).replace(ESCAPE, (_, hex: string | undefined, char: string) =>
+						hex ? String.fromCharCode(Number.parseInt(hex, 16)) : (ESCAPED[char] ?? char),
+					),
+				);
+			}
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 	}
 	return { segments, container };
@@ -106,7 +118,14 @@ export class PartialArgsJson {
 	/** Closes the open string and every open container; returns the closing text. */
 	finish(): string {
 		this.#closeString();
-		while (this.#path.length > 0) this.#closeFrame();
+		{
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(this.#path.length > 0)) return BREAK;
+				this.#closeFrame();
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
+		}
 		this.#out += "}";
 		return this.#take();
 	}
@@ -154,12 +173,41 @@ export class PartialArgsJson {
 	#seek(parents: Segment[], child: Segment): boolean {
 		this.#closeString();
 		let shared = 0;
-		while (shared < parents.length && shared < this.#path.length && parents[shared] === this.#path[shared]) shared++;
-		while (this.#path.length > shared) this.#closeFrame();
-		for (let i = shared; i < parents.length; i++) {
-			const segment = parents[i];
-			if (!this.#member(segment)) return false;
-			this.#openFrame(segment, typeof (parents[i + 1] ?? child) === "number");
+		{
+			const spin3 = (budget3: number): Break | undefined => {
+				if (!(shared < parents.length && shared < this.#path.length && parents[shared] === this.#path[shared]))
+					return BREAK;
+				shared++;
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			};
+			unfold(() => spin3(64));
+		}
+		{
+			const spin4 = (budget4: number): Break | undefined => {
+				if (!(this.#path.length > shared)) return BREAK;
+				this.#closeFrame();
+				return budget4 === 0 ? undefined : spin4(budget4 - 1);
+			};
+			unfold(() => spin4(64));
+		}
+		{
+			let cursor = shared;
+			const spin5 = (i: number, budget5: number): Returned<boolean> | Break | undefined => {
+				if (!(i < parents.length)) return BREAK;
+				const segment = parents[i];
+				if (!this.#member(segment)) return returning(false);
+				this.#openFrame(segment, typeof (parents[i + 1] ?? child) === "number");
+
+				if (budget5 === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin5(i + 1, budget5 - 1);
+			};
+			{
+				const walked1 = unfold(() => spin5(cursor, 64));
+				if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
+			}
 		}
 		return true;
 	}

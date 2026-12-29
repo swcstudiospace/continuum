@@ -56,6 +56,7 @@ import {
 	type StoredAuthCredential,
 	type StoredCredentialBlock,
 } from "./types";
+import { type Returned, each, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const DEFAULT_POLL_MS = 60_000;
 const LENT_ID_BASE = 2 ** 52;
@@ -182,10 +183,10 @@ export class CredentialSources {
 	/** Stop every source; the logins stay readable but never change again. */
 	close(): void {
 		this.#closed = true;
-		for (const lender of this.#lenders.values()) {
+		each(this.#lenders.values(), lender => {
 			clearInterval(lender.timer);
 			lender.abort.abort();
-		}
+		});
 		this.#listeners.clear();
 	}
 
@@ -197,16 +198,22 @@ export class CredentialSources {
 	/** `provider`'s lent logins not retired by a disable, in listing order. */
 	active(provider: string): LentRow[] {
 		const rows: LentRow[] = [];
-		for (const row of this.#lenders.get(provider)?.rows.values() ?? []) {
+		each(this.#lenders.get(provider)?.rows.values() ?? [], row => {
 			if (row.retired === undefined) rows.push(row);
-		}
+		});
 		return rows;
 	}
 
 	/** Whether `access` is a token one of `provider`'s lent logins holds. */
 	lends(provider: string, access: string): boolean {
-		for (const row of this.#lenders.get(provider)?.rows.values() ?? []) {
-			if (row.credential.access === access) return true;
+		{
+			const walked = first(
+				this.#lenders.get(provider)?.rows.values() ?? [],
+				(row): Returned<boolean> | undefined => {
+					if (row.credential.access === access) return returning(true);
+				},
+			);
+			if (walked) return walked.value;
 		}
 		return false;
 	}
@@ -242,7 +249,9 @@ export class CredentialSources {
 
 	/** {@link retire} every login lent to `provider` (logout). */
 	retireAll(provider: string): void {
-		for (const row of this.#lenders.get(provider)?.rows.values() ?? []) row.retired ??= row.credential.access;
+		each(this.#lenders.get(provider)?.rows.values() ?? [], row => {
+			row.retired ??= row.credential.access;
+		});
 	}
 
 	/**
@@ -291,11 +300,11 @@ export class CredentialSources {
 	blockScopes(id: number, providerKey: string): Map<string, number> {
 		const nowMs = Date.now();
 		const scopes = new Map<string, number>();
-		for (const block of this.#blocks.get(id)?.values() ?? []) {
+		each(this.#blocks.get(id)?.values() ?? [], block => {
 			if (block.providerKey === providerKey && block.blockedUntilMs > nowMs) {
 				scopes.set(block.blockScope, block.blockedUntilMs);
 			}
-		}
+		});
 		return scopes;
 	}
 
@@ -334,27 +343,29 @@ export class CredentialSources {
 	}
 
 	cleanBlocks(nowMs: number): void {
-		for (const [id, blocks] of this.#blocks) {
-			for (const [key, block] of blocks) if (block.blockedUntilMs <= nowMs) blocks.delete(key);
+		each(this.#blocks, ([id, blocks]) => {
+			each(blocks, ([key, block]) => {
+				if (block.blockedUntilMs <= nowMs) blocks.delete(key);
+			});
 			if (blocks.size === 0) this.#blocks.delete(id);
-		}
+		});
 	}
 
 	/** Unexpired blocks of the lent logins among `ids`. */
 	listBlocks(ids: readonly number[]): StoredCredentialBlock[] {
 		const nowMs = Date.now();
 		const listed: StoredCredentialBlock[] = [];
-		for (const id of ids) {
-			for (const block of this.#blocks.get(id)?.values() ?? []) {
-				if (block.blockedUntilMs <= nowMs) continue;
+		each(ids, id => {
+			each(this.#blocks.get(id)?.values() ?? [], block => {
+				if (block.blockedUntilMs <= nowMs) return;
 				listed.push({
 					credentialId: id,
 					providerKey: block.providerKey,
 					blockScope: block.blockScope,
 					blockedUntilMs: block.blockedUntilMs,
 				});
-			}
-		}
+			});
+		});
 		return listed;
 	}
 
@@ -365,7 +376,9 @@ export class CredentialSources {
 		this.#lenders.delete(provider);
 		clearInterval(lender.timer);
 		lender.abort.abort();
-		for (const row of lender.rows.values()) this.#rows.delete(row.id);
+		each(lender.rows.values(), row => {
+			this.#rows.delete(row.id);
+		});
 		return lender.rows.size > 0;
 	}
 
@@ -395,7 +408,7 @@ export class CredentialSources {
 		const entries = [...listed].map(({ key, credential }) => ({ key, credential: lend(credential) }));
 		const seen = new Set<string>();
 		let changed = false;
-		for (const { key, credential } of entries) {
+		each(entries, ({ key, credential }) => {
 			if (!credential || !key) {
 				logger.warn(
 					"Credential source lent a login without a key or token, or with a malformed field; skipping it",
@@ -403,7 +416,7 @@ export class CredentialSources {
 						provider: lender.provider,
 					},
 				);
-				continue;
+				return;
 			}
 			seen.add(key);
 			const row = lender.rows.get(key);
@@ -413,13 +426,13 @@ export class CredentialSources {
 					logger.error("Lent login id collides with another lent login; skipping it", {
 						provider: lender.provider,
 					});
-					continue;
+					return;
 				}
 				const added: LentRow = { id, provider: lender.provider, key, credential, retired: undefined };
 				lender.rows.set(key, added);
 				this.#rows.set(id, added);
 				changed = true;
-				continue;
+				return;
 			}
 			// A listing that raced a refetch may carry the older token; keep the later one.
 			if (credential.expires >= row.credential.expires && !authCredentialEquals(row.credential, credential)) {
@@ -430,24 +443,24 @@ export class CredentialSources {
 				row.retired = undefined;
 				changed = true;
 			}
-		}
-		for (const [key, row] of lender.rows) {
-			if (seen.has(key)) continue;
+		});
+		each(lender.rows, ([key, row]) => {
+			if (seen.has(key)) return;
 			lender.rows.delete(key);
 			this.#rows.delete(row.id);
 			changed = true;
-		}
+		});
 		return changed;
 	}
 
 	#emit(): void {
-		for (const listener of Array.from(this.#listeners)) {
+		each(Array.from(this.#listeners), listener => {
 			try {
 				listener();
 			} catch (error) {
 				logger.debug("Lent credential listener failed", { error: String(error) });
 			}
-		}
+		});
 	}
 }
 
@@ -710,24 +723,24 @@ export class SourcedCredentialStore implements AuthCredentialStore {
 	/** `rows` plus the lent logins of `provider` (every source's when omitted) whose accounts `rows` lacks. */
 	#withLent(rows: StoredAuthCredential[], provider: string | undefined): StoredAuthCredential[] {
 		let lent: StoredAuthCredential[] | undefined;
-		for (const lentProvider of provider === undefined ? this.#sources.providers() : [provider]) {
+		each(provider === undefined ? this.#sources.providers() : [provider], lentProvider => {
 			const active = this.#sources.active(lentProvider);
-			if (active.length === 0) continue;
+			if (active.length === 0) return;
 			const held = new Set<string>();
-			for (const row of rows) {
-				if (row.provider !== lentProvider) continue;
+			each(rows, row => {
+				if (row.provider !== lentProvider) return;
 				const identity = resolveCredentialIdentityKey(lentProvider, row.credential);
 				if (identity) held.add(identity);
-			}
-			for (const row of active) {
+			});
+			each(active, row => {
 				const identity = resolveCredentialIdentityKey(lentProvider, row.credential);
 				if (identity) {
-					if (held.has(identity)) continue;
+					if (held.has(identity)) return;
 					held.add(identity);
 				}
 				(lent ??= []).push({ id: row.id, provider: lentProvider, credential: row.credential, disabledCause: null });
-			}
-		}
+			});
+		});
 		return lent ? [...rows, ...lent] : rows;
 	}
 }

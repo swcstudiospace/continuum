@@ -18,6 +18,7 @@ import {
 	parseJsonBody,
 	parseRateLimitReason,
 } from "./rate-limit";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export const Flag = {
 	Class: 0x1000,
@@ -148,23 +149,31 @@ function hasTokenContextOverflowEvidence(text: string): boolean {
 function hasCauseTokenContextOverflowEvidence(error: unknown): boolean {
 	const seen = new Set<object>();
 	let link: unknown = error;
-	while (link !== undefined && link !== null) {
-		if (typeof link !== "object") {
-			if (typeof link === "string" && hasTokenContextOverflowEvidence(link)) return true;
-			break;
+	{
+		const spin = (budget: number): Returned<boolean> | Break | undefined => {
+			if (!(link !== undefined && link !== null)) return BREAK;
+			if (typeof link !== "object") {
+				if (typeof link === "string" && hasTokenContextOverflowEvidence(link)) return returning(true);
+				return BREAK;
+			}
+			if (seen.has(link)) return BREAK;
+			seen.add(link);
+			if ("message" in link) {
+				const message: unknown = link.message;
+				if (typeof message === "string" && hasTokenContextOverflowEvidence(message)) return returning(true);
+			}
+			if ("code" in link && typeof link.code === "string" && CONTEXT_OVERFLOW_CODE_PATTERN.test(link.code))
+				return returning(true);
+			if ("cause" in link) {
+				link = link.cause;
+				return budget === 0 ? undefined : spin(budget - 1);
+			}
+			return BREAK;
+		};
+		{
+			const walked = unfold(() => spin(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
-		if (seen.has(link)) break;
-		seen.add(link);
-		if ("message" in link) {
-			const message: unknown = link.message;
-			if (typeof message === "string" && hasTokenContextOverflowEvidence(message)) return true;
-		}
-		if ("code" in link && typeof link.code === "string" && CONTEXT_OVERFLOW_CODE_PATTERN.test(link.code)) return true;
-		if ("cause" in link) {
-			link = link.cause;
-			continue;
-		}
-		break;
 	}
 	return false;
 }
@@ -589,7 +598,9 @@ const STATUS_MESSAGE_PATTERNS = [
 
 export function create(...flags: number[]): number {
 	let bits = 0;
-	for (const f of flags) bits |= f;
+	each(flags, f => {
+		bits |= f;
+	});
 	return bits | Flag.Class;
 }
 
@@ -653,12 +664,15 @@ function statusInternal(error: unknown, depth: number): number | undefined {
 	if (error instanceof Error || (typeof error === "object" && error !== null && "message" in error)) {
 		const message = (error as { message: string }).message;
 		if (typeof message === "string") {
-			for (const pattern of STATUS_MESSAGE_PATTERNS) {
-				const match = pattern.exec(message);
-				if (match) {
-					const code = parseInt(match[1], 10);
-					if (code >= 100 && code <= 599) return code;
-				}
+			{
+				const walked1 = first(STATUS_MESSAGE_PATTERNS, (pattern): Returned<number | undefined> | undefined => {
+					const match = pattern.exec(message);
+					if (match) {
+						const code = parseInt(match[1], 10);
+						if (code >= 100 && code <= 599) return returning(code);
+					}
+				});
+				if (walked1) return walked1.value;
 			}
 		}
 	}
@@ -892,108 +906,117 @@ export function classify(error: unknown, api?: Api): number {
 	// The outermost status on the chain. A 429 never becomes governingTerminalStatus, so the
 	// overflow-code guard reads this for a status-less cause: finalize puts a captured 429 on the outer link.
 	let governingStatus: number | undefined;
-	while (link !== undefined && link !== null) {
-		if (typeof link === "object") {
-			if (seen.has(link)) break;
-			seen.add(link);
+	{
+		const spin2 = (budget2: number): Break | undefined => {
+			if (!(link !== undefined && link !== null)) return BREAK;
+			if (typeof link === "object") {
+				if (seen.has(link)) return BREAK;
+				seen.add(link);
 
-			if ("errorId" in link && typeof (link as { errorId: unknown }).errorId === "number") {
-				kinds |= (link as { errorId: number }).errorId & KIND_MASK;
+				if ("errorId" in link && typeof (link as { errorId: unknown }).errorId === "number") {
+					kinds |= (link as { errorId: number }).errorId & KIND_MASK;
+				}
+				if ("code" in link && typeof link.code === "string") {
+					if (ACCOUNT_POLICY_PATTERN.test(link.code)) {
+						kinds |= Flag.AccountPolicy | Flag.ContentBlocked;
+					} else if (ANTHROPIC_ACCOUNT_POLICY_PATTERN.test(link.code)) {
+						kinds |= Flag.AccountPolicy;
+					}
+					if (
+						CONTEXT_OVERFLOW_CODE_PATTERN.test(link.code) &&
+						!isUsageLimitStatus(status(link) ?? governingStatus)
+					) {
+						kinds |= Flag.ContextOverflow;
+					}
+					if (
+						isTransientErrnoCode(link.code) &&
+						!isTerminalClientErrorStatus(status(link) ?? governingTerminalStatus)
+					) {
+						kinds |= Flag.Transient;
+					}
+				}
 			}
-			if ("code" in link && typeof link.code === "string") {
-				if (ACCOUNT_POLICY_PATTERN.test(link.code)) {
-					kinds |= Flag.AccountPolicy | Flag.ContentBlocked;
-				} else if (ANTHROPIC_ACCOUNT_POLICY_PATTERN.test(link.code)) {
-					kinds |= Flag.AccountPolicy;
-				}
-				if (CONTEXT_OVERFLOW_CODE_PATTERN.test(link.code) && !isUsageLimitStatus(status(link) ?? governingStatus)) {
-					kinds |= Flag.ContextOverflow;
-				}
+
+			if (link instanceof AwsCredentialsError) {
+				kinds |= Flag.AuthFailed;
+			} else if (link instanceof AnthropicConnectionTimeoutError) {
+				kinds |= Flag.Timeout | Flag.Transient;
+			} else if (link instanceof AnthropicConnectionError) {
+				kinds |= Flag.Transient;
+			} else if (
+				typeof link === "object" &&
+				"name" in link &&
+				(link as { name: string }).name === "CodexWebSocketTransportError"
+			) {
+				kinds |= Flag.Transient;
+			} else if (
+				link instanceof Error &&
+				link.name === "CodexProviderStreamError" &&
+				"retryable" in link &&
+				(link as { retryable: unknown }).retryable === true
+			) {
+				kinds |= Flag.Transient;
+			} else if (link instanceof ProviderHttpError) {
+				let linkKinds = 0;
+				const { status: codeStatus, code } = link;
 				if (
-					isTransientErrnoCode(link.code) &&
-					!isTerminalClientErrorStatus(status(link) ?? governingTerminalStatus)
+					code === "usage_limit_reached" ||
+					(code === "insufficient_quota" && !isDashScopeTokenLimitText(link.message)) ||
+					(codeStatus === 402 &&
+						(is402BillingCapBody(link.message) ||
+							(code !== undefined && !isOpaqueStatusBody(code) && is402BillingCapBody(code))))
 				) {
-					kinds |= Flag.Transient;
+					linkKinds |= Flag.UsageLimit;
 				}
-			}
-		}
-
-		if (link instanceof AwsCredentialsError) {
-			kinds |= Flag.AuthFailed;
-		} else if (link instanceof AnthropicConnectionTimeoutError) {
-			kinds |= Flag.Timeout | Flag.Transient;
-		} else if (link instanceof AnthropicConnectionError) {
-			kinds |= Flag.Transient;
-		} else if (
-			typeof link === "object" &&
-			"name" in link &&
-			(link as { name: string }).name === "CodexWebSocketTransportError"
-		) {
-			kinds |= Flag.Transient;
-		} else if (
-			link instanceof Error &&
-			link.name === "CodexProviderStreamError" &&
-			"retryable" in link &&
-			(link as { retryable: unknown }).retryable === true
-		) {
-			kinds |= Flag.Transient;
-		} else if (link instanceof ProviderHttpError) {
-			let linkKinds = 0;
-			const { status: codeStatus, code } = link;
-			if (
-				code === "usage_limit_reached" ||
-				(code === "insufficient_quota" && !isDashScopeTokenLimitText(link.message)) ||
-				(codeStatus === 402 &&
-					(is402BillingCapBody(link.message) ||
-						(code !== undefined && !isOpaqueStatusBody(code) && is402BillingCapBody(code))))
-			) {
-				linkKinds |= Flag.UsageLimit;
-			}
-			if (code === "overloaded_error" || code === "rate_limit_error") {
-				linkKinds |= Flag.Transient;
-			}
-			if (
-				code === "oauth_not_allowed_for_organization" ||
-				code === "permission_error" ||
-				(codeStatus === 403 && ANTHROPIC_ACCOUNT_POLICY_PATTERN.test(link.message))
-			) {
-				linkKinds |= Flag.AccountPolicy;
-			}
-			if (
-				(codeStatus === 401 || codeStatus === 403) &&
-				!(codeStatus === 403 && parseRateLimitReason(link.message) === "CONCURRENT_LIMIT")
-			) {
-				linkKinds |= Flag.AuthFailed;
-			} else if (codeStatus === 429) {
-				if ((linkKinds & Flag.UsageLimit) === 0) {
+				if (code === "overloaded_error" || code === "rate_limit_error") {
 					linkKinds |= Flag.Transient;
 				}
-			} else if (codeStatus >= 500) {
-				linkKinds |= Flag.Transient;
+				if (
+					code === "oauth_not_allowed_for_organization" ||
+					code === "permission_error" ||
+					(codeStatus === 403 && ANTHROPIC_ACCOUNT_POLICY_PATTERN.test(link.message))
+				) {
+					linkKinds |= Flag.AccountPolicy;
+				}
+				if (
+					(codeStatus === 401 || codeStatus === 403) &&
+					!(codeStatus === 403 && parseRateLimitReason(link.message) === "CONCURRENT_LIMIT")
+				) {
+					linkKinds |= Flag.AuthFailed;
+				} else if (codeStatus === 429) {
+					if ((linkKinds & Flag.UsageLimit) === 0) {
+						linkKinds |= Flag.Transient;
+					}
+				} else if (codeStatus >= 500) {
+					linkKinds |= Flag.Transient;
+				}
+				kinds |= linkKinds;
 			}
-			kinds |= linkKinds;
-		}
 
-		let linkMessage: string | undefined;
-		if (link instanceof Error) {
-			linkMessage = link.message;
-		} else if (typeof link === "string") {
-			linkMessage = link;
-		} else if (typeof link === "object") {
-			if ("message" in link && typeof link.message === "string") {
+			let linkMessage: string | undefined;
+			if (link instanceof Error) {
 				linkMessage = link.message;
-			} else if ("errorMessage" in link && typeof link.errorMessage === "string") {
-				linkMessage = link.errorMessage;
+			} else if (typeof link === "string") {
+				linkMessage = link;
+			} else if (typeof link === "object") {
+				if ("message" in link && typeof link.message === "string") {
+					linkMessage = link.message;
+				} else if ("errorMessage" in link && typeof link.errorMessage === "string") {
+					linkMessage = link.errorMessage;
+				}
 			}
-		}
 
-		const linkStatus = status(link);
-		const textId = classifyText(linkMessage, linkStatus ?? governingTerminalStatus, causeTokenEvidence, api);
-		kinds |= textId & KIND_MASK;
-		if (isTerminalClientErrorStatus(linkStatus)) governingTerminalStatus = linkStatus;
-		if (governingStatus === undefined) governingStatus = linkStatus;
+			const linkStatus = status(link);
+			const textId = classifyText(linkMessage, linkStatus ?? governingTerminalStatus, causeTokenEvidence, api);
+			kinds |= textId & KIND_MASK;
+			if (isTerminalClientErrorStatus(linkStatus)) governingTerminalStatus = linkStatus;
+			if (governingStatus === undefined) governingStatus = linkStatus;
 
-		link = typeof link === "object" && "cause" in link ? (link as { cause: unknown }).cause : undefined;
+			link = typeof link === "object" && "cause" in link ? (link as { cause: unknown }).cause : undefined;
+
+			return budget2 === 0 ? undefined : spin2(budget2 - 1);
+		};
+		unfold(() => spin2(64));
 	}
 
 	return kinds !== 0 ? create(kinds) : (status(error) ?? 0);
@@ -1090,12 +1113,15 @@ function antigravityCliUnknownModelId(error: unknown, depth = 0): string | undef
 	if (depth > 6) return undefined;
 	if (typeof error === "string") return AGY_UNKNOWN_MODEL.exec(error.trim())?.[1];
 	if (!error || typeof error !== "object") return undefined;
-	for (const text of [
-		"errorMessage" in error ? error.errorMessage : undefined,
-		"message" in error ? error.message : undefined,
-	]) {
-		const id = typeof text === "string" ? AGY_UNKNOWN_MODEL.exec(text.trim())?.[1] : undefined;
-		if (id !== undefined) return id;
+	{
+		const walked2 = first(
+			["errorMessage" in error ? error.errorMessage : undefined, "message" in error ? error.message : undefined],
+			(text): Returned<string | undefined> | undefined => {
+				const id = typeof text === "string" ? AGY_UNKNOWN_MODEL.exec(text.trim())?.[1] : undefined;
+				if (id !== undefined) return returning(id);
+			},
+		);
+		if (walked2) return walked2.value;
 	}
 	return "cause" in error ? antigravityCliUnknownModelId(error.cause, depth + 1) : undefined;
 }
@@ -1118,12 +1144,15 @@ function perUserQuotaDeniedModelId(error: unknown, depth = 0): string | undefine
 	if (depth > 6) return undefined;
 	if (typeof error === "string") return PER_USER_QUOTA_MODEL_DENIAL_PATTERN.exec(error)?.[1];
 	if (!error || typeof error !== "object") return undefined;
-	for (const text of [
-		"errorMessage" in error ? error.errorMessage : undefined,
-		"message" in error ? error.message : undefined,
-	]) {
-		const id = typeof text === "string" ? PER_USER_QUOTA_MODEL_DENIAL_PATTERN.exec(text)?.[1] : undefined;
-		if (id !== undefined) return id;
+	{
+		const walked3 = first(
+			["errorMessage" in error ? error.errorMessage : undefined, "message" in error ? error.message : undefined],
+			(text): Returned<string | undefined> | undefined => {
+				const id = typeof text === "string" ? PER_USER_QUOTA_MODEL_DENIAL_PATTERN.exec(text)?.[1] : undefined;
+				if (id !== undefined) return returning(id);
+			},
+		);
+		if (walked3) return walked3.value;
 	}
 	return "cause" in error ? perUserQuotaDeniedModelId(error.cause, depth + 1) : undefined;
 }

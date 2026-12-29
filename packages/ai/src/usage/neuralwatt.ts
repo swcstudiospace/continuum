@@ -3,6 +3,7 @@ import { toNumber } from "@oh-my-pi/pi-catalog/utils";
 import type { UsageAmount, UsageFetchContext, UsageLimit, UsageProvider, UsageWindow } from "../usage";
 import { isRecord } from "../utils";
 import { buildUsageAmount, DAY_MS, parseIsoTimestamp, throwOnUsageAuthFailure, usageStatus } from "./shared";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const provider = "neuralwatt";
 
@@ -43,13 +44,13 @@ function dailyStrip(daily: UsageLimit, history: UsageFetchContext["history"]): s
 	const bar = (fraction: number) => (fraction <= 0 ? "○" : "▁▂▃▄▅▆▇█"[Math.min(7, Math.floor(fraction * 8))]!);
 	const days = Array<string>(STRIP_DAYS - 1).fill("·");
 	let recorded = false;
-	for (const entry of history(resetsAt - STRIP_DAYS * DAY_MS)) {
-		if (entry.limitId !== daily.id || entry.resetsAt === undefined || entry.usedFraction === undefined) continue;
+	each(history(resetsAt - STRIP_DAYS * DAY_MS), entry => {
+		if (entry.limitId !== daily.id || entry.resetsAt === undefined || entry.usedFraction === undefined) return;
 		const day = days.length - Math.round((resetsAt - entry.resetsAt) / DAY_MS);
-		if (day < 0 || day >= days.length) continue;
+		if (day < 0 || day >= days.length) return;
 		days[day] = bar(entry.usedFraction);
 		recorded = true;
-	}
+	});
 	return recorded
 		? `Last ${STRIP_DAYS} days (last seen): ${days.join("")}${bar(today)} (○ zero, · no data)`
 		: undefined;

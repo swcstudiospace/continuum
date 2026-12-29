@@ -5,6 +5,7 @@ import { $env } from "@oh-my-pi/pi-utils";
 import type { Api, Model, ProviderSessionState } from "../types";
 import { isAnthropicMessagesModel } from "./transform-messages";
 import { isFoundryEnabled } from "../utils/foundry";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Root key for Anthropic's per-session provider state. */
 export const ANTHROPIC_PROVIDER_SESSION_STATE_KEY = "anthropic-messages";
@@ -66,10 +67,10 @@ export function clearAnthropicFastModeFallback(
 ): void {
 	if (!providerSessionState) return;
 	const prefix = `${ANTHROPIC_PROVIDER_SESSION_STATE_KEY}:`;
-	for (const [key, value] of providerSessionState) {
-		if (key !== ANTHROPIC_PROVIDER_SESSION_STATE_KEY && !key.startsWith(prefix)) continue;
+	each(providerSessionState, ([key, value]) => {
+		if (key !== ANTHROPIC_PROVIDER_SESSION_STATE_KEY && !key.startsWith(prefix)) return;
 		Object.assign(value, { fastModeDisabled: false });
-	}
+	});
 	const anchor = providerSessionState.get(ANTHROPIC_OPAQUE_CLIENT_ANCHOR_KEY);
 	if (anchor && "fastModeRearmGeneration" in anchor && typeof anchor.fastModeRearmGeneration === "number") {
 		anchor.fastModeRearmGeneration++;
@@ -85,11 +86,11 @@ export function clearAnthropicFastModeFallback(
  */
 export function resetAnthropicAccountState(providerSessionState: Map<string, ProviderSessionState>): void {
 	const prefix = `${ANTHROPIC_PROVIDER_SESSION_STATE_KEY}:`;
-	for (const [key, value] of providerSessionState) {
-		if (!key.startsWith(prefix)) continue;
+	each(providerSessionState, ([key, value]) => {
+		if (!key.startsWith(prefix)) return;
 		if ("threads" in value && value.threads instanceof Map) value.threads.clear();
 		if ("rejectedBetas" in value && value.rejectedBetas instanceof Set) value.rejectedBetas.clear();
-	}
+	});
 }
 
 /** Inspect a model's fast-mode fallback without materializing state, keyed by the endpoint the encoder uses. */

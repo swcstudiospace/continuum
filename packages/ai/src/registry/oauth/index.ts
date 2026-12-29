@@ -14,6 +14,7 @@ import * as AIError from "../../error";
 import { jwtExpiryMs, NEVER_EXPIRES } from "../engine/common";
 import { getProviderDefinition, PROVIDER_REGISTRY } from "../registry";
 import type { OAuthCredentials, OAuthProviderId, OAuthProviderInfo, OAuthProviderInterface } from "./types";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 export * from "./anthropic";
 export * from "./device-code";
@@ -140,12 +141,12 @@ export function isLoginListed(provider: OAuthProviderInfo, credentials?: Pick<Cr
  * Remove all custom OAuth providers registered by a source.
  */
 export function unregisterOAuthProviders(sourceId: string): void {
-	for (const [id, provider] of customOAuthProviders.entries()) {
+	each(customOAuthProviders.entries(), ([id, provider]) => {
 		if (provider.sourceId === sourceId) {
 			customOAuthProviders.delete(id);
 			notePauseOverride(id);
 		}
-	}
+	});
 }
 
 /**

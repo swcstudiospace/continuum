@@ -23,6 +23,16 @@ import type {
 	StoredAuthCredential,
 } from "./types";
 import type { UsageCredential } from "../usage";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	eachAsync,
+	first,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const OAUTH_BEARER_FINGERPRINT_HISTORY_LIMIT = 8;
 const MAX_PENDING_DISABLED_EVENTS = 32;
@@ -82,12 +92,26 @@ export function authCredentialEquals(left: AuthCredential, right: AuthCredential
 
 function storedCredentialArraysEqual(left: StoredCredential[], right: StoredCredential[]): boolean {
 	if (left.length !== right.length) return false;
-	for (let index = 0; index < left.length; index += 1) {
-		const leftEntry = left[index];
-		const rightEntry = right[index];
-		if (!leftEntry || !rightEntry) return false;
-		if (leftEntry.id !== rightEntry.id) return false;
-		if (!authCredentialEquals(leftEntry.credential, rightEntry.credential)) return false;
+	{
+		let cursor = 0;
+		const spin = (index: number, budget: number): Returned<boolean> | Break | undefined => {
+			if (!(index < left.length)) return BREAK;
+			const leftEntry = left[index];
+			const rightEntry = right[index];
+			if (!leftEntry || !rightEntry) return returning(false);
+			if (leftEntry.id !== rightEntry.id) return returning(false);
+			if (!authCredentialEquals(leftEntry.credential, rightEntry.credential)) return returning(false);
+
+			if (budget === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin(index + 1, budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return true;
 }
@@ -268,7 +292,7 @@ export class CredentialPool implements CredentialsApi {
 	bump(reason: string, localMutation = true): void {
 		this.#generation += 1;
 		if (localMutation) this.#store.acknowledgeLocalChanges?.();
-		for (const listener of Array.from(this.#generationListeners)) {
+		each(Array.from(this.#generationListeners), listener => {
 			try {
 				listener(this.#generation);
 			} catch (error) {
@@ -277,7 +301,7 @@ export class CredentialPool implements CredentialsApi {
 					error: String(error),
 				});
 			}
-		}
+		});
 	}
 
 	/**
@@ -304,9 +328,9 @@ export class CredentialPool implements CredentialsApi {
 		if (wasEmpty && this.#pendingDisabledEvents.length > 0) {
 			const drained = this.#pendingDisabledEvents;
 			this.#pendingDisabledEvents = [];
-			for (const event of drained) {
+			each(drained, event => {
 				this.#invokeListener(listener, event);
-			}
+			});
 		}
 		return () => {
 			this.#credentialDisabledListeners.delete(listener);
@@ -328,15 +352,15 @@ export class CredentialPool implements CredentialsApi {
 			throw err;
 		}
 		const grouped = new Map<string, StoredCredential[]>();
-		for (const record of records) {
+		each(records, record => {
 			const list = grouped.get(record.provider) ?? [];
 			list.push({ id: record.id, credential: record.credential });
 			grouped.set(record.provider, list);
-		}
+		});
 
 		const dedupedGrouped = new Map<string, StoredCredential[]>();
-		for (const [provider, entries] of grouped.entries()) {
-			const deduped = entries.length > 1 ? await this.pruneDuplicates(provider, entries) : entries;
+		const providers = Array.from(grouped);
+		const adopt = (provider: string, deduped: StoredCredential[]): void => {
 			this.#options.policies.validateFor(
 				provider,
 				deduped.map(entry => entry.credential),
@@ -344,17 +368,33 @@ export class CredentialPool implements CredentialsApi {
 			if (deduped.length > 0) {
 				dedupedGrouped.set(provider, deduped);
 			}
-		}
+		};
+		// Only providers with duplicates yield: without any, the rows are adopted in the turn that read them.
+		const adoptFrom = (index: number): Promise<void> | undefined => {
+			const group = providers[index];
+			if (!group) return;
+			const [provider, entries] = group;
+			if (entries.length > 1) {
+				return this.pruneDuplicates(provider, entries).then(deduped => {
+					adopt(provider, deduped);
+					return adoptFrom(index + 1);
+				});
+			}
+			adopt(provider, entries);
+			return adoptFrom(index + 1);
+		};
+		const pruning = adoptFrom(0);
+		if (pruning) await pruning;
 
 		// Reload only adopts persisted rows. pruneDuplicates acknowledges its own deletes.
 		const removedProviders = new Set(this.#loaded.keys());
-		for (const [provider, entries] of dedupedGrouped) {
+		each(dedupedGrouped, ([provider, entries]) => {
 			this.replace(provider, entries, false);
 			removedProviders.delete(provider);
-		}
-		for (const provider of removedProviders) {
+		});
+		each(removedProviders, provider => {
 			this.replace(provider, [], false);
-		}
+		});
 	}
 
 	/**
@@ -395,7 +435,9 @@ export class CredentialPool implements CredentialsApi {
 		const revision = providerPauseRevision();
 		if (revision === this.#pauseRevision) return;
 		this.#pauseRevision = revision;
-		for (const [provider, stored] of this.#loaded) this.#cache(provider, stored);
+		each(this.#loaded, ([provider, stored]) => {
+			this.#cache(provider, stored);
+		});
 	}
 
 	/** Caches `stored` for `provider` unless it is paused, bumping the generation on change. */
@@ -408,9 +450,9 @@ export class CredentialPool implements CredentialsApi {
 			const activeOAuthIds = new Set(
 				credentials.filter(entry => entry.credential.type === "oauth").map(entry => entry.id),
 			);
-			for (const credentialId of trackedBearerFingerprints.keys()) {
+			each(trackedBearerFingerprints.keys(), credentialId => {
 				if (!activeOAuthIds.has(credentialId)) trackedBearerFingerprints.delete(credentialId);
-			}
+			});
 			if (trackedBearerFingerprints.size === 0) this.#oauthBearerFingerprints.delete(provider);
 		}
 		if (credentials.length === 0) {
@@ -435,8 +477,14 @@ export class CredentialPool implements CredentialsApi {
 
 	idForBearer(provider: string, bearer: string): number | undefined {
 		const fingerprint = fingerprintOAuthBearer(bearer);
-		for (const [credentialId, history] of this.#oauthBearerFingerprints.get(provider) ?? []) {
-			if (history.includes(fingerprint)) return credentialId;
+		{
+			const walked1 = first(
+				this.#oauthBearerFingerprints.get(provider) ?? [],
+				([credentialId, history]): Returned<number | undefined> | undefined => {
+					if (history.includes(fingerprint)) return returning(credentialId);
+				},
+			);
+			if (walked1) return walked1.value;
 		}
 		return undefined;
 	}
@@ -448,22 +496,51 @@ export class CredentialPool implements CredentialsApi {
 	dedupe(provider: string, credentials: AuthCredential[]): AuthCredential[] {
 		const seen = new Set<string>();
 		const deduped: AuthCredential[] = [];
-		for (let index = credentials.length - 1; index >= 0; index -= 1) {
-			const credential = credentials[index];
-			if (credential.type !== "oauth") {
+		{
+			let cursor2 = credentials.length - 1;
+			const spin2 = (index: number, budget2: number): Break | undefined => {
+				if (!(index >= 0)) return BREAK;
+				const credential = credentials[index];
+				if (credential.type !== "oauth") {
+					deduped.push(credential);
+					{
+						if (budget2 === 0) {
+							cursor2 = index - 1;
+							return;
+						}
+						return spin2(index - 1, budget2 - 1);
+					}
+				}
+				const identityKey = this.#resolveOAuthDedupeIdentityKey(provider, credential);
+				if (!identityKey) {
+					deduped.push(credential);
+					{
+						if (budget2 === 0) {
+							cursor2 = index - 1;
+							return;
+						}
+						return spin2(index - 1, budget2 - 1);
+					}
+				}
+				if (seen.has(identityKey)) {
+					{
+						if (budget2 === 0) {
+							cursor2 = index - 1;
+							return;
+						}
+						return spin2(index - 1, budget2 - 1);
+					}
+				}
+				seen.add(identityKey);
 				deduped.push(credential);
-				continue;
-			}
-			const identityKey = this.#resolveOAuthDedupeIdentityKey(provider, credential);
-			if (!identityKey) {
-				deduped.push(credential);
-				continue;
-			}
-			if (seen.has(identityKey)) {
-				continue;
-			}
-			seen.add(identityKey);
-			deduped.push(credential);
+
+				if (budget2 === 0) {
+					cursor2 = index - 1;
+					return;
+				}
+				return spin2(index - 1, budget2 - 1);
+			};
+			unfold(() => spin2(cursor2, 64));
 		}
 		return deduped.reverse();
 	}
@@ -473,29 +550,58 @@ export class CredentialPool implements CredentialsApi {
 		const seen = new Set<string>();
 		const kept: StoredCredential[] = [];
 		const removed: StoredCredential[] = [];
-		for (let index = entries.length - 1; index >= 0; index -= 1) {
-			const entry = entries[index];
-			const credential = entry.credential;
-			if (credential.type !== "oauth") {
+		{
+			let cursor3 = entries.length - 1;
+			const spin3 = (index: number, budget3: number): Break | undefined => {
+				if (!(index >= 0)) return BREAK;
+				const entry = entries[index];
+				const credential = entry.credential;
+				if (credential.type !== "oauth") {
+					kept.push(entry);
+					{
+						if (budget3 === 0) {
+							cursor3 = index - 1;
+							return;
+						}
+						return spin3(index - 1, budget3 - 1);
+					}
+				}
+				const identityKey = this.#resolveOAuthDedupeIdentityKey(provider, credential);
+				if (!identityKey) {
+					kept.push(entry);
+					{
+						if (budget3 === 0) {
+							cursor3 = index - 1;
+							return;
+						}
+						return spin3(index - 1, budget3 - 1);
+					}
+				}
+				if (seen.has(identityKey)) {
+					removed.push(entry);
+					{
+						if (budget3 === 0) {
+							cursor3 = index - 1;
+							return;
+						}
+						return spin3(index - 1, budget3 - 1);
+					}
+				}
+				seen.add(identityKey);
 				kept.push(entry);
-				continue;
-			}
-			const identityKey = this.#resolveOAuthDedupeIdentityKey(provider, credential);
-			if (!identityKey) {
-				kept.push(entry);
-				continue;
-			}
-			if (seen.has(identityKey)) {
-				removed.push(entry);
-				continue;
-			}
-			seen.add(identityKey);
-			kept.push(entry);
+
+				if (budget3 === 0) {
+					cursor3 = index - 1;
+					return;
+				}
+				return spin3(index - 1, budget3 - 1);
+			};
+			unfold(() => spin3(cursor3, 64));
 		}
 		if (removed.length > 0) {
-			for (const entry of removed) {
+			await eachAsync(removed, async entry => {
 				await this.#store.deleteAuthCredential(entry.id, "deduplicated duplicate credential");
-			}
+			});
 			this.#store.acknowledgeLocalChanges?.();
 			this.reset(provider);
 		}
@@ -613,9 +719,9 @@ export class CredentialPool implements CredentialsApi {
 		// Snapshot before iteration so a listener that subscribes/unsubscribes during fan-out
 		// can't observe a partially-mutated set or receive an event it just registered for.
 		const listeners = [...this.#credentialDisabledListeners];
-		for (const listener of listeners) {
+		each(listeners, listener => {
 			this.#invokeListener(listener, event);
-		}
+		});
 	}
 
 	#invokeListener(
@@ -677,16 +783,16 @@ export class CredentialPool implements CredentialsApi {
 		}
 		this.#syncPause();
 		const rows: StoredAuthCredential[] = [];
-		for (const [storedProvider, entries] of this.#data) {
-			for (const entry of entries) {
+		each(this.#data, ([storedProvider, entries]) => {
+			each(entries, entry => {
 				rows.push({
 					id: entry.id,
 					provider: storedProvider,
 					credential: entry.credential,
 					disabledCause: null,
 				});
-			}
-		}
+			});
+		});
 		return rows;
 	}
 
@@ -782,14 +888,14 @@ export class CredentialPool implements CredentialsApi {
 	all(): AuthStorageData {
 		this.#syncPause();
 		const result: AuthStorageData = {};
-		for (const [provider, entries] of this.#data.entries()) {
+		each(this.#data.entries(), ([provider, entries]) => {
 			const credentials = entries.map(entry => entry.credential);
 			if (credentials.length === 1) {
 				result[provider] = credentials[0];
 			} else if (credentials.length > 1) {
 				result[provider] = credentials;
 			}
-		}
+		});
 		return result;
 	}
 
@@ -804,8 +910,8 @@ export class CredentialPool implements CredentialsApi {
 	snapshot(): AuthCredentialSnapshot {
 		this.#syncPause();
 		const entries: AuthCredentialSnapshotEntry[] = [];
-		for (const [provider, stored] of this.#data) {
-			for (const entry of stored) {
+		each(this.#data, ([provider, stored]) => {
+			each(stored, entry => {
 				const credential = entry.credential;
 				const redacted = redactCredentialForWire(credential);
 				entries.push({
@@ -814,8 +920,8 @@ export class CredentialPool implements CredentialsApi {
 					credential: redacted,
 					identityKey: resolveCredentialIdentityKey(provider, credential),
 				});
-			}
-		}
+			});
+		});
 		return {
 			generation: this.#generation,
 			generatedAt: Date.now(),
@@ -852,17 +958,19 @@ export class CredentialPool implements CredentialsApi {
 	 */
 	async disable(id: number, disabledCause: string): Promise<boolean> {
 		this.#syncPause();
-		for (const [provider, entries] of this.#data) {
+		// Found synchronously: `#data` is live, and `replace` reorders it.
+		const found = first(this.#data, ([provider, entries]) => {
 			const index = entries.findIndex(entry => entry.id === id);
-			if (index === -1) continue;
-			if (!(await this.#store.deleteAuthCredential(id, disabledCause))) return false;
-			const next = entries.filter((_value, idx) => idx !== index);
-			this.replace(provider, next);
-			this.reset(provider);
-			this.emitDisabled(credentialDisabledEvent(provider, entries[index]!, disabledCause));
-			return true;
-		}
-		return false;
+			return index === -1 ? undefined : { provider, entries, index };
+		});
+		if (!found) return false;
+		const { provider, entries, index } = found;
+		if (!(await this.#store.deleteAuthCredential(id, disabledCause))) return false;
+		const next = entries.filter((_value, idx) => idx !== index);
+		this.replace(provider, next);
+		this.reset(provider);
+		this.emitDisabled(credentialDisabledEvent(provider, entries[index]!, disabledCause));
+		return true;
 	}
 
 	/**
@@ -879,14 +987,23 @@ export class CredentialPool implements CredentialsApi {
 		disabledCause: string,
 	): "disabled" | "mismatch" | "missing" {
 		this.#syncPause();
-		for (const [provider, entries] of this.#data) {
-			const index = entries.findIndex(entry => entry.id === id);
-			if (index === -1) continue;
-			const { credential } = entries[index]!;
-			if (!credentialDataMatches(provider, redactCredentialForWire(credential), expectedWireData)) return "mismatch";
-			return this.#tryDisableCredentialAtIfMatches(provider, index, credential, disabledCause)
-				? "disabled"
-				: "mismatch";
+		{
+			const walked3 = first(
+				this.#data,
+				([provider, entries]): Returned<"disabled" | "mismatch" | "missing"> | undefined => {
+					const index = entries.findIndex(entry => entry.id === id);
+					if (index === -1) return;
+					const { credential } = entries[index]!;
+					if (!credentialDataMatches(provider, redactCredentialForWire(credential), expectedWireData))
+						return returning("mismatch");
+					return returning(
+						this.#tryDisableCredentialAtIfMatches(provider, index, credential, disabledCause)
+							? "disabled"
+							: "mismatch",
+					);
+				},
+			);
+			if (walked3) return walked3.value;
 		}
 		return "missing";
 	}

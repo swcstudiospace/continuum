@@ -40,6 +40,7 @@ import type {
 import { AssistantMessageEventStream } from "./event-stream";
 import { transformValue } from "./glyph-codec";
 import { replyCallGrammar, type StreamMarkupHealingPattern } from "./stream-markup-healing";
+import { type Break, BREAK, each, forAwait, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const ZWSP = "\u200b";
 
@@ -113,11 +114,11 @@ interface RequestDefusers {
 /** The names a call to an edit payload tool among `tools` ({@link Tool.editPayload}) can carry. */
 export function editPayloadTools(tools: readonly Tool[] | undefined): ReadonlySet<string> {
 	const names = new Set<string>();
-	for (const tool of tools ?? []) {
-		if (!tool.editPayload) continue;
+	each(tools ?? [], tool => {
+		if (!tool.editPayload) return;
 		names.add(tool.name);
 		if (tool.customWireName) names.add(tool.customWireName);
-	}
+	});
 	return names;
 }
 
@@ -178,12 +179,12 @@ function isRefused(call: ToolCall): boolean {
  */
 function refusedCalls(messages: readonly Message[]): ReadonlySet<string> {
 	const ids = new Set<string>();
-	for (const message of messages) {
-		if (message.role !== "assistant") continue;
-		for (const block of message.content) {
+	each(messages, message => {
+		if (message.role !== "assistant") return;
+		each(message.content, block => {
 			if (block.type === "toolCall" && isRefused(block)) ids.add(block.id);
-		}
-	}
+		});
+	});
 	return ids;
 }
 
@@ -198,9 +199,18 @@ function isSigned(message: AssistantMessage): boolean {
 /** The spaces `restored` lacks of `written`, the text it was restored from. */
 function spacesTakenOut(written: string, restored: string): RestoredMarkup {
 	const offsets: number[] = [];
-	for (let from = 0, to = 0; from < written.length; from++) {
-		if (written[from] === restored[to]) to++;
-		else offsets.push(to);
+	{
+		let from = 0,
+			to = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(from < written.length)) return BREAK;
+			if (written[from] === restored[to]) to++;
+			else offsets.push(to);
+
+			from++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return { length: restored.length, offsets };
 }
@@ -212,10 +222,10 @@ function writtenText(block: TextContent, defuse: TextMap): string {
 	if (restoredMarkup.length !== text.length) return defuse(text);
 	let written = "";
 	let start = 0;
-	for (const offset of restoredMarkup.offsets) {
+	each(restoredMarkup.offsets, offset => {
 		written += text.slice(start, offset) + ZWSP;
 		start = offset;
-	}
+	});
 	return written + text.slice(start);
 }
 
@@ -277,14 +287,25 @@ function defuseMessage(
 /** `list` with `map` applied to each entry; `list` itself when nothing changed. */
 function mapChanged<T>(list: readonly T[], map: (entry: T) => T): readonly T[] {
 	let out: T[] | undefined;
-	for (let index = 0; index < list.length; index++) {
-		const entry = list[index]!;
-		const mapped = map(entry);
-		if (out) out.push(mapped);
-		else if (mapped !== entry) {
-			out = list.slice(0, index);
-			out.push(mapped);
-		}
+	{
+		let cursor = 0;
+		const spin2 = (index: number, budget2: number): Break | undefined => {
+			if (!(index < list.length)) return BREAK;
+			const entry = list[index]!;
+			const mapped = map(entry);
+			if (out) out.push(mapped);
+			else if (mapped !== entry) {
+				out = list.slice(0, index);
+				out.push(mapped);
+			}
+
+			if (budget2 === 0) {
+				cursor = index + 1;
+				return;
+			}
+			return spin2(index + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor, 64));
 	}
 	return out ?? list;
 }
@@ -347,12 +368,12 @@ export function restoreReplyText(
 	const restore = defusersFor(model, dialect, editPayload)?.content.restore;
 	if (!restore) return;
 	const signed = !dialect && model.api === "anthropic-messages" && isSigned(message);
-	for (const block of message.content) {
-		if (block.type !== "text") continue;
+	each(message.content, block => {
+		if (block.type !== "text") return;
 		const written = block.text;
 		block.text = restore(written);
 		if (signed && block.text !== written) block.restoredMarkup = spacesTakenOut(written, block.text);
-	}
+	});
 }
 
 /** Whether `model`'s host reads DeepSeek's special tokens out of message text (`neutralize-deepseek-special-tokens`). */
@@ -453,19 +474,19 @@ export function withDefusedToolMarkup(
 		block.arguments = transformValue(block.arguments, restore) as ToolCall["arguments"];
 	};
 	const restoreCalls = (message: AssistantMessage): void => {
-		for (const block of message.content) {
+		each(message.content, block => {
 			if (block.type === "toolCall") restoreCall(block);
-		}
+		});
 	};
 	const out = new AssistantMessageEventStream();
 	void (async () => {
 		try {
-			for await (const event of inner) {
+			await forAwait(inner, async event => {
 				if (event.type === "toolcall_end") restoreCall(event.toolCall);
 				else if (event.type === "done") restoreCalls(event.message);
 				else if (event.type === "error") restoreCalls(event.error);
 				out.push(event);
-			}
+			});
 			if (!out.done) {
 				const result = await inner.result();
 				restoreCalls(result);

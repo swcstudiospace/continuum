@@ -1,6 +1,8 @@
+import { emit, end, generateAsync } from "@oh-my-pi/pi-continuum/generate";
 import { $env } from "@oh-my-pi/pi-utils";
 import * as AIError from "../error";
 import type { LocalWorkSource } from "./event-stream";
+import { BREAK, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 900_000;
 const DEFAULT_STREAM_FIRST_EVENT_TIMEOUT_MS = 900_000;
@@ -167,10 +169,25 @@ export interface IdleTimeoutIteratorOptions {
  * The first item may use a shorter timeout so stuck requests can be aborted and retried
  * before any user-visible content has streamed.
  */
-export async function* iterateWithIdleTimeout<T>(
+export function iterateWithIdleTimeout<T>(
 	iterable: AsyncIterable<T>,
 	options: IdleTimeoutIteratorOptions,
 ): AsyncGenerator<T> {
+	// Deadlines, racers and the source iterator are set up on the first pull.
+	let watch: IdleWatch<T> | undefined;
+	return generateAsync<T>(
+		() => (watch ??= watchIdle(iterable, options)).pull(),
+		() => watch?.dispose(),
+	);
+}
+
+/** One watched iteration: `pull` races the next item against the deadlines; `dispose` closes the source. */
+interface IdleWatch<T> {
+	pull(): Promise<IteratorResult<T, void> | undefined>;
+	dispose(): void;
+}
+
+function watchIdle<T>(iterable: AsyncIterable<T>, options: IdleTimeoutIteratorOptions): IdleWatch<T> {
 	const firstItemTimeoutMs = options.firstItemTimeoutMs ?? options.idleTimeoutMs;
 	let firstItemDeadlineMs =
 		firstItemTimeoutMs !== undefined && firstItemTimeoutMs > 0 ? Date.now() + firstItemTimeoutMs : undefined;
@@ -315,126 +332,114 @@ export async function* iterateWithIdleTimeout<T>(
 	let pendingNext:
 		| Promise<{ kind: "next"; result: IteratorResult<T> } | { kind: "error"; error: unknown }>
 		| undefined;
-	try {
-		let raceCount = 0;
-		while (true) {
-			if (++raceCount % RACER_REMINT_INTERVAL === 0) {
-				if (abortPromise !== undefined && !abortSignal!.aborted) {
-					const { promise, resolve } = Promise.withResolvers<{ kind: "abort" }>();
-					resolveAbort = resolve;
-					abortPromise = promise;
-				}
-				if (timeoutPromise !== undefined && !timeoutFired) {
-					const { promise, resolve } = Promise.withResolvers<{ kind: "timeout" }>();
-					resolveTimeout = resolve;
-					timeoutPromise = promise;
-				}
+	let raceCount = 0;
+	const pull = async (): Promise<IteratorResult<T, void> | undefined> => {
+		if (++raceCount % RACER_REMINT_INTERVAL === 0) {
+			if (abortPromise !== undefined && !abortSignal!.aborted) {
+				const { promise, resolve } = Promise.withResolvers<{ kind: "abort" }>();
+				resolveAbort = resolve;
+				abortPromise = promise;
 			}
-			let activeTimeoutMs: number | undefined;
-			if (awaitingFirstItem) {
-				const deadlineMs = firstItemDeadline();
-				if (deadlineMs !== undefined) {
-					activeTimeoutMs = deadlineMs - Date.now();
-					if (activeTimeoutMs <= 0) {
-						if (!hasPendingLocalWork()) {
-							options.onFirstItemTimeout?.();
-							closeIterator();
-							throw new AIError.StreamTimeoutError(options.firstItemErrorMessage ?? options.errorMessage);
-						}
-						extendDeadlineForLocalWork();
-						activeTimeoutMs = firstItemDeadline()! - Date.now();
-					}
-				}
-			} else if (options.idleTimeoutMs !== undefined && options.idleTimeoutMs > 0) {
-				activeTimeoutMs = options.idleTimeoutMs - (Date.now() - Math.max(lastProgressAt, localWorkSettledAt()));
-				if (activeTimeoutMs <= 0) {
-					if (!hasPendingLocalWork()) {
-						options.onIdle?.();
-						closeIterator();
-						throw new AIError.StreamTimeoutError(options.errorMessage);
-					}
-					extendDeadlineForLocalWork();
-					activeTimeoutMs = options.idleTimeoutMs;
-				}
-			}
-
-			pendingNext ??= withRacy(iterator.next());
-
-			const racers: Array<
-				Promise<
-					| { kind: "next"; result: IteratorResult<T> }
-					| { kind: "error"; error: unknown }
-					| { kind: "timeout" }
-					| { kind: "abort" }
-				>
-			> = [pendingNext];
-
-			const enforceTimeout = !noTimeoutEnforced && activeTimeoutMs !== undefined && activeTimeoutMs > 0;
-			if (enforceTimeout) {
-				armTimer(Date.now() + activeTimeoutMs!);
-				racers.push(timeoutPromise!);
-			}
-			if (abortPromise) {
-				racers.push(abortPromise);
-			}
-
-			// Tracks whether this iteration handed an item to the consumer and resumed
-			// normally. Any other exit — internal throw, `done` return, or the consumer
-			// abandoning us via `.return()`/`.throw()` at the `yield` below — must close
-			// the upstream iterator so the underlying SSE body / SDK stream (and its
-			// socket) is released instead of being left suspended.
-			let continuing = false;
-			try {
-				const outcome = await Promise.race(racers);
-				if (outcome.kind === "next" || outcome.kind === "error") {
-					pendingNext = undefined;
-				}
-				if (outcome.kind === "abort") {
-					closeIterator();
-					throw abortReason(abortSignal!);
-				}
-				if (outcome.kind === "timeout") {
-					if (hasPendingLocalWork()) {
-						// A local tool is still running; the provider cannot make
-						// progress until we hand its result back. Keep waiting.
-						extendDeadlineForLocalWork();
-						continuing = true;
-						continue;
-					}
-					if (!awaitingFirstItem) {
-						options.onIdle?.();
-					} else {
-						options.onFirstItemTimeout?.();
-					}
-					closeIterator();
-					throw new AIError.StreamTimeoutError(
-						!awaitingFirstItem ? options.errorMessage : (options.firstItemErrorMessage ?? options.errorMessage),
-					);
-				}
-				if (outcome.kind === "error") {
-					throw outcome.error;
-				}
-				if (outcome.result.done) {
-					markFirstItemReceived();
-					return;
-				}
-				const item = outcome.result.value;
-				// Non-progress items (e.g. provider keepalives, synthetic `start` events that
-				// arrive before the model has produced any tokens) MUST NOT flip us out of
-				// `awaitingFirstItem`. Otherwise the next iteration switches from the (longer)
-				// first-item watchdog to the (shorter) idle watchdog while we're still waiting
-				// on the model's first real output.
-				if (isProgressItem(item)) {
-					markFirstItemReceived();
-					lastProgressAt = Date.now();
-				}
-				yield item;
-				continuing = true;
-			} finally {
-				if (!continuing) closeIterator();
+			if (timeoutPromise !== undefined && !timeoutFired) {
+				const { promise, resolve } = Promise.withResolvers<{ kind: "timeout" }>();
+				resolveTimeout = resolve;
+				timeoutPromise = promise;
 			}
 		}
-	} finally {
+		let activeTimeoutMs: number | undefined;
+		if (awaitingFirstItem) {
+			const deadlineMs = firstItemDeadline();
+			if (deadlineMs !== undefined) {
+				activeTimeoutMs = deadlineMs - Date.now();
+				if (activeTimeoutMs <= 0) {
+					if (!hasPendingLocalWork()) {
+						options.onFirstItemTimeout?.();
+						closeIterator();
+						throw new AIError.StreamTimeoutError(options.firstItemErrorMessage ?? options.errorMessage);
+					}
+					extendDeadlineForLocalWork();
+					activeTimeoutMs = firstItemDeadline()! - Date.now();
+				}
+			}
+		} else if (options.idleTimeoutMs !== undefined && options.idleTimeoutMs > 0) {
+			activeTimeoutMs = options.idleTimeoutMs - (Date.now() - Math.max(lastProgressAt, localWorkSettledAt()));
+			if (activeTimeoutMs <= 0) {
+				if (!hasPendingLocalWork()) {
+					options.onIdle?.();
+					closeIterator();
+					throw new AIError.StreamTimeoutError(options.errorMessage);
+				}
+				extendDeadlineForLocalWork();
+				activeTimeoutMs = options.idleTimeoutMs;
+			}
+		}
+
+		pendingNext ??= withRacy(iterator.next());
+
+		const racers: Array<
+			Promise<
+				| { kind: "next"; result: IteratorResult<T> }
+				| { kind: "error"; error: unknown }
+				| { kind: "timeout" }
+				| { kind: "abort" }
+			>
+		> = [pendingNext];
+
+		const enforceTimeout = !noTimeoutEnforced && activeTimeoutMs !== undefined && activeTimeoutMs > 0;
+		if (enforceTimeout) {
+			armTimer(Date.now() + activeTimeoutMs!);
+			racers.push(timeoutPromise!);
+		}
+		if (abortPromise) {
+			racers.push(abortPromise);
+		}
+
+		const outcome = await Promise.race(racers);
+		if (outcome.kind === "next" || outcome.kind === "error") {
+			pendingNext = undefined;
+		}
+		if (outcome.kind === "abort") {
+			closeIterator();
+			throw abortReason(abortSignal!);
+		}
+		if (outcome.kind === "timeout") {
+			if (hasPendingLocalWork()) {
+				// A local tool is still running; the provider cannot make
+				// progress until we hand its result back. Keep waiting.
+				extendDeadlineForLocalWork();
+				return undefined;
+			}
+			if (!awaitingFirstItem) {
+				options.onIdle?.();
+			} else {
+				options.onFirstItemTimeout?.();
+			}
+			closeIterator();
+			throw new AIError.StreamTimeoutError(
+				!awaitingFirstItem ? options.errorMessage : (options.firstItemErrorMessage ?? options.errorMessage),
+			);
+		}
+		if (outcome.kind === "error") {
+			throw outcome.error;
+		}
+		if (outcome.result.done) {
+			markFirstItemReceived();
+			return end();
+		}
+		const item = outcome.result.value;
+		// Non-progress items (e.g. provider keepalives, synthetic `start` events that
+		// arrive before the model has produced any tokens) MUST NOT flip us out of
+		// `awaitingFirstItem`. Otherwise the next iteration switches from the (longer)
+		// first-item watchdog to the (shorter) idle watchdog while we're still waiting
+		// on the model's first real output.
+		if (isProgressItem(item)) {
+			markFirstItemReceived();
+			lastProgressAt = Date.now();
+		}
+		return emit(item);
+	};
+	const dispose = (): void => {
+		closeIterator();
 		if (timer !== undefined) clearTimeout(timer);
 		// Settle the persistent racers so the final Promise.race releases them.
 		resolveTimeout?.({ kind: "timeout" });
@@ -442,7 +447,8 @@ export async function* iterateWithIdleTimeout<T>(
 			abortSignal.removeEventListener("abort", abortListener);
 		}
 		resolveAbort?.({ kind: "abort" });
-	}
+	};
+	return { pull, dispose };
 }
 
 export interface TerminalGraceIteratorOptions {
@@ -491,30 +497,35 @@ export interface TerminalGraceIteratorOptions {
  * `awaitDrainOnReturn`, the consumer is not held up; capped requests await
  * the drain before completing and releasing their in-flight permit.
  */
-export async function* iterateWithTerminalGrace<T>(
+export function iterateWithTerminalGrace<T>(
 	iterable: AsyncIterable<T>,
 	options: TerminalGraceIteratorOptions,
 ): AsyncGenerator<T> {
-	const iterator = iterable[Symbol.asyncIterator]();
-	// Set only while suspended at `yield`: `finally` then runs because the
-	// consumer stopped early, not because the source ended or failed.
+	let iterator: AsyncIterator<T> | undefined;
+	// Set only while an item is with the consumer: disposal then means the
+	// consumer stopped early, not that the source ended or failed.
 	let consumerStopped = false;
-	try {
-		while (true) {
-			const result = await nextWithinGrace(iterator, options);
-			if (result.done) return;
-			consumerStopped = true;
-			yield result.value;
+	const accept = (result: IteratorResult<T>) => {
+		if (result.done) return end();
+		consumerStopped = true;
+		return emit(result.value);
+	};
+	return generateAsync<T>(
+		() => {
 			consumerStopped = false;
-		}
-	} finally {
-		if (consumerStopped && options.finishedAtMs() !== undefined) {
-			if (options.awaitDrainOnReturn) await drainWithinGrace(iterator, options);
-			else void drainWithinGrace(iterator, options);
-		} else {
-			releaseIterator(iterator);
-		}
-	}
+			iterator ??= iterable[Symbol.asyncIterator]();
+			return nextWithinGrace(iterator, options).then(accept);
+		},
+		async () => {
+			if (!iterator) return;
+			if (consumerStopped && options.finishedAtMs() !== undefined) {
+				if (options.awaitDrainOnReturn) await drainWithinGrace(iterator, options);
+				else void drainWithinGrace(iterator, options);
+			} else {
+				releaseIterator(iterator);
+			}
+		},
+	);
 }
 
 const GRACE_ENDED: IteratorReturnResult<undefined> = { done: true, value: undefined };
@@ -558,7 +569,9 @@ async function nextWithinGrace<T>(
  */
 async function drainWithinGrace<T>(iterator: AsyncIterator<T>, options: TerminalGraceIteratorOptions): Promise<void> {
 	try {
-		while (!(await nextWithinGrace(iterator, options)).done) {}
+		await unfoldAsync(async () => {
+			if ((await nextWithinGrace(iterator, options)).done) return BREAK;
+		});
 	} catch {
 		// Transport errors after the consumer finished cannot change its result.
 	} finally {

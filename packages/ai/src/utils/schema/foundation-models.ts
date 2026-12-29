@@ -17,6 +17,7 @@
  */
 import { dereferenceJsonSchema } from "./dereference";
 import { isJsonObject, type JsonObject } from "./types";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Tool parameters in Foundation Models' `GenerationSchema` dialect. */
 export interface FoundationModelsSchema {
@@ -46,7 +47,9 @@ export function decodeFoundationModelsArguments(
 	args: Record<string, unknown>,
 	encodedPaths: readonly string[][],
 ): Record<string, unknown> {
-	for (const path of encodedPaths) decodeAt(args, path, 0);
+	each(encodedPaths, path => {
+		decodeAt(args, path, 0);
+	});
 	return args;
 }
 
@@ -55,9 +58,17 @@ function decodeAt(container: unknown, path: readonly string[], index: number): v
 	const last = index === path.length - 1;
 	if (key === "*") {
 		if (!Array.isArray(container)) return;
-		for (let i = 0; i < container.length; i++) {
-			if (last) container[i] = parseEncoded(container[i]);
-			else decodeAt(container[i], path, index + 1);
+		{
+			let i = 0;
+			const spin = (budget: number): Break | undefined => {
+				if (!(i < container.length)) return BREAK;
+				if (last) container[i] = parseEncoded(container[i]);
+				else decodeAt(container[i], path, index + 1);
+
+				i++;
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 		return;
 	}
@@ -165,12 +176,26 @@ function lowerUnion(
 	const literals = options.flatMap(option => stringLiterals(option) ?? [null]);
 	if (!literals.includes(null)) return { type: "string", enum: [...new Set(literals)] };
 	const anyOf: JsonObject[] = [];
-	for (let i = 0; i < options.length; i++) {
-		const option = options[i];
-		const lowered = lower(isJsonObject(option) ? { ...shared, ...option } : option, `${title}_${i}`, path, null);
-		if (!lowered) return undefined;
-		delete lowered.description;
-		anyOf.push(lowered);
+	{
+		let cursor = 0;
+		const spin2 = (i: number, budget2: number): Returned<JsonObject | undefined> | Break | undefined => {
+			if (!(i < options.length)) return BREAK;
+			const option = options[i];
+			const lowered = lower(isJsonObject(option) ? { ...shared, ...option } : option, `${title}_${i}`, path, null);
+			if (!lowered) return returning(undefined);
+			delete lowered.description;
+			anyOf.push(lowered);
+
+			if (budget2 === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget2 - 1);
+		};
+		{
+			const walked = unfold(() => spin2(cursor, 64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return { title, anyOf };
 }
@@ -208,10 +233,13 @@ function lowerObject(
 	// A property-less object that is not explicitly closed is a free-form map.
 	if (keys.length === 0 && node.additionalProperties !== false) return undefined;
 	const lowered: JsonObject = {};
-	for (const key of keys) {
-		const property = child(properties[key], `${title}_${titleOf(key)}`, [...path, key], encoded);
-		if (!property) return undefined;
-		lowered[key] = property;
+	{
+		const walked1 = first(keys, (key): Returned<JsonObject | undefined> | undefined => {
+			const property = child(properties[key], `${title}_${titleOf(key)}`, [...path, key], encoded);
+			if (!property) return returning(undefined);
+			lowered[key] = property;
+		});
+		if (walked1) return walked1.value;
 	}
 	const required = Array.isArray(node.required)
 		? node.required.filter((key): key is string => typeof key === "string" && Object.hasOwn(lowered, key))

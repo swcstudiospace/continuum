@@ -45,6 +45,7 @@ import { logger } from "@oh-my-pi/pi-utils";
 import { clearAnthropicFastModeFallback, resetAnthropicAccountState } from "./providers/anthropic-state";
 import { resetOpenAIResponsesAccountScopedState } from "./providers/openai-responses-state";
 import type { ProviderSessionState, ServerManagedContextQuery } from "./types";
+import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Reset the account-dependent lessons in `states`, keeping everything a
@@ -67,13 +68,16 @@ export function providerManagesServerContext(
 	sessionId: string | undefined,
 ): boolean {
 	if (!states?.size || !model || !sessionId) return false;
-	for (const [key, state] of states) {
-		if (!state.managesServerContext) continue;
-		try {
-			if (state.managesServerContext({ model, sessionId }) === true) return true;
-		} catch (error) {
-			logger.warn("Provider server-context probe failed", { key, error: String(error) });
-		}
+	{
+		const walked = first(states, ([key, state]): Returned<boolean> | undefined => {
+			if (!state.managesServerContext) return;
+			try {
+				if (state.managesServerContext({ model, sessionId }) === true) return returning(true);
+			} catch (error) {
+				logger.warn("Provider server-context probe failed", { key, error: String(error) });
+			}
+		});
+		if (walked) return walked.value;
 	}
 	return false;
 }

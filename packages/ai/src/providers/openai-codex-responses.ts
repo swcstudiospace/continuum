@@ -1,3 +1,5 @@
+import { emit, end, generate } from "@oh-my-pi/pi-continuum/generate";
+import { mapStream } from "@oh-my-pi/pi-utils/stream";
 import { scheduler } from "node:timers/promises";
 import { type } from "@oh-my-pi/omptype";
 import { minimumSupportedEffort } from "@oh-my-pi/pi-catalog/model-thinking";
@@ -195,6 +197,17 @@ import {
 	ResponsesWebSocketTransportError,
 } from "./responses-websocket-connection";
 import { normalizeToolCallId, redactSensitiveInObject, transformMessages } from "./transform-messages";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	forAwait,
+	forInKeys,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 export interface OpenAICodexResponsesOptions extends StreamOptions {
 	reasoning?: CodexRequestOptions["reasoningEffort"];
@@ -673,9 +686,9 @@ function createCodexRequestMetadata(
 	const extra: Record<string, string> = {};
 	const callerMetadata = options.clientMetadata;
 	if (callerMetadata) {
-		for (const key in callerMetadata) {
+		each(forInKeys(callerMetadata), key => {
 			if (!CODEX_RESERVED_METADATA_KEYS[key]) extra[key] = callerMetadata[key];
-		}
+		});
 	}
 	const turnMetadata: Record<string, unknown> = {
 		installation_id: identity.installationId,
@@ -698,7 +711,9 @@ function createCodexRequestMetadata(
 	if (session.turnStartedAtUnixMs !== undefined) {
 		turnMetadata.turn_started_at_unix_ms = session.turnStartedAtUnixMs;
 	}
-	for (const key in extra) turnMetadata[key] = extra[key];
+	each(forInKeys(extra), key => {
+		turnMetadata[key] = extra[key];
+	});
 	const turnMetadataJson = toAsciiJsonString(turnMetadata);
 	const clientMetadata: Record<string, string> = {
 		[OPENAI_HEADERS.INSTALLATION_ID]: identity.installationId,
@@ -884,9 +899,9 @@ class CodexStreamRuntime {
 	finalizeNativeOutputItems(): Array<Record<string, unknown>> {
 		if (this.nativeOutputEntries.length === 0) return this.nativeOutputItems;
 		const ordered: Array<Record<string, unknown>> = [];
-		for (const entry of this.nativeOutputEntries) {
+		each(this.nativeOutputEntries, entry => {
 			if (entry.nativeOutputItem) ordered.push(entry.nativeOutputItem);
-		}
+		});
 		ordered.push(...this.nativeOutputItems);
 		this.nativeOutputEntries.length = 0;
 		this.nativeOutputItems = ordered;
@@ -1168,7 +1183,7 @@ export function normalizeCodexToolChoice(
 function unrollCodexComputerItems(items: ResponseInput, supportsImageDetailOriginal: boolean): ResponseInput {
 	const replayItems = stripOpenAIResponsesComputerLinkedReasoningIdsForReplay(items);
 	const unrolled: ResponseInput = [];
-	for (const item of replayItems) {
+	each(replayItems, item => {
 		if (item.type === "computer_call") {
 			const actions = item.actions ?? (item.action ? [item.action] : []);
 			unrolled.push({
@@ -1178,7 +1193,7 @@ function unrollCodexComputerItems(items: ResponseInput, supportsImageDetailOrigi
 				arguments: JSON.stringify({ actions }),
 				status: item.status,
 			});
-			continue;
+			return;
 		}
 		if (item.type === "computer_call_output") {
 			const image =
@@ -1206,10 +1221,10 @@ function unrollCodexComputerItems(items: ResponseInput, supportsImageDetailOrigi
 					content: [{ type: "input_text", text: "Attached image from computer tool result:" }, image],
 				});
 			}
-			continue;
+			return;
 		}
 		unrolled.push(item);
-	}
+	});
 	return unrolled;
 }
 
@@ -1686,44 +1701,59 @@ async function openInitialCodexEventStream(
 	if (websocketState && shouldUseCodexWebSocket(model, websocketState, options?.preferWebsockets)) {
 		const websocketRetryBudget = CODEX_WEBSOCKET_RETRY_BUDGET;
 		let websocketRetries = 0;
-		while (true) {
-			try {
-				return await openCodexWebSocketTransport(
-					model,
-					options,
-					requestContext,
-					requestSetup,
-					websocketState,
-					websocketRetries,
-				);
-			} catch (error) {
-				if (!(error instanceof CodexWebSocketTransportError)) throw error;
-				// Another request owns the shared socket: send this one over SSE and
-				// leave the socket and session state to that request.
-				if (error instanceof CodexWebSocketBusyError) break;
-				const fatalWebSocketMessage = error.message.toLowerCase();
-				const isFatal = CODEX_WEBSOCKET_FATAL_PATTERNS.some(pattern =>
-					fatalWebSocketMessage.includes(pattern.toLowerCase()),
-				);
-				const activateFallback = isFatal || websocketRetries >= websocketRetryBudget;
-				recordCodexWebSocketFailure(websocketState, activateFallback);
-				CODEX_DEBUG &&
-					logger.debug("[codex] codex websocket fallback", {
-						error: error.message,
-						retry: websocketRetries,
-						retryBudget: websocketRetryBudget,
-						activated: activateFallback,
-						fatal: isFatal,
-					});
-				if (!activateFallback) {
-					websocketRetries += 1;
-					await scheduler.wait(CODEX_WEBSOCKET_RETRY_DELAY_MS * Math.max(1, websocketRetries), {
-						signal: requestSetup.requestSignal,
-					});
-					continue;
-				}
-				break;
-			}
+		{
+			const walked = await unfoldAsync(
+				async (): Promise<
+					| Returned<{
+							eventStream: AsyncGenerator<Record<string, unknown>>;
+							requestBodyForState: RequestBody;
+							transport: CodexTransport;
+					  }>
+					| Break
+					| undefined
+				> => {
+					try {
+						return returning(
+							await openCodexWebSocketTransport(
+								model,
+								options,
+								requestContext,
+								requestSetup,
+								websocketState,
+								websocketRetries,
+							),
+						);
+					} catch (error) {
+						if (!(error instanceof CodexWebSocketTransportError)) throw error;
+						// Another request owns the shared socket: send this one over SSE and
+						// leave the socket and session state to that request.
+						if (error instanceof CodexWebSocketBusyError) return BREAK;
+						const fatalWebSocketMessage = error.message.toLowerCase();
+						const isFatal = CODEX_WEBSOCKET_FATAL_PATTERNS.some(pattern =>
+							fatalWebSocketMessage.includes(pattern.toLowerCase()),
+						);
+						const activateFallback = isFatal || websocketRetries >= websocketRetryBudget;
+						recordCodexWebSocketFailure(websocketState, activateFallback);
+						CODEX_DEBUG &&
+							logger.debug("[codex] codex websocket fallback", {
+								error: error.message,
+								retry: websocketRetries,
+								retryBudget: websocketRetryBudget,
+								activated: activateFallback,
+								fatal: isFatal,
+							});
+						if (!activateFallback) {
+							websocketRetries += 1;
+							await scheduler.wait(CODEX_WEBSOCKET_RETRY_DELAY_MS * Math.max(1, websocketRetries), {
+								signal: requestSetup.requestSignal,
+							});
+							return;
+						}
+						return BREAK;
+					}
+				},
+			);
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 	} else if (websocketState) {
 		releaseIdleCodexWebSocket(websocketState);
@@ -1815,7 +1845,9 @@ async function* streamCodexCompactionEvents(
 			// must replace, not extend, any partial compaction output.
 			const bufferedEvents: Array<Record<string, unknown>> = [];
 			try {
-				for await (const event of initial.eventStream) bufferedEvents.push(event);
+				await forAwait(initial.eventStream, async event => {
+					bufferedEvents.push(event);
+				});
 			} catch (error) {
 				if (
 					options.signal?.aborted ||
@@ -1850,10 +1882,13 @@ async function* streamCodexCompactionEvents(
 			}
 			// Apply metadata only once the WebSocket attempt succeeded: a discarded
 			// attempt must not leak its `x-codex-turn-state` into the session.
-			for (const event of bufferedEvents) {
+			let delivered = 0;
+			yield* generate(() => {
+				if (delivered >= bufferedEvents.length) return end();
+				const event = bufferedEvents[delivered++];
 				applyCodexCompactionResponseMetadata(requestContext, event);
-				yield event;
-			}
+				return emit(event);
+			});
 		} else {
 			yield* drainCodexCompactionEvents(initial.eventStream, requestContext);
 		}
@@ -1884,14 +1919,14 @@ function applyCodexCompactionResponseMetadata(
 	);
 }
 
-async function* drainCodexCompactionEvents(
+function drainCodexCompactionEvents(
 	events: AsyncGenerator<Record<string, unknown>>,
 	requestContext: CodexRequestContext,
 ): AsyncGenerator<Record<string, unknown>> {
-	for await (const event of events) {
+	return mapStream(events, event => {
 		applyCodexCompactionResponseMetadata(requestContext, event);
-		yield event;
-	}
+		return emit(event);
+	});
 }
 async function openCodexWebSocketTransport(
 	model: Model<"openai-codex-responses">,
@@ -2092,10 +2127,24 @@ async function openCodexWebSocketTransport(
 }
 
 function getCodexTurnStartedAtUnixMs(context: Context): number {
-	for (let i = context.messages.length - 1; i >= 0; i--) {
-		const message = context.messages[i];
-		if (message?.role === "user" && Number.isFinite(message.timestamp)) {
-			return Math.trunc(message.timestamp);
+	{
+		let cursor2 = context.messages.length - 1;
+		const spin = (i: number, budget: number): Returned<number> | Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			const message = context.messages[i];
+			if (message?.role === "user" && Number.isFinite(message.timestamp)) {
+				return returning(Math.trunc(message.timestamp));
+			}
+
+			if (budget === 0) {
+				cursor2 = i - 1;
+				return;
+			}
+			return spin(i - 1, budget - 1);
+		};
+		{
+			const walked1 = unfold(() => spin(cursor2, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
 	}
 	return Date.now();
@@ -2108,10 +2157,24 @@ function getCodexTurnStartedAtUnixMs(context: Context): number {
  * clears it when the next one begins.
  */
 function isCodexWithinTurnContinuation(context: Context): boolean {
-	for (let i = context.messages.length - 1; i >= 0; i--) {
-		const role = context.messages[i]?.role;
-		if (role === "toolResult") continue;
-		return role === "assistant";
+	{
+		let cursor3 = context.messages.length - 1;
+		const spin2 = (i: number, budget2: number): Returned<boolean> | Break | undefined => {
+			if (!(i >= 0)) return BREAK;
+			const role = context.messages[i]?.role;
+			if (role === "toolResult") {
+				if (budget2 === 0) {
+					cursor3 = i - 1;
+					return;
+				}
+				return spin2(i - 1, budget2 - 1);
+			}
+			return returning(role === "assistant");
+		};
+		{
+			const walked2 = unfold(() => spin2(cursor3, 64));
+			if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
+		}
 	}
 	return false;
 }
@@ -2183,10 +2246,24 @@ async function openCodexSseTransport(
 }
 
 function isJsonWhitespaceOnly(value: string): boolean {
-	for (let index = 0; index < value.length; index += 1) {
-		const code = value.charCodeAt(index);
-		if (code !== 0x09 && code !== 0x0a && code !== 0x0d && code !== 0x20) {
-			return false;
+	{
+		let cursor4 = 0;
+		const spin3 = (index: number, budget3: number): Returned<boolean> | Break | undefined => {
+			if (!(index < value.length)) return BREAK;
+			const code = value.charCodeAt(index);
+			if (code !== 0x09 && code !== 0x0a && code !== 0x0d && code !== 0x20) {
+				return returning(false);
+			}
+
+			if (budget3 === 0) {
+				cursor4 = index + 1;
+				return;
+			}
+			return spin3(index + 1, budget3 - 1);
+		};
+		{
+			const walked3 = unfold(() => spin3(cursor4, 64));
+			if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
 		}
 	}
 	return true;
@@ -2319,39 +2396,41 @@ class CodexStreamProcessor {
 		const { output, stream } = this;
 		stream.push({ type: "start", partial: output });
 
-		while (true) {
-			try {
-				let firstTokenTime = this.firstTokenTime;
-				for await (const rawEvent of this.runtime.eventStream) {
-					firstTokenTime = this.#handleStreamEvent(rawEvent, firstTokenTime);
-					if (this.runtime.sawTerminalEvent) break;
+		return (
+			await unfoldAsync(async (): Promise<Returned<CodexStreamCompletion> | undefined> => {
+				try {
+					let firstTokenTime = this.firstTokenTime;
+					await forAwait(this.runtime.eventStream, async rawEvent => {
+						firstTokenTime = this.#handleStreamEvent(rawEvent, firstTokenTime);
+						if (this.runtime.sawTerminalEvent) return BREAK;
+					});
+					if (!this.runtime.sawTerminalEvent) {
+						CODEX_DEBUG &&
+							logger.debug("[codex] codex stream ended unexpectedly", {
+								transport: this.runtime.transport,
+								terminalEventSeen: false,
+								unexpectedStreamEnd: true,
+								sentTurnStateHeader: Boolean(this.requestContext.turnState.value),
+								sentModelsEtagHeader: Boolean(this.requestContext.websocketState?.modelsEtag),
+							});
+						throw new CodexProviderStreamError("Codex stream ended before terminal completion event", true);
+					}
+					await this.#settleSteering(true);
+					return returning({ firstTokenTime });
+				} catch (error) {
+					// The failed attempt's response no longer takes input; a retry
+					// steers its own response.
+					const steered = await this.#retireSteering();
+					this.#stopSteeringOnNativeLaneRejection(error, steered);
+					const recovered = await this.#recoverStreamError(error);
+					if (!recovered) {
+						await this.#settleSteering(false);
+						throw error;
+					}
+					stream.push({ type: "start", partial: output });
 				}
-				if (!this.runtime.sawTerminalEvent) {
-					CODEX_DEBUG &&
-						logger.debug("[codex] codex stream ended unexpectedly", {
-							transport: this.runtime.transport,
-							terminalEventSeen: false,
-							unexpectedStreamEnd: true,
-							sentTurnStateHeader: Boolean(this.requestContext.turnState.value),
-							sentModelsEtagHeader: Boolean(this.requestContext.websocketState?.modelsEtag),
-						});
-					throw new CodexProviderStreamError("Codex stream ended before terminal completion event", true);
-				}
-				await this.#settleSteering(true);
-				return { firstTokenTime };
-			} catch (error) {
-				// The failed attempt's response no longer takes input; a retry
-				// steers its own response.
-				const steered = await this.#retireSteering();
-				this.#stopSteeringOnNativeLaneRejection(error, steered);
-				const recovered = await this.#recoverStreamError(error);
-				if (!recovered) {
-					await this.#settleSteering(false);
-					throw error;
-				}
-				stream.push({ type: "start", partial: output });
-			}
-		}
+			})
+		).value;
 	}
 
 	#handleStreamEvent(rawEvent: Record<string, unknown>, firstTokenTime: number | undefined): number | undefined {
@@ -2640,17 +2719,18 @@ class CodexStreamProcessor {
 	}
 
 	#flushSummaryDeltas(entry: CodexOpenItem | null): void {
-		if (entry?.block?.type !== "thinking") return;
-		for (const delta of this.runtime.takeSummaryDeltas(entry)) {
-			entry.block.thinking += delta;
-			entry.block.summary = true;
+		const block = entry?.block;
+		if (!entry || block?.type !== "thinking") return;
+		each(this.runtime.takeSummaryDeltas(entry), delta => {
+			block.thinking += delta;
+			block.summary = true;
 			this.stream.push({
 				type: "thinking_delta",
 				contentIndex: entry.contentIndex,
 				delta,
 				partial: this.output,
 			});
-		}
+		});
 	}
 	#handleOutputItemDone(rawEvent: Record<string, unknown>): void {
 		const { runtime, output, stream } = this;
@@ -3308,9 +3388,11 @@ class CodexStreamProcessor {
 	#closeOpenBlocksForReplay(): void {
 		const { runtime, output, stream } = this;
 		const open = new Set<CodexOpenItem>(runtime.openItems.values());
-		for (const entry of runtime.openItemsByOutputIndex.values()) open.add(entry);
+		each(runtime.openItemsByOutputIndex.values(), entry => {
+			open.add(entry);
+		});
 		if (runtime.currentEntry) open.add(runtime.currentEntry);
-		for (const entry of open) {
+		each(open, entry => {
 			const block = entry.block;
 			if (block?.type === "thinking") {
 				stream.push({
@@ -3322,7 +3404,7 @@ class CodexStreamProcessor {
 			} else if (block?.type === "text") {
 				stream.push({ type: "text_end", contentIndex: entry.contentIndex, content: block.text, partial: output });
 			}
-		}
+		});
 	}
 
 	async #tryRetryProviderError(error: unknown): Promise<boolean> {
@@ -3884,12 +3966,12 @@ function describeCodexInputItemType(item: unknown): string {
 
 function createCodexOptionsHash(request: Record<string, unknown>): string {
 	const options: Record<string, unknown> = {};
-	for (const key in request) {
+	each(forInKeys(request), key => {
 		if (key === "input" || key === "previous_response_id" || key === "type" || key === "client_metadata") {
-			continue;
+			return;
 		}
 		options[key] = request[key];
-	}
+	});
 	return hashJson(options);
 }
 
@@ -4037,9 +4119,9 @@ function buildCodexChainedRequestBody(
 
 function headersToRecord(headers: Headers): Record<string, string> {
 	const result: Record<string, string> = {};
-	for (const [key, value] of headers.entries()) {
+	each(headers.entries(), ([key, value]) => {
 		result[key] = value;
-	}
+	});
 	return result;
 }
 
@@ -4308,13 +4390,17 @@ class CodexWebSocketConnection {
 	#refuseSteerWaiters(code: string, message: string | undefined): void {
 		const waiters = this.#steerWaiters;
 		this.#steerWaiters = [];
-		for (const waiter of waiters) waiter.resolve({ accepted: false, code, message });
+		each(waiters, waiter => {
+			waiter.resolve({ accepted: false, code, message });
+		});
 	}
 
 	#rejectSteerWaiters(reason: string): void {
 		const waiters = this.#steerWaiters;
 		this.#steerWaiters = [];
-		for (const waiter of waiters) waiter.reject(new CodexWebSocketTransportError(reason));
+		each(waiters, waiter => {
+			waiter.reject(new CodexWebSocketTransportError(reason));
+		});
 	}
 }
 
@@ -4333,6 +4419,7 @@ async function getOrCreateCodexWebSocketConnection(
 	headers: Headers,
 	provider: string,
 	options: { signal?: AbortSignal; captureResponseHeaders?: boolean },
+	joinAttempt = 0,
 ): Promise<CodexWebSocketConnection> {
 	const proxy = getProxyForUrl(provider, new URL(url));
 	const headerRecord = headersToRecord(headers);
@@ -4342,15 +4429,16 @@ async function getOrCreateCodexWebSocketConnection(
 	// websockets for the entire session.
 	// Bounded re-join: a fresh handshake may have been started by yet another
 	// caller while we awaited the previous one.
-	for (let joinAttempt = 0; joinAttempt < 3; joinAttempt += 1) {
-		const pending = state.connection;
-		if (!pending || pending.isOpen() || !pending.isConnecting()) break;
+	const joining = state.connection;
+	if (joinAttempt < 3 && joining && !joining.isOpen() && joining.isConnecting()) {
 		try {
-			await pending.connect();
+			await joining.connect();
 		} catch {
 			// The handshake owner surfaces its own failure; re-evaluate below
 			// (state.connection may have been replaced or cleared).
 		}
+		// Re-entered, so the last look at `state.connection` and the claim share one turn.
+		return getOrCreateCodexWebSocketConnection(state, turnState, url, headers, provider, options, joinAttempt + 1);
 	}
 	if (state.connection?.hasActiveRequest()) {
 		throw new CodexWebSocketBusyError("websocket request already in progress");
@@ -4581,11 +4669,11 @@ function createCodexHeaders(
 
 function redactHeaders(headers: Headers): Record<string, string> {
 	const redacted: Record<string, string> = {};
-	for (const [key, value] of headers.entries()) {
+	each(headers.entries(), ([key, value]) => {
 		const lower = key.toLowerCase();
 		if (lower === "authorization") {
 			redacted[key] = "Bearer [redacted]";
-			continue;
+			return;
 		}
 		if (
 			lower.includes("account") ||
@@ -4599,10 +4687,10 @@ function redactHeaders(headers: Headers): Record<string, string> {
 			lower === "cookie"
 		) {
 			redacted[key] = "[redacted]";
-			continue;
+			return;
 		}
 		redacted[key] = value;
-	}
+	});
 	return redacted;
 }
 
@@ -4649,7 +4737,7 @@ function convertMessages(model: Model<"openai-codex-responses">, context: Contex
 	};
 	/** Records the tool-call ids replayed native history items carry, so rebuilt calls and outputs pair with them. */
 	const recordReplayCallIds = (items: ResponseInput): void => {
-		for (const item of items) {
+		each(items, item => {
 			if (item.type === "custom_tool_call") {
 				customCallIds.add(item.call_id);
 			}
@@ -4665,10 +4753,10 @@ function convertMessages(model: Model<"openai-codex-responses">, context: Contex
 			if ((item.type === "function_call" || item.type === "custom_tool_call") && item.call_id) {
 				knownCallIds.add(item.call_id);
 			}
-		}
+		});
 	};
 
-	for (const msg of transformedMessages) {
+	each(transformedMessages, msg => {
 		if (msg.role !== "toolResult") flushPendingToolResultMedia();
 		if (msg.role === "user" || msg.role === "developer") {
 			const providerPayload = (msg as { providerPayload?: AssistantMessage["providerPayload"] }).providerPayload;
@@ -4689,14 +4777,14 @@ function convertMessages(model: Model<"openai-codex-responses">, context: Contex
 				recordReplayCallIds(replayItems);
 				messages.push(...(escapeControlTokens ? escapeReplayedControlTokens(replayItems) : replayItems));
 				msgIndex += 1;
-				continue;
+				return;
 			}
 
 			const normalizedContent = normalizeInputMessageContent(model, msg.content);
-			if (normalizedContent.length === 0) continue;
+			if (normalizedContent.length === 0) return;
 			messages.push({ role: msg.role, content: normalizedContent });
 			msgIndex += 1;
-			continue;
+			return;
 		}
 
 		if (msg.role === "assistant") {
@@ -4751,7 +4839,7 @@ function convertMessages(model: Model<"openai-codex-responses">, context: Contex
 						// Keep customCallIds from the pre-splice state since historyItems may re-introduce them.
 					}
 					msgIndex += 1;
-					continue;
+					return;
 				}
 				suppressHiddenEmptyFallback = true;
 			}
@@ -4779,7 +4867,7 @@ function convertMessages(model: Model<"openai-codex-responses">, context: Contex
 				messages.push(...(escapeControlTokens ? escapeReplayedControlTokens(outputItems) : outputItems));
 			}
 			msgIndex += 1;
-			continue;
+			return;
 		}
 
 		if (msg.role === "toolResult") {
@@ -4799,7 +4887,7 @@ function convertMessages(model: Model<"openai-codex-responses">, context: Contex
 		}
 
 		msgIndex += 1;
-	}
+	});
 	flushPendingToolResultMedia();
 
 	return messages;
@@ -4860,19 +4948,19 @@ export function convertOpenAICodexResponsesTools(
 	const allowFreeform = model.applyPatchToolType === "freeform";
 	const payloads: CodexToolPayload[] = [];
 	let emittedVideoRead = false;
-	for (const tool of tools) {
+	each(tools, tool => {
 		if (tool.native?.type === "video_read") {
 			if (modelSupportsVideoRead(model) && includeVideoRead && !emittedVideoRead) {
 				emittedVideoRead = true;
 				payloads.push({ type: "video_read", execution: tool.native.execution });
 			}
-			continue;
+			return;
 		}
 		// Subscription models default to the function fallback. Explicit metadata
 		// remains authoritative for future Codex endpoints that implement GA computer use.
 		if (tool.native?.type === "computer" && model.supportsComputerUse === true) {
 			payloads.push({ type: "computer" });
-			continue;
+			return;
 		}
 		if (allowFreeform && tool.customFormat) {
 			payloads.push({
@@ -4885,7 +4973,7 @@ export function convertOpenAICodexResponsesTools(
 					definition: wireGrammarDefinition(tool.customFormat),
 				},
 			});
-			continue;
+			return;
 		}
 		const strict = !!(!NO_STRICT && tool.strict);
 		const baseParameters = sanitizeSchemaForOpenAIResponses(toolWireSchema(tool), { repairArrayItems: true });
@@ -4897,7 +4985,7 @@ export function convertOpenAICodexResponsesTools(
 			parameters,
 			...(effectiveStrict ? { strict: true } : !NO_STRICT && tool.strict === false ? { strict: false } : {}),
 		});
-	}
+	});
 	return payloads;
 }
 

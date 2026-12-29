@@ -6,6 +6,8 @@
  * `/v1/healthz` require a bearer token.
  */
 
+import { emit } from "@oh-my-pi/pi-continuum/generate";
+import { mapStream } from "@oh-my-pi/pi-utils/stream";
 import { type } from "@oh-my-pi/omptype";
 import { isRecord, logger, readSseEvents, VERSION } from "@oh-my-pi/pi-utils";
 import type { AuthCredential, DisabledCredentialSummary, OAuthRefreshReason } from "../auth-storage";
@@ -55,6 +57,7 @@ import {
 	usageResponseSchema,
 	usageStaleResponseSchema,
 } from "./wire-schemas";
+import { type Break, type Returned, BREAK, iterateAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Response schema per endpoint, keyed by the name `#request` callers pass. */
 const RESPONSE_SCHEMAS = {
@@ -258,8 +261,8 @@ export class AuthBrokerClient {
 		this.#noteBrokerVersion(response.headers);
 
 		let sawFirstEvent = false;
-		for await (const sse of readSseEvents(response.body, opts.signal)) {
-			if (sse.event === null && sse.data === "") continue; // keepalive comment frames
+		yield* mapStream(readSseEvents(response.body, opts.signal), sse => {
+			if (sse.event === null && sse.data === "") return undefined; // keepalive comment frames
 			let parsed: unknown;
 			try {
 				parsed = JSON.parse(sse.data);
@@ -282,8 +285,8 @@ export class AuthBrokerClient {
 					throw new AuthBrokerError("Auth broker stream did not start with snapshot", { body: sse.data });
 				}
 			}
-			yield event;
-		}
+			return emit(event);
+		});
 		if (!opts.signal?.aborted) {
 			throw new AuthBrokerError(
 				sawFirstEvent
@@ -560,47 +563,61 @@ export class AuthBrokerClient {
 		}
 
 		let lastError: unknown;
-		for (let attempt = 0; attempt <= this.#maxRetries; attempt += 1) {
-			const timeoutSignal = AbortSignal.timeout(opts.timeoutMs ?? this.#timeoutMs);
-			const signal = opts.signal ? AbortSignal.any([opts.signal, timeoutSignal]) : timeoutSignal;
-			try {
-				const response = await this.#fetch(url, {
-					method,
-					headers: this.#withConnection(headers),
-					body: payload,
-					signal,
-				});
-				this.#noteBrokerVersion(response.headers);
-				if (!response.ok && response.status !== 304) {
-					this.#dropConnection = true;
-					let text = "";
+		{
+			const walked = await iterateAsync(
+				0 as number,
+				attempt => attempt <= this.#maxRetries,
+				attempt => attempt + 1,
+				async (attempt: number): Promise<Returned<Response> | Break | undefined> => {
+					const timeoutSignal = AbortSignal.timeout(opts.timeoutMs ?? this.#timeoutMs);
+					const signal = opts.signal ? AbortSignal.any([opts.signal, timeoutSignal]) : timeoutSignal;
 					try {
-						text = await response.text();
-					} catch (cause) {
-						throw new AuthBrokerError(`Auth broker request failed: ${response.status} ${response.statusText}`, {
-							status: response.status,
-							cause,
+						const response = await this.#fetch(url, {
+							method,
+							headers: this.#withConnection(headers),
+							body: payload,
+							signal,
 						});
+						this.#noteBrokerVersion(response.headers);
+						if (!response.ok && response.status !== 304) {
+							this.#dropConnection = true;
+							let text = "";
+							try {
+								text = await response.text();
+							} catch (cause) {
+								throw new AuthBrokerError(
+									`Auth broker request failed: ${response.status} ${response.statusText}`,
+									{
+										status: response.status,
+										cause,
+									},
+								);
+							}
+							throw new AuthBrokerError(
+								`Auth broker request failed: ${response.status} ${response.statusText}`,
+								{
+									status: response.status,
+									body: text,
+								},
+							);
+						}
+						return returning(response);
+					} catch (error) {
+						lastError = error;
+						// Caller-driven abort wins over retry — the caller said stop.
+						if (opts.signal?.aborted) {
+							if (error instanceof AuthBrokerError && error.status !== undefined) throw error;
+							throw new AuthBrokerError("Auth broker request aborted", { cause: opts.signal.reason });
+						}
+						if (error instanceof AuthBrokerError && error.status !== undefined) {
+							// HTTP errors (4xx/5xx) don't retry — caller knows what to do.
+							throw error;
+						}
+						if (attempt >= this.#maxRetries) return BREAK;
 					}
-					throw new AuthBrokerError(`Auth broker request failed: ${response.status} ${response.statusText}`, {
-						status: response.status,
-						body: text,
-					});
-				}
-				return response;
-			} catch (error) {
-				lastError = error;
-				// Caller-driven abort wins over retry — the caller said stop.
-				if (opts.signal?.aborted) {
-					if (error instanceof AuthBrokerError && error.status !== undefined) throw error;
-					throw new AuthBrokerError("Auth broker request aborted", { cause: opts.signal.reason });
-				}
-				if (error instanceof AuthBrokerError && error.status !== undefined) {
-					// HTTP errors (4xx/5xx) don't retry — caller knows what to do.
-					throw error;
-				}
-				if (attempt >= this.#maxRetries) break;
-			}
+				},
+			);
+			if (walked !== undefined && walked !== BREAK) return walked.value;
 		}
 		throw new AuthBrokerError(`Auth broker request failed after ${this.#maxRetries + 1} attempt(s)`, {
 			cause: lastError,

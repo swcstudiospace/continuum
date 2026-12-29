@@ -12,6 +12,7 @@ import { NO_AUTH_SENTINEL } from "../auth-retry";
 import * as AIError from "../error";
 import type { Api, Model } from "../types";
 import type { ProviderTransport } from "./build";
+import { type Returned, each, first, forInKeys, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * `prepareModel` runs per request, and the OpenAI-compat route rebuilds the
@@ -25,8 +26,11 @@ const compatRouteModels = new WeakMap<Model<Api>, { source: Model<Api>; prepared
 function sameOwnFields(a: object, b: object): boolean {
 	const aKeys = Object.keys(a);
 	if (aKeys.length !== Object.keys(b).length) return false;
-	for (const key of aKeys) {
-		if ((a as Record<string, unknown>)[key] !== (b as Record<string, unknown>)[key]) return false;
+	{
+		const walked = first(aKeys, (key): Returned<boolean> | undefined => {
+			if ((a as Record<string, unknown>)[key] !== (b as Record<string, unknown>)[key]) return returning(false);
+		});
+		if (walked) return walked.value;
 	}
 	return true;
 }
@@ -98,10 +102,10 @@ export const cloudflareAiGatewayTransport: ProviderTransport = {
 		let headers = model.headers;
 		if (!isAnthropic) {
 			headers = { ...headers };
-			for (const name in headers) {
+			each(forInKeys(headers), name => {
 				const normalized = name.toLowerCase();
-				if (normalized === "authorization" || normalized === "x-api-key") delete headers[name];
-			}
+				if (normalized === "authorization" || normalized === "x-api-key") delete headers![name];
+			});
 			headers["cf-aig-authorization"] = `Bearer ${credential.token}`;
 		}
 		return {

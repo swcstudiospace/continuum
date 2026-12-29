@@ -21,6 +21,7 @@ import type {
 } from "../usage";
 import { isRecord } from "../utils";
 import { HOUR_MS, parsePositiveTimestamp, throwOnUsageAuthFailure, usageStatus, WEEK_MS } from "./shared";
+import { each, forInKeys } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Cloud's `pollAfter` (seconds) when a body omits it: the gauges are cached server-side for as long. */
 const DEFAULT_POLL_AFTER_MS = 15_000;
@@ -65,14 +66,13 @@ function windowLimit(
 /** The `Stencil-Limit-*` gauges of one Cloud response (lowercased header names), if it carries any. */
 export function parseStencilRateLimitHeaders(headers: Record<string, string>, now = Date.now()): UsageReport | null {
 	const limits: UsageLimit[] = [];
-	let id: WindowId;
-	for (id in WINDOWS) {
+	each(forInKeys(WINDOWS) as WindowId[], id => {
 		const raw = headers[`stencil-limit-${id}-used`];
-		if (!raw?.trim()) continue;
+		if (!raw?.trim()) return;
 		const used = Number(raw);
-		if (!Number.isFinite(used)) continue;
+		if (!Number.isFinite(used)) return;
 		limits.push(windowLimit(id, used, parsePositiveTimestamp(headers[`stencil-limit-${id}-reset`])));
-	}
+	});
 	if (limits.length === 0) return null;
 	return {
 		provider: STENCIL_PROVIDER,
@@ -108,8 +108,8 @@ export function parseStencilResetCredits(
 	const redeemableCount = Math.min(availableCount, countField(resets.redeemable));
 	const credits: UsageResetCredit[] = [];
 	if (Array.isArray(resets.credits)) {
-		for (const entry of resets.credits) {
-			if (!isRecord(entry) || typeof entry.id !== "string" || !entry.id) continue;
+		each(resets.credits, entry => {
+			if (!isRecord(entry) || typeof entry.id !== "string" || !entry.id) return;
 			const grantedAt = unixSecondsToIso(entry.grantedAt);
 			const expiresAt = unixSecondsToIso(entry.expiresAt);
 			const clears = Array.isArray(entry.clears)
@@ -125,7 +125,7 @@ export function parseStencilResetCredits(
 				...(grantedAt && { grantedAt }),
 				...(expiresAt && { expiresAt }),
 			});
-		}
+		});
 	}
 	const nextCreditId =
 		typeof resets.nextCreditId === "string" && resets.nextCreditId ? resets.nextCreditId : undefined;
@@ -151,18 +151,18 @@ export function parseStencilUsageBody(
 ): UsageReport | null {
 	if (!isRecord(payload)) return null;
 	const limits: UsageLimit[] = [];
-	if (isRecord(payload.windows)) {
-		let id: WindowId;
-		for (id in WINDOWS) {
-			const window = payload.windows[WINDOWS[id].body];
+	const windows = payload.windows;
+	if (isRecord(windows)) {
+		each(forInKeys(WINDOWS) as WindowId[], id => {
+			const window = windows[WINDOWS[id].body];
 			if (!isRecord(window) || typeof window.usedFraction !== "number" || !Number.isFinite(window.usedFraction)) {
-				continue;
+				return;
 			}
 			// Cloud chooses the warning threshold for polled windows.
 			const state = window.state;
 			const status = state === "ok" || state === "warning" || state === "exhausted" ? state : undefined;
 			limits.push(windowLimit(id, window.usedFraction, parsePositiveTimestamp(window.resetsAt), status));
-		}
+		});
 	}
 	const plan = isRecord(payload.plan) ? payload.plan : {};
 	const pollAfterMs = typeof payload.pollAfter === "number" ? payload.pollAfter * 1000 : 0;

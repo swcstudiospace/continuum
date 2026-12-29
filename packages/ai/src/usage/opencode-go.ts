@@ -12,6 +12,7 @@ import type {
 } from "../usage";
 import { isRecord } from "../utils";
 import { DAY_MS, HOUR_MS } from "./shared";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const OPENCODE_GO_PROVIDER = "opencode-go";
 const DEFAULT_ENDPOINT = "https://opencode.ai/zen/go";
@@ -151,10 +152,10 @@ async function fetchOpenCodeGoUsage(params: UsageFetchParams, ctx: UsageFetchCon
 	}
 	const usage = payload.usage;
 	const limits: UsageLimit[] = [];
-	for (const descriptor of OPENCODE_GO_WINDOWS) {
+	each(OPENCODE_GO_WINDOWS, descriptor => {
 		const limit = buildWindowLimit(descriptor, usage[descriptor.key]);
 		if (limit) limits.push(limit);
-	}
+	});
 	// All-or-nothing: a partial report would overwrite the complete last-good
 	// report in the usage cache, silently dropping the windows used for
 	// ranking and display. Treat any malformed/missing window like a

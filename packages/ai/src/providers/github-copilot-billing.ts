@@ -2,6 +2,7 @@ import { resolveCatalogPolicy } from "@oh-my-pi/pi-catalog/compat/catalog-policy
 import type { Api, Model, Usage } from "@oh-my-pi/pi-catalog/types";
 import type { AssistantMessage } from "../types";
 import { isRecord } from "../utils";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 type CopilotAiu = NonNullable<Usage["aiu"]>;
 type CopilotAiuByType = NonNullable<CopilotAiu["nanoByType"]>;
@@ -30,15 +31,15 @@ export function parseCopilotUsageFrame(frame: unknown): CopilotAiu | undefined {
 	const aiu: CopilotAiu = { nano };
 	if (!Array.isArray(frame.token_details)) return aiu;
 	const nanoByType: CopilotAiuByType = {};
-	for (const row of frame.token_details) {
-		if (!isRecord(row) || typeof row.token_type !== "string") continue;
+	each(frame.token_details, row => {
+		if (!isRecord(row) || typeof row.token_type !== "string") return;
 		const key = TOKEN_TYPE_KEYS[row.token_type];
 		const count = finiteNonNegative(row.token_count);
 		const perBatch = finiteNonNegative(row.cost_per_batch);
 		const batchSize = finiteNonNegative(row.batch_size);
-		if (key === undefined || count === undefined || perBatch === undefined || !batchSize) continue;
+		if (key === undefined || count === undefined || perBatch === undefined || !batchSize) return;
 		nanoByType[key] = (nanoByType[key] ?? 0) + (count * perBatch) / batchSize;
-	}
+	});
 	if (Object.keys(nanoByType).length > 0) aiu.nanoByType = nanoByType;
 	return aiu;
 }

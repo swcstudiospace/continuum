@@ -14,6 +14,7 @@ import type {
 	InbandScanner,
 	InbandScannerOptions,
 } from "./types";
+import { type Break, type Returned, BREAK, each, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export const DEEPSEEK_TOOL_CALLS_BEGIN = "<｜tool▁calls▁begin｜>";
 export const DEEPSEEK_TOOL_CALLS_END = "<｜tool▁calls▁end｜>";
@@ -197,9 +198,20 @@ function findDeepSeekTemplateToken(
 	from = 0,
 ): DeepSeekTokenMatch | undefined {
 	TEMPLATE_TOKEN_SPELLING.lastIndex = from;
-	for (let match = TEMPLATE_TOKEN_SPELLING.exec(text); match; match = TEMPLATE_TOKEN_SPELLING.exec(text)) {
-		const token = resolveTemplateSpelling(match);
-		if (token !== undefined && tokens[token]) return { token, raw: match[0], index: match.index };
+	{
+		let match = TEMPLATE_TOKEN_SPELLING.exec(text);
+		const spin = (budget: number): Returned<DeepSeekTokenMatch | undefined> | Break | undefined => {
+			if (!match) return BREAK;
+			const token = resolveTemplateSpelling(match);
+			if (token !== undefined && tokens[token]) return returning({ token, raw: match[0], index: match.index });
+
+			match = TEMPLATE_TOKEN_SPELLING.exec(text);
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		{
+			const walked = unfold(() => spin(64));
+			if (walked !== undefined && walked !== BREAK) return walked.value;
+		}
 	}
 	return undefined;
 }
@@ -277,22 +289,39 @@ function settleBacktickRun(fence: number, run: number): number {
 
 function advanceCodeState(state: CodeState, text: string): CodeState {
 	let { fence, run, newline } = state;
-	for (let i = 0; i < text.length; i++) {
-		const c = text.charCodeAt(i);
-		if (c === BACKTICK) {
-			run++;
-			newline = false;
-			continue;
-		}
-		fence = settleBacktickRun(fence, run);
-		run = 0;
-		if (c === LINE_FEED) {
-			// A blank line ends the paragraph and any inline span left open in it.
-			if (newline && fence < 3) fence = 0;
-			newline = true;
-		} else if (!/\s/.test(text[i]!)) {
-			newline = false;
-		}
+	{
+		let cursor = 0;
+		const spin2 = (i: number, budget2: number): Break | undefined => {
+			if (!(i < text.length)) return BREAK;
+			const c = text.charCodeAt(i);
+			if (c === BACKTICK) {
+				run++;
+				newline = false;
+				{
+					if (budget2 === 0) {
+						cursor = i + 1;
+						return;
+					}
+					return spin2(i + 1, budget2 - 1);
+				}
+			}
+			fence = settleBacktickRun(fence, run);
+			run = 0;
+			if (c === LINE_FEED) {
+				// A blank line ends the paragraph and any inline span left open in it.
+				if (newline && fence < 3) fence = 0;
+				newline = true;
+			} else if (!/\s/.test(text[i]!)) {
+				newline = false;
+			}
+
+			if (budget2 === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor, 64));
 	}
 	return { fence, run, newline };
 }
@@ -311,20 +340,40 @@ interface InlineSpanProbe {
 function inlineSpanCloses(probe: InlineSpanProbe, text: string, from: number, final: boolean): boolean | undefined {
 	const { fence } = probe;
 	let { run, newline } = probe;
-	for (let i = from; i < text.length; i++) {
-		const c = text.charCodeAt(i);
-		if (c === BACKTICK) {
-			run++;
-			newline = false;
-			continue;
-		}
-		if (run === fence) return true;
-		run = 0;
-		if (c === LINE_FEED) {
-			if (newline) return false;
-			newline = true;
-		} else if (!/\s/.test(text[i]!)) {
-			newline = false;
+	{
+		let cursor2 = from;
+		const spin3 = (i: number, budget3: number): Returned<boolean | undefined> | Break | undefined => {
+			if (!(i < text.length)) return BREAK;
+			const c = text.charCodeAt(i);
+			if (c === BACKTICK) {
+				run++;
+				newline = false;
+				{
+					if (budget3 === 0) {
+						cursor2 = i + 1;
+						return;
+					}
+					return spin3(i + 1, budget3 - 1);
+				}
+			}
+			if (run === fence) return returning(true);
+			run = 0;
+			if (c === LINE_FEED) {
+				if (newline) return returning(false);
+				newline = true;
+			} else if (!/\s/.test(text[i]!)) {
+				newline = false;
+			}
+
+			if (budget3 === 0) {
+				cursor2 = i + 1;
+				return;
+			}
+			return spin3(i + 1, budget3 - 1);
+		};
+		{
+			const walked1 = unfold(() => spin3(cursor2, 64));
+			if (walked1 !== undefined && walked1 !== BREAK) return walked1.value;
 		}
 	}
 	probe.run = run;
@@ -409,42 +458,49 @@ export class DeepSeekInbandScanner implements InbandScanner {
 
 	#consume(final: boolean): InbandScanEvent[] {
 		const events: InbandScanEvent[] = [];
-		while (this.#buffer.length > 0) {
-			if (this.#state === "outside") {
-				this.#consumeOutside(final, events);
-				if (this.#state !== "outside" && this.#buffer.length > 0) continue;
-				break;
-			}
-			if (this.#state === "thinking") {
-				this.#consumeThinking(final, events);
-				if (!final && this.#state === "thinking") break;
-				continue;
-			}
-			if (this.#state === "section") {
-				if (!this.#consumeSection(final, events)) break;
-				continue;
-			}
-			if (this.#state === "header") {
-				if (!this.#consumeHeader(final, events)) break;
-				continue;
-			}
-			if (this.#state === "legacyName") {
-				if (!this.#consumeLegacyName(final, events)) break;
-				continue;
-			}
-			if (this.#state === "args" || this.#state === "legacyArgs") {
-				if (!this.#consumeArgs(final, events)) break;
-				continue;
-			}
-			if (this.#state === "dsmlSection") {
-				if (!this.#consumeDsmlSection(final, events)) break;
-				continue;
-			}
-			if (this.#state === "dsmlInvoke") {
-				if (!this.#consumeDsmlInvoke(final, events)) break;
-				continue;
-			}
-			if (!this.#consumeDsmlParam(final, events)) break;
+		{
+			const spin4 = (budget4: number): Break | undefined => {
+				if (!(this.#buffer.length > 0)) return BREAK;
+				if (this.#state === "outside") {
+					this.#consumeOutside(final, events);
+					if (this.#state !== "outside" && this.#buffer.length > 0)
+						return budget4 === 0 ? undefined : spin4(budget4 - 1);
+					return BREAK;
+				}
+				if (this.#state === "thinking") {
+					this.#consumeThinking(final, events);
+					if (!final && this.#state === "thinking") return BREAK;
+					return budget4 === 0 ? undefined : spin4(budget4 - 1);
+				}
+				if (this.#state === "section") {
+					if (!this.#consumeSection(final, events)) return BREAK;
+					return budget4 === 0 ? undefined : spin4(budget4 - 1);
+				}
+				if (this.#state === "header") {
+					if (!this.#consumeHeader(final, events)) return BREAK;
+					return budget4 === 0 ? undefined : spin4(budget4 - 1);
+				}
+				if (this.#state === "legacyName") {
+					if (!this.#consumeLegacyName(final, events)) return BREAK;
+					return budget4 === 0 ? undefined : spin4(budget4 - 1);
+				}
+				if (this.#state === "args" || this.#state === "legacyArgs") {
+					if (!this.#consumeArgs(final, events)) return BREAK;
+					return budget4 === 0 ? undefined : spin4(budget4 - 1);
+				}
+				if (this.#state === "dsmlSection") {
+					if (!this.#consumeDsmlSection(final, events)) return BREAK;
+					return budget4 === 0 ? undefined : spin4(budget4 - 1);
+				}
+				if (this.#state === "dsmlInvoke") {
+					if (!this.#consumeDsmlInvoke(final, events)) return BREAK;
+					return budget4 === 0 ? undefined : spin4(budget4 - 1);
+				}
+				if (!this.#consumeDsmlParam(final, events)) return BREAK;
+
+				return budget4 === 0 ? undefined : spin4(budget4 - 1);
+			};
+			unfold(() => spin4(64));
 		}
 		if (final && this.#state === "thinking") this.#endThinking(events);
 		if (final && this.#pendingDsmlSection !== undefined) {
@@ -458,105 +514,109 @@ export class DeepSeekInbandScanner implements InbandScanner {
 	}
 
 	#consumeOutside(final: boolean, events: InbandScanEvent[]): void {
-		while (this.#buffer.length > 0) {
-			if (this.#stripLeadingWhitespace) {
-				// A chat-template control token (e.g. `<｜Assistant｜>`) was just dropped;
-				// swallow the template whitespace that trails it so it never leaks into
-				// visible text. Whitespace can't begin another token, so eager trim is safe.
-				const trimmed = this.#buffer.replace(/^\s+/u, "");
-				if (trimmed.length === 0) {
+		{
+			const walked2 = unfold(() => {
+				if (!(this.#buffer.length > 0)) return BREAK;
+				if (this.#stripLeadingWhitespace) {
+					// A chat-template control token (e.g. `<｜Assistant｜>`) was just dropped;
+					// swallow the template whitespace that trails it so it never leaks into
+					// visible text. Whitespace can't begin another token, so eager trim is safe.
+					const trimmed = this.#buffer.replace(/^\s+/u, "");
+					if (trimmed.length === 0) {
+						this.#buffer = "";
+						return returning(undefined);
+					}
+					this.#buffer = trimmed;
+					this.#stripLeadingWhitespace = false;
+				}
+				// Every outside token (including partial and re-spelled tokens) starts with '<'.
+				if (!this.#buffer.includes("<")) {
+					this.#emitText(this.#buffer, events);
 					this.#buffer = "";
+					return returning(undefined);
+				}
+				const match = this.#findOutsideToken(final);
+				if (typeof match === "number") {
+					this.#emitText(this.#buffer.slice(0, match), events);
+					this.#buffer = this.#buffer.slice(match);
+					return returning(undefined);
+				}
+				if (!match) {
+					const hold = final
+						? 0
+						: Math.max(
+								partialSuffixOverlapAny(this.#buffer, OUTSIDE_TOKENS),
+								templateTokenPartialLength(this.#buffer),
+								ENCODER_TOKEN_PARTIAL.exec(this.#buffer)?.[0].length ?? 0,
+							);
+					this.#emitText(this.#buffer.slice(0, this.#buffer.length - hold), events);
+					this.#buffer = this.#buffer.slice(this.#buffer.length - hold);
+					return returning(undefined);
+				}
+				this.#emitText(this.#buffer.slice(0, match.index), events);
+				this.#buffer = this.#buffer.slice(match.index + match.raw.length);
+				const reasoningTag = match.token === THINK_OPEN || match.token === THINK_CLOSE;
+				// A fenced code block is text the model is showing (an example, a file it
+				// was asked to print), never a call: its template markup stays literal.
+				if (!reasoningTag && settleBacktickRun(this.#code.fence, this.#code.run) >= 3) {
+					this.#emitText(match.raw, events);
 					return;
 				}
-				this.#buffer = trimmed;
-				this.#stripLeadingWhitespace = false;
-			}
-			// Every outside token (including partial and re-spelled tokens) starts with '<'.
-			if (!this.#buffer.includes("<")) {
-				this.#emitText(this.#buffer, events);
-				this.#buffer = "";
-				return;
-			}
-			const match = this.#findOutsideToken(final);
-			if (typeof match === "number") {
-				this.#emitText(this.#buffer.slice(0, match), events);
-				this.#buffer = this.#buffer.slice(match);
-				return;
-			}
-			if (!match) {
-				const hold = final
-					? 0
-					: Math.max(
-							partialSuffixOverlapAny(this.#buffer, OUTSIDE_TOKENS),
-							templateTokenPartialLength(this.#buffer),
-							ENCODER_TOKEN_PARTIAL.exec(this.#buffer)?.[0].length ?? 0,
-						);
-				this.#emitText(this.#buffer.slice(0, this.#buffer.length - hold), events);
-				this.#buffer = this.#buffer.slice(this.#buffer.length - hold);
-				return;
-			}
-			this.#emitText(this.#buffer.slice(0, match.index), events);
-			this.#buffer = this.#buffer.slice(match.index + match.raw.length);
-			const reasoningTag = match.token === THINK_OPEN || match.token === THINK_CLOSE;
-			// A fenced code block is text the model is showing (an example, a file it
-			// was asked to print), never a call: its template markup stays literal.
-			if (!reasoningTag && settleBacktickRun(this.#code.fence, this.#code.run) >= 3) {
-				this.#emitText(match.raw, events);
-				continue;
-			}
-			// Markup inside an open inline span proves its backticks never closed.
-			if (match.raw !== match.token) {
-				const fence = settleBacktickRun(this.#code.fence, this.#code.run);
-				if (fence > 0 && fence < 3) this.#code = OUTSIDE_CODE;
-			}
-			if (match.token === DEEPSEEK_TOOL_CALLS_BEGIN) {
-				this.#inToolSection = true;
-				this.#state = "section";
-				return;
-			}
-			if (match.token === DEEPSEEK_TOOL_CALL_BEGIN) {
-				this.#rawBlock = match.raw;
-				this.#inToolSection = false;
-				this.#state = "header";
-				return;
-			}
-			if (match.token === THINK_OPEN) {
-				this.#state = "thinking";
-				this.#thinking = "";
-				if (this.#parseThinking) events.push({ type: "thinkingStart" });
-				return;
-			}
-			if (match.token === DSML_TOOL_CALLS_OPEN_FULLWIDTH || match.token === DSML_TOOL_CALLS_OPEN_ASCII) {
-				this.#pendingDsmlSection = match.raw;
-				this.#state = "dsmlSection";
-				return;
-			}
-			if ((DSML_ORPHAN_CLOSE_TOKENS as readonly string[]).includes(match.token)) {
-				if (this.#bareDsmlOpenVisible) this.#emitText(match.raw, events);
-				continue;
-			}
-			if (
-				this.#bareDsmlOpenVisible &&
-				(match.token === DSML_TOOL_CALLS_CLOSE_FULLWIDTH || match.token === DSML_TOOL_CALLS_CLOSE_ASCII)
-			) {
-				// Closes the malformed call: keep it as its end marker, and report a call that
-				// failed, so the model learns its markup ran nothing.
-				this.#emitText(match.raw, events);
-				this.#bareDsmlOpenVisible = false;
-				const markup = this.#malformed;
-				this.#malformed = "";
-				// Only what is spelled like a call (a named invoke or parameter opening its line) was one.
-				const named = MALFORMED_CALL.test(markup) ? MALFORMED_CALL_NAME.exec(markup) : null;
-				if (markup.length > 0 && MALFORMED_CALL.test(markup)) {
-					const id = mintToolCallId();
-					const name = named?.[1] ?? named?.[2] ?? "tool_call";
-					const failed = invalidToolCallArguments(markup, "Malformed tool call markup was not run.");
-					events.push({ type: "toolStart", id, name });
-					events.push({ type: "toolEnd", id, name, arguments: failed, rawBlock: markup });
+				// Markup inside an open inline span proves its backticks never closed.
+				if (match.raw !== match.token) {
+					const fence = settleBacktickRun(this.#code.fence, this.#code.run);
+					if (fence > 0 && fence < 3) this.#code = OUTSIDE_CODE;
 				}
-				continue;
-			}
-			if (OUTSIDE_DROPPED_TOKENS[match.token]) this.#stripLeadingWhitespace = true;
+				if (match.token === DEEPSEEK_TOOL_CALLS_BEGIN) {
+					this.#inToolSection = true;
+					this.#state = "section";
+					return returning(undefined);
+				}
+				if (match.token === DEEPSEEK_TOOL_CALL_BEGIN) {
+					this.#rawBlock = match.raw;
+					this.#inToolSection = false;
+					this.#state = "header";
+					return returning(undefined);
+				}
+				if (match.token === THINK_OPEN) {
+					this.#state = "thinking";
+					this.#thinking = "";
+					if (this.#parseThinking) events.push({ type: "thinkingStart" });
+					return returning(undefined);
+				}
+				if (match.token === DSML_TOOL_CALLS_OPEN_FULLWIDTH || match.token === DSML_TOOL_CALLS_OPEN_ASCII) {
+					this.#pendingDsmlSection = match.raw;
+					this.#state = "dsmlSection";
+					return returning(undefined);
+				}
+				if ((DSML_ORPHAN_CLOSE_TOKENS as readonly string[]).includes(match.token)) {
+					if (this.#bareDsmlOpenVisible) this.#emitText(match.raw, events);
+					return;
+				}
+				if (
+					this.#bareDsmlOpenVisible &&
+					(match.token === DSML_TOOL_CALLS_CLOSE_FULLWIDTH || match.token === DSML_TOOL_CALLS_CLOSE_ASCII)
+				) {
+					// Closes the malformed call: keep it as its end marker, and report a call that
+					// failed, so the model learns its markup ran nothing.
+					this.#emitText(match.raw, events);
+					this.#bareDsmlOpenVisible = false;
+					const markup = this.#malformed;
+					this.#malformed = "";
+					// Only what is spelled like a call (a named invoke or parameter opening its line) was one.
+					const named = MALFORMED_CALL.test(markup) ? MALFORMED_CALL_NAME.exec(markup) : null;
+					if (markup.length > 0 && MALFORMED_CALL.test(markup)) {
+						const id = mintToolCallId();
+						const name = named?.[1] ?? named?.[2] ?? "tool_call";
+						const failed = invalidToolCallArguments(markup, "Malformed tool call markup was not run.");
+						events.push({ type: "toolStart", id, name });
+						events.push({ type: "toolEnd", id, name, arguments: failed, rawBlock: markup });
+					}
+					return;
+				}
+				if (OUTSIDE_DROPPED_TOKENS[match.token]) this.#stripLeadingWhitespace = true;
+			});
+			if (walked2 !== undefined && walked2 !== BREAK) return walked2.value;
 		}
 	}
 
@@ -596,46 +656,55 @@ export class DeepSeekInbandScanner implements InbandScanner {
 	}
 
 	#consumeSection(final: boolean, events: InbandScanEvent[]): boolean {
-		while (this.#buffer.length > 0) {
-			// Whitespace before a token is template layout and is dropped with it;
-			// whitespace before prose belongs to the prose. Peek, don't skip, so a
-			// chunk boundary cannot decide which.
-			const indent = this.#buffer.length - this.#buffer.trimStart().length;
-			const rest = this.#buffer.slice(indent);
-			const lead = templateTokenAtStart(rest);
-			if (lead?.token === DEEPSEEK_TOOL_CALLS_END) {
-				this.#buffer = rest.slice(lead.raw.length);
-				this.#inToolSection = false;
-				this.#state = "outside";
-				return true;
+		{
+			const spin5 = (budget5: number): Returned<boolean> | Break | undefined => {
+				if (!(this.#buffer.length > 0)) return BREAK;
+				// Whitespace before a token is template layout and is dropped with it;
+				// whitespace before prose belongs to the prose. Peek, don't skip, so a
+				// chunk boundary cannot decide which.
+				const indent = this.#buffer.length - this.#buffer.trimStart().length;
+				const rest = this.#buffer.slice(indent);
+				const lead = templateTokenAtStart(rest);
+				if (lead?.token === DEEPSEEK_TOOL_CALLS_END) {
+					this.#buffer = rest.slice(lead.raw.length);
+					this.#inToolSection = false;
+					this.#state = "outside";
+					return returning(true);
+				}
+				if (lead?.token === DEEPSEEK_TOOL_CALL_BEGIN) {
+					this.#buffer = rest.slice(lead.raw.length);
+					this.#rawBlock = lead.raw;
+					this.#state = "header";
+					return returning(true);
+				}
+				if (lead) {
+					// Any other template token here (`<｜end▁of▁sentence｜>`, a stray
+					// `<｜tool▁sep｜>`) is template structure, never prose: drop it.
+					this.#buffer = rest.slice(lead.raw.length);
+					return budget5 === 0 ? undefined : spin5(budget5 - 1);
+				}
+				if (rest.length === 0 || templateTokenPartialLength(rest) === rest.length) {
+					if (!final) return returning(false);
+					// The stream ended on layout whitespace or mid-token
+					// (`<｜tool_call_begin｜`): markup, not prose.
+					this.#buffer = "";
+					return returning(true);
+				}
+				// The template puts nothing but calls in a section, so anything else is
+				// the model writing prose after a stray section open: keep it visible.
+				// Trailing whitespace stays buffered until what follows it decides.
+				const next = rest.indexOf("<", 1);
+				const run = this.#buffer.slice(0, next === -1 ? this.#buffer.length : indent + next);
+				const prose = run.trimEnd();
+				this.#emitText(prose, events);
+				this.#buffer = this.#buffer.slice(prose.length);
+
+				return budget5 === 0 ? undefined : spin5(budget5 - 1);
+			};
+			{
+				const walked3 = unfold(() => spin5(64));
+				if (walked3 !== undefined && walked3 !== BREAK) return walked3.value;
 			}
-			if (lead?.token === DEEPSEEK_TOOL_CALL_BEGIN) {
-				this.#buffer = rest.slice(lead.raw.length);
-				this.#rawBlock = lead.raw;
-				this.#state = "header";
-				return true;
-			}
-			if (lead) {
-				// Any other template token here (`<｜end▁of▁sentence｜>`, a stray
-				// `<｜tool▁sep｜>`) is template structure, never prose: drop it.
-				this.#buffer = rest.slice(lead.raw.length);
-				continue;
-			}
-			if (rest.length === 0 || templateTokenPartialLength(rest) === rest.length) {
-				if (!final) return false;
-				// The stream ended on layout whitespace or mid-token
-				// (`<｜tool_call_begin｜`): markup, not prose.
-				this.#buffer = "";
-				return true;
-			}
-			// The template puts nothing but calls in a section, so anything else is
-			// the model writing prose after a stray section open: keep it visible.
-			// Trailing whitespace stays buffered until what follows it decides.
-			const next = rest.indexOf("<", 1);
-			const run = this.#buffer.slice(0, next === -1 ? this.#buffer.length : indent + next);
-			const prose = run.trimEnd();
-			this.#emitText(prose, events);
-			this.#buffer = this.#buffer.slice(prose.length);
 		}
 		return final;
 	}
@@ -678,34 +747,38 @@ export class DeepSeekInbandScanner implements InbandScanner {
 	#consumeArgs(final: boolean, events: InbandScanEvent[]): boolean {
 		let end: DeepSeekTokenMatch | undefined;
 		let rawArgs = "";
-		for (
+		{
 			let candidate = findDeepSeekTemplateToken(this.#buffer, ARGS_TERMINATOR_TOKENS);
-			candidate;
-			candidate = findDeepSeekTemplateToken(
-				this.#buffer,
-				ARGS_TERMINATOR_TOKENS,
-				candidate.index + candidate.raw.length,
-			)
-		) {
-			rawArgs = this.#buffer.slice(0, candidate.index);
-			if (this.#state === "legacyArgs") {
-				const fence = rawArgs.lastIndexOf(CODE_FENCE);
-				if (fence !== -1) rawArgs = rawArgs.slice(0, fence);
-			}
-			// The call's own close in its canonical spelling always ends it, even
-			// after malformed JSON (the parser repairs or flags it). A re-spelled
-			// close and the fallbacks are inferred: inside a still-open JSON string
-			// or container they are argument text — e.g. a grep for the token, or
-			// a write of this very file.
-			const trimmed = rawArgs.trim();
-			if (
-				candidate.raw === DEEPSEEK_TOOL_CALL_END ||
-				trimmed.length === 0 ||
-				classifyJsonPrefix(trimmed) !== "prefix"
-			) {
-				end = candidate;
-				break;
-			}
+			const spin6 = (budget6: number): Break | undefined => {
+				if (!candidate) return BREAK;
+				rawArgs = this.#buffer.slice(0, candidate.index);
+				if (this.#state === "legacyArgs") {
+					const fence = rawArgs.lastIndexOf(CODE_FENCE);
+					if (fence !== -1) rawArgs = rawArgs.slice(0, fence);
+				}
+				// The call's own close in its canonical spelling always ends it, even
+				// after malformed JSON (the parser repairs or flags it). A re-spelled
+				// close and the fallbacks are inferred: inside a still-open JSON string
+				// or container they are argument text — e.g. a grep for the token, or
+				// a write of this very file.
+				const trimmed = rawArgs.trim();
+				if (
+					candidate.raw === DEEPSEEK_TOOL_CALL_END ||
+					trimmed.length === 0 ||
+					classifyJsonPrefix(trimmed) !== "prefix"
+				) {
+					end = candidate;
+					return BREAK;
+				}
+
+				candidate = findDeepSeekTemplateToken(
+					this.#buffer,
+					ARGS_TERMINATOR_TOKENS,
+					candidate.index + candidate.raw.length,
+				);
+				return budget6 === 0 ? undefined : spin6(budget6 - 1);
+			};
+			unfold(() => spin6(64));
 		}
 		if (!end) {
 			if (final) this.#resetTool();
@@ -729,42 +802,51 @@ export class DeepSeekInbandScanner implements InbandScanner {
 
 	#consumeDsmlSection(final: boolean, events: InbandScanEvent[]): boolean {
 		const initial = this.#buffer;
-		while (this.#buffer.length > 0) {
-			this.#skipWhitespace();
-			const close = this.#matchingDsmlClose(DSML_TOOL_CALLS_CLOSE_FULLWIDTH, DSML_TOOL_CALLS_CLOSE_ASCII);
-			if (close) {
-				if (this.#pendingDsmlSection !== undefined) {
-					this.#emitText(
-						this.#pendingDsmlSection + initial.slice(0, initial.length - this.#buffer.length) + close,
-						events,
-					);
-					this.#pendingDsmlSection = undefined;
+		{
+			const spin7 = (budget7: number): Returned<boolean> | Break | undefined => {
+				if (!(this.#buffer.length > 0)) return BREAK;
+				this.#skipWhitespace();
+				const close = this.#matchingDsmlClose(DSML_TOOL_CALLS_CLOSE_FULLWIDTH, DSML_TOOL_CALLS_CLOSE_ASCII);
+				if (close) {
+					if (this.#pendingDsmlSection !== undefined) {
+						this.#emitText(
+							this.#pendingDsmlSection + initial.slice(0, initial.length - this.#buffer.length) + close,
+							events,
+						);
+						this.#pendingDsmlSection = undefined;
+					}
+					this.#buffer = this.#buffer.slice(close.length);
+					this.#state = "outside";
+					return returning(true);
 				}
-				this.#buffer = this.#buffer.slice(close.length);
-				this.#state = "outside";
-				return true;
+				const invoke = this.#matchDsmlOpen("invoke");
+				if (invoke) {
+					this.#pendingDsmlSection = undefined;
+					this.#rawBlock = invoke.raw;
+					this.#name = invoke.name;
+					this.#id = mintToolCallId();
+					this.#dsmlArgs = {};
+					events.push({ type: "toolStart", id: this.#id, name: this.#name });
+					this.#state = "dsmlInvoke";
+					return returning(true);
+				}
+				if (!final) {
+					if (
+						(this.#buffer.startsWith("<｜DSML｜invoke") || this.#buffer.startsWith("<|DSML|invoke")) &&
+						!this.#buffer.includes(">")
+					)
+						return BREAK;
+					if (partialSuffixOverlapAny(this.#buffer, DSML_SECTION_TOKENS) === this.#buffer.length) return BREAK;
+				}
+				if (this.#buffer.length === 0) return BREAK;
+				this.#buffer = this.#buffer.slice(1);
+
+				return budget7 === 0 ? undefined : spin7(budget7 - 1);
+			};
+			{
+				const walked4 = unfold(() => spin7(64));
+				if (walked4 !== undefined && walked4 !== BREAK) return walked4.value;
 			}
-			const invoke = this.#matchDsmlOpen("invoke");
-			if (invoke) {
-				this.#pendingDsmlSection = undefined;
-				this.#rawBlock = invoke.raw;
-				this.#name = invoke.name;
-				this.#id = mintToolCallId();
-				this.#dsmlArgs = {};
-				events.push({ type: "toolStart", id: this.#id, name: this.#name });
-				this.#state = "dsmlInvoke";
-				return true;
-			}
-			if (!final) {
-				if (
-					(this.#buffer.startsWith("<｜DSML｜invoke") || this.#buffer.startsWith("<|DSML|invoke")) &&
-					!this.#buffer.includes(">")
-				)
-					break;
-				if (partialSuffixOverlapAny(this.#buffer, DSML_SECTION_TOKENS) === this.#buffer.length) break;
-			}
-			if (this.#buffer.length === 0) break;
-			this.#buffer = this.#buffer.slice(1);
 		}
 		if (this.#pendingDsmlSection !== undefined) {
 			this.#pendingDsmlSection += initial.slice(0, initial.length - this.#buffer.length);
@@ -773,43 +855,53 @@ export class DeepSeekInbandScanner implements InbandScanner {
 	}
 
 	#consumeDsmlInvoke(final: boolean, events: InbandScanEvent[]): boolean {
-		while (this.#buffer.length > 0) {
-			const skipped = this.#skipWhitespace();
-			if (skipped.length > 0) this.#rawBlock += skipped;
-			const close = this.#matchingDsmlClose("</｜DSML｜invoke>", "</|DSML|invoke>");
-			if (close) {
-				this.#rawBlock += close;
-				this.#buffer = this.#buffer.slice(close.length);
-				events.push({
-					type: "toolEnd",
-					id: this.#id,
-					name: this.#name,
-					arguments: this.#dsmlArgs,
-					rawBlock: this.#rawBlock,
-				});
-				this.#resetDsmlTool();
-				this.#state = "dsmlSection";
-				return true;
+		{
+			const spin8 = (budget8: number): Returned<boolean> | Break | undefined => {
+				if (!(this.#buffer.length > 0)) return BREAK;
+				const skipped = this.#skipWhitespace();
+				if (skipped.length > 0) this.#rawBlock += skipped;
+				const close = this.#matchingDsmlClose("</｜DSML｜invoke>", "</|DSML|invoke>");
+				if (close) {
+					this.#rawBlock += close;
+					this.#buffer = this.#buffer.slice(close.length);
+					events.push({
+						type: "toolEnd",
+						id: this.#id,
+						name: this.#name,
+						arguments: this.#dsmlArgs,
+						rawBlock: this.#rawBlock,
+					});
+					this.#resetDsmlTool();
+					this.#state = "dsmlSection";
+					return returning(true);
+				}
+				const param = this.#matchDsmlOpen("parameter");
+				if (param) {
+					this.#rawBlock += param.raw;
+					this.#dsmlParamName = param.name;
+					this.#dsmlParamIsString = param.stringAttr !== "false";
+					this.#state = "dsmlParam";
+					return returning(true);
+				}
+				if (!final) {
+					if (
+						(this.#buffer.startsWith("<｜DSML｜parameter") || this.#buffer.startsWith("<|DSML|parameter")) &&
+						!this.#buffer.includes(">")
+					)
+						return returning(false);
+					if (partialSuffixOverlapAny(this.#buffer, DSML_INVOKE_TOKENS) === this.#buffer.length)
+						return returning(false);
+				}
+				const consumed = this.#buffer[0]!;
+				this.#rawBlock += consumed;
+				this.#buffer = this.#buffer.slice(1);
+
+				return budget8 === 0 ? undefined : spin8(budget8 - 1);
+			};
+			{
+				const walked5 = unfold(() => spin8(64));
+				if (walked5 !== undefined && walked5 !== BREAK) return walked5.value;
 			}
-			const param = this.#matchDsmlOpen("parameter");
-			if (param) {
-				this.#rawBlock += param.raw;
-				this.#dsmlParamName = param.name;
-				this.#dsmlParamIsString = param.stringAttr !== "false";
-				this.#state = "dsmlParam";
-				return true;
-			}
-			if (!final) {
-				if (
-					(this.#buffer.startsWith("<｜DSML｜parameter") || this.#buffer.startsWith("<|DSML|parameter")) &&
-					!this.#buffer.includes(">")
-				)
-					return false;
-				if (partialSuffixOverlapAny(this.#buffer, DSML_INVOKE_TOKENS) === this.#buffer.length) return false;
-			}
-			const consumed = this.#buffer[0]!;
-			this.#rawBlock += consumed;
-			this.#buffer = this.#buffer.slice(1);
 		}
 		return final;
 	}
@@ -872,7 +964,14 @@ export class DeepSeekInbandScanner implements InbandScanner {
 
 	#skipWhitespace(): string {
 		let i = 0;
-		while (i < this.#buffer.length && /\s/.test(this.#buffer[i]!)) i++;
+		{
+			const spin9 = (budget9: number): Break | undefined => {
+				if (!(i < this.#buffer.length && /\s/.test(this.#buffer[i]!))) return BREAK;
+				i++;
+				return budget9 === 0 ? undefined : spin9(budget9 - 1);
+			};
+			unfold(() => spin9(64));
+		}
 		if (i === 0) return "";
 		const skipped = this.#buffer.slice(0, i);
 		this.#buffer = this.#buffer.slice(i);
@@ -902,24 +1001,34 @@ export class DeepSeekInbandScanner implements InbandScanner {
 	#findOutsideToken(final: boolean): DeepSeekTokenMatch | number | undefined {
 		const literal = findEarliestToken(this.#buffer, OUTSIDE_TOKENS);
 		let template = findDeepSeekTemplateToken(this.#buffer, OUTSIDE_TEMPLATE_TOKENS);
-		while (template && template.raw !== template.token && (!literal || template.index < literal.index)) {
-			const code = advanceCodeState(this.#code, this.#buffer.slice(0, template.index));
-			const fence = settleBacktickRun(code.fence, code.run);
-			if (fence === 0) break;
-			if (fence < 3) {
-				const probe: InlineSpanProbe = { fence, run: 0, newline: false };
-				const closes = inlineSpanCloses(probe, this.#buffer, template.index + template.raw.length, final);
-				if (closes === undefined) {
-					this.#inlineProbe = probe;
-					return template.index;
+		{
+			const spin10 = (budget10: number): Returned<DeepSeekTokenMatch | number | undefined> | Break | undefined => {
+				if (!(template && template.raw !== template.token && (!literal || template.index < literal.index)))
+					return BREAK;
+				const code = advanceCodeState(this.#code, this.#buffer.slice(0, template.index));
+				const fence = settleBacktickRun(code.fence, code.run);
+				if (fence === 0) return BREAK;
+				if (fence < 3) {
+					const probe: InlineSpanProbe = { fence, run: 0, newline: false };
+					const closes = inlineSpanCloses(probe, this.#buffer, template.index + template.raw.length, final);
+					if (closes === undefined) {
+						this.#inlineProbe = probe;
+						return returning(template.index);
+					}
+					if (!closes) return BREAK;
 				}
-				if (!closes) break;
+				template = findDeepSeekTemplateToken(
+					this.#buffer,
+					OUTSIDE_TEMPLATE_TOKENS,
+					template.index + template.raw.length,
+				);
+
+				return budget10 === 0 ? undefined : spin10(budget10 - 1);
+			};
+			{
+				const walked6 = unfold(() => spin10(64));
+				if (walked6 !== undefined && walked6 !== BREAK) return walked6.value;
 			}
-			template = findDeepSeekTemplateToken(
-				this.#buffer,
-				OUTSIDE_TEMPLATE_TOKENS,
-				template.index + template.raw.length,
-			);
 		}
 		const known =
 			template && (!literal || template.index < literal.index)
@@ -928,15 +1037,25 @@ export class DeepSeekInbandScanner implements InbandScanner {
 		// Any other token of the encoder's shape is a control token the host left in the text,
 		// unless the model is showing it in a code span.
 		ENCODER_TOKEN.lastIndex = 0;
-		for (
+		{
 			let control = ENCODER_TOKEN.exec(this.#buffer);
-			control && (!known || control.index < known.index);
-			control = ENCODER_TOKEN.exec(this.#buffer)
-		) {
-			if (templateTokenAtStart(control[0])) continue;
-			const code = advanceCodeState(this.#code, this.#buffer.slice(0, control.index));
-			if (settleBacktickRun(code.fence, code.run) === 0) {
-				return { token: ENCODER_CONTROL, raw: control[0], index: control.index };
+			const spin11 = (budget11: number): Returned<DeepSeekTokenMatch | number | undefined> | Break | undefined => {
+				if (!(control && (!known || control.index < known.index))) return BREAK;
+				if (templateTokenAtStart(control[0])) {
+					control = ENCODER_TOKEN.exec(this.#buffer);
+					return budget11 === 0 ? undefined : spin11(budget11 - 1);
+				}
+				const code = advanceCodeState(this.#code, this.#buffer.slice(0, control.index));
+				if (settleBacktickRun(code.fence, code.run) === 0) {
+					return returning({ token: ENCODER_CONTROL, raw: control[0], index: control.index });
+				}
+
+				control = ENCODER_TOKEN.exec(this.#buffer);
+				return budget11 === 0 ? undefined : spin11(budget11 - 1);
+			};
+			{
+				const walked7 = unfold(() => spin11(64));
+				if (walked7 !== undefined && walked7 !== BREAK) return walked7.value;
 			}
 		}
 		return known;
@@ -983,14 +1102,14 @@ export class DeepSeekInbandScanner implements InbandScanner {
 function findEarliestToken(text: string, tokens: readonly string[]): { index: number; token: string } | undefined {
 	let bestIndex = -1;
 	let bestToken = "";
-	for (const token of tokens) {
+	each(tokens, token => {
 		const index = text.indexOf(token);
-		if (index === -1) continue;
+		if (index === -1) return;
 		if (bestIndex === -1 || index < bestIndex || (index === bestIndex && token.length > bestToken.length)) {
 			bestIndex = index;
 			bestToken = token;
 		}
-	}
+	});
 	return bestIndex === -1 ? undefined : { index: bestIndex, token: bestToken };
 }
 
@@ -1027,23 +1146,30 @@ function renderThinking(text: string): string {
 function renderTranscript(messages: readonly Message[], options: DialectRenderOptions = {}): string {
 	if (messages.length === 0) return "";
 	let out = DEEPSEEK_BOS;
-	for (let i = 0; i < messages.length;) {
-		const message = messages[i]!;
-		if (message.role === "assistant") {
-			const parts = assistantTranscriptParts(message);
-			out += `${DEEPSEEK_ASSISTANT}${renderThinking(parts.thinking)}${parts.text}${renderAssistantToolCalls(parts.toolCalls, options)}${DEEPSEEK_EOS}`;
+	{
+		let i = 0;
+		const spin12 = (budget12: number): Break | undefined => {
+			if (!(i < messages.length)) return BREAK;
+			const message = messages[i]!;
+			if (message.role === "assistant") {
+				const parts = assistantTranscriptParts(message);
+				out += `${DEEPSEEK_ASSISTANT}${renderThinking(parts.thinking)}${parts.text}${renderAssistantToolCalls(parts.toolCalls, options)}${DEEPSEEK_EOS}`;
+				i++;
+				return budget12 === 0 ? undefined : spin12(budget12 - 1);
+			}
+			if (message.role === "toolResult") {
+				const run = collectToolResultRun(messages, i);
+				out += renderToolResults(run.results, options);
+				i = run.next;
+				return budget12 === 0 ? undefined : spin12(budget12 - 1);
+			}
+			if (message.role === "developer") out += messageContentText(message.content);
+			else out += `${DEEPSEEK_USER}${messageContentText(message.content)}`;
 			i++;
-			continue;
-		}
-		if (message.role === "toolResult") {
-			const run = collectToolResultRun(messages, i);
-			out += renderToolResults(run.results, options);
-			i = run.next;
-			continue;
-		}
-		if (message.role === "developer") out += messageContentText(message.content);
-		else out += `${DEEPSEEK_USER}${messageContentText(message.content)}`;
-		i++;
+
+			return budget12 === 0 ? undefined : spin12(budget12 - 1);
+		};
+		unfold(() => spin12(64));
 	}
 	return out;
 }

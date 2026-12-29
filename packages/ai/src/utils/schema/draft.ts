@@ -2,6 +2,16 @@ import { formatLocalRefPointer, parseLocalRefPointer } from "@oh-my-pi/omptype";
 import { areJsonValuesEqual } from "./equality";
 import { epochNext, once } from "./stamps";
 import { isJsonObject, type JsonObject } from "./types";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 export const JSON_SCHEMA_DRAFT_2020_12_URI = "https://json-schema.org/draft/2020-12/schema";
 
@@ -59,9 +69,9 @@ function getObjectMap(target: JsonObject, key: string): JsonObject {
 /** Recursively upgrade every entry of a schema-map (e.g. `properties`) and merge into `target[key]`. */
 function mergeSchemaMap(target: JsonObject, key: string, value: JsonObject, cache: WeakMap<object, unknown>): void {
 	const map = getObjectMap(target, key);
-	for (const name in value) {
+	each(forInKeys(value), name => {
 		map[name] = upgradeJsonSchemaTo202012Impl(value[name], cache);
-	}
+	});
 }
 /** Copy a schema-map field with upgrade; non-object values are passed through verbatim. */
 function copySchemaMap(target: JsonObject, key: string, value: unknown, cache: WeakMap<object, unknown>): void {
@@ -90,11 +100,11 @@ function combineSchemas(left: unknown, right: unknown): unknown {
 /** Union two arrays of JSON values, deduping by deep equality. Used to merge `dependentRequired` arrays. */
 function mergeArrayValues(left: unknown[], right: unknown[]): unknown[] {
 	const merged = [...left];
-	for (const value of right) {
+	each(right, value => {
 		if (!merged.some(existing => areJsonValuesEqual(existing, value))) {
 			merged.push(value);
 		}
-	}
+	});
 	return merged;
 }
 
@@ -106,8 +116,16 @@ function mergeArrayValues(left: unknown[], right: unknown[]): unknown[] {
 function mergePrefixItems(existing: unknown, convertedItems: unknown[]): unknown[] {
 	if (!Array.isArray(existing)) return convertedItems;
 	const merged = [...existing];
-	for (let index = 0; index < convertedItems.length; index += 1) {
-		merged[index] = index in merged ? combineSchemas(merged[index], convertedItems[index]) : convertedItems[index];
+	{
+		let index = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(index < convertedItems.length)) return BREAK;
+			merged[index] = index in merged ? combineSchemas(merged[index], convertedItems[index]) : convertedItems[index];
+
+			index += 1;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return merged;
 }
@@ -140,7 +158,7 @@ function mergeDependentSchema(target: JsonObject, key: string, schema: unknown):
 function convertDependencies(source: JsonObject, target: JsonObject, cache: WeakMap<object, unknown>): void {
 	const dependencies = source.dependencies;
 	if (!isJsonObject(dependencies)) return;
-	for (const key in dependencies) {
+	each(forInKeys(dependencies), key => {
 		const dependency = dependencies[key];
 		const converted = upgradeJsonSchemaTo202012Impl(dependency, cache);
 		if (Array.isArray(converted)) {
@@ -148,7 +166,7 @@ function convertDependencies(source: JsonObject, target: JsonObject, cache: Weak
 		} else {
 			mergeDependentSchema(target, key, converted);
 		}
-	}
+	});
 }
 
 /** True if `type` is `"null"` or an array that includes `"null"`. */
@@ -189,8 +207,11 @@ function makeNullable(schema: JsonObject): JsonObject {
 /** True if any entry in a schema-map needs upgrading. Shortcut used during pre-check to skip the full clone when nothing has changed. */
 function schemaMapNeedsDraft202012Upgrade(value: unknown, epoch: number): boolean {
 	if (!isJsonObject(value)) return false;
-	for (const k in value) {
-		if (schemaNeedsDraft202012UpgradeImpl(value[k], epoch)) return true;
+	{
+		const walked = first(forInKeys(value), (k): Returned<boolean> | undefined => {
+			if (schemaNeedsDraft202012UpgradeImpl(value[k], epoch)) return returning(true);
+		});
+		if (walked) return walked.value;
 	}
 	return false;
 }
@@ -210,26 +231,29 @@ function schemaNeedsDraft202012UpgradeImpl(value: unknown, epoch: number): boole
 	if (!isJsonObject(value)) return false;
 	if (!once(value, epoch)) return false;
 
-	for (const key in value) {
-		const entry = value[key];
-		if (key === "$schema") {
-			if (typeof entry === "string" && entry in DRAFT_07_SCHEMA_URIS) return true;
-			continue;
-		}
-		if (key === "definitions" || key === "dependencies" || key === "additionalItems" || key === "nullable") {
-			return true;
-		}
-		if (key === "$ref") {
-			if (typeof entry === "string" && entry.startsWith("#/definitions/")) return true;
-			continue;
-		}
-		if (key === "items" && Array.isArray(entry)) return true;
-		if (key === "$defs" || key in SCHEMA_MAP_KEYS) {
-			if (schemaMapNeedsDraft202012Upgrade(entry, epoch)) return true;
-			continue;
-		}
-		if (key in NON_SCHEMA_VALUE_KEYS) continue;
-		if (schemaNeedsDraft202012UpgradeImpl(entry, epoch)) return true;
+	{
+		const walked1 = first(forInKeys(value), (key): Returned<boolean> | undefined => {
+			const entry = value[key];
+			if (key === "$schema") {
+				if (typeof entry === "string" && entry in DRAFT_07_SCHEMA_URIS) return returning(true);
+				return;
+			}
+			if (key === "definitions" || key === "dependencies" || key === "additionalItems" || key === "nullable") {
+				return returning(true);
+			}
+			if (key === "$ref") {
+				if (typeof entry === "string" && entry.startsWith("#/definitions/")) return returning(true);
+				return;
+			}
+			if (key === "items" && Array.isArray(entry)) return returning(true);
+			if (key === "$defs" || key in SCHEMA_MAP_KEYS) {
+				if (schemaMapNeedsDraft202012Upgrade(entry, epoch)) return returning(true);
+				return;
+			}
+			if (key in NON_SCHEMA_VALUE_KEYS) return;
+			if (schemaNeedsDraft202012UpgradeImpl(entry, epoch)) return returning(true);
+		});
+		if (walked1) return walked1.value;
 	}
 
 	return false;
@@ -247,9 +271,9 @@ function upgradeJsonSchemaTo202012Impl(value: unknown, cache: WeakMap<object, un
 		if (cached !== undefined) return cached;
 		const result: unknown[] = [];
 		cache.set(value, result);
-		for (const entry of value) {
+		each(value, entry => {
 			result.push(upgradeJsonSchemaTo202012Impl(entry, cache));
-		}
+		});
 		return result;
 	}
 	if (!isJsonObject(value)) return value;
@@ -260,46 +284,46 @@ function upgradeJsonSchemaTo202012Impl(value: unknown, cache: WeakMap<object, un
 	const result: JsonObject = {};
 	// Seed cache before recursion so back-edges in cyclic graphs resolve.
 	cache.set(value, result);
-	for (const key in value) {
+	each(forInKeys(value), key => {
 		const entry = value[key];
 		// `definitions` is the draft-07 name; merge under the canonical `$defs`.
 		// `$defs` may appear pre-upgraded — still walk entries to upgrade their bodies.
 		if (key === "definitions" || key === "$defs") {
 			if (isJsonObject(entry)) mergeSchemaMap(result, "$defs", entry, cache);
-			continue;
+			return;
 		}
 		// Recurse into each entry; the map shape itself is preserved.
 		if (key in SCHEMA_MAP_KEYS) {
 			copySchemaMap(result, key, entry, cache);
-			continue;
+			return;
 		}
 		// JSON-Schema *value* keywords — copy verbatim.
 		if (key in NON_SCHEMA_VALUE_KEYS) {
 			result[key] = entry;
-			continue;
+			return;
 		}
 		// Draft-07-only keywords with no draft 2020-12 spelling — drop entirely.
 		// `items` arrays are handled below via `prefixItems` conversion.
 		if (key === "dependencies" || key === "additionalItems" || key === "nullable") {
-			continue;
+			return;
 		}
 		// Rewrite `$schema` URI to the 2020-12 form; non-draft-07 URIs pass through.
 		if (key === "$schema") {
 			result.$schema =
 				typeof entry === "string" && entry in DRAFT_07_SCHEMA_URIS ? JSON_SCHEMA_DRAFT_2020_12_URI : entry;
-			continue;
+			return;
 		}
 		// `#/definitions/Foo` → `#/$defs/Foo`.
 		if (key === "$ref" && typeof entry === "string") {
 			result.$ref = convertRef(entry);
-			continue;
+			return;
 		}
 		// Array-valued `items` is the draft-07 tuple form — handled after the loop.
 		if (key === "items" && Array.isArray(entry)) {
-			continue;
+			return;
 		}
 		result[key] = upgradeJsonSchemaTo202012Impl(entry, cache);
-	}
+	});
 
 	// Draft-07 tuple form: `items: [a, b]` (+ optional `additionalItems`) becomes
 	// draft 2020-12 `prefixItems: [a, b]` (+ optional `items` for the rest).

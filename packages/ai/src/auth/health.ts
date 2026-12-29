@@ -34,6 +34,7 @@ import { REMOTE_REFRESH_SENTINEL } from "./types";
 import { oauthUsageRequest, usageCacheIdentity, usageRequest } from "./usage-cache";
 import type { UsageRequestDescriptor } from "./usage-cache";
 import { isUsageLimitExhausted, reserveUsageLimits, usageReportMetadataValue } from "./usage-report";
+import { eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Dependencies for model pool health and stored credential probes. */
 export interface CredentialHealthDeps {
@@ -270,10 +271,10 @@ export class CredentialHealth implements HealthApi {
 		};
 
 		const results: CredentialHealthResult[] = [];
-		for (const row of stored) {
+		await eachAsync(stored, async row => {
 			options?.signal?.throwIfAborted();
 			// Excluded by the caller, or turned off in the auth rules: never probed.
-			if (options?.excludeProviders?.has(row.provider) || providerPauseReason(row.provider) !== undefined) continue;
+			if (options?.excludeProviders?.has(row.provider) || providerPauseReason(row.provider) !== undefined) return;
 			const base: CredentialHealthResult = {
 				id: row.id,
 				provider: row.provider,
@@ -299,7 +300,7 @@ export class CredentialHealth implements HealthApi {
 				if (!apiKey) {
 					base.reason = "api key reference could not be resolved";
 					results.push(base);
-					continue;
+					return;
 				}
 				initialRequest = usageRequest(row.provider as Provider, { type: "api_key", apiKey }, baseUrl);
 			} else {
@@ -363,7 +364,7 @@ export class CredentialHealth implements HealthApi {
 				// Refresh failed → the access token is unusable. Skip both probes;
 				// they would only re-surface the same upstream failure.
 				results.push(base);
-				continue;
+				return;
 			}
 
 			const providerImpl = this.#deps.usage.providerFor(row.provider as Provider);
@@ -421,7 +422,7 @@ export class CredentialHealth implements HealthApi {
 			}
 
 			results.push(base);
-		}
+		});
 
 		return results;
 	}

@@ -4,6 +4,9 @@
  */
 
 /** Flag bit: payload is compressed with the negotiated encoding (gzip). */
+import { emit, end, generate } from "@oh-my-pi/pi-continuum/generate";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 export const CONNECT_COMPRESSED_FLAG = 0x01;
 /** Flag bit: payload is the end-of-stream JSON trailer. */
 export const CONNECT_END_STREAM_FLAG = 0x02;
@@ -56,24 +59,37 @@ export class ConnectFrameDecoder {
 	 * Buffer `chunk` (if any) and yield every frame now complete, in wire order.
 	 * An oversize length prefix throws after the frames that precede it.
 	 */
-	*decode(chunk?: Uint8Array): Generator<ConnectFrame, void, undefined> {
-		if (chunk && chunk.length > 0) {
-			this.#chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk.buffer, chunk.byteOffset, chunk.length));
-			this.#buffered += chunk.length;
-		}
-		while (this.#buffered >= CONNECT_HEADER_BYTES) {
+	decode(chunk?: Uint8Array): Generator<ConnectFrame, void, undefined> {
+		let appended = false;
+		return generate<ConnectFrame>(() => {
+			if (!appended) {
+				appended = true;
+				if (chunk && chunk.length > 0) {
+					this.#chunks.push(
+						Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk.buffer, chunk.byteOffset, chunk.length),
+					);
+					this.#buffered += chunk.length;
+				}
+			}
+			if (this.#buffered < CONNECT_HEADER_BYTES) return end();
 			// A header split across chunks is joined (5 bytes plus one chunk) so it
 			// can be read in place.
-			while (this.#chunks[0].length < CONNECT_HEADER_BYTES) {
-				this.#chunks.splice(0, 2, Buffer.concat([this.#chunks[0], this.#chunks[1]]));
+			{
+				const spin = (budget: number): Break | undefined => {
+					if (!(this.#chunks[0].length < CONNECT_HEADER_BYTES)) return BREAK;
+					this.#chunks.splice(0, 2, Buffer.concat([this.#chunks[0], this.#chunks[1]]));
+
+					return budget === 0 ? undefined : spin(budget - 1);
+				};
+				unfold(() => spin(64));
 			}
 			const length = this.#chunks[0].readUInt32BE(1);
 			if (this.#limit && length > this.#limit.maxPayloadBytes) throw this.#limit.error(length);
 			const frameBytes = CONNECT_HEADER_BYTES + length;
-			if (this.#buffered < frameBytes) return;
+			if (this.#buffered < frameBytes) return end();
 			const frame = this.#take(frameBytes);
-			yield { flags: frame[0], payload: frame.subarray(CONNECT_HEADER_BYTES) };
-		}
+			return emit({ flags: frame[0], payload: frame.subarray(CONNECT_HEADER_BYTES) });
+		});
 	}
 
 	/** Remove and return the next `size` buffered bytes; copies only when they span chunks. */
@@ -88,18 +104,24 @@ export class ConnectFrameDecoder {
 		const out = Buffer.allocUnsafe(size);
 		let offset = 0;
 		let consumed = 0;
-		while (offset < size) {
-			const chunk = this.#chunks[consumed];
-			const needed = size - offset;
-			if (chunk.length <= needed) {
-				out.set(chunk, offset);
-				offset += chunk.length;
-				consumed++;
-			} else {
-				out.set(chunk.subarray(0, needed), offset);
-				this.#chunks[consumed] = chunk.subarray(needed);
-				offset = size;
-			}
+		{
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(offset < size)) return BREAK;
+				const chunk = this.#chunks[consumed];
+				const needed = size - offset;
+				if (chunk.length <= needed) {
+					out.set(chunk, offset);
+					offset += chunk.length;
+					consumed++;
+				} else {
+					out.set(chunk.subarray(0, needed), offset);
+					this.#chunks[consumed] = chunk.subarray(needed);
+					offset = size;
+				}
+
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
 		}
 		this.#chunks.splice(0, consumed);
 		return out;

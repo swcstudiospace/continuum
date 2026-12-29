@@ -13,6 +13,7 @@ import {
 	messageImageBlocks,
 	type UserContentBlock,
 } from "../types";
+import { BREAK, each, iterateAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 const ANTHROPIC_MANY_IMAGE_THRESHOLD = 20;
 const ANTHROPIC_MANY_IMAGE_MAX_DIMENSION = 2000;
@@ -48,7 +49,9 @@ interface AnthropicImageCaps {
 
 function countAnthropicImageBlocks(messages: Message[]): number {
 	let count = 0;
-	for (const _ of messageImageBlocks(messages)) count++;
+	each(messageImageBlocks(messages), _ => {
+		count++;
+	});
 	return count;
 }
 
@@ -134,25 +137,33 @@ async function resizeAnthropicImageBlock(block: ImageContent, caps: AnthropicIma
 		// area terms until the payload fits or the passes run out.
 		let scale = Math.min(1, maxDimension / width, maxDimension / height);
 		let best: { buffer: Uint8Array; mimeType: string } | undefined;
-		for (let attempt = 0; attempt < ANTHROPIC_IMAGE_RESIZE_ATTEMPTS; attempt++) {
-			const targetWidth = Math.max(1, Math.min(maxDimension, Math.round(width * scale)));
-			const targetHeight = Math.max(1, Math.min(maxDimension, Math.round(height * scale)));
-			// One encoder at a time: a full-resolution surface is hundreds of
-			// megabytes, so the two candidates never coexist.
-			const png = await new Bun.Image(inputBuffer).resize(targetWidth, targetHeight).png().bytes();
-			const jpeg = await new Bun.Image(inputBuffer).resize(targetWidth, targetHeight).jpeg({ quality: 85 }).bytes();
-			best =
-				png.length <= jpeg.length
-					? { buffer: png, mimeType: "image/png" }
-					: { buffer: jpeg, mimeType: "image/jpeg" };
+		await iterateAsync(
+			0 as number,
+			attempt => attempt < ANTHROPIC_IMAGE_RESIZE_ATTEMPTS,
+			attempt => attempt + 1,
+			async () => {
+				const targetWidth = Math.max(1, Math.min(maxDimension, Math.round(width * scale)));
+				const targetHeight = Math.max(1, Math.min(maxDimension, Math.round(height * scale)));
+				// One encoder at a time: a full-resolution surface is hundreds of
+				// megabytes, so the two candidates never coexist.
+				const png = await new Bun.Image(inputBuffer).resize(targetWidth, targetHeight).png().bytes();
+				const jpeg = await new Bun.Image(inputBuffer)
+					.resize(targetWidth, targetHeight)
+					.jpeg({ quality: 85 })
+					.bytes();
+				best =
+					png.length <= jpeg.length
+						? { buffer: png, mimeType: "image/png" }
+						: { buffer: jpeg, mimeType: "image/jpeg" };
 
-			// Base64 expands three bytes into four characters; the encoded length
-			// is what Anthropic measures, so derive it without encoding.
-			const encoded = Math.ceil(best.buffer.length / 3) * 4;
-			if (encoded <= payloadBudget) break;
-			if (targetWidth === 1 && targetHeight === 1) break;
-			scale *= Math.max(0.25, Math.sqrt(payloadBudget / encoded) * 0.9);
-		}
+				// Base64 expands three bytes into four characters; the encoded length
+				// is what Anthropic measures, so derive it without encoding.
+				const encoded = Math.ceil(best.buffer.length / 3) * 4;
+				if (encoded <= payloadBudget) return BREAK;
+				if (targetWidth === 1 && targetHeight === 1) return BREAK;
+				scale *= Math.max(0.25, Math.sqrt(payloadBudget / encoded) * 0.9);
+			},
+		);
 		if (!best) return block;
 
 		const data = Buffer.from(best.buffer).toString("base64");

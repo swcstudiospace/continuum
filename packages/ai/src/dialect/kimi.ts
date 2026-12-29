@@ -20,6 +20,7 @@ import type {
 	InbandScanner,
 	InbandScannerOptions,
 } from "./types";
+import { type Break, type Returned, BREAK, each, first, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export const KIMI_SECTION_BEGIN = "<|tool_calls_section_begin|>";
 export const KIMI_SECTION_END = "<|tool_calls_section_end|>";
@@ -71,28 +72,34 @@ export class KimiInbandScanner implements InbandScanner {
 
 	#consume(final: boolean): InbandScanEvent[] {
 		const events: InbandScanEvent[] = [];
-		while (this.#buffer.length > 0) {
-			if (this.#state === "outside") {
-				if (!this.#consumeOutside(final, events)) break;
-				continue;
-			}
+		{
+			const spin = (budget: number): Break | undefined => {
+				if (!(this.#buffer.length > 0)) return BREAK;
+				if (this.#state === "outside") {
+					if (!this.#consumeOutside(final, events)) return BREAK;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
 
-			if (this.#state === "thinking") {
-				if (!this.#consumeThinking(final, events)) break;
-				continue;
-			}
+				if (this.#state === "thinking") {
+					if (!this.#consumeThinking(final, events)) return BREAK;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
 
-			if (this.#state === "section") {
-				if (!this.#consumeSection(final)) break;
-				continue;
-			}
+				if (this.#state === "section") {
+					if (!this.#consumeSection(final)) return BREAK;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
 
-			if (this.#state === "header") {
-				if (!this.#consumeHeader(final, events)) break;
-				continue;
-			}
+				if (this.#state === "header") {
+					if (!this.#consumeHeader(final, events)) return BREAK;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
 
-			if (!this.#consumeArgs(final, events)) break;
+				if (!this.#consumeArgs(final, events)) return BREAK;
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 		if (final && this.#state === "thinking") {
 			this.#thinking.end(events);
@@ -206,23 +213,33 @@ export class KimiInbandScanner implements InbandScanner {
 
 	#nextTokenIndex(): number {
 		let best = -1;
-		for (const token of TOKENS) {
+		each(TOKENS, token => {
 			const index = this.#buffer.indexOf(token);
 			if (index !== -1 && (best === -1 || index < best)) best = index;
-		}
+		});
 		return best;
 	}
 
 	#tokenAtStart(): string | undefined {
-		for (const token of TOKENS) {
-			if (this.#buffer.startsWith(token)) return token;
+		{
+			const walked = first(TOKENS, (token): Returned<string | undefined> | undefined => {
+				if (this.#buffer.startsWith(token)) return returning(token);
+			});
+			if (walked) return walked.value;
 		}
 		return undefined;
 	}
 
 	#skipWhitespace(): void {
 		let i = 0;
-		while (i < this.#buffer.length && isWhitespace(this.#buffer.charCodeAt(i))) i++;
+		{
+			const spin2 = (budget2: number): Break | undefined => {
+				if (!(i < this.#buffer.length && isWhitespace(this.#buffer.charCodeAt(i)))) return BREAK;
+				i++;
+				return budget2 === 0 ? undefined : spin2(budget2 - 1);
+			};
+			unfold(() => spin2(64));
+		}
 		if (i > 0) this.#buffer = this.#buffer.slice(i);
 	}
 
@@ -276,28 +293,35 @@ function renderThinking(text: string): string {
 
 function renderTranscript(messages: readonly Message[], _options?: DialectRenderOptions): string {
 	let out = "";
-	for (let i = 0; i < messages.length;) {
-		const message = messages[i]!;
-		if (message.role === "assistant") {
-			const parts = assistantTranscriptParts(message);
-			out += kimiTurn(
-				"assistant",
-				"assistant",
-				`${renderThinking(parts.thinking)}${parts.text}${renderAssistantToolCalls(parts.toolCalls)}`,
-			);
+	{
+		let i = 0;
+		const spin3 = (budget3: number): Break | undefined => {
+			if (!(i < messages.length)) return BREAK;
+			const message = messages[i]!;
+			if (message.role === "assistant") {
+				const parts = assistantTranscriptParts(message);
+				out += kimiTurn(
+					"assistant",
+					"assistant",
+					`${renderThinking(parts.thinking)}${parts.text}${renderAssistantToolCalls(parts.toolCalls)}`,
+				);
+				i++;
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			}
+			if (message.role === "toolResult") {
+				const run = collectToolResultRun(messages, i);
+				out += renderToolResults(run.results);
+				i = run.next;
+				return budget3 === 0 ? undefined : spin3(budget3 - 1);
+			}
+			const name = message.role === "developer" ? "system" : message.role;
+			const role = message.role === "developer" ? "system" : message.role;
+			out += kimiTurn(role, name, messageContentText(message.content));
 			i++;
-			continue;
-		}
-		if (message.role === "toolResult") {
-			const run = collectToolResultRun(messages, i);
-			out += renderToolResults(run.results);
-			i = run.next;
-			continue;
-		}
-		const name = message.role === "developer" ? "system" : message.role;
-		const role = message.role === "developer" ? "system" : message.role;
-		out += kimiTurn(role, name, messageContentText(message.content));
-		i++;
+
+			return budget3 === 0 ? undefined : spin3(budget3 - 1);
+		};
+		unfold(() => spin3(64));
 	}
 	return out;
 }

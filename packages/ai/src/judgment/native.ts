@@ -69,6 +69,17 @@ import {
 	tokenUsage,
 } from "./types";
 import type { JudgmentImageAssets, JudgmentWire } from "./wire";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forInKeys,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 export type { JudgmentImageAssets } from "./wire";
 
 export const TYPESAFE_PROVIDER = "typesafe";
@@ -137,15 +148,15 @@ function intersectImageInput(a: JudgmentImageInput, b: JudgmentImageInput): Judg
 			? a.mimeTypes.filter(type => b.mimeTypes?.includes(type))
 			: (a.mimeTypes ?? b.mimeTypes);
 	if (mimeTypes !== undefined) bounds.mimeTypes = mimeTypes;
-	for (const cap of ["maxCount", "maxBytes", "maxTotalBytes", "maxPixels", "maxSide", "maxTotalPatches"] as const) {
+	each(["maxCount", "maxBytes", "maxTotalBytes", "maxPixels", "maxSide", "maxTotalPatches"] as const, cap => {
 		const limit = a[cap] === undefined ? b[cap] : b[cap] === undefined ? a[cap] : Math.min(a[cap], b[cap]);
 		if (limit !== undefined) bounds[cap] = limit;
-	}
-	for (const floor of ["minPixels", "minSide"] as const) {
+	});
+	each(["minPixels", "minSide"] as const, floor => {
 		const limit =
 			a[floor] === undefined ? b[floor] : b[floor] === undefined ? a[floor] : Math.max(a[floor], b[floor]);
 		if (limit !== undefined) bounds[floor] = limit;
-	}
+	});
 	return bounds;
 }
 
@@ -181,14 +192,14 @@ export function checkNativeJudgmentImages(
  */
 export function checkBoxQuestions(request: JudgmentRequest): void {
 	const count = request.images?.length ?? 0;
-	for (const id in request.questions) {
+	each(forInKeys(request.questions), id => {
 		const question = request.questions[id];
-		if (question.type !== "box") continue;
-		if (Number.isInteger(question.image) && question.image >= 0 && question.image < count) continue;
+		if (question.type !== "box") return;
+		if (Number.isInteger(question.image) && question.image >= 0 && question.image < count) return;
 		throw new AIError.ValidationError(
 			`judgment: box question "${id}" names image ${question.image}, but the request has ${count} images`,
 		);
-	}
+	});
 }
 
 /** `TYPESAFE_BASE_URL` when set, else the public API root; trailing slashes stripped. */
@@ -307,34 +318,41 @@ function imageLimitViolation(images: readonly ImageContent[], limits: JudgmentIm
 		maxSide !== undefined ||
 		maxTotalPatches !== undefined;
 	const needsBytes = limits.maxBytes !== undefined || limits.maxTotalBytes !== undefined;
-	for (const [index, image] of images.entries()) {
-		const mimeType = image.mimeType.toLowerCase();
-		if (limits.mimeTypes && !limits.mimeTypes.includes(mimeType)) {
-			return `does not accept ${mimeType} images (images[${index}]); use ${limits.mimeTypes.join(", ")}`;
-		}
-		if (!needsBytes && !checkDimensions) continue;
-		const bytes = Buffer.from(image.data, "base64");
-		totalBytes += bytes.length;
-		if (limits.maxBytes !== undefined && bytes.length > limits.maxBytes) {
-			return `accepts images up to ${limits.maxBytes} bytes; images[${index}] is ${bytes.length} bytes`;
-		}
-		if (!checkDimensions) continue;
-		const metadata = parseImageMetadata(bytes);
-		if (!metadata?.width || !metadata.height) continue;
-		const { width, height } = metadata;
-		totalPatches += judgmentImagePatches(width, height);
-		const size = `images[${index}] is ${width}x${height}`;
-		if (maxPixels !== undefined && width * height > maxPixels)
-			return `accepts images up to ${maxPixels} pixels; ${size}`;
-		if (minPixels !== undefined && width * height < minPixels) {
-			return `accepts images of at least ${minPixels} pixels; ${size}`;
-		}
-		if (maxSide !== undefined && Math.max(width, height) > maxSide) {
-			return `accepts images up to ${maxSide} pixels per side; ${size}`;
-		}
-		if (minSide !== undefined && Math.min(width, height) < minSide) {
-			return `accepts images of at least ${minSide} pixels per side; ${size}`;
-		}
+	{
+		const walked = first(images.entries(), ([index, image]): Returned<string | undefined> | undefined => {
+			const mimeType = image.mimeType.toLowerCase();
+			if (limits.mimeTypes && !limits.mimeTypes.includes(mimeType)) {
+				return returning(
+					`does not accept ${mimeType} images (images[${index}]); use ${limits.mimeTypes.join(", ")}`,
+				);
+			}
+			if (!needsBytes && !checkDimensions) return;
+			const bytes = Buffer.from(image.data, "base64");
+			totalBytes += bytes.length;
+			if (limits.maxBytes !== undefined && bytes.length > limits.maxBytes) {
+				return returning(
+					`accepts images up to ${limits.maxBytes} bytes; images[${index}] is ${bytes.length} bytes`,
+				);
+			}
+			if (!checkDimensions) return;
+			const metadata = parseImageMetadata(bytes);
+			if (!metadata?.width || !metadata.height) return;
+			const { width, height } = metadata;
+			totalPatches += judgmentImagePatches(width, height);
+			const size = `images[${index}] is ${width}x${height}`;
+			if (maxPixels !== undefined && width * height > maxPixels)
+				return returning(`accepts images up to ${maxPixels} pixels; ${size}`);
+			if (minPixels !== undefined && width * height < minPixels) {
+				return returning(`accepts images of at least ${minPixels} pixels; ${size}`);
+			}
+			if (maxSide !== undefined && Math.max(width, height) > maxSide) {
+				return returning(`accepts images up to ${maxSide} pixels per side; ${size}`);
+			}
+			if (minSide !== undefined && Math.min(width, height) < minSide) {
+				return returning(`accepts images of at least ${minSide} pixels per side; ${size}`);
+			}
+		});
+		if (walked) return walked.value;
 	}
 	if (limits.maxTotalBytes !== undefined && totalBytes > limits.maxTotalBytes) {
 		return `accepts at most ${limits.maxTotalBytes} image bytes per request, got ${totalBytes}`;
@@ -370,19 +388,21 @@ function checkJudgmentImages(
 	}
 	if (imageAssets !== undefined && assets.length > 0) {
 		const referenced = referencedImageAssets(request, imageAssets);
-		for (const reference in imageAssets) {
-			if (Object.hasOwn(referenced, reference)) continue;
+		each(forInKeys(imageAssets), reference => {
+			if (Object.hasOwn(referenced, reference)) return;
 			throw new AIError.ValidationError(
 				`Native judgment backend ${label}: image asset ${JSON.stringify(reference)} is not referenced in state, instructions, or criteria`,
 			);
-		}
+		});
 	}
-	for (const image of images) validateImageInput(image);
-	for (const limits of [wire.images, modelImageInput]) {
-		if (limits === undefined) continue;
+	each(images, image => {
+		validateImageInput(image);
+	});
+	each([wire.images, modelImageInput], limits => {
+		if (limits === undefined) return;
 		const violation = imageLimitViolation(images, limits);
 		if (violation !== undefined) throw new AIError.ValidationError(`Native judgment backend ${label} ${violation}`);
-	}
+	});
 }
 
 /**
@@ -461,10 +481,10 @@ export class NativeJudge implements Judge {
 		);
 		checkBoxQuestions(request);
 		if (this.#wire.boxes !== true) {
-			for (const id in request.questions) {
-				if (request.questions[id].type !== "box") continue;
+			each(forInKeys(request.questions), id => {
+				if (request.questions[id].type !== "box") return;
 				throw new AIError.ValidationError(`Native judgment backend ${this.label} does not answer box questions`);
-			}
+			});
 		}
 		const ids = Object.keys(request.questions);
 		const cap = this.#maxQuestions;
@@ -490,10 +510,20 @@ export class NativeJudge implements Judge {
 		options: NativeJudgeCallOptions | undefined,
 	): Promise<JudgmentResult<Q>> {
 		const chunks: Questions[] = [];
-		for (let start = 0; start < ids.length; start += cap) {
-			const questions: Questions = idMap();
-			for (const id of ids.slice(start, start + cap)) questions[id] = request.questions[id];
-			chunks.push(questions);
+		{
+			let start = 0;
+			const spin = (budget: number): Break | undefined => {
+				if (!(start < ids.length)) return BREAK;
+				const questions: Questions = idMap();
+				each(ids.slice(start, start + cap), id => {
+					questions[id] = request.questions[id];
+				});
+				chunks.push(questions);
+
+				start += cap;
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 		const failed = new AbortController();
 		const signal = options?.signal ? AbortSignal.any([options.signal, failed.signal]) : failed.signal;
@@ -502,7 +532,8 @@ export class NativeJudge implements Judge {
 		const rejected: Usage[] = [];
 		let next = 0;
 		const drain = async (): Promise<void> => {
-			while (next < chunks.length && !signal.aborted) {
+			await unfoldAsync(async () => {
+				if (!(next < chunks.length && !signal.aborted)) return BREAK;
 				const index = next++;
 				const chunk = { ...request, questions: chunks[index] };
 				// TypeSafe refuses unreferenced assets: a chunk carries only those its own questions or the state use.
@@ -518,7 +549,7 @@ export class NativeJudge implements Judge {
 					failed.abort(error);
 					throw error;
 				}
-			}
+			});
 		};
 		// Settle every worker, not just the first failure, so no sibling's billed result goes uncounted.
 		await Promise.allSettled(Array.from({ length: Math.min(CHUNK_PARALLEL, chunks.length) }, drain));
@@ -527,19 +558,19 @@ export class NativeJudge implements Judge {
 		let input = 0;
 		let output = 0;
 		let cost = 0;
-		for (const result of results) {
-			if (result === undefined) continue;
+		each(results, result => {
+			if (result === undefined) return;
 			settled++;
 			Object.assign(answers, result.answers);
 			input += result.usage.input;
 			output += result.usage.output;
 			cost += result.usage.cost.total;
-		}
-		for (const usage of rejected) {
+		});
+		each(rejected, usage => {
 			input += usage.input;
 			output += usage.output;
 			cost += usage.cost.total;
-		}
+		});
 		// Every chunk failure aborts `failed`, so `signal` carries the first failure or the caller's abort.
 		if (signal.aborted) {
 			if (settled > 0 || rejected.length > 0) options?.onPartialUsage?.(tokenUsage(input, output, cost));
@@ -589,7 +620,7 @@ export class NativeJudge implements Judge {
 			return new AIError.ProviderResponseError(message, { provider: this.provider, kind });
 		};
 		const answers: Record<string, Answer> = idMap();
-		for (const id in request.questions) {
+		each(forInKeys(request.questions), id => {
 			const type = request.questions[id].type;
 			if (decoded.refused.includes(id)) {
 				throw reject(`${this.label} refused to answer question "${id}"`, "content-blocked");
@@ -606,7 +637,7 @@ export class NativeJudge implements Judge {
 				);
 			}
 			answers[id] = answer;
-		}
+		});
 		if (usage.cost.total === 0) options?.priceUsage?.(usage, gatewayRoute);
 		return {
 			api: this.api,
@@ -650,36 +681,50 @@ export class NativeJudge implements Judge {
 			"Content-Type": "application/json",
 		};
 		if (this.provider === "github-copilot") applyCopilotIdentity(headers, requestHeaders);
-		for (let attempt = 0; ; attempt++) {
-			signal?.throwIfAborted();
-			const timeout = AbortSignal.timeout(this.#timeoutMs);
-			let response: Response;
-			try {
-				response = await this.#fetch(
-					target.url,
-					withInferenceUserAgent(target.url, {
-						method: "POST",
-						headers,
-						body,
-						signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-					}),
-				);
-			} catch (error) {
-				if (signal?.aborted || attempt + 1 >= MAX_ATTEMPTS) throw error;
-				await Bun.sleep(backoffMs(attempt, undefined));
-				continue;
-			}
-			if (response.ok) return { payload: await response.json(), headers: response.headers };
-			const text = await response.text();
-			const error = new JudgmentApiError(`${this.label} API error (${response.status}): ${text}`, response.status, {
-				headers: response.headers,
-				code: AIError.OpenAIHttpError.parseEnvelope(tryParseJson(text), text).code,
-			});
-			const transient =
-				(response.status === 408 || response.status === 429 || response.status >= 500) &&
-				!isGatewayCredentialsExhausted(error);
-			if (!transient || attempt + 1 >= MAX_ATTEMPTS) throw error;
-			await Bun.sleep(backoffMs(attempt, response.headers));
+		{
+			let attempt = 0;
+			return (
+				await unfoldAsync(async (): Promise<Returned<{ payload: unknown; headers: Headers }> | undefined> => {
+					signal?.throwIfAborted();
+					const timeout = AbortSignal.timeout(this.#timeoutMs);
+					let response: Response;
+					try {
+						response = await this.#fetch(
+							target.url,
+							withInferenceUserAgent(target.url, {
+								method: "POST",
+								headers,
+								body,
+								signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+							}),
+						);
+					} catch (error) {
+						if (signal?.aborted || attempt + 1 >= MAX_ATTEMPTS) throw error;
+						await Bun.sleep(backoffMs(attempt, undefined));
+						{
+							attempt++;
+							return;
+						}
+					}
+					if (response.ok) return returning({ payload: await response.json(), headers: response.headers });
+					const text = await response.text();
+					const error = new JudgmentApiError(
+						`${this.label} API error (${response.status}): ${text}`,
+						response.status,
+						{
+							headers: response.headers,
+							code: AIError.OpenAIHttpError.parseEnvelope(tryParseJson(text), text).code,
+						},
+					);
+					const transient =
+						(response.status === 408 || response.status === 429 || response.status >= 500) &&
+						!isGatewayCredentialsExhausted(error);
+					if (!transient || attempt + 1 >= MAX_ATTEMPTS) throw error;
+					await Bun.sleep(backoffMs(attempt, response.headers));
+
+					attempt++;
+				})
+			).value;
 		}
 	}
 }
@@ -695,9 +740,9 @@ function applyCopilotIdentity(
 ): void {
 	const identity = resolveCopilotRequestIdentity(requestHeaders);
 	if (identity === undefined) return;
-	for (const name of Object.keys(headers)) {
+	each(Object.keys(headers), name => {
 		if (name.toLowerCase() === "copilot-integration-id") delete headers[name];
-	}
+	});
 	headers["Copilot-Integration-Id"] = identity;
 }
 

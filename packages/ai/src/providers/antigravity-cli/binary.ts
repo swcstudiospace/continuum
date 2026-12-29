@@ -3,6 +3,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { $env, formatBytes, getAntigravityCliDir, isEnoent, logger, withFileLock } from "@oh-my-pi/pi-utils";
 import type { FetchImpl } from "../../types";
+import { eachAsync, forAwait } from "@oh-my-pi/pi-continuum/unfold";
 
 const MANIFEST_BASE_URL = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests";
 const UPDATE_INTERVAL_MS = 24 * 60 * 60 * 1000;
@@ -143,13 +144,13 @@ async function install(directory: string, fetchImpl: FetchImpl): Promise<string>
 
 /** Remove installed releases other than `keep`; one still running (locked on Windows) waits for a later update. */
 async function pruneReleases(directory: string, keep: readonly string[]): Promise<void> {
-	for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
-		if (!entry.isDirectory() || keep.includes(entry.name)) continue;
-		if (!(await Bun.file(releasePath(directory, entry.name)).exists())) continue;
+	await eachAsync(await fs.readdir(directory, { withFileTypes: true }), async entry => {
+		if (!entry.isDirectory() || keep.includes(entry.name)) return;
+		if (!(await Bun.file(releasePath(directory, entry.name)).exists())) return;
 		await fs.rm(path.join(directory, entry.name), { recursive: true, force: true }).catch(error => {
 			logger.debug("Antigravity CLI kept an old release", { version: entry.name, error: String(error) });
 		});
-	}
+	});
 }
 
 /** Fetches and SHA-512-verifies a release, aborting when no bytes arrive for `DOWNLOAD_STALL_MS`. */
@@ -165,12 +166,12 @@ async function download(url: URL, sha512: string, fetchImpl: FetchImpl): Promise
 		total = Number(response.headers.get("content-length")) || 0;
 		const hasher = new Bun.CryptoHasher("sha512");
 		const chunks: Uint8Array[] = [];
-		for await (const chunk of response.body) {
+		await forAwait(response.body, async chunk => {
 			timer.refresh();
 			hasher.update(chunk);
 			chunks.push(chunk);
 			received += chunk.byteLength;
-		}
+		});
 		if (hasher.digest("hex") !== sha512.toLowerCase())
 			throw new Error("Antigravity CLI download failed its SHA-512 check");
 		return Bun.concatArrayBuffers(chunks, Infinity, true);

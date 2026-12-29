@@ -1,3 +1,5 @@
+import { emit, end } from "@oh-my-pi/pi-continuum/generate";
+import { emitLast, mapStream } from "@oh-my-pi/pi-utils/stream";
 import { cloneJsonTree, extractHttpStatusFromError } from "@oh-my-pi/pi-utils";
 import type { RawSseEvent } from "../types";
 import { sanitizeOpenAIResponsesAssistantHistoryItemsForReplay } from "../utils";
@@ -12,6 +14,7 @@ import type {
 import { buildResponsesDeltaInput, isOpenAIResponsesStalePreviousResponseError } from "./openai-shared";
 import { ResponsesWebSocketConnection, ResponsesWebSocketTransportError } from "./responses-websocket-connection";
 import type { OpenAICursorRole, OpenAIWireTransport } from "./openai-wire-prefix";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 const IDLE_REUSE_MS = 30_000;
 /** Consecutive definite anchor rejections before a logical session stops sending continuation anchors (matches HTTP). */
@@ -23,6 +26,17 @@ export interface ResponsesTransportScope {
 	url: string;
 	modelId: string;
 	sessionId?: string;
+}
+
+interface ResponsesSessionEventOptions {
+	signal: AbortSignal;
+	chain: boolean;
+	supportsImageDetailOriginal?: boolean;
+	onSseEvent?: (event: RawSseEvent) => void;
+	/** Reports whether a sent continuation anchor was accepted or definitely rejected as stale. */
+	onChainResult?: (accepted: boolean) => void;
+	/** Receives the input each frame actually sends: a chained frame sends only its delta. */
+	onSend?: (input: ResponseCreateParamsBase["input"]) => void;
 }
 
 /** Standard Responses protocol state; all networking belongs to the shared Codex-derived channel. */
@@ -62,16 +76,7 @@ export class StandardResponsesWebSocketSession {
 
 	async *events(
 		body: ResponseCreateParamsBase,
-		options: {
-			signal: AbortSignal;
-			chain: boolean;
-			supportsImageDetailOriginal?: boolean;
-			onSseEvent?: (event: RawSseEvent) => void;
-			/** Reports whether a sent continuation anchor was accepted or definitely rejected as stale. */
-			onChainResult?: (accepted: boolean) => void;
-			/** Receives the input each frame actually sends: a chained frame sends only its delta. */
-			onSend?: (input: ResponseCreateParamsBase["input"]) => void;
-		},
+		options: ResponsesSessionEventOptions,
 	): AsyncGenerator<ResponseStreamEvent> {
 		this.#completed = false;
 		const request: ResponseCreateParamsBase & Record<string, unknown> & { type: string } = {
@@ -85,25 +90,37 @@ export class StandardResponsesWebSocketSession {
 			options.chain && this.#lastResponseId
 				? buildResponsesDeltaInput(this.#lastRequest, this.#lastResponseItems, request)
 				: null;
-		let wireRequest =
+		const wireRequest =
 			delta !== null ? { ...request, previous_response_id: this.#lastResponseId, input: delta } : request;
-		let chained = delta !== null;
+		const chained = delta !== null;
 		this.#clearBaseline();
-		for (;;) {
-			let exchangeEnded = false;
-			let staleRetry = false;
-			let first = true;
-			const outputItems: ResponseOutputItem[] = [];
-			try {
-				const closedError = this.connection.closedError;
-				if (closedError) throw closedError;
-				options.onSend?.(wireRequest.input);
-				for await (const raw of this.connection.streamRequest(
-					{ send: wireRequest },
-					{},
-					options.signal,
-					options.onSseEvent,
-				)) {
+		if (!(yield* this.#exchange(request, wireRequest, chained, options))) return;
+		// A definite first-frame rejection permits one full exchange, not a reconnect or uncertain replay.
+		if (!this.connection.isOpen()) {
+			throw new ResponsesWebSocketTransportError("unavailable", "stream", "websocket connection is unavailable");
+		}
+		yield* this.#exchange(request, request, false, options);
+	}
+
+	/** One `response.create` exchange; returns whether a stale continuation anchor was rejected before any output. */
+	async *#exchange(
+		request: ResponseCreateParamsBase & Record<string, unknown> & { type: string },
+		wireRequest: ResponseCreateParamsBase & Record<string, unknown> & { type: string },
+		chained: boolean,
+		options: ResponsesSessionEventOptions,
+	): AsyncGenerator<ResponseStreamEvent, boolean> {
+		let exchangeEnded = false;
+		let staleRetry = false;
+		let first = true;
+		const outputItems: ResponseOutputItem[] = [];
+		try {
+			const closedError = this.connection.closedError;
+			if (closedError) throw closedError;
+			options.onSend?.(wireRequest.input);
+			const frames = this.connection.streamRequest({ send: wireRequest }, {}, options.signal, options.onSseEvent);
+			yield* mapStream<Record<string, unknown>, ResponseStreamEvent>(
+				frames,
+				raw => {
 					const event = raw as unknown as ResponseStreamEvent;
 					const anchorError = event.type === "response.failed" ? event.response.error : raw;
 					if (
@@ -117,7 +134,7 @@ export class StandardResponsesWebSocketSession {
 							exchangeEnded = true;
 							staleRetry = true;
 							options.onChainResult?.(false);
-							break;
+							return end();
 						}
 					}
 					if (first) {
@@ -157,27 +174,23 @@ export class StandardResponsesWebSocketSession {
 							}
 						}
 					}
-					yield event;
-					if (terminal) return;
-				}
-				if (!exchangeEnded) {
-					throw new ResponsesWebSocketTransportError(
-						"closed",
-						"before-terminal",
-						"websocket closed before response completion",
-					);
-				}
-			} finally {
-				if (!exchangeEnded) this.close();
-			}
-			if (!staleRetry) return;
-			// A definite first-frame rejection permits one full exchange, not a reconnect or uncertain replay.
-			if (!this.connection.isOpen()) {
-				throw new ResponsesWebSocketTransportError("unavailable", "stream", "websocket connection is unavailable");
-			}
-			chained = false;
-			wireRequest = request;
+					return terminal ? emitLast(event) : emit(event);
+				},
+				{
+					drained: () => {
+						if (exchangeEnded) return;
+						throw new ResponsesWebSocketTransportError(
+							"closed",
+							"before-terminal",
+							"websocket closed before response completion",
+						);
+					},
+				},
+			);
+		} finally {
+			if (!exchangeEnded) this.close();
 		}
+		return staleRetry;
 	}
 
 	close(): void {
@@ -423,15 +436,15 @@ export class OpenAIResponsesTransportSessions {
 	}
 
 	releaseSession(sessionId?: string): void {
-		for (const [key, entry] of this.#sessions) {
-			if (sessionId !== undefined && entry.sessionId !== sessionId) continue;
+		each(this.#sessions, ([key, entry]) => {
+			if (sessionId !== undefined && entry.sessionId !== sessionId) return;
 			clearTimeout(entry.connection?.timer);
 			entry.connection?.session.close();
 			this.#sessions.delete(key);
-		}
-		for (const entry of this.#active) {
+		});
+		each(this.#active, entry => {
 			if (sessionId === undefined || entry.sessionId === sessionId) entry.session.close();
-		}
+		});
 	}
 
 	close(): void {

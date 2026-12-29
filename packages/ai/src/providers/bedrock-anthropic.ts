@@ -1,6 +1,7 @@
 import { isRecord } from "@oh-my-pi/pi-utils";
 import { extractClaudeMetadataSessionId } from "./anthropic-identity";
 import { isBedrockRequestMetadataValue } from "./bedrock-request-metadata";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * Fit an Anthropic request body to Bedrock's Anthropic Messages API
@@ -14,9 +15,9 @@ export function fitBedrockAnthropicPayload<T>(payload: T): T {
 	if (!isRecord(payload)) return payload;
 	const body: Record<string, unknown> = payload;
 	if (Array.isArray(body.tools)) {
-		for (const tool of body.tools) {
+		each(body.tools, tool => {
 			if (isRecord(tool)) delete tool.strict;
-		}
+		});
 	}
 	if (body.metadata === undefined) return payload;
 	const userId = isRecord(body.metadata) ? body.metadata.user_id : undefined;

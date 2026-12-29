@@ -19,6 +19,7 @@ import { deterministicUuid } from "../../utils/deterministic-id";
 import { readBoundedRequestBody } from "../../utils/request-body";
 import { type AuthGatewayRouteOptions, gatewayRequestLogFields, resolveGatewayProviderKey } from "../dispatch";
 import { json, mirrorRequestAbort } from "../http";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Allow ranking a cold start; the access check only needs Cloud itself. */
 const RANK_TIMEOUT_MS = 120_000;
@@ -118,9 +119,9 @@ export async function handleSpotlight(
 	}
 
 	const headers = new Headers({ "cache-control": "no-store", "x-request-id": requestId });
-	for (const name of RELAYED_HEADERS) {
+	each(RELAYED_HEADERS, name => {
 		const value = upstream.headers.get(name);
 		if (value !== null) headers.set(name, value);
-	}
+	});
 	return new Response(upstream.body, { status: upstream.status, headers });
 }

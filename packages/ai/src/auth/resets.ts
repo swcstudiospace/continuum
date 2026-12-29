@@ -22,6 +22,7 @@ import type {
 } from "./types";
 import type { UsageService } from "./usage";
 import type { SpentReset, UsageCache } from "./usage-cache";
+import { each, eachAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Dependencies for listing and redeeming stored-account reset credits. */
 export interface ResetCreditsDeps {
@@ -141,10 +142,10 @@ export class ResetCredits implements ResetsApi {
 		if (provider !== "anthropic") return Promise.all(accounts.map(loadAccount));
 		const results: ResetCreditAccountStatus[] = [];
 		accounts.sort((left, right) => Number(right.active) - Number(left.active));
-		for (const account of accounts) {
+		await eachAsync(accounts, async account => {
 			options?.signal?.throwIfAborted();
 			results.push(await loadAccount(account));
-		}
+		});
 		return results;
 	}
 
@@ -385,7 +386,8 @@ export class ResetCredits implements ResetsApi {
 				cleared: result.cleared,
 				spentAt,
 			});
-			if (access.credentialId !== undefined) {
+			const credentialId = access.credentialId;
+			if (credentialId !== undefined) {
 				if (provider === "anthropic") {
 					// Partial resets must leave blocks for uncovered weekly/model limits intact.
 					const cleared = result.cleared ?? [];
@@ -400,7 +402,7 @@ export class ResetCredits implements ResetsApi {
 						if (scopes.includes(undefined)) {
 							// A legacy global block may be the only stored evidence of a
 							// tier wall. Preserve that independent wall before lifting it.
-							for (const limit of report.limits) {
+							each(report.limits, limit => {
 								const tier = limit.scope.tier;
 								const reset = limit.window?.resetsAt;
 								if (
@@ -411,26 +413,26 @@ export class ResetCredits implements ResetsApi {
 									!Number.isFinite(reset) ||
 									reset <= Date.now()
 								)
-									continue;
+									return;
 								this.#deps.blocks.upsert({
-									credentialId: access.credentialId,
+									credentialId,
 									providerKey: providerTypeKey(provider, "oauth"),
 									blockScope: `tier:${tier}`,
 									blockedUntilMs: reset,
 								});
-							}
+							});
 						}
-						for (const scope of scopes) {
+						each(scopes, scope => {
 							this.#deps.blocks.clearScope(
 								provider,
-								access.credentialId,
+								access.credentialId!,
 								providerTypeKey(provider, "oauth"),
 								scope,
 							);
-						}
+						});
 					}
 				} else {
-					this.#deps.blocks.clearAll(provider, access.credentialId);
+					this.#deps.blocks.clearAll(provider, credentialId);
 				}
 			}
 		}

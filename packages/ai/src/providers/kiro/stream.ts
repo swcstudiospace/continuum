@@ -1,3 +1,5 @@
+import { emit } from "@oh-my-pi/pi-continuum/generate";
+import { mapStream } from "@oh-my-pi/pi-utils/stream";
 import { calculateCost } from "@oh-my-pi/pi-catalog/models";
 import { decodeKiroCredential, kiroRuntimeBaseUrl } from "@oh-my-pi/pi-catalog/wire/kiro";
 import { kiroCliServiceHeaders } from "@oh-my-pi/pi-catalog/wire/kiro-cli";
@@ -27,6 +29,7 @@ import { notifyProviderRetry, waitForRetry } from "../../utils/retry-wait";
 import { applyFinalizeResult } from "../assistant-stream";
 import { decodeEventStream, type EventStreamMessage } from "../aws-eventstream";
 import { transformKiroRequest } from "./transform";
+import { each, forAwait, returning, unfoldAsync } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface KiroOptions extends SimpleStreamOptions {
 	/** A raw `ksk_…` key or the `encodeKiroCredential` string auth resolves for Kiro. */
@@ -146,16 +149,16 @@ interface KiroEvent {
 	payload: Record<string, unknown>;
 }
 
-async function* kiroEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<KiroEvent> {
-	for await (const frame of decodeEventStream(body)) {
+function kiroEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<KiroEvent> {
+	return mapStream(decodeEventStream(body), frame => {
 		const messageType = frame.headers[":message-type"];
 		if (messageType === "exception" || messageType === "error") throw frameError(frame);
 		const type = frame.headers[":event-type"];
-		if (messageType !== "event" || !type || HANDLED_EVENTS[type] !== true) continue;
+		if (messageType !== "event" || !type || HANDLED_EVENTS[type] !== true) return undefined;
 		const payload = parsePayload(frame.payload);
 		if (!payload) throw responseError(`Kiro sent a malformed ${type} payload`, "envelope");
-		yield { type, payload };
-	}
+		return emit<KiroEvent>({ type, payload });
+	});
 }
 
 function isProgressEvent({ type, payload }: KiroEvent): boolean {
@@ -329,13 +332,15 @@ class KiroAttempt {
 		this.#closeThinking();
 		this.#closeText();
 		const dropped: number[] = [];
-		for (const tool of this.#tools.values()) {
-			if (tool.done) continue;
+		each(this.#tools.values(), tool => {
+			if (tool.done) return;
 			if (dropUnfinishedTools) dropped.push(tool.index);
 			else this.#finishTool(tool);
-		}
+		});
 		// Splice from the end so earlier indices stay valid.
-		for (const index of dropped.reverse()) this.output.content.splice(index, 1);
+		each(dropped.reverse(), index => {
+			this.output.content.splice(index, 1);
+		});
 	}
 
 	/**
@@ -404,130 +409,148 @@ export function streamKiro(model: Model, context: Context, options: KiroOptions 
 			const body = JSON.stringify(payload);
 			const idleTimeoutMs = options.streamIdleTimeoutMs ?? getStreamIdleTimeoutMs();
 			const firstEventTimeoutMs = options.streamFirstEventTimeoutMs ?? getStreamFirstEventTimeoutMs(idleTimeoutMs);
-			for (let attemptNumber = 1; ; attemptNumber++) {
-				attempt = new KiroAttempt(model, stream, timestamp);
-				const watchdog = armPreResponseTimeout(options.signal, firstEventTimeoutMs);
-				// Aborted by the watchdogs and before a retry: the frame decoder holds the
-				// body's reader lock while a read is pending, so only aborting the fetch
-				// releases a stalled connection.
-				const transport = new AbortController();
-				try {
-					const headers = new Headers(model.headers);
-					for (const [key, value] of Object.entries({
-						...options.headers,
-						...kiroCliServiceHeaders("GenerateAssistantResponse", credential.token, {
-							attempt: attemptNumber,
-							maxAttempts: MAX_ATTEMPTS,
-						}),
-					})) {
-						headers.set(key, value);
-					}
-					const response = await (options.fetch ?? globalThis.fetch)(url, {
-						method: "POST",
-						headers,
-						body,
-						signal: watchdog.signal ? AbortSignal.any([watchdog.signal, transport.signal]) : transport.signal,
-					});
-					// On success the idle iterator owns the deadline; an error body read keeps the watchdog.
-					if (response.ok) watchdog.clear();
-					const requestId = response.headers.get("x-amzn-requestid") ?? response.headers.get("x-amz-request-id");
-					await notifyProviderResponse(options, response, model, requestId);
-					if (!response.ok) throw await httpError(response, watchdog.signal);
-					if (!response.body) throw responseError("Kiro response has no body", "empty-body");
-					attempt.output.responseId = requestId ?? undefined;
-					const events = iterateWithIdleTimeout(kiroEvents(response.body), {
-						idleTimeoutMs,
-						firstItemTimeoutMs: firstEventTimeoutMs,
-						errorMessage: IDLE_TIMEOUT_ERROR,
-						firstItemErrorMessage: FIRST_EVENT_TIMEOUT_ERROR,
-						onIdle: () => transport.abort(new AIError.StreamTimeoutError(IDLE_TIMEOUT_ERROR)),
-						onFirstItemTimeout: () => transport.abort(new AIError.StreamTimeoutError(FIRST_EVENT_TIMEOUT_ERROR)),
-						abortSignal: options.signal,
-						isProgressItem: event => isProgressEvent(event as KiroEvent),
-					});
-					for await (const { type, payload: event } of events) {
-						switch (type) {
-							case "initial-response":
-							case "metadataEvent":
-								// The runtime reports stopReason, classifier details, and token usage here.
-								attempt.output.responseId = kiroString(event.requestId) ?? attempt.output.responseId;
-								attempt.stopReason = kiroString(event.stopReason) ?? attempt.stopReason;
-								if (isRecord(event.stopDetails) && isRecord(event.stopDetails.refusal)) {
-									attempt.refusal = event.stopDetails.refusal;
+			{
+				let attemptNumber = 1;
+				return (
+					await unfoldAsync(async () => {
+						attempt = new KiroAttempt(model, stream, timestamp);
+						const watchdog = armPreResponseTimeout(options.signal, firstEventTimeoutMs);
+						// Aborted by the watchdogs and before a retry: the frame decoder holds the
+						// body's reader lock while a read is pending, so only aborting the fetch
+						// releases a stalled connection.
+						const transport = new AbortController();
+						try {
+							const headers = new Headers(model.headers);
+							each(
+								Object.entries({
+									...options.headers,
+									...kiroCliServiceHeaders("GenerateAssistantResponse", credential.token, {
+										attempt: attemptNumber,
+										maxAttempts: MAX_ATTEMPTS,
+									}),
+								}),
+								([key, value]) => {
+									headers.set(key, value);
+								},
+							);
+							const response = await (options.fetch ?? globalThis.fetch)(url, {
+								method: "POST",
+								headers,
+								body,
+								signal: watchdog.signal
+									? AbortSignal.any([watchdog.signal, transport.signal])
+									: transport.signal,
+							});
+							// On success the idle iterator owns the deadline; an error body read keeps the watchdog.
+							if (response.ok) watchdog.clear();
+							const requestId =
+								response.headers.get("x-amzn-requestid") ?? response.headers.get("x-amz-request-id");
+							await notifyProviderResponse(options, response, model, requestId);
+							if (!response.ok) throw await httpError(response, watchdog.signal);
+							if (!response.body) throw responseError("Kiro response has no body", "empty-body");
+							attempt.output.responseId = requestId ?? undefined;
+							const events = iterateWithIdleTimeout(kiroEvents(response.body), {
+								idleTimeoutMs,
+								firstItemTimeoutMs: firstEventTimeoutMs,
+								errorMessage: IDLE_TIMEOUT_ERROR,
+								firstItemErrorMessage: FIRST_EVENT_TIMEOUT_ERROR,
+								onIdle: () => transport.abort(new AIError.StreamTimeoutError(IDLE_TIMEOUT_ERROR)),
+								onFirstItemTimeout: () =>
+									transport.abort(new AIError.StreamTimeoutError(FIRST_EVENT_TIMEOUT_ERROR)),
+								abortSignal: options.signal,
+								isProgressItem: event => isProgressEvent(event as KiroEvent),
+							});
+							await forAwait(events, async ({ type, payload: event }) => {
+								switch (type) {
+									case "initial-response":
+									case "metadataEvent":
+										// The runtime reports stopReason, classifier details, and token usage here.
+										attempt.output.responseId = kiroString(event.requestId) ?? attempt.output.responseId;
+										attempt.stopReason = kiroString(event.stopReason) ?? attempt.stopReason;
+										if (isRecord(event.stopDetails) && isRecord(event.stopDetails.refusal)) {
+											attempt.refusal = event.stopDetails.refusal;
+										}
+										if (isRecord(event.tokenUsage)) attempt.tokenUsage = event.tokenUsage;
+										break;
+									case "reasoningContentEvent":
+										attempt.thinking(kiroString(event.text) ?? "", kiroString(event.signature));
+										break;
+									case "assistantResponseEvent":
+										if (typeof event.content !== "string") {
+											throw responseError("Kiro assistant event has no content", "envelope");
+										}
+										attempt.text(event.content);
+										break;
+									case "toolUseEvent":
+										attempt.tool(event);
+										break;
+									case "contextUsageEvent": {
+										const percentage = event.contextUsagePercentage;
+										if (typeof percentage === "number" && percentage >= 0 && percentage <= 100) {
+											attempt.contextUsagePercentage = percentage;
+										}
+										break;
+									}
+									case "meteringEvent":
+										attempt.metered = true;
+										if (event.unit === "credit" && typeof event.usage === "number" && event.usage >= 0) {
+											attempt.credits = (attempt.credits ?? 0) + event.usage;
+										}
+										break;
 								}
-								if (isRecord(event.tokenUsage)) attempt.tokenUsage = event.tokenUsage;
-								break;
-							case "reasoningContentEvent":
-								attempt.thinking(kiroString(event.text) ?? "", kiroString(event.signature));
-								break;
-							case "assistantResponseEvent":
-								if (typeof event.content !== "string") {
-									throw responseError("Kiro assistant event has no content", "envelope");
-								}
-								attempt.text(event.content);
-								break;
-							case "toolUseEvent":
-								attempt.tool(event);
-								break;
-							case "contextUsageEvent": {
-								const percentage = event.contextUsagePercentage;
-								if (typeof percentage === "number" && percentage >= 0 && percentage <= 100) {
-									attempt.contextUsagePercentage = percentage;
-								}
-								break;
+							});
+						} catch (error) {
+							transport.abort();
+							if (!shouldRetry(attempt, attemptNumber, error)) throw error;
+							notifyProviderRetry(options, model, {
+								attempt: attemptNumber,
+								maxAttempts: MAX_ATTEMPTS,
+								reason: error instanceof Error ? error.message : String(error),
+								delayMs: RETRY_DELAY_MS,
+							});
+							await waitForRetry(options.providerRetryWait, RETRY_DELAY_MS, options.signal);
+							{
+								attemptNumber++;
+								return;
 							}
-							case "meteringEvent":
-								attempt.metered = true;
-								if (event.unit === "credit" && typeof event.usage === "number" && event.usage >= 0) {
-									attempt.credits = (attempt.credits ?? 0) + event.usage;
-								}
-								break;
+						} finally {
+							watchdog.clear();
 						}
-					}
-				} catch (error) {
-					transport.abort();
-					if (!shouldRetry(attempt, attemptNumber, error)) throw error;
-					notifyProviderRetry(options, model, {
-						attempt: attemptNumber,
-						maxAttempts: MAX_ATTEMPTS,
-						reason: error instanceof Error ? error.message : String(error),
-						delayMs: RETRY_DELAY_MS,
-					});
-					await waitForRetry(options.providerRetryWait, RETRY_DELAY_MS, options.signal);
-					continue;
-				} finally {
-					watchdog.clear();
-				}
 
-				const contentFiltered = attempt.stopReason === "CONTENT_FILTERED" || attempt.refusal !== undefined;
-				const truncated = attempt.stopReason === "MAX_TOKENS" || attempt.stopReason === "LENGTH";
-				attempt.finish(contentFiltered || truncated);
-				attempt.finalizeUsage(model);
-				if (contentFiltered) {
-					const category = kiroString(attempt.refusal?.category);
-					const explanation = kiroString(attempt.refusal?.explanation);
-					attempt.output.stopDetails = {
-						type: "refusal",
-						category: category ?? null,
-						explanation: explanation ?? null,
-					};
-					const label = category ? `Refusal (${category})` : "Refusal";
-					throw responseError(`${label}: ${explanation ?? "content was filtered by Kiro"}`, "content-blocked");
-				}
-				if (!attempt.visible) {
-					throw responseError("Kiro stream ended without visible output", "incomplete-stream");
-				}
-				if (!hasVisibleAssistantContent(attempt.output) && options.acceptEmptyResponse !== true) {
-					throw responseError("Kiro stream ended with reasoning but without final output", "empty-output");
-				}
-				// Truncation wins over an emitted tool call: its arguments may be cut off.
-				const stopReason = truncated ? "length" : attempt.emittedTools > 0 ? "toolUse" : "stop";
-				attempt.output.stopReason = stopReason;
-				attempt.output.duration = performance.now() - startTime;
-				if (attempt.firstOutputTime !== undefined) attempt.output.ttft = attempt.firstOutputTime - startTime;
-				stream.push({ type: "done", reason: stopReason, message: attempt.output });
-				stream.end();
-				return;
+						const contentFiltered = attempt.stopReason === "CONTENT_FILTERED" || attempt.refusal !== undefined;
+						const truncated = attempt.stopReason === "MAX_TOKENS" || attempt.stopReason === "LENGTH";
+						attempt.finish(contentFiltered || truncated);
+						attempt.finalizeUsage(model);
+						if (contentFiltered) {
+							const category = kiroString(attempt.refusal?.category);
+							const explanation = kiroString(attempt.refusal?.explanation);
+							attempt.output.stopDetails = {
+								type: "refusal",
+								category: category ?? null,
+								explanation: explanation ?? null,
+							};
+							const label = category ? `Refusal (${category})` : "Refusal";
+							throw responseError(
+								`${label}: ${explanation ?? "content was filtered by Kiro"}`,
+								"content-blocked",
+							);
+						}
+						if (!attempt.visible) {
+							throw responseError("Kiro stream ended without visible output", "incomplete-stream");
+						}
+						if (!hasVisibleAssistantContent(attempt.output) && options.acceptEmptyResponse !== true) {
+							throw responseError("Kiro stream ended with reasoning but without final output", "empty-output");
+						}
+						// Truncation wins over an emitted tool call: its arguments may be cut off.
+						const stopReason = truncated ? "length" : attempt.emittedTools > 0 ? "toolUse" : "stop";
+						attempt.output.stopReason = stopReason;
+						attempt.output.duration = performance.now() - startTime;
+						if (attempt.firstOutputTime !== undefined) attempt.output.ttft = attempt.firstOutputTime - startTime;
+						stream.push({ type: "done", reason: stopReason, message: attempt.output });
+						stream.end();
+						return returning(undefined);
+					})
+				).value;
 			}
 		} catch (error) {
 			const result = await AIError.finalize(error, {

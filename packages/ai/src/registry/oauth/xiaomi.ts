@@ -15,6 +15,7 @@ import { toError } from "@oh-my-pi/pi-utils";
 import * as AIError from "../../error";
 import type { FetchImpl } from "../../types";
 import type { OAuthController } from "./types";
+import { firstAsync, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const PROVIDER_ID = "xiaomi";
 const PROVIDER_NAME = "Xiaomi MiMo";
@@ -67,61 +68,64 @@ async function validateXiaomiApiKey(apiKey: string, signal?: AbortSignal, fetchO
 
 	let lastError: Error | null = null;
 
-	for (const ep of endpoints) {
-		// Fresh timeout per endpoint so SGP→AMS fallback works after a regional
-		// timeout: a shared AbortSignal.timeout would stay aborted and instantly
-		// abort the AMS fetch.
-		const timeoutSignal = AbortSignal.timeout(VALIDATION_TIMEOUT_MS);
-		const requestSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
-		let response: Response;
-		try {
-			response = await fetchImpl(`${ep.baseUrl}/chat/completions`, {
-				method: "POST",
-				headers: {
-					"Content-Type": "application/json",
-					Authorization: `Bearer ${apiKey}`,
-				},
-				body: JSON.stringify({
-					model: ep.model,
-					max_tokens: 1,
-					messages: [{ role: "user", content: "ping" }],
-				}),
-				signal: requestSignal,
-			});
-		} catch (e) {
-			// Only re-throw AbortError when the caller explicitly cancelled.
-			// Timeout aborts (from AbortSignal.timeout) should fall through to
-			// the next endpoint so SGP→AMS fallback works during regional outages.
-			if (e instanceof DOMException && e.name === "AbortError" && signal?.aborted) {
-				throw e;
+	{
+		const walked = await firstAsync(endpoints, async ep => {
+			// Fresh timeout per endpoint so SGP→AMS fallback works after a regional
+			// timeout: a shared AbortSignal.timeout would stay aborted and instantly
+			// abort the AMS fetch.
+			const timeoutSignal = AbortSignal.timeout(VALIDATION_TIMEOUT_MS);
+			const requestSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+			let response: Response;
+			try {
+				response = await fetchImpl(`${ep.baseUrl}/chat/completions`, {
+					method: "POST",
+					headers: {
+						"Content-Type": "application/json",
+						Authorization: `Bearer ${apiKey}`,
+					},
+					body: JSON.stringify({
+						model: ep.model,
+						max_tokens: 1,
+						messages: [{ role: "user", content: "ping" }],
+					}),
+					signal: requestSignal,
+				});
+			} catch (e) {
+				// Only re-throw AbortError when the caller explicitly cancelled.
+				// Timeout aborts (from AbortSignal.timeout) should fall through to
+				// the next endpoint so SGP→AMS fallback works during regional outages.
+				if (e instanceof DOMException && e.name === "AbortError" && signal?.aborted) {
+					throw e;
+				}
+				lastError = toError(e);
+				return;
 			}
-			lastError = toError(e);
-			continue;
-		}
 
-		if (response.ok) {
-			return;
-		}
+			if (response.ok) {
+				return returning(undefined);
+			}
 
-		let details = "";
-		try {
-			details = (await response.text()).trim();
-		} catch {
-			// ignore body read errors, status is enough
-		}
-		const error = new AIError.OAuthError(
-			details
-				? `${PROVIDER_NAME} API key validation failed (${response.status}): ${details}`
-				: `${PROVIDER_NAME} API key validation failed (${response.status})`,
-			{ kind: "validation", provider: PROVIDER_ID, status: response.status },
-		);
-		// 401 means this endpoint didn't accept the key; try the next one. Any other
-		// status means the endpoint accepted the key but the probe failed, so surface
-		// it instead of letting later regions replace it with their 401.
-		if (response.status !== 401) {
-			throw error;
-		}
-		lastError = error;
+			let details = "";
+			try {
+				details = (await response.text()).trim();
+			} catch {
+				// ignore body read errors, status is enough
+			}
+			const error = new AIError.OAuthError(
+				details
+					? `${PROVIDER_NAME} API key validation failed (${response.status}): ${details}`
+					: `${PROVIDER_NAME} API key validation failed (${response.status})`,
+				{ kind: "validation", provider: PROVIDER_ID, status: response.status },
+			);
+			// 401 means this endpoint didn't accept the key; try the next one. Any other
+			// status means the endpoint accepted the key but the probe failed, so surface
+			// it instead of letting later regions replace it with their 401.
+			if (response.status !== 401) {
+				throw error;
+			}
+			lastError = error;
+		});
+		if (walked) return walked.value;
 	}
 	throw (
 		lastError ??

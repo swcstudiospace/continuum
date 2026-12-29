@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import { $env, $flag } from "@oh-my-pi/pi-utils";
 import { awsSharedFilePaths, hasConfiguredAwsProfile } from "../utils/aws-profile";
 import { AUTHENTICATED_SENTINEL } from "./types";
+import { BREAK, first } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface AwsBedrockProviderOptions extends Readonly<Record<string, unknown>> {
 	/** AWS region used in the service endpoint and SigV4 credential scope. */
@@ -29,17 +30,17 @@ function isEc2Host(): boolean {
 		["/sys/devices/virtual/dmi/id/bios_vendor", v => v.includes("amazon ec2")],
 	];
 	cachedEc2Host = false;
-	for (const [candidate, matches] of checks) {
+	first(checks, ([candidate, matches]) => {
 		try {
 			const value = fs.readFileSync(candidate, "utf8").trim().toLowerCase();
 			if (matches(value)) {
 				cachedEc2Host = true;
-				break;
+				return BREAK;
 			}
 		} catch {
 			// Missing/unreadable DMI metadata means this probe is inconclusive.
 		}
-	}
+	});
 	return cachedEc2Host;
 }
 

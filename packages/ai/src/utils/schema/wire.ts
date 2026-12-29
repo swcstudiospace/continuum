@@ -11,6 +11,16 @@ import { isRecord, structuredCloneJSON } from "@oh-my-pi/pi-utils";
 import type { Tool, TSchema } from "../../types";
 import { upgradeJsonSchemaTo202012 } from "./draft";
 import { stamp } from "./stamps";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /**
  * True when `value` is a live ArkType schema instance.
@@ -94,10 +104,14 @@ function arkJsonAstToWire(value: unknown): unknown {
 			if (isRequired) required.push(key.name);
 		};
 		if (Array.isArray(value.required)) {
-			for (const entry of value.required) addEntry(entry, true);
+			each(value.required, entry => {
+				addEntry(entry, true);
+			});
 		}
 		if (Array.isArray(value.optional)) {
-			for (const entry of value.optional) addEntry(entry, false);
+			each(value.optional, entry => {
+				addEntry(entry, false);
+			});
 		}
 		const schema: Record<string, unknown> = { type: "object", properties };
 		if (required.length > 0) schema.required = required;
@@ -145,8 +159,11 @@ const SCHEMA_DEFINING_SIBLING_KEYS = new Set([
 ]);
 
 function hasSchemaDefiningSibling(schema: Record<string, unknown>): boolean {
-	for (const key in schema) {
-		if (key !== "anyOf" && SCHEMA_DEFINING_SIBLING_KEYS.has(key)) return true;
+	{
+		const walked = first(forInKeys(schema), (key): Returned<boolean> | undefined => {
+			if (key !== "anyOf" && SCHEMA_DEFINING_SIBLING_KEYS.has(key)) return returning(true);
+		});
+		if (walked) return walked.value;
 	}
 	return false;
 }
@@ -159,10 +176,10 @@ function isScalarVariant(schema: Record<string, unknown>): schema is Record<stri
 	return typeof schema.type === "string" && NULLABLE_SCALAR_TYPES.has(schema.type);
 }
 function copyNullableScalarConstraints(schema: Record<string, unknown>, scalarVariant: Record<string, unknown>): void {
-	for (const key in scalarVariant) {
-		if (key === "type" || key === "enum" || key === "const" || Object.hasOwn(schema, key)) continue;
+	each(forInKeys(scalarVariant), key => {
+		if (key === "type" || key === "enum" || key === "const" || Object.hasOwn(schema, key)) return;
 		schema[key] = scalarVariant[key];
-	}
+	});
 
 	if (Object.hasOwn(scalarVariant, "const")) {
 		schema.enum = [scalarVariant.const, null];
@@ -183,16 +200,19 @@ function rewriteNullableScalarAnyOf(schema: Record<string, unknown>): void {
 	let scalarVariant: Record<string, unknown> | undefined;
 	let scalarType: string | undefined;
 	let sawNull = false;
-	for (const variant of variants) {
-		if (!isRecord(variant)) return;
-		if (isNullVariant(variant)) {
-			if (sawNull) return;
-			sawNull = true;
-			continue;
-		}
-		if (!isScalarVariant(variant) || scalarVariant) return;
-		scalarVariant = variant;
-		scalarType = variant.type;
+	{
+		const walked1 = first(variants, variant => {
+			if (!isRecord(variant)) return returning(undefined);
+			if (isNullVariant(variant)) {
+				if (sawNull) return returning(undefined);
+				sawNull = true;
+				return;
+			}
+			if (!isScalarVariant(variant) || scalarVariant) return returning(undefined);
+			scalarVariant = variant;
+			scalarType = variant.type;
+		});
+		if (walked1) return walked1.value;
 	}
 	if (!sawNull || !scalarVariant || !scalarType) return;
 
@@ -206,10 +226,13 @@ function isExclusiveRequiredBranch(branch: unknown): boolean {
 	if (Object.hasOwn(branch, "type")) return false;
 	if (!Array.isArray(branch.required) || branch.required.length === 0) return false;
 	if (!branch.required.every(name => typeof name === "string" && name.length > 0)) return false;
-	for (const key in branch) {
-		if (!Object.hasOwn(branch, key)) continue;
-		if (key === "required" || key === "description" || key === "title") continue;
-		return false;
+	{
+		const walked2 = first(forInKeys(branch), (key): Returned<boolean> | undefined => {
+			if (!Object.hasOwn(branch, key)) return;
+			if (key === "required" || key === "description" || key === "title") return;
+			return returning(false);
+		});
+		if (walked2) return walked2.value;
 	}
 	return true;
 }
@@ -254,7 +277,9 @@ const SCHEMA_ARRAY_KEYS = ["anyOf", "oneOf", "allOf", "prefixItems"] as const;
 
 function normalizeArkPropertyComments(node: unknown): void {
 	if (Array.isArray(node)) {
-		for (const child of node) normalizeArkPropertyComments(child);
+		each(node, child => {
+			normalizeArkPropertyComments(child);
+		});
 		return;
 	}
 	if (!isRecord(node)) return;
@@ -266,7 +291,7 @@ function normalizeArkPropertyComments(node: unknown): void {
 		if (required) {
 			obj.required = required.map(key => (typeof key === "string" ? parseArkObjectKey(key).name : key));
 		}
-		for (const key of Object.keys(properties)) {
+		each(Object.keys(properties), key => {
 			const parsed = parseArkObjectKey(key);
 			const targetKey = parsed.name;
 			let propertySchema = properties[key];
@@ -276,25 +301,29 @@ function normalizeArkPropertyComments(node: unknown): void {
 				properties[targetKey] = propertySchema;
 			}
 			normalizeArkPropertyComments(propertySchema);
-		}
+		});
 	}
 
-	for (const key of SCHEMA_VALUE_KEYS) {
+	each(SCHEMA_VALUE_KEYS, key => {
 		if (Object.hasOwn(obj, key)) normalizeArkPropertyComments(obj[key]);
-	}
-	for (const mapKey of SCHEMA_MAP_KEYS) {
-		if (mapKey === "properties") continue;
+	});
+	each(SCHEMA_MAP_KEYS, mapKey => {
+		if (mapKey === "properties") return;
 		const map = obj[mapKey];
 		if (isRecord(map)) {
-			for (const key in map) normalizeArkPropertyComments(map[key]);
+			each(forInKeys(map), key => {
+				normalizeArkPropertyComments(map[key]);
+			});
 		}
-	}
-	for (const arrayKey of SCHEMA_ARRAY_KEYS) {
+	});
+	each(SCHEMA_ARRAY_KEYS, arrayKey => {
 		const array = obj[arrayKey];
 		if (Array.isArray(array)) {
-			for (const child of array) normalizeArkPropertyComments(child);
+			each(array, child => {
+				normalizeArkPropertyComments(child);
+			});
 		}
-	}
+	});
 }
 
 /** True when `val` is a plain empty object `{}`. */
@@ -311,23 +340,26 @@ function isEmptyObject(val: unknown): val is Record<string, never> {
 function homogeneousEnumScalarType(values: readonly unknown[]): string | undefined {
 	if (values.length === 0) return undefined;
 	let inferred: string | undefined;
-	for (const value of values) {
-		let scalar: string | undefined;
-		switch (typeof value) {
-			case "string":
-				scalar = "string";
-				break;
-			case "boolean":
-				scalar = "boolean";
-				break;
-			case "number":
-				scalar = "number";
-				break;
-			default:
-				return undefined; // null / object / array — not a single scalar type
-		}
-		if (inferred === undefined) inferred = scalar;
-		else if (inferred !== scalar) return undefined; // mixed primitives
+	{
+		const walked3 = first(values, (value): Returned<string | undefined> | undefined => {
+			let scalar: string | undefined;
+			switch (typeof value) {
+				case "string":
+					scalar = "string";
+					break;
+				case "boolean":
+					scalar = "boolean";
+					break;
+				case "number":
+					scalar = "number";
+					break;
+				default:
+					return returning(undefined); // null / object / array — not a single scalar type
+			}
+			if (inferred === undefined) inferred = scalar;
+			else if (inferred !== scalar) return returning(undefined); // mixed primitives
+		});
+		if (walked3) return walked3.value;
 	}
 	return inferred;
 }
@@ -377,18 +409,24 @@ function collapseConstUnionAnyOf(obj: Record<string, unknown>): void {
 	const values: unknown[] = [];
 	let branchDescription: string | undefined;
 	let describedCount = 0;
-	for (const variant of variants) {
-		if (!isRecord(variant) || !Object.hasOwn(variant, "const")) return;
-		for (const key in variant) {
-			if (key !== "const" && key !== "description") return; // extra constraints — not a bare const
-		}
-		const desc = variant.description;
-		if (typeof desc === "string") {
-			if (describedCount === 0) branchDescription = desc;
-			else if (desc !== branchDescription) return; // distinct per-variant descriptions — preserve them
-			describedCount++;
-		}
-		values.push(variant.const);
+	{
+		const walked5 = first(variants, variant => {
+			if (!isRecord(variant) || !Object.hasOwn(variant, "const")) return returning(undefined);
+			{
+				const walked4 = first(forInKeys(variant), key => {
+					if (key !== "const" && key !== "description") return returning(undefined); // extra constraints — not a bare const
+				});
+				if (walked4) return walked4;
+			}
+			const desc = variant.description;
+			if (typeof desc === "string") {
+				if (describedCount === 0) branchDescription = desc;
+				else if (desc !== branchDescription) return returning(undefined); // distinct per-variant descriptions — preserve them
+				describedCount++;
+			}
+			values.push(variant.const);
+		});
+		if (walked5) return walked5.value;
 	}
 	if (describedCount !== 0 && describedCount !== variants.length) return; // mixed described/undescribed
 	// A shared branch description that disagrees with the union root's own
@@ -415,7 +453,9 @@ function collapseConstUnionAnyOf(obj: Record<string, unknown>): void {
 
 function walk(node: unknown): void {
 	if (Array.isArray(node)) {
-		for (const child of node) walk(child);
+		each(node, child => {
+			walk(child);
+		});
 		return;
 	}
 	if (!node || typeof node !== "object") return;
@@ -423,7 +463,9 @@ function walk(node: unknown): void {
 	rewriteNullableScalarAnyOf(obj);
 	inferBareEnumScalarType(obj);
 	collapseConstUnionAnyOf(obj);
-	for (const k in obj) walk(obj[k]);
+	each(forInKeys(obj), k => {
+		walk(obj[k]);
+	});
 }
 
 /**
@@ -436,35 +478,45 @@ function walk(node: unknown): void {
  */
 export function normalizeEmptySchemas(node: unknown): void {
 	if (Array.isArray(node)) {
-		for (const child of node) normalizeEmptySchemas(child);
+		each(node, child => {
+			normalizeEmptySchemas(child);
+		});
 		return;
 	}
 	if (!node || typeof node !== "object") return;
 	const obj = node as Record<string, unknown>;
 
-	for (const key of SCHEMA_VALUE_KEYS) {
-		if (!Object.hasOwn(obj, key)) continue;
+	each(SCHEMA_VALUE_KEYS, key => {
+		if (!Object.hasOwn(obj, key)) return;
 		if (isEmptyObject(obj[key])) obj[key] = true;
 		else normalizeEmptySchemas(obj[key]);
-	}
+	});
 	// Recurse only through schema positions: map entries are property names, not keywords,
 	// so a property literally named `properties` must not have its own map rewritten.
-	for (const mapKey of SCHEMA_MAP_KEYS) {
+	each(SCHEMA_MAP_KEYS, mapKey => {
 		const map = obj[mapKey];
-		if (!isRecord(map)) continue;
-		for (const k in map) {
+		if (!isRecord(map)) return;
+		each(forInKeys(map), k => {
 			if (isEmptyObject(map[k])) map[k] = true;
 			else normalizeEmptySchemas(map[k]);
-		}
-	}
-	for (const arrKey of SCHEMA_ARRAY_KEYS) {
+		});
+	});
+	each(SCHEMA_ARRAY_KEYS, arrKey => {
 		const arr = obj[arrKey];
-		if (!Array.isArray(arr)) continue;
-		for (let i = 0; i < arr.length; i++) {
-			if (isEmptyObject(arr[i])) arr[i] = true;
-			else normalizeEmptySchemas(arr[i]);
+		if (!Array.isArray(arr)) return;
+		{
+			let i = 0;
+			const spin = (budget: number): Break | undefined => {
+				if (!(i < arr.length)) return BREAK;
+				if (isEmptyObject(arr[i])) arr[i] = true;
+				else normalizeEmptySchemas(arr[i]);
+
+				i++;
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
-	}
+	});
 }
 
 /**
@@ -477,7 +529,9 @@ export function normalizeEmptySchemas(node: unknown): void {
  */
 function closeDeclaredObjects(node: unknown): void {
 	if (Array.isArray(node)) {
-		for (const child of node) closeDeclaredObjects(child);
+		each(node, child => {
+			closeDeclaredObjects(child);
+		});
 		return;
 	}
 	if (!node || typeof node !== "object") return;
@@ -493,19 +547,24 @@ function closeDeclaredObjects(node: unknown): void {
 		obj.additionalProperties = false;
 	}
 
-	for (const key of SCHEMA_VALUE_KEYS) {
+	each(SCHEMA_VALUE_KEYS, key => {
 		if (Object.hasOwn(obj, key)) closeDeclaredObjects(obj[key]);
-	}
-	for (const mapKey of SCHEMA_MAP_KEYS) {
+	});
+	each(SCHEMA_MAP_KEYS, mapKey => {
 		const map = obj[mapKey];
 		if (map !== null && typeof map === "object" && !Array.isArray(map)) {
-			for (const k in map as Record<string, unknown>) closeDeclaredObjects((map as Record<string, unknown>)[k]);
+			each(forInKeys(map as Record<string, unknown>), k => {
+				closeDeclaredObjects((map as Record<string, unknown>)[k]);
+			});
 		}
-	}
-	for (const arrKey of SCHEMA_ARRAY_KEYS) {
+	});
+	each(SCHEMA_ARRAY_KEYS, arrKey => {
 		const arr = obj[arrKey];
-		if (Array.isArray(arr)) for (const child of arr) closeDeclaredObjects(child);
-	}
+		if (Array.isArray(arr))
+			each(arr, child => {
+				closeDeclaredObjects(child);
+			});
+	});
 }
 
 /** A subschema admitting any JSON value: `{}` or boolean `true` (draft 2020-12 §4.3.1). */
@@ -539,43 +598,48 @@ function isUnconstrainedSchema(val: unknown): boolean {
  */
 function pruneArkUndefinedUnionBranches(node: unknown): void {
 	if (Array.isArray(node)) {
-		for (const child of node) pruneArkUndefinedUnionBranches(child);
+		each(node, child => {
+			pruneArkUndefinedUnionBranches(child);
+		});
 		return;
 	}
 	if (!node || typeof node !== "object") return;
 	const obj = node as Record<string, unknown>;
 
-	for (const unionKey of ["anyOf", "oneOf"] as const) {
+	each(["anyOf", "oneOf"] as const, unionKey => {
 		const branches = obj[unionKey];
-		if (!Array.isArray(branches)) continue;
+		if (!Array.isArray(branches)) return;
 		const concrete = branches.filter(branch => !isUnconstrainedSchema(branch));
-		if (concrete.length === branches.length || concrete.length === 0) continue;
+		if (concrete.length === branches.length || concrete.length === 0) return;
 		const only = concrete.length === 1 ? concrete[0] : undefined;
 		if (only !== undefined && isRecord(only)) {
 			delete obj[unionKey];
-			for (const key in only) {
+			each(forInKeys(only), key => {
 				if (!(key in obj)) obj[key] = only[key];
-			}
+			});
 		} else {
 			obj[unionKey] = concrete;
 		}
-	}
+	});
 
-	for (const key of SCHEMA_VALUE_KEYS) {
+	each(SCHEMA_VALUE_KEYS, key => {
 		if (Object.hasOwn(obj, key)) pruneArkUndefinedUnionBranches(obj[key]);
-	}
-	for (const mapKey of SCHEMA_MAP_KEYS) {
+	});
+	each(SCHEMA_MAP_KEYS, mapKey => {
 		const map = obj[mapKey];
 		if (map !== null && typeof map === "object" && !Array.isArray(map)) {
-			for (const key in map as Record<string, unknown>) {
+			each(forInKeys(map as Record<string, unknown>), key => {
 				pruneArkUndefinedUnionBranches((map as Record<string, unknown>)[key]);
-			}
+			});
 		}
-	}
-	for (const arrKey of SCHEMA_ARRAY_KEYS) {
+	});
+	each(SCHEMA_ARRAY_KEYS, arrKey => {
 		const arr = obj[arrKey];
-		if (Array.isArray(arr)) for (const child of arr) pruneArkUndefinedUnionBranches(child);
-	}
+		if (Array.isArray(arr))
+			each(arr, child => {
+				pruneArkUndefinedUnionBranches(child);
+			});
+	});
 }
 
 /**
@@ -646,20 +710,24 @@ const STRIP_SCHEMA_MAP_KEYS = ["properties", "patternProperties", "$defs", "defi
  */
 function stripSchemaDescriptionsInPlace(node: unknown): void {
 	if (Array.isArray(node)) {
-		for (const child of node) stripSchemaDescriptionsInPlace(child);
+		each(node, child => {
+			stripSchemaDescriptionsInPlace(child);
+		});
 		return;
 	}
 	if (!isRecord(node)) return;
 	delete node.description;
-	for (const key of STRIP_SCHEMA_VALUE_KEYS) {
+	each(STRIP_SCHEMA_VALUE_KEYS, key => {
 		if (Object.hasOwn(node, key)) stripSchemaDescriptionsInPlace(node[key]);
-	}
-	for (const mapKey of STRIP_SCHEMA_MAP_KEYS) {
+	});
+	each(STRIP_SCHEMA_MAP_KEYS, mapKey => {
 		const map = node[mapKey];
 		if (isRecord(map)) {
-			for (const key in map) stripSchemaDescriptionsInPlace(map[key]);
+			each(forInKeys(map), key => {
+				stripSchemaDescriptionsInPlace(map[key]);
+			});
 		}
-	}
+	});
 }
 
 /**

@@ -25,6 +25,8 @@
  */
 
 /** A complete fence line: ≤3 lead spaces, a run of ≥3 backticks/tildes, then an info string. */
+import { type Break, type Returned, BREAK, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 const FENCE_LINE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 /** ≤3 lead spaces then a (possibly partial) backtick run and whatever follows it. */
 const BACKTICK_LEAD = /^ {0,3}(`*)([\s\S]*)$/;
@@ -68,25 +70,33 @@ export class FencedThinkingScanner {
 	feed(text: string, final: boolean): FencedThinkingResult {
 		this.#buffer += text;
 		let thinking = "";
-		for (;;) {
-			const nl = this.#buffer.indexOf("\n", this.#scanned);
-			if (nl === -1) break;
-			const line = this.#buffer.slice(0, nl);
-			if (!this.#inner) {
-				const close = this.#closeRest(line);
-				if (close !== undefined) {
-					// Closer bytes are always held, so #emitted is 0 and nothing leaked.
-					const rest = close + this.#buffer.slice(nl); // keep the newline with the reply
-					this.#reset();
-					return { thinking, closed: true, rest };
+		{
+			const spin = (budget: number): Returned<FencedThinkingResult> | Break | undefined => {
+				const nl = this.#buffer.indexOf("\n", this.#scanned);
+				if (nl === -1) return BREAK;
+				const line = this.#buffer.slice(0, nl);
+				if (!this.#inner) {
+					const close = this.#closeRest(line);
+					if (close !== undefined) {
+						// Closer bytes are always held, so #emitted is 0 and nothing leaked.
+						const rest = close + this.#buffer.slice(nl); // keep the newline with the reply
+						this.#reset();
+						return returning({ thinking, closed: true, rest });
+					}
 				}
+				// Content line (including an inner-fence open/close).
+				thinking += this.#buffer.slice(this.#emitted, nl + 1);
+				this.#updateInner(line);
+				this.#buffer = this.#buffer.slice(nl + 1);
+				this.#emitted = 0;
+				this.#scanned = 0;
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			{
+				const walked = unfold(() => spin(64));
+				if (walked !== undefined && walked !== BREAK) return walked.value;
 			}
-			// Content line (including an inner-fence open/close).
-			thinking += this.#buffer.slice(this.#emitted, nl + 1);
-			this.#updateInner(line);
-			this.#buffer = this.#buffer.slice(nl + 1);
-			this.#emitted = 0;
-			this.#scanned = 0;
 		}
 
 		const tail = this.#buffer;

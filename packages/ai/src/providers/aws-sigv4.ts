@@ -12,6 +12,7 @@
  *  - `authorization`
  */
 import { asStrictBytes } from "@oh-my-pi/pi-utils/bytes";
+import { type Break, BREAK, each, forInKeys, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** @deprecated Use `asStrictBytes` from `@oh-my-pi/pi-utils`. */
 export { asStrictBytes as asStrict } from "@oh-my-pi/pi-utils/bytes";
@@ -66,9 +67,20 @@ const subtle = globalThis.crypto.subtle;
 const HEX = "0123456789abcdef";
 export function toHex(bytes: Uint8Array): string {
 	let out = "";
-	for (let i = 0; i < bytes.length; i++) {
-		const b = bytes[i];
-		out += HEX[b >> 4] + HEX[b & 15];
+	{
+		let cursor = 0;
+		const spin = (i: number, budget: number): Break | undefined => {
+			if (!(i < bytes.length)) return BREAK;
+			const b = bytes[i];
+			out += HEX[b >> 4] + HEX[b & 15];
+
+			if (budget === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin(i + 1, budget - 1);
+		};
+		unfold(() => spin(cursor, 64));
 	}
 	return out;
 }
@@ -145,13 +157,13 @@ function encodeRfc3986(str: string): string {
 export function canonicalQuery(query: string | undefined): string {
 	if (!query) return "";
 	const pairs: Array<[string, string]> = [];
-	for (const part of query.split("&")) {
-		if (!part) continue;
+	each(query.split("&"), part => {
+		if (!part) return;
 		const eq = part.indexOf("=");
 		const rawKey = eq === -1 ? part : part.slice(0, eq);
 		const rawValue = eq === -1 ? "" : part.slice(eq + 1);
 		pairs.push([encodeRfc3986(decodeURIComponent(rawKey)), encodeRfc3986(decodeURIComponent(rawValue))]);
-	}
+	});
 	pairs.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0));
 	return pairs.map(([k, v]) => `${k}=${v}`).join("&");
 }
@@ -181,12 +193,12 @@ export async function signRequest(params: SignParams): Promise<SignedHeaders> {
 	if (credentials.sessionToken) signed["x-amz-security-token"] = credentials.sessionToken;
 	const extraHeaders = params.headers;
 	if (extraHeaders) {
-		for (const k in extraHeaders) {
+		each(forInKeys(extraHeaders), k => {
 			const lk = k.toLowerCase();
-			if (UNSIGNABLE[lk]) continue;
-			if (lk.startsWith("proxy-") || lk.startsWith("sec-")) continue;
+			if (UNSIGNABLE[lk]) return;
+			if (lk.startsWith("proxy-") || lk.startsWith("sec-")) return;
 			signed[lk] = extraHeaders[k].trim().replace(/\s+/g, " ");
-		}
+		});
 	}
 
 	const sortedNames = Object.keys(signed).sort();

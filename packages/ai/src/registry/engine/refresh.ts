@@ -19,6 +19,7 @@ import {
 	type TemplateVars,
 	throwIfCancelled,
 } from "./common";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 type RequestRefresh = Extract<CompiledRefresh, { kind: "request" }>;
 type Refresher = (
@@ -65,14 +66,14 @@ function createRequestRefresh(rule: RequestRefresh, policy: CompiledAuthProvider
 	const provider = policy.id;
 	const scope = rule.scopes?.join(" ");
 	return async (credentials, signal, reason) => {
-		for (const field of rule.require) {
+		each(rule.require, field => {
 			if (!credentials[field as keyof OAuthCredentials]) {
 				throw new AIError.OAuthError(`${provider} credentials are missing ${field}; sign in again`, {
 					kind: "configuration",
 					provider,
 				});
 			}
-		}
+		});
 		throwIfCancelled(signal);
 		const client = await loginClient(policy, signal);
 		const hookHeaders = rule.headersHook ? (await loadHeadersHook(rule.headersHook))() : undefined;

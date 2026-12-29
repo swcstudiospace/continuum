@@ -15,6 +15,8 @@
  */
 
 /** Longest repeating block, in lines, worth looking for. */
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
+
 const MAX_PERIOD = 8;
 /** Fewest back-to-back copies of the block before a run counts as a loop. */
 const MIN_REPEATS = 16;
@@ -62,10 +64,17 @@ export class ToolInputLoopDetector {
 		this.#pending += delta;
 		let start = 0;
 		let loop: ToolInputLoop | undefined;
-		for (let end = this.#pending.indexOf(separator, from); end !== -1 && !loop;) {
-			loop = this.#line(this.#pending.slice(start, end));
-			start = end + separator.length;
-			end = this.#pending.indexOf(separator, start);
+		{
+			let end = this.#pending.indexOf(separator, from);
+			const spin = (budget: number): Break | undefined => {
+				if (!(end !== -1 && !loop)) return BREAK;
+				loop = this.#line(this.#pending.slice(start, end));
+				start = end + separator.length;
+				end = this.#pending.indexOf(separator, start);
+
+				return budget === 0 ? undefined : spin(budget - 1);
+			};
+			unfold(() => spin(64));
 		}
 		if (start > 0) this.#pending = this.#pending.slice(start);
 		return loop;
@@ -74,21 +83,38 @@ export class ToolInputLoopDetector {
 	#line(line: string): ToolInputLoop | undefined {
 		const recent = this.#recent;
 		let loop: ToolInputLoop | undefined;
-		for (let period = 1; period <= MAX_PERIOD; period += 1) {
-			const index = period - 1;
-			if (recent.length < period || recent[recent.length - period] !== line) {
-				this.#runLines[index] = 0;
-				this.#runChars[index] = 0;
-				continue;
-			}
-			this.#runLines[index] += 1;
-			this.#runChars[index] += line.length + this.#separator.length;
-			// The run's first block has no earlier copy to match, so it adds `period` lines.
-			const lines = this.#runLines[index] + period;
-			const repeats = Math.floor(lines / period);
-			if (!loop && repeats >= MIN_REPEATS && (lines >= MIN_LINES || this.#runChars[index] >= MIN_CHARS)) {
-				loop = { period, repeats, lines };
-			}
+		{
+			let cursor = 1;
+			const spin2 = (period: number, budget2: number): Break | undefined => {
+				if (!(period <= MAX_PERIOD)) return BREAK;
+				const index = period - 1;
+				if (recent.length < period || recent[recent.length - period] !== line) {
+					this.#runLines[index] = 0;
+					this.#runChars[index] = 0;
+					{
+						if (budget2 === 0) {
+							cursor = period + 1;
+							return;
+						}
+						return spin2(period + 1, budget2 - 1);
+					}
+				}
+				this.#runLines[index] += 1;
+				this.#runChars[index] += line.length + this.#separator.length;
+				// The run's first block has no earlier copy to match, so it adds `period` lines.
+				const lines = this.#runLines[index] + period;
+				const repeats = Math.floor(lines / period);
+				if (!loop && repeats >= MIN_REPEATS && (lines >= MIN_LINES || this.#runChars[index] >= MIN_CHARS)) {
+					loop = { period, repeats, lines };
+				}
+
+				if (budget2 === 0) {
+					cursor = period + 1;
+					return;
+				}
+				return spin2(period + 1, budget2 - 1);
+			};
+			unfold(() => spin2(cursor, 64));
 		}
 		recent.push(line);
 		if (recent.length > MAX_PERIOD) recent.shift();

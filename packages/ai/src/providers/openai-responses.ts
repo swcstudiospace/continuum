@@ -1,3 +1,5 @@
+import { emit, flatMapLazy } from "@oh-my-pi/pi-continuum/generate";
+import { mapStream } from "@oh-my-pi/pi-utils/stream";
 import { resolveCatalogPolicy } from "@oh-my-pi/pi-catalog/compat/catalog-policy";
 import { resolveResponsesWebSocketPreference } from "@oh-my-pi/pi-catalog/compat/responses-websocket";
 import type { Effort } from "@oh-my-pi/pi-catalog/effort";
@@ -166,6 +168,15 @@ import {
 	createInitialAssistantMessage,
 	stampStreamTiming,
 } from "./assistant-stream";
+import {
+	type Returned,
+	BREAK,
+	each,
+	first as firstKernel,
+	iterateAsync,
+	returning,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 // OpenAI Responses-specific options
 export interface OpenAIResponsesOptions extends StreamOptions {
@@ -313,54 +324,62 @@ export async function pollOpenAIResponsesResultForCompletion(args: {
 	wait?: (ms: number, signal?: AbortSignal) => Promise<void>;
 }): Promise<Record<string, unknown> | undefined> {
 	const deadline = Date.now() + OPENAI_RESPONSES_RESUME_DEADLINE_MS;
-	for (let attempt = 0; attempt < OPENAI_RESPONSES_RESUME_MAX_POLLS; attempt++) {
-		if (args.signal?.aborted) return undefined;
-		if (attempt > 0) {
-			if (Date.now() + OPENAI_RESPONSES_RESUME_POLL_INTERVAL_MS >= deadline) return undefined;
-			try {
-				await waitForRetry(args.wait, OPENAI_RESPONSES_RESUME_POLL_INTERVAL_MS, args.signal);
-			} catch {
-				return undefined;
-			}
-			if (args.signal?.aborted) return undefined;
-		}
-		const remainingMs = deadline - Date.now();
-		if (remainingMs <= 0) return undefined;
-		const attemptTimeout = AbortSignal.timeout(
-			Math.min(OPENAI_RESPONSES_RESUME_POLL_ATTEMPT_TIMEOUT_MS, remainingMs),
-		);
-		let status: number | undefined;
-		let body: OpenAIResponsesPolledResult | undefined;
-		try {
-			const response = await args.fetchImpl(args.url, {
-				headers: args.headers,
-				signal: args.signal ? AbortSignal.any([args.signal, attemptTimeout]) : attemptTimeout,
-			});
-			status = response.status;
-			if (status === 200) {
-				const decoded: unknown = await response.json().catch(() => undefined);
-				if (decoded !== null && typeof decoded === "object") {
-					body = decoded as OpenAIResponsesPolledResult;
+	{
+		const walked = await iterateAsync(
+			0 as number,
+			attempt => attempt < OPENAI_RESPONSES_RESUME_MAX_POLLS,
+			attempt => attempt + 1,
+			async (attempt: number): Promise<Returned<Record<string, unknown> | undefined> | undefined> => {
+				if (args.signal?.aborted) return returning(undefined);
+				if (attempt > 0) {
+					if (Date.now() + OPENAI_RESPONSES_RESUME_POLL_INTERVAL_MS >= deadline) return returning(undefined);
+					try {
+						await waitForRetry(args.wait, OPENAI_RESPONSES_RESUME_POLL_INTERVAL_MS, args.signal);
+					} catch {
+						return returning(undefined);
+					}
+					if (args.signal?.aborted) return returning(undefined);
 				}
-			}
-		} catch {
-			body = undefined;
-		}
-		if (status === 200) {
-			if (body?.id !== args.responseId) return undefined;
-			if (
-				body.status === "completed" ||
-				(body.status === "incomplete" && Array.isArray(body.output) && body.output.length > 0)
-			) {
-				// Validated above (id match, adoptable terminal status): hand the
-				// decoded body to the event synthesizer as untyped wire JSON.
-				const record: Record<string, unknown> = body as unknown as Record<string, unknown>;
-				return record;
-			}
-			if (body.status === "failed" || body.status === "cancelled") return undefined;
-		} else if (status !== undefined && status !== 404 && status < 500) {
-			return undefined;
-		}
+				const remainingMs = deadline - Date.now();
+				if (remainingMs <= 0) return returning(undefined);
+				const attemptTimeout = AbortSignal.timeout(
+					Math.min(OPENAI_RESPONSES_RESUME_POLL_ATTEMPT_TIMEOUT_MS, remainingMs),
+				);
+				let status: number | undefined;
+				let body: OpenAIResponsesPolledResult | undefined;
+				try {
+					const response = await args.fetchImpl(args.url, {
+						headers: args.headers,
+						signal: args.signal ? AbortSignal.any([args.signal, attemptTimeout]) : attemptTimeout,
+					});
+					status = response.status;
+					if (status === 200) {
+						const decoded: unknown = await response.json().catch(() => undefined);
+						if (decoded !== null && typeof decoded === "object") {
+							body = decoded as OpenAIResponsesPolledResult;
+						}
+					}
+				} catch {
+					body = undefined;
+				}
+				if (status === 200) {
+					if (body?.id !== args.responseId) return returning(undefined);
+					if (
+						body.status === "completed" ||
+						(body.status === "incomplete" && Array.isArray(body.output) && body.output.length > 0)
+					) {
+						// Validated above (id match, adoptable terminal status): hand the
+						// decoded body to the event synthesizer as untyped wire JSON.
+						const record: Record<string, unknown> = body as unknown as Record<string, unknown>;
+						return returning(record);
+					}
+					if (body.status === "failed" || body.status === "cancelled") return returning(undefined);
+				} else if (status !== undefined && status !== 404 && status < 500) {
+					return returning(undefined);
+				}
+			},
+		);
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -382,13 +401,16 @@ function canResumeOpenAIResponsesResultAfterDrop(args: {
 }): boolean {
 	if (!args.responseId || !args.storeEnabled) return false;
 	let hasThinking = false;
-	for (const block of args.partialContent) {
-		if (block.type === "thinking") {
-			if (block.thinking.trim().length > 0) hasThinking = true;
-			continue;
-		}
-		if (block.type === "text" && block.text.trim().length === 0) continue;
-		return false;
+	{
+		const walked1 = firstKernel(args.partialContent, (block): Returned<boolean> | undefined => {
+			if (block.type === "thinking") {
+				if (block.thinking.trim().length > 0) hasThinking = true;
+				return;
+			}
+			if (block.type === "text" && block.text.trim().length === 0) return;
+			return returning(false);
+		});
+		if (walked1) return walked1.value;
 	}
 	if (!hasThinking) return false;
 	const message = args.failure instanceof Error ? args.failure.message : String(args.failure ?? "");
@@ -413,48 +435,53 @@ async function* resumeOpenAIResponsesEventStream(
 ): AsyncGenerator<ResponseStreamEvent> {
 	const items: unknown[] = Array.isArray(response.output) ? response.output : [];
 	let sequenceNumber = 0;
-	for (let index = 0; index < items.length; index++) {
-		const item = items[index];
+	yield* flatMapLazy(items, (item, index) => {
 		const isRecord = item !== null && typeof item === "object";
 		const isMessage = isRecord && "type" in item && item.type === "message";
 		const parts: unknown[] = isMessage && "content" in item && Array.isArray(item.content) ? item.content : [];
 		const itemId = isRecord && "id" in item ? item.id : undefined;
-		yield {
+		const added = {
 			type: "response.output_item.added",
 			output_index: index,
 			item: isMessage ? { ...item, content: [] } : item,
 			sequence_number: sequenceNumber++,
 		} as unknown as ResponseStreamEvent;
-		for (let partIndex = 0; partIndex < parts.length; partIndex++) {
-			const part = parts[partIndex];
-			if (part === null || typeof part !== "object" || !("type" in part)) continue;
+		const deltas = parts.flatMap((part, partIndex): ResponseStreamEvent[] => {
+			if (part === null || typeof part !== "object" || !("type" in part)) return [];
 			if (part.type === "output_text" && "text" in part && typeof part.text === "string") {
-				yield {
-					type: "response.output_text.delta",
-					output_index: index,
-					item_id: itemId,
-					content_index: partIndex,
-					delta: part.text,
-					sequence_number: sequenceNumber++,
-				} as unknown as ResponseStreamEvent;
-			} else if (part.type === "refusal" && "refusal" in part && typeof part.refusal === "string") {
-				yield {
-					type: "response.refusal.delta",
-					output_index: index,
-					item_id: itemId,
-					content_index: partIndex,
-					delta: part.refusal,
-					sequence_number: sequenceNumber++,
-				} as unknown as ResponseStreamEvent;
+				return [
+					{
+						type: "response.output_text.delta",
+						output_index: index,
+						item_id: itemId,
+						content_index: partIndex,
+						delta: part.text,
+						sequence_number: sequenceNumber++,
+					} as unknown as ResponseStreamEvent,
+				];
 			}
-		}
-		yield {
+			if (part.type === "refusal" && "refusal" in part && typeof part.refusal === "string") {
+				return [
+					{
+						type: "response.refusal.delta",
+						output_index: index,
+						item_id: itemId,
+						content_index: partIndex,
+						delta: part.refusal,
+						sequence_number: sequenceNumber++,
+					} as unknown as ResponseStreamEvent,
+				];
+			}
+			return [];
+		});
+		const done = {
 			type: "response.output_item.done",
 			output_index: index,
 			item,
 			sequence_number: sequenceNumber++,
 		} as unknown as ResponseStreamEvent;
-	}
+		return [added, ...deltas, done];
+	});
 	yield {
 		type: "response.completed",
 		response,
@@ -539,9 +566,9 @@ function createOpenAIResponsesProviderSessionState(
 		releaseSession: sessionId => {
 			const normalizedSessionId = normalizeOpenAIPromptCacheKey(sessionId);
 			if (!normalizedSessionId) return;
-			for (const [key, chain] of state.chains) {
+			each(state.chains, ([key, chain]) => {
 				if (chain.sessionId === normalizedSessionId) state.chains.delete(key);
-			}
+			});
 			releaseOpenAIEffortControlSession(state.effortControls, normalizedSessionId);
 			state.transports?.releaseSession(normalizedSessionId);
 		},
@@ -1166,9 +1193,9 @@ const streamOpenAIResponsesOnce = (
 				return true;
 			};
 			const openResponsesStreamWithFallbacks = async (): Promise<AsyncIterable<ResponseStreamEvent>> => {
-				let openaiStream: AsyncIterable<ResponseStreamEvent>;
+				let openaiStream!: AsyncIterable<ResponseStreamEvent>;
 				try {
-					while (true) {
+					await unfoldAsync(async () => {
 						try {
 							openaiStream = await openResponsesStream(chained.params);
 							if (useWebSocket) {
@@ -1205,7 +1232,7 @@ const streamOpenAIResponsesOnce = (
 								}
 								pendingReasoningEffortFallback = undefined;
 							}
-							break;
+							return BREAK;
 						} catch (error) {
 							const capturedErrorResponse = error instanceof OpenAIHttpError ? error.captured : undefined;
 							const reasoningEffortFallback =
@@ -1230,9 +1257,9 @@ const streamOpenAIResponsesOnce = (
 									fallback: reasoningEffortFallback,
 									rejectedEffort,
 								};
-								continue;
+								return;
 							}
-							if (await prepareEncryptedReasoningRetry(error)) continue;
+							if (await prepareEncryptedReasoningRetry(error)) return;
 							if (
 								!additionalToolsRejected &&
 								!requestSignal.aborted &&
@@ -1256,7 +1283,7 @@ const streamOpenAIResponsesOnce = (
 								activeParams = fallback.builtParams.params;
 								activeTrailingScaffoldingItems = fallback.builtParams.trailingScaffoldingItems;
 								activeStrictToolsApplied = fallback.builtParams.strictToolsApplied;
-								continue;
+								return;
 							}
 							const compiledGrammarTooLarge =
 								model.compat.retryWithoutStrictOnGrammarError &&
@@ -1281,7 +1308,7 @@ const streamOpenAIResponsesOnce = (
 								activeRawRequestDump.body = chained.params;
 								activeParams = fallback.builtParams.params;
 								activeTrailingScaffoldingItems = fallback.builtParams.trailingScaffoldingItems;
-								continue;
+								return;
 							}
 							if (!chainState || !sentPreviousResponseId || requestSignal.aborted) {
 								throw error;
@@ -1335,7 +1362,7 @@ const streamOpenAIResponsesOnce = (
 							activeTrailingScaffoldingItems = currentBuilt.trailingScaffoldingItems;
 							activeStrictToolsApplied = currentBuilt.strictToolsApplied;
 						}
-					}
+					});
 				} catch (error) {
 					if (error instanceof OpenAIResponsesRequestRejection) {
 						throwOpenAIResponsesEventError(error.event, output, model.provider);
@@ -1350,19 +1377,22 @@ const streamOpenAIResponsesOnce = (
 
 			const nativeOutputItems: Array<Record<string, unknown>> = [];
 			let transientStreamRetryAttempt = 0;
-			while (true) {
+			await unfoldAsync(async () => {
 				let sawReplayUnsafeOutput = false;
 				let sawTerminalResponseEvent = false;
 				const attemptStream = new AssistantMessageEventStream();
 				let forwardAttemptLive = false;
 				const forwardAttemptEvents = () => {
-					for (const event of attemptStream.queue) stream.push(event);
+					each(attemptStream.queue, event => {
+						stream.push(event);
+					});
 					attemptStream.queue.length = 0;
 				};
 				nativeOutputItems.length = 0;
 				const timedOpenaiStream = useWebSocket ? openaiStream : timeResponsesStream(openaiStream);
-				const observedOpenaiStream = (async function* (): AsyncGenerator<ResponseStreamEvent> {
-					for await (const event of timedOpenaiStream) {
+				const observedOpenaiStream = mapStream<ResponseStreamEvent, ResponseStreamEvent>(
+					timedOpenaiStream,
+					event => {
 						if (isOpenAIResponsesReplayUnsafeEvent(event)) {
 							sawReplayUnsafeOutput = true;
 							if (!forwardAttemptLive) {
@@ -1370,10 +1400,14 @@ const streamOpenAIResponsesOnce = (
 								forwardAttemptLive = true;
 							}
 						}
-						yield event;
-						if (forwardAttemptLive) forwardAttemptEvents();
-					}
-				})();
+						return emit(event);
+					},
+					{
+						resumed: () => {
+							if (forwardAttemptLive) forwardAttemptEvents();
+						},
+					},
+				);
 
 				/** Stream-processing options shared by the live attempt and a resumed response; `onCompleted` marks its terminal event. */
 				const processOptions = (onCompleted: () => void): ProcessResponsesStreamOptions => ({
@@ -1463,7 +1497,7 @@ const streamOpenAIResponsesOnce = (
 
 					assertStreamSucceeded(output, model.provider, "runtime");
 					forwardAttemptEvents();
-					break;
+					return BREAK;
 				} catch (error) {
 					const streamFailure = abortTracker.getLocalAbortReason() ?? error;
 					// A socket that died after the server accepted the run may still
@@ -1539,7 +1573,7 @@ const streamOpenAIResponsesOnce = (
 								}
 								assertStreamSucceeded(output, model.provider, "runtime");
 								forwardAttemptEvents();
-								break;
+								return BREAK;
 							} catch (adoptError) {
 								logger.debug("OpenAI responses resume adoption failed; keeping the dead partial", {
 									provider: model.provider,
@@ -1622,7 +1656,7 @@ const streamOpenAIResponsesOnce = (
 					if (abortTracker.wasCallerAbort()) throw new AIError.AbortError();
 					openaiStream = await openResponsesStreamWithFallbacks();
 				}
-			}
+			});
 
 			const historyPayload = createOpenAIResponsesHistoryPayload(model.provider, nativeOutputItems);
 			// Persisted with the turn so later requests, even after a restart, omit the refused blobs.
@@ -1991,9 +2025,9 @@ export function buildParams(
 	// `video_read` is declared only when the input holds video, which is known once it is built:
 	// a carried `video_read` must still reach the model then.
 	if (videoReadCarriers.length > 0 && hasResponsesVideoItems(messages)) {
-		for (const carrier of videoReadCarriers) {
+		each(videoReadCarriers, carrier => {
 			carrier.item.tools = convertTools(carrier.tools, strictMode, model, undefined, undefined, true);
-		}
+		});
 	}
 
 	const systemPrompts = normalizeSystemPrompts(context.systemPrompt);
@@ -2315,19 +2349,19 @@ export function convertTools(
 	const toolNaming = responsesToolNaming(model);
 	const out: OpenAITool[] = [];
 	let emittedVideoRead = false;
-	for (const tool of tools) {
+	each(tools, tool => {
 		if (tool.native?.type === "video_read") {
 			if (model.compat.supportsVideoRead === true && includeVideoRead && !emittedVideoRead) {
 				emittedVideoRead = true;
 				emittedTools?.push(tool);
 				out.push({ type: "video_read", execution: tool.native.execution });
 			}
-			continue;
+			return;
 		}
 		if (tool.native?.type === "computer" && model.supportsComputerUse === true) {
 			emittedTools?.push(tool);
 			out.push({ type: "computer" });
-			continue;
+			return;
 		}
 		// Models without native computer support fall through and receive the
 		// tool as a plain function tool (name/description/schema below), so
@@ -2347,7 +2381,7 @@ export function convertTools(
 					definition: wireGrammarDefinition(tool.customFormat),
 				},
 			} as unknown as OpenAITool);
-			continue;
+			return;
 		}
 		const strict = !NO_STRICT && strictMode && tool.strict !== false;
 		const baseParameters = toolWireSchema(tool);
@@ -2370,7 +2404,7 @@ export function convertTools(
 		const violation = findStrictToolSchemaViolation(parameters, "#", { rejectRootObjectUnion });
 		if (violation) {
 			onQuarantine(tool.name, violation);
-			continue;
+			return;
 		}
 		emittedTools?.push(tool);
 		out.push({
@@ -2392,7 +2426,7 @@ export function convertTools(
 					? { strict: false }
 					: {}),
 		} as OpenAITool);
-	}
+	});
 	return out;
 }
 
@@ -2453,9 +2487,9 @@ export async function openOpenAIResponsesCompactionEventStream(
 	transportSessions ??= new OpenAIResponsesTransportSessions();
 	if (providerSessionState) providerSessionState.transports = transportSessions;
 	const wsHeaders: Record<string, string> = {};
-	for (const [key, value] of Object.entries(options.headers)) {
+	each(Object.entries(options.headers), ([key, value]) => {
 		if (key.toLowerCase() !== "content-type") wsHeaders[key] = value;
-	}
+	});
 	const lease = transportSessions.acquire({
 		scope,
 		headers: wsHeaders,
@@ -2488,13 +2522,11 @@ export async function openOpenAIResponsesCompactionEventStream(
 	const streamSignal = options.signal ?? new AbortController().signal;
 	return (async function* (): AsyncGenerator<Record<string, unknown>> {
 		try {
-			for await (const event of lease.session.events(body as unknown as ResponseCreateParamsStreaming, {
+			yield* lease.session.events(body as unknown as ResponseCreateParamsStreaming, {
 				signal: streamSignal,
 				chain: false,
 				supportsImageDetailOriginal: model.compat.supportsImageDetailOriginal,
-			})) {
-				yield event as unknown as Record<string, unknown>;
-			}
+			}) as unknown as AsyncGenerator<Record<string, unknown>>;
 		} catch (error) {
 			if (isPostSendTransportFailure(error) && !options.signal?.aborted) {
 				lease.markSseOnly();

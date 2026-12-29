@@ -5,6 +5,7 @@ import * as imagesServer from "../../providers/images-server";
 import { type AuthGatewayRouteOptions, buildGatewayApiKeyResolver, recordGatewayUsage } from "../dispatch";
 import { codedErrorResponse, gatewayResponseHeaders, json, mirrorRequestAbort, resolveClientIdentity } from "../http";
 import { abortedResponse, gatewayFailureResponse, logGatewayRequest, resolveRouteCredential } from "./gateway-request";
+import { each } from "@oh-my-pi/pi-continuum/unfold";
 
 function isGatewayImageApi(api: string): boolean {
 	return api === "openai-images" || api === "openrouter-images" || api === "google-generative-ai";
@@ -36,7 +37,9 @@ async function handleImages(
 	let parsed: imagesServer.ImagesParsedRequest;
 	try {
 		parsed = await imagesServer.parseRequest(body, kind);
-		for (const image of parsed.request.inputImages ?? []) validateImageInput(image);
+		each(parsed.request.inputImages ?? [], image => {
+			validateImageInput(image);
+		});
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
 		return codedErrorResponse(400, "invalid_request_error", message);

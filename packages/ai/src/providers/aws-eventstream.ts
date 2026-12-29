@@ -17,7 +17,9 @@
  * practice (`:event-type`, `:message-type`, `:content-type`, `:exception-type`).
  */
 
+import { emit, end, generateAsync } from "@oh-my-pi/pi-continuum/generate";
 import * as AIError from "../error";
+import { type Break, BREAK, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 const PRELUDE_LEN = 8;
 const PRELUDE_CRC_LEN = 4;
@@ -106,90 +108,108 @@ function parseHeaders(buf: Uint8Array): Record<string, string> {
 	const out: Record<string, string> = {};
 	const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
 	let p = 0;
-	while (p < buf.length) {
-		const nameLen = view.getUint8(p);
-		p += 1;
-		requireHeaderBytes(buf, p, nameLen + 1, "name");
-		const name = HEADER_DECODER.decode(buf.subarray(p, p + nameLen));
-		p += nameLen;
-		const type = view.getUint8(p);
-		p += 1;
-		switch (type) {
-			case 0: // bool true
-				out[name] = "true";
-				break;
-			case 1: // bool false
-				out[name] = "false";
-				break;
-			case 2: // byte
-				requireHeaderBytes(buf, p, 1, "byte value");
-				out[name] = String(view.getInt8(p));
-				p += 1;
-				break;
-			case 3: // short
-				requireHeaderBytes(buf, p, 2, "short value");
-				out[name] = String(view.getInt16(p, false));
-				p += 2;
-				break;
-			case 4: // integer
-				requireHeaderBytes(buf, p, 4, "integer value");
-				out[name] = String(view.getInt32(p, false));
-				p += 4;
-				break;
-			case 5: // long — surface as decimal string to avoid precision loss
-				requireHeaderBytes(buf, p, 8, "long value");
-				out[name] = bigIntFromBytes(buf.subarray(p, p + 8)).toString();
-				p += 8;
-				break;
-			case 6: {
-				// byte array — base64 for safe transport
-				requireHeaderBytes(buf, p, 2, "byte-array length");
-				const len = view.getUint16(p, false);
-				p += 2;
-				requireHeaderBytes(buf, p, len, "byte-array value");
-				out[name] = Buffer.from(buf.buffer, buf.byteOffset + p, len).toString("base64");
-				p += len;
-				break;
+	{
+		const spin = (budget: number): Break | undefined => {
+			if (!(p < buf.length)) return BREAK;
+			const nameLen = view.getUint8(p);
+			p += 1;
+			requireHeaderBytes(buf, p, nameLen + 1, "name");
+			const name = HEADER_DECODER.decode(buf.subarray(p, p + nameLen));
+			p += nameLen;
+			const type = view.getUint8(p);
+			p += 1;
+			switch (type) {
+				case 0: // bool true
+					out[name] = "true";
+					break;
+				case 1: // bool false
+					out[name] = "false";
+					break;
+				case 2: // byte
+					requireHeaderBytes(buf, p, 1, "byte value");
+					out[name] = String(view.getInt8(p));
+					p += 1;
+					break;
+				case 3: // short
+					requireHeaderBytes(buf, p, 2, "short value");
+					out[name] = String(view.getInt16(p, false));
+					p += 2;
+					break;
+				case 4: // integer
+					requireHeaderBytes(buf, p, 4, "integer value");
+					out[name] = String(view.getInt32(p, false));
+					p += 4;
+					break;
+				case 5: // long — surface as decimal string to avoid precision loss
+					requireHeaderBytes(buf, p, 8, "long value");
+					out[name] = bigIntFromBytes(buf.subarray(p, p + 8)).toString();
+					p += 8;
+					break;
+				case 6: {
+					// byte array — base64 for safe transport
+					requireHeaderBytes(buf, p, 2, "byte-array length");
+					const len = view.getUint16(p, false);
+					p += 2;
+					requireHeaderBytes(buf, p, len, "byte-array value");
+					out[name] = Buffer.from(buf.buffer, buf.byteOffset + p, len).toString("base64");
+					p += len;
+					break;
+				}
+				case 7: {
+					// string
+					requireHeaderBytes(buf, p, 2, "string length");
+					const len = view.getUint16(p, false);
+					p += 2;
+					requireHeaderBytes(buf, p, len, "string value");
+					out[name] = HEADER_DECODER.decode(buf.subarray(p, p + len));
+					p += len;
+					break;
+				}
+				case 8: {
+					// timestamp (ms since epoch as i64)
+					requireHeaderBytes(buf, p, 8, "timestamp value");
+					const date = new Date(Number(bigIntFromBytes(buf.subarray(p, p + 8))));
+					if (Number.isNaN(date.getTime()))
+						throw new AIError.EventStreamFrameError(`header ${name} timestamp out of range`);
+					out[name] = date.toISOString();
+					p += 8;
+					break;
+				}
+				case 9: {
+					// uuid
+					requireHeaderBytes(buf, p, 16, "uuid value");
+					const hex = buf.subarray(p, p + 16).toHex();
+					out[name] =
+						`${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+					p += 16;
+					break;
+				}
+				default:
+					throw new AIError.EventStreamFrameError(`unknown header value type ${type}`);
 			}
-			case 7: {
-				// string
-				requireHeaderBytes(buf, p, 2, "string length");
-				const len = view.getUint16(p, false);
-				p += 2;
-				requireHeaderBytes(buf, p, len, "string value");
-				out[name] = HEADER_DECODER.decode(buf.subarray(p, p + len));
-				p += len;
-				break;
-			}
-			case 8: {
-				// timestamp (ms since epoch as i64)
-				requireHeaderBytes(buf, p, 8, "timestamp value");
-				const date = new Date(Number(bigIntFromBytes(buf.subarray(p, p + 8))));
-				if (Number.isNaN(date.getTime()))
-					throw new AIError.EventStreamFrameError(`header ${name} timestamp out of range`);
-				out[name] = date.toISOString();
-				p += 8;
-				break;
-			}
-			case 9: {
-				// uuid
-				requireHeaderBytes(buf, p, 16, "uuid value");
-				const hex = buf.subarray(p, p + 16).toHex();
-				out[name] =
-					`${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-				p += 16;
-				break;
-			}
-			default:
-				throw new AIError.EventStreamFrameError(`unknown header value type ${type}`);
-		}
+
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	return out;
 }
 
 function bigIntFromBytes(b: Uint8Array): bigint {
 	let v = 0n;
-	for (let i = 0; i < b.length; i++) v = (v << 8n) | BigInt(b[i]);
+	{
+		let cursor = 0;
+		const spin2 = (i: number, budget2: number): Break | undefined => {
+			if (!(i < b.length)) return BREAK;
+			v = (v << 8n) | BigInt(b[i]);
+			if (budget2 === 0) {
+				cursor = i + 1;
+				return;
+			}
+			return spin2(i + 1, budget2 - 1);
+		};
+		unfold(() => spin2(cursor, 64));
+	}
 	// sign-extend (two's complement)
 	if (b.length === 8 && b[0] & 0x80) v -= 1n << 64n;
 	return v;
@@ -208,8 +228,9 @@ function bigIntFromBytes(b: Uint8Array): bigint {
  * A body that ends inside a frame raises `EventStreamFrameError` with
  * `kind: "truncated"`.
  */
-export async function* decodeEventStream(source: ReadableStream<Uint8Array>): AsyncGenerator<EventStreamMessage> {
-	const reader = source.getReader();
+export function decodeEventStream(source: ReadableStream<Uint8Array>): AsyncGenerator<EventStreamMessage> {
+	const acquire = () => source.getReader();
+	let reader: ReturnType<typeof acquire> | undefined;
 	// The 12-byte prelude of a message whose prelude spans chunks.
 	const prelude = new Uint8Array(HEADER_BLOCK_OFFSET);
 	let preludeFilled = 0;
@@ -217,54 +238,82 @@ export async function* decodeEventStream(source: ReadableStream<Uint8Array>): As
 	let pending: Uint8Array | undefined;
 	let pendingFilled = 0;
 	let completed = false;
-	try {
-		while (true) {
-			const { value: chunk, done } = await reader.read();
-			if (done) break;
-			let offset = 0;
-			while (offset < chunk.length) {
-				if (pending) {
-					const count = Math.min(pending.length - pendingFilled, chunk.length - offset);
-					pending.set(chunk.subarray(offset, offset + count), pendingFilled);
-					pendingFilled += count;
-					offset += count;
-					if (pendingFilled < pending.length) break;
-					const frame = pending;
-					pending = undefined;
-					yield decodeValidatedFrame(frame);
-					continue;
-				}
-				const available = chunk.length - offset;
-				if (preludeFilled > 0 || available < HEADER_BLOCK_OFFSET) {
-					const count = Math.min(HEADER_BLOCK_OFFSET - preludeFilled, available);
-					prelude.set(chunk.subarray(offset, offset + count), preludeFilled);
-					preludeFilled += count;
-					offset += count;
-					if (preludeFilled < HEADER_BLOCK_OFFSET) break;
-					preludeFilled = 0;
-					// total >= MIN_MESSAGE_LEN > prelude, so the frame always needs more bytes.
-					pending = new Uint8Array(declaredMessageLength(prelude));
-					pending.set(prelude);
-					pendingFilled = HEADER_BLOCK_OFFSET;
-					continue;
-				}
-				const total = declaredMessageLength(chunk.subarray(offset, offset + HEADER_BLOCK_OFFSET));
-				if (available >= total) {
-					yield decodeValidatedFrame(chunk.subarray(offset, offset + total));
-					offset += total;
-					continue;
-				}
-				pending = new Uint8Array(total);
-				pendingFilled = 0;
+	let chunk: Uint8Array | undefined;
+	let offset = 0;
+
+	// Decodes in the same turn as the read, so a bad prelude fails before the body is pulled again.
+	const accept = (
+		result: Awaited<ReturnType<ReturnType<typeof acquire>["read"]>>,
+	): IteratorResult<EventStreamMessage, void> | Promise<IteratorResult<EventStreamMessage, void> | undefined> => {
+		if (!result.done) {
+			chunk = result.value;
+			offset = 0;
+			try {
+				return advance();
+			} catch (error) {
+				// Cancel in this turn: disposal runs only after the stream has pulled the body again.
+				void reader?.cancel().catch(() => {});
+				throw error;
 			}
 		}
 		if (pending || preludeFilled > 0)
 			throw new AIError.EventStreamFrameError("truncated message at end of stream", "truncated");
 		completed = true;
-	} finally {
+		return end();
+	};
+	const decode = (): IteratorResult<EventStreamMessage, void> | undefined => {
+		if (!chunk || offset >= chunk.length) return undefined;
+		if (pending) {
+			const count = Math.min(pending.length - pendingFilled, chunk.length - offset);
+			pending.set(chunk.subarray(offset, offset + count), pendingFilled);
+			pendingFilled += count;
+			offset += count;
+			if (pendingFilled < pending.length) return undefined;
+			const frame = pending;
+			pending = undefined;
+			return emit(decodeValidatedFrame(frame));
+		}
+		const available = chunk.length - offset;
+		if (preludeFilled > 0 || available < HEADER_BLOCK_OFFSET) {
+			const count = Math.min(HEADER_BLOCK_OFFSET - preludeFilled, available);
+			prelude.set(chunk.subarray(offset, offset + count), preludeFilled);
+			preludeFilled += count;
+			offset += count;
+			if (preludeFilled < HEADER_BLOCK_OFFSET) return undefined;
+			preludeFilled = 0;
+			// total >= MIN_MESSAGE_LEN > prelude, so the frame always needs more bytes.
+			pending = new Uint8Array(declaredMessageLength(prelude));
+			pending.set(prelude);
+			pendingFilled = HEADER_BLOCK_OFFSET;
+			return undefined;
+		}
+		const total = declaredMessageLength(chunk.subarray(offset, offset + HEADER_BLOCK_OFFSET));
+		if (available >= total) {
+			const frame = decodeValidatedFrame(chunk.subarray(offset, offset + total));
+			offset += total;
+			return emit(frame);
+		}
+		pending = new Uint8Array(total);
+		pendingFilled = 0;
+		return undefined;
+	};
+	// Reads on in the turn that used up a chunk, so the stream is not pulled ahead of the decoder.
+	const advance = ():
+		| IteratorResult<EventStreamMessage, void>
+		| Promise<IteratorResult<EventStreamMessage, void> | undefined> => {
+		const item = decode();
+		if (item) return item;
+		// At most a prelude and the start of its body: a chunk never needs more steps before it emits or runs out.
+		if (chunk && offset < chunk.length) return advance();
+		chunk = undefined;
+		reader ??= acquire();
+		return reader.read().then(accept);
+	};
+	return generateAsync<EventStreamMessage>(advance, async () => {
+		if (!reader) return;
 		// On abnormal exit (consumer threw/broke, decode error) cancel the body so the
 		// HTTP connection is released instead of draining until GC.
 		if (!completed) await reader.cancel().catch(() => {});
 		reader.releaseLock();
-	}
+	});
 }

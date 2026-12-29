@@ -17,6 +17,16 @@ import { compilePattern } from "@oh-my-pi/omptype/jsonschema/runtime";
 import { isRecord, logger } from "@oh-my-pi/pi-utils";
 import { areJsonValuesEqual } from "./equality";
 import { stamp } from "./stamps";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	first,
+	forInKeys,
+	returning,
+	unfold,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 export interface JsonSchemaValidationIssue {
 	path: PropertyKey[];
@@ -80,20 +90,23 @@ function isTagSelectedBranch(branch: unknown, value: unknown): boolean {
 	const props = branch.properties;
 	if (!isRecord(props)) return false;
 	let matched = false;
-	for (const key in props) {
-		const propSchema = props[key];
-		if (!isRecord(propSchema)) continue;
-		const hasConst = Object.hasOwn(propSchema, "const");
-		const enumValues = Array.isArray(propSchema.enum) ? propSchema.enum : undefined;
-		if (!hasConst && !enumValues) continue;
-		if (!Object.hasOwn(value, key)) return false;
-		const candidate = value[key];
-		if (hasConst) {
-			if (!areJsonValuesEqual(candidate, propSchema.const)) return false;
-		} else if (enumValues && !enumValues.some(entry => areJsonValuesEqual(entry, candidate))) {
-			return false;
-		}
-		matched = true;
+	{
+		const walked = first(forInKeys(props), (key): Returned<boolean> | undefined => {
+			const propSchema = props[key];
+			if (!isRecord(propSchema)) return;
+			const hasConst = Object.hasOwn(propSchema, "const");
+			const enumValues = Array.isArray(propSchema.enum) ? propSchema.enum : undefined;
+			if (!hasConst && !enumValues) return;
+			if (!Object.hasOwn(value, key)) return returning(false);
+			const candidate = value[key];
+			if (hasConst) {
+				if (!areJsonValuesEqual(candidate, propSchema.const)) return returning(false);
+			} else if (enumValues && !enumValues.some(entry => areJsonValuesEqual(entry, candidate))) {
+				return returning(false);
+			}
+			matched = true;
+		});
+		if (walked) return walked.value;
 	}
 	return matched;
 }
@@ -101,10 +114,13 @@ function isTagSelectedBranch(branch: unknown, value: unknown): boolean {
 /** The unique discriminator-selected branch, or undefined when selection is ambiguous or absent. */
 export function getTagSelectedUnionBranch(branches: readonly unknown[], value: unknown): unknown {
 	let selected: unknown;
-	for (const branch of branches) {
-		if (!isTagSelectedBranch(branch, value)) continue;
-		if (selected !== undefined) return undefined;
-		selected = branch;
+	{
+		const walked1 = first(branches, (branch): Returned<unknown> | undefined => {
+			if (!isTagSelectedBranch(branch, value)) return;
+			if (selected !== undefined) return returning(undefined);
+			selected = branch;
+		});
+		if (walked1) return walked1.value;
 	}
 	return selected;
 }
@@ -173,9 +189,12 @@ function resolveLocalRef(root: unknown, ref: string): unknown | undefined {
 	const pointer = parseLocalRefPointer(ref);
 	if (pointer === undefined) return undefined;
 	let current: unknown = root;
-	for (const token of pointer) {
-		if (!isRecord(current) && !Array.isArray(current)) return undefined;
-		current = (current as Record<string, unknown>)[token];
+	{
+		const walked2 = first(pointer, (token): Returned<unknown | undefined> | undefined => {
+			if (!isRecord(current) && !Array.isArray(current)) return returning(undefined);
+			current = (current as Record<string, unknown>)[token];
+		});
+		if (walked2) return walked2.value;
 	}
 	return current;
 }
@@ -183,18 +202,21 @@ function resolveLocalRef(root: unknown, ref: string): unknown | undefined {
 /** A presence-only constraint, as distinct from restrictions on a property's value. */
 function requiresOnlyPropertyPresence(schema: unknown, key: string, root: unknown, depth = 0): boolean {
 	if (!isRecord(schema) || depth >= MAX_REF_DEPTH) return false;
-	for (const keyword of Object.keys(schema)) {
-		switch (keyword) {
-			case "required":
-			case "type":
-			case "$ref":
-			case "description":
-			case "title":
-			case "$comment":
-				break;
-			default:
-				return false;
-		}
+	{
+		const walked3 = first(Object.keys(schema), (keyword): Returned<boolean> | undefined => {
+			switch (keyword) {
+				case "required":
+				case "type":
+				case "$ref":
+				case "description":
+				case "title":
+				case "$comment":
+					break;
+				default:
+					return returning(false);
+			}
+		});
+		if (walked3) return walked3.value;
 	}
 	if ("$ref" in schema) {
 		if (typeof schema.$ref !== "string" || schema.required !== undefined || schema.type !== undefined) return false;
@@ -272,25 +294,37 @@ function computeSchemaDefinesProperty(schema: unknown, key: string): boolean {
 		}
 		const patternProperties = node.patternProperties;
 		if (isRecord(patternProperties)) {
-			for (const [pattern, patternSchema] of Object.entries(patternProperties)) {
-				try {
-					if (compilePattern(pattern).test(key)) {
-						if (patternSchema !== false) return true;
-					}
-				} catch {
-					// Invalid patterns are rejected by validation and cannot declare ownership.
-				}
+			{
+				const walked4 = first(
+					Object.entries(patternProperties),
+					([pattern, patternSchema]): Returned<boolean> | undefined => {
+						try {
+							if (compilePattern(pattern).test(key)) {
+								if (patternSchema !== false) return returning(true);
+							}
+						} catch {
+							// Invalid patterns are rejected by validation and cannot declare ownership.
+						}
+					},
+				);
+				if (walked4) return walked4.value;
 			}
 		}
 		if (isRecord(node.unevaluatedProperties)) return true;
 		if (isRecord(node.additionalProperties)) return true;
-		for (const keyword of ["anyOf", "oneOf", "allOf"] as const) {
-			const branches = node[keyword];
-			if (Array.isArray(branches) && branches.some(branch => visit(branch, context))) return true;
+		{
+			const walked5 = first(["anyOf", "oneOf", "allOf"] as const, (keyword): Returned<boolean> | undefined => {
+				const branches = node[keyword];
+				if (Array.isArray(branches) && branches.some(branch => visit(branch, context))) return returning(true);
+			});
+			if (walked5) return walked5.value;
 		}
 		if (visit(node.if, "predicate")) return true;
-		for (const keyword of ["then", "else"] as const) {
-			if (visit(node[keyword], context)) return true;
+		{
+			const walked6 = first(["then", "else"] as const, (keyword): Returned<boolean> | undefined => {
+				if (visit(node[keyword], context)) return returning(true);
+			});
+			if (walked6) return walked6.value;
 		}
 		// `not: { required: [key] }` forbids the name rather than declaring data.
 		// Negated value constraints still own their inputs and must be validated.
@@ -308,16 +342,22 @@ function computeSchemaDefinesProperty(schema: unknown, key: string): boolean {
 		const dependentRequired = node.dependentRequired;
 		if (isRecord(dependentRequired)) {
 			if (Object.hasOwn(dependentRequired, key)) return true;
-			for (const dependencies of Object.values(dependentRequired)) {
-				if (Array.isArray(dependencies) && dependencies.includes(key)) return true;
+			{
+				const walked7 = first(Object.values(dependentRequired), (dependencies): Returned<boolean> | undefined => {
+					if (Array.isArray(dependencies) && dependencies.includes(key)) return returning(true);
+				});
+				if (walked7) return walked7.value;
 			}
 		}
 		const dependencies = node.dependencies;
 		if (isRecord(dependencies)) {
 			if (Object.hasOwn(dependencies, key)) return true;
-			for (const dependency of Object.values(dependencies)) {
-				if (Array.isArray(dependency) && dependency.includes(key)) return true;
-				if (visit(dependency, context)) return true;
+			{
+				const walked8 = first(Object.values(dependencies), (dependency): Returned<boolean> | undefined => {
+					if (Array.isArray(dependency) && dependency.includes(key)) return returning(true);
+					if (visit(dependency, context)) return returning(true);
+				});
+				if (walked8) return walked8.value;
 			}
 		}
 		if (typeof node.$ref === "string") {
@@ -412,29 +452,29 @@ function validateSchemaNode(
 		valid = false;
 	}
 
-	for (const keyword of ["anyOf", "oneOf", "allOf"] as const) {
+	each(["anyOf", "oneOf", "allOf"] as const, keyword => {
 		const branches = schema[keyword];
-		if (!Array.isArray(branches)) continue;
+		if (!Array.isArray(branches)) return;
 		if (keyword === "allOf") {
-			for (const branch of branches) {
+			each(branches, branch => {
 				valid = validateSchemaNode(branch, value, path, ctx, issues) && valid;
-			}
-			continue;
+			});
+			return;
 		}
 
 		let matches = 0;
 		let firstIssues: JsonSchemaValidationIssue[] | undefined;
 		let selectedIssues: JsonSchemaValidationIssue[] | undefined;
 		const selectedBranch = getTagSelectedUnionBranch(branches, value);
-		for (const branch of branches) {
+		each(branches, branch => {
 			const branchIssues: JsonSchemaValidationIssue[] = [];
 			if (validateSchemaNode(branch, value, path, ctx, branchIssues)) {
 				matches += 1;
-				continue;
+				return;
 			}
 			if (!firstIssues) firstIssues = branchIssues;
 			if (branch === selectedBranch) selectedIssues = branchIssues;
-		}
+		});
 		const branchValid = keyword === "anyOf" ? matches > 0 : matches === 1;
 		if (!branchValid) {
 			if (matches === 0 && selectedIssues && selectedIssues.length > 0) {
@@ -448,9 +488,9 @@ function validateSchemaNode(
 				// value as-is. Surface all issues (deep ones remain individually
 				// repairable by lossless coercions) but mark their provenance so
 				// lossy repairs (stringify, key deletion, singleton wrap) stay off.
-				for (const branchIssue of firstIssues) {
+				each(firstIssues, branchIssue => {
 					issues.push(branchIssue.fromUnionBranch ? branchIssue : { ...branchIssue, fromUnionBranch: true });
-				}
+				});
 			} else {
 				pushIssue(
 					issues,
@@ -463,7 +503,7 @@ function validateSchemaNode(
 			}
 			valid = false;
 		}
-	}
+	});
 
 	if ("not" in schema) {
 		const notIssues: JsonSchemaValidationIssue[] = [];
@@ -527,29 +567,29 @@ function validateObjectKeywords(
 	let valid = true;
 	const properties = isRecord(schema.properties) ? schema.properties : {};
 	if (isRequiredSet(schema.required)) {
-		for (const key of schema.required) {
+		each(schema.required, key => {
 			if (!Object.hasOwn(value, key)) {
 				pushIssue(issues, [...path, key], "is required", { keyword: "required" });
 				valid = false;
 			}
-		}
+		});
 	}
 
-	for (const key in properties) {
-		if (!Object.hasOwn(value, key)) continue;
+	each(forInKeys(properties), key => {
+		if (!Object.hasOwn(value, key)) return;
 		valid = validateSchemaNode(properties[key], value[key], [...path, key], ctx, issues) && valid;
-	}
+	});
 
 	if (schema.propertyNames !== undefined) {
-		for (const key of Object.keys(value)) {
+		each(Object.keys(value), key => {
 			valid = validateSchemaNode(schema.propertyNames, key, [...path, key], ctx, issues) && valid;
-		}
+		});
 	}
 
 	const known = new Set(Object.keys(properties));
 	if (isRecord(schema.patternProperties)) {
 		const patternProperties = schema.patternProperties;
-		for (const pattern in patternProperties) {
+		each(forInKeys(patternProperties), pattern => {
 			const patternSchema = patternProperties[pattern];
 			let re: RegExp;
 			try {
@@ -557,56 +597,56 @@ function validateObjectKeywords(
 			} catch {
 				pushIssue(issues, path, `invalid patternProperties regex ${pattern}`, { keyword: "patternProperties" });
 				valid = false;
-				continue;
+				return;
 			}
-			for (const key in value) {
-				if (!re.test(key)) continue;
+			each(forInKeys(value), key => {
+				if (!re.test(key)) return;
 				known.add(key);
 				valid = validateSchemaNode(patternSchema, value[key], [...path, key], ctx, issues) && valid;
-			}
-		}
+			});
+		});
 	}
 
 	if (isRecord(schema.dependentRequired)) {
 		const dependentRequired = schema.dependentRequired;
-		for (const key in dependentRequired) {
+		each(forInKeys(dependentRequired), key => {
 			const deps = dependentRequired[key];
-			if (!Object.hasOwn(value, key)) continue;
-			if (!Array.isArray(deps)) continue;
-			for (const dep of deps) {
-				if (typeof dep !== "string") continue;
+			if (!Object.hasOwn(value, key)) return;
+			if (!Array.isArray(deps)) return;
+			each(deps, dep => {
+				if (typeof dep !== "string") return;
 				if (!Object.hasOwn(value, dep)) {
 					pushIssue(issues, [...path, dep], `is required when "${key}" is present`, {
 						keyword: "dependentRequired",
 					});
 					valid = false;
 				}
-			}
-		}
+			});
+		});
 	}
 
 	if (isRecord(schema.dependentSchemas)) {
 		const dependentSchemas = schema.dependentSchemas;
-		for (const key in dependentSchemas) {
-			if (!Object.hasOwn(value, key)) continue;
+		each(forInKeys(dependentSchemas), key => {
+			if (!Object.hasOwn(value, key)) return;
 			valid = validateSchemaNode(dependentSchemas[key], value, path, ctx, issues) && valid;
-		}
+		});
 	}
 
 	// `known` includes property names and any keys matched by patternProperties
 	// above, so additionalProperties only governs the genuine leftovers.
 	const additional = schema.additionalProperties;
 	if (additional === false) {
-		for (const key of Object.keys(value)) {
-			if (known.has(key)) continue;
+		each(Object.keys(value), key => {
+			if (known.has(key)) return;
 			pushIssue(issues, [...path, key], "must not be present", { keyword: "additionalProperties" });
 			valid = false;
-		}
+		});
 	} else if (additional !== undefined && additional !== true) {
-		for (const key in value) {
-			if (known.has(key)) continue;
+		each(forInKeys(value), key => {
+			if (known.has(key)) return;
 			valid = validateSchemaNode(additional, value[key], [...path, key], ctx, issues) && valid;
-		}
+		});
 	}
 
 	if (typeof schema.minProperties === "number" && Object.keys(value).length < schema.minProperties) {
@@ -639,12 +679,40 @@ function validateArrayKeywords(
 		valid = false;
 	}
 	if (schema.uniqueItems === true) {
-		for (let i = 0; i < value.length; i += 1) {
-			for (let j = i + 1; j < value.length; j += 1) {
-				if (!areJsonValuesEqual(value[i], value[j])) continue;
-				pushIssue(issues, [...path, j], "must be unique", { keyword: "uniqueItems" });
-				valid = false;
-			}
+		{
+			let cursor = 0;
+			const spin2 = (i: number, budget: number): Break | undefined => {
+				if (!(i < value.length)) return BREAK;
+				{
+					let cursor2 = i + 1;
+					const spin = (j: number, budget2: number): Break | undefined => {
+						if (!(j < value.length)) return BREAK;
+						if (!areJsonValuesEqual(value[i], value[j])) {
+							if (budget2 === 0) {
+								cursor2 = j + 1;
+								return;
+							}
+							return spin(j + 1, budget2 - 1);
+						}
+						pushIssue(issues, [...path, j], "must be unique", { keyword: "uniqueItems" });
+						valid = false;
+
+						if (budget2 === 0) {
+							cursor2 = j + 1;
+							return;
+						}
+						return spin(j + 1, budget2 - 1);
+					};
+					unfold(() => spin(cursor2, 64));
+				}
+
+				if (budget === 0) {
+					cursor = i + 1;
+					return;
+				}
+				return spin2(i + 1, budget - 1);
+			};
+			unfold(() => spin2(cursor, 64));
 		}
 	}
 
@@ -659,17 +727,50 @@ function validateArrayKeywords(
 		valid = false;
 	} else if (prefixItems) {
 		const limit = Math.min(prefixItems.length, value.length);
-		for (let i = 0; i < limit; i += 1) {
-			valid = validateSchemaNode(prefixItems[i], value[i], [...path, i], ctx, issues) && valid;
+		{
+			let cursor3 = 0;
+			const spin3 = (i: number, budget3: number): Break | undefined => {
+				if (!(i < limit)) return BREAK;
+				valid = validateSchemaNode(prefixItems[i], value[i], [...path, i], ctx, issues) && valid;
+
+				if (budget3 === 0) {
+					cursor3 = i + 1;
+					return;
+				}
+				return spin3(i + 1, budget3 - 1);
+			};
+			unfold(() => spin3(cursor3, 64));
 		}
 		if (items !== undefined) {
-			for (let i = prefixItems.length; i < value.length; i += 1) {
-				valid = validateSchemaNode(items, value[i], [...path, i], ctx, issues) && valid;
+			{
+				let cursor4 = prefixItems.length;
+				const spin4 = (i: number, budget4: number): Break | undefined => {
+					if (!(i < value.length)) return BREAK;
+					valid = validateSchemaNode(items, value[i], [...path, i], ctx, issues) && valid;
+
+					if (budget4 === 0) {
+						cursor4 = i + 1;
+						return;
+					}
+					return spin4(i + 1, budget4 - 1);
+				};
+				unfold(() => spin4(cursor4, 64));
 			}
 		}
 	} else if (items !== undefined) {
-		for (let i = 0; i < value.length; i += 1) {
-			valid = validateSchemaNode(items, value[i], [...path, i], ctx, issues) && valid;
+		{
+			let cursor5 = 0;
+			const spin5 = (i: number, budget5: number): Break | undefined => {
+				if (!(i < value.length)) return BREAK;
+				valid = validateSchemaNode(items, value[i], [...path, i], ctx, issues) && valid;
+
+				if (budget5 === 0) {
+					cursor5 = i + 1;
+					return;
+				}
+				return spin5(i + 1, budget5 - 1);
+			};
+			unfold(() => spin5(cursor5, 64));
 		}
 	}
 
@@ -677,11 +778,22 @@ function validateArrayKeywords(
 		const minContains = typeof schema.minContains === "number" ? schema.minContains : 1;
 		const maxContains = typeof schema.maxContains === "number" ? schema.maxContains : Infinity;
 		let count = 0;
-		for (let i = 0; i < value.length; i += 1) {
-			const containsIssues: JsonSchemaValidationIssue[] = [];
-			if (validateSchemaNode(schema.contains, value[i], [...path, i], ctx, containsIssues)) {
-				count += 1;
-			}
+		{
+			let cursor6 = 0;
+			const spin6 = (i: number, budget6: number): Break | undefined => {
+				if (!(i < value.length)) return BREAK;
+				const containsIssues: JsonSchemaValidationIssue[] = [];
+				if (validateSchemaNode(schema.contains, value[i], [...path, i], ctx, containsIssues)) {
+					count += 1;
+				}
+
+				if (budget6 === 0) {
+					cursor6 = i + 1;
+					return;
+				}
+				return spin6(i + 1, budget6 - 1);
+			};
+			unfold(() => spin6(cursor6, 64));
 		}
 		if (count < minContains) {
 			pushIssue(issues, path, `must contain at least ${minContains} matching item(s)`, { keyword: "contains" });

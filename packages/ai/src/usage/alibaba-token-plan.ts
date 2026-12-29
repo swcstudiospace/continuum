@@ -15,6 +15,7 @@ import type {
 import { isRecord } from "../utils";
 import { alibabaTokenPlanCookieError } from "../utils/alibaba-token-plan-cookie";
 import { HOUR_MS, parsePositiveTimestamp, WEEK_MS } from "./shared";
+import { type Returned, first, returning } from "@oh-my-pi/pi-continuum/unfold";
 
 const PROVIDER = "alibaba-token-plan";
 const USAGE_API = "zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/usage";
@@ -56,11 +57,14 @@ const CHINA_CONSOLE = {
 } as const;
 
 function extractCookieValue(header: string, name: string): string | undefined {
-	for (const segment of header.split(";")) {
-		const separator = segment.indexOf("=");
-		if (separator < 0 || segment.slice(0, separator).trim() !== name) continue;
-		const value = segment.slice(separator + 1).trim();
-		return value || undefined;
+	{
+		const walked = first(header.split(";"), (segment): Returned<string | undefined> | undefined => {
+			const separator = segment.indexOf("=");
+			if (separator < 0 || segment.slice(0, separator).trim() !== name) return;
+			const value = segment.slice(separator + 1).trim();
+			return returning(value || undefined);
+		});
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -112,10 +116,16 @@ function buildLimit(
 }
 
 function accountIdFromUserData(value: Record<string, unknown>): string | undefined {
-	for (const key of ["accountId", "userId", "aliyunId", "loginId"]) {
-		const candidate = value[key];
-		if (typeof candidate === "string" && candidate.trim()) return candidate.trim();
-		if (typeof candidate === "number" && Number.isFinite(candidate)) return String(candidate);
+	{
+		const walked1 = first(
+			["accountId", "userId", "aliyunId", "loginId"],
+			(key): Returned<string | undefined> | undefined => {
+				const candidate = value[key];
+				if (typeof candidate === "string" && candidate.trim()) return returning(candidate.trim());
+				if (typeof candidate === "number" && Number.isFinite(candidate)) return returning(String(candidate));
+			},
+		);
+		if (walked1) return walked1.value;
 	}
 	return undefined;
 }

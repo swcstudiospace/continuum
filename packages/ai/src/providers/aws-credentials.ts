@@ -31,6 +31,7 @@ import {
 } from "../utils/aws-profile";
 import { isLocalOrMetadataHost } from "../utils/proxy";
 import { type AwsCredentials, signRequest } from "./aws-sigv4";
+import { type Break, type Returned, BREAK, each, firstAsync, returning, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 export interface ResolvedCredentials extends AwsCredentials {
 	/** Absolute expiration timestamp in ms. `undefined` for non-expiring static creds. */
@@ -520,20 +521,26 @@ async function loadSsoCachedToken(
 	const candidates: string[] = [];
 	const hash = Bun.SHA1.hash(sessionName || startUrl, "hex");
 	candidates.push(`${hash}.json`);
-	for (const entry of entries) {
+	each(entries, entry => {
 		if (entry.endsWith(".json") && !candidates.includes(entry)) candidates.push(entry);
-	}
-	for (const file of candidates) {
-		if (!entries.includes(file)) continue;
-		try {
-			const text = await fs.promises.readFile(path.join(cacheDir, file), "utf8");
-			const parsed = JSON.parse(text) as SsoCachedToken;
-			if (parsed.startUrl === startUrl || (sessionName && file === `${hash}.json`)) {
-				return { token: parsed, file };
-			}
-		} catch (err) {
-			logger.debug("aws-credentials: failed to read SSO cache", { file, err: String(err) });
-		}
+	});
+	{
+		const walked = await firstAsync(
+			candidates,
+			async (file): Promise<Returned<SsoCacheEntry | undefined> | undefined> => {
+				if (!entries.includes(file)) return;
+				try {
+					const text = await fs.promises.readFile(path.join(cacheDir, file), "utf8");
+					const parsed = JSON.parse(text) as SsoCachedToken;
+					if (parsed.startUrl === startUrl || (sessionName && file === `${hash}.json`)) {
+						return returning({ token: parsed, file });
+					}
+				} catch (err) {
+					logger.debug("aws-credentials: failed to read SSO cache", { file, err: String(err) });
+				}
+			},
+		);
+		if (walked) return walked.value;
 	}
 	return undefined;
 }
@@ -740,10 +747,10 @@ function tokenizeWindowsCommand(cmd: string): string[] {
 	let hasToken = false;
 	let quoted = false;
 	let backslashes = 0;
-	for (const ch of cmd) {
+	each(cmd, ch => {
 		if (ch === "\\") {
 			backslashes++;
-			continue;
+			return;
 		}
 		if (ch === '"') {
 			current += "\\".repeat(backslashes >> 1);
@@ -752,7 +759,7 @@ function tokenizeWindowsCommand(cmd: string): string[] {
 			backslashes = 0;
 			if (escaped) current += '"';
 			else quoted = !quoted;
-			continue;
+			return;
 		}
 		if (backslashes > 0) {
 			current += "\\".repeat(backslashes);
@@ -765,11 +772,11 @@ function tokenizeWindowsCommand(cmd: string): string[] {
 				current = "";
 				hasToken = false;
 			}
-			continue;
+			return;
 		}
 		current += ch;
 		hasToken = true;
-	}
+	});
 	if (quoted) {
 		throw new AIError.AwsCredentialsError(
 			"AWS credential_process command has an unterminated quote.",
@@ -795,61 +802,99 @@ function tokenizePosixCommand(cmd: string): string[] {
 	let current = "";
 	let hasToken = false;
 	let mode: "normal" | "single" | "double" = "normal";
-	for (let i = 0; i < cmd.length; i++) {
-		const ch = cmd[i];
-		if (mode === "normal") {
-			if (ch === "'") {
-				mode = "single";
+	{
+		let i = 0;
+		const spin = (budget: number): Break | undefined => {
+			if (!(i < cmd.length)) return BREAK;
+			const ch = cmd[i];
+			if (mode === "normal") {
+				if (ch === "'") {
+					mode = "single";
+					hasToken = true;
+					{
+						i++;
+						return budget === 0 ? undefined : spin(budget - 1);
+					}
+				}
+				if (ch === '"') {
+					mode = "double";
+					hasToken = true;
+					{
+						i++;
+						return budget === 0 ? undefined : spin(budget - 1);
+					}
+				}
+				if (ch === "\\" && i + 1 < cmd.length) {
+					current += cmd[++i];
+					hasToken = true;
+					{
+						i++;
+						return budget === 0 ? undefined : spin(budget - 1);
+					}
+				}
+				if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r") {
+					if (hasToken) {
+						tokens.push(current);
+						current = "";
+						hasToken = false;
+					}
+					{
+						i++;
+						return budget === 0 ? undefined : spin(budget - 1);
+					}
+				}
+				current += ch;
 				hasToken = true;
-				continue;
+				{
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
 			}
+			if (mode === "single") {
+				if (ch === "'") {
+					mode = "normal";
+					{
+						i++;
+						return budget === 0 ? undefined : spin(budget - 1);
+					}
+				}
+				current += ch;
+				{
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
+			}
+			// double-quote
 			if (ch === '"') {
-				mode = "double";
-				hasToken = true;
-				continue;
+				mode = "normal";
+				{
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
 			}
 			if (ch === "\\" && i + 1 < cmd.length) {
-				current += cmd[++i];
-				hasToken = true;
-				continue;
-			}
-			if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r") {
-				if (hasToken) {
-					tokens.push(current);
-					current = "";
-					hasToken = false;
+				const next = cmd[i + 1];
+				if (next === "$" || next === "`" || next === '"' || next === "\\") {
+					current += next;
+					i++;
+					{
+						i++;
+						return budget === 0 ? undefined : spin(budget - 1);
+					}
 				}
-				continue;
+				// Preserve literal backslash for Windows paths.
+				current += ch;
+				{
+					i++;
+					return budget === 0 ? undefined : spin(budget - 1);
+				}
 			}
 			current += ch;
-			hasToken = true;
-			continue;
-		}
-		if (mode === "single") {
-			if (ch === "'") {
-				mode = "normal";
-				continue;
-			}
-			current += ch;
-			continue;
-		}
-		// double-quote
-		if (ch === '"') {
-			mode = "normal";
-			continue;
-		}
-		if (ch === "\\" && i + 1 < cmd.length) {
-			const next = cmd[i + 1];
-			if (next === "$" || next === "`" || next === '"' || next === "\\") {
-				current += next;
-				i++;
-				continue;
-			}
-			// Preserve literal backslash for Windows paths.
-			current += ch;
-			continue;
-		}
-		current += ch;
+
+			i++;
+			return budget === 0 ? undefined : spin(budget - 1);
+		};
+		unfold(() => spin(64));
 	}
 	if (mode !== "normal") {
 		throw new AIError.AwsCredentialsError(

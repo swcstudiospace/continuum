@@ -21,6 +21,15 @@ import { waitForRetry } from "../utils/retry-wait";
 import { buildClaudeOAuthHeaders, claudeApiUrl, claudeOAuthBaseUrls } from "./claude-api";
 import { listClaudeResetCredits, parseClaudeResetCreditsFromUsagePayload } from "./claude-reset";
 import { HOUR_MS, parseIsoTimestamp, percentUsageAmount, usageStatus, WEEK_MS } from "./shared";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	firstAsync,
+	iterateAsync,
+	returning,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 const MAX_ATTEMPTS = 3;
 const BASE_RETRY_DELAY_MS = 500;
@@ -188,20 +197,20 @@ function getApiLimitDisplayName(scope: unknown): string | undefined {
 function parseApiLimitEntries(raw: unknown): ParsedApiLimitEntry[] {
 	if (!Array.isArray(raw)) return [];
 	const entries: ParsedApiLimitEntry[] = [];
-	for (const rawEntry of raw) {
-		if (!isRecord(rawEntry)) continue;
+	each(raw, rawEntry => {
+		if (!isRecord(rawEntry)) return;
 		const entry = rawEntry as ClaudeApiLimitEntry;
-		if (typeof entry.kind !== "string") continue;
+		if (typeof entry.kind !== "string") return;
 		const utilization = toNumber(entry.percent);
 		const resetsAt = parseIsoTimestamp(typeof entry.resets_at === "string" ? entry.resets_at : undefined);
-		if (utilization === undefined && resetsAt === undefined) continue;
+		if (utilization === undefined && resetsAt === undefined) return;
 		const displayName = getApiLimitDisplayName(entry.scope);
 		entries.push({
 			kind: entry.kind,
 			bucket: { utilization, resetsAt },
 			...(displayName ? { displayName } : {}),
 		});
-	}
+	});
 	return entries;
 }
 
@@ -340,75 +349,83 @@ async function fetchUsagePayload(
 
 	let lastPayload: ClaudeUsageResponse | null = null;
 	let endpointAbsent = false;
-	for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-		try {
-			const response = await ctx.fetch(url, { headers, signal });
+	{
+		const walked = await iterateAsync(
+			0 as number,
+			attempt => attempt < MAX_ATTEMPTS,
+			attempt => attempt + 1,
+			async (attempt: number): Promise<Returned<ClaudeUsagePayloadResult> | Break | undefined> => {
+				try {
+					const response = await ctx.fetch(url, { headers, signal });
 
-			if (!response.ok) {
-				// Absence outranks the generic transient classification: 501 is a 5xx,
-				// but "not implemented" does not become implemented on replay.
-				const absent = ENDPOINT_ABSENT_STATUSES.has(response.status);
-				const retryable = !absent && isRetryableStatus(response.status);
-				ctx.logger?.warn("Claude usage fetch failed", {
-					status: response.status,
-					statusText: response.statusText,
-					attempt,
-					willRetry: retryable && attempt < MAX_ATTEMPTS - 1,
-				});
-				if (response.status === 429) ctx.onRateLimit?.(response.headers.get("retry-after"));
-				if (!retryable) return { payload: null, endpointAbsent: absent };
-				const retryAfter = response.headers.get("retry-after");
-				if (!(await waitBeforeRetry(attempt, retryAfter, signal, ctx.retryWait))) break;
-				continue;
-			}
+					if (!response.ok) {
+						// Absence outranks the generic transient classification: 501 is a 5xx,
+						// but "not implemented" does not become implemented on replay.
+						const absent = ENDPOINT_ABSENT_STATUSES.has(response.status);
+						const retryable = !absent && isRetryableStatus(response.status);
+						ctx.logger?.warn("Claude usage fetch failed", {
+							status: response.status,
+							statusText: response.statusText,
+							attempt,
+							willRetry: retryable && attempt < MAX_ATTEMPTS - 1,
+						});
+						if (response.status === 429) ctx.onRateLimit?.(response.headers.get("retry-after"));
+						if (!retryable) return returning({ payload: null, endpointAbsent: absent });
+						const retryAfter = response.headers.get("retry-after");
+						if (!(await waitBeforeRetry(attempt, retryAfter, signal, ctx.retryWait))) return BREAK;
+						return;
+					}
 
-			const body = await response.text();
-			if (body.trim().length === 0) {
-				// An empty 2xx serves nothing here; a gateway answering unknown paths
-				// this way has no usage endpoint to poll.
-				return { payload: lastPayload, endpointAbsent: true };
-			}
-			let parsed: unknown;
-			try {
-				parsed = JSON.parse(body) as unknown;
-			} catch {
-				// A non-JSON 2xx is this host answering something else at this path
-				// (an index page, a plain-text notice). A body that claims JSON and
-				// fails to parse is truncated or garbled instead, so keep retrying it
-				// against this host rather than moving the request.
-				const claimsJson = /json/i.test(response.headers.get("content-type") ?? "");
-				ctx.logger?.warn("Claude usage response was not JSON", {
-					contentType: response.headers.get("content-type") ?? undefined,
-					attempt,
-					willRetry: claimsJson && attempt < MAX_ATTEMPTS - 1,
-				});
-				if (!claimsJson) return { payload: lastPayload, endpointAbsent: true };
-				if (!(await waitBeforeRetry(attempt, null, signal, ctx.retryWait))) break;
-				continue;
-			}
-			if (isRecord(parsed)) {
-				const payload = parsed as ClaudeUsageResponse;
-				lastPayload = payload;
-				if (hasUsageData(payload)) return { payload, endpointAbsent: false };
-				endpointAbsent = !looksLikeUsagePayload(payload);
-			} else {
-				endpointAbsent = true;
-			}
+					const body = await response.text();
+					if (body.trim().length === 0) {
+						// An empty 2xx serves nothing here; a gateway answering unknown paths
+						// this way has no usage endpoint to poll.
+						return returning({ payload: lastPayload, endpointAbsent: true });
+					}
+					let parsed: unknown;
+					try {
+						parsed = JSON.parse(body) as unknown;
+					} catch {
+						// A non-JSON 2xx is this host answering something else at this path
+						// (an index page, a plain-text notice). A body that claims JSON and
+						// fails to parse is truncated or garbled instead, so keep retrying it
+						// against this host rather than moving the request.
+						const claimsJson = /json/i.test(response.headers.get("content-type") ?? "");
+						ctx.logger?.warn("Claude usage response was not JSON", {
+							contentType: response.headers.get("content-type") ?? undefined,
+							attempt,
+							willRetry: claimsJson && attempt < MAX_ATTEMPTS - 1,
+						});
+						if (!claimsJson) return returning({ payload: lastPayload, endpointAbsent: true });
+						if (!(await waitBeforeRetry(attempt, null, signal, ctx.retryWait))) return BREAK;
+						return;
+					}
+					if (isRecord(parsed)) {
+						const payload = parsed as ClaudeUsageResponse;
+						lastPayload = payload;
+						if (hasUsageData(payload)) return returning({ payload, endpointAbsent: false });
+						endpointAbsent = !looksLikeUsagePayload(payload);
+					} else {
+						endpointAbsent = true;
+					}
 
-			ctx.logger?.warn("Claude usage response missing usage data", {
-				attempt,
-				willRetry: attempt < MAX_ATTEMPTS - 1,
-			});
-			if (!(await waitBeforeRetry(attempt, null, signal, ctx.retryWait))) break;
-		} catch (error) {
-			if (isAbortError(error, signal)) return { payload: null, endpointAbsent: false };
-			ctx.logger?.warn("Claude usage fetch error", {
-				error: String(error),
-				attempt,
-				willRetry: attempt < MAX_ATTEMPTS - 1,
-			});
-			if (!(await waitBeforeRetry(attempt, null, signal, ctx.retryWait))) break;
-		}
+					ctx.logger?.warn("Claude usage response missing usage data", {
+						attempt,
+						willRetry: attempt < MAX_ATTEMPTS - 1,
+					});
+					if (!(await waitBeforeRetry(attempt, null, signal, ctx.retryWait))) return BREAK;
+				} catch (error) {
+					if (isAbortError(error, signal)) return returning({ payload: null, endpointAbsent: false });
+					ctx.logger?.warn("Claude usage fetch error", {
+						error: String(error),
+						attempt,
+						willRetry: attempt < MAX_ATTEMPTS - 1,
+					});
+					if (!(await waitBeforeRetry(attempt, null, signal, ctx.retryWait))) return BREAK;
+				}
+			},
+		);
+		if (walked !== undefined && walked !== BREAK) return walked.value;
 	}
 
 	return { payload: lastPayload, endpointAbsent };
@@ -718,14 +735,14 @@ function buildClaudeWeeklyTierLimit(
 function buildScopedWeeklyUsageLimits(entries: readonly ParsedApiLimitEntry[]): UsageLimit[] {
 	const seenSlugs = new Set<string>();
 	const limits: UsageLimit[] = [];
-	for (const entry of entries) {
-		if (entry.kind !== "weekly_scoped" || !entry.displayName) continue;
+	each(entries, entry => {
+		if (entry.kind !== "weekly_scoped" || !entry.displayName) return;
 		const slug = slugify(entry.displayName);
-		if (!slug || seenSlugs.has(slug)) continue;
+		if (!slug || seenSlugs.has(slug)) return;
 		seenSlugs.add(slug);
 		const limit = buildClaudeWeeklyTierLimit(slug, entry.displayName, entry.bucket);
 		if (limit) limits.push(limit);
-	}
+	});
 	return limits;
 }
 
@@ -764,12 +781,12 @@ async function fetchClaudeUsage(params: UsageFetchParams, ctx: UsageFetchContext
 
 	let baseUrl: string | undefined;
 	let payload: ClaudeUsageResponse | null = null;
-	for (const candidate of claudeOAuthBaseUrls(params.baseUrl)) {
+	await firstAsync(claudeOAuthBaseUrls(params.baseUrl), async candidate => {
 		const result = await fetchUsagePayload(`${candidate}/usage`, headers, ctx, params.signal);
 		if (result.payload && hasUsageData(result.payload)) {
 			baseUrl = candidate;
 			payload = result.payload;
-			break;
+			return BREAK;
 		}
 		// Usage-shaped body without numbers: retries already gave up on fresher
 		// numbers here, so hold it while the remaining candidate is probed.
@@ -777,13 +794,13 @@ async function fetchClaudeUsage(params: UsageFetchParams, ctx: UsageFetchContext
 			baseUrl = candidate;
 			payload = result.payload;
 		}
-		if (params.signal?.aborted) break;
+		if (params.signal?.aborted) return BREAK;
 		// Only a host that answered "no usage endpoint here" justifies moving the
 		// request off the configured one. A refused credential (401/403) or a
 		// transient failure is that host's answer about this account, so it stands
 		// and the next poll retries it.
-		if (!result.endpointAbsent) break;
-	}
+		if (!result.endpointAbsent) return BREAK;
+	});
 	if (!payload || baseUrl === undefined) return null;
 	const report = parseClaudeUsagePayload(payload, credential, `${baseUrl}/usage`);
 	const resetCreditList =
@@ -1136,12 +1153,12 @@ export const claudeRankingStrategy: CredentialRankingStrategy = {
 		// offered and the block stands until its own clock expires.
 		const scopedWeeklyLimits = report.limits.filter(isScopedWeeklyRow);
 		const tierScopes: { blockScope: string; limits: UsageLimit[] }[] = [];
-		for (const tier of SCOPED_WEEKLY_TIER_KINDS) {
+		each(SCOPED_WEEKLY_TIER_KINDS, tier => {
 			const labelled = scopedWeeklyLimits.filter(limit => limit.scope.tier === tier);
 			const gates = labelled.length > 0 ? labelled : scopedWeeklyLimits;
-			if (gates.length === 0) continue;
+			if (gates.length === 0) return;
 			tierScopes.push({ blockScope: `tier:${tier}`, limits: [...sharedLimits, ...gates] });
-		}
+		});
 		// The endpoint returns a report as soon as one window parses, and a tier
 		// 429 can be caused by a shared wall. A payload missing a shared gate
 		// leaves the block's cause unknown. One exception: a report exposing a

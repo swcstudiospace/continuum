@@ -26,6 +26,16 @@ import {
 	type ResponsesWebSocketFrameCodec,
 	ResponsesWebSocketTransportError,
 } from "./responses-websocket-connection";
+import {
+	type Break,
+	type Returned,
+	BREAK,
+	each,
+	forAwait,
+	returning,
+	unfold,
+	unfoldAsync,
+} from "@oh-my-pi/pi-continuum/unfold";
 
 /** A socket idle longer than this is closed; the server drops its anchor at the same age. */
 const IDLE_REUSE_MS = 5 * 60_000;
@@ -315,119 +325,127 @@ export class DeltaTunnelSession {
 			}
 			const maxFrame = limits.max_frame > 0 ? limits.max_frame : TUNNEL_DEFAULT_MAX_FRAME;
 			let anchor = options.anchors && limits.anchors ? this.#anchor : undefined;
-			for (;;) {
-				const seq = ++this.#seq;
-				const { base, keep, payload } = await this.#encode(request.body, anchor).catch(error => {
-					// An abort closes the session, which is what rejected the encode.
-					signal?.throwIfAborted();
-					throw error;
-				});
-				signal?.throwIfAborted();
-				this.#assertOpenForSend();
-				// A server closes on a larger payload outright, which would leave the request ambiguous.
-				if (payload.length > limits.max_body + TUNNEL_PAYLOAD_SLACK) {
-					throw new DeltaTunnelUnsentError("too_large", "request payload exceeds the tunnel limit");
-				}
-				const frames = tunnelRequestFrames(
-					seq,
-					{
-						path: request.path,
-						h: request.headers,
-						base,
-						keep,
-						len: request.body.length,
-						sum: tunnelBodySum(request.body),
-					},
-					payload,
-					maxFrame,
-				);
-				let wireBytes = 0;
-				for (const frame of frames) {
-					if (frame.type === "req") wireBytes += tunnelRequestOverhead(seq, frame.header) + frame.chunk.length;
-					else if (frame.type === "req_more") wireBytes += tunnelRequestOverhead(seq) + frame.chunk.length;
-				}
-				options.onSend?.(wireBytes);
-				const [head, ...more] = frames as unknown as Record<string, unknown>[];
-				const events = this.connection.streamRequest({ send: head, more }, {});
-				let first: TunnelFrame;
-				try {
-					const next = await events.next();
-					if (next.done) throw new ResponsesWebSocketTransportError("closed", "before-terminal", "tunnel closed");
-					first = next.value as unknown as TunnelFrame;
-				} catch (error) {
-					await events.return(undefined);
-					if (signal?.aborted) throw signal.reason ?? error;
-					if (error instanceof ResponsesWebSocketTransportError) {
-						// Nothing left the socket, or the server refused the message itself.
-						if (error.reason === "unavailable") {
-							throw new DeltaTunnelUnsentError("socket", "tunnel socket is unavailable", { cause: error });
+			{
+				return (
+					await unfoldAsync(async (): Promise<Returned<DeltaTunnelResponse> | undefined> => {
+						const seq = ++this.#seq;
+						const { base, keep, payload } = await this.#encode(request.body, anchor).catch(error => {
+							// An abort closes the session, which is what rejected the encode.
+							signal?.throwIfAborted();
+							throw error;
+						});
+						signal?.throwIfAborted();
+						this.#assertOpenForSend();
+						// A server closes on a larger payload outright, which would leave the request ambiguous.
+						if (payload.length > limits.max_body + TUNNEL_PAYLOAD_SLACK) {
+							throw new DeltaTunnelUnsentError("too_large", "request payload exceeds the tunnel limit");
 						}
-						if (error.reason === "send" || error.reason === "busy") {
-							throw new DeltaTunnelUnsentError("connect", "tunnel socket is unavailable", { cause: error });
-						}
-						// A size close (1009/4009) is ambiguous here: this request's messages respect the limits,
-						// so the close is not provably about it, and it may have been dispatched. It falls through.
-						const code = closeCodeOf(error);
-						// The server closes with these only while no turn is in flight: the request raced the close.
-						if (
-							code === TunnelCloseCode.GoingAway ||
-							code === TunnelCloseCode.Idle ||
-							code === TunnelCloseCode.Lifetime
-						) {
-							throw new DeltaTunnelUnsentError("socket", "tunnel socket went away", { cause: error });
-						}
-					}
-					this.close();
-					throw error;
-				}
-				if (first.type === "res_err" && first.seq === seq) {
-					await events.return(undefined);
-					if (first.started) {
-						this.close();
-						throw new ResponsesWebSocketTransportError(
-							"protocol",
-							"stream",
-							`tunnel refused a request it may have started (${first.code})`,
+						const frames = tunnelRequestFrames(
+							seq,
+							{
+								path: request.path,
+								h: request.headers,
+								base,
+								keep,
+								len: request.body.length,
+								sum: tunnelBodySum(request.body),
+							},
+							payload,
+							maxFrame,
 						);
-					}
-					if (first.code === "base_unknown" || first.code === "bad_delta") {
-						this.#dropAnchor();
-						if (anchor) {
-							options.onAnchorResult?.(false);
-							// The server dispatched nothing: one full resend is exact, not a replay.
-							anchor = undefined;
-							continue;
+						let wireBytes = 0;
+						each(frames, frame => {
+							if (frame.type === "req")
+								wireBytes += tunnelRequestOverhead(seq, frame.header) + frame.chunk.length;
+							else if (frame.type === "req_more") wireBytes += tunnelRequestOverhead(seq) + frame.chunk.length;
+						});
+						options.onSend?.(wireBytes);
+						const [head, ...more] = frames as unknown as Record<string, unknown>[];
+						const events = this.connection.streamRequest({ send: head, more }, {});
+						let first: TunnelFrame;
+						try {
+							const next = await events.next();
+							if (next.done)
+								throw new ResponsesWebSocketTransportError("closed", "before-terminal", "tunnel closed");
+							first = next.value as unknown as TunnelFrame;
+						} catch (error) {
+							await events.return(undefined);
+							if (signal?.aborted) throw signal.reason ?? error;
+							if (error instanceof ResponsesWebSocketTransportError) {
+								// Nothing left the socket, or the server refused the message itself.
+								if (error.reason === "unavailable") {
+									throw new DeltaTunnelUnsentError("socket", "tunnel socket is unavailable", { cause: error });
+								}
+								if (error.reason === "send" || error.reason === "busy") {
+									throw new DeltaTunnelUnsentError("connect", "tunnel socket is unavailable", {
+										cause: error,
+									});
+								}
+								// A size close (1009/4009) is ambiguous here: this request's messages respect the limits,
+								// so the close is not provably about it, and it may have been dispatched. It falls through.
+								const code = closeCodeOf(error);
+								// The server closes with these only while no turn is in flight: the request raced the close.
+								if (
+									code === TunnelCloseCode.GoingAway ||
+									code === TunnelCloseCode.Idle ||
+									code === TunnelCloseCode.Lifetime
+								) {
+									throw new DeltaTunnelUnsentError("socket", "tunnel socket went away", { cause: error });
+								}
+							}
+							this.close();
+							throw error;
 						}
-					}
-					if (first.code === "draining") {
-						if (this.#state === "open") this.#state = "draining";
-						throw new DeltaTunnelUnsentError("socket", "tunnel socket is draining");
-					}
-					if (first.code === "upload_timeout") {
-						this.close();
-						throw new DeltaTunnelUnsentError("too_slow", "tunnel upload missed the server's deadline");
-					}
-					throw new DeltaTunnelUnsentError("refused", `tunnel refused the request (${first.code})`);
-				}
-				if (first.type !== "res_head" || first.seq !== seq) {
-					await events.return(undefined);
-					this.close();
-					throw new ResponsesWebSocketTransportError("protocol", "stream", "unexpected tunnel frame");
-				}
-				if (anchor) options.onAnchorResult?.(true);
-				// Both ends now hold this body; the response tail joins it at RES_END.
-				this.#dropAnchor();
-				const installed: TunnelAnchor | undefined = limits.anchors
-					? { seq, body: request.body, resp: NO_BYTES }
-					: undefined;
-				this.#anchor = installed;
-				handedOff = true;
-				signal?.removeEventListener("abort", onAbort);
-				return {
-					status: first.status,
-					headers: first.h,
-					body: this.#responseBody(seq, events, installed, signal),
-				};
+						if (first.type === "res_err" && first.seq === seq) {
+							await events.return(undefined);
+							if (first.started) {
+								this.close();
+								throw new ResponsesWebSocketTransportError(
+									"protocol",
+									"stream",
+									`tunnel refused a request it may have started (${first.code})`,
+								);
+							}
+							if (first.code === "base_unknown" || first.code === "bad_delta") {
+								this.#dropAnchor();
+								if (anchor) {
+									options.onAnchorResult?.(false);
+									// The server dispatched nothing: one full resend is exact, not a replay.
+									anchor = undefined;
+									return;
+								}
+							}
+							if (first.code === "draining") {
+								if (this.#state === "open") this.#state = "draining";
+								throw new DeltaTunnelUnsentError("socket", "tunnel socket is draining");
+							}
+							if (first.code === "upload_timeout") {
+								this.close();
+								throw new DeltaTunnelUnsentError("too_slow", "tunnel upload missed the server's deadline");
+							}
+							throw new DeltaTunnelUnsentError("refused", `tunnel refused the request (${first.code})`);
+						}
+						if (first.type !== "res_head" || first.seq !== seq) {
+							await events.return(undefined);
+							this.close();
+							throw new ResponsesWebSocketTransportError("protocol", "stream", "unexpected tunnel frame");
+						}
+						if (anchor) options.onAnchorResult?.(true);
+						// Both ends now hold this body; the response tail joins it at RES_END.
+						this.#dropAnchor();
+						const installed: TunnelAnchor | undefined = limits.anchors
+							? { seq, body: request.body, resp: NO_BYTES }
+							: undefined;
+						this.#anchor = installed;
+						handedOff = true;
+						signal?.removeEventListener("abort", onAbort);
+						return returning({
+							status: first.status,
+							headers: first.h,
+							body: this.#responseBody(seq, events, installed, signal),
+						});
+					})
+				).value;
 			}
 		} finally {
 			if (!handedOff) {
@@ -478,9 +496,16 @@ export class DeltaTunnelSession {
 					if (anchor) {
 						tail.push(chunk);
 						tailBytes += chunk.length;
-						while (tail.length > 1 && tailBytes - tail[0].length >= TUNNEL_RESPONSE_DICTIONARY_BYTES) {
-							tailBytes -= tail[0].length;
-							tail.shift();
+						{
+							const spin = (budget: number): Break | undefined => {
+								if (!(tail.length > 1 && tailBytes - tail[0].length >= TUNNEL_RESPONSE_DICTIONARY_BYTES))
+									return BREAK;
+								tailBytes -= tail[0].length;
+								tail.shift();
+
+								return budget === 0 ? undefined : spin(budget - 1);
+							};
+							unfold(() => spin(64));
 						}
 					}
 					if (!cancelled) controller.enqueue(chunk);
@@ -496,7 +521,7 @@ export class DeltaTunnelSession {
 				const pump = async (): Promise<void> => {
 					let end: Extract<TunnelFrame, { type: "res_end" }> | undefined;
 					try {
-						for await (const record of events) {
+						await forAwait(events, async record => {
 							const frame = record as unknown as TunnelFrame;
 							if (frame.seq !== seq)
 								throw new ResponsesWebSocketTransportError(
@@ -510,7 +535,7 @@ export class DeltaTunnelSession {
 								if (failure) throw failure;
 							} else if (frame.type === "res_end") end = frame;
 							else throw new ResponsesWebSocketTransportError("protocol", "stream", "unexpected tunnel frame");
-						}
+						});
 						if (!end)
 							throw new ResponsesWebSocketTransportError(
 								"closed",
@@ -773,7 +798,9 @@ export class DeltaTunnelSessions {
 				}
 				if (refusal) {
 					const now = Date.now();
-					for (const [stale, until] of this.#cooldownUntil) if (until <= now) this.#cooldownUntil.delete(stale);
+					each(this.#cooldownUntil, ([stale, until]) => {
+						if (until <= now) this.#cooldownUntil.delete(stale);
+					});
 					this.#cooldownUntil.set(cooling, now + cooldownMs(cause.headers));
 				}
 				logger.debug("delta tunnel connect failed", { origin, httpOnly: owned.httpOnly });
@@ -784,13 +811,13 @@ export class DeltaTunnelSessions {
 
 	/** Closes the sockets of `sessionId`, or of every session. */
 	releaseSession(sessionId?: string): void {
-		for (const [key, entry] of this.#sessions) {
-			if (sessionId !== undefined && entry.sessionId !== sessionId) continue;
+		each(this.#sessions, ([key, entry]) => {
+			if (sessionId !== undefined && entry.sessionId !== sessionId) return;
 			entry.released = true;
 			clearTimeout(entry.pooled?.timer);
 			entry.pooled?.session.close();
 			this.#sessions.delete(key);
-		}
+		});
 	}
 
 	close(): void {

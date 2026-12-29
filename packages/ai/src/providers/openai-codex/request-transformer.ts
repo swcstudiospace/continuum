@@ -9,6 +9,7 @@ import {
 	responsesToolCallKind,
 	responsesToolOutputKind,
 } from "../openai-shared";
+import { type Break, BREAK, each, first, unfold } from "@oh-my-pi/pi-continuum/unfold";
 
 /** Reasoning replay scope for the Codex Responses API (`reasoning.context`). */
 export type CodexReasoningContext = "auto" | "current_turn" | "all_turns";
@@ -275,34 +276,34 @@ export function sanitizeCodexCallId(rawCallId: string): string {
  * to the OpenAI Responses/Codex 64-character limit and valid charset constraints.
  */
 export function sanitizeInputCallIds(input: InputItem[]): void {
-	for (const item of input) {
+	each(input, item => {
 		if (typeof item.call_id === "string") {
 			item.call_id = sanitizeCodexCallId(item.call_id);
 		}
-	}
+	});
 }
 
 function repairToolCallPairs(input: InputItem[]): InputItem[] {
 	const callKinds = new Map<string, ResponsesToolCallKind>();
 	const outputKinds = new Map<string, ResponsesToolCallKind>();
-	for (const item of input) {
+	each(input, item => {
 		const callId = typeof item.call_id === "string" ? item.call_id : undefined;
-		if (callId === undefined) continue;
+		if (callId === undefined) return;
 		const callKind = responsesToolCallKind(item.type);
 		const outputKind = responsesToolOutputKind(item.type);
 		if (callKind) callKinds.set(callId, callKind);
 		if (outputKind) outputKinds.set(callId, outputKind);
-	}
+	});
 
 	const repaired: InputItem[] = [];
-	for (const item of input) {
+	each(input, item => {
 		const callId = typeof item.call_id === "string" ? item.call_id : undefined;
 		const callKind = responsesToolCallKind(item.type);
 		const outputKind = responsesToolOutputKind(item.type);
 
 		if (outputKind && callId !== undefined && callKinds.get(callId) !== outputKind) {
 			repaired.push(orphanFunctionOutputToMessage(item, callId));
-			continue;
+			return;
 		}
 		if (callKind && callId !== undefined && outputKinds.get(callId) !== callKind) {
 			if (callKind === "computer") {
@@ -311,7 +312,7 @@ function repairToolCallPairs(input: InputItem[]): InputItem[] {
 					role: "assistant",
 					content: `[Computer call interrupted before a screenshot was recorded; call_id=${callId}]`,
 				});
-				continue;
+				return;
 			}
 			if (callKind === "video_metadata") {
 				repaired.push(item, {
@@ -320,7 +321,7 @@ function repairToolCallPairs(input: InputItem[]): InputItem[] {
 					call_id: callId,
 					output: CODEX_INTERRUPTED_TOOL_OUTPUT,
 				});
-				continue;
+				return;
 			}
 			if (callKind === "video_read") {
 				repaired.push(item, {
@@ -330,17 +331,17 @@ function repairToolCallPairs(input: InputItem[]): InputItem[] {
 					status: "completed",
 					output: CODEX_INTERRUPTED_TOOL_OUTPUT,
 				});
-				continue;
+				return;
 			}
 			repaired.push(item, {
 				type: callKind === "custom" ? "custom_tool_call_output" : "function_call_output",
 				call_id: callId,
 				output: CODEX_INTERRUPTED_TOOL_OUTPUT,
 			});
-			continue;
+			return;
 		}
 		repaired.push(item);
-	}
+	});
 	return repaired;
 }
 
@@ -350,19 +351,19 @@ function repairToolCallPairs(input: InputItem[]): InputItem[] {
  * sending, letting the server choose.
  */
 function stripImageDetails(input: unknown[]): void {
-	for (const item of input) {
-		if (!item || typeof item !== "object") continue;
+	each(input, item => {
+		if (!item || typeof item !== "object") return;
 		const content = "content" in item ? item.content : undefined;
 		const output = "output" in item ? item.output : undefined;
-		for (const collection of [content, output]) {
-			if (!Array.isArray(collection)) continue;
-			for (const part of collection) {
-				if (!part || typeof part !== "object") continue;
-				if (!("type" in part) || part.type !== "input_image") continue;
+		each([content, output], collection => {
+			if (!Array.isArray(collection)) return;
+			each(collection, part => {
+				if (!part || typeof part !== "object") return;
+				if (!("type" in part) || part.type !== "input_image") return;
 				if ("detail" in part) part.detail = undefined;
-			}
-		}
-	}
+			});
+		});
+	});
 }
 
 /**
@@ -391,12 +392,12 @@ const CODEX_ROUTING_FIELDS = ["type", "model", "stream", "service_tier", "previo
  */
 export function withCodexRoutingFieldsFirst<T extends object>(body: T): T {
 	const ordered: Record<string, unknown> = {};
-	for (const key of CODEX_ROUTING_FIELDS) {
+	each(CODEX_ROUTING_FIELDS, key => {
 		if (Object.hasOwn(body, key)) ordered[key] = (body as Record<string, unknown>)[key];
-	}
-	for (const [key, value] of Object.entries(body)) {
+	});
+	each(Object.entries(body), ([key, value]) => {
 		if (!Object.hasOwn(ordered, key)) ordered[key] = value;
-	}
+	});
 	return ordered as T;
 }
 
@@ -505,25 +506,54 @@ export async function transformRequestBody(
 
 	let finalInstruction = prompt?.developerMessages.findLast(text => text.trim().length > 0);
 	if (finalInstruction === undefined && Array.isArray(body.input)) {
-		for (let itemIndex = body.input.length - 1; itemIndex >= 0; itemIndex -= 1) {
-			const item = body.input[itemIndex];
-			if (item.role !== "developer" || !Array.isArray(item.content)) continue;
-			for (let partIndex = item.content.length - 1; partIndex >= 0; partIndex -= 1) {
-				const part = item.content[partIndex];
-				if (
-					part &&
-					typeof part === "object" &&
-					"type" in part &&
-					part.type === "input_text" &&
-					"text" in part &&
-					typeof part.text === "string" &&
-					part.text.trim().length > 0
-				) {
-					finalInstruction = part.text;
-					break;
+		{
+			let cursor = body.input.length - 1;
+			const spin2 = (itemIndex: number, budget: number): Break | undefined => {
+				if (!(itemIndex >= 0)) return BREAK;
+				const item = body.input![itemIndex];
+				if (item.role !== "developer" || !Array.isArray(item.content)) {
+					if (budget === 0) {
+						cursor = itemIndex - 1;
+						return;
+					}
+					return spin2(itemIndex - 1, budget - 1);
 				}
-			}
-			if (finalInstruction !== undefined) break;
+				{
+					const content = item.content;
+					let cursor2 = content.length - 1;
+					const spin = (partIndex: number, budget2: number): Break | undefined => {
+						if (!(partIndex >= 0)) return BREAK;
+						const part = content[partIndex];
+						if (
+							part &&
+							typeof part === "object" &&
+							"type" in part &&
+							part.type === "input_text" &&
+							"text" in part &&
+							typeof part.text === "string" &&
+							part.text.trim().length > 0
+						) {
+							finalInstruction = part.text;
+							return BREAK;
+						}
+
+						if (budget2 === 0) {
+							cursor2 = partIndex - 1;
+							return;
+						}
+						return spin(partIndex - 1, budget2 - 1);
+					};
+					unfold(() => spin(cursor2, 64));
+				}
+				if (finalInstruction !== undefined) return BREAK;
+
+				if (budget === 0) {
+					cursor = itemIndex - 1;
+					return;
+				}
+				return spin2(itemIndex - 1, budget - 1);
+			};
+			unfold(() => spin2(cursor, 64));
 		}
 	}
 	if (finalInstruction === undefined && typeof body.instructions === "string" && body.instructions.trim().length > 0) {
@@ -532,12 +562,12 @@ export async function transformRequestBody(
 	if (finalInstruction !== undefined) {
 		const input = Array.isArray(body.input) ? body.input : [];
 		let hasVisibleInput = false;
-		for (const item of input) {
+		first(input, item => {
 			if (item.role !== "developer") {
 				hasVisibleInput = true;
-				break;
+				return BREAK;
 			}
-		}
+		});
 		if (!hasVisibleInput) {
 			body.input = [
 				...input,
