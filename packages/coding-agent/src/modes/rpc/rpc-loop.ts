@@ -1,7 +1,7 @@
 /**
  * Loop mode for RPC hosts (`--mode rpc` and `--mode rpc-ui`).
  *
- * The TUI keeps `/loop` state in `InteractiveMode`; this controller is its RPC
+ * The TUI keeps loop state in `InteractiveMode`; this controller is its RPC
  * counterpart. It re-sends the loop prompt after every yield, keyed to agent
  * lifecycle events instead of an editor idle timer, and reuses the shared
  * parser, budget and `--while`/`--until` evaluator. A host abort pauses the
@@ -123,9 +123,9 @@ export class RpcLoopController {
 	}
 
 	/**
-	 * Runs `/loop` with its raw arguments, as the TUI does, plus an `off` keyword.
+	 * Runs `/continuum loop` with its raw arguments, as the TUI does, plus an `off` keyword.
 	 *
-	 * @param args the text after `/loop`
+	 * @param args the text after `/continuum loop`
 	 * @param options `queued`: the host prompt can queue behind a running turn (it has a streamingBehavior)
 	 * @returns a refusal, or a status line and the prompt that starts the loop
 	 */

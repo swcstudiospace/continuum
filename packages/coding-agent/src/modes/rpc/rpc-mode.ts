@@ -2343,7 +2343,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 	};
 
 	// `--no-ui` hosts show no dialogs, so they cannot approve a plan (see `setPlanMode` below).
-	const hostFeatures: Record<SlashCommandHostFeature, boolean> = { plan: !options.headless, loop: true, goal: true };
+	const hostFeatures: Record<SlashCommandHostFeature, boolean> = { plan: !options.headless, goal: true };
 	const getAvailableCommands = async () => buildAvailableSlashCommands(session, hostFeatures);
 	const emitAvailableCommandsUpdate = async () => {
 		output({ type: "available_commands_update", commands: await getAvailableCommands() });
@@ -2508,7 +2508,7 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 					} finally {
 						releaseSettle();
 					}
-					// The prompt a builtin hands back (`/loop 2 /skill:x`) can itself be a skill.
+					// The prompt a builtin hands back (`/continuum loop 2 /skill:x`) can itself be a skill.
 					if (typedText !== undefined) {
 						// A builtin that changed the transcript reported above; its prompt never lands in another one.
 						if (session.sessionManager.getSessionId() !== transcriptId) return "cancelled";

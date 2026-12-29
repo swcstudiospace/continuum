@@ -91,7 +91,7 @@ describe("queued builtins", () => {
 	});
 
 	test("a queued builtin's inline prompt starts a turn without sending the slash text", async () => {
-		const { ctx, helpers, requests } = makeBuiltinCtx([{ text: "/loop 2 investigate", mode: "followUp" }]);
+		const { ctx, helpers, requests } = makeBuiltinCtx([{ text: "/continuum loop 2 investigate", mode: "followUp" }]);
 		ctx.handleLoopCommand = async () => "investigate";
 		await helpers.flushCompactionQueue({ willRetry: false });
 		expect(requests.map(r => r.text)).toEqual(["investigate"]);

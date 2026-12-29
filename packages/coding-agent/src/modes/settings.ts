@@ -1385,7 +1385,7 @@ export const cfgLoopMode = register({
 		tab: "interaction",
 		group: "Input",
 		label: "Loop Mode",
-		description: "What happens between /loop iterations before re-submitting the prompt",
+		description: "What happens between /continuum loop iterations before re-submitting the prompt",
 		options: [
 			{
 				value: "prompt",
@@ -1411,7 +1411,7 @@ export const cfgLoopConditionTimeoutMs = register({
 		group: "Input",
 		label: "Loop Condition Timeout (ms)",
 		description:
-			"Max wait for a `/loop --while` / `--until` condition command before treating it as broken and stopping the loop. Set to 0 to wait indefinitely",
+			"Max wait for a `/continuum loop --while` / `--until` condition command before treating it as broken and stopping the loop. Set to 0 to wait indefinitely",
 		options: [
 			{ value: "0", label: "Unlimited" },
 			{ value: "10000", label: "10 seconds" },

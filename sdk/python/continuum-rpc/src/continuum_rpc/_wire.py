@@ -778,7 +778,7 @@ class SessionState:
     goal: GoalModeState | None = None
     """Current goal mode; null when the session has no goal."""
     loop: LoopState | None = None
-    """Loop mode; null when off. `/loop` switches it."""
+    """Loop mode; null when off. `/continuum loop` switches it."""
 
 
 @dataclass(slots=True, frozen=True, kw_only=True)

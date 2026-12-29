@@ -613,7 +613,7 @@ export interface SessionState {
 	contextUsage?: ContextUsage;
 	/** Current goal mode; null when the session has no goal. */
 	goal?: GoalModeState | null;
-	/** Loop mode; null when off. `/loop` switches it. */
+	/** Loop mode; null when off. `/continuum loop` switches it. */
 	loop?: LoopState | null;
 }
 

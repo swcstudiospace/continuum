@@ -28,7 +28,7 @@ function userText(message: { role: string; content?: unknown }): string | undefi
 		.join("");
 }
 
-describe("RPC /loop", () => {
+describe("RPC /continuum loop", () => {
 	let client: RpcClient | undefined;
 	let directory: string | undefined;
 
@@ -107,7 +107,7 @@ describe("RPC /loop", () => {
 		rpc.onLoopUpdated(loop => {
 			if (loop === null) ended.resolve();
 		});
-		await rpc.prompt("/loop 2 say hi");
+		await rpc.prompt("/continuum loop 2 say hi");
 		await withTimeout(ended.promise, 15_000, "The loop never ended");
 		await untilSettled(rpc, "Last turn", async () => {});
 
@@ -128,9 +128,9 @@ describe("RPC /loop", () => {
 		expect(goalTurns).toEqual([]);
 	}, 30_000);
 
-	test("a bare /loop waits for a prompt; abort pauses it; the next prompt resumes it; /loop off ends it", async () => {
+	test("a bare /continuum loop waits for a prompt; abort pauses it; the next prompt resumes it; /continuum loop off ends it", async () => {
 		const { rpc } = await start({ script: "slow-idle" });
-		await rpc.promptAndWait("/loop");
+		await rpc.promptAndWait("/continuum loop");
 		expect((await rpc.getState()).loop).toEqual({ state: "waiting" });
 
 		// The first model call stalls, so the loop is running its first turn.
@@ -147,7 +147,7 @@ describe("RPC /loop", () => {
 		await rpc.prompt("next");
 		await repeated;
 		expect((await rpc.getState()).loop?.state).toBe("running");
-		await untilSettled(rpc, "Loop off", () => rpc.promptAndWait("/loop off"));
+		await untilSettled(rpc, "Loop off", () => rpc.promptAndWait("/continuum loop off"));
 		expect((await rpc.getState()).loop).toBeNull();
 		const texts = await userTexts(rpc);
 		expect(texts[0]).toBe("work");
@@ -158,7 +158,7 @@ describe("RPC /loop", () => {
 
 	test("a local extension command never becomes the loop prompt; the next prompt that reaches the agent does", async () => {
 		const { rpc } = await start({ script: "idle" });
-		await rpc.promptAndWait("/loop 1");
+		await rpc.promptAndWait("/continuum loop 1");
 		await rpc.promptAndWait("/goaltest-navigate-here");
 		expect((await rpc.getState()).loop).toMatchObject({ state: "waiting" });
 
@@ -178,7 +178,7 @@ describe("RPC /loop", () => {
 		rpc.onLoopUpdated(loop => {
 			if (loop === null) ended.resolve();
 		});
-		await rpc.prompt("/loop --until 'true' go");
+		await rpc.prompt("/continuum loop --until 'true' go");
 		await withTimeout(ended.promise, 15_000, "The loop never ended");
 		await untilSettled(rpc, "Last turn", async () => {});
 
@@ -189,7 +189,7 @@ describe("RPC /loop", () => {
 
 	test("a host session change ends the loop", async () => {
 		const { rpc, notices } = await start({ script: "slow-idle" });
-		await rpc.prompt("/loop 5 a");
+		await rpc.prompt("/continuum loop 5 a");
 		await rpc.promptAndWait("/goaltest-await-stall");
 		await untilSettled(rpc, "New session", () => rpc.newSession());
 
@@ -204,23 +204,23 @@ describe("RPC /loop", () => {
 		expect(await userTexts(rpc)).toEqual(["b"]);
 	}, 30_000);
 
-	test("/loop 2 /skill:x runs the skill as a skill, then repeats it twice", async () => {
+	test("/continuum loop 2 /skill:x runs the skill as a skill, then repeats it twice", async () => {
 		const { rpc } = await start({ script: "idle" });
-		await loopEnded(rpc, () => rpc.prompt("/loop 2 /skill:goaltest"));
+		await loopEnded(rpc, () => rpc.prompt("/continuum loop 2 /skill:goaltest"));
 		expect(await skillTurns(rpc)).toBe(3);
 		expect(await userTexts(rpc)).toEqual([]);
 	}, 30_000);
 
 	test("a skill prompt sent to a waiting loop becomes its loop prompt", async () => {
 		const { rpc } = await start({ script: "idle" });
-		await rpc.promptAndWait("/loop 1");
+		await rpc.promptAndWait("/continuum loop 1");
 		await loopEnded(rpc, () => rpc.prompt("/skill:goaltest"));
 		expect(await skillTurns(rpc)).toBe(2);
 	}, 30_000);
 
 	test("a prompt its preflight refuses leaves the loop waiting for the next one", async () => {
 		const { rpc } = await start({ script: "idle" });
-		await rpc.promptAndWait("/loop 1");
+		await rpc.promptAndWait("/continuum loop 1");
 		await rpc.promptAndWait("/goaltest-drop-key");
 		await rpc.prompt("refused").catch(() => {});
 		await waitFor(async () => (await rpc.getState()).loop?.state === "waiting");
@@ -237,7 +237,7 @@ describe("RPC /loop", () => {
 		// An unrelated turn streams, so the next prompt is queued behind it.
 		await rpc.prompt("work");
 		await rpc.promptAndWait("/goaltest-await-stall");
-		await rpc.promptAndWait("/loop 1");
+		await rpc.promptAndWait("/continuum loop 1");
 		await rpc.prompt("task", undefined, "followUp");
 		await waitFor(async () => (await rpc.getState()).loop?.state === "running");
 
@@ -248,9 +248,9 @@ describe("RPC /loop", () => {
 		expect((await rpc.getState()).loop?.state).toBe("waiting");
 	}, 30_000);
 
-	test("a /loop with bad arguments is refused locally", async () => {
+	test("a /continuum loop with bad arguments is refused locally", async () => {
 		const { rpc } = await start({ script: "idle" });
-		await rpc.promptAndWait("/loop 0");
+		await rpc.promptAndWait("/continuum loop 0");
 		const state = await rpc.getState();
 		expect(state.loop).toBeNull();
 		expect(await userTexts(rpc)).toEqual([]);
@@ -466,10 +466,10 @@ describe("RpcLoopController", () => {
 		expect(fake.state.drops).toBe(0);
 	});
 
-	test("/loop off just as the readiness check before a compaction returns starts no compaction", async () => {
+	test("/continuum loop off just as the readiness check before a compaction returns starts no compaction", async () => {
 		let armed = true;
 		const fake = await fakeLoop({ mode: "compact" });
-		// The check right before the compaction reads "idle"; /loop off lands before the loop resumes from it.
+		// The check right before the compaction reads "idle"; /continuum loop off lands before the loop resumes from it.
 		Object.defineProperty(fake.state, "hasAdmittedSubmission", {
 			get: () => {
 				if (armed && fake.state.idleChecks === 1) {
@@ -485,13 +485,13 @@ describe("RpcLoopController", () => {
 		expect(fake.controller.state).toBeNull();
 	});
 
-	test("a reset loop mode refuses /loop over RPC", async () => {
+	test("a reset loop mode refuses /continuum loop over RPC", async () => {
 		const { controller } = await fakeLoop({ mode: "reset" });
 		expect(controller.command("3 go")).toEqual({ error: expect.stringContaining("reset") });
 		expect(controller.state).toBeNull();
 	});
 
-	test("a turn that cannot queue the inline prompt refuses /loop before turning it on", async () => {
+	test("a turn that cannot queue the inline prompt refuses /continuum loop before turning it on", async () => {
 		const { controller, state } = await fakeLoop({ mode: "prompt" });
 		state.isStreaming = true;
 		expect(controller.command("3 go")).toEqual({ error: expect.stringContaining("busy") });
@@ -521,7 +521,7 @@ describe("RpcLoopController", () => {
 	});
 
 	test.each([
-		["/loop off", (controller: RpcLoopController): void => void controller.command("off")],
+		["/continuum loop off", (controller: RpcLoopController): void => void controller.command("off")],
 		[
 			"a session change",
 			(controller: RpcLoopController, state: { sessionId: string }): void => {
@@ -556,7 +556,7 @@ describe("RpcLoopController", () => {
 
 	test.each([
 		["an abort", "paused", (controller: RpcLoopController): void => controller.stopForHostAbort()],
-		["a new /loop prompt", "waiting", (controller: RpcLoopController): void => void controller.command("next")],
+		["a new /continuum loop prompt", "waiting", (controller: RpcLoopController): void => void controller.command("next")],
 	] as const)(
 		"a skill build that fails after %s leaves the loop it left behind alone",
 		async (_label, expected, act) => {
