@@ -1063,7 +1063,7 @@ export function AgentHub<T extends AgentRecordLike>(
 		each(artifacts?.nestedPatchPaths ?? [], nested => {
 			facts.push({ k: "Nested patch", v: [span(shortenPath(nested), "path")] });
 		});
-		if (artifacts?.branchName) facts.push({ k: "Worktree branch", v: [span(artifacts.branchName, "code")] });
+		if (artifacts?.branchName) facts.push({ k: "Task branch", v: [span(artifacts.branchName, "code")] });
 		return facts;
 	};
 
@@ -1334,7 +1334,7 @@ export function AgentHub<T extends AgentRecordLike>(
 				...(artifacts?.outputPath ? [`Output ${shortenPath(artifacts.outputPath)}`] : []),
 				...(artifacts?.patchPath ? [`Patch ${shortenPath(artifacts.patchPath)}`] : []),
 				...(artifacts?.nestedPatchPaths ?? []).map(nested => `Nested patch ${shortenPath(nested)}`),
-				...(artifacts?.branchName ? [`Worktree branch ${artifacts.branchName}`] : []),
+				...(artifacts?.branchName ? [`Task branch ${artifacts.branchName}`] : []),
 			],
 			recent: props.activity.recent(ref.id, Math.max(1, props.rows())).map(recentActivityLine),
 		};

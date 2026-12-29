@@ -91,7 +91,7 @@ export interface CustomCommand {
 	description: string;
 	/**
 	 * Optional argument completions shown in the slash-command autocomplete UI.
-	 * @param cwd - Live session working directory (follows /move and /wt)
+	 * @param cwd - Live session working directory (follows /move)
 	 */
 	getArgumentCompletions?(
 		argumentPrefix: string,

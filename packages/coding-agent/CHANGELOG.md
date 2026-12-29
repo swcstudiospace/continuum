@@ -21,6 +21,9 @@
 
 ### Changed
 
+- `github pr_checkout` and `gitlab mr_checkout` switch the current folder to the PR or MR branch instead of creating a worktree. They take one PR or MR per call, name the branch you were on, and refuse while the folder has uncommitted changes or untracked files; `force` now also resets the branch when you are already on it.
+- Isolated subagents on filesystems without copy-on-write (`isolation.backend: rcopy`, also the last choice of `auto`) work in a plain copy of tracked and untracked files instead of a Git worktree, and base-to-head security scans review a temporary copy.
+- `worktree.base` is labelled **Isolation Base Directory** in `/settings`: it only sets where isolated subagents' copies live.
 - `--license` and SARIF exports name Continuum instead of Omp.
 - `continuum update` and the startup update notice no longer check upstream releases; update a source checkout with `git pull && bun setup`.
 
@@ -56,6 +59,10 @@
 - On Linux and macOS, the browser profiles omp keeps for each project and each `app` browser now hold at most about 100 MB of downloaded pages and 100 MB of compiled scripts; logins and site data are not touched. Windows keeps Chromium's own limits ([#24581](https://github.com/can1357/oh-my-pi/pull/24581) by [@will-bogusz](https://github.com/will-bogusz))
 - Spotlight now keeps the `== a.ts` or `==> a.log <==` line a command printed above each section when shortening `bash` output other than test logs, instead of leaving lines under the previous section's label ([#24432](https://github.com/can1357/oh-my-pi/pull/24432) by [@will-bogusz](https://github.com/will-bogusz))
 - Returning to a long session within minutes of a recap or composer prediction no longer compacts a prompt the provider still has cached ([#24502](https://github.com/can1357/oh-my-pi/pull/24502) by [@will-bogusz](https://github.com/will-bogusz))
+
+### Removed
+
+- Continuum no longer creates Git worktrees: `/wt`, `continuum worktree`, starting sessions in a worktree, and the `worktree.onStart`, `worktree.onExit`, `worktree.cleanSource` and `worktree.clone` settings are gone. Config files that still set them load as before, and worktrees you already have are left alone.
 
 ## [19.8.15] - 2026-12-27
 

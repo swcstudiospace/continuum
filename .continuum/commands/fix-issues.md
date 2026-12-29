@@ -1,6 +1,6 @@
 # Fix Issues Command
 
-Diagnose, reproduce, then fix reproducible open GitHub issues in parallel: one clean worktree/issue; symlink build artifacts to avoid rebuilds.
+Diagnose and reproduce open GitHub issues in parallel, then fix the reproducible ones one after another in the project folder: one branch/issue. NEVER create a git worktree or a second clone.
 
 ## Arguments
 
@@ -25,7 +25,7 @@ Print resolved set before fan-out for scope confirmation.
 
 ## 2. Parallel subagents
 
-Use parallel `task` subagents: one/issue. Assignment: number, title, body summary, workflow below. Isolated work; `irc` only if issues clearly touch the same file.
+Use parallel `task` subagents: one/issue. Assignment: number, title, body summary, steps a–b below. They only add their own repro test; they NEVER switch branches, edit source, or commit.
 
 Each subagent MUST:
 
@@ -36,67 +36,45 @@ Each subagent MUST:
 
 ### b. Diagnose/reproduce
 
-MUST reproduce in current cwd on `main`, before any worktree.
+MUST reproduce in current cwd on `main`, before any fix.
 
 1. Read relevant checkout source; state concrete 1–2-sentence failure hypothesis.
 2. Under affected package, create focused `repro-issue-<N>-<slug>.test.ts` (or `.rs`, etc.): unique, greppable, deletable.
 3. Run only that file, never suite; confirm expected failure.
 
-- Reproduced → c.
-- Not reproduced → stop; delete test; report `unreproduced`: hypothesis, non-failure evidence, unblockers (versions, OS, config, author repro snippet). No worktree/commit.
+- Reproduced → report the test path and hypothesis; keep the test for step 3.
+- Not reproduced → stop; delete test; report `unreproduced`: hypothesis, non-failure evidence, unblockers (versions, OS, config, author repro snippet). No commit.
 - Out-of-scope/not bug (user-config error, intended behavior, dup) → stop; report `not-a-bug` with issue-postable explanation.
 
-### c. Worktree
+## 3. Fix, one issue at a time
 
-Confirmed local repro required.
+You do this yourself, after all subagents reported. The working tree must hold nothing but the repro tests: any other uncommitted change → stop and ask.
 
-```bash
-MAIN="$(git rev-parse --show-toplevel)"
-ENC="$(printf '%s' "$MAIN" | sed 's|[/\\:]|-|g')"
-WT="$HOME/.continuum/wt/${ENC}/fix-issue-<N>"
+### c. Branch
 
-git -C "$MAIN" fetch origin main
-git -C "$MAIN" worktree add -B "fix/issue-<N>" "$WT" origin/main
-```
-
-Branch: `fix/issue-<N>`; `fix/issue-<N>-<slug>` for multiple fixes. Worktree path follows `pr_checkout` convention.
-
-### d. Symlink artifacts
-
-Before any worktree build/test, use absolute paths:
+Confirmed local repro required. Move the other issues' repro tests out of the tree first (`local://`), then:
 
 ```bash
-cd "$WT"
-ln -snf "$MAIN/target"       "$WT/target"
-# Install worktree-local deps (hoisted @swcstudio/continuum-* links must resolve into $WT/packages/*)
-# and run root prepare (viewer.generated.json, extension.generated.json).
-bun install --frozen-lockfile
-
-# Only the .node binaries are expensive to rebuild. The rest of
-# packages/natives/native/ is tracked by git, so folder-level symlinks would
-# shadow real source files and break the fix.
-for f in "$MAIN"/packages/natives/native/*.node; do
-  [ -e "$f" ] && ln -snf "$f" "$WT/packages/natives/native/"
-done
+git fetch origin main
+git switch -c "fix/issue-<N>" origin/main
 ```
 
-NEVER symlink `$MAIN/node_modules` (workspace links resolve into `$MAIN/packages/*`, inherits stale deps, skips `prepare`) or whole `packages/natives/native/` (shadows tracked source).
+`fix/issue-<N>-<slug>` for multiple fixes. Branch exists → stop and report it; NEVER reset it.
 
-### e. Fix
+### d. Fix
 
-1. Move, never copy, failing test from main into same worktree path; remove it from main.
-2. Confirm failure in worktree/current branch.
-3. Fix source, following `AGENTS.md` patterns: root cause, not symptom; no product-code stubs/mocks.
-4. Re-run repro until passing.
-5. If real contract changed, add/adjust adjacent unit/contract tests; run only affected files, never full suite.
-6. `bun fmt` union of edited files.
+1. Confirm this issue's repro test still fails on the branch.
+2. Fix source, following `AGENTS.md` patterns: root cause, not symptom; no product-code stubs/mocks.
+3. Re-run repro until passing.
+4. If real contract changed, add/adjust adjacent unit/contract tests; run only affected files, never full suite.
+5. `bun fmt` union of edited files.
 
-### f. Commit
+### e. Commit
 
 One logical conventional commit with `Fixes #<N>`:
 
 ```bash
-git add -A
+git add <edited files> <repro test>
 git commit -m "fix(<scope>): <one-line summary>
 
 <short body explaining root cause and the fix>
@@ -104,35 +82,34 @@ git commit -m "fix(<scope>): <one-line summary>
 Fixes #<N>."
 ```
 
-Do NOT push; human pushes/opens PR.
+Do NOT push; human pushes/opens PR. Then `git switch -` back to the branch you started on before the next issue.
 
-### g. Report
+### f. Report
 
 ```
 Issue #<N>  <title>
 Status:    fixed | unreproduced | not-a-bug | existing-pr (#<M>)
-Repro:     <test path inside worktree>            (if applicable)
-Worktree:  ~/.continuum/wt/.../fix-issue-<N>            (if created)
+Repro:     <test path>                            (if applicable)
 Branch:    fix/issue-<N>                          (if created)
 Commits:   <shas + one-liners>                    (if any)
 Notes:     <root cause in one sentence; or what info is missing>
 ```
 
-## 3. Aggregate
+## 4. Aggregate
 
-After all subagents, print:
+After the last fix, print:
 
 ```
 | # | Title | Status | Branch / Notes |
 |---|-------|--------|----------------|
 ```
 
-Group worktree paths by status, `fixed` first, for batch `cd`/push.
+Group branches by status, `fixed` first, for batch push.
 
 ## Rules
 
-MUST: reproduce on current-cwd `main` before worktree; parallel one-issue subagents; check existing PR first and divert reasonable ones to `review-prs`; symlink `target` and native `*.node` and run `bun install --frozen-lockfile` before worktree builds/tests; conventional commits with body `Fixes #<N>`.
+MUST: reproduce on current-cwd `main` before fixing; parallel one-issue subagents for diagnosis only; fix serially, one branch per issue; check existing PR first and divert reasonable ones to `review-prs`; conventional commits with body `Fixes #<N>`.
 
-MUST NOT: symlink `node_modules` or entire `packages/natives/native/`; push, open PRs, or comment on issues; ship stubs, product-code mocks, or `TODO: implement` placeholders; expand beyond reported bug into adjacent code smells.
+MUST NOT: create worktrees or clones; stash, reset or discard changes you did not make; push, open PRs, or comment on issues; ship stubs, product-code mocks, or `TODO: implement` placeholders; expand beyond reported bug into adjacent code smells.
 
-Failed repro → delete temporary cwd test before yielding; leave original checkout clean.
+Failed repro → delete temporary cwd test before yielding; leave the project folder clean and on the branch it started on.

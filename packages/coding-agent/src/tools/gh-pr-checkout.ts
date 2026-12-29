@@ -2,12 +2,10 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { AgentToolResult } from "@swcstudio/continuum-agent-core";
-import type { IsoBackendKind, VcsGitRepo, VcsWorktreeEntry } from "@swcstudio/continuum-natives";
+import type { VcsGitRepo } from "@swcstudio/continuum-natives";
 import * as vcs from "@swcstudio/continuum-natives/vcs";
-import { getWorktreeDir, hashPath, logger, slugify } from "@swcstudio/continuum-utils";
+import { errorMessage, slugify } from "@swcstudio/continuum-utils";
 import { github } from "../utils/github";
-import { formatIsolationBackend, parseIsolationBackend } from "../task/worktree";
-import { resolveAvailableWorktreePath } from "../worktree/paths";
 import { withRepoLock } from "../utils/repo-lock";
 import type { ToolSession } from ".";
 import type { GhPrCheckoutSummary, GhToolDetails } from "./details/github";
@@ -32,10 +30,7 @@ import { pushLine } from "./gh-format";
 import { formatShortSha } from "./gh-format";
 import type { GhPrViewData, GhRepoViewData, GithubInput } from "./gh-types";
 import { invalidateAllForNumber } from "./github-cache";
-import { throwIfAborted } from "./tool-errors";
 import { ToolError } from "./tool-errors";
-
-import { cfgIsolationBackend, cfgWorktreeClone } from "../task/settings";
 import {
 	type Break,
 	type Returned,
@@ -91,16 +86,6 @@ export async function requireGitRepoRoot(cwd: string, signal?: AbortSignal): Pro
 	}
 
 	return repoRoot;
-}
-
-export async function requirePrimaryGitRepoRoot(cwd: string, signal?: AbortSignal): Promise<string> {
-	signal?.throwIfAborted();
-	const primaryRepoRoot = vcs.git(cwd)?.primaryRoot();
-	if (!primaryRepoRoot) {
-		throw new ToolError("Current git repository is unavailable.");
-	}
-
-	return primaryRepoRoot;
 }
 
 export function selectPrCloneUrl(originUrl: string | undefined, repo: Pick<GhRepoViewData, "url" | "sshUrl">): string {
@@ -249,37 +234,38 @@ export async function resolvePrBranchPushTarget(
 	};
 }
 
-export function formatPrCheckoutResult(options: {
-	data: GhPrViewData;
-	localBranch: string;
-	worktreePath: string;
-	remoteName: string;
-	remoteUrl: string;
-	reused: boolean;
-	clonedWith?: IsoBackendKind;
-}): string {
-	const { data, localBranch, worktreePath, remoteName, remoteUrl, reused, clonedWith } = options;
-	const lines: string[] = [
-		reused ? `# Pull Request #${data.number ?? "?"} Worktree` : `# Checked Out Pull Request #${data.number ?? "?"}`,
-		"",
-	];
+export function formatPrCheckoutResult(outcome: PrCheckoutOutcome): string {
+	const { data, localBranch, remoteName, remoteUrl } = outcome;
+	const lines: string[] = [`# Checked Out Pull Request #${data.number ?? "?"}`, ""];
 	pushLine(lines, "Title", data.title ?? undefined);
 	pushLine(lines, "URL", data.url);
 	pushLine(lines, "Base", data.baseRefName);
 	pushLine(lines, "Head", data.headRefName);
 	pushLine(lines, "Local branch", localBranch);
-	pushLine(lines, "Worktree", formatWorktreeLocation(worktreePath, clonedWith));
+	pushSwitchLines(lines, outcome);
 	pushLine(lines, "Remote", remoteName);
 	pushLine(lines, "Remote URL", remoteUrl);
 	pushLine(lines, "Cross repository", data.isCrossRepository);
 	pushLine(lines, "Maintainer can modify", data.maintainerCanModify);
-	lines.push("");
-	lines.push(
-		reused
-			? "Reused the existing PR worktree."
-			: "Created a dedicated worktree for this PR and configured the local branch to push back to the PR head branch.",
-	);
+	lines.push("", formatSwitchNote(outcome, "PR"));
 	return lines.join("\n").trim();
+}
+
+/** Where a checkout happened and what the folder held before it. */
+export function pushSwitchLines(lines: string[], outcome: CheckoutSwitch): void {
+	pushLine(lines, "Folder", outcome.path);
+	pushLine(lines, "Previous branch", outcome.previousBranch);
+}
+
+/** Closing sentence of a checkout summary. */
+export function formatSwitchNote(outcome: CheckoutSwitch & { localBranch: string }, noun: "PR" | "MR"): string {
+	if (!outcome.reused) {
+		return `Switched this folder to ${outcome.localBranch} and configured it to push back to the ${noun} branch.`;
+	}
+	if (outcome.behindHead) {
+		return `This folder was already on ${outcome.localBranch}, which differs from the ${noun} head ${formatShortSha(outcome.behindHead)}; pass force=true to reset it.`;
+	}
+	return `This folder was already on ${outcome.localBranch}.`;
 }
 
 export function formatPrPushResult(options: {
@@ -300,11 +286,6 @@ export function formatPrPushResult(options: {
 	lines.push("");
 	lines.push(`Pushed ${options.localBranch} to ${options.remoteName}:${options.remoteBranch}.`);
 	return lines.join("\n").trim();
-}
-
-/** The worktree row of a checkout summary: its path, plus the isolation backend when it was cloned. */
-export function formatWorktreeLocation(worktreePath: string, clonedWith: IsoBackendKind | undefined): string {
-	return clonedWith != null ? `${worktreePath} (cloned via ${formatIsolationBackend(clonedWith)})` : worktreePath;
 }
 
 /**
@@ -334,110 +315,85 @@ export async function syncCheckoutBranch(
 	await repository.createBranch(localBranch, startRef, true, signal);
 }
 
+/** What switching a folder to a PR or MR branch did. */
+export interface CheckoutSwitch {
+	/** Root of the checkout that was switched. */
+	path: string;
+	/** Branch the folder was on (short commit id when HEAD was detached); unset when it did not move. */
+	previousBranch?: string;
+	/** The folder already was on the branch. */
+	reused: boolean;
+	/** Fetched head the reused branch differs from, when it was left alone. */
+	behindHead?: string;
+}
+
 /**
- * Reuse the checkout's existing worktree, or add one for `localBranch` at a free path near
- * `worktreePath` (cloned when settings allow). Returns its real path and the clone backend used.
+ * Refuse to switch the checkout to `localBranch` while that could lose work: uncommitted or untracked
+ * files, a merge or rebase underway, or the branch being checked out in another folder.
  */
-export async function ensureCheckoutWorktree(
-	session: ToolSession,
+export async function assertCheckoutSwitchable(
 	repository: VcsGitRepo,
 	localBranch: string,
-	worktreePath: string,
-	existingWorktrees: VcsWorktreeEntry[],
-	existingWorktree: VcsWorktreeEntry | undefined,
 	signal: AbortSignal | undefined,
-): Promise<{ resolvedWorktreePath: string; clonedWith: IsoBackendKind | undefined }> {
-	if (existingWorktree) {
-		return { resolvedWorktreePath: await fs.realpath(existingWorktree.path), clonedWith: undefined };
+): Promise<void> {
+	const root = repository.info().repoRoot;
+	const operation = await repository.operationKind(signal);
+	if (operation) {
+		throw new ToolError(`${root} is in the middle of a ${operation}; finish or abort it before switching branches.`);
 	}
-	const finalWorktreePath = await resolveAvailableWorktreePath(worktreePath, existingWorktrees);
-	await fs.mkdir(path.dirname(finalWorktreePath), { recursive: true });
-	const result = await repository.worktreeAdd(
-		finalWorktreePath,
-		localBranch,
-		{
-			detach: false,
-			clone: cfgWorktreeClone.get(session.settings),
-			backend: parseIsolationBackend(cfgIsolationBackend.get(session.settings)),
-		},
-		signal,
-	);
-	if (result.cloneError) {
-		logger.warn("worktree clone fell back to plain checkout", {
-			path: finalWorktreePath,
-			error: result.cloneError,
-		});
+	if (await repository.isDirty(signal)) {
+		throw new ToolError(
+			`${root} has uncommitted changes or untracked files; commit them or move them away before switching to ${localBranch}. Nothing was changed.`,
+		);
 	}
-	return { resolvedWorktreePath: await fs.realpath(finalWorktreePath), clonedWith: result.clonedWith ?? undefined };
+	const holder = (await repository.worktrees(signal)).find(entry => entry.branch === toLocalBranchRef(localBranch));
+	if (holder && !(await sameDirectory(holder.path, root))) {
+		throw new ToolError(`Branch ${localBranch} is already checked out in ${holder.path}; continue there.`);
+	}
+}
+
+async function sameDirectory(a: string, b: string): Promise<boolean> {
+	const [left, right] = await Promise.all([a, b].map(dir => fs.realpath(dir).catch(() => path.resolve(dir))));
+	return left === right;
 }
 
 /**
- * Split a batch of settled checkouts into the outcomes and one failure line per failed ref.
- * When every checkout failed, rethrows the lone failure or throws one error listing them all.
+ * Switch the checkout itself to `localBranch` at the fetched `startRef`, creating the branch when
+ * missing. A branch holding other commits moves only with `force`. Throws before anything is written
+ * when the checkout is not clean (see {@link assertCheckoutSwitchable}).
  */
-export function partitionCheckouts<T>(
-	settled: PromiseSettledResult<T>[],
-	refs: readonly (string | undefined)[],
-	noun: "PR" | "MR",
+export async function switchCheckoutBranch(
+	repository: VcsGitRepo,
+	options: { localBranch: string; startRef: string; expectedOid: string | undefined; force: boolean },
 	signal: AbortSignal | undefined,
-): { outcomes: T[]; failureLines: string[] } {
-	const outcomes: T[] = [];
-	const failures: Array<{ ref: string | undefined; reason: unknown }> = [];
-	{
-		let cursor = 0;
-		const spin2 = (i: number, budget2: number): Break | undefined => {
-			if (!(i < settled.length)) return BREAK;
-			const entry = settled[i]!;
-			if (entry.status === "fulfilled") outcomes.push(entry.value);
-			else failures.push({ ref: refs[i], reason: entry.reason });
-
-			if (budget2 === 0) {
-				cursor = i + 1;
-				return;
-			}
-			return spin2(i + 1, budget2 - 1);
-		};
-		unfold(() => spin2(cursor, 64));
+): Promise<CheckoutSwitch> {
+	const { localBranch, startRef, force } = options;
+	// Without a head id from the host, what was fetched is the head to compare with.
+	const expectedOid = options.expectedOid ?? (await repository.resolveRef(startRef, signal)) ?? undefined;
+	const folder = await fs.realpath(repository.info().repoRoot);
+	// The fetch before this can take minutes, in which someone may have edited the folder.
+	await assertCheckoutSwitchable(repository, localBranch, signal);
+	const [current, head] = await Promise.all([repository.currentBranch(signal), repository.headSha(signal)]);
+	if (current === localBranch) {
+		const differs = expectedOid !== undefined && head !== expectedOid;
+		if (differs && force) await repository.reset("hard", startRef, signal);
+		return { path: folder, reused: true, behindHead: differs && !force ? expectedOid : undefined };
 	}
-	if (failures.length === 0) return { outcomes, failureLines: [] };
-	throwIfAborted(signal);
-	const failureLines = failures.map(
-		f => `- ${f.ref ?? "(current branch)"}: ${f.reason instanceof Error ? f.reason.message : String(f.reason)}`,
-	);
-	if (outcomes.length === 0) {
-		if (failures.length === 1) throw failures[0]!.reason;
-		throw new ToolError(`all ${failures.length} ${noun} checkouts failed:\n${failureLines.join("\n")}`);
+	const localBranchRef = toLocalBranchRef(localBranch);
+	const before = (await repository.refExists(localBranchRef, signal))
+		? await repository.resolveRef(localBranchRef, signal)
+		: undefined;
+	await syncCheckoutBranch(repository, localBranch, startRef, expectedOid, force, signal);
+	try {
+		await repository.checkout(localBranch, signal);
+	} catch (error) {
+		// Put the branch back as it was, so a refused switch leaves nothing changed. No signal: an
+		// aborted switch must still be undone.
+		if (before) await repository.createBranch(localBranch, before, true);
+		else await repository.deleteBranch(localBranch, true);
+		throw new ToolError(`Could not switch ${folder} to ${localBranch}: ${errorMessage(error)}`);
 	}
-	return { outcomes, failureLines };
-}
-
-/**
- * Text of a multi-checkout result: a count header over each outcome's section, then any failures.
- * `total` is how many checkouts were attempted.
- */
-export function formatCheckoutBatch<T extends { reused: boolean }>(
-	title: "Pull Request" | "Merge Request",
-	outcomes: readonly T[],
-	formatOutcome: (outcome: T) => string,
-	total: number,
-	failureLines: readonly string[],
-): string {
-	const sections = outcomes.map(formatOutcome);
-	if (failureLines.length > 0) {
-		const header = `# ${outcomes.length}/${total} ${title} Worktrees checked out (${failureLines.length} failed)`;
-		return [header, "", ...joinSections(sections), "", "## Failed", ...failureLines].join("\n").trim();
-	}
-	const reusedCount = outcomes.reduce((acc, o) => acc + (o.reused ? 1 : 0), 0);
-	const newCount = outcomes.length - reusedCount;
-	const headerParts: string[] = [];
-	if (newCount > 0) headerParts.push(`${newCount} checked out`);
-	if (reusedCount > 0) headerParts.push(`${reusedCount} reused`);
-	const header = `# ${outcomes.length} ${title} Worktrees (${headerParts.join(", ")})`;
-	return [header, "", ...joinSections(sections)].join("\n").trim();
-}
-
-export function joinSections(sections: string[]): string[] {
-	return sections.flatMap((section, idx) => (idx === 0 ? [section] : ["", "---", "", section]));
+	return { path: folder, previousBranch: current ?? formatShortSha(head ?? undefined), reused: false };
 }
 
 export async function executePrCheckout(
@@ -448,39 +404,19 @@ export async function executePrCheckout(
 	const repo = normalizeOptionalString(params.repo);
 	const force = params.force ?? false;
 	const prList = normalizePrIdentifierList(params.pr);
-	const prRefs = prList.length > 0 ? prList : [undefined];
-	const isMulti = prRefs.length > 1;
-
-	const settled = await Promise.allSettled(
-		prRefs.map(prRef => checkoutPullRequest(session, signal, { prRef, repo, force })),
-	);
-	const { outcomes, failureLines } = partitionCheckouts(settled, prRefs, "PR", signal);
-	if (failureLines.length > 0) {
-		// Partial success: report the worktrees that did get created alongside
-		// the failures so the agent does not lose track of them.
-		const text = formatCheckoutBatch("Pull Request", outcomes, formatPrCheckoutResult, settled.length, failureLines);
-		return buildTextResult(text, undefined, {
-			repo,
-			checkouts: outcomes.map(outcomeToSummary),
-		});
+	if (prList.length > 1) {
+		throw new ToolError(
+			"pr_checkout switches the current folder, which holds one PR at a time; pass a single PR. Read the others with pr://<N> and pr://<N>/diff.",
+		);
 	}
-
-	if (!isMulti) {
-		const [outcome] = outcomes;
-		return buildTextResult(formatPrCheckoutResult(outcome), outcome.data.url, {
-			repo: repo ?? outcome.data.headRepository?.nameWithOwner,
-			branch: outcome.localBranch,
-			worktreePath: outcome.worktreePath,
-			remote: outcome.remoteName,
-			remoteBranch: outcome.headRefName,
-			checkouts: [outcomeToSummary(outcome)],
-		});
-	}
-
-	const text = formatCheckoutBatch("Pull Request", outcomes, formatPrCheckoutResult, settled.length, []);
-	return buildTextResult(text, undefined, {
-		repo,
-		checkouts: outcomes.map(outcomeToSummary),
+	const outcome = await checkoutPullRequest(session, signal, { prRef: prList[0], repo, force });
+	return buildTextResult(formatPrCheckoutResult(outcome), outcome.data.url, {
+		repo: repo ?? outcome.data.headRepository?.nameWithOwner,
+		branch: outcome.localBranch,
+		path: outcome.path,
+		remote: outcome.remoteName,
+		remoteBranch: outcome.headRefName,
+		checkouts: [outcomeToSummary(outcome)],
 	});
 }
 
@@ -490,15 +426,12 @@ export interface PrCheckoutOptions {
 	force: boolean;
 }
 
-export interface PrCheckoutOutcome {
+export interface PrCheckoutOutcome extends CheckoutSwitch {
 	data: GhPrViewData;
 	localBranch: string;
-	worktreePath: string;
 	remoteName: string;
 	remoteUrl: string;
 	headRefName: string;
-	reused: boolean;
-	clonedWith?: IsoBackendKind;
 }
 
 export async function checkoutPullRequest(
@@ -526,13 +459,11 @@ export async function checkoutPullRequest(
 	const headRefName = requireNonEmpty(data.headRefName, "head branch");
 	const headRefOid = requireNonEmpty(data.headRefOid, "head commit");
 	const repoRoot = await requireGitRepoRoot(session.cwd, signal);
-	const primaryRepoRoot = await requirePrimaryGitRepoRoot(repoRoot, signal);
 	const localBranch = `pr-${prNumber}`;
-	const worktreePath = getWorktreeDir(`${prNumber}-${hashPath(primaryRepoRoot)}`);
 
 	// Every git mutation against `repoRoot` from here on must run under the
-	// per-repo lock. Worktrees of the same primary repo share `.git/config`,
-	// `commit-graph` chain, `packed-refs`, and worktree metadata files — git
+	// per-repo lock. Checkouts of the same primary repo share `.git/config`,
+	// `commit-graph` chain, and `packed-refs` — git
 	// uses O_EXCL lock files for each, with no waiter. Concurrent in-process
 	// callers (e.g. parallel `pr_checkout` calls) would otherwise lose lock
 	// races and surface "could not lock config file" / "Another git process
@@ -542,8 +473,7 @@ export async function checkoutPullRequest(
 		repoRoot,
 		async () => {
 			const repository = vcs.requireGit(repoRoot);
-			const existingWorktrees = await repository.worktrees(signal);
-			const existingWorktree = existingWorktrees.find(entry => entry.branch === toLocalBranchRef(localBranch));
+			await assertCheckoutSwitchable(repository, localBranch, signal);
 
 			const remote = await ensurePrRemoteWithRepo(repoRoot, data, repository, signal);
 			await repository.fetch(
@@ -554,16 +484,16 @@ export async function checkoutPullRequest(
 				signal,
 			);
 
-			if (!existingWorktree) {
-				await syncCheckoutBranch(
-					repository,
+			const switched = await switchCheckoutBranch(
+				repository,
+				{
 					localBranch,
-					`refs/remotes/${remote.name}/${headRefName}`,
-					headRefOid,
+					startRef: `refs/remotes/${remote.name}/${headRefName}`,
+					expectedOid: headRefOid,
 					force,
-					signal,
-				);
-			}
+				},
+				signal,
+			);
 
 			const configPrefix = `branch.${localBranch}.`;
 			await repository.configSet(`${configPrefix}remote`, remote.name, signal);
@@ -582,25 +512,13 @@ export async function checkoutPullRequest(
 				signal,
 			);
 
-			const { resolvedWorktreePath, clonedWith } = await ensureCheckoutWorktree(
-				session,
-				repository,
-				localBranch,
-				worktreePath,
-				existingWorktrees,
-				existingWorktree,
-				signal,
-			);
-
 			return {
 				data,
 				localBranch,
-				worktreePath: resolvedWorktreePath,
 				remoteName: remote.name,
 				remoteUrl: remote.url,
 				headRefName,
-				reused: Boolean(existingWorktree),
-				clonedWith,
+				...switched,
 			};
 		},
 		signal,
@@ -612,15 +530,15 @@ export function outcomeToSummary(outcome: PrCheckoutOutcome): GhPrCheckoutSummar
 		prNumber: typeof outcome.data.number === "number" ? outcome.data.number : undefined,
 		url: outcome.data.url ?? undefined,
 		branch: outcome.localBranch,
-		worktreePath: outcome.worktreePath,
+		path: outcome.path,
+		previousBranch: outcome.previousBranch,
 		remote: outcome.remoteName,
 		remoteBranch: outcome.headRefName,
 		reused: outcome.reused,
-		clonedWith: outcome.clonedWith,
 	};
 }
 
-/** The local branch `pr_checkout` made for `pr` (a number, `#N` or PR URL): `pr-N`, which its worktree holds. */
+/** The local branch `pr_checkout` made for `pr` (a number, `#N` or PR URL): `pr-N`. */
 function prCheckoutBranch(pr: string | string[] | undefined): string | undefined {
 	const [ref] = normalizePrIdentifierList(pr);
 	if (!ref) return undefined;

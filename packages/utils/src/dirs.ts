@@ -1064,10 +1064,9 @@ export function getRemoteDir(): string {
  * Expand a leading `~` and require an absolute result. Returns `undefined` for
  * empty/whitespace input or a path that is still relative after expansion.
  *
- * Worktree bases and the natives directory are process-global: a worktree base
- * is consumed by both creation (PR checkout, task isolation) and cleanup
- * (`continuum worktree`), and every launch extracts or loads the native addon from
- * the same natives directory. A relative value would resolve against whatever
+ * The isolation base and the natives directory are process-global: every isolated
+ * subagent works under the one base, and every launch extracts or loads the native
+ * addon from the same natives directory. A relative value would resolve against whatever
  * cwd happened to launch `continuum`, so those readers could disagree — we refuse it
  * rather than silently bind it to cwd.
  */
@@ -1083,8 +1082,7 @@ function resolveAbsoluteDir(value: string | undefined): string | undefined {
 let worktreesDirOverride: string | undefined;
 
 /**
- * Relocate the base directory for agent-managed worktrees (PR checkouts, task
- * isolation, and `continuum worktree` cleanup all read the same base). Driven by the
+ * Relocate the base directory for the copies isolated subagents work in. Driven by the
  * `worktree.base` setting in coding-agent; pass `undefined`/empty to clear and
  * fall back to `CONTINUUM_WORKTREE_DIR` or the `~/.continuum/wt` default.
  *
@@ -1099,7 +1097,7 @@ export function setWorktreesDir(dir: string | undefined): string | undefined {
 }
 
 /**
- * Get the agent-managed worktrees directory. Resolution order: the
+ * Get the base directory of isolated subagents' copies. Resolution order: the
  * `CONTINUUM_WORKTREE_DIR` env var, then the {@link setWorktreesDir} override (the
  * `worktree.base` setting), then the `~/.continuum/wt` default. The env var and the
  * override are both `~`-expanded and must be absolute; a relative value is
@@ -1185,7 +1183,7 @@ export function getAutoQaDbPath(): string {
  * Stable 7-character hex digest of an absolute filesystem path.
  *
  * Used to pack the project identity into a single short fs-safe segment
- * (e.g. PR-checkout and task-isolation worktree dirs under `~/.continuum/wt/`).
+ * (e.g. task-isolation dirs under `~/.continuum/wt/`).
  * Bun.hash is non-cryptographic — collision space is ~2^28, which is fine
  * for naming a handful of repos on a single machine. Same input on the
  * same Bun runtime yields the same output.
@@ -1194,7 +1192,7 @@ export function hashPath(absPath: string): string {
 	return Bun.hash(path.resolve(absPath)).toString(16).padStart(16, "0").slice(-7);
 }
 
-/** Get the path to a single worktree directory (~/.continuum/wt/<segment>). */
+/** Get the path to a single isolation directory (~/.continuum/wt/<segment>). */
 export function getWorktreeDir(segment: string): string {
 	return path.join(getWorktreesDir(), segment);
 }

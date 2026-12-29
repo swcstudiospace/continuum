@@ -104,7 +104,7 @@ export interface HubDetail {
 	readonly children: readonly string[];
 	readonly registered: string;
 	readonly readOnly: boolean;
-	/** `Output …`, `Patch …`, `Worktree branch …` lines. */
+	/** `Output …`, `Patch …`, `Task branch …` lines. */
 	readonly artifacts: readonly string[];
 	/** Its newest activity, oldest first. */
 	readonly recent: readonly HubRecentLine[];

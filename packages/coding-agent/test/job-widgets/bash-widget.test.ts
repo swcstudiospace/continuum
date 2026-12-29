@@ -28,7 +28,6 @@ function toolSession(manager: AsyncJobManager): ToolSession {
 		settings: Settings.isolated({
 			"launch.enabled": false,
 			"bashInterceptor.enabled": false,
-			"worktree.clone": false,
 			"wait.idleTimeout": "1s",
 			shellPath: SHELL,
 		}),

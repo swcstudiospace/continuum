@@ -155,6 +155,17 @@ export const githubRenderer = createForgeRenderer({
 	Salient,
 	WatchView,
 	checkout: { idKey: "prNumber", prefix: "#", label: "PR" },
-	detailKeys: ["repo", "branch", "worktreePath", "remote", "remoteBranch", "headSha", "runId", "status", "conclusion"],
+	detailKeys: [
+		"repo",
+		"branch",
+		"path",
+		"worktreePath",
+		"remote",
+		"remoteBranch",
+		"headSha",
+		"runId",
+		"status",
+		"conclusion",
+	],
 	extraDetailRows: runIdsRows,
 });

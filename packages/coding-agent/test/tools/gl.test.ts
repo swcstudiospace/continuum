@@ -432,7 +432,7 @@ describe("GitlabTool discussions & notes", () => {
 });
 
 describe("GitlabTool mr_checkout & mr_push", () => {
-	it("creates an isolated worktree for fork MRs and rejects mr_push on non-checkout branches", async () => {
+	it("switches the current folder to a fork MR and rejects mr_push on non-checkout branches", async () => {
 		const bareOrigin = path.join(tempDir, "origin.git");
 		const bareFork = path.join(tempDir, "fork.git");
 		const workRepo = path.join(tempDir, "work");
@@ -483,7 +483,10 @@ describe("GitlabTool mr_checkout & mr_push", () => {
 		const { details } = await run(tool, { op: "mr_checkout", mr: "12" });
 		expect(details.branch).toBe(mrLocalBranchName(REPO, 12));
 		expect(details.remote).toBe("fork-contrib");
-		expect(await Bun.file(path.join(details.worktreePath!, "feature.txt")).text()).toBe("fork change\n");
+		expect(details.path).toBe(await fs.realpath(workRepo));
+		expect(await Bun.file(path.join(workRepo, "feature.txt")).text()).toBe("fork change\n");
+		expect(git(workRepo, "branch", "--show-current")).toBe(mrLocalBranchName(REPO, 12));
+		await expect(run(tool, { op: "mr_checkout", mr: ["12", "13"] })).rejects.toThrow(/pass a single MR/);
 
 		await expect(run(tool, { op: "mr_push", repo: undefined, ref: "main" })).rejects.toThrow(
 			/has no MR push metadata; check it out via op: mr_checkout first/,

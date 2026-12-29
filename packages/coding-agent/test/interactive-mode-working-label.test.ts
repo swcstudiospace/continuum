@@ -2,7 +2,7 @@
  * A live (function) working label — the background-job wait row — is re-read on every tick and
  * kept to one terminal row. While the run is paused on outside work, the row keeps naming the wait
  * whatever else takes it down: the paused prompt's own submission returning, an error, or a
- * maintenance step such as `/wt`. A gap the run did not yield in gets no wait label.
+ * maintenance step such as a session move. A gap the run did not yield in gets no wait label.
  */
 import { afterEach, describe, expect, it } from "bun:test";
 import { createMockModel, type MockModel } from "@swcstudio/continuum-ai/providers/mock";
@@ -74,8 +74,8 @@ describe("InteractiveMode live working label", () => {
 		h.mode.showError("Unknown /skills subcommand: bogus");
 		expect(statusRows()).toEqual(waiting);
 
-		h.mode.showWorking("maintenance", { label: "Creating worktree on wt/test…", startedAt: Date.now() });
-		expect(statusRows()).toEqual([expect.stringContaining("Creating worktree on wt/test…")]);
+		h.mode.showWorking("maintenance", { label: "Compressing sessions…", startedAt: Date.now() });
+		expect(statusRows()).toEqual([expect.stringContaining("Compressing sessions…")]);
 		h.mode.clearWorking("maintenance");
 		expect(statusRows()).toEqual(waiting);
 	});
@@ -169,8 +169,8 @@ describe("InteractiveMode live working label", () => {
 	it("restores the advisor wait label after a maintenance row comes down", async () => {
 		const { ec, row } = await finishedParallelTools("Timing first command");
 		await ec.handleEvent({ type: "advisor_catchup_start", advisors: ["verifier", "security"] });
-		h.mode.showWorking("maintenance", { label: "Creating worktree on wt/test…", startedAt: Date.now() });
-		expect(row()).toContain("Creating worktree on wt/test…");
+		h.mode.showWorking("maintenance", { label: "Compressing sessions…", startedAt: Date.now() });
+		expect(row()).toContain("Compressing sessions…");
 
 		h.mode.clearWorking("maintenance");
 		expect(row()).toContain("Waiting for review by 2 advisors: verifier, security");

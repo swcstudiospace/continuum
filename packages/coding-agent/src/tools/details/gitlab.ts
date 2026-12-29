@@ -1,4 +1,3 @@
-import type { IsoBackendKind } from "@swcstudio/continuum-natives";
 import type { OutputMeta } from "../output-meta-format";
 
 /** Display metadata for GitLab operations. */
@@ -7,7 +6,7 @@ export interface GlToolDetails {
 	artifactId?: string;
 	repo?: string;
 	branch?: string;
-	worktreePath?: string;
+	path?: string;
 	remote?: string;
 	remoteBranch?: string;
 	headSha?: string;
@@ -24,11 +23,12 @@ export interface GlMrCheckoutSummary {
 	mrIid?: number;
 	url?: string;
 	branch: string;
-	worktreePath: string;
+	path: string;
+	/** Branch the folder was on before; unset when it already held this one. */
+	previousBranch?: string;
 	remote: string;
 	remoteBranch: string;
 	reused: boolean;
-	clonedWith?: IsoBackendKind;
 }
 
 /** Display state of a watched GitLab CI job. */
