@@ -545,7 +545,7 @@ const SPINNER_FRAMES = TERMINAL_TITLE_SPINNER_STYLES.centered;
 
 // The `working` separator is a spinner frame everywhere except WSL, where the title is static `:`.
 function expectWorkingSeparator(title: string | undefined, label: string): void {
-	if (isWsl()) expect(title).toBe(`π : ${label}`);
+	if (isWsl()) expect(title).toBe(`∞ : ${label}`);
 	else expect(SPINNER_FRAMES.some(frame => title?.includes(frame))).toBe(true);
 }
 
@@ -676,13 +676,13 @@ describe("terminal title runtime", () => {
 			resetEmitted();
 
 			setTerminalTitleState("working");
-			expect(emittedTitles()).toEqual(["π ⠙ windows-project"]);
+			expect(emittedTitles()).toEqual(["∞ ⠙ windows-project"]);
 			resetEmitted();
 			vi.advanceTimersByTime(DEFAULT_TITLE_SPINNER_INTERVAL_MS * 2);
 			const titles = emittedTitles();
 			expect(titles.length).toBeGreaterThan(0);
 			expect(titles.every(title => SPINNER_FRAMES.some(frame => title.includes(frame)))).toBe(true);
-			expect(titles.some(title => title !== "π ⠙ windows-project")).toBe(true);
+			expect(titles.some(title => title !== "∞ ⠙ windows-project")).toBe(true);
 		});
 	});
 
@@ -694,7 +694,7 @@ describe("terminal title runtime", () => {
 				setSessionTerminalTitle("wsl-project");
 				resetEmitted();
 				setTerminalTitleState("working");
-				expect(emittedTitles()).toEqual(["π : wsl-project"]);
+				expect(emittedTitles()).toEqual(["∞ : wsl-project"]);
 				resetEmitted();
 				vi.advanceTimersByTime(400);
 				expect(emittedTitles()).toEqual([]);
@@ -712,7 +712,7 @@ describe("terminal title runtime", () => {
 			setSessionTerminalTitle("vscode-project");
 			resetEmitted();
 			setTerminalTitleState("working");
-			expect(emittedTitles()).toEqual(["π : vscode-project"]);
+			expect(emittedTitles()).toEqual(["∞ : vscode-project"]);
 			resetEmitted();
 			vi.advanceTimersByTime(DEFAULT_TITLE_SPINNER_INTERVAL_MS * 4);
 			expect(emittedTitles()).toEqual([]);
@@ -747,7 +747,7 @@ describe("terminal title runtime", () => {
 			native.succeeds = false;
 			setSessionTerminalTitle("windows-project-2");
 
-			expect(emittedTitles().at(-1)).toBe("π : windows-project-2");
+			expect(emittedTitles().at(-1)).toBe("∞ : windows-project-2");
 			expect(vi.getTimerCount()).toBe(0);
 			resetEmitted();
 			vi.advanceTimersByTime(400);
@@ -765,7 +765,7 @@ describe("terminal title runtime", () => {
 				resetEmitted();
 				native.succeeds = false;
 				setSessionTerminalTitle("windows-project-2");
-				expect(emittedTitles().at(-1)).toBe("🔵 π : windows-project-2");
+				expect(emittedTitles().at(-1)).toBe("🔵 ∞ : windows-project-2");
 			} finally {
 				setTerminalTitlePrefix("");
 			}
@@ -786,7 +786,7 @@ describe("terminal title runtime", () => {
 			expect(emittedTitles().at(-1)).toBe("Renamed · #412");
 			setSessionTerminalTitle(undefined);
 			setTerminalTitlePullRequest(undefined);
-			expect(emittedTitles().at(-1)).toBe("omp");
+			expect(emittedTitles().at(-1)).toBe("continuum");
 			setSessionTerminalTitle("Renamed");
 		} finally {
 			setNativeRendering(false);
