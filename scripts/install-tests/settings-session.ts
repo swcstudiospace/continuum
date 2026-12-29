@@ -84,7 +84,8 @@ export default function (api) {
 			try {
 				assert.equal(hasMatch("installed native fixture", "native"), true);
 				assert.equal(hasMatch("installed native fixture", "absent"), false);
-				for (const [index, name] of ["a", "b"].entries()) {
+				await ["a", "b"].reduce(async (previous, name, index) => {
+					await previous;
 					const settings = await Settings.loadIsolated({
 						cwd: fixture.cwd, agentDir: fixture.agentDir,
 						overrides: {
@@ -140,7 +141,7 @@ export default function (api) {
 						})],
 					});
 					sessions.push(session);
-				}
+				}, Promise.resolve());
 				const a = sessions[0].prompt("/probe");
 				const b = sessions[1].prompt("/probe");
 				await a;
@@ -152,7 +153,10 @@ export default function (api) {
 				await Bun.write(fixture.resultPath, JSON.stringify(checked));
 			} finally {
 				disposedA.resolve();
-				for (const session of sessions) await session.dispose();
+				await sessions.reduce(async (previous, session) => {
+					await previous;
+					await session.dispose();
+				}, Promise.resolve());
 				ctx.shutdown();
 			}
 		},

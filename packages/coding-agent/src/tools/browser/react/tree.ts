@@ -33,7 +33,11 @@ export interface ReactInspectResult {
 const HOOK_PRELUDE = `(() => {
 	const hook = globalThis.__REACT_DEVTOOLS_GLOBAL_HOOK__;
 	if (!hook || !hook.__ompReact) return { missingHook: true };
-	const internals = hook.__ompReact;`;
+	const internals = hook.__ompReact;
+	const chunk = new Array(1000).fill(0);
+	const drain = step => {
+		if (!chunk.some(step)) drain(step);
+	};`;
 
 const TREE_SOURCE_BODY = `
 	const maxDepth = Number.isFinite(options.maxDepth) ? Math.max(0, Math.min(100, Math.floor(options.maxDepth))) : 20;
@@ -49,29 +53,42 @@ const TREE_SOURCE_BODY = `
 		if (!props || typeof props !== "object") return {};
 		const summary = {};
 		const keys = Object.keys(props).filter(key => key !== "children");
-		for (const key of keys.slice(0, 20)) {
+		keys.slice(0, 20).forEach(key => {
 			try { summary[key] = primitive(props[key]); } catch { summary[key] = "[Unavailable]"; }
-		}
+		});
 		if (keys.length > 20) summary["..."] = "truncated";
 		return summary;
 	};
-	const visit = (fiber, depth) => {
-		if (!fiber || depth > maxDepth) return [];
+	const value = [];
+	const stack = [];
+	// A task with children emits its node after the whole subtree, so ids are assigned in post-order.
+	const step = () => {
+		const task = stack.pop();
+		if (!task) return true;
+		const { fiber, depth, out, children } = task;
+		if (children) {
+			const name = internals.fiberName(fiber) || task.kind;
+			const node = { id: internals.getFiberId(fiber), name, type: task.kind, props: summarizeProps(fiber.memoizedProps), children };
+			if (fiber.key != null) node.key = String(fiber.key);
+			out.push(node);
+			return false;
+		}
+		if (task.withSiblings && fiber.sibling) stack.push({ fiber: fiber.sibling, depth, out, withSiblings: true });
+		if (depth > maxDepth) return false;
 		const kind = internals.fiberType(fiber);
 		const internalWrapper = kind === "fragment" || kind === "mode" || kind === "offscreen";
 		const include = fiber.tag !== 3 && fiber.tag !== 6 && !internalWrapper && (options.includeHost === true || kind !== "host");
-		const children = [];
-		for (let child = fiber.child; child; child = child.sibling) children.push(...visit(child, include ? depth + 1 : depth));
-		if (!include) return children;
-		const name = internals.fiberName(fiber) || kind;
-		const node = { id: internals.getFiberId(fiber), name, type: kind, props: summarizeProps(fiber.memoizedProps), children };
-		if (fiber.key != null) node.key = String(fiber.key);
-		return [node];
+		const childOut = include ? [] : out;
+		if (include) stack.push({ fiber, kind, out, children: childOut });
+		if (fiber.child) stack.push({ fiber: fiber.child, depth: include ? depth + 1 : depth, out: childOut, withSiblings: true });
+		return false;
 	};
-	const value = [];
-	for (const rendererRoots of internals.roots.values()) {
-		for (const root of rendererRoots) value.push(...visit(root && root.current, 0));
-	}
+	internals.roots.forEach(rendererRoots => {
+		rendererRoots.forEach(root => {
+			if (root && root.current) stack.push({ fiber: root.current, depth: 0, out: value });
+			drain(step);
+		});
+	});
 	return { value };
 })()`;
 
@@ -94,9 +111,9 @@ const INSPECT_SOURCE_BODY = `
 		}
 		const result = {};
 		const keys = Object.keys(value);
-		for (const key of keys.slice(0, 20)) {
+		keys.slice(0, 20).forEach(key => {
 			try { result[key] = bounded(value[key], depth + 1, seen); } catch { result[key] = "[Unavailable]"; }
-		}
+		});
 		if (keys.length > 20) result["..."] = "truncated";
 		return result;
 	};
@@ -115,35 +132,41 @@ const INSPECT_SOURCE_BODY = `
 	};
 	const hooks = [];
 	let hookNode = fiber.memoizedState;
-	let index = 0;
 	const debugTypes = Array.isArray(fiber._debugHookTypes) ? fiber._debugHookTypes : [];
-	while (hookNode && index < 100) {
+	chunk.slice(0, 100).some((_, index) => {
+		if (!hookNode) return true;
 		hooks.push({ index, kind: hookKind(debugTypes[index], hookNode), value: summarize(hookNode.memoizedState) });
 		hookNode = hookNode.next;
-		index += 1;
-	}
+		return false;
+	});
 	const source = {};
 	const debugSource = fiber._debugSource || {};
-	for (const [key, type] of [["fileName", "string"], ["lineNumber", "number"], ["columnNumber", "number"]]) {
+	[["fileName", "string"], ["lineNumber", "number"], ["columnNumber", "number"]].forEach(([key, type]) => {
 		if (typeof debugSource[key] === type) source[key] = debugSource[key];
-	}
+	});
 	if (fiber._debugOwner) source.owner = internals.fiberName(fiber._debugOwner) || undefined;
 	const firstHost = start => {
 		const stack = start ? [start] : [];
-		while (stack.length > 0) {
+		let found = null;
+		drain(() => {
 			const current = stack.pop();
-			if (current && current.tag === 5 && current.stateNode instanceof Element) return current.stateNode;
-			if (current && current.sibling) stack.push(current.sibling);
-			if (current && current.child) stack.push(current.child);
-		}
-		return null;
+			if (!current) return true;
+			if (current.tag === 5 && current.stateNode instanceof Element) {
+				found = current.stateNode;
+				return true;
+			}
+			if (current.sibling) stack.push(current.sibling);
+			if (current.child) stack.push(current.child);
+			return false;
+		});
+		return found;
 	};
 	const selectorFor = element => {
 		if (!element) return undefined;
 		if (element.id) return "#" + CSS.escape(element.id);
 		const parts = [];
-		let current = element;
-		while (current && current.nodeType === 1 && parts.length < 6) {
+		const climb = current => {
+			if (!current || current.nodeType !== 1 || parts.length >= 6) return;
 			let part = current.localName;
 			const parent = current.parentElement;
 			if (parent) {
@@ -151,8 +174,9 @@ const INSPECT_SOURCE_BODY = `
 				if (sameTag.length > 1) part += ":nth-of-type(" + (sameTag.indexOf(current) + 1) + ")";
 			}
 			parts.unshift(part);
-			current = parent;
-		}
+			climb(parent);
+		};
+		climb(element);
 		return parts.join(" > ");
 	};
 	const kind = internals.fiberType(fiber);

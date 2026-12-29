@@ -44,26 +44,28 @@ def _omp_warm():
 
     # Standard modules short scripts import, loaded before the job arrives.
     # None reads the environment or starts anything while it is imported.
-    for name in (
+    def preload(name):
+        try:
+            __import__(name)
+        except Exception:
+            pass
+
+    any(map(preload, (
         "argparse", "base64", "collections", "contextlib", "copy", "csv",
         "dataclasses", "datetime", "enum", "fnmatch", "functools", "glob",
         "hashlib", "importlib", "itertools", "json", "logging", "math",
         "pathlib", "random", "re", "runpy", "shlex", "shutil", "string",
         "struct", "subprocess", "tempfile", "textwrap", "time", "traceback",
         "typing", "urllib.parse",
-    ):  # fmt: skip
-        try:
-            __import__(name)
-        except Exception:
-            pass
+    )))  # fmt: skip
 
     # What the job's sys.path[0] could shadow: modules a fresh interpreter
     # would import only after that entry exists.
-    shadowable = []
-    for name in sorted({name.partition(".")[0] for name in sys.modules} - startup):
-        spec = getattr(sys.modules.get(name), "__spec__", None)
-        if getattr(spec, "origin", None) not in ("built-in", "frozen"):
-            shadowable.append(name)
+    shadowable = [
+        name
+        for name in sorted({name.partition(".")[0] for name in sys.modules} - startup)
+        if getattr(getattr(sys.modules.get(name), "__spec__", None), "origin", None) not in ("built-in", "frozen")
+    ]
 
     # Where installs land: a change there (a new `.pth`, a package replaced)
     # makes this interpreter's start-up stale.
@@ -150,9 +152,13 @@ def _omp_warm():
         first = argv_at + span - len(blob)
         ctypes.memmove(argv_at, blob.rjust(span, b"\0"), span)
         at = first
-        for slot in range(len(words)):
+
+        def point(slot):
+            nonlocal at
             c_argv[slot] = at
             at += len(title[slot]) + 1 if slot < len(title) else 1
+
+        any(map(point, range(len(words))))
         libc.setprogname(void_p(first))
         return True
 
@@ -166,37 +172,26 @@ def _omp_warm():
         if path in cache:
             return cache[path]
         cache[path] = None
-        for hook in sys.path_hooks:
+
+        def probe(hook):
             try:
-                found = hook(path)
+                return (hook(path),)
             except ImportError:
-                continue
-            cache[path] = found
-            return found
-        return None
+                return None
+
+        accepted = next(filter(None, map(probe, sys.path_hooks)), None)
+        if accepted is None:
+            return None
+        cache[path] = accepted[0]
+        return accepted[0]
 
     def dedent(text):
         """_PyUnicode_Dedent (3.14+): drop the longest space/tab indent common to the non-blank lines."""
         lines = text.split("\n")
-        common = None
-        for line in lines:
-            body = line.lstrip(" \t")
-            if not body:
-                continue
-            indent = line[: len(line) - len(body)]
-            if not indent:
-                return text
-            if common is None:
-                common = indent
-                continue
-            size = 0
-            for ours, theirs in zip(common, indent):
-                if ours != theirs:
-                    break
-                size += 1
-            common = common[:size]
-            if not common:
-                return text
+        indents = [line[: len(line) - len(line.lstrip(" \t"))] for line in lines if line.lstrip(" \t")]
+        # What the least and greatest indent share, every indent shares.
+        low, high = min(indents, default=""), max(indents, default="")
+        common = low[: next((at for at, (ours, theirs) in enumerate(zip(low, high)) if ours != theirs), len(low))]
         if not common:
             return text
         last = len(lines) - 1
@@ -252,11 +247,14 @@ def _omp_warm():
             atexit._run_exitfuncs()
         except BaseException:
             pass
-        for stream in (sys.stdout, sys.stderr):
+
+        def flush(stream):
             try:
                 stream.flush()
             except BaseException:
                 pass
+
+        any(map(flush, (sys.stdout, sys.stderr)))
         signal.signal(signal.SIGINT, signal.SIG_DFL)
         os.kill(os.getpid(), signal.SIGINT)
         os._exit(130)
@@ -339,16 +337,25 @@ def _omp_warm():
         """The job's bytes after the length prefix, its descriptors, and whether any were lost."""
         cloexec = getattr(_socket, "MSG_CMSG_CLOEXEC", 0)
         data, ancillary, msg_flags, _ = ctl.recvmsg(1 << 16, _socket.CMSG_SPACE(64 * 4), cloexec)
-        fds = []
-        for level, kind, payload in ancillary:
-            if level == _socket.SOL_SOCKET and kind == _socket.SCM_RIGHTS:
-                usable = len(payload) - len(payload) % 4
-                fds += [int.from_bytes(payload[at : at + 4], sys.byteorder) for at in range(0, usable, 4)]
-        while len(data) < 4 or len(data) < 4 + int.from_bytes(data[:4], "little"):
+        fds = [
+            int.from_bytes(payload[at : at + 4], sys.byteorder)
+            for level, kind, payload in ancillary
+            if level == _socket.SOL_SOCKET and kind == _socket.SCM_RIGHTS
+            for at in range(0, len(payload) - len(payload) % 4, 4)
+        ]
+
+        def fill():
+            """Read more of the job; True once all of it has arrived."""
+            nonlocal data
+            if len(data) >= 4 and len(data) >= 4 + int.from_bytes(data[:4], "little"):
+                return True
             more = ctl.recv(1 << 16)
             if not more:
                 os._exit(0)
             data += more
+            return False
+
+        any(iter(fill, True))
         return memoryview(data)[4:], fds, msg_flags & _socket.MSG_CTRUNC
 
     def take():
@@ -392,28 +399,26 @@ def _omp_warm():
         os.close(ctl.detach())
         ctl = _socket.socket(fileno=moved)
         lifted = [fcntl.fcntl(fd, fcntl.F_DUPFD_CLOEXEC, floor) for fd in fds]
-        for fd in fds:
-            os.close(fd)
-        for target, fd in zip(targets, lifted):
-            os.dup2(fd, target)
-        for fd in lifted:
-            os.close(fd)
-        for target in closed:
+        any(map(os.close, fds))
+        list(map(os.dup2, lifted, targets))
+        any(map(os.close, lifted))
+
+        def close(target):
             try:
                 os.close(target)
             except OSError:
                 pass
+
+        any(map(close, closed))
         os.chdir(cwd)
         os.umask(umask)
-        for number in ignored:
-            signal.signal(number, signal.SIG_IGN)
+        list(map(lambda number: signal.signal(number, signal.SIG_IGN), ignored))
         sys.stdin = sys.__stdin__ = stream(0, "<stdin>", models[0])
         sys.stdout = sys.__stdout__ = stream(1, "<stdout>", models[1])
         sys.stderr = sys.__stderr__ = stream(2, "<stderr>", models[2])
         environb = os.environb
         del environb[pad]
-        for name, value in env:
-            environb[name] = value
+        environb.update(env)
         # The agent's PYTHONUNBUFFERED (`host/python.rs`) is the job's alone:
         # what the job starts inherits nothing. The touch hook's
         # sitecustomize leaves it to this point.
@@ -462,11 +467,12 @@ def _omp_warm():
 
         if path0 is not None:
             directory = path0 or os.curdir
-            for name in shadowable:
-                if os.path.exists(os.path.join(directory, name + ".py")) or os.path.exists(
-                    os.path.join(directory, name, "__init__.py")
-                ):
-                    return None
+            if any(
+                os.path.exists(os.path.join(directory, name + ".py"))
+                or os.path.exists(os.path.join(directory, name, "__init__.py"))
+                for name in shadowable
+            ):
+                return None
 
         variables = b"".join(name + b"=" + value + b"\0" for name, value in env)
         if len(variables) > pad_span or not retitle(words[:1] + job_words[1:]):

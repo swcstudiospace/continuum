@@ -92,10 +92,10 @@ const generateFunctionMocks = (proto, itemMainProp, dataArray) => {
 const generateMagicArray = (dataArray, proto, itemProto, itemMainProp) => {
 	const makeItem = (data) => {
 		const item = {};
-		for (const prop of Object_keys(data)) {
-			if (prop.startsWith("__")) continue;
+		Object_keys(data).forEach(prop => {
+			if (prop.startsWith("__")) return;
 			defineProp(item, prop, data[prop]);
-		}
+		});
 		return patchItem(item, data);
 	};
 
@@ -178,7 +178,7 @@ const generatePluginArray = (data) =>
 const mimeTypes = generateMimeTypeArray(mimeTypesData);
 const plugins = generatePluginArray(pluginsData);
 
-for (const pluginData of pluginsData) {
+pluginsData.forEach(pluginData => {
 	pluginData.__mimeTypes.forEach((type, index) => {
 		plugins[pluginData.name][index] = mimeTypes[type];
 		Object_defineProperty(plugins[pluginData.name], type, {
@@ -197,7 +197,7 @@ for (const pluginData of pluginsData) {
 			configurable: true,
 		});
 	});
-}
+});
 
 const patchNavigator = (name, value) => {
 	// A named getter with native flags, registered in the mask: an anonymous enumerable-false

@@ -13,12 +13,12 @@
       return "visible";
     },
   });
-  for (const key of Object_keys(visibilityDescriptors)) {
+  Object_keys(visibilityDescriptors).forEach((key) => {
     const descriptor = visibilityDescriptors[key];
     if (descriptor && typeof descriptor.get === "function") {
       patchToString(descriptor.get, "get " + key);
     }
-  }
+  });
   const focusDescriptor = Object_getOwnPropertyDescriptor(
     {
       hasFocus() {
@@ -45,15 +45,13 @@
     return Reflect_deleteProperty(document, name);
   };
 
-  const inheritedSlot = (name, expectedKind) => {
-    let proto = Object_getPrototypeOf(document);
-    while (proto) {
-      const descriptor = Object_getOwnPropertyDescriptor(proto, name);
-      if (descriptor && typeof descriptor[expectedKind] === "function") {
-        return [proto, descriptor];
-      }
-      proto = Object_getPrototypeOf(proto);
+  const inheritedSlot = (name, expectedKind, proto = Object_getPrototypeOf(document)) => {
+    if (!proto) return;
+    const descriptor = Object_getOwnPropertyDescriptor(proto, name);
+    if (descriptor && typeof descriptor[expectedKind] === "function") {
+      return [proto, descriptor];
     }
+    return inheritedSlot(name, expectedKind, Object_getPrototypeOf(proto));
   };
 
   const defineAccessor = (name) => {

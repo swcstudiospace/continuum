@@ -676,7 +676,8 @@ export const CMUX_CONSOLE_CAPTURE_SCRIPT = String.raw`(() => {
 	const state = { entries: [], nextSeq: 1, dropped: 0 };
 	const push = entry => {
 		state.entries.push({ seq: state.nextSeq++, ts: Date.now(), ...entry });
-		while (state.entries.length > 500) { state.entries.shift(); state.dropped++; }
+		const excess = state.entries.length - 500;
+		if (excess > 0) { state.entries.splice(0, excess); state.dropped += excess; }
 	};
 	const text = value => {
 		try { return String(value); } catch {
@@ -695,13 +696,13 @@ export const CMUX_CONSOLE_CAPTURE_SCRIPT = String.raw`(() => {
 		const bounded = safe(value);
 		return typeof bounded === "string" ? bounded : (JSON.stringify(bounded) ?? text(value));
 	};
-	for (const level of ["log", "info", "warn", "error", "debug"]) {
+	["log", "info", "warn", "error", "debug"].forEach(level => {
 		const original = console[level].bind(console);
 		console[level] = (...args) => {
 			push({ type: "console", level, text: args.map(text).join(" ").slice(0, 16384), args: args.map(safe) });
 			return original(...args);
 		};
-	}
+	});
 	addEventListener("error", event => push({
 		type: "pageerror", level: "error", text: String(event.message || event.error || "Uncaught error").slice(0, 16384),
 		location: event.filename ? event.filename + ":" + event.lineno + ":" + event.colno : undefined,

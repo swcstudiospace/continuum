@@ -30,7 +30,7 @@ const BUNDLE_SCOPE = `var module = { exports: {} };\n${ariaBundle}\n`;
 
 /** Page JS filling `hrefs` with the destinations of the link refs iterated by `refs`. */
 const collectHrefs = (refs: string): string =>
-	`var hrefs = {}; for (var ref of ${refs}) { var el = module.exports.resolveAriaRef(ref); if (el && el.tagName === "A" && el.href) hrefs[ref] = el.href; }`;
+	`var hrefs = {}; ${refs}.forEach(function (ref) { var el = module.exports.resolveAriaRef(ref); if (el && el.tagName === "A" && el.href) hrefs[ref] = el.href; });`;
 
 /**
  * Page-side evaluator built once in the worker, never inside the page, so page CSP never applies.

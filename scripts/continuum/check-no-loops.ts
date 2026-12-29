@@ -18,13 +18,16 @@ const ROOT = path.resolve(import.meta.dir, "../..");
 const BASELINE = path.join(import.meta.dir, "loop-baseline.json");
 const SOURCES = [
 	"packages/*/src/**/*.{ts,tsx,mts,cts,js,mjs,cjs,rs,py}",
-	"packages/*/scripts/**/*.{ts,tsx,mts,cts,mjs,js}",
+	"packages/*/scripts/**/*.{ts,tsx,mts,cts,mjs,js,py}",
 	"packages/*/*.{ts,tsx,mts,cts,mjs,js}",
 	"packages/browser-relay/extension/**/*.{ts,tsx,js}",
 	"packages/natives/native/**/*.{js,mjs,cjs}",
 	"packages/metaharness/{adapters,agent}/**/*.{ts,py}",
 	"scripts/**/*.{ts,tsx,mts,cts,mjs,js,py}",
-	"crates/*/src/**/*.rs",
+	"crates/*/build.rs",
+	"crates/*/src/**/*.{rs,py}",
+	"packages/coding-agent/src/eval/js/shared/prelude.txt",
+	"packages/coding-agent/src/tools/puppeteer/*.txt",
 	"crates/*/{tools,scripts}/**/*.{ts,py}",
 	"sdk/**/src/**/*.{ts,rs,py}",
 	"site/{src,scripts}/**/*.{ts,tsx,js}",
@@ -32,8 +35,24 @@ const SOURCES = [
 	"bazel/**/*.py",
 	".omp/{tools,skills}/**/*.{ts,js,py}",
 ];
+// `syntax/suites/` is a `#[cfg(test)]` module: test corpora and the scripts that regenerate them.
 const NOT_SOURCE =
-	/(^|\/)(node_modules|dist|build|target|vendor|devin-gen|test|tests|__tests__|fixtures|bench|benches|benchmarks|testkit|research)\/|^site\/src\/gen\/|^packages\/metaharness\/adapters\/scope\/tasks\/|^crates\/natives\/tools\/cache\/|\.d\.ts$|\.generated\.|\.(test|spec|bench)\.[cm]?[jt]sx?$|agent_pb\.ts$|-proto\.ts$|(^|\/)tests?\.rs$/;
+	/(^|\/)(node_modules|dist|build|target|vendor|devin-gen|test|tests|__tests__|fixtures|bench|benches|benchmarks|testkit|research)\/|(^|\/)crates\/shell\/src\/bash\/syntax\/suites\/|^site\/src\/gen\/|^packages\/metaharness\/adapters\/scope\/tasks\/|^crates\/natives\/tools\/cache\/|\.d\.ts$|\.generated\.|\.(test|spec|bench)\.[cm]?[jt]sx?$|agent_pb\.ts$|-proto\.ts$|(^|\/)tests?\.rs$/;
+/** Files whose string literals are program text they generate, not source (`omptype` is `schema` after the rename). */
+const CODEGEN =
+	/^packages\/(?:(?:omptype|schema)\/src\/(?:compile|jsonschema\/(?:codegen|pattern))|utils\/src\/regex\/scanner)\.ts$/;
+
+/** How a JavaScript loop is written, strict enough that prose such as "while (loading)" is not one. */
+const JS_LOOP = [
+	String.raw`for\s*(?:await\s*)?\(\s*(?:(?:const|let|var)\b|;|[\w$]+\s*=(?![=>])|[\w$.]+\s+(?:of|in)\s+[\w$.[\]]+(?:\([^()\n]*\))?\s*\)\s*(?:\{|[\w$.]+\s*(?:=|\+\+|--|\()))`,
+	String.raw`while\s*\([^\n]*\)\s*(?:\{|;|[\w$.]+\s*(?:=|\+\+|--|\())`,
+	String.raw`do\s*\{[\s\S]*\}\s*while\s*\(`,
+].join("|");
+const MENTIONS_JS_LOOP = new RegExp(String.raw`\b(?:${JS_LOOP})`);
+const STARTS_JS_LOOP = new RegExp(`(?:${JS_LOOP})`, "y");
+/** A Python loop header alone on its line. */
+const PYTHON_LOOP =
+	/^[ \t]*(?:(?:async[ \t]+)?(for)[ \t]+\(?[ \t]*\*?[A-Za-z_]\w*(?:[ \t]*,[ \t]*\(?[ \t]*\*?[A-Za-z_]\w*[ \t]*\)?)*[ \t]*\)?[ \t]+in[ \t]+.+|(while)[ \t]+(?:not[ \t]+)?(?:\(.*\)|[A-Za-z_][\w.]*(?:\(.*\)|\[.*\])?|\d+)(?:[ \t]*(?:[<>=!]=?|\b(?:and|or|in|is|not)\b).*)?):[ \t]*(?:#.*)?$/gm;
 
 /** Whether the gate counts loops in the repository-relative `file`. */
 export function isSource(file: string): boolean {
@@ -46,36 +65,89 @@ export interface Loop {
 	readonly kind: string;
 }
 
-/** Loop statements in TypeScript or JavaScript, by syntax tree. */
+function loopKind(node: ts.Node): string | undefined {
+	if (ts.isForStatement(node)) return "for";
+	if (ts.isForOfStatement(node)) return node.awaitModifier ? "for await" : "for…of";
+	if (ts.isForInStatement(node)) return "for…in";
+	if (ts.isWhileStatement(node)) return "while";
+	return ts.isDoStatement(node) ? "do…while" : undefined;
+}
+
+/** The text a literal evaluates to, each substitution replaced by an identifier spanning as many lines. */
+function literalText(node: ts.Node, source: ts.SourceFile): string | undefined {
+	if (ts.isStringLiteralLike(node)) return node.text;
+	if (!ts.isTemplateExpression(node)) return undefined;
+	const spans = node.templateSpans.map(({ expression, literal }) => {
+		const lines = source.text.slice(expression.pos, expression.end).split("\n").length - 1;
+		return `__sub${lines > 0 ? `/*${"\n".repeat(lines)}*/` : ""}${literal.text}`;
+	});
+	return node.head.text + spans.join("");
+}
+
+/**
+ * Collects the loops of `source` into `loops`, then those of the code its literals carry.
+ * `fileLine` maps a zero-based line of `source` to a line of `file`. In carried code only
+ * statements written as {@link JS_LOOP} count: error recovery also reads prose as loops.
+ */
+function collectLoops(
+	loops: Loop[],
+	file: string,
+	source: ts.SourceFile,
+	fileLine: (line: number) => number,
+	carried: boolean,
+): void {
+	const lineAt = (position: number): number => source.getLineAndCharacterOfPosition(position).line;
+	const visit = (node: ts.Node): void => {
+		const name = loopKind(node);
+		if (name) {
+			const start = node.getStart(source);
+			STARTS_JS_LOOP.lastIndex = start;
+			if (!carried || STARTS_JS_LOOP.test(source.text)) {
+				loops.push({ file, line: fileLine(lineAt(start)), kind: name });
+			}
+		}
+		const text = CODEGEN.test(file) ? undefined : literalText(node, source);
+		if (text !== undefined) {
+			const first = lineAt(node.getStart(source));
+			// Escaped line breaks have no line of their own in the file: stay within the literal.
+			const height = lineAt(node.end) - first;
+			literalLoops(loops, file, text, line => fileLine(first + Math.min(line, height)));
+		}
+		node.forEachChild(visit);
+	};
+	visit(source);
+}
+
+/** Loops in the JavaScript or Python that a string literal holds. */
+function literalLoops(loops: Loop[], file: string, text: string, fileLine: (line: number) => number): void {
+	const before = loops.length;
+	if (MENTIONS_JS_LOOP.test(text)) {
+		const source = ts.createSourceFile("literal.js", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+		collectLoops(loops, file, source, fileLine, true);
+	}
+	// A nested literal's Python lines are lines of this text too.
+	const nested = new Set(loops.slice(before).map(loop => loop.line));
+	each(text.matchAll(PYTHON_LOOP), match => {
+		const line = fileLine(text.slice(0, match.index).split("\n").length - 1);
+		if (!nested.has(line)) loops.push({ file, line, kind: match[1] ?? match[2]! });
+	});
+}
+
+/**
+ * Loop statements in TypeScript or JavaScript, by syntax tree, including those in code
+ * carried by string and template literals. `.txt` script assets are JavaScript.
+ */
 export function scriptLoops(file: string, text: string): Loop[] {
-	if (!/\b(for|while|do)\b/.test(text)) return [];
-	const kind = /\.[cm]?jsx?$/.test(file)
+	// Not `\b`: in a literal a keyword can directly follow an escape, as in "\nfor".
+	if (!/for|while|do/.test(text)) return [];
+	const kind = /\.([cm]?jsx?|txt)$/.test(file)
 		? ts.ScriptKind.JSX
 		: file.endsWith(".tsx")
 			? ts.ScriptKind.TSX
 			: ts.ScriptKind.TS;
 	const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, kind);
 	const loops: Loop[] = [];
-	const visit = (node: ts.Node): void => {
-		const name = ts.isForStatement(node)
-			? "for"
-			: ts.isForOfStatement(node)
-				? node.awaitModifier
-					? "for await"
-					: "for…of"
-				: ts.isForInStatement(node)
-					? "for…in"
-					: ts.isWhileStatement(node)
-						? "while"
-						: ts.isDoStatement(node)
-							? "do…while"
-							: undefined;
-		if (name) {
-			loops.push({ file, line: source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1, kind: name });
-		}
-		node.forEachChild(visit);
-	};
-	visit(source);
+	collectLoops(loops, file, source, line => line + 1, false);
 	return loops;
 }
 

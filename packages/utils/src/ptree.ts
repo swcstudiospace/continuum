@@ -33,10 +33,10 @@ export function createLinuxSubreaperScript(libcCandidates: readonly string[] = [
 // Standalone script executed via bun -e: it cannot use static imports from the host module graph.
 const { dlopen, FFIType } = await import("bun:ffi");
 
-let libc;
-for (const soname of ${JSON.stringify(libcCandidates)}) {
+function openLibc(sonames, index) {
+	if (index >= sonames.length) return undefined;
 	try {
-		libc = dlopen(soname, {
+		return dlopen(sonames[index], {
 			prctl: {
 				args: [FFIType.i32, FFIType.u64, FFIType.u64, FFIType.u64, FFIType.u64],
 				returns: FFIType.i32,
@@ -46,9 +46,11 @@ for (const soname of ${JSON.stringify(libcCandidates)}) {
 				returns: FFIType.i32,
 			},
 		});
-		break;
-	} catch {}
+	} catch {
+		return openLibc(sonames, index + 1);
+	}
 }
+const libc = openLibc(${JSON.stringify(libcCandidates)}, 0);
 if (!libc) throw new Error("failed to load libc for Linux child supervision");
 
 if (libc.symbols.prctl(36, 1, 0, 0, 0) !== 0) {
@@ -73,16 +75,20 @@ const child = Bun.spawn(command, {
 
 async function relay(stream, destination) {
 	const writer = destination.writer();
-	for await (const chunk of stream) writer.write(chunk);
+	await stream.pipeTo(
+		new WritableStream({
+			write(chunk) {
+				writer.write(chunk);
+			},
+		}),
+	);
 	await writer.flush();
 }
 
+// Reaps every exited child; the strict-mode tail call keeps the stack flat.
 function hasLiveChildren() {
-	let childPid;
-	do {
-		childPid = libc.symbols.waitpid(-1, null, 1);
-	} while (childPid > 0);
-	return childPid === 0;
+	const childPid = libc.symbols.waitpid(-1, null, 1);
+	return childPid > 0 ? hasLiveChildren() : childPid === 0;
 }
 
 const [exitCode] = await Promise.all([
@@ -90,7 +96,13 @@ const [exitCode] = await Promise.all([
 	relay(child.stdout, Bun.stdout),
 	relay(child.stderr, Bun.stderr),
 ]);
-while (hasLiveChildren()) await Bun.sleep(10);
+const reaped = Promise.withResolvers();
+const poll = () => {
+	if (hasLiveChildren()) setTimeout(poll, 10);
+	else reaped.resolve();
+};
+poll();
+await reaped.promise;
 process.exit(exitCode ?? 1);
 `;
 }

@@ -31,23 +31,18 @@
   const positiveInteger = (value, fallback) =>
     isFiniteNumber(value) && value > 0 ? Math_floor(value) : fallback;
 
-  const findDescriptorOwner = (object, prop) => {
-    let owner = object;
-    while (owner) {
-      let descriptor;
-      try {
-        descriptor = Object_getOwnPropertyDescriptor(owner, prop);
-      } catch {
-        return undefined;
-      }
+  const findDescriptorOwner = (owner, prop) => {
+    if (!owner) return undefined;
+    let descriptor;
+    let prototype;
+    try {
+      descriptor = Object_getOwnPropertyDescriptor(owner, prop);
       if (descriptor) return [owner, descriptor];
-      try {
-        owner = Object_getPrototypeOf(owner);
-      } catch {
-        return undefined;
-      }
+      prototype = Object_getPrototypeOf(owner);
+    } catch {
+      return undefined;
     }
-    return undefined;
+    return findDescriptorOwner(prototype, prop);
   };
 
   const patchGetter = (object, prop, getValue) => {
@@ -142,18 +137,14 @@
     screenColorDepth,
   );
 
-  for (const entry of [
-    ["width", screenWidth],
-    ["height", screenHeight],
-    ["availWidth", screenAvailWidth],
-    ["availHeight", screenAvailHeight],
-    ["availLeft", screenAvailLeft],
-    ["availTop", screenAvailTop],
-    ["colorDepth", screenColorDepth],
-    ["pixelDepth", screenPixelDepth],
-  ]) {
-    patchStableNumber(screenObject, entry[0], entry[1]);
-  }
+  patchStableNumber(screenObject, "width", screenWidth);
+  patchStableNumber(screenObject, "height", screenHeight);
+  patchStableNumber(screenObject, "availWidth", screenAvailWidth);
+  patchStableNumber(screenObject, "availHeight", screenAvailHeight);
+  patchStableNumber(screenObject, "availLeft", screenAvailLeft);
+  patchStableNumber(screenObject, "availTop", screenAvailTop);
+  patchStableNumber(screenObject, "colorDepth", screenColorDepth);
+  patchStableNumber(screenObject, "pixelDepth", screenPixelDepth);
 
   const outerWidthNeedsPatch =
     !isFiniteNumber(readValue(window, "outerWidth", undefined)) ||

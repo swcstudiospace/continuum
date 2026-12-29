@@ -8,6 +8,7 @@ Usage: python proto-extractor.py <bundled-js-file> <output-dir>
 
 import re
 import sys
+from collections import deque
 from pathlib import Path
 from dataclasses import dataclass, field
 from typing import Optional
@@ -114,25 +115,23 @@ def extract_jsdoc_comment(text: str) -> str:
     if is_webpack_noise(text):
         return ""
 
-    lines = []
-    for line in text.split("\n"):
+    def clean_line(line: str) -> str:
         line = line.strip()
         if line.startswith("*"):
             line = line[1:].strip()
         if line.startswith("/**") or line.endswith("*/"):
-            continue
+            return ""
         if "@generated" in line:
-            continue
+            return ""
         if is_webpack_noise(line):
-            continue
+            return ""
         if line.startswith("case:") or "= { case:" in line:
-            continue
+            return ""
         if line == "/" or line == "//" or len(line) <= 2:
-            continue
-        if line:
-            lines.append(line)
+            return ""
+        return line
 
-    result = " ".join(lines)
+    result = " ".join(filter(None, map(clean_line, text.split("\n"))))
     if is_webpack_noise(result):
         return ""
     if len(result) <= 2:
@@ -160,62 +159,58 @@ def parse_type_reference(rest: str) -> str:
 
 def parse_field_list(fields_str: str, field_comments: dict[str, str]) -> list[FieldDef]:
     """Parse the fields array from newFieldList."""
-    fields = []
     pattern = (
         r'\{\s*no:\s*(\d+)\s*,\s*name:\s*"([^"]+)"\s*,\s*kind:\s*"([^"]+)"([^}]*)\}'
     )
 
-    for m in re.finditer(pattern, fields_str):
+    def to_field(m: re.Match) -> FieldDef:
         no, name, kind, rest = int(m.group(1)), m.group(2), m.group(3), m.group(4)
         type_ref = parse_type_reference(rest)
 
-        fields.append(
-            FieldDef(
-                no=no,
-                name=name,
-                kind=kind,
-                type_ref=type_ref,
-                comment=field_comments.get(name, ""),
-                opt="opt: true" in rest,
-                repeated="repeated: true" in rest,
-                oneof=m2.group(1)
-                if (m2 := re.search(r'oneof:\s*"([^"]+)"', rest))
-                else None,
-                map_key=int(m2.group(1))
-                if (m2 := re.search(r"mapKey:\s*(\d+)", rest))
-                else None,
-            )
+        return FieldDef(
+            no=no,
+            name=name,
+            kind=kind,
+            type_ref=type_ref,
+            comment=field_comments.get(name, ""),
+            opt="opt: true" in rest,
+            repeated="repeated: true" in rest,
+            oneof=m2.group(1)
+            if (m2 := re.search(r'oneof:\s*"([^"]+)"', rest))
+            else None,
+            map_key=int(m2.group(1))
+            if (m2 := re.search(r"mapKey:\s*(\d+)", rest))
+            else None,
         )
 
-    return fields
+    return list(map(to_field, re.finditer(pattern, fields_str)))
 
 
 def extract_field_comments(class_body: str) -> dict[str, str]:
     """Extract field comments from class property declarations."""
-    comments = {}
     pattern = r"/\*\*([\s\S]*?)@generated from field:[^*]*\*/\s*\n?\s*(\w+)"
 
-    for m in re.finditer(pattern, class_body):
-        comment_text = extract_jsdoc_comment(m.group(1))
-        field_name_camel = m.group(2)
-        field_name_snake = (
-            re.sub(r"([A-Z])", r"_\1", field_name_camel).lower().lstrip("_")
-        )
-        if comment_text and not is_webpack_noise(comment_text):
-            comments[field_name_snake] = comment_text
-
-    return comments
+    return {
+        re.sub(r"([A-Z])", r"_\1", m.group(2)).lower().lstrip("_"): comment_text
+        for m in re.finditer(pattern, class_body)
+        if (comment_text := extract_jsdoc_comment(m.group(1)))
+        and not is_webpack_noise(comment_text)
+    }
 
 
 def find_file_for_pos(
     file_ranges: dict[str, list[tuple[int, int]]], pos: int
 ) -> str | None:
     """Find which file a position belongs to."""
-    for fp, segments in file_ranges.items():
-        for start, end in segments:
-            if start <= pos < end:
-                return fp
-    return None
+    return next(
+        (
+            fp
+            for fp, segments in file_ranges.items()
+            for start, end in segments
+            if start <= pos < end
+        ),
+        None,
+    )
 
 
 def extract_messages(
@@ -235,17 +230,17 @@ def extract_messages(
         re.MULTILINE,
     )
 
-    for m in pattern.finditer(content):
+    def add_message(m: re.Match) -> None:
         comment_block, _, class_name, class_body, type_name, fields_str = m.groups()
         pos = m.start()
 
         if type_name in seen_types:
-            continue
+            return
         seen_types.add(type_name)
 
         file_path = find_file_for_pos(file_ranges, pos)
         if not file_path:
-            continue
+            return
 
         comment = extract_jsdoc_comment(comment_block)
         field_comments = extract_field_comments(class_body)
@@ -254,6 +249,7 @@ def extract_messages(
         msg = MessageDef(type_name=type_name, fields=fields, comment=comment)
         messages_by_file.setdefault(file_path, []).append(msg)
 
+    deque(map(add_message, pattern.finditer(content)), maxlen=0)
     return messages_by_file
 
 
@@ -271,28 +267,30 @@ def extract_enums(
         re.MULTILINE,
     )
 
-    for m in enum_block_pattern.finditer(content):
+    def add_enum(m: re.Match) -> None:
         comment_block, _, type_name, values_str = m.groups()
         pos = m.start()
 
         if type_name in seen_types:
-            continue
+            return
         seen_types.add(type_name)
 
         file_path = find_file_for_pos(file_ranges, pos)
         if not file_path:
-            continue
+            return
 
         comment = extract_jsdoc_comment(comment_block)
 
-        values = []
         value_pattern = r'\{\s*no:\s*(\d+)\s*,\s*name:\s*"([^"]+)"\s*\}'
-        for vm in re.finditer(value_pattern, values_str):
-            values.append(EnumValueDef(no=int(vm.group(1)), name=vm.group(2)))
+        values = [
+            EnumValueDef(no=int(vm.group(1)), name=vm.group(2))
+            for vm in re.finditer(value_pattern, values_str)
+        ]
 
         enum = EnumDef(type_name=type_name, values=values, comment=comment)
         enums_by_file.setdefault(file_path, []).append(enum)
 
+    deque(map(add_enum, enum_block_pattern.finditer(content)), maxlen=0)
     return enums_by_file
 
 
@@ -320,19 +318,19 @@ def extract_services(
         re.MULTILINE,
     )
 
-    for m in service_pattern.finditer(content):
+    def add_service(m: re.Match) -> None:
         groups = m.groups()
         type_name = groups[3]  # typeName
         methods_str = groups[4]  # methods content
         pos = m.start()
 
         if type_name in seen_types:
-            continue
+            return
         seen_types.add(type_name)
 
         file_path = find_file_for_pos(file_ranges, pos)
         if not file_path:
-            continue
+            return
 
         # Extract comment from the match text before @generated
         full_match = m.group(0)
@@ -340,7 +338,6 @@ def extract_services(
         comment_text = full_match[3:comment_end] if comment_end > 0 else ""
         comment = extract_jsdoc_comment(comment_text)
 
-        methods = []
         method_pattern = re.compile(
             r"/\*\*([\s\S]*?)@generated from rpc [^\s*]+\.(\w+)[\s\S]*?\*/"
             r"\s*\w+:\s*\{"
@@ -351,22 +348,23 @@ def extract_services(
             re.MULTILINE,
         )
 
-        for mm in method_pattern.finditer(methods_str):
+        def to_method(mm: re.Match) -> MethodDef:
             method_comment, _, name, input_ref, output_ref, kind = mm.groups()
 
-            methods.append(
-                MethodDef(
-                    name=name,
-                    input_type=resolve_webpack_type(input_ref),
-                    output_type=resolve_webpack_type(output_ref),
-                    kind=kind,
-                    comment=extract_jsdoc_comment(method_comment),
-                )
+            return MethodDef(
+                name=name,
+                input_type=resolve_webpack_type(input_ref),
+                output_type=resolve_webpack_type(output_ref),
+                kind=kind,
+                comment=extract_jsdoc_comment(method_comment),
             )
+
+        methods = list(map(to_method, method_pattern.finditer(methods_str)))
 
         svc = ServiceDef(type_name=type_name, methods=methods, comment=comment)
         services_by_file.setdefault(file_path, []).append(svc)
 
+    deque(map(add_service, service_pattern.finditer(content)), maxlen=0)
     return services_by_file
 
 
@@ -384,20 +382,14 @@ def find_file_ranges(content: str) -> dict[str, tuple[int, int]]:
 
     file_segments: dict[str, list[tuple[int, int]]] = {}
 
-    for i, m in enumerate(matches):
-        file_path = m.group(1)
-        start = m.start()
-        end = matches[i + 1].start() if i + 1 < len(matches) else len(content)
+    def add_segment(m: re.Match, end: int) -> None:
+        file_segments.setdefault(m.group(1), []).append((m.start(), end))
 
-        if file_path not in file_segments:
-            file_segments[file_path] = []
-        file_segments[file_path].append((start, end))
+    ends = [m.start() for m in matches[1:]]
+    ends.append(len(content))
+    deque(map(add_segment, matches, ends), maxlen=0)
 
-    ranges = {}
-    for file_path, segments in file_segments.items():
-        ranges[file_path] = segments
-
-    return ranges
+    return file_segments
 
 
 def field_to_proto(f: FieldDef, indent: str = "   ") -> str:
@@ -446,22 +438,27 @@ def message_to_proto(msg: MessageDef, indent: str = "") -> str:
     oneof_groups: dict[str, list[FieldDef]] = {}
     regular_fields: list[FieldDef] = []
 
-    for f in msg.fields:
+    def group_field(f: FieldDef) -> None:
         if f.oneof:
             oneof_groups.setdefault(f.oneof, []).append(f)
         else:
             regular_fields.append(f)
 
-    for f in regular_fields:
-        lines.append(field_to_proto(f, indent + "   "))
+    deque(map(group_field, msg.fields), maxlen=0)
 
-    for oneof_name, fields in oneof_groups.items():
+    lines.extend(field_to_proto(f, indent + "   ") for f in regular_fields)
+
+    def add_oneof_field(f: FieldDef) -> None:
+        if f.comment:
+            lines.append(f"{indent}      // {f.comment}")
+        lines.append(f"{indent}      {f.type_ref} {f.name} = {f.no};")
+
+    def add_oneof(oneof_name: str, fields: list[FieldDef]) -> None:
         lines.append(f"{indent}   oneof {oneof_name} {{")
-        for f in fields:
-            if f.comment:
-                lines.append(f"{indent}      // {f.comment}")
-            lines.append(f"{indent}      {f.type_ref} {f.name} = {f.no};")
+        deque(map(add_oneof_field, fields), maxlen=0)
         lines.append(f"{indent}   }}")
+
+    deque(map(add_oneof, oneof_groups.keys(), oneof_groups.values()), maxlen=0)
 
     lines.append(f"{indent}}}")
     return "\n".join(lines)
@@ -476,10 +473,13 @@ def enum_to_proto(enum: EnumDef, indent: str = "") -> str:
         lines.append(f"{indent}// {enum.comment}")
 
     lines.append(f"{indent}enum {name} {{")
-    for v in enum.values:
+
+    def add_value(v: EnumValueDef) -> None:
         if v.comment:
             lines.append(f"{indent}   // {v.comment}")
         lines.append(f"{indent}   {v.name} = {v.no};")
+
+    deque(map(add_value, enum.values), maxlen=0)
     lines.append(f"{indent}}}")
     return "\n".join(lines)
 
@@ -494,7 +494,7 @@ def service_to_proto(svc: ServiceDef, indent: str = "") -> str:
 
     lines.append(f"{indent}service {name} {{")
 
-    for m in svc.methods:
+    def add_method(m: MethodDef) -> None:
         if m.comment:
             lines.append(f"{indent}   // {m.comment}")
 
@@ -505,6 +505,7 @@ def service_to_proto(svc: ServiceDef, indent: str = "") -> str:
             f"{indent}   rpc {m.name}({stream_in}{m.input_type}) returns ({stream_out}{m.output_type});"
         )
 
+    deque(map(add_method, svc.methods), maxlen=0)
     lines.append(f"{indent}}}")
     return "\n".join(lines)
 
@@ -518,17 +519,15 @@ def generate_proto_file(proto: ProtoFile) -> str:
         "",
     ]
 
-    for enum in proto.enums:
-        lines.append(enum_to_proto(enum))
-        lines.append("")
-
-    for msg in proto.messages:
-        lines.append(message_to_proto(msg))
-        lines.append("")
-
-    for svc in proto.services:
-        lines.append(service_to_proto(svc))
-        lines.append("")
+    lines.extend(
+        part for enum in proto.enums for part in (enum_to_proto(enum), "")
+    )
+    lines.extend(
+        part for msg in proto.messages for part in (message_to_proto(msg), "")
+    )
+    lines.extend(
+        part for svc in proto.services for part in (service_to_proto(svc), "")
+    )
 
     return "\n".join(lines)
 
@@ -544,10 +543,14 @@ def main():
     input_file = sys.argv[1]
     output_file = Path(sys.argv[2])
 
-    filter_pkg = None
-    for arg in sys.argv[3:]:
-        if arg.startswith("--filter="):
-            filter_pkg = arg.split("=")[1]
+    filter_pkg = next(
+        (
+            arg.split("=")[1]
+            for arg in reversed(sys.argv[3:])
+            if arg.startswith("--filter=")
+        ),
+        None,
+    )
 
     print(f"Reading {input_file}...", file=sys.stderr)
     with open(input_file, "r", encoding="utf-8", errors="replace") as f:
@@ -579,24 +582,39 @@ def main():
     seen_files: set[str] = set()
     package = None
 
-    for m in file_pattern.finditer(content):
+    def collect(m: re.Match) -> None:
+        nonlocal package
         file_path, pkg, syntax = m.groups()
         if filter_pkg and not pkg.startswith(filter_pkg):
-            continue
+            return
         if file_path in seen_files:
-            continue
+            return
         seen_files.add(file_path)
         if package is None:
             package = pkg
-        for msg in messages_by_file.get(file_path, []):
-            if msg.type_name not in all_messages:
-                all_messages[msg.type_name] = msg
-        for enum in enums_by_file.get(file_path, []):
-            if enum.type_name not in all_enums:
-                all_enums[enum.type_name] = enum
-        for svc in services_by_file.get(file_path, []):
-            if svc.type_name not in all_services:
-                all_services[svc.type_name] = svc
+        deque(
+            map(
+                lambda msg: all_messages.setdefault(msg.type_name, msg),
+                messages_by_file.get(file_path, []),
+            ),
+            maxlen=0,
+        )
+        deque(
+            map(
+                lambda enum: all_enums.setdefault(enum.type_name, enum),
+                enums_by_file.get(file_path, []),
+            ),
+            maxlen=0,
+        )
+        deque(
+            map(
+                lambda svc: all_services.setdefault(svc.type_name, svc),
+                services_by_file.get(file_path, []),
+            ),
+            maxlen=0,
+        )
+
+    deque(map(collect, file_pattern.finditer(content)), maxlen=0)
 
     if package is None:
         print("No matching proto files found", file=sys.stderr)

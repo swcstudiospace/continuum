@@ -79,11 +79,11 @@ export interface AriaSnapshotRequest {
 
 function walkElements(fn: (el: Element) => void): void {
 	const walk = (root: { querySelectorAll(s: string): ArrayLike<Element> }): void => {
-		for (const el of Array.from(root.querySelectorAll("*"))) {
+		Array.from(root.querySelectorAll("*")).forEach(el => {
 			fn(el);
 			const shadow = (el as Element & { shadowRoot?: { querySelectorAll(s: string): ArrayLike<Element> } | null }).shadowRoot;
 			if (shadow) walk(shadow);
-		}
+		});
 	};
 	walk(document as unknown as { querySelectorAll(s: string): ArrayLike<Element> });
 }
@@ -96,28 +96,41 @@ function maskAriaNode(node: AriaNode, forms: Array<[string, string]>): void {
 	const mask = (text: string): string => {
 		// [start, end, bullets minus matched length] of every match, merged where they overlap.
 		const hits: Array<[number, number, number]> = [];
-		for (const [form, bullets] of forms) {
-			for (let at = text.indexOf(form); at >= 0; at = text.indexOf(form, at + 1)) {
+		forms.forEach(([form, bullets]) => {
+			// Records up to \`left\` matches from \`at\` and returns where to resume, keeping the stack shallow.
+			const record = (at: number, left: number): number => {
+				if (at < 0 || !left) return at;
 				hits.push([at, at + form.length, bullets.length - form.length]);
-			}
-		}
+				return record(text.indexOf(form, at + 1), left - 1);
+			};
+			const scan = (at: number): void => {
+				if (at >= 0) scan(record(at, 1000));
+			};
+			scan(text.indexOf(form));
+		});
 		if (!hits.length) return text;
 		hits.sort((a, b) => a[0] - b[0]);
+		// Not \`reduce\`: this can run in the page's world, where Prototype.js < 1.7 replaces it.
+		const spans: Array<[number, number, number]> = [];
+		hits.forEach(hit => {
+			const last = spans[spans.length - 1];
+			if (last && hit[0] < last[1]) {
+				last[1] = Math.max(last[1], hit[1]);
+				last[2] = Math.max(last[2], hit[2]);
+			} else spans.push(hit);
+		});
 		let out = "";
 		let cursor = 0;
-		for (let i = 0; i < hits.length; ) {
-			let [start, end, extra] = hits[i++];
-			while (i < hits.length && hits[i][0] < end) {
-				end = Math.max(end, hits[i][1]);
-				extra = Math.max(extra, hits[i++][2]);
-			}
+		spans.forEach(([start, end, extra]) => {
 			out += text.slice(cursor, start) + "\\u2022".repeat(end - start + extra);
 			cursor = end;
-		}
+		});
 		return out + text.slice(cursor);
 	};
 	node.name = mask(node.name);
-	for (const key of Object.keys(node.props)) node.props[key] = mask(node.props[key]);
+	Object.keys(node.props).forEach(key => {
+		node.props[key] = mask(node.props[key]);
+	});
 	node.children = node.children.map(child => {
 		if (typeof child === "string") return mask(child);
 		maskAriaNode(child, forms);
@@ -152,7 +165,9 @@ export function ariaSnapshot(root: Element | null, request: AriaSnapshotRequest 
 			} catch {}
 			const bullets = "\\u2022".repeat(value.length);
 			if (own ? !own.configurable : !Object.isExtensible(input)) {
-				for (const form of new Set([value, normalizeWhiteSpace(value)])) if (form) pinned.push([form, bullets]);
+				new Set([value, normalizeWhiteSpace(value)]).forEach(form => {
+					if (form) pinned.push([form, bullets]);
+				});
 				return;
 			}
 			Object.defineProperty(input, "value", { configurable: true, get: () => bullets });
@@ -162,10 +177,10 @@ export function ariaSnapshot(root: Element | null, request: AriaSnapshotRequest 
 		if (pinned.length) maskAriaNode(tree.root, pinned);
 		return renderAriaTree(tree, options).text;
 	} finally {
-		for (const [input, own] of masked) {
+		masked.forEach(([input, own]) => {
 			if (own) Object.defineProperty(input, "value", own);
 			else Reflect.deleteProperty(input, "value");
-		}
+		});
 	}
 }
 
