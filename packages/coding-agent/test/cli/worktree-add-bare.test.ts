@@ -20,9 +20,8 @@ afterEach(async () => {
 	await fs.rm(root, { recursive: true, force: true });
 });
 
-// A bare repository has no work tree to clone, so `continuum worktree add` (where the bash tool routes
-// `git worktree add`) hands it to git; a bare repository nested in a checkout must not resolve to
-// that checkout.
+// A bare repository has no work tree to clone, so addWorktree hands it to git; a bare repository
+// nested in a checkout must not resolve to that checkout.
 it.each(["bare.git", path.join("source", "mirrors", "bare.git")])(
 	"adds a worktree from the bare repository at %s",
 	async bare => {
