@@ -18,7 +18,7 @@
 # Exit status is non-zero if any harness run failed or any level came back
 # empty — a failed baseline is never reported as success.
 set -u
-REPO_ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
+REPO_ROOT="$(realpath -m "$(cd "$(dirname "$0")/../../.." && pwd)")"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 if [ -n "${1:-}" ]; then
   OUT="$1"
@@ -73,6 +73,14 @@ capture "$OUT/output-stats-help.txt" bun packages/coding-agent/src/cli.ts stats 
 # runtime cache, not harness state, so it is counted separately.
 ( cd "$ISO_HOME" && find . -type f -path "./.bun/*" | wc -l ) > "$OUT/state-bun-cache-count.txt"
 ( cd "$ISO_HOME" && find . -type f ! -path "./.bun/*" | sort ) > "$OUT/state-files.txt"
+# Level 2 must not record silently empty: a smoke run that created no state
+# is a failed baseline, not an empty one.
+for _f in state-files.txt state-bun-cache-count.txt meta.txt; do
+  if [ ! -s "$OUT/$_f" ]; then
+    echo "mission-baseline: level-2 output $_f is empty — failing the baseline" >&2
+    FAIL=1
+  fi
+done
 ( cd "$ISO_HOME" && find . -type d ! -path "./.bun*" | sort ) > "$OUT/state-dirs.txt"
 
 # Level 3 — commands (registered names, sorted, one per line). The pattern
