@@ -157,6 +157,11 @@ surface it touched:
   corrected with them. (A local `/mcp resources` failure in
   acp-builtins is a Texas-environment artefact — the host has a real
   MCP server configured; the same test passes on CI's clean runner.)
+  The second CI run also caught `rpc-wire.generated.ts` failing the
+  generated-artifacts byte-identity test: the file sits in oxfmt's
+  ignorePatterns by design, and this wave's explicit-file format pass
+  had reformatted its union types. Restored to raw `gen:rpc` output
+  (loop types still removed; the byte-identity test passes locally).
 
 ## Outcome
 
